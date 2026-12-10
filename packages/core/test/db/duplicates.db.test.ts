@@ -706,6 +706,7 @@ describe("the budget of duplicate checks", () => {
       "person",
       "checked_at",
       "contact_id",
+      "keys_digest",
     ]);
     await admin.query(
       `update weft.duplicate_checks set checked_at = now() - make_interval(mins => $2)
@@ -1140,6 +1141,138 @@ describe("the budget on the page of a contact", () => {
     }
     expect(await spent(gina)).toBe(DUPLICATE_CHECK_BUDGET.checks);
   });
+
+  /** Spends the budget of `who` up to `left` checks from its end. */
+  async function spendUpTo(who: PersonActor, left: number): Promise<void> {
+    await freshBudget(who);
+    await admin.query(
+      `insert into weft.duplicate_checks (company_id, person)
+       select $1, $2 from generate_series(1, $3)`,
+      [COMPANY, who.id, DUPLICATE_CHECK_BUDGET.checks - left],
+    );
+  }
+
+  /** A person at Milano who reads `fields` of the contacts there, and may learn where any other is. */
+  async function reader(name: string, fields: string[]): Promise<PersonActor> {
+    return personWithRole(name, [
+      { resource: "contact", operation: "read", fields, scope: "site" },
+      {
+        resource: "contact_duplicate",
+        operation: "read",
+        fields: ["exists", "site", "assignee"],
+        scope: "all",
+      },
+    ]);
+  }
+
+  const torino = (name: string, email: string) =>
+    createContact(business, COMPANY, people.luca, {
+      kind: "company",
+      name,
+      email,
+      siteId: sites.torino,
+    });
+  const milano = (name: string, email?: string) =>
+    createContact(business, COMPANY, people.giulia, {
+      kind: "company",
+      name,
+      siteId: sites.milano,
+      ...(email === undefined ? {} : { email }),
+    });
+
+  it("spends nothing again when only a field hidden from the reader changes: the page never turns limited on it", async () => {
+    // Olga reads the names of the contacts at Milano, never their email.
+    const olga = await reader("Olga", ["name"]);
+    const page = await milano("Legatoria Esempio", "legatoria@example.test");
+    await torino("Legatoria Esempio", "altra.legatoria@example.test");
+    const hint = { siteName: "Torino", assigneeName: "Luca" };
+    await spendUpTo(olga, 1);
+    expect(await readContactDuplicates(business, COMPANY, olga, page)).toEqual({
+      seen: [],
+      elsewhere: hint,
+      limited: false,
+    });
+    expect(await spent(olga)).toBe(DUPLICATE_CHECK_BUDGET.checks);
+    // Giulia writes another email on the contact: the name Olga compares is
+    // the same, so the page says what it said, and costs nothing.
+    await asMigrator("update weft.contact_channels set value = $2 where contact_id = $1", [
+      page,
+      "legatoria.nuova@example.test",
+    ]);
+    expect(await readContactDuplicates(business, COMPANY, olga, page)).toEqual({
+      seen: [],
+      elsewhere: hint,
+      limited: false,
+    });
+    expect(await spent(olga)).toBe(DUPLICATE_CHECK_BUDGET.checks);
+  });
+
+  it("spends a unit when the reader comes to read a field of the contact that holds a key: no free answer on it", async () => {
+    const rita = await reader("Rita", ["name"]);
+    const page = await milano("Tipografia Esempio", "tipografia@example.test");
+    // Another company of that email, at Torino, out of Rita's reading.
+    await torino("Stamperia Esempio", "tipografia@example.test");
+    await spendUpTo(rita, 1);
+    expect(await readContactDuplicates(business, COMPANY, rita, page)).toEqual({
+      seen: [],
+      elsewhere: null,
+      limited: false,
+    });
+    // Rita comes to read the email of the contacts at Milano: the page now
+    // compares a key she has not paid for, and her budget is spent.
+    await asMigrator(
+      `update weft.role_grants set fields = array['name', 'email']
+        where resource = 'contact' and role_id = (select role_id from weft.user_roles where user_id = $1)`,
+      [rita.id],
+    );
+    const again = await signedIn(rita.id);
+    expect(await readContactDuplicates(business, COMPANY, again, page)).toEqual({
+      seen: [],
+      elsewhere: null,
+      limited: true,
+    });
+    expect(await spent(rita)).toBe(DUPLICATE_CHECK_BUDGET.checks);
+    // With a unit left, the page names where the other one is.
+    await spendUpTo(rita, 1);
+    expect(await readContactDuplicates(business, COMPANY, again, page)).toEqual({
+      seen: [],
+      elsewhere: { siteName: "Torino", assigneeName: "Luca" },
+      limited: false,
+    });
+  });
+
+  it("charges the keys it compares: a key written before a paid read and committed after it costs a new unit", async () => {
+    const pia = await reader("Pia", ["name", "email"]);
+    const page = await milano("Vetreria Esempio");
+    await torino("Cristalleria Esempio", "vetreria@example.test");
+    await spendUpTo(pia, 1);
+    // Another connection adds the email to the contact and has not committed
+    // yet when Pia reads the page: her unit pays for the keys without it.
+    const writer = await database.connect("admin");
+    try {
+      await writer.query("begin");
+      await writer.query(
+        `insert into weft.contact_channels (company_id, contact_id, kind, value)
+         values ($1, $2, 'email', 'vetreria@example.test')`,
+        [COMPANY, page],
+      );
+      expect(await readContactDuplicates(business, COMPANY, pia, page)).toEqual({
+        seen: [],
+        elsewhere: null,
+        limited: false,
+      });
+      await writer.query("commit");
+    } finally {
+      await writer.end();
+    }
+    expect(await spent(pia)).toBe(DUPLICATE_CHECK_BUDGET.checks);
+    // The email is a key she has not paid for: no answer on it now.
+    expect(await readContactDuplicates(business, COMPANY, pia, page)).toEqual({
+      seen: [],
+      elsewhere: null,
+      limited: true,
+    });
+  });
 });
 
 describe("a name as the form writes it", () => {
@@ -1343,6 +1476,173 @@ describe("what a merge moves and who learns of it", () => {
     expect((await holdings(absorbed)).channels).toEqual([channel]);
   });
 
+  /** The rows merge of `absorbed` that is not undone moved, by kind. */
+  async function movedBy(absorbed: string): Promise<Record<string, string>> {
+    const moved = await admin.query<{ kind: string; row_id: string }>(
+      `select v.kind, v.row_id from weft.contact_merge_moves v
+         join weft.contact_merges m on m.id = v.merge_id
+        where m.absorbed_id = $1 and m.undone_at is null`,
+      [absorbed],
+    );
+    return Object.fromEntries(moved.rows.map((row) => [row.kind, row.row_id]));
+  }
+
+  it("refuses an undo once a moved note or change of status was edited in place, and undoes once each is as the merge left it", async () => {
+    const statuses = await readContactStatuses(business, COMPANY, people.marco);
+    const inContact = statuses.find((status) => status.readyKey === "in_contact")?.id as string;
+    const lost = statuses.find((status) => status.readyKey === "lost")?.id as string;
+    const stays = await make("Sartoria Esempio");
+    const absorbed = await make("Sartoria Esempio Due");
+    await addContactNote(business, COMPANY, people.marco, absorbed, "Nota come era");
+    await setContactStatus(business, COMPANY, people.marco, absorbed, inContact);
+    await mergeContacts(business, COMPANY, people.marco, stays, absorbed);
+    const moved = await movedBy(absorbed);
+    expect(moved.note).toBeDefined();
+    expect(moved.status_change).toBeDefined();
+
+    const refused = async (what: string) => {
+      const early = await unmergeContacts(business, COMPANY, people.marco, stays, absorbed).catch(
+        (caught: unknown) => caught,
+      );
+      expect((early as ContactInputError).problem, what).toBe("merge");
+      await refusedInside(people.marco, CONTACT_UNMERGED_REF, stays, absorbed);
+      expect(await mergedInto(absorbed), what).toBe(stays);
+    };
+    await asMigrator("update weft.notes set body = 'Nota corretta' where id = $1", [moved.note]);
+    await refused("a note edited");
+    await asMigrator("update weft.notes set body = 'Nota come era' where id = $1", [moved.note]);
+    await asMigrator("update weft.contact_status_changes set to_status = $2 where id = $1", [
+      moved.status_change,
+      lost,
+    ]);
+    await refused("a change of status edited");
+    await asMigrator("update weft.contact_status_changes set to_status = $2 where id = $1", [
+      moved.status_change,
+      inContact,
+    ]);
+
+    await unmergeContacts(business, COMPANY, people.marco, stays, absorbed);
+    expect(await mergedInto(absorbed)).toBeNull();
+    expect((await holdings(absorbed)).notes).toEqual([moved.note]);
+  });
+
+  it("waits for a write under way on a moved row, and refuses the undo when that write changed it", async () => {
+    const stays = await make("Liuteria Esempio");
+    const absorbed = await make("Liuteria Esempio Due");
+    await addContactNote(business, COMPANY, people.marco, absorbed, "Nota della liuteria");
+    await mergeContacts(business, COMPANY, people.marco, stays, absorbed);
+    const moved = await movedBy(absorbed);
+
+    const writer = await database.connect("admin");
+    try {
+      await writer.query("begin");
+      await writer.query("update weft.notes set body = 'Nota riscritta' where id = $1", [
+        moved.note,
+      ]);
+      // The undo starts while the edit is not committed, and waits for it.
+      const undo = unmergeContacts(business, COMPANY, people.marco, stays, absorbed).then(
+        () => "undone",
+        (caught: unknown) => caught,
+      );
+      for (let tries = 0; ; tries++) {
+        const waiting = await admin.query<{ n: number }>(
+          `select count(*)::integer as n from pg_stat_activity
+            where wait_event_type = 'Lock' and datname = current_database()`,
+        );
+        if ((waiting.rows[0]?.n ?? 0) > 0) break;
+        if (tries > 120) throw new Error("the undo never waited for the write");
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      await writer.query("commit");
+      const outcome = await undo;
+      expect(outcome).toBeInstanceOf(ActionFailedError);
+      expect(causeCode(outcome)).toBe("42501");
+    } finally {
+      await writer.end();
+    }
+    expect(await mergedInto(absorbed)).toBe(stays);
+    expect((await holdings(stays)).notes).toEqual([moved.note]);
+  });
+
+  it("keeps no copy of a moved email or phone number: a digest only while the merge may be undone, and nothing once undone", async () => {
+    const stays = await make("Merceria Esempio");
+    const absorbed = await createContact(business, COMPANY, people.marco, {
+      kind: "company",
+      name: "Merceria Esempio Due",
+      email: "merceria@example.test",
+      phone: "+39 02 7777 0001",
+      siteId: sites.milano,
+    });
+    await mergeContacts(business, COMPANY, people.marco, stays, absorbed);
+    const merge = await admin.query<{ id: string }>(
+      "select id from weft.contact_merges where absorbed_id = $1 and undone_at is null",
+      [absorbed],
+    );
+    const id = merge.rows[0]?.id as string;
+    const rows = async () =>
+      (
+        await admin.query<{ row: Record<string, unknown> }>(
+          `select to_jsonb(v) - array['company_id', 'id', 'merge_id', 'kind', 'row_id', 'merged_from'] as row
+             from weft.contact_merge_moves v where v.merge_id = $1`,
+          [id],
+        )
+      ).rows.map((found) => found.row);
+    const held = await rows();
+    expect(held).toHaveLength(2);
+    const text = JSON.stringify(held);
+    for (const value of ["merceria@example.test", "7777", "0001"]) {
+      expect(text.includes(value), value).toBe(false);
+    }
+    expect(held.every((row) => typeof row.digest === "string")).toBe(true);
+
+    await unmergeContacts(business, COMPANY, people.marco, stays, absorbed);
+    expect(await rows()).toEqual([{ digest: null }, { digest: null }]);
+  });
+
+  it("keeps the history read of 0016 as it was: six columns, newest first, on a contact with history merged in", async () => {
+    const statuses = await readContactStatuses(business, COMPANY, people.marco);
+    const inContact = statuses.find((status) => status.readyKey === "in_contact")?.id as string;
+    const stays = await make("Pasticceria Esempio");
+    const absorbed = await make("Pasticceria Esempio Due");
+    // The contact that stays changed first, the absorbed one later.
+    await setContactStatus(business, COMPANY, people.marco, stays, inContact);
+    await setContactStatus(business, COMPANY, people.marco, absorbed, inContact);
+    await mergeContacts(business, COMPANY, people.marco, stays, absorbed);
+    const order = await admin.query<{ id: string }>(
+      "select id from weft.contact_status_changes where contact_id = $1 order by seq desc",
+      [stays],
+    );
+    const newestFirst = order.rows.map((row) => row.id);
+    expect(newestFirst).toHaveLength(2);
+
+    const shape = await admin.query<{ result: string }>(
+      "select pg_get_function_result('weft.contact_status_changes_for(uuid)'::regprocedure) as result",
+    );
+    expect(shape.rows[0]?.result).toBe(
+      "TABLE(id uuid, from_status uuid, to_status uuid, changed_by uuid, changed_by_name text, changed_at timestamp with time zone)",
+    );
+    // The query of the S15 app, as it runs on a database migrated to 0017.
+    const old = await withCompany(business, COMPANY, async (client) => {
+      await client.query("select weft.prove_session($1)", [people.marco.session]);
+      return client.query<{ change_id: string }>(
+        `select s.status_id, s.can_set, h.id as change_id, h.from_status, h.to_status,
+                h.changed_by, h.changed_by_name, h.changed_at
+           from weft.contact_status_for($1) s
+           left join lateral weft.contact_status_changes_for($1) with ordinality
+             as h (id, from_status, to_status, changed_by, changed_by_name, changed_at, n) on true
+          order by h.n`,
+        [stays],
+      );
+    });
+    expect(old.rows.map((row) => row.change_id)).toEqual(newestFirst);
+    // The S16 read says which change came with the merge.
+    const now = await readContactStatus(business, COMPANY, people.marco, stays);
+    expect(now?.history.map((change) => [change.id, change.merged])).toEqual([
+      [newestFirst[0], true],
+      [newestFirst[1], false],
+    ]);
+  });
+
   it("lets one of two overlapping merges through, never both", async () => {
     const one = await make("Libreria Uno");
     const two = await make("Libreria Due");
@@ -1519,7 +1819,7 @@ describe("duplicate tables", () => {
         "select weft.contact_merge_allowed(null, null, null)",
         "select weft.contact_undoable_merge(null, null, null)",
         "select weft.contact_all_fields()",
-        "select weft.spend_duplicate_check(null, null, null)",
+        "select weft.spend_duplicate_check(null, null, null, null)",
         "select weft.grant_covers_both(null, null, null, null, null, null, null, null, null, null)",
       ]) {
         const refused = await withCompany(pool, COMPANY, (client) => client.query(sql)).catch(
