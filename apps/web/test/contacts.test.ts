@@ -1,16 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// The forms and the filters of the contacts (S14), read and checked without a database.
+// The forms and the filters of the contacts (S14), and the duplicate warning
+// and the merge form (S16), read and checked without a database.
 import type { Bundle } from "@weft/core";
 import { describe, expect, it } from "vitest";
+import { translator } from "../i18n/translate";
 import {
+  CONTACT_DONE,
   CONTACT_ERRORS,
   channelHref,
   contactPath,
   creatableFields,
+  duplicateWarning,
   filtered,
+  hiddenDuplicateLine,
   listPath,
   readContactFilters,
   readContactForm,
+  readDuplicateProbe,
+  readMergeForm,
   readNoteForm,
 } from "../lib/contacts";
 
@@ -231,5 +238,87 @@ describe("fields of a new contact", () => {
     ]);
     expect([...fields].sort()).toEqual(["email", "name", "phone", "source"]);
     expect(creatableFields([]).size).toBe(0);
+  });
+});
+
+describe("duplicate warning", () => {
+  const it_ = translator("it");
+  const en = translator("en");
+
+  it("sends the name, the email address and the phone number as typed, and nothing else", () => {
+    expect(readDuplicateProbe(form({ ...anna, notes: "x" }))).toEqual({
+      name: anna.name,
+      email: anna.email,
+      phone: anna.phone,
+    });
+    expect(readDuplicateProbe(form({}))).toEqual({ name: "", email: "", phone: "" });
+  });
+
+  it("says a contact the person does not see is at another site, at theirs, or only that it exists", () => {
+    const hidden = { siteName: "Milano", assigneeName: "Giulia Esempio" };
+    expect(hiddenDuplicateLine(it_, hidden, ["Torino"])).toBe(
+      "Gi\u00e0 presente in un'altra sede: Milano, assegnato a Giulia Esempio.",
+    );
+    expect(hiddenDuplicateLine(en, hidden, ["Torino", "Milano"])).toBe(
+      "Already present at Milano, assigned to Giulia Esempio, among the contacts you do not see.",
+    );
+    for (const partial of [
+      { siteName: null, assigneeName: "Giulia Esempio" },
+      { siteName: "Milano", assigneeName: null },
+    ]) {
+      expect(hiddenDuplicateLine(en, partial, ["Milano"])).toBe(
+        "Already present in the company, among the contacts you do not see.",
+      );
+    }
+  });
+
+  it("links each contact the person sees, and is null when there is nothing to say", () => {
+    expect(
+      duplicateWarning(
+        en,
+        {
+          state: "checked",
+          seen: [{ id: CONTACT, name: "Anna", siteName: "Milano", assigneeName: null }],
+          elsewhere: { siteName: "Torino", assigneeName: "Luca Esempio" },
+        },
+        ["Milano"],
+      ),
+    ).toEqual({
+      seen: [
+        { href: contactPath(CONTACT), label: "Anna (Milano, assigned to Not visible to you)" },
+      ],
+      notes: ["Already present at another site: Torino, assigned to Luca Esempio."],
+    });
+    expect(duplicateWarning(en, { state: "checked", seen: [], elsewhere: null }, [])).toBeNull();
+    expect(duplicateWarning(en, { state: "denied" }, [])).toBeNull();
+    expect(duplicateWarning(en, { state: "limited" }, [])).toEqual({
+      seen: [],
+      notes: [en("contacts.duplicates.limited")],
+    });
+  });
+});
+
+describe("merge form", () => {
+  it("names the contact that stays and the absorbed one, in lowercase", () => {
+    expect(
+      readMergeForm(form({ contact: CONTACT.toUpperCase(), absorbed: MILANO.toUpperCase() })),
+    ).toEqual({ ok: true, value: { contact: CONTACT, absorbed: MILANO } });
+  });
+
+  it("is refused when a contact is missing or not an id", () => {
+    for (const entries of [
+      { contact: CONTACT },
+      { absorbed: MILANO },
+      { contact: CONTACT, absorbed: "anna" },
+      { contact: CONTACT, absorbed: `${MILANO} ` },
+    ]) {
+      expect(readMergeForm(form(entries))).toEqual({ ok: false });
+    }
+  });
+
+  it("answers with keys the page knows", () => {
+    expect(CONTACT_DONE).toContain("merged");
+    expect(CONTACT_DONE).toContain("unmerged");
+    expect(CONTACT_ERRORS).toContain("merge");
   });
 });

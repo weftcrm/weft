@@ -18,7 +18,7 @@ This is an early version. Today Weft has:
 - password reset by email;
 - a lock on accounts after too many wrong attempts, which the owner can set and lift;
 - sites, people and roles, and permissions that decide what each person sees and changes; the owner can reset a person's two-step sign-in, and deactivate or reactivate a person;
-- contacts: people and companies, with a list and its filters, a page for each contact with its status and notes, each person seeing the contacts and the fields their roles allow;
+- contacts: people and companies, with a list and its filters, a page for each contact with its status and notes, a warning of possible duplicates across the company and merging two contacts, each person seeing the contacts and the fields their roles allow;
 - a disk cap, 5 GB on a new instance, that only the owner can raise, with an alert before it;
 - an install script for a test server with Docker Compose;
 - a status page, `/stato`, that shows whether the database is ready;
@@ -37,7 +37,7 @@ The interface is in English and Italian. Weft follows the language of the browse
 - [Two-step sign-in](/docs/accounts/two-factor): who must use it, the authenticator app, the recovery codes and the owner's reset.
 - [Blocked sign-ins](/docs/accounts/lockout): what blocks an account, for how long, and how the owner lifts it.
 - [Sites, roles and permissions](/docs/team/sites-roles-permissions): the team, the five ready roles, what each can see and change, and deactivating a person.
-- [Contacts](/docs/crm/contacts): the list and its filters, adding a contact, a contact's page, its status and its notes, and who sees what.
+- [Contacts](/docs/crm/contacts): the list and its filters, adding a contact, a contact's page, its status and its notes, possible duplicates and merging two contacts, and who sees what.
 - [Plugins](/docs/developers/plugins): the plugin card, `weft plugin check` and the plugin SDK.
 
 The same list, for AI assistants, is in [llms.txt](/llms.txt).

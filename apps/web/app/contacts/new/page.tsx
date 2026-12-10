@@ -8,6 +8,9 @@
 // fields a bundle of theirs lets them write, only as a convenience: the form
 // is checked again on the server and in the database (actions.ts). A refused
 // form comes back here with the reason only, never with what was typed.
+//
+// Before adding, the form warns of a possible duplicate (slice S16, form.tsx);
+// the warning never stops the creation.
 import { CONTACT_KINDS, CONTACT_LIMITS, CONTACT_SOURCES } from "@weft/core";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
@@ -16,8 +19,9 @@ import { CONTACT_ERRORS, CONTACTS_PATH } from "../../../lib/contacts";
 import { errorKey } from "../../../lib/forms";
 import { FormError, Input, Select } from "../../../ui/input";
 import { Room } from "../../../ui/room";
-import { createContactAction } from "../actions";
+import { checkDuplicatesAction, createContactAction } from "../actions";
 import { readNewContactFor, viewer } from "../read";
+import { NewContactForm } from "./form";
 
 export const dynamic = "force-dynamic";
 
@@ -53,7 +57,16 @@ export default async function NewContactPage({
         </section>
       ) : (
         <section className="room__section">
-          <form className="form" action={createContactAction}>
+          <NewContactForm
+            action={createContactAction}
+            check={checkDuplicatesAction}
+            texts={{
+              submit: t("contacts.new.submit"),
+              confirm: t("contacts.duplicates.confirm"),
+              title: t("contacts.duplicates.title"),
+              seen: t("contacts.duplicates.seen"),
+            }}
+          >
             <FormError text={errorText} />
             <Select
               name="kind"
@@ -126,10 +139,7 @@ export default async function NewContactPage({
                 required={false}
               />
             ) : null}
-            <button type="submit" className="button button--primary">
-              {t("contacts.new.submit")}
-            </button>
-          </form>
+          </NewContactForm>
         </section>
       )}
     </Room>

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Reading the forms and the filters of the contacts (slices S14, S15). Pure checks,
+// Reading the forms and the filters of the contacts (slices S14 to S16). Pure checks,
 // so they have unit tests. The checks of a value are those of @weft/core
 // (contactInput, noteBody), which the database makes again; the pages show a
 // refused form again with the reason only, never with the values typed.
@@ -15,11 +15,16 @@ import {
   type ContactProblem,
   type ContactSource,
   contactInput,
+  type DuplicateCheck,
+  type DuplicateProbe,
+  type HiddenDuplicate,
   isContactKind,
   isContactSource,
   type NewContact,
   noteBody,
+  type SeenDuplicate,
 } from "@weft/core";
+import type { Translate } from "../i18n/translate";
 
 /** Where the contacts live in the app. */
 export const CONTACTS_PATH = "/contacts";
@@ -32,7 +37,7 @@ export function contactPath(id: string): string {
 }
 
 /** What a form of the contacts says when it worked. */
-export const CONTACT_DONE = ["created", "noted", "status"] as const;
+export const CONTACT_DONE = ["created", "noted", "status", "merged", "unmerged"] as const;
 export type ContactDone = (typeof CONTACT_DONE)[number];
 
 /** Why a form of the contacts was refused. */
@@ -48,6 +53,7 @@ export const CONTACT_ERRORS = [
   "phone",
   "note",
   "status",
+  "merge",
   "failed",
   "disk_full",
   "disk_stale",
@@ -236,4 +242,78 @@ export function creatableFields(bundles: readonly Bundle[]): ReadonlySet<Contact
     for (const field of CONTACT_FIELDS) if (bundle.fields.includes(field)) fields.add(field);
   }
   return fields;
+}
+
+/** What the form of a new contact sends to the duplicate check: the values as typed. */
+export function readDuplicateProbe(form: FormData): DuplicateProbe {
+  return { name: text(form, "name"), email: text(form, "email"), phone: text(form, "phone") };
+}
+
+/** What the form of a new contact shows before it adds one that may exist already. */
+export interface DuplicateWarning {
+  /** The contacts the person sees, each a link to its page. */
+  readonly seen: readonly { readonly href: string; readonly label: string }[];
+  /** What the person may learn of one they do not see, or that the check did not run. */
+  readonly notes: readonly string[];
+}
+
+/** One contact the person sees, as a line: its name, site and assignee as they read them. */
+export function seenDuplicateLabel(t: Translate, seen: SeenDuplicate): string {
+  const hidden = t("contacts.hidden");
+  return t("contacts.duplicates.seen.item", {
+    name: seen.name ?? hidden,
+    site: seen.siteName ?? hidden,
+    assignee: seen.assigneeName ?? hidden,
+  });
+}
+
+/**
+ * What the person may learn of a contact they do not see: at another site,
+ * or at one of theirs (`ownSites`, by name), with its assignee; only that it
+ * exists when the database names no site or no assignee.
+ */
+export function hiddenDuplicateLine(
+  t: Translate,
+  hidden: HiddenDuplicate,
+  ownSites: readonly string[],
+): string {
+  if (hidden.siteName === null || hidden.assigneeName === null) {
+    return t("contacts.duplicates.hidden");
+  }
+  const values = { site: hidden.siteName, assignee: hidden.assigneeName };
+  return ownSites.includes(hidden.siteName)
+    ? t("contacts.duplicates.here", values)
+    : t("contacts.duplicates.elsewhere", values);
+}
+
+/**
+ * The warning of the form of a new contact for `check`, or null when there is
+ * nothing to say: no possible duplicate, or a session that ended (the server
+ * refuses the form itself then).
+ */
+export function duplicateWarning(
+  t: Translate,
+  check: DuplicateCheck,
+  ownSites: readonly string[],
+): DuplicateWarning | null {
+  if (check.state === "denied") return null;
+  if (check.state === "limited") return { seen: [], notes: [t("contacts.duplicates.limited")] };
+  if (check.seen.length === 0 && check.elsewhere === null) return null;
+  return {
+    seen: check.seen.map((seen) => ({
+      href: contactPath(seen.id),
+      label: seenDuplicateLabel(t, seen),
+    })),
+    notes: check.elsewhere === null ? [] : [hiddenDuplicateLine(t, check.elsewhere, ownSites)],
+  };
+}
+
+/** The two contacts a form of a merge names: the one that stays and the absorbed one. */
+export function readMergeForm(
+  form: FormData,
+): { ok: true; value: { contact: string; absorbed: string } } | { ok: false } {
+  const contact = readNoteContact(form);
+  const absorbed = text(form, "absorbed");
+  if (contact === undefined || !UUID.test(absorbed)) return { ok: false };
+  return { ok: true, value: { contact, absorbed: absorbed.toLowerCase() } };
 }
