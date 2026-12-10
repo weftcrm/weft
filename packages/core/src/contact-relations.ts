@@ -12,25 +12,35 @@ const CONTROLS = /[\u0000-\u001f\u007f-\u009f]/g;
 
 export interface ContactRelationChange {
   readonly relatedId: string;
-  /** Null creates a relation only if the pair is unlinked. */
-  readonly expectedType: string | null;
-  /** Null removes the relation if its type matches expectedType. */
+  /** Null creates only if the pair is unlinked. An inverse can name a removal revision. */
+  readonly expectedRevision: string | null;
+  /** Null removes the relation. */
   readonly type: string | null;
+  readonly direction: RelationDirection;
+}
+
+export type RelationDirection = "outgoing" | "incoming" | null;
+
+export interface RelationType {
+  readonly key: string;
+  readonly directed: boolean;
 }
 
 interface RelationCandidate {
   readonly id: string;
   readonly name: string;
   readonly siteName: string | null;
-  readonly types: readonly string[];
+  readonly types: readonly RelationType[];
 }
 
 interface ContactRelation {
   readonly id: string;
   readonly name: string | null;
   readonly type: string;
+  readonly direction: RelationDirection;
+  readonly revision: string;
   /** The allowed types, or empty when the viewer cannot edit the pair. */
-  readonly types: readonly string[];
+  readonly types: readonly RelationType[];
 }
 
 export interface ContactRelations {
@@ -38,6 +48,7 @@ export interface ContactRelations {
   readonly candidates: readonly RelationCandidate[];
   readonly canAdd: boolean;
   readonly moreCandidates: boolean;
+  readonly next: string | null;
 }
 
 function isType(value: unknown): value is string | null {
@@ -48,8 +59,9 @@ function isType(value: unknown): value is string | null {
 export function contactRelationChange(
   contact: string,
   related: unknown,
-  expectedType: unknown,
+  expectedRevision: unknown,
   type: unknown,
+  direction: unknown,
 ): ContactRelationChange {
   if (
     typeof contact !== "string" ||
@@ -57,18 +69,29 @@ export function contactRelationChange(
     !UUID.test(contact) ||
     !UUID.test(related) ||
     contact.toLowerCase() === related.toLowerCase() ||
-    !isType(expectedType) ||
+    (expectedRevision !== null &&
+      (typeof expectedRevision !== "string" || !UUID.test(expectedRevision))) ||
     !isType(type) ||
-    expectedType === type
+    (direction !== null && direction !== "outgoing" && direction !== "incoming") ||
+    (type === null && (expectedRevision === null || direction !== null))
   ) {
     throw new ContactInputError("relation");
   }
-  return { relatedId: related.toLowerCase(), expectedType, type };
+  return {
+    relatedId: related.toLowerCase(),
+    expectedRevision: expectedRevision?.toLowerCase() ?? null,
+    type,
+    direction,
+  };
 }
 
 export function contactRelationSearch(value: unknown): string {
   if (typeof value !== "string") return "";
   return Array.from(value.replace(CONTROLS, "").trim()).slice(0, CONTACT_LIMITS.search).join("");
+}
+
+export function contactRelationCursor(value: unknown): string | null {
+  return typeof value === "string" && UUID.test(value) ? value.toLowerCase() : null;
 }
 
 /** Lists the relations the viewer may see and a page of eligible candidates. */
@@ -78,12 +101,13 @@ export async function readContactRelations(
   viewer: PersonActor,
   contactId: string,
   search?: string,
+  after?: string | null,
 ): Promise<ContactRelations | null> {
-  if (!UUID.test(contactId)) return null;
+  if (contactRelationCursor(contactId) === null) return null;
   return asViewer(pool, companyId, viewer, async (client) => {
     const result = await client.query<{ view: ContactRelations | null }>(
-      "select weft.contact_relations_for($1, $2) as view",
-      [contactId, contactRelationSearch(search)],
+      "select weft.contact_relations_for($1, $2, $3) as view",
+      [contactId, contactRelationSearch(search), contactRelationCursor(after)],
     );
     return result.rows[0]?.view ?? null;
   });
@@ -100,8 +124,9 @@ export async function setContactRelation(
   const input = contactRelationChange(
     contactId,
     change.relatedId,
-    change.expectedType,
+    change.expectedRevision,
     change.type,
+    change.direction,
   );
   try {
     await performAction(pool, {

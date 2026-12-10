@@ -43,7 +43,10 @@ export {
   type ContactRelationChange,
   type ContactRelations,
   contactRelationChange,
+  contactRelationCursor,
   contactRelationSearch,
+  type RelationDirection,
+  type RelationType,
   readContactRelations,
   setContactRelation,
 } from "./contact-relations.ts";

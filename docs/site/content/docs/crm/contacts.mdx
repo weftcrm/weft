@@ -124,7 +124,7 @@ When you can see both contacts, **Merge into this contact** on a contact's page 
 - its shares stay with it: a person who could see the absorbed contact only because it was shared with them does not get the one that stays. A merge never lets anyone see a contact they could not see before;
 - the absorbed contact disappears: it is no longer listed, its page answers as for a contact that does not exist, and it is no longer a possible duplicate.
 
-You can merge two contacts only when your roles let you read every field of both, and one single role of yours lets you change every field of both. The contact to be absorbed must have no relations. The surviving contact keeps its own relations. When a merge is refused, Weft says "These two contacts cannot be merged" and changes nothing. Weft refuses a merge of a contact you cannot see exactly as one of a contact that does not exist.
+You can merge two contacts only when your roles let you read every field of both, and one single role of yours lets you change every field of both. Relations stay attached to their original contacts. The absorbed contact’s relations are dormant until undo restores the contact. When a merge is refused, Weft says "These two contacts cannot be merged" and changes nothing. Weft refuses a merge of a contact you cannot see exactly as one of a contact that does not exist.
 
 A merge can be undone. **Merged contacts**, on the page of the contact that stayed, lists the contacts merged into it, with who merged them and when, and **Undo the merge** on the latest one. Only a person who may undo a merge sees which contact it absorbed; anyone else who reads both contacts reads "A contact, merged by Marco", with the date. The undo moves back exactly what the merge moved, each change of status with its mark as it was, gives the absorbed contact back its shares, and makes it what it was, with the same rules as the merge. When several contacts were merged into one, undo the latest first.
 
@@ -138,9 +138,9 @@ Weft records a merge and its undo in the action log, in your name (`core.contact
 
 ## Relations
 
-Open Anna's contact page and find **Relations**. Choose **Paolo Bianchi · Family** (the picker can also show his site) and select **Add relation**. Anna's page links to Paolo's, and Paolo's page links back to Anna's. Use the same section to change the type or remove the link. Search by name if the picker has more than 50 contacts.
+Open Anna's contact page and find **Relations**. Enter at least two characters from the start of Paolo's name, then select **Find contacts**. Choose **Paolo Bianchi · Family** (the picker can also show his site) and select **Add relation**. Anna's page links to Paolo's, and Paolo's page links back to Anna's. Use the same section to change the type or remove the link. The picker shows up to 50 matches. The relation list shows up to 50 links per page.
 
-**Family** connects two people. **Related** also works with company contacts. Each pair can have one relation. Creating, changing or removing it requires permission to read and update the name of both contacts, with a single write grant that covers the pair.
+**Family** connects two people. **Related** also works with company contacts. Each pair can have one relation. Creating, changing or removing it requires permission to read both contacts and a single grant to edit relations that covers the pair.
 
 A relation follows your existing contact permissions. If you can read Paolo and your grants exclude Anna, Paolo's page omits the link to Anna. If your grants let you read Anna with her name hidden, the link uses the hidden label. Successful changes are audited in your name.
 

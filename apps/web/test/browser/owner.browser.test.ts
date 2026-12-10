@@ -1252,8 +1252,10 @@ test.describe("contacts in a real browser", () => {
       const page = await marco.newPage();
       await page.goto(paolo);
       const relations = page.locator("#relations");
+      await expect(relations.getByLabel("Contatto e tipo di relazione")).toHaveCount(0);
       await relations.getByLabel("Cerca per nome del contatto").fill("Anna");
       await relations.getByRole("button", { name: "Cerca contatti", exact: true }).click();
+      await expectAt(page, /\?relatedSearch=Anna#relations$/);
       await relations.getByLabel("Contatto e tipo di relazione").selectOption({
         label: "Anna (Milano) · Famiglia",
       });

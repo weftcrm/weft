@@ -123,10 +123,11 @@ export async function readContactRelationsFor(
   person: PersonActor,
   id: string,
   search: string,
+  after: string | null,
 ): Promise<ContactRelations | null> {
   return (
     (await asPerson((pool, companyId) =>
-      readContactRelations(pool, companyId, person, id, search),
+      readContactRelations(pool, companyId, person, id, search, after),
     )) ?? null
   );
 }

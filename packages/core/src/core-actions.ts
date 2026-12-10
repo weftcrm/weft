@@ -1510,25 +1510,30 @@ const CONTACT_RELATION_CHANGED: ActionDef<ContactRelationChange> = {
   id: "core.contact.relation_changed",
   version: 1,
   target: "contact",
-  allow: { system: [], grant: { resource: "contact", operation: "update", fields: ["name"] } },
+  allow: {
+    system: [],
+    grant: { resource: "contact", operation: "update", fields: ["relations"] },
+  },
   undo: { kind: "inverse", action: "core.contact.relation_changed@1" },
   content: { keepDays: 365 },
   statements: {
-    set_relation: "select weft.contact_relation_set($1, $2, $3, $4, $5) as previous",
+    set_relation: "select weft.contact_relation_set($1, $2, $3, $4, $5, $6) as previous",
   },
   async run(data, call) {
-    const { relatedId, expectedType, type } = contactRelationChange(
+    const { relatedId, expectedRevision, type, direction } = contactRelationChange(
       call.target.id,
       call.input?.relatedId,
-      call.input?.expectedType,
+      call.input?.expectedRevision,
       call.input?.type,
+      call.input?.direction,
     );
     const result = await data.run<{ previous: (string | null)[] }>("set_relation", [
       call.callId,
       call.target.id,
       relatedId,
-      expectedType,
+      expectedRevision,
       type,
+      direction,
     ]);
     return { content: { previous: result.rows[0]?.previous } };
   },

@@ -25,6 +25,7 @@ import {
   CONTACT_SLOTS,
   type ContactDetail,
   type ContactStatus,
+  contactRelationCursor,
   contactRelationSearch,
 } from "@weft/core";
 import type { Metadata } from "next";
@@ -401,10 +402,11 @@ export default async function ContactPage({
   const contact = await readContactFor(person, id);
   if (contact === null) notFound();
   const relatedSearch = contactRelationSearch(query.relatedSearch);
+  const relationAfter = contactRelationCursor(query.relationAfter);
   const [status, duplicates, relations] = await Promise.all([
     readContactStatusFor(person, contact.id),
     readContactDuplicatesFor(person, contact.id),
-    readContactRelationsFor(person, contact.id, relatedSearch),
+    readContactRelationsFor(person, contact.id, relatedSearch, relationAfter),
   ]);
   // With the time zone of the server beside it, as elsewhere in the app.
   const time = new Intl.DateTimeFormat(locale, {
@@ -441,6 +443,7 @@ export default async function ContactPage({
             contactId={contact.id}
             view={relations}
             search={relatedSearch}
+            after={relationAfter}
             done={query.done}
             error={query.relation}
           />

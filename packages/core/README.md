@@ -216,12 +216,15 @@ Possible duplicates across the company, a narrow grant to learn of one the perso
 
 ## Contact relations (S17)
 
-[`0018_relations.sql`](migrations/0018_relations.sql) stores one symmetric relation per pair in `weft.contact_relations`. Composite foreign keys keep both endpoints in the same company. The table uses forced row-level security. The business role can call the scoped read and write functions.
+[`0018_relations.sql`](migrations/0018_relations.sql) stores one relation per pair in `weft.contact_relations`. Composite foreign keys keep both endpoints in the same company. The business role calls scoped functions and the tables use forced row-level security.
 
-- `readContactRelations()` (`weft.contact_relations_for()`) checks the same contact fields as the detail page. It omits unreadable contacts and masks names independently. The picker offers up to 50 eligible contacts with name search.
-- `setContactRelation()` uses the strict `core.contact.relation_changed@1` action. A single contact update bundle must cover the name field of both endpoints, and both names must be readable. Hidden and missing endpoints receive the same denial. The action compares the expected type before writing. Its inverse is the same action, with the original endpoint and the types swapped. The database writes `{previous: [relatedId, expectedTypeForUndo, typeToRestore]}` into the audit body in the same transaction. The core retains it for 365 days.
-- `weft_meta.contact_relation_types` is the declaration point for later plugins. A trusted migration can register a stable lowercase key of up to 60 ASCII characters and set `people_only` to require two people. The picker and the write function consult the same rule. The built-in types are `family` and `related`. The plugin host will be responsible for applying plugin declarations when that integration ships.
-- The team lock serializes relation writes and merges. S16 refuses to absorb a contact with relations. Relations on the survivor stay attached to it across a merge and its undo.
+- `readContactRelations()` omits unreadable contacts, masks names independently and uses cursor pages of up to 50 links. The indexed picker runs only on a name prefix of at least two characters and returns up to 50 eligible contacts. It checks read scopes for names and write scopes for links before preparing labels.
+- `setContactRelation()` uses the strict `core.contact.relation_changed@1` action. Both contacts must be readable, and one bundle must update the dedicated `relations` field on both. Hidden, merged and missing endpoints receive the same denial. The update field does not confer any read access.
+- Each write compares the expected revision. Removal leaves the pair slot inactive with a fresh revision. This lets an inverse distinguish its own removal from a later removal of a recreated link. The inverse is the same action and takes the first four values of `{previous: [relatedId, revision, previousType, previousDirection, newType, newDirection]}`. Directions are relative to the initiating contact.
+- `weft.contact_relation_facts` indexes each successful fact under both contacts. `weft.contact_relation_history_for()` is the scoped projection for S19. It omits facts when either endpoint is unreadable, including the body and IDs. The audit body expires after 365 days.
+- A trusted migration can register a stable type key of up to 60 ASCII characters in `weft_meta.contact_relation_types`. `people_only` requires two people and `directed` gives the link an origin and a destination. The built-in `family` and `related` types are symmetric. Plugin installation will apply these declarations when that integration ships.
+- Relations stay on their original contacts during a merge. Links to the absorbed contact are dormant, and undo restores their visibility. Merge and undo check authority under the team lock before locking either contact row. Their S16 SQL signatures are preserved.
+- Stop the S16 app before applying `0018_relations` and start the S17 app after migrating. The S16 connection check rejects the new grants on fresh business connections.
 
 ## Commands
 

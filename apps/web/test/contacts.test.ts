@@ -45,26 +45,33 @@ const anna = {
 
 describe("relation form", () => {
   it("reads a selected contact and type, a type change and removal", () => {
-    expect(readRelationForm(CONTACT, form({ pair: `${ME.toUpperCase()}:family` }))).toEqual({
+    expect(readRelationForm(CONTACT, form({ pair: `${ME.toUpperCase()}:family:` }))).toEqual({
       ok: true,
-      value: { relatedId: ME, expectedType: null, type: "family" },
+      value: { relatedId: ME, expectedRevision: null, type: "family", direction: null },
     });
     expect(
-      readRelationForm(CONTACT, form({ related: ME, expectedType: "family", type: "related" })),
-    ).toEqual({ ok: true, value: { relatedId: ME, expectedType: "family", type: "related" } });
-    expect(readRelationForm(CONTACT, form({ related: ME, expectedType: "family" }))).toEqual({
+      readRelationForm(
+        CONTACT,
+        form({ related: ME, expectedRevision: MILANO, choice: "related:incoming" }),
+      ),
+    ).toEqual({
       ok: true,
-      value: { relatedId: ME, expectedType: "family", type: null },
+      value: { relatedId: ME, expectedRevision: MILANO, type: "related", direction: "incoming" },
+    });
+    expect(readRelationForm(CONTACT, form({ related: ME, expectedRevision: MILANO }))).toEqual({
+      ok: true,
+      value: { relatedId: ME, expectedRevision: MILANO, type: null, direction: null },
     });
   });
 
-  it("refuses self-links, malformed choices and no-op changes", () => {
+  it("refuses self-links, malformed choices and removal without a revision", () => {
     const invalid: Record<string, string>[] = [
-      { pair: `${CONTACT.toUpperCase()}:family` },
+      { pair: `${CONTACT.toUpperCase()}:family:` },
       { pair: `${ME}:family:related` },
-      { pair: `${ME}:family\n` },
+      { pair: `${ME}:family\n:` },
       { pair: "" },
-      { related: ME, expectedType: "family", type: "family" },
+      { related: ME },
+      { related: ME, expectedRevision: "family", choice: "family:" },
     ];
     for (const fields of invalid) {
       expect(readRelationForm(CONTACT, form(fields))).toEqual({ ok: false, error: "relation" });

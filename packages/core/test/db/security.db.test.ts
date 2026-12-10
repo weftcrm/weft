@@ -219,6 +219,7 @@ describe("row-level security", () => {
       "contact_channels",
       "contact_merge_moves",
       "contact_merges",
+      "contact_relation_facts",
       "contact_relations",
       "contact_status_changes",
       "contact_statuses",

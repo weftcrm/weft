@@ -86,19 +86,24 @@ const text = (form: FormData, name: string) => {
 /** The add picker submits a contact and one of its applicable types together. */
 export function readRelationForm(contact: string, form: FormData): Read<ContactRelationChange> {
   const pair = form.get("pair");
-  let related: FormDataEntryValue | null = form.get("related");
-  let type: FormDataEntryValue | null = form.get("type");
-  if (pair !== null) {
-    if (typeof pair !== "string") return { ok: false, error: "relation" };
-    const values = pair.split(":");
-    if (values.length !== 2) return { ok: false, error: "relation" };
-    related = values[0] ?? null;
-    type = values[1] ?? null;
+  const choice = form.get("choice");
+  if (
+    (pair !== null && typeof pair !== "string") ||
+    (choice !== null && typeof choice !== "string")
+  ) {
+    return { ok: false, error: "relation" };
   }
+  const values = pair === null ? choice?.split(":") : pair.split(":");
+  if (values !== undefined && values.length !== (pair === null ? 2 : 3)) {
+    return { ok: false, error: "relation" };
+  }
+  const related = pair === null ? form.get("related") : values?.[0];
+  const type = values?.at(-2) ?? null;
+  const direction = values?.at(-1) || null;
   try {
     return {
       ok: true,
-      value: contactRelationChange(contact, related, form.get("expectedType"), type),
+      value: contactRelationChange(contact, related, form.get("expectedRevision"), type, direction),
     };
   } catch (error) {
     if (error instanceof ContactInputError) return { ok: false, error: "relation" };

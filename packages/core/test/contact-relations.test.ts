@@ -6,10 +6,11 @@ import { CONTACT_LIMITS, contactRelationChange, contactRelationSearch } from "..
 it("normalizes the pair and declares a strict action that is its own inverse", () => {
   const first = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
   const second = "2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e";
-  expect(contactRelationChange(first, second.toUpperCase(), null, "family")).toEqual({
+  expect(contactRelationChange(first, second.toUpperCase(), null, "family", null)).toEqual({
     relatedId: second,
-    expectedType: null,
+    expectedRevision: null,
     type: "family",
+    direction: null,
   });
   expect(CORE_ACTIONS.find((action) => action.ref === CONTACT_RELATION_CHANGED_REF)?.undo).toEqual({
     kind: "inverse",
