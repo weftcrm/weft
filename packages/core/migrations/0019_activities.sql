@@ -85,7 +85,7 @@ create or replace function weft.contact_hidden(p_visible text[]) returns text[]
   as $$
     select coalesce(pg_catalog.array_agg(rf.field order by rf.field), '{}')
       from weft_meta.resource_fields rf
-     where rf.resource = 'contact' and rf.field not in ('relations', 'activities') and not (rf.field = any (p_visible))
+     where rf.resource = 'contact' and not rf.write_only and rf.field <> 'activities' and not (rf.field = any (p_visible))
   $$;
 
 create or replace function weft.contact_all_fields() returns text[]
@@ -96,7 +96,7 @@ create or replace function weft.contact_all_fields() returns text[]
   as $$
     select coalesce(pg_catalog.array_agg(rf.field order by rf.field), '{}')
       from weft_meta.resource_fields rf
-     where rf.resource = 'contact' and rf.field not in ('relations', 'activities')
+     where rf.resource = 'contact' and not rf.write_only and rf.field <> 'activities'
   $$;
 
 

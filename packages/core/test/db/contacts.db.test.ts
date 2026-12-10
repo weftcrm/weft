@@ -380,7 +380,9 @@ describe("contacts tables", () => {
     const fields = await admin.query<{ field: string }>(
       "select field from weft_meta.resource_fields where resource = 'contact' order by field",
     );
-    expect(fields.rows.map((row) => row.field)).toEqual([...CONTACT_FIELDS, "activities", "relations"].sort());
+    expect(fields.rows.map((row) => row.field)).toEqual(
+      [...CONTACT_FIELDS, "activities", "relations"].sort(),
+    );
     const ready = await admin.query<{ key: string; operation: string; fields: string[] }>(
       `select role_key as key, operation, array(select unnest(fields) order by 1) as fields
          from weft_meta.ready_role_grants where resource = 'contact' order by role_key, operation`,
