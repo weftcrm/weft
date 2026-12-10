@@ -246,12 +246,14 @@ install -m 644 "$here/weft-disk.timer" /etc/systemd/system/weft-disk.timer
 systemctl daemon-reload
 systemctl enable --now weft-disk.timer >/dev/null
 measured=0
-"$WEFT_HOME/weft-disk.sh" measure || measured=$?
+# The script reads WEFT_HOME as the unit gives it; this run removed it from
+# the environment above, so it is passed again here.
+WEFT_HOME="$WEFT_HOME" "$WEFT_HOME/weft-disk.sh" measure || measured=$?
 case "$measured" in
   0) ;;
   10) say "warning: Weft is past its disk alert already" ;;
   11 | 12) say "warning: Weft is at its disk cap already: only the owner can authorise a larger one" ;;
-  *) fail "the first disk measurement failed: the app and the edge were not started. Read the line before this one." ;;
+  *) fail "step 7 failed: the first disk measurement ($WEFT_HOME/weft-disk.sh measure) ended with status $measured, so the app and the edge were not started; its reason is on the line before this one" ;;
 esac
 
 # 8. The app and the edge; the work command once the mail settings exist.
