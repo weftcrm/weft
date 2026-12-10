@@ -380,7 +380,7 @@ describe("contacts tables", () => {
     const fields = await admin.query<{ field: string }>(
       "select field from weft_meta.resource_fields where resource = 'contact' order by field",
     );
-    expect(fields.rows.map((row) => row.field)).toEqual([...CONTACT_FIELDS, "relations"].sort());
+    expect(fields.rows.map((row) => row.field)).toEqual([...CONTACT_FIELDS, "activities", "relations"].sort());
     const ready = await admin.query<{ key: string; operation: string; fields: string[] }>(
       `select role_key as key, operation, array(select unnest(fields) order by 1) as fields
          from weft_meta.ready_role_grants where resource = 'contact' order by role_key, operation`,
@@ -388,7 +388,8 @@ describe("contacts tables", () => {
     // The status arrives with S15 (migration 0016) on the bundles that read
     // and update the notes.
     const all = ["address", "email", "name", "notes", "phone", "source", "status"];
-    const updates = [...all, "relations"].sort();
+    const reads = [...all, "activities"].sort();
+    const updates = [...reads, "relations"].sort();
     expect(ready.rows).toEqual([
       {
         key: "owner",
@@ -396,22 +397,22 @@ describe("contacts tables", () => {
         fields: ["address", "email", "name", "phone", "source"],
       },
       { key: "owner", operation: "delete", fields: all },
-      { key: "owner", operation: "read", fields: all },
+      { key: "owner", operation: "read", fields: reads },
       { key: "owner", operation: "update", fields: updates },
-      { key: "read_only", operation: "read", fields: all },
+      { key: "read_only", operation: "read", fields: reads },
       {
         key: "sales",
         operation: "create",
         fields: ["address", "email", "name", "phone", "source"],
       },
-      { key: "sales", operation: "read", fields: all },
+      { key: "sales", operation: "read", fields: reads },
       { key: "sales", operation: "update", fields: updates },
       {
         key: "site_manager",
         operation: "create",
         fields: ["address", "email", "name", "phone", "source"],
       },
-      { key: "site_manager", operation: "read", fields: all },
+      { key: "site_manager", operation: "read", fields: reads },
       { key: "site_manager", operation: "update", fields: updates },
       { key: "warehouse", operation: "read", fields: ["address", "name"] },
     ]);

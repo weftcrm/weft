@@ -213,6 +213,7 @@ describe("row-level security", () => {
     );
     expect(tables.rows.map((row) => row.name)).toEqual([
       "action_attempts",
+      "activities",
       "audit_content",
       "audit_facts",
       "companies",
