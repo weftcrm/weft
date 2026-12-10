@@ -184,7 +184,6 @@ export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Obje
     // a page at a time, and created or noted in their own name through the
     // admitted calls of core.contact.created@1 and core.contact.note_added@1,
     // with what would stop a creation said before it is tried.
-    "function weft.contacts_for(p_search text, p_email text, p_kind text, p_source text, p_site uuid, p_assignee uuid, p_after uuid, p_limit integer): EXECUTE",
     "function weft.contact_for(p_contact uuid): EXECUTE",
     "function weft.contact_channels_for(p_contact uuid): EXECUTE",
     "function weft.contact_notes_for(p_contact uuid): EXECUTE",
@@ -192,5 +191,20 @@ export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Obje
     "function weft.contact_create_problem(p_site uuid, p_fields text[]): EXECUTE",
     "function weft.contact_create(p_call uuid, p_contact uuid, p_seed uuid, p_kind text, p_name text, p_source text, p_address text, p_site uuid, p_email text, p_phone text): EXECUTE",
     "function weft.contact_add_note(p_call uuid, p_contact uuid, p_body text): EXECUTE",
+    // 0016_contact_statuses: the statuses of the company, the status of a
+    // contact and its history, read as the person may see them; the list of
+    // contacts of 0015 with each status and a filter by it; a change of
+    // status, the move to a customer status, and the owner's changes of the
+    // statuses, in the person's own name through their admitted calls.
+    "function weft.contacts_for(p_search text, p_email text, p_kind text, p_source text, p_site uuid, p_assignee uuid, p_status uuid, p_after uuid, p_limit integer): EXECUTE",
+    "function weft.contact_statuses_for(): EXECUTE",
+    "function weft.manages_contact_statuses(): EXECUTE",
+    "function weft.contact_status_for(p_contact uuid): EXECUTE",
+    "function weft.contact_status_changes_for(p_contact uuid): EXECUTE",
+    "function weft.contact_set_status(p_call uuid, p_contact uuid, p_status uuid): EXECUTE",
+    "function weft.contact_become_customer(p_call uuid, p_contact uuid): EXECUTE",
+    "function weft.contact_status_create(p_call uuid, p_status uuid, p_seed uuid, p_type text, p_parent uuid, p_label text, p_colour text): EXECUTE",
+    "function weft.contact_status_change(p_call uuid, p_status uuid, p_label text, p_colour text): EXECUTE",
+    "function weft.contact_status_move(p_call uuid, p_status uuid, p_direction text): EXECUTE",
   ]),
 });

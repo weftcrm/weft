@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Reading the forms and the filters of the contacts (slice S14). Pure checks,
+// Reading the forms and the filters of the contacts (slices S14, S15). Pure checks,
 // so they have unit tests. The checks of a value are those of @weft/core
 // (contactInput, noteBody), which the database makes again; the pages show a
 // refused form again with the reason only, never with the values typed.
@@ -32,7 +32,7 @@ export function contactPath(id: string): string {
 }
 
 /** What a form of the contacts says when it worked. */
-export const CONTACT_DONE = ["created", "noted"] as const;
+export const CONTACT_DONE = ["created", "noted", "status"] as const;
 export type ContactDone = (typeof CONTACT_DONE)[number];
 
 /** Why a form of the contacts was refused. */
@@ -47,6 +47,7 @@ export const CONTACT_ERRORS = [
   "email",
   "phone",
   "note",
+  "status",
   "failed",
   "disk_full",
   "disk_stale",
@@ -130,6 +131,8 @@ export interface FilterValues {
   readonly kind: ContactKind | "";
   readonly source: ContactSource | "";
   readonly site: string;
+  /** A status of the company: its sub-statuses match too. */
+  readonly status: string;
   readonly mine: boolean;
 }
 
@@ -141,7 +144,7 @@ function one(query: Query, name: string): string {
 
 /**
  * The filters of the list from the address of the page. A value that is not
- * one of the list (a kind, a source, a site id) is left out, as if it was not
+ * one of the list (a kind, a source, a site or status id) is left out, as if it was not
  * sent; "mine" narrows to the contacts assigned to `me`; "after" is the
  * contact the page goes on after. The search loses its control characters.
  * The database applies each filter only to what the person sees.
@@ -155,12 +158,14 @@ export function readContactFilters(
   const kind = one(query, "kind");
   const source = one(query, "source");
   const site = one(query, "site");
+  const status = one(query, "status");
   const mine = one(query, "mine") === "1";
   const values: FilterValues = {
     search,
     kind: isContactKind(kind) ? kind : "",
     source: isContactSource(source) ? source : "",
     site: UUID.test(site) ? site.toLowerCase() : "",
+    status: UUID.test(status) ? status.toLowerCase() : "",
     mine: mine && UUID.test(me),
   };
   const filters: ContactFilters = {
@@ -168,6 +173,7 @@ export function readContactFilters(
     ...(values.kind === "" ? {} : { kind: values.kind }),
     ...(values.source === "" ? {} : { source: values.source }),
     ...(values.site === "" ? {} : { siteId: values.site }),
+    ...(values.status === "" ? {} : { statusId: values.status }),
     ...(values.mine ? { assigneeId: me.toLowerCase() } : {}),
     ...(UUID.test(after) ? { after: after.toLowerCase() } : {}),
   };
@@ -184,6 +190,7 @@ export function listPath(values: FilterValues, after?: string): string {
   if (values.kind !== "") query.set("kind", values.kind);
   if (values.source !== "") query.set("source", values.source);
   if (values.site !== "") query.set("site", values.site);
+  if (values.status !== "") query.set("status", values.status);
   if (values.mine) query.set("mine", "1");
   if (after !== undefined) query.set("after", after);
   const text = query.toString();
@@ -211,6 +218,7 @@ export function filtered(values: FilterValues): boolean {
     values.kind !== "" ||
     values.source !== "" ||
     values.site !== "" ||
+    values.status !== "" ||
     values.mine
   );
 }

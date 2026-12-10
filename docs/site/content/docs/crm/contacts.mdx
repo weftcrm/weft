@@ -1,17 +1,17 @@
 ---
 title: Contacts
-description: The people and companies your company works with, the list and its filters, adding a contact, a contact's page and its notes, and who sees what.
+description: The people and companies your company works with, the list and its filters, adding a contact, a contact's page, its status and its notes, and who sees what.
 ---
 
 # Contacts
 
-**Contacts** holds the people and companies your company works with. Each contact is a **person** or a **company**. It has a name, belongs to one **site**, and is **assigned** to one person. It can also have a **source** (where it came from), an email address, a phone number, an address, and notes.
+**Contacts** holds the people and companies your company works with. Each contact is a **person** or a **company**. It has a name, belongs to one **site**, is **assigned** to one person, and has a **status**, such as **New** or **In contact**. It can also have a **source** (where it came from), an email address, a phone number, an address, and notes.
 
 What you see of the contacts depends on your roles (see [Who sees what](#who-sees-what)). Weft decides it in the database. A page can only show what the database lets you read.
 
 ## The list
 
-**Contacts** lists the contacts you can see, sorted by name, and says how many it shows. It shows 200 at a time. When there are more, **Next page** shows the next 200, with the same filters, and **Back to the first page** goes back to the start. Each line shows the name, whether it is a person or a company, the site, and the email address or the phone number. The name opens the contact's page.
+**Contacts** lists the contacts you can see, sorted by name, and says how many it shows. It shows 200 at a time. When there are more, **Next page** shows the next 200, with the same filters, and **Back to the first page** goes back to the start. Each line shows the name, the status, whether it is a person or a company, the site, and the email address or the phone number. The name opens the contact's page.
 
 The filters are:
 
@@ -19,6 +19,7 @@ The filters are:
 - **Kind**: a person or a company.
 - **Source**: website, walk-in, phone call, referral, event, advertising or other.
 - **Site**: one of the sites whose name you can read.
+- **Status**: one of the statuses of your company. A status also finds the contacts at its sub-statuses: **Customer** finds a contact at a sub-status of **Customer** too.
 - **Only the contacts assigned to me**.
 
 A filter looks only at what you can see. When your roles do not let you read a contact's email address, searching for that address does not find it.
@@ -46,11 +47,42 @@ When Weft has reached its disk cap, it refuses a new contact or a new note and s
 A contact's page shows:
 
 - **Details**: the kind, the source, the site, who it is assigned to, the address, who added it and when.
+- **Status**: the contact's status, in its colour. When your roles let you change it, a list and **Change the status** set another one. Below, the **history** lists each change, newest first: from which status to which, who made it and when (see [The status of a contact](#the-status-of-a-contact)).
 - **Email and phone**: each address opens your mail app with a message to that address only, each number your phone app.
 - **Notes**: what people wrote about the contact, newest first, each with its author and time. When your roles let you change the contact's notes, a form adds one, up to 10,000 characters. Weft counts Unicode characters (code points), not what you see as one sign. A letter, an accented letter typed as one, and most emoji count as one. Some combined emoji (a flag, a family, an emoji with a skin tone) and some accented letters written as a letter plus an accent count as more than one. A note cannot be changed or removed; write another one to correct it. Weft records each note in the action log, in your name (`core.contact.note_added`).
 - **From plugins**: the place where plugins will add their own tabs to a contact. No plugin does yet.
 
 A field your roles do not cover shows **Not visible to you**. A contact you cannot see has no page for you: its address answers as for a contact that does not exist.
+
+## The status of a contact
+
+Every contact has one **status**. A new contact starts at the first status of type **open** in the list, **New** unless the owner changed the order. Each status has a **type** that never changes:
+
+- **open**: a contact you are working on, such as **New** and **In contact**;
+- **customer**: a contact who bought, such as **Customer**;
+- **lost**: a contact who will not buy, such as **Lost**.
+
+Every company starts with these four statuses, in this order: **New** (open, blue), **In contact** (open, teal), **Customer** (customer, green) and **Lost** (lost, grey). Their names follow the language of the interface (**Nuovo**, **In contatto**, **Cliente**, **Perso** in Italian) until the owner gives one a name of the company's own.
+
+To change a contact's status, open its page, choose the new status under **Status** and press **Change the status**. Weft records the change in the contact's history, with your name and the time, and in the action log, in your name (`core.contact.status_changed`). Choosing the status the contact has already changes nothing and records nothing. You can change the status of a contact only when your roles let you change that contact: the same contacts, at the same sites, as for its notes (see [Who sees what](#who-sees-what)).
+
+For example, at Bottega Esempio, with the interface in Italian, Giulia opens Anna's page, chooses **In contatto** and presses **Cambia lo stato**. Anna's status shows **In contatto**, and the history reads "Da Nuovo a In contatto, Giulia" with the time. Luca, at Torino, cannot see Anna and cannot change her status.
+
+### Managing the statuses
+
+The owner manages the statuses in **Settings**, under **Contact statuses**. Only the owner sees that part. For each status, the owner can:
+
+- **rename** it: a name of one line, up to 60 characters. Weft counts characters as for a note. Leaving the name of a ready status empty gives it its translated name back; a status the company added always has a name of its own;
+- change its **colour**: grey, blue, teal, green, amber, orange, red or violet;
+- **move it up** or **down** among the statuses at its level.
+
+**Add a status** adds a status at the end of its level: a status of the first level with the type you choose, or a **sub-status** under a status of the first level, such as **Too expensive** under **Lost**. A sub-status always has the type of the status it is under. There is one level of sub-statuses.
+
+Renaming a status, changing its colour or its place never changes its type, and the type of a status cannot be changed at all. What Weft does by type keeps working whatever the names: for example, the action that makes a contact a customer moves it to the first status of type customer, even when the owner renamed **Customer** to **Loyal customer**. A status cannot be removed in this version.
+
+Each change is recorded in the action log, in the owner's name (`core.contact_status.created`, `core.contact_status.changed`, `core.contact_status.moved`). A change of name or colour keeps the name and the colour it replaced for a year.
+
+When Weft has reached its disk cap, it refuses a change of status and a change of the statuses, as it refuses a new contact.
 
 ## Who sees what
 
@@ -64,6 +96,8 @@ The five ready roles give these permissions on contacts:
 | **Warehouse**    | the name and the address of the contacts of their sites               | no                                       | no                          |
 | **Read only**    | the contacts of their sites, every field                              | no                                       | reads only                  |
 
+The status follows the notes: the roles that read a contact's notes read its status and its history, and the roles that add notes to a contact change its status. The warehouse does not see the status. Only the owner manages the statuses themselves.
+
 A person with several roles sees, for each contact, the fields of every role that reaches it. An addition or a note is allowed only when one single role covers all of it (see [Sites, roles and permissions](/docs/team/sites-roles-permissions#how-a-permission-works)).
 
 For example, at Bottega Esempio, Giulia works in sales at the Milano site and Luca in sales at the Torino site. Giulia adds Anna: Anna is assigned to Giulia, at Milano. Giulia sees Anna in her list and can write notes on her page. Luca does not see Anna, and her page does not exist for him. Marco, the owner, sees every contact.
@@ -72,4 +106,4 @@ A salesperson's contacts follow the sites they work in. When the owner moves Giu
 
 ## Not there yet
 
-In this version a contact cannot be changed, reassigned, shared or deleted, and there is no import. The status of a contact, finding duplicates, relations between contacts and fields of your own come in later versions.
+In this version a contact cannot be changed, reassigned, shared or deleted, and there is no import. A status cannot be removed. Finding duplicates, relations between contacts, activities and fields of your own come in later versions.

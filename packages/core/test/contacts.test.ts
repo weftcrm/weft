@@ -47,7 +47,15 @@ describe("contact values", () => {
       "advertising",
       "other",
     ]);
-    expect(CONTACT_FIELDS).toEqual(["address", "email", "name", "notes", "phone", "source"]);
+    expect(CONTACT_FIELDS).toEqual([
+      "address",
+      "email",
+      "name",
+      "notes",
+      "phone",
+      "source",
+      "status",
+    ]);
     expect(CONTACT_SLOTS).toEqual(["contact.detail.tab"]);
     expect(isContactKind("company")).toBe(true);
     expect(isContactKind("Company")).toBe(false);

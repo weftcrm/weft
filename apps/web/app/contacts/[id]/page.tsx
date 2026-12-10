@@ -1,26 +1,29 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// The page of one contact (slice S14): its details, its email addresses and
-// phone numbers, its notes, newest first, with the form to add one when the
-// person's roles allow it, and the place where plugins will add their tabs
-// (CONTACT_SLOTS of @weft/core, filled from slice S27 on).
+// The page of one contact (slices S14, S15): its details, its status with the
+// form to change it and the history of its changes (who, when), its email
+// addresses and phone numbers, its notes, newest first, with the form to add
+// one when the person's roles allow it, and the place where plugins will add
+// their tabs (CONTACT_SLOTS of @weft/core, filled from slice S27 on).
 //
 // The contact comes from the database as the person of the session may see
 // it (read.ts). A contact out of their reach and one that does not exist read
 // the same: the page is not found. A field no matching bundle names shows as
-// not visible. A refused note comes back here with the reason only, never
-// with what was typed.
-import { CONTACT_LIMITS, CONTACT_SLOTS, type ContactDetail } from "@weft/core";
+// not visible; a status the person may not read is not shown at all. A
+// refused form comes back here with the reason only, never with what was
+// typed.
+import { CONTACT_LIMITS, CONTACT_SLOTS, type ContactDetail, type ContactStatus } from "@weft/core";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { requestLocale } from "../../../i18n/request";
 import { type Translate, translator } from "../../../i18n/translate";
+import { badgeClass, statusName, statusOptions } from "../../../lib/contact-statuses";
 import { CONTACT_DONE, CONTACT_ERRORS, CONTACTS_PATH, channelHref } from "../../../lib/contacts";
 import { errorKey } from "../../../lib/forms";
-import { FormError, TextArea } from "../../../ui/input";
+import { FormError, Select, TextArea } from "../../../ui/input";
 import { Room } from "../../../ui/room";
 import { Slot } from "../../../ui/slot";
-import { addNoteAction } from "../actions";
-import { readContactFor, viewer } from "../read";
+import { addNoteAction, setStatusAction } from "../actions";
+import { type ContactStatusPart, readContactFor, readContactStatusFor, viewer } from "../read";
 
 export const dynamic = "force-dynamic";
 
@@ -69,6 +72,88 @@ function Details({
           </div>
         ))}
       </dl>
+    </section>
+  );
+}
+
+/** A status as a badge with its name, or the hidden mark for one the list does not hold. */
+function StatusBadge({ t, status }: { t: Translate; status: ContactStatus | undefined }) {
+  if (status === undefined) return <span>{t("contacts.hidden")}</span>;
+  return <span className={badgeClass(status.colour)}>{statusName(t, status)}</span>;
+}
+
+function Status({
+  t,
+  contactId,
+  part,
+  time,
+  query,
+}: {
+  t: Translate;
+  contactId: string;
+  part: ContactStatusPart;
+  time: Intl.DateTimeFormat;
+  query: Query;
+}) {
+  const { view, statuses } = part;
+  const byId = new Map(statuses.map((status) => [status.id, status]));
+  const name = (id: string) => {
+    const status = byId.get(id);
+    return status === undefined ? t("contacts.hidden") : statusName(t, status);
+  };
+  const current = byId.get(view.statusId);
+  // The form of this section answers with its own parameter, so a refused
+  // note and a refused status never show in each other's place.
+  const done = errorKey(CONTACT_DONE, query.done) === "status";
+  const error = errorKey(CONTACT_ERRORS, query.status);
+  return (
+    <section className="room__section" id="status" aria-labelledby="contact-status">
+      <h2 className="room__heading" id="contact-status">
+        {t("contacts.status")}
+      </h2>
+      {done ? (
+        <p className="form__notice" role="status">
+          {t("contacts.done.status")}
+        </p>
+      ) : null}
+      <p className="room__text" data-testid="contact-status">
+        <StatusBadge t={t} status={current} />
+      </p>
+      {/* Outside the form: a refusal shows also to whom the page offers no form. */}
+      <FormError
+        text={error === undefined ? undefined : t(`contacts.error.${error}`, CONTACT_LIMITS)}
+      />
+      {view.canSet ? (
+        <form className="form form--inline" action={setStatusAction}>
+          <input type="hidden" name="contact" value={contactId} />
+          <Select
+            name="status"
+            label={t("contacts.status.new")}
+            defaultValue={view.statusId}
+            options={statusOptions(t, statuses)}
+          />
+          <button type="submit" className="button">
+            {t("contacts.status.submit")}
+          </button>
+        </form>
+      ) : null}
+      <h3 className="room__heading">{t("contacts.status.history")}</h3>
+      {view.history.length === 0 ? (
+        <p className="room__text">{t("contacts.status.history.empty")}</p>
+      ) : (
+        <ul className="status__history" data-testid="status-history">
+          {view.history.map((change) => (
+            <li key={change.id}>
+              {t("contacts.status.history.item", {
+                from: name(change.fromStatusId),
+                to: name(change.toStatusId),
+                author: change.changedByName ?? t("contacts.hidden"),
+                date: time.format(change.changedAt),
+              })}
+            </li>
+          ))}
+        </ul>
+      )}
     </section>
   );
 }
@@ -177,6 +262,7 @@ export default async function ContactPage({
   if (person === undefined) notFound();
   const contact = await readContactFor(person, id);
   if (contact === null) notFound();
+  const status = await readContactStatusFor(person, contact.id);
   // With the time zone of the server beside it, as elsewhere in the app.
   const time = new Intl.DateTimeFormat(locale, {
     year: "numeric",
@@ -201,6 +287,9 @@ export default async function ContactPage({
       ) : null}
       <div className="contact">
         <Details t={t} contact={contact} time={time} />
+        {status === null ? null : (
+          <Status t={t} contactId={contact.id} part={status} time={time} query={query} />
+        )}
         <Channels t={t} contact={contact} />
         <Notes t={t} contact={contact} time={time} query={query} />
         {CONTACT_SLOTS.map((slot) => (

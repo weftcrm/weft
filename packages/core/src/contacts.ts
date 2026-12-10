@@ -95,6 +95,7 @@ export const CONTACT_FIELDS = Object.freeze([
   "notes",
   "phone",
   "source",
+  "status",
 ] as const);
 export type ContactField = (typeof CONTACT_FIELDS)[number];
 
@@ -145,6 +146,8 @@ export interface ContactRow {
   readonly email: string | null;
   /** The first phone number, when the viewer may read the field. */
   readonly phone: string | null;
+  /** Its status (S15, contact-statuses.ts), when the viewer may read the field. */
+  readonly statusId: string | null;
   readonly createdAt: Date;
   /** The fields withheld from this row. */
   readonly hidden: readonly string[];
@@ -199,6 +202,11 @@ export interface ContactFilters {
   readonly siteId?: string;
   /** Only the contacts assigned to this person. */
   readonly assigneeId?: string;
+  /**
+   * Only the contacts at this status or at one of its sub-statuses (S15),
+   * among those whose status the viewer may read.
+   */
+  readonly statusId?: string;
   /**
    * Go on after this contact, in the order of the list. A contact the viewer
    * does not see, or one that does not exist, starts the list again.
@@ -426,7 +434,7 @@ export function contactIdFromSeed(seed: string): string {
  * that is not a full one of that person is refused (42501). The database
  * checks the session again in each read.
  */
-async function asViewer<T>(
+export async function asViewer<T>(
   pool: pg.Pool,
   companyId: string,
   viewer: PersonActor,
@@ -483,6 +491,7 @@ async function contactRows(
   const siteId = filters.siteId === undefined ? null : requireUuid(filters.siteId, "site");
   const assigneeId =
     filters.assigneeId === undefined ? null : requireUuid(filters.assigneeId, "contact");
+  const statusId = filters.statusId === undefined ? null : requireUuid(filters.statusId, "contact");
   const after = filters.after === undefined ? null : requireUuid(filters.after, "contact");
   const found = await asViewer(pool, companyId, viewer, async (client) => {
     const result = await client.query<{
@@ -496,12 +505,13 @@ async function contactRows(
       assignee_name: string | null;
       email: string | null;
       phone: string | null;
+      status_id: string | null;
       created_at: Date;
       hidden: string[];
     }>(
       `select id, kind, name, source, site_id, site_name, assignee, assignee_name, email, phone,
-              created_at, hidden
-         from weft.contacts_for($1, $2, $3, $4, $5, $6, $7, $8)`,
+              status_id, created_at, hidden
+         from weft.contacts_for($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
       [
         search === "" ? null : search,
         email,
@@ -509,6 +519,7 @@ async function contactRows(
         filters.source ?? null,
         siteId,
         assigneeId,
+        statusId,
         after,
         rows,
       ],
@@ -526,6 +537,7 @@ async function contactRows(
     assigneeName: row.assignee_name,
     email: row.email,
     phone: row.phone,
+    statusId: row.status_id,
     createdAt: row.created_at,
     hidden: row.hidden,
   }));

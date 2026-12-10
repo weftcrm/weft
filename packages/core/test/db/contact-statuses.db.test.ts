@@ -1,0 +1,829 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Contact status against a real database (slice S15): the statuses of a
+// company with their fixed type, sub-statuses, positions and colours; the
+// status of each contact and its history with the actor; who reads and who
+// changes it, role by role on the fixture, by the scope and site rules of
+// every change of a contact; the core action that makes a contact a customer
+// (D7), which goes by the type and never by the label; and the owner's changes
+// of the statuses.
+//
+// Every read and every change for a person runs as weft_business and proves
+// that person's session first. Sessions are opened by the admin
+// (openFullSession), since signing in is not under test here. Only fictional
+// people and businesses of "Bottega Esempio" appear, and email addresses use
+// example.test.
+import { randomUUID } from "node:crypto";
+import pg from "pg";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { loadShippedMigrations, migrate } from "../../src/admin.ts";
+import {
+  ActionDeniedError,
+  ActionFailedError,
+  BUSINESS_ROLE,
+  CONTACT_BECAME_CUSTOMER_REF,
+  CONTACT_STATUS_CHANGED_REF,
+  CONTACT_STATUS_COLOURS,
+  CONTACT_STATUS_CREATED_REF,
+  CONTACT_STATUS_EDITED_REF,
+  CONTACT_STATUS_LIMITS,
+  CONTACT_STATUS_MOVED_REF,
+  CONTACT_STATUS_TYPES,
+  type ContactStatus,
+  ContactStatusInputError,
+  contactStatusIdFromSeed,
+  createContact,
+  createContactStatus,
+  createOwner,
+  createPerson,
+  createSite,
+  deactivatePerson,
+  editContactStatus,
+  issueInstallCode,
+  JOBS_ROLE,
+  MIGRATOR_ROLE,
+  managesContactStatuses,
+  markContactCustomer,
+  moveContactStatus,
+  type PersonActor,
+  performAction,
+  READY_CONTACT_STATUSES,
+  RUNTIME_ROLE,
+  readContactStatus,
+  readContactStatuses,
+  readContacts,
+  readRoles,
+  setContactStatus,
+  setPersonRoles,
+  setPersonSites,
+  statusCreation,
+  withCompany,
+} from "../../src/index.ts";
+import { createTestDatabase, openFullSession, type TestDatabase } from "../../src/testing.ts";
+
+let database: TestDatabase;
+let runtime: pg.Pool;
+let business: pg.Pool;
+let jobs: pg.Pool;
+let migrator: pg.Pool;
+let admin: pg.Client;
+
+const COMPANY = randomUUID();
+const sites: Record<"milano" | "torino", string> = { milano: "", torino: "" };
+const roles: Record<string, string> = {};
+/** The people of the fixture, each with a full session of their own. */
+const people: Record<"marco" | "giulia" | "luca" | "sara" | "bruno" | "carla", PersonActor> =
+  {} as never;
+const contacts: Record<"anna" | "paolo", string> = { anna: "", paolo: "" };
+/** The ready statuses of the fixture company, by key. */
+const ready: Record<(typeof READY_CONTACT_STATUSES)[number], string> = {
+  new: "",
+  in_contact: "",
+  customer: "",
+  lost: "",
+};
+
+function errorCode(error: unknown): string | undefined {
+  return (error as { code?: string }).code;
+}
+
+/** What a failure of an admitted call carries from the database. */
+function causeCode(error: unknown): string | undefined {
+  return errorCode((error as { cause?: unknown }).cause);
+}
+
+async function signedIn(id: string): Promise<PersonActor> {
+  return { kind: "user", id, session: await openFullSession(database, id) };
+}
+
+const fixtureHash = async () => "hash-of-a-fixture-password";
+
+async function newPerson(
+  name: string,
+  email: string,
+  readyRoles: string[],
+  siteIds: string[],
+): Promise<PersonActor> {
+  const id = await createPerson(business, COMPANY, people.marco, { name, email }, fixtureHash);
+  if (readyRoles.length > 0) {
+    await setPersonRoles(
+      business,
+      COMPANY,
+      people.marco,
+      id,
+      readyRoles.map((key) => roles[key] as string),
+    );
+  }
+  if (siteIds.length > 0) await setPersonSites(business, COMPANY, people.marco, id, siteIds);
+  return signedIn(id);
+}
+
+/** Runs `sql` as the migrator, in a transaction of the fixture company. */
+async function asMigrator<Row extends pg.QueryResultRow>(sql: string, values: unknown[] = []) {
+  return withCompany(migrator, COMPANY, (client) => client.query<Row>(sql, values));
+}
+
+interface Fact {
+  outcome: string;
+  actor_name: string;
+  body: unknown;
+}
+
+async function factsOf(action: string, target: string): Promise<Fact[]> {
+  const result = await admin.query<Fact>(
+    `select f.outcome, f.actor_name, c.body
+       from weft.audit_facts f left join weft.audit_content c on c.fact_id = f.id
+      where f.action_id || '@' || f.action_version = $1 and f.target_id = $2
+      order by f.occurred_at`,
+    [action, target],
+  );
+  return result.rows;
+}
+
+async function factCount(who: PersonActor): Promise<number> {
+  const result = await admin.query<{ n: number }>(
+    "select count(*)::integer as n from weft.audit_facts where actor_name = $1",
+    [who.id],
+  );
+  return result.rows[0]?.n ?? -1;
+}
+
+/** The status of `contact`, read by the admin. */
+async function statusOf(contact: string): Promise<string> {
+  const result = await admin.query<{ status_id: string }>(
+    "select status_id from weft.contacts where id = $1",
+    [contact],
+  );
+  return result.rows[0]?.status_id as string;
+}
+
+/** The history of `contact`, oldest first, read by the admin. */
+async function historyOf(
+  contact: string,
+): Promise<{ from: string; to: string; by: string; call: string }[]> {
+  const result = await admin.query<{ from: string; to: string; by: string; call: string }>(
+    `select from_status as "from", to_status as "to", changed_by as "by", call_id as "call"
+       from weft.contact_status_changes where contact_id = $1 order by changed_at, id`,
+    [contact],
+  );
+  return result.rows;
+}
+
+/** The statuses of the company as Marco reads them. */
+function statuses(): Promise<ContactStatus[]> {
+  return readContactStatuses(business, COMPANY, people.marco);
+}
+
+/** `who` sets the status of `contact` straight through the registry: what the database alone decides. */
+function setThroughRegistry(who: PersonActor, contact: string, status: string): Promise<unknown> {
+  return performAction(business, {
+    companyId: COMPANY,
+    actor: who,
+    via: "web",
+    action: CONTACT_STATUS_CHANGED_REF,
+    target: { kind: "contact", id: contact },
+    input: { statusId: status },
+  });
+}
+
+/** Marco creates a status straight through the registry with `input`, on the id its seed gives. */
+function createThroughRegistry(input: Record<string, unknown>, target?: string): Promise<unknown> {
+  const seed = randomUUID();
+  return performAction(business, {
+    companyId: COMPANY,
+    actor: people.marco,
+    via: "web",
+    action: CONTACT_STATUS_CREATED_REF,
+    target: { kind: "contact_status", id: target ?? contactStatusIdFromSeed(seed) },
+    input: { seed, type: null, parentId: null, label: "Forzato", colour: "red", ...input },
+  });
+}
+
+beforeAll(async () => {
+  database = await createTestDatabase();
+  runtime = new pg.Pool({ connectionString: database.urlFor(RUNTIME_ROLE), max: 2 });
+  business = new pg.Pool({ connectionString: database.urlFor(BUSINESS_ROLE), max: 4 });
+  jobs = new pg.Pool({ connectionString: database.urlFor(JOBS_ROLE), max: 1 });
+  migrator = new pg.Pool({ connectionString: database.urlFor(MIGRATOR_ROLE), max: 2 });
+  admin = await database.connect("admin");
+
+  await withCompany(runtime, COMPANY, (client) =>
+    client.query("insert into weft.companies (id, name) values ($1, 'Bottega Esempio')", [COMPANY]),
+  );
+  const code = await issueInstallCode(runtime, COMPANY);
+  people.marco = await signedIn(
+    await createOwner(
+      runtime,
+      COMPANY,
+      { code, name: "Marco", email: "marco@example.test" },
+      fixtureHash,
+    ),
+  );
+  sites.milano = await createSite(business, COMPANY, people.marco, "Milano");
+  sites.torino = await createSite(business, COMPANY, people.marco, "Torino");
+  for (const role of await readRoles(business, COMPANY, people.marco)) {
+    if (role.readyKey !== null) roles[role.readyKey] = role.id;
+  }
+  people.giulia = await newPerson("Giulia", "giulia@example.test", ["sales"], [sites.milano]);
+  people.luca = await newPerson("Luca", "luca@example.test", ["sales"], [sites.torino]);
+  people.sara = await newPerson("Sara", "sara@example.test", ["site_manager"], [sites.milano]);
+  people.bruno = await newPerson("Bruno", "bruno@example.test", ["warehouse"], [sites.milano]);
+  people.carla = await newPerson("Carla", "carla@example.test", ["read_only"], [sites.milano]);
+  for (const status of await statuses()) {
+    if (status.readyKey !== null) ready[status.readyKey] = status.id;
+  }
+  contacts.paolo = await createContact(business, COMPANY, people.luca, {
+    kind: "person",
+    name: "Paolo Bianchi",
+    siteId: sites.torino,
+  });
+});
+
+afterAll(async () => {
+  await admin?.end();
+  await runtime?.end();
+  await business?.end();
+  await jobs?.end();
+  await migrator?.end();
+  await database?.drop();
+});
+
+describe("contact status demo", () => {
+  it("Giulia adds Anna, who starts as New, and moves her to In contact; the history keeps who did it; Luca can neither see nor change it", async () => {
+    contacts.anna = await createContact(business, COMPANY, people.giulia, {
+      kind: "person",
+      name: "Anna",
+      email: "anna@example.test",
+      siteId: sites.milano,
+    });
+    const start = await readContactStatus(business, COMPANY, people.giulia, contacts.anna);
+    expect(start).toEqual({ statusId: ready.new, canSet: true, history: [] });
+
+    const changed = await setContactStatus(
+      business,
+      COMPANY,
+      people.giulia,
+      contacts.anna,
+      ready.in_contact,
+    );
+    expect(changed).toBe(true);
+    const after = await readContactStatus(business, COMPANY, people.giulia, contacts.anna);
+    expect(after).toMatchObject({
+      statusId: ready.in_contact,
+      canSet: true,
+      history: [
+        {
+          fromStatusId: ready.new,
+          toStatusId: ready.in_contact,
+          changedById: people.giulia.id,
+          changedByName: "Giulia",
+          changedAt: expect.any(Date),
+        },
+      ],
+    });
+    const facts = await factsOf(CONTACT_STATUS_CHANGED_REF, contacts.anna);
+    expect(facts).toEqual([{ outcome: "succeeded", actor_name: people.giulia.id, body: null }]);
+    const history = await historyOf(contacts.anna);
+    expect(history).toHaveLength(1);
+    const callIds = await admin.query<{ id: string }>(
+      `select id from weft.audit_facts
+        where action_id = 'core.contact.status_changed' and target_id = $1`,
+      [contacts.anna],
+    );
+    expect(history[0]?.call).toBe(callIds.rows[0]?.id);
+
+    // Luca, sales at Torino: nothing to read, and his change is refused as
+    // the change of a contact that does not exist is, with no fact.
+    expect(await readContactStatus(business, COMPANY, people.luca, contacts.anna)).toBeNull();
+    const before = await factCount(people.luca);
+    for (const target of [contacts.anna, randomUUID()]) {
+      const denied = await setContactStatus(
+        business,
+        COMPANY,
+        people.luca,
+        target,
+        ready.lost,
+      ).catch((caught: unknown) => caught);
+      expect(denied).toBeInstanceOf(ActionDeniedError);
+      expect((denied as ActionDeniedError).reason).toBe("database");
+    }
+    expect(await factCount(people.luca)).toBe(before);
+    expect(await statusOf(contacts.anna)).toBe(ready.in_contact);
+  });
+
+  it("records nothing when the contact has that status already", async () => {
+    const before = await historyOf(contacts.anna);
+    expect(
+      await setContactStatus(business, COMPANY, people.giulia, contacts.anna, ready.in_contact),
+    ).toBe(false);
+    expect(await historyOf(contacts.anna)).toEqual(before);
+  });
+});
+
+describe("contact status tables", () => {
+  it("keep the statuses and the history under forced row-level security: another company, or none, sees no row", async () => {
+    for (const table of ["contact_statuses", "contact_status_changes"]) {
+      const flags = await admin.query<{ enabled: boolean; forced: boolean }>(
+        `select relrowsecurity as enabled, relforcerowsecurity as forced
+           from pg_class where oid = $1::regclass`,
+        [`weft.${table}`],
+      );
+      expect(flags.rows[0], table).toEqual({ enabled: true, forced: true });
+      const other = await withCompany(migrator, randomUUID(), (client) =>
+        client.query(`select * from weft.${table}`),
+      );
+      expect(other.rowCount, table).toBe(0);
+      const mine = await asMigrator(`select * from weft.${table}`);
+      expect(mine.rowCount, table).toBeGreaterThan(0);
+    }
+  });
+
+  it("are out of reach of the runtime, jobs and business roles: no read, no write, no internal function", async () => {
+    for (const pool of [runtime, jobs, business]) {
+      for (const sql of [
+        "select * from weft.contact_statuses",
+        "select * from weft.contact_status_changes",
+        "update weft.contact_statuses set label = 'x'",
+        "select weft.first_open_contact_status(gen_random_uuid())",
+        "select weft.seed_contact_statuses(gen_random_uuid())",
+        "select weft.contact_status_move_to(null, null, null, null, null)",
+      ]) {
+        const refused = await withCompany(pool, COMPANY, (client) => client.query(sql)).catch(
+          (caught: unknown) => caught,
+        );
+        expect(errorCode(refused), sql).toBe("42501");
+      }
+    }
+  });
+
+  it("hold the types, the colours and the ready statuses of the interface, in their order", async () => {
+    const types = await admin.query<{ type: string }>(
+      "select type from weft_meta.contact_status_types order by position",
+    );
+    expect(types.rows.map((row) => row.type)).toEqual([...CONTACT_STATUS_TYPES]);
+    const colours = await admin.query<{ colour: string }>(
+      "select colour from weft_meta.contact_status_colours order by position",
+    );
+    expect(colours.rows.map((row) => row.colour)).toEqual([...CONTACT_STATUS_COLOURS]);
+    const readyRows = await admin.query<{ key: string; type: string }>(
+      "select status_key as key, type from weft_meta.ready_contact_statuses order by position",
+    );
+    expect(readyRows.rows).toEqual([
+      { key: "new", type: "open" },
+      { key: "in_contact", type: "open" },
+      { key: "customer", type: "customer" },
+      { key: "lost", type: "lost" },
+    ]);
+    expect(readyRows.rows.map((row) => row.key)).toEqual([...READY_CONTACT_STATUSES]);
+  });
+
+  it("give a new company the ready statuses, and its new contacts the first open one", async () => {
+    // The fixture company was added after the migrations ran (one company per database).
+    const keys = await asMigrator<{ ready_key: string; type: string; position: number }>(
+      `select ready_key, type, position from weft.contact_statuses
+        where parent_id is null and ready_key is not null order by position`,
+    );
+    expect(keys.rows).toEqual([
+      { ready_key: "new", type: "open", position: 1 },
+      { ready_key: "in_contact", type: "open", position: 2 },
+      { ready_key: "customer", type: "customer", position: 3 },
+      { ready_key: "lost", type: "lost", position: 4 },
+    ]);
+    expect(await statusOf(contacts.paolo)).toBe(ready.new);
+  });
+
+  it("keep the type, the parent and the key of a status, whoever writes the row", async () => {
+    for (const change of ["type = 'lost'", "parent_id = gen_random_uuid()", "ready_key = 'lost'"]) {
+      const refused = await asMigrator(`update weft.contact_statuses set ${change} where id = $1`, [
+        ready.customer,
+      ]).catch((caught: unknown) => caught);
+      expect(errorCode(refused), change).toBe("23514");
+    }
+    // A sub-status has the type of its parent, which is of the first level.
+    const wrongType = await asMigrator(
+      `insert into weft.contact_statuses (company_id, id, parent_id, type, label, colour, position)
+       values ($1, gen_random_uuid(), $2, 'open', 'Sbagliato', 'red', 1)`,
+      [COMPANY, ready.lost],
+    ).catch((caught: unknown) => caught);
+    expect(errorCode(wrongType)).toBe("23503");
+  });
+});
+
+describe("contacts created before the statuses", () => {
+  it("start at the first open status of their company once migration 0016 runs, and their roles gain the field", async () => {
+    const older = await createTestDatabase({ migrate: false });
+    try {
+      const shipped = await loadShippedMigrations();
+      const at = shipped.findIndex((migration) => migration.name === "0016_contact_statuses");
+      expect(at).toBeGreaterThan(0);
+      const runner = await older.connect(MIGRATOR_ROLE);
+      await migrate(runner, shipped.slice(0, at));
+      const company = randomUUID();
+      const site = randomUUID();
+      const person = randomUUID();
+      const contact = randomUUID();
+      const owner = await older.connect("admin");
+      await owner.query("insert into weft.companies (id, name) values ($1, 'Bottega Esempio')", [
+        company,
+      ]);
+      await owner.query("insert into weft.sites (company_id, id, name) values ($1, $2, 'Milano')", [
+        company,
+        site,
+      ]);
+      await owner.query(
+        "insert into weft_auth.users (id, name, email) values ($1, 'Giulia', 'giulia@example.test')",
+        [person],
+      );
+      await owner.query(
+        `insert into weft.contacts (company_id, id, kind, name, site_id, assignee, created_by)
+         values ($1, $2, 'person', 'Anna', $3, $4, $4)`,
+        [company, contact, site, person],
+      );
+      await migrate(runner, shipped);
+      const found = await owner.query<{ ready_key: string; type: string }>(
+        `select s.ready_key, s.type from weft.contacts c
+           join weft.contact_statuses s on s.id = c.status_id where c.id = $1`,
+        [contact],
+      );
+      expect(found.rows).toEqual([{ ready_key: "new", type: "open" }]);
+      const grants = await owner.query<{ key: string; has: boolean }>(
+        `select r.ready_key as key, 'status' = any (g.fields) as has
+           from weft.role_grants g join weft.roles r on r.id = g.role_id
+          where g.company_id = $1 and g.resource = 'contact' and g.operation = 'update'
+          order by r.ready_key`,
+        [company],
+      );
+      expect(grants.rows).toEqual([
+        { key: "owner", has: true },
+        { key: "sales", has: true },
+        { key: "site_manager", has: true },
+      ]);
+      const manage = await owner.query<{ key: string; operation: string }>(
+        `select r.ready_key as key, g.operation
+           from weft.role_grants g join weft.roles r on r.id = g.role_id
+          where g.company_id = $1 and g.resource = 'contact_status'
+          order by r.ready_key, g.operation`,
+        [company],
+      );
+      expect(manage.rows).toEqual([
+        { key: "owner", operation: "create" },
+        { key: "owner", operation: "update" },
+      ]);
+    } finally {
+      await older.drop();
+    }
+  });
+});
+
+describe("who reads and changes the status", () => {
+  it("is decided per role on the fixture: the owner, the site manager and the salesperson change it; read only reads it; the warehouse does not see it", async () => {
+    const seen: Record<string, unknown> = {};
+    for (const [name, who] of Object.entries(people)) {
+      const view = await readContactStatus(business, COMPANY, who, contacts.anna);
+      seen[name] = view === null ? null : { canSet: view.canSet };
+    }
+    expect(seen).toEqual({
+      marco: { canSet: true },
+      giulia: { canSet: true },
+      luca: null,
+      sara: { canSet: true },
+      bruno: null,
+      carla: { canSet: false },
+    });
+    // The warehouse sees Anna in the list without her status, and no filter
+    // by status finds her for them.
+    const bruno = await readContacts(business, COMPANY, people.bruno, { search: "anna" });
+    expect(bruno.map((row) => ({ name: row.name, status: row.statusId }))).toEqual([
+      { name: "Anna", status: null },
+    ]);
+    expect(bruno[0]?.hidden).toContain("status");
+    expect(
+      await readContacts(business, COMPANY, people.bruno, { statusId: ready.in_contact }),
+    ).toEqual([]);
+
+    // Carla reads it and may not change it: refused before anything runs, no fact.
+    const before = await factCount(people.carla);
+    const denied = await setContactStatus(
+      business,
+      COMPANY,
+      people.carla,
+      contacts.anna,
+      ready.lost,
+    ).catch((caught: unknown) => caught);
+    expect(denied).toBeInstanceOf(ActionDeniedError);
+    expect(await factCount(people.carla)).toBe(before);
+
+    // Sara, site manager at Milano, changes it; the history names her.
+    await setContactStatus(business, COMPANY, people.sara, contacts.anna, ready.new);
+    await setContactStatus(business, COMPANY, people.sara, contacts.anna, ready.in_contact);
+    const history = await historyOf(contacts.anna);
+    expect(history.slice(-2).map((row) => row.by)).toEqual([people.sara.id, people.sara.id]);
+  });
+
+  it("follows the sites of a salesperson: moved to another site, she no longer changes the status of the contacts assigned to her at the old one", async () => {
+    const olga = await newPerson("Olga", "olga@example.test", ["sales"], [sites.milano]);
+    const cliente = await createContact(business, COMPANY, olga, {
+      kind: "person",
+      name: "Cliente di Olga",
+      siteId: sites.milano,
+    });
+    expect(await setContactStatus(business, COMPANY, olga, cliente, ready.in_contact)).toBe(true);
+    for (const moved of [[sites.torino], []]) {
+      await setPersonSites(business, COMPANY, people.marco, olga.id, moved);
+      const where = moved.length === 0 ? "no site" : "Torino";
+      expect(await readContactStatus(business, COMPANY, olga, cliente), where).toBeNull();
+      const before = await factCount(olga);
+      for (const attempt of [
+        () => setContactStatus(business, COMPANY, olga, cliente, ready.lost),
+        () => markContactCustomer(business, COMPANY, olga, cliente),
+      ]) {
+        const denied = await attempt().catch((caught: unknown) => caught);
+        expect(denied, where).toBeInstanceOf(ActionDeniedError);
+      }
+      expect(await factCount(olga), where).toBe(before);
+    }
+    expect(await statusOf(cliente)).toBe(ready.in_contact);
+    // Who reaches the contact by its site still changes it.
+    expect(await setContactStatus(business, COMPANY, people.sara, cliente, ready.lost)).toBe(true);
+    await admin.query("delete from weft.contacts where id = $1", [cliente]);
+  });
+
+  it("refuses a status that is not one of the company's before the call, and the database refuses it too", async () => {
+    const before = await factCount(people.giulia);
+    const unknown = await setContactStatus(
+      business,
+      COMPANY,
+      people.giulia,
+      contacts.anna,
+      randomUUID(),
+    ).catch((caught: unknown) => caught);
+    expect(unknown).toBeInstanceOf(ContactStatusInputError);
+    expect((unknown as ContactStatusInputError).problem).toBe("status");
+    expect(await factCount(people.giulia)).toBe(before);
+    const forced = await setThroughRegistry(people.giulia, contacts.anna, randomUUID()).catch(
+      (caught: unknown) => caught,
+    );
+    expect(forced).toBeInstanceOf(ActionFailedError);
+    expect(causeCode(forced)).toBe("P0002");
+    expect(await statusOf(contacts.anna)).toBe(ready.in_contact);
+  });
+
+  it("is denied as any other call to a session that ends before the database is asked: no change, no fact, no raw error", async () => {
+    const dora = await newPerson("Dora", "dora@example.test", ["sales"], [sites.milano]);
+    const hers = await createContact(business, COMPANY, dora, {
+      kind: "person",
+      name: "Cliente di Dora",
+      siteId: sites.milano,
+    });
+    const before = await factCount(dora);
+    await deactivatePerson(business, COMPANY, people.marco, dora.id);
+    for (const attempt of [
+      () => setContactStatus(business, COMPANY, dora, hers, ready.lost),
+      () => markContactCustomer(business, COMPANY, dora, hers),
+    ]) {
+      const ended = await attempt().catch((caught: unknown) => caught);
+      expect(ended).toBeInstanceOf(ActionDeniedError);
+      expect((ended as ActionDeniedError).reason).toBe("database");
+      expect(errorCode(ended)).toBeUndefined();
+    }
+    expect(await factCount(dora)).toBe(before);
+    expect(await statusOf(hers)).toBe(ready.new);
+    await admin.query("delete from weft.contacts where id = $1", [hers]);
+  });
+});
+
+describe("a contact becomes a customer", () => {
+  it("moves to the first status of type customer, by type and never by label, once: a second call changes nothing", async () => {
+    // Marco renames the ready "customer" status: the type stays.
+    await editContactStatus(business, COMPANY, people.marco, ready.customer, {
+      label: "Cliente fedele",
+      colour: "green",
+    });
+    const renamed = (await statuses()).find((status) => status.id === ready.customer);
+    expect(renamed).toMatchObject({
+      type: "customer",
+      label: "Cliente fedele",
+      readyKey: "customer",
+    });
+
+    const moved = await markContactCustomer(business, COMPANY, people.giulia, contacts.anna);
+    expect(moved).toBe(ready.customer);
+    expect(await statusOf(contacts.anna)).toBe(ready.customer);
+    const history = await historyOf(contacts.anna);
+    expect(history.at(-1)).toMatchObject({
+      from: ready.in_contact,
+      to: ready.customer,
+      by: people.giulia.id,
+    });
+    expect(await factsOf(CONTACT_BECAME_CUSTOMER_REF, contacts.anna)).toEqual([
+      { outcome: "succeeded", actor_name: people.giulia.id, body: null },
+    ]);
+
+    const again = await markContactCustomer(business, COMPANY, people.giulia, contacts.anna);
+    expect(again).toBeNull();
+    expect(await historyOf(contacts.anna)).toEqual(history);
+    expect(await factsOf(CONTACT_BECAME_CUSTOMER_REF, contacts.anna)).toHaveLength(2);
+  });
+
+  it("leaves a contact at a sub-status of type customer where it is", async () => {
+    const abituale = await createContactStatus(business, COMPANY, people.marco, {
+      parentId: ready.customer,
+      label: "Abituale",
+      colour: "teal",
+    });
+    await setContactStatus(business, COMPANY, people.giulia, contacts.anna, abituale);
+    expect(await markContactCustomer(business, COMPANY, people.giulia, contacts.anna)).toBeNull();
+    expect(await statusOf(contacts.anna)).toBe(abituale);
+    // A filter by the customer status takes its sub-statuses.
+    const found = await readContacts(business, COMPANY, people.giulia, {
+      statusId: ready.customer,
+    });
+    expect(found.map((row) => row.name)).toEqual(["Anna"]);
+    expect(await readContacts(business, COMPANY, people.giulia, { statusId: ready.new })).toEqual(
+      [],
+    );
+    await setContactStatus(business, COMPANY, people.giulia, contacts.anna, ready.customer);
+  });
+
+  it("is denied, with no fact, to who may not change the status of that contact", async () => {
+    for (const who of [people.luca, people.carla, people.bruno]) {
+      const before = await factCount(who);
+      const denied = await markContactCustomer(business, COMPANY, who, contacts.anna).catch(
+        (caught: unknown) => caught,
+      );
+      expect(denied).toBeInstanceOf(ActionDeniedError);
+      expect(await factCount(who)).toBe(before);
+    }
+  });
+});
+
+describe("the statuses of the company", () => {
+  it("are read by every person with a full session, first level by position with each one's sub-statuses after it", async () => {
+    const list = await readContactStatuses(business, COMPANY, people.bruno);
+    expect(list.map((status) => status.readyKey ?? status.label)).toEqual([
+      "new",
+      "in_contact",
+      "customer",
+      "Abituale",
+      "lost",
+    ]);
+    expect(list.find((status) => status.label === "Abituale")).toMatchObject({
+      parentId: ready.customer,
+      type: "customer",
+      position: 1,
+    });
+  });
+
+  it("are managed by the owner only: the others are denied before anything runs, with no fact", async () => {
+    expect(await managesContactStatuses(business, COMPANY, people.marco)).toBe(true);
+    for (const who of [people.sara, people.giulia, people.carla]) {
+      expect(await managesContactStatuses(business, COMPANY, who)).toBe(false);
+      const before = await factCount(who);
+      for (const attempt of [
+        () =>
+          createContactStatus(business, COMPANY, who, { type: "lost", label: "X", colour: "red" }),
+        () => editContactStatus(business, COMPANY, who, ready.lost, { label: "X", colour: "red" }),
+        () => moveContactStatus(business, COMPANY, who, ready.lost, "up"),
+      ]) {
+        const denied = await attempt().catch((caught: unknown) => caught);
+        expect(denied).toBeInstanceOf(ActionDeniedError);
+      }
+      expect(await factCount(who)).toBe(before);
+    }
+  });
+
+  it("gain a sub-status of the type of its parent, which is a status of the first level", async () => {
+    const troppoCaro = await createContactStatus(business, COMPANY, people.marco, {
+      parentId: ready.lost,
+      label: "  Troppo\tcaro ",
+      colour: "red",
+    });
+    const added = (await statuses()).find((status) => status.id === troppoCaro);
+    expect(added).toMatchObject({ type: "lost", label: "Troppo caro", parentId: ready.lost });
+    expect(await factsOf(CONTACT_STATUS_CREATED_REF, troppoCaro)).toEqual([
+      { outcome: "succeeded", actor_name: people.marco.id, body: null },
+    ]);
+    // A sub-status of a sub-status, or of a status that is not the company's: no call.
+    for (const parentId of [troppoCaro, randomUUID()]) {
+      const refused = await createContactStatus(business, COMPANY, people.marco, {
+        parentId,
+        label: "Più giù",
+        colour: "red",
+      }).catch((caught: unknown) => caught);
+      expect((refused as ContactStatusInputError).problem).toBe("parent");
+    }
+    // The database refuses the same through the registry, and a type that is not its parent's.
+    for (const [input, code] of [
+      [{ parentId: troppoCaro }, "P0002"],
+      [{ parentId: ready.lost, type: "open" }, "22023"],
+      [{ type: "won" }, "22023"],
+    ] as const) {
+      const forced = await createThroughRegistry(input).catch((caught: unknown) => caught);
+      expect(forced).toBeInstanceOf(ActionFailedError);
+      expect(causeCode(forced)).toBe(code);
+    }
+  });
+
+  it("take only the id the database derives from the seed: an id of another status is refused as any other", async () => {
+    for (const target of [ready.lost, randomUUID()]) {
+      const forced = await createThroughRegistry({ type: "open", label: "Mirato" }, target).catch(
+        (caught: unknown) => caught,
+      );
+      expect(forced).toBeInstanceOf(ActionFailedError);
+      expect(causeCode(forced)).toBe("42501");
+    }
+    expect((await statuses()).some((status) => status.label === "Mirato")).toBe(false);
+  });
+
+  it("are renamed and recoloured without their type changing; the fact keeps what it replaced; a ready one gets its name back", async () => {
+    await editContactStatus(business, COMPANY, people.marco, ready.in_contact, {
+      label: "Contattato",
+      colour: "amber",
+    });
+    let found = (await statuses()).find((status) => status.id === ready.in_contact);
+    expect(found).toMatchObject({ type: "open", label: "Contattato", colour: "amber" });
+    await editContactStatus(business, COMPANY, people.marco, ready.in_contact, {
+      label: "",
+      colour: "teal",
+    });
+    found = (await statuses()).find((status) => status.id === ready.in_contact);
+    expect(found).toMatchObject({
+      type: "open",
+      label: null,
+      colour: "teal",
+      readyKey: "in_contact",
+    });
+    expect(
+      (await factsOf(CONTACT_STATUS_EDITED_REF, ready.in_contact)).map((fact) => fact.body),
+    ).toEqual([{ previous: ["", "teal"] }, { previous: ["Contattato", "amber"] }]);
+    // A status the company added keeps a label of its own.
+    const added = (await statuses()).find((status) => status.label === "Troppo caro");
+    const blank = await editContactStatus(business, COMPANY, people.marco, added?.id as string, {
+      label: " \u0007 ",
+      colour: "red",
+    }).catch((caught: unknown) => caught);
+    expect((blank as ContactStatusInputError).problem).toBe("label");
+    const forced = await performAction(business, {
+      companyId: COMPANY,
+      actor: people.marco,
+      via: "web",
+      action: CONTACT_STATUS_EDITED_REF,
+      target: { kind: "contact_status", id: added?.id as string },
+      input: { label: null, colour: "red" },
+    }).catch((caught: unknown) => caught);
+    expect(causeCode(forced)).toBe("23514");
+  });
+
+  it("count a label in characters the same way in core and in the database, and keep no control character", async () => {
+    const longest = "🪑".repeat(CONTACT_STATUS_LIMITS.label);
+    const id = await createContactStatus(business, COMPANY, people.marco, {
+      type: "open",
+      label: longest,
+      colour: "violet",
+    });
+    expect((await statuses()).find((status) => status.id === id)?.label).toBe(longest);
+    expect(() =>
+      statusCreation({ type: "open", label: `${longest}x`, colour: "violet" }, []),
+    ).toThrow(ContactStatusInputError);
+    for (const label of [`${longest}x`, "Con\u0007campanello"]) {
+      const forced = await createThroughRegistry({ type: "open", label }).catch(
+        (caught: unknown) => caught,
+      );
+      expect(causeCode(forced), label).toBe("23514");
+    }
+  });
+
+  it("move up and down among their siblings only", async () => {
+    const order = async () =>
+      (await statuses())
+        .filter((status) => status.parentId === null)
+        .map((status) => status.readyKey ?? status.label);
+    const before = await order();
+    expect(before.slice(0, 4)).toEqual(["new", "in_contact", "customer", "lost"]);
+    expect(await moveContactStatus(business, COMPANY, people.marco, ready.in_contact, "up")).toBe(
+      true,
+    );
+    expect((await order()).slice(0, 2)).toEqual(["in_contact", "new"]);
+    expect(await moveContactStatus(business, COMPANY, people.marco, ready.in_contact, "up")).toBe(
+      false,
+    );
+    // The first open status is the one new contacts start at.
+    const fresh = await createContact(business, COMPANY, people.giulia, {
+      kind: "person",
+      name: "Nuova",
+      siteId: sites.milano,
+    });
+    expect(await statusOf(fresh)).toBe(ready.in_contact);
+    await moveContactStatus(business, COMPANY, people.marco, ready.in_contact, "down");
+    expect(await order()).toEqual(before);
+    expect(await factsOf(CONTACT_STATUS_MOVED_REF, ready.in_contact)).toHaveLength(3);
+    const wrong = await moveContactStatus(
+      business,
+      COMPANY,
+      people.marco,
+      ready.new,
+      "sideways" as "up",
+    ).catch((caught: unknown) => caught);
+    expect((wrong as ContactStatusInputError).problem).toBe("direction");
+    await admin.query("delete from weft.contacts where id = $1", [fresh]);
+  });
+});

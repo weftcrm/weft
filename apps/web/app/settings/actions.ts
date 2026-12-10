@@ -29,14 +29,23 @@
 // that is not larger, or larger than the disk holds by the latest measurement.
 // When the instance has reached its cap, a team form that would add records is
 // refused with its own reason ("disk_full").
+//
+// The statuses of the contacts (S15): the owner adds a status or a
+// sub-status, renames one or changes its colour, and moves one up or down. They
+// go the same way, in the owner's name through the action registry; the type
+// of a status never changes, and the database refuses a change of it.
 import {
   ActionDeniedError,
   ActionFailedError,
   authoriseDiskCap,
+  ContactStatusInputError,
+  createContactStatus,
   createPerson,
   createSite,
   deactivatePerson,
   EmailTakenError,
+  editContactStatus,
+  moveContactStatus,
   type PersonActor,
   reactivatePerson,
   resetSecondFactor,
@@ -51,6 +60,14 @@ import type pg from "pg";
 import { SETTINGS_PATH, SIGN_IN_PATH, visitorOf } from "../../lib/access";
 import { changeOwnPassword, changeThresholdsAsOwner, unlockAsOwner } from "../../lib/auth";
 import { instanceCompanyId } from "../../lib/company";
+import {
+  readNewStatusForm,
+  readStatusEditForm,
+  readStatusMoveForm,
+  type StatusDone,
+  type StatusError,
+  statusesAnswer,
+} from "../../lib/contact-statuses";
 import { businessPool } from "../../lib/database";
 import {
   type ChangePasswordError,
@@ -277,4 +294,88 @@ export async function authoriseDiskCapAction(form: FormData): Promise<void> {
     outcome = "unavailable";
   }
   return back("disk", outcome);
+}
+
+// The statuses of the contacts (S15).
+
+const backToStatuses = (answer: { done: StatusDone } | { error: StatusError }): never =>
+  redirect(statusesAnswer(answer));
+
+/** Why `caught` refused a form of the statuses; anything else is thrown again. */
+function statusRefusal(caught: unknown): StatusError {
+  if (caught instanceof ActionDeniedError) {
+    if (caught.reason === "disk") return "disk_full";
+    if (caught.reason === "disk_stale") return "disk_stale";
+    return "denied";
+  }
+  if (caught instanceof ContactStatusInputError) {
+    return caught.problem === "contact" ? "failed" : caught.problem;
+  }
+  if (caught instanceof ActionFailedError) {
+    logEvent("statuses.failed", caught);
+    // Admitted, then refused under the team lock: the session ended or the
+    // roles changed while the call ran. Nothing was kept.
+    return (caught.cause as { code?: unknown } | undefined)?.code === "42501" ? "denied" : "failed";
+  }
+  throw caught;
+}
+
+/**
+ * Runs a change of the statuses for the person who sends the form: first who
+ * sends it (a full session; 403 otherwise), then the form as `read` reads it,
+ * then `work` in that person's name; then goes back to Settings.
+ */
+async function statusChange<T>(
+  form: FormData,
+  read: (form: FormData) => { ok: true; value: T } | { ok: false; error: StatusError },
+  done: StatusDone,
+  work: (pool: pg.Pool, companyId: string, actor: PersonActor, value: T) => Promise<unknown>,
+): Promise<never> {
+  const requestHeaders = await headers();
+  await refuseRestricted(requestHeaders);
+  const actor = await requirePerson(requestHeaders);
+  const pool = businessPool();
+  const companyId = instanceCompanyId();
+  if (pool === undefined || companyId === undefined) {
+    logEvent("statuses.unavailable");
+    return backToStatuses({ error: "unavailable" });
+  }
+  const values = read(form);
+  if (!values.ok) return backToStatuses({ error: values.error });
+  let error: StatusError | undefined;
+  try {
+    await work(pool, companyId, actor, values.value);
+  } catch (caught) {
+    error = statusRefusal(caught);
+  }
+  return backToStatuses(error === undefined ? { done } : { error });
+}
+
+/** The owner adds a status of the first level, or a sub-status that takes its parent's type. */
+export async function createStatusAction(form: FormData): Promise<void> {
+  return statusChange(form, readNewStatusForm, "created", (pool, companyId, actor, status) =>
+    createContactStatus(pool, companyId, actor, status),
+  );
+}
+
+/** The owner renames a status or changes its colour; its type stays. */
+export async function editStatusAction(form: FormData): Promise<void> {
+  return statusChange(
+    form,
+    readStatusEditForm,
+    "changed",
+    (pool, companyId, actor, { status, label, colour }) =>
+      editContactStatus(pool, companyId, actor, status, { label, colour }),
+  );
+}
+
+/** The owner moves a status one place up or down among its siblings. */
+export async function moveStatusAction(form: FormData): Promise<void> {
+  return statusChange(
+    form,
+    readStatusMoveForm,
+    "moved",
+    (pool, companyId, actor, { status, direction }) =>
+      moveContactStatus(pool, companyId, actor, status, direction),
+  );
 }
