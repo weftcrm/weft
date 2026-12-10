@@ -131,6 +131,7 @@ export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Obje
     // 0017_duplicates: the pass clears the duplicate checks of the company
     // that left their window.
     "function weft.sweep_duplicate_checks(): EXECUTE",
+    "function weft.sweep_task_snapshots(): EXECUTE",
     // 0008_password_reset: the job of a reset request issues the link and
     // writes its mail, only through this function.
     "function weft.issue_password_reset(p_job_id uuid, p_owner text, p_attempt integer, p_reset_id uuid, p_token_hash bytea, p_valid_minutes integer, p_max_age_minutes integer): EXECUTE",

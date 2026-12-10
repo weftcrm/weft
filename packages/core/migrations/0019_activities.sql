@@ -228,6 +228,7 @@ create table weft.task_changes (
   contact_id uuid not null,
   origin_id uuid not null,
   before_row jsonb,
+  expires_at timestamptz not null,
   unique (company_id, id),
   foreign key (company_id, id) references weft.audit_facts (company_id, id)
     on delete cascade deferrable initially deferred,
@@ -235,11 +236,38 @@ create table weft.task_changes (
   foreign key (company_id, origin_id) references weft.contacts (company_id, id)
 );
 create index task_changes_latest on weft.task_changes (company_id, task_id, seq desc);
+create index task_changes_snapshot_expiry on weft.task_changes (company_id, expires_at, id)
+  where before_row is not null;
 alter table weft.task_changes enable row level security;
 alter table weft.task_changes force row level security;
 create policy task_changes_tenant on weft.task_changes
   using (company_id = weft.current_company_id())
   with check (company_id = weft.current_company_id());
+
+-- Only the private snapshot expires. Keep the revision marker so that an
+-- expired newer deletion can never make an older change current again.
+create function weft.sweep_task_snapshots() returns integer
+  language plpgsql volatile security definer set search_path = ''
+  as $$
+  declare
+    company pg_catalog.uuid := weft.require_company();
+    cleared pg_catalog.int4;
+  begin
+    with expired as (
+      select h.id from weft.task_changes h
+       where h.company_id = company and h.expires_at <= pg_catalog.statement_timestamp()
+         and h.before_row is not null
+       order by h.expires_at, h.id limit 100
+       for update skip locked
+    )
+    update weft.task_changes h set before_row = null
+      from expired e where h.id = e.id;
+    get diagnostics cleared = row_count;
+    return cleared;
+  end
+  $$;
+revoke all on function weft.sweep_task_snapshots() from public;
+grant execute on function weft.sweep_task_snapshots() to weft_jobs;
 
 insert into weft_meta.actions
   (action_id, action_version, target_kind, allow_system, keep_days, grant_resource,
@@ -275,6 +303,7 @@ create function weft.contact_change_task(
     task pg_catalog.uuid := p_task;
     origin pg_catalog.uuid;
     active_revision pg_catalog.uuid;
+    cutoff pg_catalog.timestamptz;
     inverse pg_catalog.text[] := array[p_call::pg_catalog.text, p_operation];
   begin
     if p_revision is null or p_operation is null
@@ -287,10 +316,12 @@ create function weft.contact_change_task(
     end if;
 
     if p_operation = 'undo' then
+      cutoff := pg_catalog.clock_timestamp();
       select h.* into change from weft.task_changes h
        where h.company_id = company and h.id = p_revision and h.contact_id = p_contact
+         and h.before_row is not null and h.expires_at > cutoff
          and exists (select from weft.audit_content ac
-           where ac.company_id = company and ac.fact_id = h.id and ac.expires_at > statement_timestamp());
+           where ac.company_id = company and ac.fact_id = h.id and ac.expires_at > cutoff);
       task := change.task_id;
     end if;
     -- The team lock serializes task changes and contact merges. Read the
@@ -317,7 +348,7 @@ create function weft.contact_change_task(
     replacement := prior;
     case p_operation
       when 'undo' then
-        replacement := jsonb_populate_record(null::weft.activities, change.before_row);
+        replacement := jsonb_populate_record(null::weft.activities, nullif(change.before_row, 'null'::jsonb));
       when 'complete' then
         replacement.completed := true;
       when 'edit' then
@@ -338,8 +369,17 @@ create function weft.contact_change_task(
       raise exception 'activity target denied' using errcode = '42501';
     end if;
 
-    insert into weft.task_changes (company_id, id, task_id, contact_id, origin_id, before_row)
-    values (company, p_call, task, p_contact, origin, case when prior.id is not null then to_jsonb(prior) end);
+    -- Use the same transaction time and registered retention as the audit
+    -- body written at the end of this call. JSON null means the task was
+    -- absent. SQL NULL means cleanup scrubbed the snapshot.
+    insert into weft.task_changes (company_id, id, task_id, contact_id, origin_id, before_row, expires_at)
+    select company, p_call, task, p_contact, origin,
+           case when prior.id is not null then to_jsonb(prior) else 'null'::jsonb end,
+           ((pg_catalog.now() at time zone 'UTC') + pg_catalog.make_interval(days => a.keep_days))
+             at time zone 'UTC'
+      from weft.team_effects e join weft_meta.actions a
+        on a.action_id = e.action_id and a.action_version = e.action_version
+     where e.company_id = company and e.id = p_call;
     if replacement.id is null then
       delete from weft.activities a where a.company_id = company and a.id = task;
     elsif prior.id is null then
@@ -655,7 +695,9 @@ create or replace function weft.merge_move_digest(p_kind text, p_row uuid) retur
       when 'status_change' then
         select pg_catalog.to_jsonb(h) into found from weft.contact_status_changes h where h.id = p_row;
       when 'activity' then
-        select pg_catalog.to_jsonb(a) into found from weft.activities a where a.id = p_row;
+        -- A fresh revision rejects stale task forms. It does not change the
+        -- contents that a merge must be able to give back.
+        select pg_catalog.to_jsonb(a) - 'revision' into found from weft.activities a where a.id = p_row;
       else
         return null;
     end case;
@@ -670,8 +712,8 @@ create or replace function weft.merge_move_digest(p_kind text, p_row uuid) retur
 
 
 
--- Check both endpoints with one bundle, including the activities field
--- when the merge contract requires it.
+-- Use the same grants for every pair. A probe of merge or undo must not
+-- answer differently when there are activities the caller cannot read.
 create function weft.contact_activity_merge_fields(
   p_person uuid, survivor weft.contacts, absorbed weft.contacts, fields text[]
 ) returns boolean
@@ -695,7 +737,7 @@ create or replace function weft.contact_merge_allowed(p_person uuid, p_survivor 
   set search_path = ''
   as $$
   declare
-    fields pg_catalog.text[] := weft.contact_all_fields();
+    fields pg_catalog.text[] := weft.contact_all_fields() || '{activities}'::text[];
     survivor weft.contacts%rowtype;
     absorbed weft.contacts%rowtype;
   begin
@@ -710,14 +752,7 @@ create or replace function weft.contact_merge_allowed(p_person uuid, p_survivor 
     if not found then
       return false;
     end if;
-    if not weft.contact_activity_merge_fields(p_person, survivor, absorbed, fields) then
-      return false;
-    end if;
-    if exists (select from weft.activities a where a.company_id = survivor.company_id
-      and a.contact_id in (p_survivor, p_absorbed)) then
-      return weft.contact_activity_merge_fields(p_person, survivor, absorbed, fields || '{activities}'::text[]);
-    end if;
-    return true;
+    return weft.contact_activity_merge_fields(p_person, survivor, absorbed, fields);
   end
   $$;
 
@@ -729,7 +764,7 @@ create or replace function weft.contact_undo_permitted(p_person uuid, p_survivor
   set search_path = ''
   as $$
   declare
-    fields pg_catalog.text[] := weft.contact_all_fields();
+    fields pg_catalog.text[] := weft.contact_all_fields() || '{activities}'::text[];
     survivor weft.contacts%rowtype;
     absorbed weft.contacts%rowtype;
     latest weft.contact_merges%rowtype;
@@ -754,11 +789,6 @@ create or replace function weft.contact_undo_permitted(p_person uuid, p_survivor
       return null;
     end if;
     if not weft.contact_activity_merge_fields(p_person, survivor, absorbed, fields) then
-      return null;
-    end if;
-    if exists (select from weft.contact_merge_moves v where v.company_id = latest.company_id
-      and v.merge_id = latest.id and v.kind = 'activity')
-      and not weft.contact_activity_merge_fields(p_person, survivor, absorbed, fields || '{activities}'::text[]) then
       return null;
     end if;
     return latest;

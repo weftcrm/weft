@@ -21,8 +21,10 @@ import {
   RUNTIME_ROLE,
   readAgenda,
   readContactActivities,
+  readContactMerges,
   readContactRelations,
   readRoles,
+  runOnce,
   setPersonRoles,
   setPersonSites,
   unmergeContacts,
@@ -580,16 +582,26 @@ it("requires activity grants for a merge or undo that moves activities", async (
     name: "Paolo Esempio",
     siteId: milano,
   });
-  await mergeContacts(business, company, merger, third, other);
-  await unmergeContacts(business, company, merger, third, other);
-  await addContactActivity(business, company, owner, other, { ...call, title: "Richiamo" });
-  await expect(mergeContacts(business, company, merger, third, other)).rejects.toMatchObject({
-    problem: "merge",
-  });
+  const refuse = () =>
+    expect(mergeContacts(business, company, merger, third, other)).rejects.toMatchObject({
+      problem: "merge",
+    });
+  const refuseUndo = () =>
+    expect(unmergeContacts(business, company, merger, third, other)).rejects.toMatchObject({
+      problem: "merge",
+    });
+
+  expect(await activities(merger, other)).toBeNull();
+  await refuse();
   await mergeContacts(business, company, owner, third, other);
-  await expect(unmergeContacts(business, company, merger, third, other)).rejects.toMatchObject({
-    problem: "merge",
-  });
+  await refuseUndo();
+  await unmergeContacts(business, company, owner, third, other);
+
+  await addContactActivity(business, company, owner, other, { ...call, title: "Richiamo" });
+  expect(await activities(merger, other)).toBeNull();
+  await refuse();
+  await mergeContacts(business, company, owner, third, other);
+  await refuseUndo();
   await unmergeContacts(business, company, owner, third, other);
   expect((await activities(owner, other))?.rows.map(({ title }) => title)).toEqual(["Richiamo"]);
 });
@@ -759,4 +771,260 @@ it("audits revision-checked task completion, editing, reassignment, deletion and
       }),
     ),
   );
+});
+
+it("guards moved task writes and lets merge undo resume when the task contents match", async () => {
+  const absorbed = await createContact(business, company, giulia, {
+    kind: "person",
+    name: "Anna Origine",
+    siteId: milano,
+  });
+  const survivor = await createContact(business, company, luca, {
+    kind: "person",
+    name: "Paolo Destinazione",
+    siteId: torino,
+  });
+  await addContactActivity(business, company, giulia, absorbed, {
+    ...call,
+    kind: "task",
+    title: "Portare campioni",
+    assignee: luca.id,
+  });
+  const original = (await activities(owner, absorbed))?.rows[0];
+  if (!original?.revision) throw new Error("missing moved task fixture");
+  await mergeContacts(business, company, owner, survivor, absorbed);
+  const moved = { ...original, contactId: survivor, contactName: "Paolo Destinazione" };
+  expect((await activities(owner, survivor))?.rows).toEqual([moved]);
+  expect((await activities(luca, survivor))?.editableTasks).toEqual([]);
+  const complete = {
+    operation: "complete",
+    task: original.id,
+    revision: original.revision,
+  } as const;
+  await expect(
+    changeContactTask(business, company, luca, survivor, complete),
+  ).rejects.toMatchObject({ reason: "database" });
+  expect((await activities(owner, survivor))?.rows).toEqual([moved]);
+
+  const changed = await changeContactTask(business, company, owner, survivor, complete);
+  expect((await activities(owner, survivor))?.rows).toEqual([
+    { ...moved, completed: true, revision: changed },
+  ]);
+  await expect(unmergeContacts(business, company, owner, survivor, absorbed)).rejects.toMatchObject(
+    { problem: "merge" },
+  );
+  const restored = await changeContactTask(business, company, owner, survivor, {
+    operation: "undo",
+    revision: changed,
+  });
+  expect((await activities(owner, survivor))?.rows).toEqual([{ ...moved, revision: restored }]);
+  expect(
+    (await readContactMerges(business, company, owner, survivor)).map(({ canUndo }) => canUndo),
+  ).toEqual([true]);
+  await expect(
+    changeContactTask(business, company, owner, survivor, complete),
+  ).rejects.toMatchObject({ reason: "database" });
+
+  const deleted = await changeContactTask(business, company, owner, survivor, {
+    operation: "delete",
+    task: original.id,
+    revision: restored,
+  });
+  await expect(unmergeContacts(business, company, owner, survivor, absorbed)).rejects.toMatchObject(
+    { problem: "merge" },
+  );
+  const undeleted = await changeContactTask(business, company, owner, survivor, {
+    operation: "undo",
+    revision: deleted,
+  });
+  expect((await activities(owner, survivor))?.rows).toEqual([{ ...moved, revision: undeleted }]);
+  const origin = await admin.query("select origin_id from weft.activities where id = $1", [
+    original.id,
+  ]);
+  expect(origin.rows).toEqual([{ origin_id: absorbed }]);
+  await unmergeContacts(business, company, owner, survivor, absorbed);
+  expect((await activities(owner, absorbed))?.rows).toEqual([{ ...original, revision: undeleted }]);
+  expect((await activities(owner, survivor))?.rows).toEqual([]);
+});
+
+it("refuses stale task writes, other activity kinds, invalid assignees and DST gaps", async () => {
+  const role = await newRole("Compiti della sede", [
+    ["contact", "read", ["activities", "name"], "all"],
+    ["contact", "update", ["activities"], "all"],
+    ["user", "read", ["name"], "site"],
+  ]);
+  const editor = await newPerson("Sara", [role], [milano]);
+  const colleague = await newPerson("Dario", [], [milano]);
+  const hidden = await newPerson("Lea", [], [torino]);
+  const contact = await createContact(business, company, owner, {
+    kind: "person",
+    name: "Anna Verifica",
+    siteId: milano,
+  });
+  const change = (input: Parameters<typeof changeContactTask>[4]) =>
+    changeContactTask(business, company, editor, contact, input);
+  const denied = async (input: Parameters<typeof changeContactTask>[4]) => {
+    const error = await change(input).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(ActionDeniedError);
+    expect(error).toMatchObject({ reason: "database" });
+  };
+
+  await addContactActivity(business, company, editor, contact, {
+    ...call,
+    kind: "task",
+    title: "Attività da verificare",
+    assignee: colleague.id,
+  });
+  await addContactActivity(business, company, editor, contact, { ...call, kind: "call" });
+  await addContactActivity(business, company, editor, contact, { ...call, kind: "meeting" });
+  const starting = (await activities(editor, contact))?.rows ?? [];
+  const task = starting.find(({ kind }) => kind === "task");
+  if (!task?.revision || starting.length !== 3) throw new Error("missing activity fixtures");
+  const target = { task: task.id, revision: task.revision };
+  const changed = await change({ ...target, operation: "reassign", assignee: editor.id });
+  for (const attempt of [
+    { ...target, operation: "complete" },
+    { ...target, operation: "edit", title: "Altro titolo", localTime: LOCAL },
+    { ...target, operation: "reassign", assignee: editor.id },
+    { ...target, operation: "delete" },
+  ] as const) {
+    await denied(attempt);
+  }
+  for (const row of starting.filter(({ kind }) => kind !== "task")) {
+    await denied({ operation: "complete", task: row.id, revision: row.id });
+  }
+  await admin.query("update weft_auth.users set deactivated_at = now() where id = $1", [
+    colleague.id,
+  ]);
+  for (const assignee of [colleague.id, hidden.id]) {
+    await denied({ ...target, operation: "reassign", assignee, revision: changed });
+  }
+  await denied({ operation: "undo", revision: changed });
+  await expect(
+    change({
+      ...target,
+      operation: "edit",
+      revision: changed,
+      title: task.title,
+      localTime: "2037-03-29T02:30",
+    }),
+  ).rejects.toEqual(new ActivityInputError("time"));
+  expect((await activities(editor, contact))?.rows).toEqual(
+    starting.map((row) =>
+      row.id === task.id ? { ...row, revision: changed, assigneeName: "Sara" } : row,
+    ),
+  );
+});
+
+it("clears expired task snapshots in bounded jobs passes even when work is refused", async () => {
+  const contact = await createContact(business, company, owner, {
+    kind: "person",
+    name: "Anna Archivio",
+    siteId: milano,
+  });
+  await addContactActivity(business, company, owner, contact, {
+    ...call,
+    kind: "task",
+    assignee: owner.id,
+    title: "Preparare il riepilogo",
+  });
+  const row = (await activities(owner, contact))?.rows[0];
+  if (!row?.revision) throw new Error("missing task fixture");
+  const live = await changeContactTask(business, company, owner, contact, {
+    task: row.id,
+    revision: row.revision,
+    operation: "delete",
+  });
+  // Seed the same snapshot with expired audit bodies and distinct revisions.
+  // The unexpired original remains a real, reversible deletion.
+  await admin.query(
+    `with expired as (
+       insert into weft.audit_facts
+         (company_id, id, occurred_at, outcome, actor_kind, actor_name, via, action_id,
+          action_version, target_kind, target_id)
+       select f.company_id, gen_random_uuid(), '2000-01-01 00:00Z', f.outcome,
+              f.actor_kind, f.actor_name, f.via, f.action_id, f.action_version, f.target_kind, f.target_id
+         from weft.audit_facts f cross join generate_series(1, 101) where f.id = $1
+       returning company_id, id
+     ), contents as (
+       insert into weft.audit_content (company_id, fact_id, body, created_at, expires_at)
+       select company_id, id, '{}'::jsonb, '2000-01-01 00:00Z', '2000-12-31 00:00Z'
+         from expired
+       returning fact_id, expires_at
+     )
+     insert into weft.task_changes overriding system value
+     select (jsonb_populate_record(h, jsonb_build_object(
+       'id', c.fact_id, 'seq', -row_number() over (order by c.fact_id), 'expires_at', c.expires_at
+     ))).*
+       from weft.task_changes h cross join contents c where h.id = $1`,
+    [live],
+  );
+  const remaining = () =>
+    admin.query(
+      `select count(*) filter (where id <> $1 and before_row is not null)::integer as expired,
+            count(*) filter (where id <> $1)::integer as markers,
+            bool_or(id = $1 and before_row is not null) as live
+       from weft.task_changes where task_id = $2`,
+      [live, row.id],
+    );
+  const refusedJob = await admin.query<{ id: string }>(
+    "insert into weft.jobs (company_id, kind, payload, state) values ($1, 'test.refusal', '{}', 'queued') returning id",
+    [company],
+  );
+  const jobs = new pg.Pool({ connectionString: database.urlFor(JOBS_ROLE) });
+  try {
+    expect((await remaining()).rows).toEqual([{ expired: 101, markers: 101, live: true }]);
+    await expect(
+      runOnce(jobs, company, {
+        afterClaim: async (job) => {
+          expect(job.id).toBe(refusedJob.rows[0]?.id);
+          throw new Error("fixture work refused");
+        },
+      }),
+    ).rejects.toThrow("fixture work refused");
+    expect((await remaining()).rows).toEqual([{ expired: 1, markers: 101, live: true }]);
+    await runOnce(jobs, company, { stopAfterClaim: true });
+    expect((await remaining()).rows).toEqual([{ expired: 0, markers: 101, live: true }]);
+    const aligned = await admin.query(
+      `select (to_jsonb(h)->>'expires_at')::timestamptz = ac.expires_at as aligned
+         from weft.task_changes h join weft.audit_content ac on ac.fact_id = h.id where h.id = $1`,
+      [live],
+    );
+    expect(aligned.rows).toEqual([{ aligned: true }]);
+    const undo = await changeContactTask(business, company, owner, contact, {
+      operation: "undo",
+      revision: live,
+    });
+    expect((await activities(owner, contact))?.rows).toEqual([{ ...row, revision: undo }]);
+    const removedAgain = await changeContactTask(business, company, owner, contact, {
+      operation: "undo",
+      revision: undo,
+    });
+    expect((await activities(owner, contact))?.rows).toEqual([]);
+    const reopened = await changeContactTask(business, company, owner, contact, {
+      operation: "undo",
+      revision: removedAgain,
+    });
+    expect((await activities(owner, contact))?.rows).toEqual([{ ...row, revision: reopened }]);
+
+    // A snapshot can be scrubbed while an undo request is starting. An
+    // absent snapshot must never be treated as an inverse that deletes a row.
+    const completed = await changeContactTask(business, company, owner, contact, {
+      operation: "complete",
+      task: row.id,
+      revision: reopened,
+    });
+    await admin.query("update weft.task_changes set before_row = null where id = $1", [completed]);
+    await expect(
+      changeContactTask(business, company, owner, contact, {
+        operation: "undo",
+        revision: completed,
+      }),
+    ).rejects.toMatchObject({ reason: "database" });
+    expect((await activities(owner, contact))?.rows).toEqual([
+      { ...row, completed: true, revision: completed },
+    ]);
+  } finally {
+    await jobs.end();
+  }
 });
