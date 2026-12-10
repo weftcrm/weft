@@ -374,10 +374,12 @@ describe("duplicate demo", () => {
     expect(await readContactDuplicates(business, COMPANY, people.luca, contacts.lucaAnna)).toEqual({
       seen: [],
       elsewhere: { siteName: "Milano", assigneeName: "Giulia" },
+      limited: false,
     });
     expect(await readContactDuplicates(business, COMPANY, people.giulia, contacts.anna)).toEqual({
       seen: [],
       elsewhere: { siteName: "Torino", assigneeName: "Luca" },
+      limited: false,
     });
     expect(await readContactDuplicates(business, COMPANY, people.marco, contacts.anna)).toEqual({
       seen: [
@@ -390,11 +392,12 @@ describe("duplicate demo", () => {
         },
       ],
       elsewhere: null,
+      limited: false,
     });
     // A contact out of reach has no duplicates to read.
     expect(
       await readContactDuplicates(business, COMPANY, people.giulia, contacts.lucaAnna),
-    ).toEqual({ seen: [], elsewhere: null });
+    ).toEqual({ seen: [], elsewhere: null, limited: false });
   });
 });
 
@@ -650,6 +653,7 @@ describe("the narrow grant", () => {
     expect(await readContactDuplicates(business, COMPANY, people.bruno, contacts.anna)).toEqual({
       seen: [],
       elsewhere: null,
+      limited: false,
     });
     // Sara, site manager at Milano, reads and updates both Milano contacts,
     // and learns of Luca's Anna only that it is at Torino with Luca.
@@ -664,6 +668,7 @@ describe("the narrow grant", () => {
         },
       ],
       elsewhere: { siteName: "Torino", assigneeName: "Luca" },
+      limited: false,
     });
   });
 });
@@ -698,6 +703,7 @@ describe("the budget of duplicate checks", () => {
       "id",
       "person",
       "checked_at",
+      "contact_id",
     ]);
     await admin.query(
       `update weft.duplicate_checks set checked_at = now() - make_interval(mins => $2)
@@ -741,7 +747,7 @@ describe("a merge of two contacts", () => {
   };
   let laterNote = "";
 
-  it("Marco merges Luca's Anna into Giulia's: channels, notes, history and shares move, Luca's reads as missing, and the fact keeps it", async () => {
+  it("Marco merges Luca's Anna into Giulia's: channels, notes and history move, shares stay with Luca's, Luca's reads as missing, and the fact keeps it", async () => {
     const statuses = await readContactStatuses(business, COMPANY, people.marco);
     const inContact = statuses.find((status) => status.readyKey === "in_contact")?.id as string;
     await addContactNote(business, COMPANY, people.luca, contacts.lucaAnna, "Chiamata da Torino");
@@ -775,7 +781,9 @@ describe("a merge of two contacts", () => {
     );
     expect(after.notes).toEqual([...before.survivor.notes, ...before.absorbed.notes].sort());
     expect(after.history).toEqual([...before.survivor.history, ...before.absorbed.history].sort());
-    expect(after.shares).toEqual([people.carla.id]);
+    // A share gives access to the one contact it names: it stays with Luca's
+    // Anna, and the one that stays is shared with no one more.
+    expect(after.shares).toEqual(before.survivor.shares);
     expect(left).toEqual({
       channels: left.channels,
       notes: [],
@@ -791,9 +799,16 @@ describe("a merge of two contacts", () => {
       "Chiamata da Torino",
       "Prima visita",
     ]);
-    expect(
-      (await readContactStatus(business, COMPANY, people.marco, contacts.anna))?.statusId,
-    ).toBe(survivorStatus);
+    const status = await readContactStatus(business, COMPANY, people.marco, contacts.anna);
+    expect(status?.statusId).toBe(survivorStatus);
+    // The changes that came with Luca's Anna say so; Giulia's Anna's own do not.
+    expect(status?.history.map((change) => [change.id, change.merged]).sort()).toEqual(
+      [
+        ...before.survivor.history.map((id) => [id, false]),
+        ...before.absorbed.history.map((id) => [id, true]),
+      ].sort(),
+    );
+    expect(before.absorbed.history).toHaveLength(1);
     for (const who of [people.marco, people.luca]) {
       expect(await readContact(business, COMPANY, who, contacts.lucaAnna)).toBeNull();
       expect((await readContacts(business, COMPANY, who)).map((row) => row.id)).not.toContain(
@@ -801,8 +816,6 @@ describe("a merge of two contacts", () => {
       );
     }
     expect(await keysOf(contacts.lucaAnna)).toEqual([]);
-    // Carla, who was shared Luca's Anna, is now shared the one that stays.
-    expect((await readContact(business, COMPANY, people.carla, contacts.anna))?.name).toBe("Anna");
 
     expect(await factsOf(CONTACT_MERGED_REF, contacts.anna)).toEqual([
       {
@@ -834,7 +847,7 @@ describe("a merge of two contacts", () => {
     await addContactNote(business, COMPANY, people.marco, contacts.anna, laterNote);
   });
 
-  it("is undone exactly: what moved goes back, the shares it added go, and what came later stays", async () => {
+  it("is undone exactly: what moved goes back, as it was, and what came later stays", async () => {
     await unmergeContacts(business, COMPANY, people.marco, contacts.anna, contacts.lucaAnna);
     expect(await mergedInto(contacts.lucaAnna)).toBeNull();
     expect(await holdings(contacts.lucaAnna)).toEqual(before.absorbed);
@@ -846,6 +859,11 @@ describe("a merge of two contacts", () => {
     expect(
       (await readContact(business, COMPANY, people.luca, contacts.lucaAnna))?.notes,
     ).toHaveLength(1);
+    expect(
+      (await readContactStatus(business, COMPANY, people.luca, contacts.lucaAnna))?.history.map(
+        (change) => change.merged,
+      ),
+    ).toEqual([false]);
     expect(await keysOf(contacts.lucaAnna)).toEqual([
       `email:${ANNA_EMAIL}`,
       "name:anna",
@@ -970,7 +988,7 @@ describe("a merge of two contacts", () => {
       ]),
     ).toEqual([
       ["Bottega Due", true],
-      ["Bottega Uno", false],
+      [null, false],
     ]);
     const early = await unmergeContacts(business, COMPANY, people.marco, stays, first).catch(
       (caught: unknown) => caught,
@@ -993,6 +1011,7 @@ describe("a merge of two contacts", () => {
     expect(await readContactDuplicates(business, COMPANY, people.marco, first)).toEqual({
       seen: [],
       elsewhere: null,
+      limited: false,
     });
     expect(await readContactStatus(business, COMPANY, people.marco, first)).toBeNull();
 
@@ -1000,6 +1019,463 @@ describe("a merge of two contacts", () => {
     await unmergeContacts(business, COMPANY, people.marco, stays, first);
     expect(await readContactMerges(business, COMPANY, people.marco, stays)).toEqual([]);
     expect((await readContact(business, COMPANY, people.marco, first))?.name).toBe("Bottega Uno");
+  });
+});
+
+describe("the budget on the page of a contact", () => {
+  /** How many checks of `who` the budget holds now. */
+  async function spent(who: PersonActor): Promise<number> {
+    const found = await admin.query<{ n: number }>(
+      "select count(*)::integer as n from weft.duplicate_checks where person = $1",
+      [who.id],
+    );
+    return found.rows[0]?.n ?? -1;
+  }
+
+  it("spends a unit of the person's budget when the page may name a contact they do not see, once per contact and its values; past it the page reads without that line", async () => {
+    const fede = await newPerson("Fede", "fede@example.test", ["sales"], [sites.torino]);
+    const hint = { siteName: "Milano", assigneeName: "Giulia" };
+    // Fede adds a contact with values of her choice, and opens its page.
+    const mine = await createContact(business, COMPANY, fede, {
+      kind: "person",
+      name: "Anna",
+      email: ANNA_EMAIL,
+      siteId: sites.torino,
+    });
+    expect(await readContactDuplicates(business, COMPANY, fede, mine)).toEqual({
+      seen: [],
+      elsewhere: hint,
+      limited: false,
+    });
+    expect(await spent(fede)).toBe(1);
+    // The same page with the same values again: nothing more.
+    await readContactDuplicates(business, COMPANY, fede, mine);
+    expect(await spent(fede)).toBe(1);
+    // New values on the contact: a new unit.
+    await asMigrator(
+      `insert into weft.contact_channels (company_id, contact_id, kind, value)
+       values ($1, $2, 'phone', '+39 011 222 3333')`,
+      [COMPANY, mine],
+    );
+    expect(await readContactDuplicates(business, COMPANY, fede, mine)).toMatchObject({
+      elsewhere: hint,
+    });
+    expect(await spent(fede)).toBe(2);
+    // The form's checks spend the same budget.
+    for (let i = 2; i < DUPLICATE_CHECK_BUDGET.checks; i++) {
+      const answer = await checkContactDuplicates(business, COMPANY, fede, { name: `Prova ${i}` });
+      expect(answer.state).toBe("checked");
+    }
+    // Past it, a new contact with chosen values tells nothing of the others,
+    // and still reads.
+    const probe = await createContact(business, COMPANY, fede, {
+      kind: "person",
+      name: "Anna",
+      phone: ANNA_PHONE,
+      siteId: sites.torino,
+    });
+    expect(await readContactDuplicates(business, COMPANY, fede, probe)).toEqual({
+      seen: [],
+      elsewhere: null,
+      limited: true,
+    });
+    expect(await spent(fede)).toBe(DUPLICATE_CHECK_BUDGET.checks);
+    const read = await readContact(business, COMPANY, fede, probe);
+    expect(read?.name).toBe("Anna");
+    expect(read?.channels.map((channel) => channel.value)).toEqual([ANNA_PHONE]);
+    // A page she read with these values already says what it said.
+    expect(await readContactDuplicates(business, COMPANY, fede, mine)).toEqual({
+      seen: [],
+      elsewhere: hint,
+      limited: false,
+    });
+    // Once the window opens again, the new page names the other Anna.
+    await freshBudget(fede);
+    expect(await readContactDuplicates(business, COMPANY, fede, probe)).toEqual({
+      seen: [],
+      elsewhere: hint,
+      limited: false,
+    });
+  });
+
+  it("spends nothing for a person who may learn nothing of a contact they do not see, or who sees every contact", async () => {
+    await freshBudget(people.bruno);
+    await freshBudget(people.marco);
+    expect(await readContactDuplicates(business, COMPANY, people.bruno, contacts.anna)).toEqual({
+      seen: [],
+      elsewhere: null,
+      limited: false,
+    });
+    expect(
+      (await readContactDuplicates(business, COMPANY, people.marco, contacts.anna)).seen.length,
+    ).toBeGreaterThan(0);
+    expect(await spent(people.bruno)).toBe(0);
+    expect(await spent(people.marco)).toBe(0);
+  });
+
+  it("is one for every session of a person: two sessions spend it and run out together", async () => {
+    const gina = await newPerson("Gina", "gina@example.test", ["sales"], [sites.torino]);
+    const other = await signedIn(gina.id);
+    expect(other.session).not.toBe(gina.session);
+    for (let i = 0; i < DUPLICATE_CHECK_BUDGET.checks; i++) {
+      const who = i % 2 === 0 ? gina : other;
+      const answer = await checkContactDuplicates(business, COMPANY, who, { name: `Prova ${i}` });
+      expect(answer.state).toBe("checked");
+    }
+    const mine = await createContact(business, COMPANY, other, {
+      kind: "person",
+      name: "Anna",
+      siteId: sites.torino,
+    });
+    for (const who of [gina, other]) {
+      expect(await checkContactDuplicates(business, COMPANY, who, { name: "Anna" })).toEqual({
+        state: "limited",
+      });
+      expect(await readContactDuplicates(business, COMPANY, who, mine)).toEqual({
+        seen: [],
+        elsewhere: null,
+        limited: true,
+      });
+    }
+    expect(await spent(gina)).toBe(DUPLICATE_CHECK_BUDGET.checks);
+  });
+});
+
+describe("a name as the form writes it", () => {
+  it("is compared the same on the check, on creation and on the page: a tab or another space between words is one space", async () => {
+    await freshBudget(people.giulia);
+    const first = await createContact(business, COMPANY, people.giulia, {
+      kind: "company",
+      name: "Gamma\tDelta",
+      siteId: sites.milano,
+    });
+    expect((await readContact(business, COMPANY, people.giulia, first))?.name).toBe("Gamma Delta");
+    for (const name of ["Gamma\tDelta", "Gamma\u1680Delta", " Gamma\u2003 Delta ", "gamma delta"]) {
+      expect(
+        await checkContactDuplicates(business, COMPANY, people.giulia, { name }),
+        JSON.stringify(name),
+      ).toMatchObject({ state: "checked", seen: [{ id: first, name: "Gamma Delta" }] });
+      // The database alone keys the value as typed the same way.
+      expect(
+        (await rawCheck(people.giulia, name, null, null)).map((row) => row.contact_id),
+        JSON.stringify(name),
+      ).toEqual([first]);
+    }
+    const second = await createContact(business, COMPANY, people.giulia, {
+      kind: "company",
+      name: "Gamma\u1680Delta",
+      siteId: sites.milano,
+    });
+    expect((await readContact(business, COMPANY, people.giulia, second))?.name).toBe("Gamma Delta");
+    for (const [page, other] of [
+      [first, second],
+      [second, first],
+    ] as const) {
+      expect(await readContactDuplicates(business, COMPANY, people.giulia, page)).toMatchObject({
+        seen: [{ id: other, name: "Gamma Delta" }],
+        elsewhere: null,
+      });
+    }
+    // A name the form refuses is not compared.
+    expect(
+      await checkContactDuplicates(business, COMPANY, people.giulia, { name: "Gamma\u0085Delta" }),
+    ).toEqual({ state: "checked", seen: [], elsewhere: null });
+  });
+});
+
+describe("what a merge moves and who learns of it", () => {
+  const make = (name: string, extra: { phone?: string; site?: string } = {}) =>
+    createContact(business, COMPANY, people.marco, {
+      kind: "company",
+      name,
+      siteId: extra.site ?? sites.milano,
+      ...(extra.phone === undefined ? {} : { phone: extra.phone }),
+    });
+
+  /** Refused straight through the registry, inside the call. */
+  async function refusedInside(
+    who: PersonActor,
+    action: string,
+    survivor: string,
+    absorbed: string,
+  ): Promise<void> {
+    const forced = await performAction(business, {
+      companyId: COMPANY,
+      actor: who,
+      via: "web",
+      action,
+      target: { kind: "contact", id: survivor },
+      input: { absorbedId: absorbed },
+    }).catch((caught: unknown) => caught);
+    expect(forced).toBeInstanceOf(ActionFailedError);
+    expect(causeCode(forced)).toBe("42501");
+  }
+
+  it("never widens access: a person shared the absorbed contact gains nothing of the one that stays, and has it back on undo", async () => {
+    const stays = await make("Officina Esempio");
+    const absorbed = await make("Officina Esempio Due");
+    await asMigrator(
+      `insert into weft.record_shares (company_id, resource, record_id, user_id, shared_by)
+       values ($1, 'contact', $2, $3, $4)`,
+      [COMPANY, absorbed, people.luca.id, people.marco.id],
+    );
+    expect((await readContact(business, COMPANY, people.luca, absorbed))?.name).toBe(
+      "Officina Esempio Due",
+    );
+    expect(await readContact(business, COMPANY, people.luca, stays)).toBeNull();
+
+    // Sara, site manager at Milano, merges the two.
+    await mergeContacts(business, COMPANY, people.sara, stays, absorbed);
+    expect(await readContact(business, COMPANY, people.luca, stays)).toBeNull();
+    expect(await readContact(business, COMPANY, people.luca, absorbed)).toBeNull();
+    expect((await readContacts(business, COMPANY, people.luca)).map((row) => row.id)).not.toContain(
+      stays,
+    );
+    expect((await holdings(stays)).shares).toEqual([]);
+    expect((await holdings(absorbed)).shares).toEqual([people.luca.id]);
+
+    await unmergeContacts(business, COMPANY, people.sara, stays, absorbed);
+    expect((await readContact(business, COMPANY, people.luca, absorbed))?.name).toBe(
+      "Officina Esempio Due",
+    );
+    expect(await readContact(business, COMPANY, people.luca, stays)).toBeNull();
+  });
+
+  it("names the absorbed contact, and gives its id, only to a person who may undo the merge", async () => {
+    const stays = await make("Ferramenta Esempio");
+    const absorbed = await make("Ferramenta Esempio Due");
+    await mergeContacts(business, COMPANY, people.marco, stays, absorbed);
+    expect(await readContactMerges(business, COMPANY, people.marco, stays)).toEqual([
+      {
+        absorbedId: absorbed,
+        absorbedName: "Ferramenta Esempio Due",
+        mergedByName: "Marco",
+        mergedAt: expect.any(Date),
+        canUndo: true,
+      },
+    ]);
+    // Carla reads both contacts of Milano and changes none: she learns that a
+    // contact was merged into this one, by whom and when, not which.
+    expect(await readContactMerges(business, COMPANY, people.carla, stays)).toEqual([
+      {
+        absorbedId: null,
+        absorbedName: null,
+        mergedByName: "Marco",
+        mergedAt: expect.any(Date),
+        canUndo: false,
+      },
+    ]);
+    const raw = await withCompany(business, COMPANY, async (client) => {
+      await client.query("select weft.prove_session($1)", [people.carla.session]);
+      return (await client.query("select * from weft.contact_merges_for($1)", [stays])).rows;
+    });
+    expect(raw).toHaveLength(1);
+    expect(JSON.stringify(raw).includes(absorbed)).toBe(false);
+    expect(JSON.stringify(raw).includes("Due")).toBe(false);
+    await unmergeContacts(business, COMPANY, people.marco, stays, absorbed);
+  });
+
+  it("refuses an undo once a row it would give back was changed or went, and keeps the merge whole", async () => {
+    const stays = await make("Cartoleria Esempio");
+    const absorbed = await make("Cartoleria Esempio Due", { phone: "+39 02 3333 4444" });
+    await addContactNote(business, COMPANY, people.marco, absorbed, "Nota da spostare");
+    await mergeContacts(business, COMPANY, people.marco, stays, absorbed);
+    const moved = await admin.query<{ kind: string; row_id: string }>(
+      `select v.kind, v.row_id from weft.contact_merge_moves v
+         join weft.contact_merges m on m.id = v.merge_id
+        where m.absorbed_id = $1 and m.undone_at is null`,
+      [absorbed],
+    );
+    const channel = moved.rows.find((row) => row.kind === "channel")?.row_id as string;
+    const note = moved.rows.find((row) => row.kind === "note")?.row_id as string;
+    expect(channel).toBeDefined();
+    expect(note).toBeDefined();
+    const kept = await holdings(stays);
+
+    const refused = async (what: string) => {
+      const early = await unmergeContacts(business, COMPANY, people.marco, stays, absorbed).catch(
+        (caught: unknown) => caught,
+      );
+      expect((early as ContactInputError).problem, what).toBe("merge");
+      await refusedInside(people.marco, CONTACT_UNMERGED_REF, stays, absorbed);
+      expect(await mergedInto(absorbed), what).toBe(stays);
+      expect(
+        (await readContactMerges(business, COMPANY, people.marco, stays))[0]?.canUndo,
+        what,
+      ).toBe(false);
+    };
+    /** Takes row `id` of `table` away while `work` runs, then puts it back as it was. */
+    const without = async (table: string, id: string, work: () => Promise<void>) => {
+      const row = await asMigrator<{ row: unknown }>(
+        `select to_jsonb(t) as row from weft.${table} t where t.id = $1`,
+        [id],
+      );
+      await asMigrator(`delete from weft.${table} where id = $1`, [id]);
+      await work();
+      await asMigrator(
+        `insert into weft.${table} select * from jsonb_populate_record(null::weft.${table}, $1)`,
+        [row.rows[0]?.row],
+      );
+    };
+
+    // A moved phone number written differently since.
+    await asMigrator("update weft.contact_channels set value = '+39 02 3333 5555' where id = $1", [
+      channel,
+    ]);
+    await refused("a channel changed");
+    await asMigrator("update weft.contact_channels set value = '+39 02 3333 4444' where id = $1", [
+      channel,
+    ]);
+    // A moved phone number or note removed since.
+    await without("contact_channels", channel, () => refused("a channel removed"));
+    await without("notes", note, () => refused("a note removed"));
+    // A moved note on another contact since.
+    await asMigrator("update weft.notes set contact_id = $2 where id = $1", [note, contacts.rossi]);
+    await refused("a note moved away");
+    await asMigrator("update weft.notes set contact_id = $2 where id = $1", [note, stays]);
+    expect(await holdings(stays)).toEqual(kept);
+
+    // All back as the merge left it: the undo gives everything back.
+    await unmergeContacts(business, COMPANY, people.marco, stays, absorbed);
+    expect(await mergedInto(absorbed)).toBeNull();
+    expect((await holdings(absorbed)).notes).toEqual([note]);
+    expect((await holdings(absorbed)).channels).toEqual([channel]);
+  });
+
+  it("lets one of two overlapping merges through, never both", async () => {
+    const one = await make("Libreria Uno");
+    const two = await make("Libreria Due");
+    const source = await make("Libreria Esempio");
+    const settled = await Promise.allSettled([
+      mergeContacts(business, COMPANY, people.marco, one, source),
+      mergeContacts(business, COMPANY, people.marco, two, source),
+    ]);
+    expect(settled.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    const into = await mergedInto(source);
+    expect([one, two]).toContain(into);
+    const lost = settled.find((result) => result.status === "rejected") as PromiseRejectedResult;
+    expect(
+      lost.reason instanceof ContactInputError ||
+        (lost.reason instanceof ActionFailedError && causeCode(lost.reason) === "42501"),
+    ).toBe(true);
+    const active = await admin.query<{ n: number }>(
+      "select count(*)::integer as n from weft.contact_merges where absorbed_id = $1 and undone_at is null",
+      [source],
+    );
+    expect(active.rows[0]?.n).toBe(1);
+    await unmergeContacts(business, COMPANY, people.marco, into as string, source);
+
+    // Two contacts, each merged into the other at once: one merge only.
+    const a = await make("Libreria A");
+    const b = await make("Libreria B");
+    const crossed = await Promise.allSettled([
+      mergeContacts(business, COMPANY, people.marco, a, b),
+      mergeContacts(business, COMPANY, people.marco, b, a),
+    ]);
+    expect(crossed.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    const merged = [await mergedInto(a), await mergedInto(b)];
+    expect(merged.filter((value) => value !== null)).toHaveLength(1);
+    if (merged[0] !== null) await unmergeContacts(business, COMPANY, people.marco, b, a);
+    else await unmergeContacts(business, COMPANY, people.marco, a, b);
+  });
+
+  it("refuses a contact merged into itself straight through the registry", async () => {
+    const succeeded = async () =>
+      (await factsOf(CONTACT_MERGED_REF, contacts.anna)).filter(
+        (fact) => fact.outcome === "succeeded",
+      ).length;
+    const before = await succeeded();
+    await refusedInside(people.marco, CONTACT_MERGED_REF, contacts.anna, contacts.anna);
+    expect(await mergedInto(contacts.anna)).toBeNull();
+    expect(await succeeded()).toBe(before);
+  });
+
+  it("undoes two merges in a row, latest first, back to what each contact held", async () => {
+    const statuses = await readContactStatuses(business, COMPANY, people.marco);
+    const inContact = statuses.find((status) => status.readyKey === "in_contact")?.id as string;
+    const a = await make("Panificio A", { phone: "+39 02 4444 0001" });
+    const b = await make("Panificio B", { phone: "+39 02 4444 0002" });
+    const c = await make("Panificio C");
+    await addContactNote(business, COMPANY, people.marco, a, "Nota di A");
+    await addContactNote(business, COMPANY, people.marco, b, "Nota di B");
+    await setContactStatus(business, COMPANY, people.marco, a, inContact);
+    const original = { a: await holdings(a), b: await holdings(b), c: await holdings(c) };
+
+    await mergeContacts(business, COMPANY, people.marco, b, a);
+    await mergeContacts(business, COMPANY, people.marco, c, b);
+    const all = await holdings(c);
+    expect(all.notes).toEqual([...original.a.notes, ...original.b.notes].sort());
+    expect(all.channels).toEqual([...original.a.channels, ...original.b.channels].sort());
+    expect(
+      (await readContactStatus(business, COMPANY, people.marco, c))?.history.map(
+        (change) => change.merged,
+      ),
+    ).toEqual([true]);
+    // The merge into B is not the latest into a contact of its own.
+    const early = await unmergeContacts(business, COMPANY, people.marco, b, a).catch(
+      (caught: unknown) => caught,
+    );
+    expect((early as ContactInputError).problem).toBe("merge");
+
+    await unmergeContacts(business, COMPANY, people.marco, c, b);
+    expect(await holdings(c)).toEqual(original.c);
+    expect(
+      (await readContactStatus(business, COMPANY, people.marco, b))?.history.map(
+        (change) => change.merged,
+      ),
+    ).toEqual([true]);
+    await unmergeContacts(business, COMPANY, people.marco, b, a);
+    expect(await holdings(a)).toEqual(original.a);
+    expect(await holdings(b)).toEqual(original.b);
+    expect(
+      (await readContactStatus(business, COMPANY, people.marco, a))?.history.map(
+        (change) => change.merged,
+      ),
+    ).toEqual([false]);
+  });
+
+  it("refuses a person whose two bundles each update every field of one of the two contacts only", async () => {
+    const nadia = await personWithRole("Nadia", [
+      { resource: "contact", operation: "read", fields: ALL_FIELDS, scope: "all" },
+      { resource: "contact", operation: "update", fields: ALL_FIELDS, scope: "site" },
+      { resource: "contact", operation: "update", fields: ALL_FIELDS, scope: "own" },
+    ]);
+    const hers = await make("Vivaio Esempio", { site: sites.torino });
+    await asMigrator("update weft.contacts set assignee = $2 where id = $1", [hers, nadia.id]);
+    for (const [survivor, absorbed] of [
+      [contacts.anna, hers],
+      [hers, contacts.anna],
+    ] as const) {
+      const refused = await mergeContacts(business, COMPANY, nadia, survivor, absorbed).catch(
+        (caught: unknown) => caught,
+      );
+      expect((refused as ContactInputError).problem).toBe("merge");
+      await refusedInside(nadia, CONTACT_MERGED_REF, survivor, absorbed);
+    }
+    expect(await mergedInto(hers)).toBeNull();
+    expect(await mergedInto(contacts.anna)).toBeNull();
+  });
+
+  it("keeps a merge whole when the person who made it no longer reads the absorbed contact and undoes it straight through the registry", async () => {
+    const stays = await make("Enoteca Esempio");
+    const absorbed = await make("Enoteca Esempio Due", { phone: "+39 02 5555 0001" });
+    await mergeContacts(business, COMPANY, people.sara, stays, absorbed);
+    const kept = { stays: await holdings(stays), absorbed: await holdings(absorbed) };
+    // The absorbed contact moves to Torino, out of Sara's reach.
+    await asMigrator("update weft.contacts set site_id = $2 where id = $1", [
+      absorbed,
+      sites.torino,
+    ]);
+    const early = await unmergeContacts(business, COMPANY, people.sara, stays, absorbed).catch(
+      (caught: unknown) => caught,
+    );
+    expect((early as ContactInputError).problem).toBe("merge");
+    await refusedInside(people.sara, CONTACT_UNMERGED_REF, stays, absorbed);
+    expect(await mergedInto(absorbed)).toBe(stays);
+    expect({ stays: await holdings(stays), absorbed: await holdings(absorbed) }).toEqual(kept);
+    // Marco, who reads both, still may.
+    await unmergeContacts(business, COMPANY, people.marco, stays, absorbed);
+    expect(await mergedInto(absorbed)).toBeNull();
   });
 });
 

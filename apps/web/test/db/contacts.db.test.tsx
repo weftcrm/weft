@@ -1035,6 +1035,15 @@ describe("duplicates on the web", () => {
       );
     expect(await active()).toBe(1);
 
+    // Luca moves his Anna to In contact: that change comes along with her, and
+    // her history says so.
+    as(full.luca);
+    await expectEnds(
+      setStatusAction(form({ contact: lucaAnna, status: await readyStatus("in_contact") })),
+      { redirect: `/contacts/${lucaAnna}?done=status#status` },
+    );
+    expectLacks(await page(full.luca, lucaAnna), "(from a merged contact)");
+
     as(full.marco);
     await expectEnds(mergeAction(form({ contact: anna, absorbed: lucaAnna })), {
       redirect: `/contacts/${anna}?done=merged#duplicates`,
@@ -1044,6 +1053,8 @@ describe("duplicates on the web", () => {
     expectHolds(merged, "The contacts were merged into this one.");
     expectHolds(merged, "Anna, merged by Marco, ");
     expectHolds(merged, "Undo the merge");
+    expectHolds(merged, "From New to In contact, Luca, ");
+    expectHolds(merged, "(from a merged contact)");
     await expectEnds(page(full.marco, lucaAnna), { notFound: true });
     await expectEnds(page(full.luca, lucaAnna), { notFound: true });
 
@@ -1063,7 +1074,9 @@ describe("duplicates on the web", () => {
       redirect: `/contacts/${anna}?done=unmerged#duplicates`,
     });
     expect(await active()).toBe(1);
-    expectHolds(await page(full.marco, anna, { done: "unmerged" }), "The merge was undone.");
+    const undone = await page(full.marco, anna, { done: "unmerged" });
+    expectHolds(undone, "The merge was undone.");
+    expectLacks(undone, "(from a merged contact)");
     expectHolds(await page(full.luca, lucaAnna), '<h1 class="room__title">Anna</h1>');
 
     const facts = await admin.query<{ action: string }>(
@@ -1078,6 +1091,45 @@ describe("duplicates on the web", () => {
       "core.contact.merged@1",
       "core.contact.unmerged@1",
     ]);
+  });
+
+  it("show a merge to a person who may not undo it without the contact it absorbed", async () => {
+    as(full.marco);
+    const adding = createContactAction(
+      form({
+        ...ANNA,
+        kind: "company",
+        name: "Studio Esempio",
+        email: "",
+        phone: "",
+        site: sites.Milano as string,
+      }),
+    );
+    await adding.catch(() => undefined);
+    const found = await admin.query<{ id: string }>(
+      "select id::text from weft.contacts where company_id = $1 and name = 'Studio Esempio'",
+      [company],
+    );
+    const studio = found.rows[0]?.id as string;
+    await expectEnds(adding, { redirect: `/contacts/${studio}?done=created` });
+    as(full.marco);
+    await expectEnds(mergeAction(form({ contact: anna, absorbed: studio })), {
+      redirect: `/contacts/${anna}?done=merged#duplicates`,
+    });
+    expectHolds(await page(full.marco, anna), "Studio Esempio, merged by Marco, ");
+
+    // Carla reads both contacts of Milano and changes none: the page tells her
+    // a contact was merged, by whom and when, never which.
+    const hers = await page(full.carla, anna);
+    expectHolds(hers, "A contact, merged by Marco, ");
+    expectLacks(hers, studio);
+    expectLacks(hers, "Studio Esempio");
+    expectLacks(hers, "Undo the merge");
+
+    as(full.marco);
+    await expectEnds(unmergeAction(form({ contact: anna, absorbed: studio })), {
+      redirect: `/contacts/${anna}?done=unmerged#duplicates`,
+    });
   });
 
   it("refuse a merge, an undo and a check without a full session, and a merge form that names no other contact", async () => {
@@ -1109,10 +1161,12 @@ describe("duplicates on the web", () => {
     expect(await checkDuplicatesAction(form({ name: "Nessuno Esempio" }))).toBeNull();
     as(full.giulia);
     expect(await checkDuplicatesAction(form({ name: "" }))).toBeNull();
+    const giulia = await idOf(GIULIA.email);
+    await admin.query("delete from weft.duplicate_checks where person = $1", [giulia]);
     await admin.query(
       `insert into weft.duplicate_checks (company_id, person, checked_at)
          select $1, $2, now() from generate_series(1, 40)`,
-      [company, await idOf(GIULIA.email)],
+      [company, giulia],
     );
     as(full.giulia);
     expect(await checkDuplicatesAction(form({ name: "Anna" }))).toEqual({
@@ -1121,5 +1175,14 @@ describe("duplicates on the web", () => {
         "Too many duplicate checks in a short time, so this one did not run. Try again in a few minutes.",
       ],
     });
+    // The page of her Anna still reads; only what it would say of a contact
+    // she does not see waits.
+    const limited = await page(full.giulia, anna);
+    expectHolds(limited, '<h1 class="room__title">Anna</h1>');
+    expectHolds(
+      limited,
+      "Too many duplicate checks in a short time: contacts you do not see are not compared on this page for now.",
+    );
+    expectLacks(limited, "Already present at another site");
   });
 });

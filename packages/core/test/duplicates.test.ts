@@ -8,12 +8,15 @@
 import type pg from "pg";
 import { describe, expect, it } from "vitest";
 import {
+  CONTACT_LIMITS,
   ContactInputError,
   checkContactDuplicates,
+  contactInput,
   DUPLICATE_CHECK_BUDGET,
   DUPLICATE_PHONE_DIGITS,
   duplicateNameKey,
   duplicatePhoneKey,
+  duplicateProbeValues,
   mergeContacts,
   type PersonActor,
   readContactDuplicates,
@@ -120,10 +123,40 @@ describe("the duplicate check before the database", () => {
     }
   });
 
+  it("compares each value as the form writes it when it adds the contact: the same preprocessing, so the same key", () => {
+    const written = (fields: { name?: string; email?: string; phone?: string }) =>
+      contactInput({ kind: "person", name: "Anna", siteId: ANNA, ...fields });
+    for (const name of [
+      "Alfa\tBeta",
+      "Alfa\u1680Beta",
+      "  Alfa \u2003Beta ",
+      "Alfa\u00a0Beta",
+      "Alfa\u3000Beta",
+      "alfa beta",
+    ]) {
+      const kept = written({ name }).name;
+      expect(duplicateProbeValues({ name }).name, JSON.stringify(name)).toBe(kept);
+      expect(duplicateNameKey(kept), JSON.stringify(name)).toBe("alfa beta");
+    }
+    for (const name of ["Alfa\u0000Beta", "Alfa\u0085Beta", "x".repeat(CONTACT_LIMITS.name + 1)]) {
+      expect(() => written({ name }), JSON.stringify(name)).toThrow(ContactInputError);
+      expect(duplicateProbeValues({ name }).name, JSON.stringify(name)).toBeNull();
+    }
+    for (const email of [" Anna@Example.TEST ", "anna@CAFF\u00c8.example"]) {
+      expect(duplicateProbeValues({ email }).email, email).toBe(written({ email }).email);
+    }
+    for (const phone of [" +39  02\t1234 5678 ", "(02) 1234\u20035678"]) {
+      expect(duplicateProbeValues({ phone }).phone, JSON.stringify(phone)).toBe(
+        written({ phone }).phone,
+      );
+    }
+  });
+
   it("reads no duplicate and no merge of what is not a contact id", async () => {
     expect(await readContactDuplicates(untouched, COMPANY, GIULIA, "anna")).toEqual({
       seen: [],
       elsewhere: null,
+      limited: false,
     });
     expect(await readContactMerges(untouched, COMPANY, GIULIA, "anna")).toEqual([]);
   });

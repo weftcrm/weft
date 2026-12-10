@@ -1231,4 +1231,66 @@ test.describe("contacts in a real browser", () => {
       await owner.close();
     }
   });
+
+  test("adds no contact on an answer for values changed while the check ran: the next press checks the new ones", async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    const errors = pageErrors(page);
+    await signInGiulia(page);
+    await page.goto("/contacts/new");
+    await page.getByLabel("Tipo").selectOption({ label: "Persona" });
+    await page.getByLabel("Nome", { exact: true }).fill("Zeno Esempio");
+    await expect(page.getByLabel("Sede")).toHaveText("Milano");
+
+    // The first check is held until the name has changed.
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let sent: () => void = () => undefined;
+    const asked = new Promise<void>((resolve) => {
+      sent = resolve;
+    });
+    let checkId: string | undefined;
+    const calls: string[] = [];
+    await page.route("**/contacts/new", async (route) => {
+      const request = route.request();
+      const id = request.headers()["next-action"];
+      if (request.method() !== "POST" || id === undefined) return route.continue();
+      calls.push(id);
+      if (checkId === undefined) {
+        checkId = id;
+        sent();
+        await held;
+      }
+      return route.continue();
+    });
+    const submit = page.getByRole("button", { name: "Aggiungi il contatto" });
+    await submit.click();
+    await asked;
+    // While it runs, Giulia writes the name of her own Anna instead.
+    await page.getByLabel("Nome", { exact: true }).fill("Anna");
+    const answered = page.waitForResponse(
+      (response) => response.request().headers()["next-action"] === checkId,
+    );
+    release();
+    await answered;
+
+    // The answer was for "Zeno Esempio": nothing is sent and nothing is said.
+    await expect(submit).toBeEnabled();
+    await expect(page.getByTestId("duplicate-warning")).toHaveCount(0);
+    await expectAt(page, /\/contacts\/new$/);
+    expect(calls).toEqual([checkId]);
+
+    // The next press checks "Anna", and the warning names her.
+    await submit.click();
+    const warning = page.getByTestId("duplicate-warning");
+    await expect(warning).toContainText("Questo contatto potrebbe esistere già.");
+    await expect(warning.getByRole("link", { name: /^Anna / }).first()).toBeVisible();
+    await expectAt(page, /\/contacts\/new$/);
+    expect(calls).toEqual([checkId, checkId]);
+    await page.unroute("**/contacts/new");
+    expectNoPageErrors(errors);
+  });
 });
