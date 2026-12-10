@@ -419,6 +419,47 @@ jobs:
           grep -q "refused: the disk that holds" "$RUNNER_TEMP/refused.txt"
           sudo test ! -e "$WEFT_HOME"
           test -z "$(docker ps --all --quiet --filter label=com.docker.compose.project=weft)"
+      # A first-run value that weft.env could not hold plainly is refused by its
+      # name, never printed, before the install writes anything.
+      - name: The install refuses a first-run value that does not fit weft.env
+        run: |
+          set -euo pipefail
+          code=0
+          sudo WEFT_HOME="$WEFT_HOME" WEFT_SITE_ADDRESS="$WEFT_SITE_ADDRESS" WEFT_EDGE_TLS='ops#ci@example.test' \
+            deploy/test-server/install.sh 2>"$RUNNER_TEMP/refused-input.txt" || code=$?
+          cat "$RUNNER_TEMP/refused-input.txt"
+          test "$code" -ne 0
+          grep -q "WEFT_EDGE_TLS must be an email address" "$RUNNER_TEMP/refused-input.txt"
+          if grep -qF 'ops#ci' "$RUNNER_TEMP/refused-input.txt"; then
+            echo "the refusal printed the value"
+            exit 1
+          fi
+          sudo test ! -e "$WEFT_HOME"
+      # An earlier install that stopped part way, on a database before migration
+      # 0014: the install of the first public release's code (which has no
+      # fixture command) provisions and migrates to 0013, then fails. The next
+      # step must install over it.
+      - name: An earlier install stopped on a database before migration 0014
+        run: |
+          set -euo pipefail
+          base=8bd3ee5d0d40c0143a893cbda1d012feee81f88c
+          before="$RUNNER_TEMP/weft-before"
+          git fetch --no-tags --depth=1 origin "$base"
+          git worktree add --detach "$before" "$base"
+          mkdir -p "$before/deploy"
+          cp -R deploy/test-server "$before/deploy/"
+          code=0
+          sudo WEFT_HOME="$WEFT_HOME" WEFT_SITE_ADDRESS="$WEFT_SITE_ADDRESS" WEFT_EDGE_TLS="$WEFT_EDGE_TLS" \
+            WEFT_COMPOSE_EXTRA="$GITHUB_WORKSPACE/deploy/test-server/compose.ci.yaml" \
+            "$before/deploy/test-server/install.sh" >"$RUNNER_TEMP/before.txt" 2>&1 || code=$?
+          tail -n 15 "$RUNNER_TEMP/before.txt"
+          test "$code" -ne 0
+          state="$(sudo docker compose --project-name weft --env-file "$WEFT_HOME/weft.env" -f "$WEFT_HOME/compose.yaml" \
+            exec -T db psql -U postgres -d weft -v ON_ERROR_STOP=1 -Atqc \
+            "select to_regclass('weft.companies') is not null and to_regclass('weft_meta.disk_budget') is null")"
+          test "$state" = t
+          test -z "$(docker ps --quiet --filter label=com.docker.compose.project=weft --filter label=com.docker.compose.service=edge)"
+          git worktree remove --force "$before"
       # A checkout may hold settings files that git ignores: none may reach
       # the image. Two of them, with a value made for this run, go in first.
       - name: Put settings files with a sentinel into the checkout
@@ -429,9 +470,12 @@ jobs:
           done
       - name: Install from the script
         run: |
+          set -euo pipefail
           sudo WEFT_HOME="$WEFT_HOME" WEFT_SITE_ADDRESS="$WEFT_SITE_ADDRESS" WEFT_EDGE_TLS="$WEFT_EDGE_TLS" \
             WEFT_COMPOSE_EXTRA="$GITHUB_WORKSPACE/deploy/test-server/compose.ci.yaml" \
-            deploy/test-server/install.sh
+            deploy/test-server/install.sh 2>&1 | tee "$RUNNER_TEMP/install.txt"
+          # It installed over the earlier run's database, from migration 0014 on.
+          grep -q "before migration 0014" "$RUNNER_TEMP/install.txt"
       # A second guard behind the edge's log filter: GitHub hides these values
       # wherever a later step would print them.
       - name: Mask the instance's passwords and secrets

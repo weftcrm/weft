@@ -41,12 +41,14 @@ The install refuses a `/opt/weft` that is a symbolic link, or that someone other
 
 The install:
 
-1. checks the tools and the free disk, and refuses before it starts anything when the disk has less free space than the cap: 5 GB on a new install, or the larger cap the owner authorised on a later run;
-2. writes the settings to `/opt/weft/weft.env`, readable by root only, with new random database passwords, `WEFT_AUTH_SECRET`, `WEFT_EDGE_SECRET` and a new `WEFT_COMPANY_ID`. A later run keeps every value already there. No value is printed;
-3. builds the app's image, then removes the build cache and the image it replaces, which would count in the disk cap;
-4. starts PostgreSQL, creates the four roles and the database (`provision`), sets the roles' passwords, applies the migrations (`migrate`) and loads the test fixture, the example company "Bottega Esempio" (`load-fixture`). Loading it again keeps the company and its installation;
-5. starts the app and the edge, and checks that the app answers 403 to a request that bypasses the edge;
-6. installs the systemd timer `weft-disk.timer` and records a first disk measurement.
+1. checks the tools, the settings folder and its files, `weft.env` when it exists, and the values given on the command line, before it writes anything;
+2. checks the free disk, and refuses before it starts anything when the disk has less free space than the cap: 5 GB on a new install, or the cap read from the database on a later run (the larger cap the owner authorised). An earlier run that stopped part way is taken up again: with no database yet, or a database before migration 0014, the cap is 5 GB;
+3. writes the settings to `/opt/weft/weft.env`, readable by root only, with new random database passwords, `WEFT_AUTH_SECRET`, `WEFT_EDGE_SECRET` and a new `WEFT_COMPANY_ID`. A later run keeps every value already there. No value is printed;
+4. builds the app's image, then removes the build cache and the image it replaces, which would count in the disk cap;
+5. starts PostgreSQL, creates the four roles and the database (`provision`), sets the roles' passwords, applies the migrations (`migrate`) and loads the test fixture, the example company "Bottega Esempio" (`load-fixture`). Loading it again keeps the company and its installation;
+6. marks the disk budget as managed, pulls the edge's image and creates the containers and volumes of the app and the edge without starting them, installs the systemd timer `weft-disk.timer`, and records a first disk measurement. If it fails, the install stops: on a new install nothing else starts; on an upgrade, the app and the edge that ran before keep running as they were;
+7. starts the app, measures again once it is ready, and only then starts the edge. If that measurement fails, the install stops before it starts or restarts the edge;
+8. checks that the app answers 403 to a request that bypasses the edge.
 
 It ends with `install: Weft runs at https://` and the host name. Any other end is a failure: read the line before it.
 
@@ -92,7 +94,7 @@ Weft may use at most **5 GB** of the disk: its cap. What counts is the images an
 - at the **cap**, Weft refuses new records and uploads with a clear message. Reading and signing in go on, and so do the owner's deactivation of a person and reset of their two-step sign-in;
 - beyond the cap and a **reserved margin** of 250 MB kept for signing in, Weft refuses every growth, signing in included. Reading goes on;
 - once the cap is reached, the refusal **holds** until the owner authorises a larger cap. Freeing space alone does not end it;
-- the install takes a **first measurement** before it starts the app and the edge, and a failed one stops the install; without a measurement, the database admits no new record or upload;
+- the install takes a **first measurement** before it starts the app and the edge, with the edge's image and the volumes already there, and a second one with the app ready before it starts the edge; a failed one stops the install; without a measurement, the database admits no new record or upload;
 - when the latest measurement is **older than 15 minutes** (the timer stopped, or the measurement fails), Weft refuses new records and uploads until a measurement succeeds again. Reading and signing in go on.
 
 This is an admission policy on measurements, not a limit the disk enforces byte by byte. Weft refuses new records, uploads and sessions from the latest measurement. It does not bound the bytes that the database (its write-ahead log included) or the logs write between two measurements, and the reserved margin does not either: it is the room past the cap in which sign-in is still admitted. The logs are bounded only per container, by Docker's rotation (3 files of 10 MB each).

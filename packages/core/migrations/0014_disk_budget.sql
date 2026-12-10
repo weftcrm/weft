@@ -7,8 +7,11 @@
 --   the bytes of the images, the build cache, the database, the files and the
 --   logs of the instance, and the free bytes of its disk. The measurement is
 --   made on the server, outside the app (deploy/test-server/weft-disk.sh), and
---   written with weft.record_disk_measurement(), which no Weft role may call:
---   the server's script calls it as the superuser of the database container.
+--   written with weft.record_disk_measurement(), which none of the app's roles
+--   (weft_runtime, weft_business, weft_jobs) may call: the server's script
+--   calls it as the superuser of the database container. weft_migrator, which
+--   runs the migrations, owns it as it owns every object they create, so that
+--   role and the superuser are the exceptions.
 -- - From the latest measurement, weft.disk_status() says where the instance
 --   stands: "unmeasured", "ok", "alert" (at or above the alert threshold),
 --   "full" (at or above the cap, or once it was: see below), "beyond_reserve"
@@ -256,7 +259,8 @@ create trigger sessions_disk
   for each row execute function weft.disk_admits_session();
 
 -- 3. The measurement, from the server's script only (as the superuser of the
--- database container): no Weft role may call it. p_alert is the server's
+-- database container): none of the app's roles may call it, only its owner
+-- weft_migrator and the superuser. p_alert is the server's
 -- alert threshold; the cap is never taken from the server. A measurement at or
 -- above the cap holds the refusal (cap_reached_at) until an authorisation.
 -- Returns where the instance stands after it.
@@ -311,8 +315,9 @@ create function weft.record_disk_measurement(
 revoke all on function weft.record_disk_measurement(bigint, bigint, bigint, bigint, bigint, bigint, bigint) from public;
 
 -- A managed budget: the server's install marks it before the app starts, as
--- the superuser of the database container; no Weft role may call it. From
--- then on, nothing grows without a recent measurement.
+-- the superuser of the database container; none of the app's roles may call
+-- it, only its owner weft_migrator and the superuser. From then on, nothing
+-- grows without a recent measurement.
 create function weft.manage_disk_budget() returns void
   language sql
   volatile

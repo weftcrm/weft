@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The disk budget against a real database (slice S13, migration 0014). The
 // server's measurement is written as the server writes it, by the admin
-// (weft.record_disk_measurement(), which no Weft role may call); the parts
+// (weft.record_disk_measurement(), which none of the app's roles may call); the parts
 // add up to the use the cap is compared with. The tests walk an instance from
 // unmeasured to its alert, to its 5 GB cap, beyond its reserved margin, below
 // the cap again with the refusal held, and back to growth once Marco, the
