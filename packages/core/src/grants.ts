@@ -184,7 +184,7 @@ export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Obje
     // a page at a time, and created or noted in their own name through the
     // admitted calls of core.contact.created@1 and core.contact.note_added@1,
     // with what would stop a creation said before it is tried.
-    "function weft.contacts_for(p_search text, p_kind text, p_source text, p_site uuid, p_assignee uuid, p_after uuid, p_limit integer): EXECUTE",
+    "function weft.contacts_for(p_search text, p_email text, p_kind text, p_source text, p_site uuid, p_assignee uuid, p_after uuid, p_limit integer): EXECUTE",
     "function weft.contact_for(p_contact uuid): EXECUTE",
     "function weft.contact_channels_for(p_contact uuid): EXECUTE",
     "function weft.contact_notes_for(p_contact uuid): EXECUTE",

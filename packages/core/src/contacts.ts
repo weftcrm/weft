@@ -55,6 +55,11 @@ const EMAIL_DOMAIN = 253;
 const DOMAIN_WRITTEN = /^[A-Za-z0-9.\-\u00a1-\u{10ffff}]+$/u;
 // The dots that separate the labels of a domain (UTS 46).
 const DOMAIN_DOTS = /[.\u3002\uff0e\uff61]/;
+// The characters IDNA ignores, which the ASCII form would drop without a
+// word: a soft hyphen, a zero width space, a variation selector. The two
+// joiners are not among them: IDNA keeps one where its script needs it and
+// refuses it elsewhere.
+const IGNORED = /(?![\u200c\u200d])\p{Default_Ignorable_Code_Point}/u;
 const ASCII = /^\p{ASCII}*$/u;
 // A note: not only blank characters (those String.prototype.trim() removes),
 // and no control character but tab and line breaks. The check of weft.notes
@@ -280,33 +285,43 @@ function line(value: unknown): string {
 
 /**
  * One label of a domain in ASCII, in lowercase: an ASCII label as written, a
- * label in another script in its IDNA form (xn--...). Null when it is not one
- * label, or is a malformed xn-- label, or begins or ends with a hyphen once
- * read back.
+ * label in another script in its IDNA form (xn--...), as UTS 46 maps it (a
+ * capital sigma becomes σ, never the final ς that lowercasing gives). Null
+ * when it is not one label: a character IDNA disallows, a malformed xn--
+ * label, or a hyphen first or last once read back.
  */
 function asciiLabel(label: string): string | null {
   if (label === "") return null;
   const lower = ASCII.test(label) ? label.toLowerCase() : null;
   if (lower !== null && !lower.startsWith("xn--")) return lower;
+  // Empty when IDNA disallows a character of the label.
   const ascii = domainToASCII(label);
   if (ascii === "" || ascii.includes(".")) return null;
   if (lower !== null && ascii !== lower) return null;
   // Read back, the label must be Unicode that converts to the same ASCII: an
   // xn-- label that does not decode is returned unchanged, so stays ASCII.
+  // Equivalence is IDNA's own, never a casing of ours.
   const read = domainToUnicode(ascii);
   if (read === "" || ASCII.test(read) || domainToASCII(read) !== ascii) return null;
   if (read.startsWith("-") || read.endsWith("-")) return null;
-  // And it must be the label as written, so the conversion dropped nothing
-  // (a fullwidth "?" or "/" would become a delimiter, a soft hyphen nothing).
-  if (lower === null && read !== label.normalize("NFKC").toLowerCase()) return null;
   return ascii;
 }
 
 /** A domain of an email address in ASCII, label by label, or null when it is not one DNS can hold. */
 function asciiDomain(written: string): string | null {
-  if (!DOMAIN_WRITTEN.test(written)) return null;
+  // Refused before any conversion, which would drop or misread them: an ASCII
+  // delimiter, a space or a control character, as written or once mapped to
+  // its compatibility form (a fullwidth "?" is a "?"), and a character IDNA
+  // ignores.
+  if (!DOMAIN_WRITTEN.test(written) || !DOMAIN_WRITTEN.test(written.normalize("NFKC"))) {
+    return null;
+  }
+  if (IGNORED.test(written)) return null;
   const labels: string[] = [];
   for (const label of written.split(DOMAIN_DOTS)) {
+    // A character that maps to a dot (one dot leader, "1." in a circle) would
+    // split a label where none is written.
+    if (DOMAIN_DOTS.test(label.normalize("NFKC"))) return null;
     const ascii = asciiLabel(label);
     if (ascii === null || !DOMAIN_LABEL.test(ascii)) return null;
     labels.push(ascii);
@@ -441,7 +456,8 @@ function listSize(limit: number | undefined): number {
  * At most `rows` contacts `viewer` may see, sorted by the name they see (the
  * ones whose name they may not read last) and then by id, narrowed by
  * `filters`, after `filters.after` when given. The search loses its control
- * characters, which no name, address or number holds.
+ * characters, which no name, address or number holds; a whole email address
+ * is also looked for with its domain in ASCII (normalizeContactEmail()).
  */
 async function contactRows(
   pool: pg.Pool,
@@ -455,6 +471,9 @@ async function contactRows(
   if (search.length > CONTACT_LIMITS.search) {
     throw new RangeError(`a search holds at most ${CONTACT_LIMITS.search} characters`);
   }
+  // A search that is a whole address is also looked for in the form the
+  // channels keep it, so info@caffè.example finds info@xn--caff-8oa.example.
+  const email = search.includes("@") ? normalizeContactEmail(search) : null;
   if (filters.kind !== undefined && !isContactKind(filters.kind)) {
     throw new TypeError("unknown kind of contact");
   }
@@ -482,9 +501,10 @@ async function contactRows(
     }>(
       `select id, kind, name, source, site_id, site_name, assignee, assignee_name, email, phone,
               created_at, hidden
-         from weft.contacts_for($1, $2, $3, $4, $5, $6, $7)`,
+         from weft.contacts_for($1, $2, $3, $4, $5, $6, $7, $8)`,
       [
         search === "" ? null : search,
+        email,
         filters.kind ?? null,
         filters.source ?? null,
         siteId,

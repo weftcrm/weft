@@ -518,13 +518,13 @@ describe("contact list", () => {
       RangeError,
     );
     const tooLong = await provedAs(people.marco, (client) =>
-      client.query("select * from weft.contacts_for($1, null, null, null, null, null, 10)", [
+      client.query("select * from weft.contacts_for($1, null, null, null, null, null, null, 10)", [
         "x".repeat(201),
       ]),
     ).catch((caught: unknown) => caught);
     expect(errorCode(tooLong)).toBe("22023");
     const noLimit = await provedAs(people.marco, (client) =>
-      client.query("select * from weft.contacts_for(null, null, null, null, null, null, 0)"),
+      client.query("select * from weft.contacts_for(null, null, null, null, null, null, null, 0)"),
     ).catch((caught: unknown) => caught);
     expect(errorCode(noLimit)).toBe("22023");
   });

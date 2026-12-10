@@ -138,7 +138,11 @@ create index contacts_assignee on weft.contacts (company_id, assignee);
 -- hyphens in labels separated by dots, each label at most 63 and the domain at
 -- most 253, as DNS holds them; no name, no list, no quoted part. A domain
 -- written with accents is kept in its ASCII form (xn--...): core converts it
--- before the insert, the database takes only the converted form. The
+-- before the insert, the database takes only the converted form. The check
+-- is of shape only: it does not decode an xn-- label, so it keeps one that
+-- does not decode (xn--zz). Core (normalizeContactEmail) is the one path that
+-- writes an address and refuses such a label; the check stops a value that
+-- could not be an address at all, whoever writes it. The
 -- characters that delimit a mailto: address (? # % & / =) are kept: the
 -- interface escapes them in the link it makes.
 create table weft.contact_channels (
@@ -549,13 +553,18 @@ revoke all on function weft.person_name_for(uuid, uuid) from public;
 -- (in lowercase, the contacts whose name they may not read last) and then by
 -- id. Every filter applies to what the person sees only: p_search (at most 200
 -- characters) to the name, the email addresses and the phone numbers (by
--- their digits), p_kind, p_source, p_site and p_assignee to the row. p_after
+-- their digits), p_kind, p_source, p_site and p_assignee to the row. p_email
+-- is p_search as a whole address in the form the channels keep it (its domain
+-- in ASCII, which core computes: the database has no IDNA), one more match
+-- for the email addresses the person may read; it counts only with p_search,
+-- so it never finds what p_search would not let through. p_after
 -- goes on after that contact, in this order, by the name the person sees on
 -- it; a contact they do not see, or none, starts the list again. "email" and
 -- "phone" are the first of each kind; "hidden" lists the fields withheld from
 -- that row.
 create function weft.contacts_for(
   p_search text,
+  p_email text,
   p_kind text,
   p_source text,
   p_site uuid,
@@ -585,6 +594,7 @@ create function weft.contacts_for(
   declare
     viewer pg_catalog.uuid;
     wanted pg_catalog.text := pg_catalog.lower(pg_catalog.btrim(p_search));
+    wanted_email pg_catalog.text := pg_catalog.lower(pg_catalog.btrim(p_email));
     digits pg_catalog.text;
     after_seen boolean := false;
     after_name pg_catalog.text;
@@ -597,8 +607,14 @@ create function weft.contacts_for(
     if pg_catalog.length(p_search) > 200 then
       raise exception 'a search holds at most 200 characters' using errcode = '22023';
     end if;
+    if pg_catalog.length(p_email) > 254 then
+      raise exception 'an email address holds at most 254 characters' using errcode = '22023';
+    end if;
     if wanted = '' then
       wanted := null;
+    end if;
+    if wanted is null or wanted_email = '' then
+      wanted_email := null;
     end if;
     digits := pg_catalog.regexp_replace(coalesce(wanted, ''), '[^0-9]', '', 'g');
     if p_after is not null then
@@ -653,6 +669,8 @@ create function weft.contacts_for(
                 and ch.kind = any (sh.visible)
                 and (
                   pg_catalog.strpos(ch.value, wanted) > 0
+                  or (ch.kind = 'email' and wanted_email is not null
+                      and pg_catalog.strpos(ch.value, wanted_email) > 0)
                   or (ch.kind = 'phone' and digits <> ''
                       and pg_catalog.strpos(
                         pg_catalog.regexp_replace(ch.value, '[^0-9]', '', 'g'), digits) > 0)
@@ -675,7 +693,7 @@ create function weft.contacts_for(
   end
   $$;
 
-revoke all on function weft.contacts_for(text, text, text, uuid, uuid, uuid, integer) from public;
+revoke all on function weft.contacts_for(text, text, text, text, uuid, uuid, uuid, integer) from public;
 
 -- Contact p_contact as the proven person may see it, or no row when they may
 -- not see it (or it does not exist: the two are not told apart). "can_note"
@@ -883,7 +901,7 @@ revoke all on function weft.contact_create_problem(uuid, text[]) from public;
 grant execute on function weft.contact_create(uuid, uuid, uuid, text, text, text, text, uuid, text, text)
   to weft_business;
 grant execute on function weft.contact_add_note(uuid, uuid, text) to weft_business;
-grant execute on function weft.contacts_for(text, text, text, uuid, uuid, uuid, integer) to weft_business;
+grant execute on function weft.contacts_for(text, text, text, text, uuid, uuid, uuid, integer) to weft_business;
 grant execute on function weft.contact_for(uuid) to weft_business;
 grant execute on function weft.contact_channels_for(uuid) to weft_business;
 grant execute on function weft.contact_notes_for(uuid) to weft_business;
