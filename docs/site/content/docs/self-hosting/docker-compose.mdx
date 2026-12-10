@@ -57,6 +57,8 @@ Add the mail settings to `/opt/weft/weft.env`: `WEFT_SMTP_HOST`, `WEFT_SMTP_PORT
 
 ## Upgrade
 
+For the S16 to S17 upgrade, stop the S16 app service before you run the installer. Keep PostgreSQL running. The installer applies migration `0018_relations` and starts the S17 app. S16 rejects new business connections after this migration.
+
 Update the checkout and run the install again. It keeps the settings and the data, rebuilds the app, runs `provision` and then `migrate`. The check of the free disk applies on every run, against the cap in force, which the install reads from the running database: if the server has an instance whose database does not run or does not answer, the install refuses and asks to start the database first. The images of PostgreSQL, Caddy and Node.js are pinned by version and digest; moving a pin is a change to `compose.yaml` or the `Dockerfile`.
 
 ## Disk space

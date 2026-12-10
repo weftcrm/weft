@@ -251,7 +251,7 @@ describe("action registry", () => {
     expect(installed?.content).toBeUndefined();
   });
 
-  it("holds exactly the install event, the two steps of the first owner, the four of the second factor, the three of password reset (two versions of the request), the eight of lockout (two versions of the owner's two), the four of the team, the four of the required second factor and deactivation, the owner's authorisation of a larger disk cap, the two of contacts, the five of contact status, and the merge of two contacts with its inverse, sorted", () => {
+  it("lists every shipped core action in order, including relations", () => {
     expect(CORE_ACTIONS.map(({ ref }) => ref)).toEqual([
       "core.account.unlocked@1",
       "core.account.unlocked@2",
@@ -259,6 +259,7 @@ describe("action registry", () => {
       "core.contact.created@1",
       "core.contact.merged@1",
       "core.contact.note_added@1",
+      "core.contact.relation_changed@1",
       "core.contact.status_changed@1",
       "core.contact.unmerged@1",
       "core.contact_status.changed@1",
