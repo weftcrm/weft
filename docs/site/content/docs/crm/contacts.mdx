@@ -1,6 +1,6 @@
 ---
 title: Contacts
-description: The people and companies your company works with, the list and its filters, adding a contact, a contact's page, its status and its notes, and who sees what.
+description: The people and companies your company works with, the list and its filters, adding a contact, a contact's page, its status and its notes, possible duplicates and merging two contacts, and who sees what.
 ---
 
 # Contacts
@@ -40,6 +40,8 @@ A domain may be written with accents, such as `info@caffè.example`. Weft keeps 
 
 The form offers the fields at least one of your roles lets you write. One single role must add all the details you fill in: when no role of yours adds all of them together, Weft says so, adds nothing, and you can leave some details out. The new contact is **assigned to you**, and its page opens. Weft records the addition in the action log, in your name (`core.contact.created`).
 
+Before adding the contact, the form checks whether your company may have it already (see [Possible duplicates](#possible-duplicates)). When it finds one, it says so above the button, and the button becomes **Add anyway**: press it to add the contact all the same, or change a field to check again. The check never stops you from adding a contact.
+
 When Weft has reached its disk cap, it refuses a new contact or a new note and says so (see [Disk space](/docs/self-hosting/docker-compose#disk-space)).
 
 ## A contact's page
@@ -50,6 +52,7 @@ A contact's page shows:
 - **Status**: the contact's status, in its colour. When your roles let you change it, a list and **Change the status** set another one. Below, the **history** lists each change, newest first: from which status to which, who made it and when (see [The status of a contact](#the-status-of-a-contact)).
 - **Email and phone**: each address opens your mail app with a message to that address only, each number your phone app.
 - **Notes**: what people wrote about the contact, newest first, each with its author and time. When your roles let you change the contact's notes, a form adds one, up to 10,000 characters. A role can add notes without reading the notes others wrote: it then sees the form, but not the earlier notes. Weft counts Unicode characters (code points), not what you see as one sign. A letter, an accented letter typed as one, and most emoji count as one. Some combined emoji (a flag, a family, an emoji with a skin tone) and some accented letters written as a letter plus an accent count as more than one. A note cannot be changed or removed; write another one to correct it. Weft records each note in the action log, in your name (`core.contact.note_added`).
+- **Possible duplicates**: the other contacts that may be the same person or company, and the contacts merged into this one, when there are any (see [Possible duplicates](#possible-duplicates)).
 - **From plugins**: the place where plugins will add their own tabs to a contact. No plugin does yet.
 
 A field your roles do not cover shows **Not visible to you**. A contact you cannot see has no page for you: its address answers as for a contact that does not exist.
@@ -86,6 +89,45 @@ Weft tidies a name the same way however it arrives: spaces at the ends are remov
 
 When Weft has reached its disk cap, it refuses a change of status and a change of the statuses, as it refuses a new contact.
 
+## Possible duplicates
+
+Two contacts are **possible duplicates** when they have the same name, the same email address or the same phone number. Weft compares whole values only, in a fixed way:
+
+- a **name** ignores upper and lower case, accents, punctuation, extra spaces and the order of the words: "Anna Bianchi", "BIANCHI, Anna" and "Anna  Bianchì" are the same name; "Anna" and "Anna Bianchi" are not;
+- an **email address** is compared as Weft keeps it: in lowercase, with a domain with accents in its ASCII form;
+- a **phone number** is compared by its digits, with a leading `00` read as `+`, and only when it has at least six digits: "+39 02 0000 0000", "0039 02 0000 0000" and "39-02-0000-0000" are the same number.
+
+Part of a value never matches: "Ann", "anna@example" or the last digits of a number find nothing, and neither do `%`, `*` or other wildcards.
+
+### When you add a contact
+
+The form of a new contact checks the name, the email address and the phone number you typed before adding it. It shows:
+
+- the contacts you can see that match, each a link to its page, with its site and the person it is assigned to;
+- for a contact you cannot see, at most one line, such as "Already present at another site: Milano, assigned to Giulia." (in Italian, "Già presente in un'altra sede: Milano, assegnato a Giulia."). That line is all you learn of it: not its name, its email address, its phone number or anything else, and no link.
+
+Each check counts against a budget of 30 checks every 10 minutes for each person. Past it, the form says that the check did not run and lets you add the contact; the budget opens again as the oldest checks leave the 10 minutes.
+
+For example, at Bottega Esempio, Luca (sales, Torino) adds Anna with her email address `anna@example.test`. Giulia added Anna at Milano, and Luca cannot see her. The form reads "Già presente in un'altra sede: Milano, assegnato a Giulia." Luca can call Giulia, or press **Crea comunque** to add his own Anna at Torino.
+
+### On a contact's page
+
+A contact's page shows its possible duplicates in the same way: the ones you can see, as links, and for one you cannot see, at most one line with its site and its assignee. The page compares only the values you can read on this contact.
+
+### Merging two contacts
+
+When you can see both contacts, **Merge into this contact** on a contact's page merges the other one into it. The contact whose page you are on stays; the other one is **absorbed**:
+
+- its email addresses and phone numbers that the one that stays does not have, its notes and the history of its status move to the one that stays;
+- the people it was shared with get the one that stays shared with them;
+- the absorbed contact disappears: it is no longer listed, its page answers as for a contact that does not exist, and it is no longer a possible duplicate.
+
+You can merge two contacts only when your roles let you read every field of both, and one single role of yours lets you change every field of both. Otherwise Weft refuses the merge, says "These two contacts cannot be merged", and changes nothing. Weft refuses a merge of a contact you cannot see exactly as one of a contact that does not exist.
+
+A merge can be undone. **Merged contacts**, on the page of the contact that stayed, lists the contacts merged into it, with who merged them and when, and **Undo the merge** on the latest one. The undo moves back exactly what the merge moved and makes the absorbed contact what it was, with the same rules as the merge. When several contacts were merged into one, undo the latest first.
+
+Weft records a merge and its undo in the action log, in your name (`core.contact.merged`, `core.contact.unmerged`). Each keeps, for a year, which contact was absorbed. At the disk cap, Weft refuses a merge and its undo.
+
 ## Who sees what
 
 The five ready roles give these permissions on contacts:
@@ -100,6 +142,8 @@ The five ready roles give these permissions on contacts:
 
 The status follows the notes: the roles that read a contact's notes read its status and its history, and the roles that add notes to a contact change its status. The warehouse does not see the status. Only the owner manages the statuses themselves.
 
+The owner, the site manager and sales learn, when they add a contact or open one, that a possible duplicate exists anywhere in the company, with its site and the person it is assigned to, even where they cannot see it (see [Possible duplicates](#possible-duplicates)). The warehouse and read only do not. Merging two contacts needs a role that changes every field of both: the owner's for any two contacts, a site manager's for two contacts of their sites, and a salesperson's for two contacts that are both theirs.
+
 A person with several roles sees, for each contact, the fields of every role that reaches it. An addition or a note is allowed only when one single role covers all of it (see [Sites, roles and permissions](/docs/team/sites-roles-permissions#how-a-permission-works)).
 
 For example, at Bottega Esempio, Giulia works in sales at the Milano site and Luca in sales at the Torino site. Giulia adds Anna: Anna is assigned to Giulia, at Milano. Giulia sees Anna in her list and can write notes on her page. Luca does not see Anna, and her page does not exist for him. Marco, the owner, sees every contact.
@@ -108,4 +152,4 @@ A salesperson's contacts follow the sites they work in. When the owner moves Giu
 
 ## Not there yet
 
-In this version a contact cannot be changed, reassigned, shared or deleted, and there is no import. A status cannot be removed. Finding duplicates, relations between contacts, activities and fields of your own come in later versions.
+In this version a contact cannot be changed, reassigned, shared or deleted, and there is no import. A status cannot be removed. Possible duplicates are found by an exact name, email address or phone number only: there is no "similar" match. Relations between contacts, activities and fields of your own come in later versions.

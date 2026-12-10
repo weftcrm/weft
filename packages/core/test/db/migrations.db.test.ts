@@ -22,6 +22,7 @@ const SHIPPED = [
   "0014_disk_budget",
   "0015_contacts",
   "0016_contact_statuses",
+  "0017_duplicates",
 ];
 
 const databases: TestDatabase[] = [];

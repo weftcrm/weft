@@ -630,3 +630,39 @@ body {
   flex-wrap: wrap;
   gap: var(--space-2);
 }
+
+/* Duplicates (S16): the warning of the form of a new contact, and the possible
+   duplicates and merges of a contact's page. */
+
+.duplicates {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-left: 3px solid var(--color-accent);
+  background: var(--color-accent-soft);
+}
+
+.duplicates__title {
+  margin: 0;
+  font-weight: 600;
+}
+
+.duplicates__text {
+  margin: 0;
+}
+
+.duplicates__list {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-3);
+  padding: 0;
+  list-style: none;
+}
+
+.duplicates__item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  overflow-wrap: anywhere;
+}

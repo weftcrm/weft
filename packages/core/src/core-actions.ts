@@ -29,6 +29,9 @@
 //   a plugin calls when a deal is won); the owner adds, renames, recolours and
 //   reorders the statuses. Each in the person's own name, when one bundle of
 //   their roles covers it.
+// - duplicates (S16, duplicates.ts): a person merges a contact into another,
+//   and undoes the latest merge into a contact, when they read every field of
+//   both and one bundle of their roles updates every field of both.
 //
 // authorize() and performAction() are bound to this registry: there is no way to
 // hand them another one, and the definitions, handlers included, stay in this
@@ -47,6 +50,7 @@ import type {
   StatusMoveOutput,
 } from "./contact-statuses.ts";
 import type { ContactCreation, NoteInput } from "./contacts.ts";
+import type { MergedContact, MergeInput } from "./duplicates.ts";
 import type {
   FailureInput,
   FailureOutput,
@@ -1302,6 +1306,81 @@ const CONTACT_BECAME_CUSTOMER: ActionDef<NoInput, BecameCustomerOutput> = {
   },
 };
 
+// The merge of two contacts (S16, duplicates.ts), written in the database
+// inside the admitted call and under the lock of the team (migration 0017).
+// The admission matches the contact that stays (the target); the database
+// checks both contacts again inside the call.
+
+/**
+ * A person merges a contact into another (the target): they read every field
+ * of both, and one single bundle of their roles updates every field of both.
+ * What the target lacks of the absorbed contact moves to it, with its notes,
+ * the history of its status and its shares; the absorbed contact reads as
+ * missing from then on. The fact keeps the absorbed contact; the inverse gives
+ * back exactly what this merge moved.
+ */
+const CONTACT_MERGED: ActionDef<MergeInput> = {
+  id: "core.contact.merged",
+  version: 1,
+  target: "contact",
+  allow: {
+    system: [],
+    grant: {
+      resource: "contact",
+      operation: "update",
+      fields: ["address", "email", "name", "notes", "phone", "source", "status"],
+    },
+  },
+  undo: { kind: "inverse", action: "core.contact.unmerged@1" },
+  content: { keepDays: 365 },
+  statements: {
+    merge: "select weft.contact_merge($1, $2, $3) as previous",
+  },
+  async run(data, call) {
+    const merged = await data.run<{ previous: string[] }>("merge", [
+      call.callId,
+      call.target.id,
+      call.input.absorbedId,
+    ]);
+    const kept: MergedContact = { previous: merged.rows[0]?.previous ?? [] };
+    return { content: kept };
+  },
+};
+
+/**
+ * A person undoes the merge of a contact into the target: the latest merge
+ * into it that is not undone, under the rules of the merge. What it moved
+ * goes back, and the absorbed contact is one of its own again; the inverse is
+ * the merge.
+ */
+const CONTACT_UNMERGED: ActionDef<MergeInput> = {
+  id: "core.contact.unmerged",
+  version: 1,
+  target: "contact",
+  allow: {
+    system: [],
+    grant: {
+      resource: "contact",
+      operation: "update",
+      fields: ["address", "email", "name", "notes", "phone", "source", "status"],
+    },
+  },
+  undo: { kind: "inverse", action: "core.contact.merged@1" },
+  content: { keepDays: 365 },
+  statements: {
+    unmerge: "select weft.contact_unmerge($1, $2, $3) as previous",
+  },
+  async run(data, call) {
+    const unmerged = await data.run<{ previous: string[] }>("unmerge", [
+      call.callId,
+      call.target.id,
+      call.input.absorbedId,
+    ]);
+    const kept: MergedContact = { previous: unmerged.rows[0]?.previous ?? [] };
+    return { content: kept };
+  },
+};
+
 /**
  * A label as a statement can bind it: PostgreSQL holds no NUL in a text, so
  * each one becomes a space, as statusLabel() makes of every control character;
@@ -1460,6 +1539,8 @@ const CORE = createActionRegistry([
   CONTACT_STATUS_CREATED,
   CONTACT_STATUS_EDITED,
   CONTACT_STATUS_MOVED,
+  CONTACT_MERGED,
+  CONTACT_UNMERGED,
 ]);
 
 /** A wrong password at sign-in, counted against the account (lockout.ts). */
@@ -1515,6 +1596,13 @@ export const CONTACT_STATUS_CREATED_REF = "core.contact_status.created@1";
 export const CONTACT_STATUS_EDITED_REF = "core.contact_status.changed@1";
 /** A person moves a status up or down among its siblings. */
 export const CONTACT_STATUS_MOVED_REF = "core.contact_status.moved@1";
+/**
+ * A person merges a contact into another; the fact keeps the absorbed contact
+ * (duplicates.ts).
+ */
+export const CONTACT_MERGED_REF = "core.contact.merged@1";
+/** A person undoes the latest merge into a contact; the fact keeps the contact it gave back. */
+export const CONTACT_UNMERGED_REF = "core.contact.unmerged@1";
 
 /** Enrolling the code of an authenticator app (two-factor.ts). */
 export const TWO_FACTOR_ENROLLED_REF = "core.two_factor.enrolled@1";

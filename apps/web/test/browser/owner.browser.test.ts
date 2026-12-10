@@ -1158,4 +1158,77 @@ test.describe("contacts in a real browser", () => {
     ).toBe(5_001);
     expectNoPageErrors(errors);
   });
+
+  test("demo: Luca adding Anna at Torino reads già presente in un'altra sede and adds her anyway; Marco merges the two and undoes it", async ({
+    browser,
+    baseURL,
+  }) => {
+    test.setTimeout(120_000);
+    const luca = await browser.newContext({ baseURL: baseURL ?? ORIGIN, locale: "it-IT" });
+    let lucaAnna = "";
+    try {
+      const page = await luca.newPage();
+      const errors = pageErrors(page);
+      await signInAs(page, LUCA, people.Luca);
+      await expectAt(page, /\/$/);
+      await page.goto("/contacts/new");
+      await page.getByLabel("Tipo").selectOption({ label: "Persona" });
+      await page.getByLabel("Nome", { exact: true }).fill("Anna");
+      await expect(page.getByLabel("Sede")).toHaveText("Torino");
+      await page.getByLabel("Email").fill("anna@example.test");
+      await page.getByRole("button", { name: "Aggiungi il contatto" }).click();
+
+      // The warning: where the other Anna is and who has her, nothing else.
+      const warning = page.getByTestId("duplicate-warning");
+      await expect(warning).toContainText("Questo contatto potrebbe esistere già.");
+      await expect(warning).toContainText(
+        "Già presente in un'altra sede: Milano, assegnato a Giulia.",
+      );
+      await expect(warning.getByRole("link")).toHaveCount(0);
+      await expect(warning).not.toContainText("anna@example.test");
+      await expectAt(page, /\/contacts\/new$/);
+
+      // He adds her anyway.
+      await page.getByRole("button", { name: "Crea comunque" }).click();
+      await expectAt(page, new RegExp(`${CONTACT_PAGE.source}\\?done=created$`));
+      lucaAnna = new URL(page.url()).pathname;
+      await expect(page.locator("#duplicates")).toContainText(
+        "Già presente in un'altra sede: Milano, assegnato a Giulia.",
+      );
+      expectNoPageErrors(errors);
+    } finally {
+      await luca.close();
+    }
+
+    // Marco sees both: from Luca's Anna he opens Giulia's, merges Luca's into
+    // it, and undoes the merge.
+    const owner = await ownerContext(browser, baseURL);
+    try {
+      const page = await owner.newPage();
+      const errors = pageErrors(page);
+      await page.goto(lucaAnna);
+      const duplicates = page.locator("#duplicates");
+      await duplicates.getByRole("link", { name: "Anna (Milano, assegnato a Giulia)" }).click();
+      await expectAt(page, new RegExp(`${CONTACT_PAGE.source}$`));
+      const giuliaAnna = new URL(page.url()).pathname;
+      const offered = page.locator("#duplicates li", {
+        has: page.locator(`a[href="${lucaAnna}"]`),
+      });
+      await offered.getByRole("button", { name: "Unisci a questo contatto" }).click();
+      await expectAt(page, new RegExp(`${CONTACT_PAGE.source}\\?done=merged(#duplicates)?$`));
+      await expect(page.getByText("I contatti sono stati uniti in questo.")).toBeVisible();
+      const merges = page.getByTestId("contact-merges");
+      await expect(merges).toContainText("Anna, unito da ");
+      expect((await page.goto(lucaAnna))?.status()).toBe(404);
+
+      await page.goto(giuliaAnna);
+      await page.getByRole("button", { name: "Annulla l'unione" }).click();
+      await expectAt(page, new RegExp(`${CONTACT_PAGE.source}\\?done=unmerged(#duplicates)?$`));
+      await expect(page.getByText("L'unione è stata annullata.")).toBeVisible();
+      expect((await page.goto(lucaAnna))?.status()).toBe(200);
+      expectNoPageErrors(errors);
+    } finally {
+      await owner.close();
+    }
+  });
 });

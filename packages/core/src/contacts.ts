@@ -258,7 +258,10 @@ export interface NoteInput {
   readonly body: string;
 }
 
-/** Which part of a new contact or note is not acceptable. */
+/**
+ * Which part of a new contact or note is not acceptable; "merge" for a merge
+ * of two contacts, or its undo, that the person may not make (duplicates.ts).
+ */
 export type ContactProblem =
   | "kind"
   | "name"
@@ -269,7 +272,8 @@ export type ContactProblem =
   | "email"
   | "phone"
   | "note"
-  | "contact";
+  | "contact"
+  | "merge";
 
 /** A value the database would refuse, found before the call. */
 export class ContactInputError extends TypeError {
