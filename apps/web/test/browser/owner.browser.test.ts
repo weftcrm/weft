@@ -1380,13 +1380,13 @@ test.describe("contacts in a real browser", () => {
     const reassign = row.getByRole("form", { name: "Riassegna compito" });
     await reassign.getByLabel("Assegnatario").selectOption({ label: "Giulia" });
     await reassign.getByRole("button", { name: "Riassegna compito" }).click();
-    await expect(row).toContainText("Giulia");
+    await expect(row.getByTestId("task-assignee")).toHaveText("Giulia");
 
     await openEditor();
     await row.getByRole("button", { name: "Elimina compito", exact: true }).click();
     await expect(row).toHaveCount(0);
     await undo.click();
-    await expect(row).toContainText("Giulia");
+    await expect(row.getByTestId("task-assignee")).toHaveText("Giulia");
     await expect(row.locator("time")).toHaveAttribute("datetime", "2030-05-08T10:15:00Z");
   });
 

@@ -51,7 +51,7 @@ export function ActivityList({
           ) : entry.kind === "task" ? (
             <>
               {" · "}
-              {entry.assigneeName ?? t("contacts.hidden")}
+              <span data-testid="task-assignee">{entry.assigneeName ?? t("contacts.hidden")}</span>
             </>
           ) : null}
           {controls?.(entry)}
