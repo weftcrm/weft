@@ -378,8 +378,20 @@ jobs:
   # secrets of this run itself, in a root-only file, and never prints them.
   # First, with the disk filled to less free space than the cap, the install
   # must refuse before it starts or changes anything.
+  # It runs twice, each on its own runner: a clean install of this revision on
+  # an empty instance, and the same install over an earlier install that
+  # stopped on a database before migration 0014. Both then pass the same
+  # checks of the installed instance.
   install:
-    name: Test server install
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Test server install
+            over_earlier: false
+          - name: Test server install, over an earlier install
+            over_earlier: true
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -440,6 +452,7 @@ jobs:
       # fixture command) provisions and migrates to 0013, then fails. The next
       # step must install over it.
       - name: An earlier install stopped on a database before migration 0014
+        if: ${{ matrix.over_earlier }}
         run: |
           set -euo pipefail
           base=8bd3ee5d0d40c0143a893cbda1d012feee81f88c
@@ -469,13 +482,23 @@ jobs:
             echo "WEFT_CHECKOUT_SENTINEL=$(cat "$RUNNER_TEMP/sentinel.txt")" >"$file"
           done
       - name: Install from the script
+        env:
+          OVER_EARLIER: ${{ matrix.over_earlier }}
         run: |
           set -euo pipefail
           sudo WEFT_HOME="$WEFT_HOME" WEFT_SITE_ADDRESS="$WEFT_SITE_ADDRESS" WEFT_EDGE_TLS="$WEFT_EDGE_TLS" \
             WEFT_COMPOSE_EXTRA="$GITHUB_WORKSPACE/deploy/test-server/compose.ci.yaml" \
             deploy/test-server/install.sh 2>&1 | tee "$RUNNER_TEMP/install.txt"
-          # It installed over the earlier run's database, from migration 0014 on.
-          grep -q "before migration 0014" "$RUNNER_TEMP/install.txt"
+          if [ "$OVER_EARLIER" = true ]; then
+            # It installed over the earlier run's database, from migration 0014 on.
+            grep -q "before migration 0014" "$RUNNER_TEMP/install.txt"
+          else
+            # A clean install on an empty instance: no earlier database.
+            if grep -qE "before migration 0014|not provisioned by an earlier run" "$RUNNER_TEMP/install.txt"; then
+              echo "the clean install found an earlier database"
+              exit 1
+            fi
+          fi
       # A second guard behind the edge's log filter: GitHub hides these values
       # wherever a later step would print them.
       - name: Mask the instance's passwords and secrets
