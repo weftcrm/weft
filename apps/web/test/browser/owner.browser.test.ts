@@ -1232,6 +1232,63 @@ test.describe("contacts in a real browser", () => {
     }
   });
 
+  test("demo: Marco links Anna and Paolo as family while Luca sees no link to Anna", async ({
+    browser,
+    baseURL,
+  }) => {
+    const luca = await browser.newContext({ baseURL: baseURL ?? ORIGIN, locale: "it-IT" });
+    const marco = await ownerContext(browser, baseURL);
+    try {
+      const salesPage = await luca.newPage();
+      await signInAs(salesPage, LUCA, people.Luca);
+      await expectAt(salesPage, /\/$/);
+      await salesPage.goto("/contacts/new");
+      await salesPage.getByLabel("Tipo").selectOption({ label: "Persona" });
+      await salesPage.getByLabel("Nome", { exact: true }).fill("Paolo Bianchi");
+      await salesPage.getByRole("button", { name: "Aggiungi il contatto", exact: true }).click();
+      await expectAt(salesPage, new RegExp(`${CONTACT_PAGE.source}\\?done=created$`));
+      const paolo = new URL(salesPage.url()).pathname;
+
+      const page = await marco.newPage();
+      await page.goto(paolo);
+      const relations = page.locator("#relations");
+      await relations.getByLabel("Cerca per nome del contatto").fill("Anna");
+      await relations.getByRole("button", { name: "Cerca contatti", exact: true }).click();
+      await relations.getByLabel("Contatto e tipo di relazione").selectOption({
+        label: "Anna (Milano) · Famiglia",
+      });
+      await relations.getByRole("button", { name: "Aggiungi relazione", exact: true }).click();
+      await expectAt(page, new RegExp(`${CONTACT_PAGE.source}\\?done=relation(#relations)?$`));
+      await expect(relations.getByRole("status")).toHaveText("La relazione è stata salvata.");
+      const links = relations.getByTestId("contact-relations");
+      await expect(links.getByText("Famiglia", { exact: true })).toBeVisible();
+      await links.getByRole("link", { name: "Anna", exact: true }).click();
+      await expect(links.getByRole("link", { name: "Paolo Bianchi", exact: true })).toHaveAttribute(
+        "href",
+        paolo,
+      );
+      await expect(links.getByText("Famiglia", { exact: true })).toBeVisible();
+
+      await salesPage.goto(paolo);
+      const salesRelations = salesPage.locator("#relations");
+      await expect(
+        salesRelations.getByText("Nessuna relazione visibile.", { exact: true }),
+      ).toBeVisible();
+      await expect(salesRelations.getByRole("link")).toHaveCount(0);
+
+      await links.getByLabel("Nuovo tipo di relazione").selectOption({ label: "Collegamento" });
+      await links.getByRole("button", { name: "Cambia tipo", exact: true }).click();
+      await expect(links.locator("li > span")).toHaveText("Collegamento");
+      await links.getByRole("button", { name: "Rimuovi relazione", exact: true }).click();
+      await expect(
+        relations.getByText("Nessuna relazione visibile.", { exact: true }),
+      ).toBeVisible();
+    } finally {
+      await marco.close();
+      await luca.close();
+    }
+  });
+
   test("adds no contact on an answer for values changed while the check ran: the next press checks the new ones", async ({
     page,
   }) => {

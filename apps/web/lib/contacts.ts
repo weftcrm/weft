@@ -13,8 +13,10 @@ import {
   ContactInputError,
   type ContactKind,
   type ContactProblem,
+  type ContactRelationChange,
   type ContactSource,
   contactInput,
+  contactRelationChange,
   type DuplicateCheck,
   type DuplicateProbe,
   type HiddenDuplicate,
@@ -37,7 +39,14 @@ export function contactPath(id: string): string {
 }
 
 /** What a form of the contacts says when it worked. */
-export const CONTACT_DONE = ["created", "noted", "status", "merged", "unmerged"] as const;
+export const CONTACT_DONE = [
+  "created",
+  "noted",
+  "status",
+  "merged",
+  "unmerged",
+  "relation",
+] as const;
 export type ContactDone = (typeof CONTACT_DONE)[number];
 
 /** Why a form of the contacts was refused. */
@@ -54,6 +63,7 @@ export const CONTACT_ERRORS = [
   "note",
   "status",
   "merge",
+  "relation",
   "failed",
   "disk_full",
   "disk_stale",
@@ -72,6 +82,29 @@ const text = (form: FormData, name: string) => {
   const value = form.get(name);
   return typeof value === "string" ? value : "";
 };
+
+/** The add picker submits a contact and one of its applicable types together. */
+export function readRelationForm(contact: string, form: FormData): Read<ContactRelationChange> {
+  const pair = form.get("pair");
+  let related: FormDataEntryValue | null = form.get("related");
+  let type: FormDataEntryValue | null = form.get("type");
+  if (pair !== null) {
+    if (typeof pair !== "string") return { ok: false, error: "relation" };
+    const values = pair.split(":");
+    if (values.length !== 2) return { ok: false, error: "relation" };
+    related = values[0] ?? null;
+    type = values[1] ?? null;
+  }
+  try {
+    return {
+      ok: true,
+      value: contactRelationChange(contact, related, form.get("expectedType"), type),
+    };
+  } catch (error) {
+    if (error instanceof ContactInputError) return { ok: false, error: "relation" };
+    throw error;
+  }
+}
 
 /** The error key of a value core refused. */
 function errorOf(problem: ContactProblem): ContactError {

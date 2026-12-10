@@ -223,5 +223,8 @@ export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Obje
     "function weft.contact_merge(p_call uuid, p_survivor uuid, p_absorbed uuid): EXECUTE",
     "function weft.contact_unmerge(p_call uuid, p_survivor uuid, p_absorbed uuid): EXECUTE",
     "function weft.contact_status_origins_for(p_contact uuid): EXECUTE",
+    // 0018_relations: masked links and a change admitted on both endpoints.
+    "function weft.contact_relations_for(p_contact uuid, p_search text): EXECUTE",
+    "function weft.contact_relation_set(p_call uuid, p_contact uuid, p_related uuid, p_expected_type text, p_type text): EXECUTE",
   ]),
 });

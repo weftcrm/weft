@@ -40,6 +40,7 @@
 import type pg from "pg";
 import type { ActionData, ActionDef, ActionInfo } from "./actions.ts";
 import { createActionRegistry } from "./audit.ts";
+import { type ContactRelationChange, contactRelationChange } from "./contact-relations.ts";
 import type {
   BecameCustomerOutput,
   StatusChangeInput,
@@ -1505,6 +1506,34 @@ const CONTACT_STATUS_MOVED: ActionDef<StatusMoveInput, StatusMoveOutput> = {
   },
 };
 
+const CONTACT_RELATION_CHANGED: ActionDef<ContactRelationChange> = {
+  id: "core.contact.relation_changed",
+  version: 1,
+  target: "contact",
+  allow: { system: [], grant: { resource: "contact", operation: "update", fields: ["name"] } },
+  undo: { kind: "inverse", action: "core.contact.relation_changed@1" },
+  content: { keepDays: 365 },
+  statements: {
+    set_relation: "select weft.contact_relation_set($1, $2, $3, $4, $5) as previous",
+  },
+  async run(data, call) {
+    const { relatedId, expectedType, type } = contactRelationChange(
+      call.target.id,
+      call.input?.relatedId,
+      call.input?.expectedType,
+      call.input?.type,
+    );
+    const result = await data.run<{ previous: (string | null)[] }>("set_relation", [
+      call.callId,
+      call.target.id,
+      relatedId,
+      expectedType,
+      type,
+    ]);
+    return { content: { previous: result.rows[0]?.previous } };
+  },
+};
+
 const CORE = createActionRegistry([
   INSTALLED,
   INSTALL_CODE_ISSUED,
@@ -1542,6 +1571,7 @@ const CORE = createActionRegistry([
   CONTACT_STATUS_MOVED,
   CONTACT_MERGED,
   CONTACT_UNMERGED,
+  CONTACT_RELATION_CHANGED,
 ]);
 
 /** A wrong password at sign-in, counted against the account (lockout.ts). */
@@ -1604,6 +1634,8 @@ export const CONTACT_STATUS_MOVED_REF = "core.contact_status.moved@1";
 export const CONTACT_MERGED_REF = "core.contact.merged@1";
 /** A person undoes the latest merge into a contact; the fact keeps the contact it gave back. */
 export const CONTACT_UNMERGED_REF = "core.contact.unmerged@1";
+/** A person creates, changes or removes a contact relation. */
+export const CONTACT_RELATION_CHANGED_REF = "core.contact.relation_changed@1";
 
 /** Enrolling the code of an authenticator app (two-factor.ts). */
 export const TWO_FACTOR_ENROLLED_REF = "core.two_factor.enrolled@1";

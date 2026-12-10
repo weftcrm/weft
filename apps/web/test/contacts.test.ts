@@ -19,6 +19,7 @@ import {
   readDuplicateProbe,
   readMergeForm,
   readNoteForm,
+  readRelationForm,
 } from "../lib/contacts";
 
 const MILANO = "6f1c1d8e-3b5a-4c2e-9d7f-0a1b2c3d4e5f";
@@ -41,6 +42,35 @@ const anna = {
   phone: " +39 02  1234 5678 ",
   address: "",
 };
+
+describe("relation form", () => {
+  it("reads a selected contact and type, a type change and removal", () => {
+    expect(readRelationForm(CONTACT, form({ pair: `${ME.toUpperCase()}:family` }))).toEqual({
+      ok: true,
+      value: { relatedId: ME, expectedType: null, type: "family" },
+    });
+    expect(
+      readRelationForm(CONTACT, form({ related: ME, expectedType: "family", type: "related" })),
+    ).toEqual({ ok: true, value: { relatedId: ME, expectedType: "family", type: "related" } });
+    expect(readRelationForm(CONTACT, form({ related: ME, expectedType: "family" }))).toEqual({
+      ok: true,
+      value: { relatedId: ME, expectedType: "family", type: null },
+    });
+  });
+
+  it("refuses self-links, malformed choices and no-op changes", () => {
+    const invalid: Record<string, string>[] = [
+      { pair: `${CONTACT.toUpperCase()}:family` },
+      { pair: `${ME}:family:related` },
+      { pair: `${ME}:family\n` },
+      { pair: "" },
+      { related: ME, expectedType: "family", type: "family" },
+    ];
+    for (const fields of invalid) {
+      expect(readRelationForm(CONTACT, form(fields))).toEqual({ ok: false, error: "relation" });
+    }
+  });
+});
 
 describe("new contact form", () => {
   it("is read with the name on one line, the site and the email address in lowercase, and empty fields left out", () => {
