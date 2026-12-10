@@ -37,7 +37,7 @@ read -r -p 'Email for Let'"'"'s Encrypt: ' email
 sudo WEFT_SITE_ADDRESS="$site" WEFT_EDGE_TLS="$email" deploy/test-server/install.sh
 ```
 
-The install refuses a `/opt/weft` that is a symbolic link, or that someone other than root owns or may write. On a later run it takes the host name and the email from `/opt/weft/weft.env`; to change them, edit that file.
+The install refuses a `/opt/weft` that is a symbolic link, or that someone other than root owns or may write, and the same for each folder above it. It refuses too a `weft.env`, `compose.yaml`, `compose.override.yaml`, `Caddyfile` or `weft-disk.sh` there that is not a plain file owned by root that only root may write. On a later run it takes the host name and the email from `/opt/weft/weft.env`; to change them, edit that file.
 
 The install:
 
@@ -92,9 +92,10 @@ Weft may use at most **5 GB** of the disk: its cap. What counts is the images an
 - at the **cap**, Weft refuses new records and uploads with a clear message. Reading and signing in go on, and so do the owner's deactivation of a person and reset of their two-step sign-in;
 - beyond the cap and a **reserved margin** of 250 MB kept for signing in, Weft refuses every growth, signing in included. Reading goes on;
 - once the cap is reached, the refusal **holds** until the owner authorises a larger cap. Freeing space alone does not end it;
+- the install takes a **first measurement** before it starts the app and the edge, and a failed one stops the install; without a measurement, the database admits no new record or upload;
 - when the latest measurement is **older than 15 minutes** (the timer stopped, or the measurement fails), Weft refuses new records and uploads until a measurement succeeds again. Reading and signing in go on.
 
-This is an admission policy on measurements, not a limit the disk enforces byte by byte: what grows between two measurements is seen at the next one, and the reserved margin absorbs it.
+This is an admission policy on measurements, not a limit the disk enforces byte by byte. Weft refuses new records, uploads and sessions from the latest measurement. It does not bound the bytes that the database (its write-ahead log included) or the logs write between two measurements, and the reserved margin does not either: it is the room past the cap in which sign-in is still admitted. The logs are bounded only per container, by Docker's rotation (3 files of 10 MB each).
 
 The cap never grows by itself. Only a person whose role may change the disk cap raises it, in Settings, under Disk space: the ready role "owner" may, and every person who holds it. The new cap is at most what the disk holds by the latest measurement, less the reserved margin, which stays free. Every container keeps at most 3 log files of 10 MB.
 
@@ -114,7 +115,7 @@ cd /opt/weft-src && git pull
 sudo deploy/test-server/install.sh
 ```
 
-The install keeps the settings and the data, rebuilds the app, and applies the new migrations. It refuses to start when the disk has less free space than the cap in force: 5 GB, or the larger cap the owner authorised.
+The install keeps the settings and the data, rebuilds the app, and applies the new migrations. It refuses to start when the disk has less free space than the cap in force: 5 GB, or the larger cap the owner authorised. It reads that cap from the running database: when the server has an instance (a `weft.env` or a database volume) whose database does not run or does not answer, the install refuses and asks to start the database first, rather than assume 5 GB.
 
 The images of PostgreSQL, Caddy and Node.js are pinned by version and digest in `compose.yaml` and `Dockerfile`. To move a pin, take the new tag's digest from Docker Hub, change it in the file, and run the install again. The images count in the disk cap: check their size (`sudo docker system df`).
 
@@ -134,7 +135,7 @@ weft-compose start       # start again
 
 ## Settings in `/opt/weft/weft.env`
 
-Never print this file, and never copy a value out of it. The names:
+Never print this file, and never copy a value out of it. It has one format, which the install, the measurement and Docker Compose read the same way: each line is empty, a comment starting with `#`, or `NAME=value`, with the name in capitals at the start of the line and a value with no space, quote, `#`, `$`, backslash or backquote. The install refuses a file with any other line, and says which. The names:
 
 | Name                                                                                              | What it is                                      | Written by                    |
 | ------------------------------------------------------------------------------------------------- | ----------------------------------------------- | ----------------------------- |

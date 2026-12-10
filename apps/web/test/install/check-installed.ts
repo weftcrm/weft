@@ -10,6 +10,7 @@
 // loopback (deploy/test-server/compose.ci.yaml) and the app only through the
 // edge, over HTTPS, as people do. It checks, in order:
 //
+// 0. the install made the disk budget managed and measured the disk first;
 // 1. the fixture loads again without a second company or installation;
 // 2. the S12 refusal on the installed topology: the app's port is not
 //    published, a request that bypasses the edge gets 403 with no secret and
@@ -21,7 +22,8 @@
 //    refuses sign-in too and still reads; no measurement raises the cap; the
 //    logs are bounded; with the space freed again, the refusal holds; once the
 //    owner authorises a larger cap, growth and sign-in resume;
-// 4. no container's log holds a value of weft.env's passwords and secrets.
+// 4. no container's log holds a value of weft.env's passwords and secrets,
+//    and the edge logs its requests without their headers.
 //
 // It is not a test file of any class (scripts/test-classes.mjs): it needs the
 // installed instance, which only the CI job "install" has.
@@ -222,6 +224,15 @@ async function main(): Promise<void> {
     role: BUSINESS_ROLE,
   });
   try {
+    // 0. The install made the disk budget managed, and measured the disk
+    // before the app and the edge started.
+    const managed = await admin.query<{ managed: boolean; measured: boolean }>(
+      "select managed, used_bytes is not null as measured from weft_meta.disk_budget",
+    );
+    check(managed.rows[0]?.managed === true, "the install made the disk budget managed");
+    check(managed.rows[0]?.measured === true, "the install measured the disk");
+    ok("the disk budget is managed and measured: without a recent measurement nothing grows");
+
     // 1. The fixture, loaded again.
     const again = compose(
       "run",
@@ -405,6 +416,16 @@ async function main(): Promise<void> {
       "no container's log holds a password or a secret of weft.env",
     );
     ok("no container's log holds a password or a secret of weft.env");
+    // The edge's access log is on, and its filter drops every header.
+    const access = compose("logs", "--no-color", "--no-log-prefix", "edge")
+      .split("\n")
+      .filter((line) => line.includes('"logger":"http.log.access'));
+    check(access.length > 0, "the edge logs its requests");
+    check(
+      access.every((line) => !line.includes('"headers"')),
+      "no access line of the edge holds request or response headers",
+    );
+    ok("the edge logs its requests without their headers");
   } finally {
     for (const file of fills) rmSync(file, { force: true });
     await runtime.end();

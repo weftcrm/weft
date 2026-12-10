@@ -26,6 +26,18 @@
 
 {$WEFT_SITE_ADDRESS} {
 	tls {$WEFT_EDGE_TLS}
+	# One line per request, with the same filter: no header is logged. The
+	# install's check reads these lines to prove the filter holds.
+	log {
+		output stderr
+		format filter {
+			wrap json
+			fields {
+				request>headers delete
+				resp_headers delete
+			}
+		}
+	}
 	encode zstd gzip
 	reverse_proxy app:3000 {
 		header_up X-Weft-Client-Ip {remote_host}

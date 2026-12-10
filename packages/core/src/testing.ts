@@ -73,6 +73,10 @@ export async function createTestDatabase(
       const client = new pg.Client({
         connectionString: role === "admin" ? database.adminUrl : database.urlFor(role),
       });
+      // A test may end this connection from the server (a terminated backend,
+      // a dropped database): its next query fails with the error, and the
+      // event is not thrown as an uncaught exception that fails the run.
+      client.on("error", () => undefined);
       await client.connect();
       clients.push(client);
       return client;

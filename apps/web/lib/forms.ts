@@ -49,7 +49,14 @@ export const LOCKOUT_ERRORS = ["bounds", "refused", "unavailable"] as const;
 export type LockoutError = (typeof LOCKOUT_ERRORS)[number];
 
 // The owner's part of Settings: the disk cap of the instance (S13).
-export const DISK_ERRORS = ["bounds", "denied", "not_larger", "no_room", "unavailable"] as const;
+export const DISK_ERRORS = [
+  "bounds",
+  "denied",
+  "not_larger",
+  "no_room",
+  "no_measurement",
+  "unavailable",
+] as const;
 export type DiskError = (typeof DISK_ERRORS)[number];
 
 /** The largest cap the form takes, in GB (1 GB = 1 000 000 000 bytes). */
@@ -146,6 +153,7 @@ export const TEAM_ERRORS = [
   "choice",
   "failed",
   "disk_full",
+  "disk_stale",
   "unavailable",
 ] as const;
 export type TeamError = (typeof TEAM_ERRORS)[number];

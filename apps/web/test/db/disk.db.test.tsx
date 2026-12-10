@@ -287,4 +287,34 @@ describe("disk cap on the web", () => {
     await expectEnds(addSite(form({ name: "Torino" })), { redirect: "/settings?done=site#team" });
     expect(await siteCount()).toBe(2);
   });
+
+  it("refuses a new site on a stale measurement with its own reason, which points to the measurement and not the cap", async () => {
+    await measure(1);
+    await admin.query(
+      "update weft_meta.disk_budget set measured_at = now() - interval '16 minutes'",
+    );
+    as(cookies.marco);
+    await expectEnds(addSite(form({ name: "Bologna" })), {
+      redirect: "/settings?error=disk_stale#team",
+    });
+    expect(await siteCount(), "nothing was added").toBe(2);
+    const owner = await settings(cookies.marco, { error: "disk_stale" });
+    expectHolds(owner, "Weft cannot add anything new until the server measures its disk again.");
+    expectHolds(owner, "The disk cap is not the cause");
+    expectHolds(owner, "The server has no recent measurement of the disk");
+
+    // On a managed server, an authorisation needs a recent measurement too.
+    await admin.query("select weft.manage_disk_budget()");
+    as(cookies.marco);
+    await expectEnds(authoriseDiskCapAction(form({ capGb: "9" })), {
+      redirect: "/settings?disk=no_measurement",
+    });
+    expect(await capBytes(), "the cap did not move").toBe(8 * GB);
+
+    // A fresh measurement: the site goes in.
+    await measure(1);
+    as(cookies.marco);
+    await expectEnds(addSite(form({ name: "Bologna" })), { redirect: "/settings?done=site#team" });
+    expect(await siteCount()).toBe(3);
+  });
 });

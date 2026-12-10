@@ -174,7 +174,12 @@ async function answer(done: TeamDone, work: () => Promise<unknown>): Promise<nev
     await work();
   } catch (caught) {
     if (caught instanceof ActionDeniedError)
-      error = caught.reason === "disk" ? "disk_full" : "denied";
+      error =
+        caught.reason === "disk"
+          ? "disk_full"
+          : caught.reason === "disk_stale"
+            ? "disk_stale"
+            : "denied";
     else if (caught instanceof EmailTakenError) error = "taken";
     else if (caught instanceof ActionFailedError) {
       // For example the last owner giving up the role: nothing was kept.

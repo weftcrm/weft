@@ -58,7 +58,14 @@ export type DenialReason =
    * authorises a larger cap. Sign-in and what it needs go on inside the
    * reserved margin above the cap; reads are never refused.
    */
-  | "disk";
+  | "disk"
+  /**
+   * The server has no recent measurement of the disk (S13, migration 0014:
+   * none in the last 15 minutes, or none yet on a managed server). The call
+   * would grow the instance, which waits for a measurement; the cap is not
+   * the cause. Sign-in goes on; reads are never refused.
+   */
+  | "disk_stale";
 
 export type Decision =
   | { readonly allowed: true; readonly action: ActionInfo }

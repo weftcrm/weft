@@ -15,14 +15,21 @@
 --   (at or above the cap plus the reserved margin), or "stale" (the latest
 --   measurement is older than 15 minutes, three rounds of the server's timer:
 --   a measurement that fails, or stops, is not taken as room to grow).
+-- - A managed budget (a server installed by deploy/test-server/install.sh,
+--   which calls weft.manage_disk_budget() before the app starts) needs a
+--   measurement before anything grows: unmeasured, it is "stale" too. A
+--   budget nobody manages (development, tests) is "unmeasured" and admits
+--   everything until a first measurement.
 -- - The refusal is held: the first measurement at or above the cap records
 --   when the cap was reached (cap_reached_at), and the instance stays "full"
 --   from then on, whatever a later measurement says, until the owner
 --   authorises a larger cap. Freeing space alone does not end it.
 -- - This is an admission policy on sampled measurements, not a byte limit on
---   the disk: what grows between two measurements (every 5 minutes) is seen
---   at the next one. The reserved margin and the free space kept by an
---   authorisation (below) absorb that growth.
+--   the disk. It refuses new records, uploads and sessions from the latest
+--   measurement; it does not bound the bytes the database (its WAL included)
+--   or the logs write between two measurements (every 5 minutes), nor does
+--   the reserved margin: the logs are bounded only per container, by Docker's
+--   rotation (3 files of 10 MB).
 -- - weft.disk_admits() refuses growth: when the instance is full or its
 --   measurement is stale, new records and uploads ("record", "upload") are
 --   refused with SQLSTATE WFD01 (full) or WFD03 (stale); sign-in
@@ -59,6 +66,7 @@ create table weft_meta.disk_budget (
   free_bytes bigint,
   cap_changed_at timestamptz,
   cap_reached_at timestamptz,
+  managed boolean not null default false,
   constraint disk_budget_one_row check (id),
   constraint disk_budget_cap check (cap_bytes > 0),
   constraint disk_budget_reserve check (reserve_bytes >= 0),
@@ -104,7 +112,7 @@ create function weft.disk_status(b weft_meta.disk_budget) returns text
   set search_path = ''
   as $$
     select case
-      when b.used_bytes is null then 'unmeasured'
+      when b.used_bytes is null then case when b.managed then 'stale' else 'unmeasured' end
       when b.used_bytes >= b.cap_bytes + b.reserve_bytes then 'beyond_reserve'
       when b.used_bytes >= b.cap_bytes or b.cap_reached_at is not null then 'full'
       when b.measured_at < pg_catalog.now() - weft.disk_stale_after() then 'stale'
@@ -155,9 +163,9 @@ create function weft.disk_admits(p_kind text) returns void
       raise exception using
         errcode = 'WFD03',
         message = pg_catalog.format(
-          'the disk measurement is stale: the latest one is older than %s minutes',
+          'the disk needs a fresh measurement: the server has made none in the last %s minutes',
           (pg_catalog.date_part('epoch', weft.disk_stale_after()) / 60)::pg_catalog.int4),
-        hint = 'New records and uploads are refused until the server measures the disk again. Reads and sign-in still work.';
+        hint = 'New records and uploads are refused until the server measures the disk. The disk cap is not the cause. Reads and sign-in still work.';
     end if;
   end
   $$;
@@ -302,6 +310,19 @@ create function weft.record_disk_measurement(
 
 revoke all on function weft.record_disk_measurement(bigint, bigint, bigint, bigint, bigint, bigint, bigint) from public;
 
+-- A managed budget: the server's install marks it before the app starts, as
+-- the superuser of the database container; no Weft role may call it. From
+-- then on, nothing grows without a recent measurement.
+create function weft.manage_disk_budget() returns void
+  language sql
+  volatile
+  set search_path = ''
+  as $$
+    update weft_meta.disk_budget set managed = true
+  $$;
+
+revoke all on function weft.manage_disk_budget() from public;
+
 -- 4. The owner's authorisation of a larger cap, on S10's grants.
 insert into weft_meta.resource_fields (resource, field) values ('company', 'disk_cap');
 
@@ -411,8 +432,9 @@ revoke all on function weft.disk_budget_for() from public;
 -- core.disk.cap_authorised@1: raises the cap to p_cap inside its admitted call
 -- (weft.team_effect(): the team's lock, the call checked again, and a change
 -- that commits only with the call's fact). Refuses a cap that is not larger
--- (23514), larger than 1000 GB (22023), or larger than the disk holds by the
--- latest measurement less the reserved margin (23514). It ends the held
+-- (23514), larger than 1000 GB (22023), on a managed budget without a recent
+-- measurement (23514), or larger than the disk holds by the latest
+-- measurement less the reserved margin (23514). It ends the held
 -- refusal. Returns the cap it replaced, which the fact keeps.
 create function weft.authorise_disk_cap(p_call uuid, p_cap bigint) returns text[]
   language plpgsql
@@ -435,6 +457,14 @@ create function weft.authorise_disk_cap(p_call uuid, p_cap bigint) returns text[
     end if;
     if p_cap > 1000000000000 then
       raise exception 'a cap is at most 1000 GB' using errcode = '22023';
+    end if;
+    if b.managed and (b.used_bytes is null
+                      or b.measured_at < pg_catalog.now() - weft.disk_stale_after()) then
+      raise exception using
+        errcode = '23514',
+        message = pg_catalog.format(
+          'the disk has no recent measurement: an authorisation needs one from the last %s minutes',
+          (pg_catalog.date_part('epoch', weft.disk_stale_after()) / 60)::pg_catalog.int4);
     end if;
     if b.used_bytes is not null and p_cap > b.used_bytes + b.free_bytes - b.reserve_bytes then
       raise exception using

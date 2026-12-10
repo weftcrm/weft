@@ -116,23 +116,48 @@ for name in "" "${parts[@]}"; do
   [ "$(stat -c %u "$path")" = 0 ] || fail "refused: $path is not owned by root"
   [ $((0$(stat -c %a "$path") & 022)) = 0 ] || fail "refused: others than root may write $path"
 done
-for file in "$ENV_FILE" "$WEFT_HOME/compose.yaml" "$WEFT_HOME/weft-disk.sh"; do
+# Every file of WEFT_HOME that root reads or runs: a plain file owned by root
+# that nobody else may write.
+for file in "$ENV_FILE" "$WEFT_HOME/compose.yaml" "$WEFT_HOME/compose.override.yaml" \
+  "$WEFT_HOME/Caddyfile" "$WEFT_HOME/weft-disk.sh"; do
   if [ -e "$file" ] || [ -L "$file" ]; then
-    [ ! -L "$file" ] && [ -f "$file" ] && [ "$(stat -c %u "$file")" = 0 ] ||
-      fail "refused: $file must be a plain file owned by root"
+    [ ! -L "$file" ] && [ -f "$file" ] && [ "$(stat -c %u "$file")" = 0 ] &&
+      [ $((0$(stat -c %a "$file") & 022)) = 0 ] ||
+      fail "refused: $file must be a plain file owned by root that nobody else may write"
   fi
 done
+# weft.env has one format, which this script, weft-disk.sh and Docker Compose
+# all read the same way: lines KEY=value, comments starting with #, and empty
+# lines. A value has no space, quote, #, $, backslash or backquote, which
+# Compose would read differently.
+check_env_file() {
+  local bad
+  bad="$(grep -nvE '^(#.*|[A-Z][A-Z0-9_]*=[^][:space:]"'"'"'#$\\`[]*)?$' "$ENV_FILE" | cut -d: -f1 | head -n 3 | tr '\n' ' ' || true)"
+  [ -z "$bad" ] || fail "refused: $ENV_FILE has lines that are not KEY=value with a plain value (line ${bad% }). Fix them and run the install again."
+}
+if [ -f "$ENV_FILE" ]; then
+  check_env_file
+fi
 
 # 2. The disk, before anything starts: free space at least the disk cap in
-# force. A new install has the cap of a new instance; a running instance says
-# its own, which the owner may have raised.
+# force. A new install (no weft.env, no database volume) has the cap of a new
+# instance. An existing one must say its own, which the owner may have
+# raised: when it cannot, the install refuses rather than assume 5 GB.
 cap="$DISK_CAP_BYTES"
-if [ -f "$ENV_FILE" ] && [ -f "$WEFT_HOME/compose.yaml" ] &&
-  [ -n "$(compose ps --status running --quiet db 2>/dev/null)" ]; then
-  current="$(compose exec -T db psql -U postgres -d weft -Atqc \
-    'select cap_bytes from weft_meta.disk_budget' 2>/dev/null || true)"
-  if [[ "$current" =~ ^[0-9]+$ ]] && [ "$current" -gt "$cap" ]; then
-    cap="$current"
+if [ -f "$ENV_FILE" ] || docker volume inspect weft_db >/dev/null 2>&1; then
+  unreadable="refused: this server has a Weft instance, and the disk cap in force cannot be read from its database. Start the database (docker compose --project-name weft --env-file $ENV_FILE -f $WEFT_HOME/compose.yaml up --detach --wait db) and run the install again. Nothing was started or changed."
+  [ -f "$ENV_FILE" ] && [ -f "$WEFT_HOME/compose.yaml" ] || fail "$unreadable"
+  [ -n "$(compose ps --status running --quiet db 2>/dev/null)" ] || fail "$unreadable"
+  current="$(compose exec -T db psql -U postgres -d weft -v ON_ERROR_STOP=1 -Atqc \
+    "select coalesce((select cap_bytes::text from weft_meta.disk_budget),
+                     case when to_regclass('weft_meta.disk_budget') is null
+                          then 'before-0014' end)" 2>/dev/null || true)"
+  if [ "$current" = "before-0014" ]; then
+    say "the database has no disk budget yet (before migration 0014): the cap is $(gigabytes "$cap") GB"
+  elif [[ "$current" =~ ^[0-9]+$ ]]; then
+    [ "$current" -le "$cap" ] || cap="$current"
+  else
+    fail "$unreadable"
   fi
 fi
 docker_root="$(docker info --format '{{.DockerRootDir}}')"
@@ -148,6 +173,7 @@ mkdir -p "$WEFT_HOME"
 chmod 700 "$WEFT_HOME"
 touch "$ENV_FILE"
 chmod 600 "$ENV_FILE"
+check_env_file
 for key in POSTGRES_PASSWORD WEFT_MIGRATOR_PASSWORD WEFT_RUNTIME_PASSWORD \
   WEFT_BUSINESS_PASSWORD WEFT_JOBS_PASSWORD WEFT_AUTH_SECRET WEFT_EDGE_SECRET; do
   ensure "$key" "$(openssl rand -hex 32)"
@@ -210,7 +236,25 @@ WEFT_MIGRATOR_DATABASE_URL="postgres://weft_migrator:$(setting WEFT_MIGRATOR_PAS
   core -e WEFT_MIGRATOR_DATABASE_URL app node src/cli.ts migrate
 core app node src/cli.ts load-fixture
 
-# 7. The app and the edge; the work command once the mail settings exist.
+# 7. The disk budget is managed from now on: without a recent measurement,
+# nothing grows. The first measurement comes before the app and the edge
+# start; a failed one stops the install, and the database refuses growth
+# until a measurement succeeds.
+compose exec -T db psql -U postgres -d weft -v ON_ERROR_STOP=1 -q -c 'select weft.manage_disk_budget()'
+sed "s|@WEFT_HOME@|$WEFT_HOME|g" "$here/weft-disk.service" >/etc/systemd/system/weft-disk.service
+install -m 644 "$here/weft-disk.timer" /etc/systemd/system/weft-disk.timer
+systemctl daemon-reload
+systemctl enable --now weft-disk.timer >/dev/null
+measured=0
+"$WEFT_HOME/weft-disk.sh" measure || measured=$?
+case "$measured" in
+  0) ;;
+  10) say "warning: Weft is past its disk alert already" ;;
+  11 | 12) say "warning: Weft is at its disk cap already: only the owner can authorise a larger one" ;;
+  *) fail "the first disk measurement failed: the app and the edge were not started. Read the line before this one." ;;
+esac
+
+# 8. The app and the edge; the work command once the mail settings exist.
 services=(app edge)
 if [ -n "$(setting WEFT_SMTP_PASSWORD)" ]; then
   services+=(work)
@@ -225,24 +269,10 @@ else
   say "the work command does not run: weft.env has no WEFT_SMTP_PASSWORD, so no mail goes out"
 fi
 
-# 8. The app refuses a request that bypasses the edge (S12).
+# 9. The app refuses a request that bypasses the edge (S12).
 direct="$(compose exec -T edge wget -S -q -O /dev/null http://app:3000/stato 2>&1 || true)"
 grep -q " 403 " <<<"$direct" || fail "the app answered a request that bypassed the edge without 403"
 say "the app refuses a request that bypasses the edge (403)"
-
-# 9. The disk measurement, every 5 minutes, and a first one now.
-sed "s|@WEFT_HOME@|$WEFT_HOME|g" "$here/weft-disk.service" >/etc/systemd/system/weft-disk.service
-install -m 644 "$here/weft-disk.timer" /etc/systemd/system/weft-disk.timer
-systemctl daemon-reload
-systemctl enable --now weft-disk.timer >/dev/null
-measured=0
-"$WEFT_HOME/weft-disk.sh" measure || measured=$?
-case "$measured" in
-  0) ;;
-  10) say "warning: Weft is past its disk alert already" ;;
-  11 | 12) say "warning: Weft is at its disk cap already: only the owner can authorise a larger one" ;;
-  *) fail "the first disk measurement failed" ;;
-esac
 
 say "Weft runs at https://$(setting WEFT_SITE_ADDRESS)"
 say "next: create the first owner with an install code (see deploy/test-server/README.md)"

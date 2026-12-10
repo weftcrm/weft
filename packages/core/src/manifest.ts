@@ -81,6 +81,6 @@ export const MIGRATIONS: readonly MigrationEntry[] = Object.freeze([
   {
     version: 14,
     name: "0014_disk_budget",
-    checksum: "2b5dbb7929ec257b1f551a4cfa9c531cd9dcc237dfffc78454dd23e25e37aadf",
+    checksum: "8106b6379ac00baf1d81c0d804d9437d6190ff6bad4f368f18ee501adbb628b0",
   },
 ]);

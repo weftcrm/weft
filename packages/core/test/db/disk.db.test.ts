@@ -417,7 +417,8 @@ describe("disk budget", () => {
     expect((await readDiskBudget(business, COMPANY, marco)).status).toBe("stale");
     const before = await traces(SITE_CREATED_REF);
     const denied = await caught(() => createSite(business, COMPANY, marco, "Bologna"));
-    expect((denied as ActionDeniedError).reason).toBe("disk");
+    // Its own reason: the cap is not the cause.
+    expect((denied as ActionDeniedError).reason).toBe("disk_stale");
     expect(await traces(SITE_CREATED_REF)).toEqual(before);
     const upload = await caught(() =>
       withCompany(business, COMPANY, (client) => assertDiskAdmits(client, "upload")),
@@ -425,7 +426,7 @@ describe("disk budget", () => {
     expect(upload).toBeInstanceOf(DiskCapReachedError);
     expect((upload as DiskCapReachedError).status).toBe("stale");
     expect((upload as Error).message).toBe(
-      "the disk measurement is stale: the latest one is older than 15 minutes",
+      "the disk needs a fresh measurement: the server has made none in the last 15 minutes",
     );
     await withCompany(runtime, COMPANY, (client) => assertDiskAdmits(client, "sign_in"));
     await signedIn(marco.id);
@@ -434,6 +435,68 @@ describe("disk budget", () => {
     expect(await measure(partsOf(3 * GB))).toBe("ok");
     const bologna = await createSite(business, COMPANY, marco, "Bologna");
     expect((await readSites(business, COMPANY, marco)).map((s) => s.id)).toContain(bologna);
+  });
+});
+
+describe("disk budget of a managed server", () => {
+  it("admits no new record or upload, and no authorisation, before the first measurement; sign-in goes on", async () => {
+    const managed = await createTestDatabase();
+    const pool = new pg.Pool({ connectionString: managed.urlFor(RUNTIME_ROLE), max: 2 });
+    const owners = new pg.Pool({ connectionString: managed.urlFor(BUSINESS_ROLE), max: 2 });
+    try {
+      const observer = await managed.connect("admin");
+      const company = randomUUID();
+      await loadFixture(pool, company);
+      // The install marks the budget managed before the app starts.
+      await observer.query("select weft.manage_disk_budget()");
+      for (const role of [pool, owners]) {
+        expect(errorCode(await caught(() => role.query("select weft.manage_disk_budget()")))).toBe(
+          "42501",
+        );
+      }
+
+      const upload = await caught(() => assertDiskAdmits(pool, "upload"));
+      expect((upload as DiskCapReachedError).status).toBe("stale");
+      const record = await caught(() => assertDiskAdmits(pool, "record"));
+      expect((record as DiskCapReachedError).status).toBe("stale");
+      await assertDiskAdmits(pool, "sign_in");
+
+      const code = await issueInstallCode(pool, company);
+      const owner = await createOwner(
+        pool,
+        company,
+        { code, name: "Marco", email: "marco@bottega-esempio.example" },
+        fixtureHash,
+      );
+      const actor: PersonActor = {
+        kind: "user",
+        id: owner,
+        session: await openFullSession(managed, owner),
+      };
+      expect((await readDiskBudget(owners, company, actor)).status).toBe("stale");
+      const site = await caught(() => createSite(owners, company, actor, "Milano"));
+      expect((site as ActionDeniedError).reason).toBe("disk_stale");
+      expect(await authoriseDiskCap(owners, company, actor, 8 * GB)).toEqual({
+        ok: false,
+        reason: "no_measurement",
+      });
+
+      // The first measurement opens growth.
+      await observer.query("select weft.record_disk_measurement($1, $2, $3, $4, $5, $6, $7)", [
+        GB,
+        0,
+        GB,
+        0,
+        0,
+        20 * GB,
+        DISK_DEFAULTS.alertBytes,
+      ]);
+      await createSite(owners, company, actor, "Milano");
+      await assertDiskAdmits(pool, "upload");
+    } finally {
+      await Promise.all([pool.end(), owners.end()]);
+      await managed.drop();
+    }
   });
 });
 

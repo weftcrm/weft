@@ -385,6 +385,10 @@ jobs:
     env:
       WEFT_SITE_ADDRESS: weft.test
       WEFT_EDGE_TLS: internal
+      # install.sh refuses a WEFT_HOME that anyone but root may change, or
+      # whose parents anyone but root may write: the runner's /opt is group
+      # writable, so this run's instance lives under a root-only directory.
+      WEFT_HOME: /weft-ci/weft
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -397,6 +401,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Name the test site on this runner
         run: echo "127.0.0.1 $WEFT_SITE_ADDRESS" | sudo tee -a /etc/hosts
+      - name: Make a root-only parent for the instance
+        run: sudo install -d -o root -g root -m 0755 "$(dirname "$WEFT_HOME")"
       - name: The install refuses a disk with less free space than the cap
         run: |
           set -euo pipefail
@@ -404,13 +410,14 @@ jobs:
           avail="$(df -B1 --output=avail "$root" | tail -n 1 | tr -d ' ')"
           sudo fallocate -l "$((avail - 3000000000))" "$root/../weft-ballast"
           code=0
-          sudo WEFT_SITE_ADDRESS="$WEFT_SITE_ADDRESS" WEFT_EDGE_TLS="$WEFT_EDGE_TLS" \
+          sudo WEFT_HOME="$WEFT_HOME" WEFT_SITE_ADDRESS="$WEFT_SITE_ADDRESS" WEFT_EDGE_TLS="$WEFT_EDGE_TLS" \
             deploy/test-server/install.sh 2>"$RUNNER_TEMP/refused.txt" || code=$?
           sudo rm -f "$root/../weft-ballast"
           cat "$RUNNER_TEMP/refused.txt"
           test "$code" -ne 0
+          # The refusal must be the one for the disk space, not any other.
           grep -q "refused: the disk that holds" "$RUNNER_TEMP/refused.txt"
-          sudo test ! -e /opt/weft
+          sudo test ! -e "$WEFT_HOME"
           test -z "$(docker ps --all --quiet --filter label=com.docker.compose.project=weft)"
       # A checkout may hold settings files that git ignores: none may reach
       # the image. Two of them, with a value made for this run, go in first.
@@ -422,7 +429,7 @@ jobs:
           done
       - name: Install from the script
         run: |
-          sudo WEFT_SITE_ADDRESS="$WEFT_SITE_ADDRESS" WEFT_EDGE_TLS="$WEFT_EDGE_TLS" \
+          sudo WEFT_HOME="$WEFT_HOME" WEFT_SITE_ADDRESS="$WEFT_SITE_ADDRESS" WEFT_EDGE_TLS="$WEFT_EDGE_TLS" \
             WEFT_COMPOSE_EXTRA="$GITHUB_WORKSPACE/deploy/test-server/compose.ci.yaml" \
             deploy/test-server/install.sh
       # A second guard behind the edge's log filter: GitHub hides these values
@@ -430,8 +437,8 @@ jobs:
       - name: Mask the instance's passwords and secrets
         if: ${{ !cancelled() }}
         run: |
-          if sudo test -f /opt/weft/weft.env; then
-            sudo sed -nE 's/^[A-Z_]+_(PASSWORD|SECRET)=(.+)$/\2/p' /opt/weft/weft.env |
+          if sudo test -f "$WEFT_HOME/weft.env"; then
+            sudo sed -nE 's/^[A-Z_]+_(PASSWORD|SECRET)=(.+)$/\2/p' "$WEFT_HOME/weft.env" |
               while IFS= read -r value; do echo "::add-mask::$value"; done
           fi
       - name: The image holds no settings file of the checkout
@@ -458,28 +465,38 @@ jobs:
           exit 1
       - name: Check the installed instance
         working-directory: apps/web
-        run: sudo NODE_EXTRA_CA_CERTS="$RUNNER_TEMP/weft-edge-root.crt" "$(command -v node)" test/install/check-installed.ts
-      # The logs of the app and the edge are printed only when they hold no
-      # value of weft.env's passwords and secrets.
+        run: sudo WEFT_HOME="$WEFT_HOME" NODE_EXTRA_CA_CERTS="$RUNNER_TEMP/weft-edge-root.crt" "$(command -v node)" test/install/check-installed.ts
+      # The logs of the app and the edge are printed only when they were read
+      # whole, the values of weft.env's passwords and secrets were read, and a
+      # search for those values ran and found none. Any other outcome fails
+      # the step and prints nothing of the logs.
       - name: The instance after the check
         if: ${{ !cancelled() }}
         run: |
-          compose() { sudo docker compose --project-name weft --env-file /opt/weft/weft.env -f /opt/weft/compose.yaml "$@"; }
+          set -uo pipefail
+          compose() { sudo docker compose --project-name weft --env-file "$WEFT_HOME/weft.env" -f "$WEFT_HOME/compose.yaml" "$@"; }
           compose ps --all || true
           sudo docker system df || true
           systemctl list-timers weft-disk.timer --no-pager || true
           logs="$RUNNER_TEMP/weft-logs.txt"
           values="$RUNNER_TEMP/weft-values.txt"
-          compose logs --no-color --tail 50 app edge >"$logs" 2>&1 || true
-          sudo sed -nE 's/^[A-Z_]+_(PASSWORD|SECRET)=(.+)$/\2/p' /opt/weft/weft.env >"$values" 2>/dev/null || true
-          status=0
-          if [ ! -s "$values" ]; then
-            echo "the settings cannot be read, so the logs are not printed"
-          elif grep -qFf "$values" "$logs"; then
-            echo "the logs hold a password or a secret of weft.env: they are not printed"
-            status=1
-          else
-            cat "$logs"
+          trap 'rm -f "$logs" "$values"' EXIT
+          if ! compose logs --no-color --tail 50 app edge >"$logs" 2>&1; then
+            echo "the logs cannot be read: they are not printed"
+            exit 1
           fi
-          rm -f "$logs" "$values"
-          exit "$status"
+          if ! sudo sed -nE 's/^[A-Z_]+_(PASSWORD|SECRET)=(.+)$/\2/p' "$WEFT_HOME/weft.env" >"$values"; then
+            echo "the settings cannot be read: the logs are not printed"
+            exit 1
+          fi
+          if [ "$(wc -l <"$values")" -lt 7 ]; then
+            echo "fewer than 7 passwords and secrets in the settings: the logs are not printed"
+            exit 1
+          fi
+          code=0
+          grep -qFf "$values" "$logs" || code=$?
+          if [ "$code" -ne 1 ]; then
+            echo "the logs hold a password or a secret of weft.env, or the search failed ($code): they are not printed"
+            exit 1
+          fi
+          cat "$logs"

@@ -15,13 +15,16 @@
 //                   larger cap: a later, smaller measurement does not end it.
 //   beyond_reserve  at or above the cap plus the reserved margin (250 MB):
 //                   nothing that grows is accepted, sign-in included
-//   stale           the latest measurement is older than 15 minutes: new
-//                   records and uploads are refused until the server measures
-//                   again; reads and sign-in go on
+//   stale           the latest measurement is older than 15 minutes, or a
+//                   managed server (install.sh) has none yet: new records
+//                   and uploads are refused until the server measures; reads
+//                   and sign-in go on. A call is denied with reason
+//                   "disk_stale", not "disk": the cap is not the cause
 //
 // This is an admission policy on measurements taken every 5 minutes, not a
-// byte limit on the disk: growth between two measurements is seen at the next
-// one, and the reserved margin absorbs it.
+// byte limit on the disk: it refuses new records, uploads and sessions, and
+// does not bound what the database or the logs write between two
+// measurements. The logs are bounded per container by Docker's rotation.
 //
 // Every action is checked before it is admitted (audit.ts): a refused call is
 // denied with reason "disk" and leaves no fact. Uploads have no route yet (S22
@@ -185,7 +188,7 @@ export async function managesDiskCap(
  * Why an authorisation was refused: not covered, not larger than the cap, or
  * more than the disk holds less the reserved margin.
  */
-export type DiskCapRefusal = "denied" | "not_larger" | "no_room";
+export type DiskCapRefusal = "denied" | "not_larger" | "no_room" | "no_measurement";
 
 export type DiskCapResult = { ok: true } | { ok: false; reason: DiskCapRefusal };
 
@@ -194,7 +197,8 @@ export type DiskCapResult = { ok: true } | { ok: false; reason: DiskCapRefusal }
  * that is not a whole number of bytes, or above MAX_DISK_CAP_BYTES, is a
  * TypeError. The answer says why the database refused it: the person's roles
  * do not cover it ("denied"), it is not larger than the cap ("not_larger"), or
- * the disk has no room for it by the latest measurement ("no_room").
+ * the disk has no room for it by the latest measurement ("no_room"), or a
+ * managed server has no recent measurement to decide by ("no_measurement").
  */
 export async function authoriseDiskCap(
   pool: pg.Pool,
@@ -221,7 +225,12 @@ export async function authoriseDiskCap(
       const cause = error.cause as { code?: unknown; message?: unknown } | undefined;
       if (cause?.code === "23514") {
         const message = typeof cause.message === "string" ? cause.message : "";
-        return { ok: false, reason: message.includes("no room") ? "no_room" : "not_larger" };
+        const reason = message.includes("no room")
+          ? "no_room"
+          : message.includes("no recent measurement")
+            ? "no_measurement"
+            : "not_larger";
+        return { ok: false, reason };
       }
     }
     throw error;

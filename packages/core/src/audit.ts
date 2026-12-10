@@ -99,6 +99,8 @@ export class ActionDeniedError extends Error {
       actor: "the action does not allow this actor",
       database: "the registry of the database does not admit the call",
       disk: "the disk cap of the instance is reached, and only the owner can authorise a larger one",
+      disk_stale:
+        "the server has no recent measurement of the disk: nothing new is admitted until it measures again",
     };
     const name = parseActionRef(action) === undefined ? "an action" : `action ${action}`;
     super(`denied ${name}: ${why[reason]}`);
@@ -327,6 +329,11 @@ async function admit(client: pg.ClientBase, actor: Actor, action: ActionInfo, ta
  */
 export const DISK_REFUSALS: readonly string[] = Object.freeze(["WFD01", "WFD02", "WFD03"]);
 
+/** The reason of a denial for a refusal of the disk cap: a stale measurement is not the cap. */
+function diskReason(error: unknown): "disk" | "disk_stale" {
+  return (error as { code?: unknown }).code === "WFD03" ? "disk_stale" : "disk";
+}
+
 /** Whether `error` is the database refusing growth at the disk cap. */
 export function isDiskRefusal(error: unknown): boolean {
   const code = (error as { code?: unknown } | undefined)?.code;
@@ -335,7 +342,8 @@ export function isDiskRefusal(error: unknown): boolean {
 
 /**
  * After the registry admitted a call: refuses it (denied, "disk") when it would
- * grow an instance that has reached its disk cap (S13). The database applies
+ * grow an instance that has reached its disk cap (S13), or ("disk_stale") while
+ * the server has no recent measurement of the disk. The database applies
  * the same check again when the call opens its attempt.
  */
 async function admitGrowth(client: pg.ClientBase, action: ActionInfo): Promise<void> {
@@ -349,7 +357,7 @@ async function admitGrowth(client: pg.ClientBase, action: ActionInfo): Promise<v
   try {
     await client.query("select weft.disk_admits_action($1)", [action.id]);
   } catch (error) {
-    if (isDiskRefusal(error)) throw new ActionDeniedError(action.ref, "disk");
+    if (isDiskRefusal(error)) throw new ActionDeniedError(action.ref, diskReason(error));
     throw error;
   }
 }
@@ -365,7 +373,7 @@ async function deniedOnRefusal(action: ActionInfo, work: () => Promise<unknown>)
     if ((error as { code?: unknown }).code === "42501") {
       throw new ActionDeniedError(action.ref, "database");
     }
-    if (isDiskRefusal(error)) throw new ActionDeniedError(action.ref, "disk");
+    if (isDiskRefusal(error)) throw new ActionDeniedError(action.ref, diskReason(error));
     throw error;
   }
 }
