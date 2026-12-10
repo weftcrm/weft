@@ -4,9 +4,11 @@ import type { Bundle } from "@weft/core";
 import { describe, expect, it } from "vitest";
 import {
   CONTACT_ERRORS,
+  channelHref,
   contactPath,
   creatableFields,
   filtered,
+  listPath,
   readContactFilters,
   readContactForm,
   readNoteForm,
@@ -131,6 +133,54 @@ describe("contact list filters", () => {
 
   it("links each contact to its own page", () => {
     expect(contactPath(CONTACT)).toBe(`/contacts/${CONTACT}`);
+  });
+
+  it("leaves out of the search the characters a text cannot hold, and reads the contact the list goes on after", () => {
+    expect(readContactFilters({ q: "An\u0000na\u0007" }, ME).filters).toEqual({ search: "Anna" });
+    expect(readContactFilters({ q: "\u0000" }, ME).filters).toEqual({});
+    expect(readContactFilters({ after: CONTACT.toUpperCase() }, ME).filters).toEqual({
+      after: CONTACT,
+    });
+    expect(readContactFilters({ after: "Anna" }, ME).filters).toEqual({});
+  });
+
+  it("links the next page with the same filters, and the first page without the place", () => {
+    const { values } = readContactFilters({ q: "anna rossi", kind: "person", mine: "1" }, ME);
+    expect(listPath(values, CONTACT)).toBe(
+      `/contacts?q=anna+rossi&kind=person&mine=1&after=${CONTACT}`,
+    );
+    expect(listPath(values)).toBe("/contacts?q=anna+rossi&kind=person&mine=1");
+    expect(listPath(readContactFilters({}, ME).values)).toBe("/contacts");
+  });
+});
+
+describe("contact channels", () => {
+  it("lead an email address to a message to that one address, with the delimiters of an address escaped, and a phone number to its digits", () => {
+    expect(channelHref({ kind: "email", value: "anna@example.test" })).toBe(
+      "mailto:anna@example.test",
+    );
+    expect(channelHref({ kind: "email", value: "anna?subject=ciao@example.test" })).toBe(
+      "mailto:anna%3Fsubject%3Dciao@example.test",
+    );
+    expect(channelHref({ kind: "email", value: "a#b%c&d=e/f@example.test" })).toBe(
+      "mailto:a%23b%25c%26d%3De%2Ff@example.test",
+    );
+    expect(channelHref({ kind: "email", value: "o'brien+news@example.test" })).toBe(
+      "mailto:o'brien%2Bnews@example.test",
+    );
+    expect(channelHref({ kind: "phone", value: "+39 02 (0000) 00-00" })).toBe("tel:+390200000000");
+  });
+
+  it("are refused in a form when the email address is a list, a name, or not one mailbox", () => {
+    for (const email of [
+      "anna;paolo@example.test",
+      "Anna <anna@example.test>",
+      "anna..x@example.test",
+    ]) {
+      const read = readContactForm(form({ ...anna, email }));
+      expect(read.ok ? undefined : read.error, email).toBe("email");
+    }
+    expect(CONTACT_ERRORS).toContain("fields");
   });
 });
 

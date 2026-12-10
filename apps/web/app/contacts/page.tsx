@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The contacts section (slice S14): for the person of a full session, the
-// contacts their roles let them see, sorted by name, with filters by a text,
-// the kind, the source, the site, and those assigned to them; and the way to
-// add one, when their roles allow it at some site.
+// contacts their roles let them see, sorted by name, a page at a time, with
+// filters by a text, the kind, the source, the site, and those assigned to
+// them; and the way to add one, when their roles allow it at some site. Each
+// page links the next one, which goes on after its last contact, while there
+// is more.
 //
 // The list comes from the database as that person may see it (read.ts): a
 // contact no bundle of theirs reaches is not there, a field no matching bundle
 // names shows as not visible, and the filters match only what the person
 // sees. Without a full session the room stays empty.
-import { CONTACT_KINDS, CONTACT_LIMITS, CONTACT_LIST_SIZE, CONTACT_SOURCES } from "@weft/core";
+import { CONTACT_KINDS, CONTACT_LIMITS, CONTACT_SOURCES, type ContactFilters } from "@weft/core";
 import type { Metadata } from "next";
 import { requestTranslator } from "../../i18n/request";
 import type { Translate } from "../../i18n/translate";
@@ -17,6 +19,7 @@ import {
   contactPath,
   type FilterValues,
   filtered,
+  listPath,
   NEW_CONTACT_PATH,
   readContactFilters,
 } from "../../lib/contacts";
@@ -110,13 +113,15 @@ function ContactsList({
   t,
   list,
   values,
+  filters,
 }: {
   t: Translate;
   list: ContactList;
   values: FilterValues;
+  filters: ContactFilters;
 }) {
   const hidden = t("contacts.hidden");
-  const { rows } = list;
+  const { rows, next } = list;
   return (
     <>
       <p className="room__text contacts__count" role="status">
@@ -145,10 +150,17 @@ function ContactsList({
           })}
         </ul>
       )}
-      {rows.length < CONTACT_LIST_SIZE ? null : (
-        <p className="room__text contacts__more">
-          {t("contacts.more", { count: CONTACT_LIST_SIZE })}
-        </p>
+      {next === null && filters.after === undefined ? null : (
+        <nav className="contacts__pages" aria-label={t("contacts.pages")}>
+          {filters.after === undefined ? null : (
+            <a href={listPath(values)}>{t("contacts.first")}</a>
+          )}
+          {next === null ? null : (
+            <a className="contacts__next" href={listPath(values, next)}>
+              {t("contacts.next")}
+            </a>
+          )}
+        </nav>
       )}
     </>
   );
@@ -183,7 +195,7 @@ export default async function ContactsPage({
             </p>
           ) : null}
           <Filters t={t} values={values} sites={list.sites} />
-          <ContactsList t={t} list={list} values={values} />
+          <ContactsList t={t} list={list} values={values} filters={filters} />
         </>
       )}
     </Room>

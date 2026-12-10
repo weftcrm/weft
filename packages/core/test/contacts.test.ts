@@ -11,6 +11,7 @@ import {
   CONTACT_SLOTS,
   CONTACT_SOURCES,
   ContactInputError,
+  contactIdFromSeed,
   contactInput,
   isContactKind,
   isContactSource,
@@ -115,6 +116,35 @@ describe("contact values", () => {
     expect(normalizeContactEmail(42)).toBeNull();
   });
 
+  it("take one mailbox of plain characters, the delimiters of an address included, never a list or a name", () => {
+    for (const right of [
+      "anna?subject=ciao@example.test",
+      "o'brien+news@example.test",
+      "a#b%c&d=e/f@example.test",
+      "anna.esempio@posta.example.test",
+    ]) {
+      expect(normalizeContactEmail(right), right).toBe(right);
+    }
+    for (const wrong of [
+      "anna,paolo@example.test",
+      "anna;paolo@example.test",
+      "Anna <anna@example.test>",
+      '"anna"@example.test',
+      "anna..esempio@example.test",
+      ".anna@example.test",
+      "anna.@example.test",
+      "anna@-example.test",
+      "anna@example-.test",
+      "anna@example..test",
+      "anna@exa_mple.test",
+      "anna@[192.0.2.1]",
+      "annà@example.test",
+      `${"a".repeat(65)}@example.test`,
+    ]) {
+      expect(normalizeContactEmail(wrong), wrong).toBeNull();
+    }
+  });
+
   it("take a phone number of digits, spaces and ( ) . / -, with an optional + first, starting and ending with a digit", () => {
     expect(normalizeContactPhone("+39 02 0000 0000")).toBe("+39 02 0000 0000");
     expect(normalizeContactPhone("02 (0000) 000")).toBe("02 (0000) 000");
@@ -149,5 +179,37 @@ describe("note values", () => {
     expect(problemOf(() => noteBody(undefined))).toBe("note");
     expect(problemOf(() => noteBody("x".repeat(CONTACT_LIMITS.note + 1)))).toBe("note");
     expect(noteBody("x".repeat(CONTACT_LIMITS.note))).toHaveLength(CONTACT_LIMITS.note);
+  });
+
+  it("refuse a note of blank characters only, or with a character the database does not keep, and count characters as the database does", () => {
+    for (const blank of ["\t\n", " \r\n\t ", " 　", "﻿"]) {
+      expect(
+        problemOf(() => noteBody(blank)),
+        JSON.stringify(blank),
+      ).toBe("note");
+    }
+    for (const control of ["Vuole\u0000la sedia", "a\u0001b", "a\u000bb", "a\u007fb", "a\u0085b"]) {
+      expect(
+        problemOf(() => noteBody(control)),
+        JSON.stringify(control),
+      ).toBe("note");
+    }
+    expect(noteBody("\tPrima riga\n\tSeconda riga")).toBe("Prima riga\n\tSeconda riga");
+    const faces = "\u{1f600}".repeat(CONTACT_LIMITS.note);
+    expect(noteBody(faces)).toBe(faces);
+    expect(problemOf(() => noteBody(`${faces}x`))).toBe("note");
+  });
+});
+
+describe("contact ids", () => {
+  it("are derived from a seed, as the database derives them, and are version 8 ids", () => {
+    const seed = "6f1c1d8e-3b5a-4c2e-9d7f-0a1b2c3d4e5f";
+    expect(contactIdFromSeed(seed)).toBe("201b0824-a5db-8866-bedf-ab128e3da382");
+    expect(contactIdFromSeed(seed.toUpperCase())).toBe("201b0824-a5db-8866-bedf-ab128e3da382");
+    expect(contactIdFromSeed(MILANO)).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+    );
+    expect(contactIdFromSeed(MILANO)).not.toBe(contactIdFromSeed(seed));
+    expect(() => contactIdFromSeed("Anna")).toThrow(TypeError);
   });
 });

@@ -21,9 +21,13 @@ import {
   BUSINESS_ROLE,
   CONTACT_CREATED_REF,
   CONTACT_FIELDS,
+  CONTACT_LIST_SIZE,
   CONTACT_NOTE_ADDED_REF,
   CONTACT_SOURCES,
+  ContactInputError,
   type ContactRow,
+  contactIdFromSeed,
+  contactInput,
   createContact,
   createOwner,
   createPerson,
@@ -32,9 +36,12 @@ import {
   JOBS_ROLE,
   MIGRATOR_ROLE,
   type NewContact,
+  noteBody,
   type PersonActor,
+  performAction,
   RUNTIME_ROLE,
   readContact,
+  readContactPage,
   readContactSites,
   readContacts,
   readRoles,
@@ -163,6 +170,33 @@ async function namesFor(viewer: PersonActor, filters = {}): Promise<(string | nu
 /** What a failure of an admitted call carries from the database. */
 function causeCode(error: unknown): string | undefined {
   return errorCode((error as { cause?: unknown }).cause);
+}
+
+/**
+ * `who` runs core.contact.created@1 for `contact` straight through the action
+ * registry, past the checks createContact() makes before the call, on
+ * `target` (by default the id the seed gives): what the database alone
+ * decides.
+ */
+function createThroughRegistry(
+  who: PersonActor,
+  contact: NewContact,
+  target?: string,
+  seed: string = randomUUID(),
+): Promise<unknown> {
+  return performAction(business, {
+    companyId: COMPANY,
+    actor: who,
+    via: "web",
+    action: CONTACT_CREATED_REF,
+    target: { kind: "contact", id: target ?? contactIdFromSeed(seed) },
+    input: { ...contactInput(contact), seed },
+  });
+}
+
+/** The problem createContact() names before the call, or undefined. */
+function problemOf(caught: unknown): string | undefined {
+  return caught instanceof ContactInputError ? caught.problem : undefined;
 }
 
 const anna: Omit<NewContact, "siteId"> = {
@@ -310,6 +344,7 @@ describe("contacts tables", () => {
       `update weft.contact_channels set value = 'luca@example.test'`,
       `select weft.new_record_scope('contact', '${people.luca.id}')`,
       `select weft.record_scope('contact', '${contacts.anna}')`,
+      `select weft.contact_id_from_seed('${randomUUID()}')`,
       "select weft.contact_hidden('{}')",
       `select weft.site_name_for('${people.luca.id}', '${sites.milano}')`,
       `select weft.person_name_for('${people.luca.id}', '${people.giulia.id}')`,
@@ -481,16 +516,83 @@ describe("contact list", () => {
       RangeError,
     );
     const tooLong = await provedAs(people.marco, (client) =>
-      client.query("select * from weft.contacts_for($1, null, null, null, null, 10)", [
+      client.query("select * from weft.contacts_for($1, null, null, null, null, null, 10)", [
         "x".repeat(201),
       ]),
     ).catch((caught: unknown) => caught);
     expect(errorCode(tooLong)).toBe("22023");
     const noLimit = await provedAs(people.marco, (client) =>
-      client.query("select * from weft.contacts_for(null, null, null, null, null, 0)"),
+      client.query("select * from weft.contacts_for(null, null, null, null, null, null, 0)"),
     ).catch((caught: unknown) => caught);
     expect(errorCode(noLimit)).toBe("22023");
   });
+
+  it("leaves out of a search the characters a text cannot hold", async () => {
+    expect(await namesFor(people.marco, { search: "An\u0000na" })).toEqual(["Anna"]);
+    expect(await namesFor(people.marco, { search: "\u0000\u0007" })).toEqual([
+      "Anna",
+      "Falegnameria Esempio",
+      "Mobili Esempio",
+      "Paolo Bianchi",
+    ]);
+  });
+
+  it("goes on page after page from the last contact of the page before, and says there is more only when there is", async () => {
+    await admin.query(
+      `insert into weft.contacts (company_id, id, kind, name, site_id, assignee, created_by)
+       select $1, gen_random_uuid(), 'company', 'Omonimo', $2, $3, $3
+         from generate_series(1, $4::integer)`,
+      [COMPANY, sites.milano, people.marco.id, CONTACT_LIST_SIZE + 1],
+    );
+    try {
+      const omonimo = { search: "omonimo" };
+      const first = await readContactPage(business, COMPANY, people.marco, omonimo);
+      expect(first.rows).toHaveLength(CONTACT_LIST_SIZE);
+      expect(first.next).toBe(first.rows.at(-1)?.id);
+      const second = await readContactPage(business, COMPANY, people.marco, {
+        ...omonimo,
+        after: first.next as string,
+      });
+      expect(second.rows).toHaveLength(1);
+      expect(second.next).toBeNull();
+      expect(new Set([...first.rows, ...second.rows].map((row) => row.id)).size).toBe(
+        CONTACT_LIST_SIZE + 1,
+      );
+
+      // Exactly one page of them: nothing more to show.
+      await admin.query("delete from weft.contacts where id = $1", [second.rows[0]?.id]);
+      const exact = await readContactPage(business, COMPANY, people.marco, omonimo);
+      expect(exact.rows).toHaveLength(CONTACT_LIST_SIZE);
+      expect(exact.next).toBeNull();
+
+      // Smaller pages go through the whole list in its order, no contact twice, none left out.
+      const all = await readContacts(business, COMPANY, people.marco, { limit: 500 });
+      const paged: string[] = [];
+      let after: string | null = null;
+      do {
+        const page: Awaited<ReturnType<typeof readContactPage>> = await readContactPage(
+          business,
+          COMPANY,
+          people.marco,
+          { limit: 37, ...(after === null ? {} : { after }) },
+        );
+        paged.push(...page.rows.map((row) => row.id));
+        after = page.next;
+      } while (after !== null);
+      expect(paged).toEqual(all.map((row) => row.id));
+
+      // A contact the person does not see, or none, is no place to go on from: the list starts again.
+      for (const after of [contacts.paolo, randomUUID()]) {
+        expect(
+          (await readContactPage(business, COMPANY, people.giulia, { after })).rows.map(
+            (row) => row.name,
+          ),
+        ).toEqual(["Anna"]);
+      }
+    } finally {
+      await admin.query("delete from weft.contacts where name = 'Omonimo'");
+    }
+  }, 30_000);
 });
 
 describe("contact page", () => {
@@ -531,22 +633,32 @@ describe("a new contact", () => {
       expect(await readContactSites(business, COMPANY, who)).toEqual([]);
     }
 
-    const elsewhere = await createContact(business, COMPANY, people.giulia, {
-      kind: "person",
-      name: "Altrove",
-      siteId: sites.torino,
-    }).catch((caught: unknown) => caught);
-    expect(elsewhere).toBeInstanceOf(ActionFailedError);
-    expect((elsewhere as ActionFailedError).recorded).toBe("failed");
-    expect(causeCode(elsewhere)).toBe("42501");
+    // createContact() names the site before the call, with no fact...
+    const before = await factCount(people.giulia);
+    const altrove = { kind: "person", name: "Altrove", siteId: sites.torino } as const;
+    const elsewhere = await createContact(business, COMPANY, people.giulia, altrove).catch(
+      (caught: unknown) => caught,
+    );
+    expect(problemOf(elsewhere)).toBe("site");
+    const nessunPosto = { kind: "person", name: "Nessun posto", siteId: randomUUID() } as const;
+    const nowhere = await createContact(business, COMPANY, people.marco, nessunPosto).catch(
+      (caught: unknown) => caught,
+    );
+    expect(problemOf(nowhere)).toBe("site");
+    expect(await factCount(people.giulia)).toBe(before);
 
-    const nowhere = await createContact(business, COMPANY, people.marco, {
-      kind: "person",
-      name: "Nessun posto",
-      siteId: randomUUID(),
-    }).catch((caught: unknown) => caught);
-    expect(nowhere).toBeInstanceOf(ActionFailedError);
-    expect(causeCode(nowhere)).toBe("P0002");
+    // ...and the database refuses the same call that goes past those checks.
+    const forced = await createThroughRegistry(people.giulia, altrove).catch(
+      (caught: unknown) => caught,
+    );
+    expect(forced).toBeInstanceOf(ActionFailedError);
+    expect((forced as ActionFailedError).recorded).toBe("failed");
+    expect(causeCode(forced)).toBe("42501");
+    const missing = await createThroughRegistry(people.marco, nessunPosto).catch(
+      (caught: unknown) => caught,
+    );
+    expect(missing).toBeInstanceOf(ActionFailedError);
+    expect(causeCode(missing)).toBe("P0002");
     expect(await contactNames()).toEqual([
       "Anna",
       "Falegnameria Esempio",
@@ -597,14 +709,21 @@ describe("a new contact", () => {
     await setPersonSites(business, COMPANY, people.marco, elisaId, [sites.milano]);
     const elisa = await signedIn(elisaId);
 
-    const withEmail = await createContact(business, COMPANY, elisa, {
+    const conIndirizzo = {
       kind: "company",
       name: "Con indirizzo",
       email: "negozio@example.test",
       siteId: sites.milano,
-    }).catch((caught: unknown) => caught);
-    expect(withEmail).toBeInstanceOf(ActionFailedError);
-    expect(causeCode(withEmail)).toBe("42501");
+    } as const;
+    const withEmail = await createContact(business, COMPANY, elisa, conIndirizzo).catch(
+      (caught: unknown) => caught,
+    );
+    expect(problemOf(withEmail)).toBe("fields");
+    const forced = await createThroughRegistry(elisa, conIndirizzo).catch(
+      (caught: unknown) => caught,
+    );
+    expect(forced).toBeInstanceOf(ActionFailedError);
+    expect(causeCode(forced)).toBe("42501");
 
     const plain = await createContact(business, COMPANY, elisa, {
       kind: "company",
@@ -621,14 +740,108 @@ describe("a new contact", () => {
     await admin.query("delete from weft.contacts where id = $1", [plain]);
   });
 
+  it("names, before anything runs and with no fact, the fields no single bundle of the person creates together", async () => {
+    const twoForms = await withCompany(migrator, COMPANY, async (client) => {
+      const role = await client.query<{ id: string }>(
+        "insert into weft.roles (company_id, name) values ($1, 'Due moduli') returning id",
+        [COMPANY],
+      );
+      const id = role.rows[0]?.id as string;
+      for (const [operation, fields] of [
+        ["read", "{name,email,phone}"],
+        ["create", "{name,email}"],
+        ["create", "{name,phone}"],
+      ]) {
+        await client.query(
+          `insert into weft.role_grants (company_id, role_id, resource, operation, fields, scope)
+           values ($1, $2, 'contact', $3, $4, 'site')`,
+          [COMPANY, id, operation, fields],
+        );
+      }
+      return id;
+    });
+    const ivoId = await createPerson(
+      business,
+      COMPANY,
+      people.marco,
+      { name: "Ivo", email: "ivo@example.test" },
+      fixtureHash,
+    );
+    await setPersonRoles(business, COMPANY, people.marco, ivoId, [twoForms]);
+    await setPersonSites(business, COMPANY, people.marco, ivoId, [sites.milano]);
+    const ivo = await signedIn(ivoId);
+
+    const both = {
+      kind: "person",
+      name: "Entrambi",
+      email: "entrambi@example.test",
+      phone: "02 0000 0004",
+      siteId: sites.milano,
+    } as const;
+    const before = await factCount(ivo);
+    const refused = await createContact(business, COMPANY, ivo, both).catch(
+      (caught: unknown) => caught,
+    );
+    expect(problemOf(refused)).toBe("fields");
+    expect(await factCount(ivo)).toBe(before);
+    const forced = await createThroughRegistry(ivo, both).catch((caught: unknown) => caught);
+    expect(forced).toBeInstanceOf(ActionFailedError);
+    expect(causeCode(forced)).toBe("42501");
+
+    const one = await createContact(business, COMPANY, ivo, { ...both, phone: "" });
+    expect((await readContact(business, COMPANY, ivo, one))?.channels.map((c) => c.kind)).toEqual([
+      "email",
+    ]);
+    expect((await contactNames()).filter((name) => name === "Entrambi")).toHaveLength(1);
+    await admin.query("delete from weft.contacts where id = $1", [one]);
+  });
+
+  it("is admitted on the scope it will have, whatever its id names, and takes only the id the database derives from its seed: an id of another contact is refused as any other", async () => {
+    const admission = (id: string) =>
+      provedAs(people.luca, (client) =>
+        client.query("select weft.admit_person_action('core.contact.created', 1, 'contact', $1)", [
+          id,
+        ]),
+      ).then(
+        () => "admitted",
+        (caught: unknown) => errorCode(caught) ?? "failed",
+      );
+    expect(await admission(randomUUID())).toBe("admitted");
+    expect(await admission(contacts.anna)).toBe("admitted");
+
+    const sonda = { kind: "person", name: "Sonda", siteId: sites.torino } as const;
+    const outcome = (id: string) =>
+      createThroughRegistry(people.luca, sonda, id).then(
+        () => "created",
+        (caught: unknown) => `${(caught as Error).name} ${causeCode(caught)}`,
+      );
+    expect(await outcome(randomUUID())).toBe("ActionFailedError 42501");
+    expect(await outcome(contacts.anna)).toBe("ActionFailedError 42501");
+    expect(await contactNames()).not.toContain("Sonda");
+    expect(await readContact(business, COMPANY, people.giulia, contacts.anna)).toMatchObject({
+      name: "Anna",
+      assigneeId: people.giulia.id,
+    });
+
+    const seed = randomUUID();
+    const derived = await admin.query<{ id: string }>(
+      "select weft.contact_id_from_seed($1)::text as id",
+      [seed],
+    );
+    expect(derived.rows[0]?.id).toBe(contactIdFromSeed(seed));
+  });
+
   it("is a fact of the person who created it, which keeps no body, and changes nothing outside its admitted call", async () => {
-    expect(await factsOf(CONTACT_CREATED_REF, contacts.anna)).toEqual([
+    // A call that aimed at her id and was refused (above) is a failed fact of its own.
+    const facts = await factsOf(CONTACT_CREATED_REF, contacts.anna);
+    expect(facts.filter((fact) => fact.outcome === "succeeded")).toEqual([
       { outcome: "succeeded", actor_kind: "user", actor_name: people.giulia.id, body: null },
     ]);
+    const seed = randomUUID();
     const direct = await provedAs(people.giulia, (client) =>
       client.query(
-        "select weft.contact_create($1, $2, 'person', 'Diretto', null, null, $3, null, null)",
-        [randomUUID(), randomUUID(), sites.milano],
+        "select weft.contact_create($1, $2, $3, 'person', 'Diretto', null, null, $4, null, null)",
+        [randomUUID(), contactIdFromSeed(seed), seed, sites.milano],
       ),
     ).catch((caught: unknown) => caught);
     expect(errorCode(direct)).toBe("42501");
@@ -682,6 +895,97 @@ describe("notes", () => {
     expect(causeCode(missing)).toBe("P0002");
     const notes = await admin.query<{ n: number }>("select count(*)::integer as n from weft.notes");
     expect(notes.rows[0]?.n).toBe(2);
+  });
+
+  it("are refused by the database exactly when the form refuses them: blank characters only, or a character the database does not keep", async () => {
+    const samples = [
+      "\t\n",
+      " \r\n\t ",
+      " 　",
+      "﻿",
+      "a\u0001b",
+      "a\u000bb",
+      "a\u007fb",
+      "a\u0085b",
+      " Richiamare. ",
+      "Riga\n\tRiga",
+      "\u{1f600}".repeat(10_000),
+    ];
+    const verdicts: { sample: string; form: boolean; database: boolean }[] = [];
+    await admin.query("begin");
+    try {
+      for (const body of samples) {
+        let form = true;
+        try {
+          noteBody(body);
+        } catch {
+          form = false;
+        }
+        await admin.query("savepoint sample");
+        const database = await admin
+          .query(
+            "insert into weft.notes (company_id, contact_id, body, author) values ($1, $2, $3, $4)",
+            [COMPANY, contacts.anna, body, people.giulia.id],
+          )
+          .then(
+            () => true,
+            (caught: unknown) => {
+              if (errorCode(caught) !== "23514") throw caught;
+              return false;
+            },
+          );
+        await admin.query("rollback to savepoint sample");
+        verdicts.push({ sample: JSON.stringify(body).slice(0, 24), form, database });
+      }
+    } finally {
+      await admin.query("rollback");
+    }
+    for (const { sample, form, database } of verdicts) expect(database, sample).toBe(form);
+    expect(verdicts.filter((verdict) => verdict.form)).toHaveLength(3);
+  });
+});
+
+describe("contacts after a change of sites", () => {
+  it("follow the sites of a salesperson: moved to another site, or to none, she no longer reads or notes the contacts assigned to her at the old one, which other bundles still reach", async () => {
+    const olga = await newPerson("Olga", "olga@example.test", ["sales"], [sites.milano]);
+    const cliente = await createContact(business, COMPANY, olga, {
+      kind: "person",
+      name: "Cliente di Olga",
+      email: "cliente@example.test",
+      siteId: sites.milano,
+    });
+    await addContactNote(business, COMPANY, olga, cliente, "Prima visita.");
+    expect(await namesFor(olga)).toEqual(["Cliente di Olga"]);
+
+    for (const moved of [[sites.torino], []]) {
+      await setPersonSites(business, COMPANY, people.marco, olga.id, moved);
+      const where = moved.length === 0 ? "no site" : "Torino";
+      expect(await namesFor(olga), where).toEqual([]);
+      expect(await readContact(business, COMPANY, olga, cliente), where).toBeNull();
+      const direct = await provedAs(olga, async (client) => ({
+        channels: (await client.query("select * from weft.contact_channels_for($1)", [cliente]))
+          .rowCount,
+        notes: (await client.query("select * from weft.contact_notes_for($1)", [cliente])).rowCount,
+      }));
+      expect(direct, where).toEqual({ channels: 0, notes: 0 });
+      const before = await factCount(olga);
+      const denied = await addContactNote(
+        business,
+        COMPANY,
+        olga,
+        cliente,
+        "Dopo il trasferimento.",
+      ).catch((caught: unknown) => caught);
+      expect(denied, where).toBeInstanceOf(ActionDeniedError);
+      expect(await factCount(olga), where).toBe(before);
+    }
+    // Who reaches the contact by its site, or everywhere, still does.
+    expect(await namesFor(people.sara, { search: "olga" })).toEqual(["Cliente di Olga"]);
+    expect(await namesFor(people.marco, { search: "olga" })).toEqual(["Cliente di Olga"]);
+    // Back at Milano, the contact is hers again.
+    await setPersonSites(business, COMPANY, people.marco, olga.id, [sites.milano]);
+    expect(await namesFor(olga)).toEqual(["Cliente di Olga"]);
+    await admin.query("delete from weft.contacts where id = $1", [cliente]);
   });
 });
 

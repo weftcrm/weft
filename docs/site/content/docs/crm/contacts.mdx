@@ -11,11 +11,11 @@ What you see of the contacts depends on your roles (see [Who sees what](#who-see
 
 ## The list
 
-**Contacts** lists the contacts you can see, sorted by name, and says how many it shows. It shows at most 200 at once; narrow the filters to find the others. Each line shows the name, whether it is a person or a company, the site, and the email address or the phone number. The name opens the contact's page.
+**Contacts** lists the contacts you can see, sorted by name, and says how many it shows. It shows 200 at a time. When there are more, **Next page** shows the next 200, with the same filters, and **Back to the first page** goes back to the start. Each line shows the name, whether it is a person or a company, the site, and the email address or the phone number. The name opens the contact's page.
 
 The filters are:
 
-- **Search**: part of a name, an email address or a phone number. For a phone number, the digits alone are enough: `0212` finds `+39 02 12…`.
+- **Search**: part of a name, an email address or a phone number. For a phone number, the digits alone are enough: `0212` finds `+39 02 12…`. Control characters, such as a tab, are left out of the search.
 - **Kind**: a person or a company.
 - **Source**: website, walk-in, phone call, referral, event, advertising or other.
 - **Site**: one of the sites whose name you can read.
@@ -33,7 +33,9 @@ A filter looks only at what you can see. When your roles do not let you read a c
 - the **source**, if you know it;
 - an **email address**, a **phone number** (digits, spaces and `( ) . / -`, with an optional `+` first, up to 40 characters) and an **address** (one line, up to 500 characters), all optional.
 
-The form offers only the fields your role lets you write. The new contact is **assigned to you**, and its page opens. Weft records the addition in the action log, in your name (`core.contact.created`).
+An email address is one single address, such as `anna@example.test`: before the `@`, letters without accents, digits and the signs an address may hold, such as `. _ + - '` (a dot never first, last or twice in a row; at most 64 characters); after it, a domain of letters, digits, `-` and dots. A list of addresses, a name with an address (`Anna <anna@example.test>`), quotes, spaces, commas and semicolons are refused.
+
+The form offers the fields at least one of your roles lets you write. One single role must add all the details you fill in: when no role of yours adds all of them together, Weft says so, adds nothing, and you can leave some details out. The new contact is **assigned to you**, and its page opens. Weft records the addition in the action log, in your name (`core.contact.created`).
 
 When Weft has reached its disk cap, it refuses a new contact or a new note and says so (see [Disk space](/docs/self-hosting/docker-compose#disk-space)).
 
@@ -42,7 +44,7 @@ When Weft has reached its disk cap, it refuses a new contact or a new note and s
 A contact's page shows:
 
 - **Details**: the kind, the source, the site, who it is assigned to, the address, who added it and when.
-- **Email and phone**: each address opens your mail app, each number your phone app.
+- **Email and phone**: each address opens your mail app with a message to that address only, each number your phone app.
 - **Notes**: what people wrote about the contact, newest first, each with its author and time. When your roles let you change the contact's notes, a form adds one, up to 10,000 characters. A note cannot be changed or removed; write another one to correct it. Weft records each note in the action log, in your name (`core.contact.note_added`).
 - **From plugins**: the place where plugins will add their own tabs to a contact. No plugin does yet.
 
@@ -56,13 +58,15 @@ The five ready roles give these permissions on contacts:
 | ---------------- | --------------------------------------------------------------------- | ---------------------------------------- | --------------------------- |
 | **Owner**        | every contact, every field                                            | at any site                              | reads and adds, on every contact |
 | **Site manager** | the contacts of their sites, every field                              | at their sites                           | reads and adds              |
-| **Sales**        | the contacts assigned to them or shared with them, every field        | at their sites, assigned to themselves   | reads and adds, on those contacts |
+| **Sales**        | the contacts assigned to them at a site they work in, and those shared with them, every field | at their sites, assigned to themselves   | reads and adds, on those contacts |
 | **Warehouse**    | the name and the address of the contacts of their sites               | no                                       | no                          |
 | **Read only**    | the contacts of their sites, every field                              | no                                       | reads only                  |
 
 A person with several roles sees, for each contact, the fields of every role that reaches it. An addition or a note is allowed only when one single role covers all of it (see [Sites, roles and permissions](/docs/team/sites-roles-permissions#how-a-permission-works)).
 
 For example, at Bottega Esempio, Giulia works in sales at the Milano site and Luca in sales at the Torino site. Giulia adds Anna: Anna is assigned to Giulia, at Milano. Giulia sees Anna in her list and can write notes on her page. Luca does not see Anna, and her page does not exist for him. Marco, the owner, sees every contact.
+
+A salesperson's contacts follow the sites they work in. When the owner moves Giulia from Milano to Torino, or takes her off every site, Giulia no longer sees Anna or writes notes on her, although Anna is still assigned to her. The site manager of Milano and the owner still see Anna, and so does Giulia again if she goes back to Milano. A contact shared with Giulia stays visible to her wherever she works.
 
 ## Not there yet
 

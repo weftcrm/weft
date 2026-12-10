@@ -32,7 +32,7 @@
 import type pg from "pg";
 import type { ActionData, ActionDef, ActionInfo } from "./actions.ts";
 import { createActionRegistry } from "./audit.ts";
-import type { ContactInput, NoteInput } from "./contacts.ts";
+import type { ContactCreation, NoteInput } from "./contacts.ts";
 import type {
   FailureInput,
   FailureOutput,
@@ -1178,9 +1178,10 @@ const ROLE_SECOND_FACTOR_SET: ActionDef<RequirementInput> = {
  * A person creates a contact, in their own name: one bundle of their roles
  * must create its name (with the scope the new contact will have: one of the
  * person's sites, the person as assignee), and the same bundle every other
- * field written.
+ * field written. The target is the id the seed of the input gives
+ * (contactIdFromSeed()); the database refuses any other.
  */
-const CONTACT_CREATED: ActionDef<ContactInput> = {
+const CONTACT_CREATED: ActionDef<ContactCreation> = {
   id: "core.contact.created",
   version: 1,
   target: "contact",
@@ -1191,13 +1192,14 @@ const CONTACT_CREATED: ActionDef<ContactInput> = {
       "Once it exists, a contact is worked on, noted and linked; removing one is a decision of a later slice, not a step back.",
   },
   statements: {
-    add_contact: "select weft.contact_create($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+    add_contact: "select weft.contact_create($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
   },
   async run(data, call) {
-    const { kind, name, source, address, siteId, email, phone } = call.input;
+    const { seed, kind, name, source, address, siteId, email, phone } = call.input;
     await data.run("add_contact", [
       call.callId,
       call.target.id,
+      seed,
       kind,
       name,
       source,

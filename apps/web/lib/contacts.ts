@@ -7,6 +7,7 @@ import {
   type Bundle,
   CONTACT_FIELDS,
   CONTACT_LIMITS,
+  type ContactChannel,
   type ContactField,
   type ContactFilters,
   ContactInputError,
@@ -42,6 +43,7 @@ export const CONTACT_ERRORS = [
   "source",
   "address",
   "site",
+  "fields",
   "email",
   "phone",
   "note",
@@ -55,6 +57,9 @@ export type ContactError = (typeof CONTACT_ERRORS)[number];
 type Read<T> = { ok: true; value: T } | { ok: false; error: ContactError };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// Control characters, which no name, address or number holds: a search loses them.
+// biome-ignore lint/suspicious/noControlCharactersInRegex: the point is to remove them.
+const CONTROLS = /[\u0000-\u001f\u007f-\u009f]/g;
 
 const text = (form: FormData, name: string) => {
   const value = form.get(name);
@@ -137,14 +142,16 @@ function one(query: Query, name: string): string {
 /**
  * The filters of the list from the address of the page. A value that is not
  * one of the list (a kind, a source, a site id) is left out, as if it was not
- * sent; "mine" narrows to the contacts assigned to `me`. The database applies
- * each filter only to what the person sees.
+ * sent; "mine" narrows to the contacts assigned to `me`; "after" is the
+ * contact the page goes on after. The search loses its control characters.
+ * The database applies each filter only to what the person sees.
  */
 export function readContactFilters(
   query: Query,
   me: string,
 ): { filters: ContactFilters; values: FilterValues } {
-  const search = one(query, "q").trim().slice(0, CONTACT_LIMITS.search);
+  const search = one(query, "q").replace(CONTROLS, "").trim().slice(0, CONTACT_LIMITS.search);
+  const after = one(query, "after");
   const kind = one(query, "kind");
   const source = one(query, "source");
   const site = one(query, "site");
@@ -162,8 +169,39 @@ export function readContactFilters(
     ...(values.source === "" ? {} : { source: values.source }),
     ...(values.site === "" ? {} : { siteId: values.site }),
     ...(values.mine ? { assigneeId: me.toLowerCase() } : {}),
+    ...(UUID.test(after) ? { after: after.toLowerCase() } : {}),
   };
   return { filters, values };
+}
+
+/**
+ * The address of the list with the filters of `values`, going on after
+ * contact `after` when given: the next page, or the first one without it.
+ */
+export function listPath(values: FilterValues, after?: string): string {
+  const query = new URLSearchParams();
+  if (values.search !== "") query.set("q", values.search);
+  if (values.kind !== "") query.set("kind", values.kind);
+  if (values.source !== "") query.set("source", values.source);
+  if (values.site !== "") query.set("site", values.site);
+  if (values.mine) query.set("mine", "1");
+  if (after !== undefined) query.set("after", after);
+  const text = query.toString();
+  return text === "" ? CONTACTS_PATH : `${CONTACTS_PATH}?${text}`;
+}
+
+/**
+ * Where a channel leads: a message to that one email address, or a number to
+ * call. The local part of the address is escaped, so the characters an
+ * address may hold (? # & = / % +) stay part of it and never become the
+ * headers or the fragment of the link.
+ */
+export function channelHref(channel: Pick<ContactChannel, "kind" | "value">): string {
+  if (channel.kind === "phone") return `tel:${channel.value.replace(/[^+0-9]/g, "")}`;
+  const at = channel.value.lastIndexOf("@");
+  const local = channel.value.slice(0, at);
+  const domain = channel.value.slice(at + 1);
+  return `mailto:${encodeURIComponent(local)}@${encodeURIComponent(domain)}`;
 }
 
 /** Whether the list is narrowed by any filter. */

@@ -427,8 +427,8 @@ describe("contacts on the web", () => {
       [{ phone: "call me" }, "phone"],
       [{ source: "billboard" }, "source"],
       [{ site: "milano" }, "site"],
-      // Torino is not Giulia's site: the database places a contact only at one of hers.
-      [{ site: sites.Torino as string }, "failed"],
+      // Torino is not Giulia's site: a contact goes only to one of hers.
+      [{ site: sites.Torino as string }, "site"],
     ] as const) {
       as(full.giulia);
       await expectEnds(
@@ -461,5 +461,96 @@ describe("contacts on the web", () => {
       await expectEnds(page(cookie, anna), { notFound: true });
     }
     expect(await count("select count(*)::integer as n from weft.contacts")).toBe(before);
+  });
+
+  it("refuse the forms Carla sends anyway, read only: no contact, no note, no fact of hers", async () => {
+    const contactsBefore = await count("select count(*)::integer as n from weft.contacts");
+    const notesBefore = await count("select count(*)::integer as n from weft.notes");
+    as(full.carla);
+    await expectEnds(createContactAction(form({ ...ANNA, site: sites.Milano as string })), {
+      redirect: "/contacts/new?error=denied",
+    });
+    as(full.carla);
+    await expectEnds(addNoteAction(form({ contact: anna, body: "Not hers to write." })), {
+      redirect: `/contacts/${anna}?error=denied#notes`,
+    });
+    expect(await count("select count(*)::integer as n from weft.contacts")).toBe(contactsBefore);
+    expect(await count("select count(*)::integer as n from weft.notes")).toBe(notesBefore);
+    expect(
+      await count(
+        `select count(*)::integer as n from weft.audit_facts
+          where actor_kind = 'user' and actor_name = $1 and action_id like 'core.contact.%'`,
+        [await idOf(CARLA.email)],
+      ),
+    ).toBe(0);
+  });
+
+  it("lead an email address with the delimiters of an address to a message to that address only, and name the fields no single role adds together", async () => {
+    as(full.giulia);
+    const adding = createContactAction(
+      form({
+        ...ANNA,
+        name: "Paola",
+        email: "paola?subject=ciao@example.test",
+        phone: "",
+        site: sites.Milano as string,
+      }),
+    );
+    await adding.catch(() => undefined);
+    const paola = await contactNamed("Paola");
+    await expectEnds(adding, { redirect: `/contacts/${paola}?done=created` });
+    const shown = await page(full.giulia, paola);
+    expectHolds(
+      shown,
+      '<a href="mailto:paola%3Fsubject%3Dciao@example.test">paola?subject=ciao@example.test</a>',
+    );
+    as(full.giulia);
+    await expectEnds(
+      createContactAction(
+        form({ ...ANNA, email: "anna;paolo@example.test", site: sites.Milano as string }),
+      ),
+      { redirect: "/contacts/new?error=email" },
+    );
+    expectHolds(
+      await newForm(full.giulia, { error: "fields" }),
+      "No single role of yours adds a contact with all of these details.",
+    );
+    await admin.query("delete from weft.contacts where id = $1", [paola]);
+  });
+
+  it("go on page after page, and say there is more only when there is", async () => {
+    const marco = await idOf(MARCO.email);
+    await admin.query(
+      `insert into weft.contacts (company_id, id, kind, name, site_id, assignee, created_by)
+       select $1, gen_random_uuid(), 'company', 'Omonimo', $2, $3, $3
+         from generate_series(1, 201)`,
+      [company, sites.Milano, marco],
+    );
+    try {
+      const first = await list(full.marco, { q: "omonimo" });
+      expectHolds(first, "Contacts shown: 200");
+      expectLacks(first, "Back to the first page");
+      const next = /<a class="contacts__next" href="([^"]+)">Next page<\/a>/.exec(first)?.[1];
+      expect(next?.startsWith("/contacts?q=omonimo&amp;after="), "a link to the next page").toBe(
+        true,
+      );
+      const after = new URLSearchParams((next ?? "").replaceAll("&amp;", "&").split("?")[1]).get(
+        "after",
+      );
+      const second = await list(full.marco, { q: "omonimo", after: after as string });
+      expectHolds(second, "Contacts shown: 1");
+      expectLacks(second, "Next page");
+      expectHolds(second, '<a href="/contacts?q=omonimo">Back to the first page</a>');
+
+      await admin.query(
+        "delete from weft.contacts where id = (select max(id::text)::uuid from weft.contacts where name = 'Omonimo')",
+      );
+      const exact = await list(full.marco, { q: "omonimo" });
+      expectHolds(exact, "Contacts shown: 200");
+      expectLacks(exact, "Next page");
+      expectLacks(exact, "Only the first");
+    } finally {
+      await admin.query("delete from weft.contacts where name = 'Omonimo'");
+    }
   });
 });

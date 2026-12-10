@@ -15,8 +15,8 @@ import {
   type PersonActor,
   readBundles,
   readContact,
+  readContactPage,
   readContactSites,
-  readContacts,
   readSites,
   type Site,
 } from "@weft/core";
@@ -57,6 +57,8 @@ async function asPerson<T>(
 /** The list of the contacts page. */
 export interface ContactList {
   readonly rows: readonly ContactRow[];
+  /** The contact the next page goes on after; null when this page is the last. */
+  readonly next: string | null;
   /** The sites the person may read the name of, to filter by. */
   readonly sites: readonly Site[];
   /** Whether the person may add a contact at some site. */
@@ -68,12 +70,12 @@ export function readListFor(
   filters: ContactFilters,
 ): Promise<ContactList | undefined> {
   return asPerson(async (pool, companyId) => {
-    const [rows, sites, places] = await Promise.all([
-      readContacts(pool, companyId, person, filters),
+    const [page, sites, places] = await Promise.all([
+      readContactPage(pool, companyId, person, filters),
       readSites(pool, companyId, person),
       readContactSites(pool, companyId, person),
     ]);
-    return { rows, sites, canAdd: places.length > 0 };
+    return { rows: page.rows, next: page.next, sites, canAdd: places.length > 0 };
   });
 }
 

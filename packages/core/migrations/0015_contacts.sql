@@ -11,7 +11,11 @@
 -- - The grants of S10 decide who sees what: the resource "contact" already
 --   names the fields name, email, phone and address; this migration adds
 --   source and notes. A contact belongs to its site (scope "site") and to its
---   assignee (scope "own"), through weft.record_scope(). A row nobody's bundle
+--   assignee (scope "own"), through weft.record_scope(); it is its
+--   assignee's own only while they work at its site
+--   (weft_meta.resources.own_within_sites), so a salesperson moved to another
+--   site, or to none, stops reaching the contacts assigned to them at the old
+--   one. A contact shared with a person stays theirs. A row nobody's bundle
 --   matches is not visible, and each field is read only when a bundle that
 --   matches the row names it. The tables are forced under the tenant policy
 --   and no role of the app reads them: the app reads them only through the
@@ -19,11 +23,15 @@
 --   sort only on what the person sees.
 -- - A person creates a contact in their own name (core.contact.created@1).
 --   The contact is assigned to them and placed at one of their sites; a
---   bundle of scope "all" (the owner) places it at any site. Before the
---   contact exists, a call to create it is matched against the person's own
---   sites and the person as assignee (weft.new_record_scope()), so a bundle of
---   scope "site" or "own" covers it. Every field written must be named by one
---   single bundle that covers the new row.
+--   bundle of scope "all" (the owner) places it at any site. A call that
+--   creates a record is matched against the scope the new record will have,
+--   never against a record that has its id already: for a contact, the
+--   person's own sites and the person as assignee (weft.new_record_scope()),
+--   so a bundle of scope "site" or "own" covers it. Every field written must
+--   be named by one single bundle that covers the new row. The id of a new
+--   contact is the one the database derives from a random seed
+--   (weft.contact_id_from_seed()): no caller picks the id of a contact, so no
+--   call to create one can aim at a contact that exists, seen or not.
 -- - A person adds a note to a contact (core.contact.note_added@1) when one
 --   bundle of their roles updates the field "notes" of that contact.
 -- - Both changes run under the lock of the team and commit only with the fact
@@ -124,7 +132,12 @@ create index contacts_site on weft.contacts (company_id, site_id);
 create index contacts_assignee on weft.contacts (company_id, assignee);
 
 -- An email address (in lowercase) or a phone number of a contact. The kind of
--- a channel is the field of the grants that covers it.
+-- a channel is the field of the grants that covers it. An email address is one
+-- mailbox: a local part of plain characters (the "atext" of RFC 5322, dots
+-- only between them, at most 64), an @, and a domain of letters, digits and
+-- hyphens in labels separated by dots; no name, no list, no quoted part. The
+-- characters that delimit a mailto: address (? # % & / =) are kept: the
+-- interface escapes them in the link it makes.
 create table weft.contact_channels (
   company_id uuid not null,
   id uuid not null default gen_random_uuid() primary key,
@@ -140,7 +153,9 @@ create table weft.contact_channels (
   constraint contact_channels_value check (
     case kind
       when 'email' then value = lower(value) and length(value) <= 254
-        and value ~ '^[^@[:space:]]+@[^@[:space:]]+$'
+        and length(split_part(value, '@', 1)) <= 64
+        and value ~ ('^[a-z0-9!#$%&''*+/=?^_`{|}~-]+(\.[a-z0-9!#$%&''*+/=?^_`{|}~-]+)*'
+                     '@[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$')
       when 'phone' then length(value) <= 40 and value ~ '^[+]?[0-9][0-9 ()./-]*[0-9]$'
     end
   )
@@ -148,7 +163,11 @@ create table weft.contact_channels (
 
 create index contact_channels_contact on weft.contact_channels (company_id, contact_id);
 
--- What people wrote about a contact, with who wrote it and when.
+-- What people wrote about a contact, with who wrote it and when. A note holds
+-- at least one character that is not blank (blank: the white space and line
+-- ends of JavaScript's trim(), which the form uses too), keeps its tabs and
+-- line ends, holds no other control character, and is at most 10,000
+-- characters long.
 create table weft.notes (
   company_id uuid not null,
   id uuid not null default gen_random_uuid() primary key,
@@ -159,7 +178,11 @@ create table weft.notes (
   constraint notes_company_id_id_key unique (company_id, id),
   constraint notes_contact foreign key (company_id, contact_id)
     references weft.contacts (company_id, id) on delete cascade,
-  constraint notes_body check (btrim(body) <> '' and length(body) <= 10000)
+  constraint notes_body check (
+    body ~ '[^\t\n\v\f\r    -     　﻿]'
+    and body !~ '[\x01-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]'
+    and length(body) <= 10000
+  )
 );
 
 create index notes_contact on weft.notes (company_id, contact_id, created_at);
@@ -210,6 +233,55 @@ create or replace function weft.record_scope(p_kind text, p_record uuid, out sit
   end
   $$;
 
+-- A record of a resource that lives at sites is someone's own by assignment
+-- (scope "own") only while they work at one of its sites. A contact is one: a
+-- salesperson moved to another site, or to none, no longer reads, notes or
+-- changes the contacts assigned to them at the old one; who reaches them by
+-- their site, or everywhere, still does. A record shared with a person stays
+-- theirs wherever it is: a share names that one person on purpose, and is
+-- taken back by removing it. People, sites, roles and the company stay as
+-- they were.
+alter table weft_meta.resources add column own_within_sites boolean not null default false;
+
+update weft_meta.resources set own_within_sites = true where resource = 'contact';
+
+-- The scope match of 0011, with "own" by assignment kept within the person's
+-- sites for a resource that says so (weft_meta.resources.own_within_sites).
+create or replace function weft.scope_matches(
+  p_person uuid,
+  p_scope text,
+  p_resource text,
+  p_record uuid,
+  p_sites uuid[],
+  p_assignee uuid
+) returns boolean
+  language sql
+  stable
+  security definer
+  set search_path = ''
+  as $$
+    select case p_scope
+      when 'all' then true
+      when 'site' then coalesce(p_sites operator(pg_catalog.&&) weft.person_sites(p_person), false)
+      when 'own' then
+        (
+          coalesce(p_assignee = p_person, false)
+          and (
+            not coalesce(
+              (select r.own_within_sites from weft_meta.resources r where r.resource = p_resource),
+              false
+            )
+            or coalesce(p_sites operator(pg_catalog.&&) weft.person_sites(p_person), false)
+          )
+        )
+        or exists (
+          select from weft.record_shares s
+           where s.resource = p_resource and s.record_id = p_record and s.user_id = p_person
+        )
+      else false
+    end
+  $$;
+
 -- The scope a record of kind p_kind will have when person p_person creates
 -- it: a new contact is placed at one of the person's sites and assigned to
 -- them. A person without sites places none, so only a bundle of scope "all"
@@ -237,9 +309,10 @@ create function weft.new_record_scope(p_kind text, p_person uuid, out sites uuid
 
 revoke all on function weft.new_record_scope(text, uuid) from public;
 
--- The admission of 0012, which now matches a call that creates a record not
--- there yet against the scope the new record will have
--- (weft.new_record_scope()).
+-- The admission of 0012, which now matches a call that creates a record
+-- against the scope the new record will have (weft.new_record_scope()), and
+-- never against a record that has the id already: whether the id names a
+-- record, seen or not, does not change the answer.
 create or replace function weft.audit_admitted(
   p_actor_kind text,
   p_actor_name text,
@@ -269,15 +342,17 @@ create or replace function weft.audit_admitted(
       if weft.proven_person() is distinct from person then
         raise exception 'the action does not allow this actor' using errcode = '42501';
       end if;
-      select s.sites, s.assignee into target_sites, target_assignee
-        from weft.record_scope(p_target_kind, p_target_id) s;
-      if registered.grant_operation = 'create' and target_sites is null and target_assignee is null then
+      if registered.grant_operation = 'create' then
         select s.sites, s.assignee into target_sites, target_assignee
           from weft.new_record_scope(p_target_kind, person) s;
+      else
+        select s.sites, s.assignee into target_sites, target_assignee
+          from weft.record_scope(p_target_kind, p_target_id) s;
       end if;
       if not weft.grant_covers(
         person, registered.grant_resource, registered.grant_operation, registered.grant_fields,
-        p_target_id, target_sites, target_assignee
+        case when registered.grant_operation = 'create' then null else p_target_id end,
+        target_sites, target_assignee
       ) then
         raise exception 'no single bundle of the person''s roles covers the call'
           using errcode = '42501';
@@ -289,14 +364,42 @@ create or replace function weft.audit_admitted(
 
 -- 5. The changes, each inside its admitted call.
 
+-- The id of the contact created from seed p_seed: the first 16 bytes of the
+-- SHA-256 of "weft.contact:" and the seed in text, as a version 8 id
+-- (RFC 9562). The caller draws the seed at random, and learns the id before
+-- the call; nobody can draw a seed for an id they choose. contactIdFromSeed()
+-- of @weft/core computes the same.
+create function weft.contact_id_from_seed(p_seed uuid) returns uuid
+  language plpgsql
+  immutable
+  strict
+  set search_path = ''
+  as $$
+  declare
+    digest pg_catalog.bytea := pg_catalog.substr(
+      pg_catalog.sha256(pg_catalog.convert_to('weft.contact:' || p_seed::pg_catalog.text, 'UTF8')),
+      1, 16);
+  begin
+    digest := pg_catalog.set_byte(digest, 6, (pg_catalog.get_byte(digest, 6) & 15) | 128);
+    digest := pg_catalog.set_byte(digest, 8, (pg_catalog.get_byte(digest, 8) & 63) | 128);
+    return pg_catalog.encode(digest, 'hex')::pg_catalog.uuid;
+  end
+  $$;
+
+revoke all on function weft.contact_id_from_seed(uuid) from public;
+
 -- Creates contact p_contact for the proven person, assigned to them, at site
--- p_site, with an email address and a phone number when given. One single
--- bundle must create every field written (name, and source, address, email,
--- phone when given) on the new row; the site must be one of the person's,
--- unless that bundle is of scope "all". A missing site fails with P0002.
+-- p_site, with an email address and a phone number when given. The id must be
+-- the one seed p_seed gives (weft.contact_id_from_seed()); any other is
+-- refused (42501) before anything is read, whether a contact has it or not.
+-- One single bundle must create every field written (name, and source,
+-- address, email, phone when given) on the new row; the site must be one of
+-- the person's, unless that bundle is of scope "all". A missing site fails
+-- with P0002.
 create function weft.contact_create(
   p_call uuid,
   p_contact uuid,
+  p_seed uuid,
   p_kind text,
   p_name text,
   p_source text,
@@ -315,6 +418,9 @@ create function weft.contact_create(
     person pg_catalog.uuid := weft.require_person();
     written pg_catalog.text[] := array['name'];
   begin
+    if p_contact is distinct from weft.contact_id_from_seed(p_seed) then
+      raise exception 'a new contact takes the id its seed gives' using errcode = '42501';
+    end if;
     if p_source is not null then
       written := written || 'source'::pg_catalog.text;
     end if;
@@ -330,12 +436,12 @@ create function weft.contact_create(
     if p_site is null or not exists (select from weft.sites s where s.id = p_site) then
       raise exception 'the site does not exist' using errcode = 'P0002';
     end if;
-    if not weft.grant_covers(person, 'contact', 'create', written, p_contact, array[p_site], person) then
+    if not weft.grant_covers(person, 'contact', 'create', written, null, array[p_site], person) then
       raise exception 'no single bundle of the person''s roles creates these fields of the contact'
         using errcode = '42501';
     end if;
     if not (p_site = any (weft.person_sites(person)))
-       and not weft.grant_covers(person, 'contact', 'create', written, p_contact, null, null) then
+       and not weft.grant_covers(person, 'contact', 'create', written, null, null, null) then
       raise exception 'the person places a contact only at one of their sites' using errcode = '42501';
     end if;
     insert into weft.contacts
@@ -353,7 +459,7 @@ create function weft.contact_create(
   end
   $$;
 
-revoke all on function weft.contact_create(uuid, uuid, text, text, text, text, uuid, text, text) from public;
+revoke all on function weft.contact_create(uuid, uuid, uuid, text, text, text, text, uuid, text, text) from public;
 
 -- Adds a note of the proven person to contact p_contact. The admission
 -- already matched the contact: a bundle updates its field "notes". A contact
@@ -434,18 +540,23 @@ create function weft.person_name_for(p_viewer uuid, p_person uuid) returns text
 
 revoke all on function weft.person_name_for(uuid, uuid) from public;
 
--- The contacts the proven person may see, at most p_limit (1 to 500), sorted
--- by the name they see. Every filter applies to what the person sees only:
--- p_search (at most 200 characters) to the name, the email addresses and the
--- phone numbers (by their digits), p_kind, p_source, p_site and p_assignee to
--- the row. "email" and "phone" are the first of each kind; "hidden" lists the
--- fields withheld from that row.
+-- The contacts the proven person may see, at most p_limit (1 to 501: a page of
+-- 500 and the one row that says there is more), sorted by the name they see
+-- (in lowercase, the contacts whose name they may not read last) and then by
+-- id. Every filter applies to what the person sees only: p_search (at most 200
+-- characters) to the name, the email addresses and the phone numbers (by
+-- their digits), p_kind, p_source, p_site and p_assignee to the row. p_after
+-- goes on after that contact, in this order, by the name the person sees on
+-- it; a contact they do not see, or none, starts the list again. "email" and
+-- "phone" are the first of each kind; "hidden" lists the fields withheld from
+-- that row.
 create function weft.contacts_for(
   p_search text,
   p_kind text,
   p_source text,
   p_site uuid,
   p_assignee uuid,
+  p_after uuid,
   p_limit integer
 )
   returns table (
@@ -471,11 +582,13 @@ create function weft.contacts_for(
     viewer pg_catalog.uuid;
     wanted pg_catalog.text := pg_catalog.lower(pg_catalog.btrim(p_search));
     digits pg_catalog.text;
+    after_seen boolean := false;
+    after_name pg_catalog.text;
   begin
     perform weft.require_company();
     viewer := weft.require_full_person();
-    if p_limit is null or p_limit < 1 or p_limit > 500 then
-      raise exception 'a list of contacts holds 1 to 500 rows' using errcode = '22023';
+    if p_limit is null or p_limit < 1 or p_limit > 501 then
+      raise exception 'a list of contacts holds 1 to 501 rows' using errcode = '22023';
     end if;
     if pg_catalog.length(p_search) > 200 then
       raise exception 'a search holds at most 200 characters' using errcode = '22023';
@@ -484,6 +597,17 @@ create function weft.contacts_for(
       wanted := null;
     end if;
     digits := pg_catalog.regexp_replace(coalesce(wanted, ''), '[^0-9]', '', 'g');
+    if p_after is not null then
+      select pg_catalog.cardinality(v.visible) > 0,
+             case when 'name' = any (v.visible) then pg_catalog.lower(c.name) end
+        into after_seen, after_name
+        from weft.contacts c
+        cross join lateral (
+          select weft.visible_fields(viewer, 'contact', c.id, array[c.site_id], c.assignee) as visible
+        ) v
+       where c.id = p_after;
+      after_seen := coalesce(after_seen, false);
+    end if;
     return query
       with seen as (
         select c.id as contact_id, c.kind as contact_kind, c.name as contact_name,
@@ -531,12 +655,23 @@ create function weft.contacts_for(
                 )
            )
          )
-       order by pg_catalog.lower(sh.shown_name) nulls last, sh.contact_created, sh.contact_id
+         and (
+           not after_seen
+           or case
+                when after_name is null then
+                  sh.shown_name is null and sh.contact_id > p_after
+                else
+                  sh.shown_name is null
+                  or pg_catalog.lower(sh.shown_name) > after_name
+                  or (pg_catalog.lower(sh.shown_name) = after_name and sh.contact_id > p_after)
+              end
+         )
+       order by pg_catalog.lower(sh.shown_name) nulls last, sh.contact_id
        limit p_limit;
   end
   $$;
 
-revoke all on function weft.contacts_for(text, text, text, uuid, uuid, integer) from public;
+revoke all on function weft.contacts_for(text, text, text, uuid, uuid, uuid, integer) from public;
 
 -- Contact p_contact as the proven person may see it, or no row when they may
 -- not see it (or it does not exist: the two are not told apart). "can_note"
@@ -698,13 +833,55 @@ create function weft.contact_sites_for() returns table (id uuid, name text)
 
 revoke all on function weft.contact_sites_for() from public;
 
+-- What stops the proven person from creating a contact at site p_site with
+-- fields p_fields, before they try: "site" when they may not place a contact
+-- there (a site that does not exist answers the same), "fields" when no single
+-- bundle of theirs creates all of those fields on it, null otherwise. A person
+-- whose call would not be admitted at all gets null too: their call is
+-- refused as any other, and this function tells them nothing more.
+create function weft.contact_create_problem(p_site uuid, p_fields text[]) returns text
+  language plpgsql
+  stable
+  security definer
+  set search_path = ''
+  as $$
+  declare
+    viewer pg_catalog.uuid;
+    new_sites pg_catalog.uuid[];
+    new_assignee pg_catalog.uuid;
+  begin
+    perform weft.require_company();
+    viewer := weft.require_full_person();
+    select s.sites, s.assignee into new_sites, new_assignee
+      from weft.new_record_scope('contact', viewer) s;
+    if not weft.grant_covers(viewer, 'contact', 'create', '{name}', null, new_sites, new_assignee) then
+      return null;
+    end if;
+    if p_site is null
+       or not exists (select from weft.sites s where s.id = p_site)
+       or (not (p_site = any (weft.person_sites(viewer)))
+           and not weft.grant_covers(viewer, 'contact', 'create', '{name}', null, null, null)) then
+      return 'site';
+    end if;
+    if not weft.grant_covers(
+      viewer, 'contact', 'create', array['name'] || coalesce(p_fields, '{}'), null, array[p_site], viewer
+    ) then
+      return 'fields';
+    end if;
+    return null;
+  end
+  $$;
+
+revoke all on function weft.contact_create_problem(uuid, text[]) from public;
+
 -- 7. Grants: the business role creates contacts and adds notes in a person's
 -- name, and reads them as that person may.
-grant execute on function weft.contact_create(uuid, uuid, text, text, text, text, uuid, text, text)
+grant execute on function weft.contact_create(uuid, uuid, uuid, text, text, text, text, uuid, text, text)
   to weft_business;
 grant execute on function weft.contact_add_note(uuid, uuid, text) to weft_business;
-grant execute on function weft.contacts_for(text, text, text, uuid, uuid, integer) to weft_business;
+grant execute on function weft.contacts_for(text, text, text, uuid, uuid, uuid, integer) to weft_business;
 grant execute on function weft.contact_for(uuid) to weft_business;
 grant execute on function weft.contact_channels_for(uuid) to weft_business;
 grant execute on function weft.contact_notes_for(uuid) to weft_business;
 grant execute on function weft.contact_sites_for() to weft_business;
+grant execute on function weft.contact_create_problem(uuid, text[]) to weft_business;

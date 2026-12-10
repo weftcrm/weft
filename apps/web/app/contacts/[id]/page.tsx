@@ -9,12 +9,12 @@
 // the same: the page is not found. A field no matching bundle names shows as
 // not visible. A refused note comes back here with the reason only, never
 // with what was typed.
-import { CONTACT_LIMITS, CONTACT_SLOTS, type ContactChannel, type ContactDetail } from "@weft/core";
+import { CONTACT_LIMITS, CONTACT_SLOTS, type ContactDetail } from "@weft/core";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { requestLocale } from "../../../i18n/request";
 import { type Translate, translator } from "../../../i18n/translate";
-import { CONTACT_DONE, CONTACT_ERRORS, CONTACTS_PATH } from "../../../lib/contacts";
+import { CONTACT_DONE, CONTACT_ERRORS, CONTACTS_PATH, channelHref } from "../../../lib/contacts";
 import { errorKey } from "../../../lib/forms";
 import { FormError, TextArea } from "../../../ui/input";
 import { Room } from "../../../ui/room";
@@ -30,13 +30,6 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 type Query = Record<string, string | string[] | undefined>;
-
-/** Where a channel leads: an email to write to, a number to call. */
-function channelHref(channel: ContactChannel): string {
-  return channel.kind === "email"
-    ? `mailto:${channel.value}`
-    : `tel:${channel.value.replace(/[^+0-9]/g, "")}`;
-}
 
 function Details({
   t,

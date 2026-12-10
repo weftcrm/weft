@@ -50,7 +50,7 @@ Every company starts with the same five roles. The table sums up the permissions
 | ---------------- | --------------------------------------------------------------------- | -------------------------------------------------------- | ------------------------------------------------ |
 | **Owner**        | reads, adds, changes and deletes every contact                        | reads everyone; adds people; sets their roles and sites  | reads and adds sites (renaming: *not available yet*); reads the roles |
 | **Site manager** | reads, adds and changes the contacts of their sites                   | reads the people of their sites; the names of everyone   | reads the names                                  |
-| **Sales**        | reads, adds and changes the contacts assigned to them or shared with them | reads the names of everyone                          | reads the names                                  |
+| **Sales**        | reads, adds and changes the contacts assigned to them at the sites they work in, and those shared with them | reads the names of everyone                          | reads the names                                  |
 | **Warehouse**    | reads the name and address of the contacts of their sites             | reads the names of everyone                              | reads the names                                  |
 | **Read only**    | reads the contacts of their sites                                     | reads the names of everyone                              | reads the names                                  |
 
@@ -69,7 +69,7 @@ A role is a set of **permissions**. Each permission names:
 - a kind of record: contacts, people, sites, roles, or the company itself (for the limits of blocked sign-ins);
 - one operation: read, create, update or delete;
 - the fields it covers;
-- a scope: **all** records, the records of the person's **sites**, or the records that are the person's **own** (assigned to them or shared with them; having created a record does not count).
+- a scope: **all** records, the records of the person's **sites**, or the records that are the person's **own** (assigned to them or shared with them; having created a record does not count). A contact assigned to a person is their own only while they work in its site: moved to another site, they no longer reach the contacts assigned to them at the old one. A contact shared with them stays their own.
 
 Weft uses permissions in two ways.
 

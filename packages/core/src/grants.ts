@@ -181,14 +181,16 @@ export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Obje
     "function weft.disk_budget_for(): EXECUTE",
     "function weft.authorise_disk_cap(p_call uuid, p_cap bigint): EXECUTE",
     // 0015_contacts: a person's contacts, read as that person may see them,
-    // and created or noted in their own name through the admitted calls of
-    // core.contact.created@1 and core.contact.note_added@1.
-    "function weft.contacts_for(p_search text, p_kind text, p_source text, p_site uuid, p_assignee uuid, p_limit integer): EXECUTE",
+    // a page at a time, and created or noted in their own name through the
+    // admitted calls of core.contact.created@1 and core.contact.note_added@1,
+    // with what would stop a creation said before it is tried.
+    "function weft.contacts_for(p_search text, p_kind text, p_source text, p_site uuid, p_assignee uuid, p_after uuid, p_limit integer): EXECUTE",
     "function weft.contact_for(p_contact uuid): EXECUTE",
     "function weft.contact_channels_for(p_contact uuid): EXECUTE",
     "function weft.contact_notes_for(p_contact uuid): EXECUTE",
     "function weft.contact_sites_for(): EXECUTE",
-    "function weft.contact_create(p_call uuid, p_contact uuid, p_kind text, p_name text, p_source text, p_address text, p_site uuid, p_email text, p_phone text): EXECUTE",
+    "function weft.contact_create_problem(p_site uuid, p_fields text[]): EXECUTE",
+    "function weft.contact_create(p_call uuid, p_contact uuid, p_seed uuid, p_kind text, p_name text, p_source text, p_address text, p_site uuid, p_email text, p_phone text): EXECUTE",
     "function weft.contact_add_note(p_call uuid, p_contact uuid, p_body text): EXECUTE",
   ]),
 });

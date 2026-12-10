@@ -21,7 +21,7 @@
 // person at one of their sites, and core.contact.note_added@1 adds their note
 // to a contact. The database admits each call only when one single bundle of
 // the person's roles covers it, and admits it again where the change is made.
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type pg from "pg";
 import type { PersonActor } from "./actions.ts";
 import { withCompany } from "./context.ts";
@@ -32,8 +32,21 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // Control characters: a name or an address is one line of plain text.
 // biome-ignore lint/suspicious/noControlCharactersInRegex: the point is to find them.
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
-// The same shapes as the checks of weft.contact_channels (migration 0015).
-const EMAIL = /^[^@\s]+@[^@\s]+$/;
+// biome-ignore lint/suspicious/noControlCharactersInRegex: the point is to remove them.
+const CONTROLS = /[\u0000-\u001f\u007f-\u009f]/g;
+// The same shapes as the checks of weft.contact_channels (migration 0015). An
+// email address is one single mailbox: a local part of the plain characters of
+// RFC 5322 (dot-atom, at most 64), an @ and a domain of ASCII labels. No
+// quotes, comments, brackets, commas or semicolons: a list or a name is not an
+// address, and a link to it could not mean a different one.
+const EMAIL =
+  /^[a-z0-9!#$%&'*+/=?^_`{|}~-]+(\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*@[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/;
+const EMAIL_LOCAL = 64;
+// A note: not only blank characters (those String.prototype.trim() removes),
+// and no control character but tab and line breaks. The check of weft.notes
+// (migration 0015) is the same.
+// biome-ignore lint/suspicious/noControlCharactersInRegex: the point is to find them.
+const NOTE_CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/;
 const PHONE = /^\+?[0-9][0-9 ()./-]*[0-9]$/;
 
 /** A contact is a person or a company. */
@@ -167,8 +180,20 @@ export interface ContactFilters {
   readonly siteId?: string;
   /** Only the contacts assigned to this person. */
   readonly assigneeId?: string;
+  /**
+   * Go on after this contact, in the order of the list. A contact the viewer
+   * does not see, or one that does not exist, starts the list again.
+   */
+  readonly after?: string;
   /** 1 to CONTACT_LIMITS.list; CONTACT_LIST_SIZE when not given. */
   readonly limit?: number;
+}
+
+/** One page of a list of contacts. */
+export interface ContactPage {
+  readonly rows: readonly ContactRow[];
+  /** The contact the next page goes on after; null when there is no more. */
+  readonly next: string | null;
 }
 
 /** What creating a contact needs. Empty optional values are left out. */
@@ -193,6 +218,14 @@ export interface ContactInput {
   readonly phone: string | null;
 }
 
+/**
+ * The input of core.contact.created@1 as the registry records it: the values,
+ * and the random seed the id of the contact derives from (contactIdFromSeed()).
+ */
+export interface ContactCreation extends ContactInput {
+  readonly seed: string;
+}
+
 /** The input of core.contact.note_added@1. */
 export interface NoteInput {
   readonly body: string;
@@ -205,6 +238,7 @@ export type ContactProblem =
   | "source"
   | "address"
   | "site"
+  | "fields"
   | "email"
   | "phone"
   | "note"
@@ -230,10 +264,14 @@ function line(value: unknown): string {
   return typeof value === "string" ? value.trim().replace(/\s+/g, " ") : "";
 }
 
-/** An email address of a contact, trimmed and in lowercase, or null when it is not one. */
+/**
+ * An email address of a contact, trimmed and in lowercase, or null when it is
+ * not one single mailbox of plain characters (see EMAIL).
+ */
 export function normalizeContactEmail(value: unknown): string | null {
   const email = typeof value === "string" ? value.trim().toLowerCase() : "";
   if (email === "" || email.length > CONTACT_LIMITS.email || !EMAIL.test(email)) return null;
+  if (email.indexOf("@") > EMAIL_LOCAL) return null;
   return email;
 }
 
@@ -278,11 +316,36 @@ export function contactInput(contact: NewContact): ContactInput {
   return { kind: contact.kind, name, source, address: address || null, siteId, email, phone };
 }
 
-/** The body of a note, trimmed, or a ContactInputError. Lines are kept. */
+/**
+ * The body of a note, trimmed, or a ContactInputError: a note of blank
+ * characters only, with a control character other than tab and line breaks,
+ * or longer than CONTACT_LIMITS.note characters (code points, as the database
+ * counts them). Lines are kept.
+ */
 export function noteBody(value: unknown): string {
-  const body = typeof value === "string" ? value.replace(/\r\n?/g, "\n").trim() : "";
-  if (body === "" || body.length > CONTACT_LIMITS.note) throw new ContactInputError("note");
+  if (typeof value !== "string" || NOTE_CONTROL.test(value)) throw new ContactInputError("note");
+  const body = value.replace(/\r\n?/g, "\n").trim();
+  if (body === "" || Array.from(body).length > CONTACT_LIMITS.note) {
+    throw new ContactInputError("note");
+  }
   return body;
+}
+
+/**
+ * The id of the contact created from `seed`, as weft.contact_id_from_seed()
+ * (migration 0015) derives it: the first 16 bytes of the SHA-256 of
+ * "weft.contact:" and the seed in lowercase, as a version 8 id (RFC 9562).
+ */
+export function contactIdFromSeed(seed: string): string {
+  if (typeof seed !== "string" || !UUID.test(seed)) throw new TypeError("a seed is a uuid");
+  const digest = createHash("sha256")
+    .update(`weft.contact:${seed.toLowerCase()}`, "utf8")
+    .digest()
+    .subarray(0, 16);
+  digest[6] = ((digest[6] as number) & 0x0f) | 0x80;
+  digest[8] = ((digest[8] as number) & 0x3f) | 0x80;
+  const hex = digest.toString("hex");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
 /**
@@ -316,14 +379,21 @@ function listSize(limit: number | undefined): number {
   return limit;
 }
 
-/** The contacts `viewer` may see, sorted by the name they see, narrowed by `filters`. */
-export async function readContacts(
+/**
+ * At most `rows` contacts `viewer` may see, sorted by the name they see (the
+ * ones whose name they may not read last) and then by id, narrowed by
+ * `filters`, after `filters.after` when given. The search loses its control
+ * characters, which no name, address or number holds.
+ */
+async function contactRows(
   pool: pg.Pool,
   companyId: string,
   viewer: PersonActor,
-  filters: ContactFilters = {},
+  filters: ContactFilters,
+  rows: number,
 ): Promise<ContactRow[]> {
-  const search = typeof filters.search === "string" ? filters.search.trim() : "";
+  const search =
+    typeof filters.search === "string" ? filters.search.replace(CONTROLS, "").trim() : "";
   if (search.length > CONTACT_LIMITS.search) {
     throw new RangeError(`a search holds at most ${CONTACT_LIMITS.search} characters`);
   }
@@ -336,8 +406,8 @@ export async function readContacts(
   const siteId = filters.siteId === undefined ? null : requireUuid(filters.siteId, "site");
   const assigneeId =
     filters.assigneeId === undefined ? null : requireUuid(filters.assigneeId, "contact");
-  const limit = listSize(filters.limit);
-  const rows = await asViewer(pool, companyId, viewer, async (client) => {
+  const after = filters.after === undefined ? null : requireUuid(filters.after, "contact");
+  const found = await asViewer(pool, companyId, viewer, async (client) => {
     const result = await client.query<{
       id: string;
       kind: ContactKind;
@@ -354,19 +424,20 @@ export async function readContacts(
     }>(
       `select id, kind, name, source, site_id, site_name, assignee, assignee_name, email, phone,
               created_at, hidden
-         from weft.contacts_for($1, $2, $3, $4, $5, $6)`,
+         from weft.contacts_for($1, $2, $3, $4, $5, $6, $7)`,
       [
         search === "" ? null : search,
         filters.kind ?? null,
         filters.source ?? null,
         siteId,
         assigneeId,
-        limit,
+        after,
+        rows,
       ],
     );
     return result.rows;
   });
-  return rows.map((row) => ({
+  return found.map((row) => ({
     id: row.id,
     kind: row.kind,
     name: row.name,
@@ -380,6 +451,34 @@ export async function readContacts(
     createdAt: row.created_at,
     hidden: row.hidden,
   }));
+}
+
+/** The contacts `viewer` may see, sorted by the name they see, narrowed by `filters`. */
+export async function readContacts(
+  pool: pg.Pool,
+  companyId: string,
+  viewer: PersonActor,
+  filters: ContactFilters = {},
+): Promise<ContactRow[]> {
+  return contactRows(pool, companyId, viewer, filters, listSize(filters.limit));
+}
+
+/**
+ * One page of the contacts `viewer` may see, as readContacts() lists them, and
+ * the contact the next page goes on after (`after` of the filters), or null
+ * when this page is the last one.
+ */
+export async function readContactPage(
+  pool: pg.Pool,
+  companyId: string,
+  viewer: PersonActor,
+  filters: ContactFilters = {},
+): Promise<ContactPage> {
+  const size = listSize(filters.limit);
+  const rows = await contactRows(pool, companyId, viewer, filters, size + 1);
+  if (rows.length <= size) return { rows, next: null };
+  const page = rows.slice(0, size);
+  return { rows: page, next: page[page.length - 1]?.id ?? null };
 }
 
 /**
@@ -468,7 +567,23 @@ export async function readContactSites(
   });
 }
 
-/** `actor` creates `contact`, assigned to them; returns its id. */
+/** The fields of the contact that `input` writes: name, and each optional value given. */
+function writtenFields(input: ContactInput): ContactField[] {
+  const fields: ContactField[] = ["name"];
+  if (input.source !== null) fields.push("source");
+  if (input.address !== null) fields.push("address");
+  if (input.email !== null) fields.push("email");
+  if (input.phone !== null) fields.push("phone");
+  return fields;
+}
+
+/**
+ * `actor` creates `contact`, assigned to them; returns its id. Before the call
+ * the database says what would stop it: a site where the actor may not place
+ * a contact (ContactInputError "site") or fields no single bundle of theirs
+ * creates together ("fields"). Nothing is recorded for those. The id derives
+ * from a random seed (contactIdFromSeed()): it names no contact that exists.
+ */
 export async function createContact(
   pool: pg.Pool,
   companyId: string,
@@ -476,14 +591,24 @@ export async function createContact(
   contact: NewContact,
 ): Promise<string> {
   const input = contactInput(contact);
-  const id = randomUUID();
+  const problem = await asViewer(pool, companyId, actor, async (client) => {
+    const found = await client.query<{ problem: ContactProblem | null }>(
+      "select weft.contact_create_problem($1, $2) as problem",
+      [input.siteId, writtenFields(input)],
+    );
+    return found.rows[0]?.problem ?? null;
+  });
+  if (problem !== null) throw new ContactInputError(problem);
+  const seed = randomUUID();
+  const id = contactIdFromSeed(seed);
+  const creation: ContactCreation = { ...input, seed };
   await performAction(pool, {
     companyId,
     actor,
     via: "web",
     action: CONTACT_CREATED_REF,
     target: { kind: "contact", id },
-    input,
+    input: creation,
   });
   return id;
 }
