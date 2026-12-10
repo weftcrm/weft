@@ -17,12 +17,18 @@
 --   migration get it too.
 -- - weft.contact_status_changes is the history: each change of a contact's
 --   status, from which status to which, by whom, when, and the call of the
---   action that made it. A change commits only with the fact of its call.
+--   action that made it. A change commits only with the fact of its call. The
+--   changes of a contact are made one at a time, under the lock of the team
+--   and of the contact's row, and the history keeps them in that order (seq),
+--   with the time each one was made, not the time its transaction began.
 -- - A person changes the status of a contact (core.contact.status_changed@1)
 --   when one bundle of their roles updates the field "status" of that contact,
 --   by the same scope and site rules as every other change of a contact
 --   (migration 0015): a salesperson moved to another site no longer changes
---   the status of the contacts assigned to them at the old one.
+--   the status of the contacts assigned to them at the old one. They must also
+--   read that field of that contact: a bundle that updates the status of every
+--   contact without reading it changes none (section 6, weft.audit_admitted()),
+--   and a contact they do not read is refused as one that does not exist.
 -- - core.contact.became_customer@1 moves a contact to the first status of
 --   type "customer", unless its status is of that type already: the core
 --   action a later plugin calls when a deal is won (S34, D7). It is admitted
@@ -30,8 +36,9 @@
 -- - The owner manages the statuses (resource "contact_status"): adds a status
 --   or a sub-status (core.contact_status.created@1), renames it and changes
 --   its colour (core.contact_status.changed@1), and moves it up or down among
---   its siblings (core.contact_status.moved@1). No status is removed in this
---   slice: a contact, or the history, may name it.
+--   its siblings (core.contact_status.moved@1), which only a bundle over every
+--   status does, since a move changes the place of a sibling too. No status is
+--   removed in this slice: a contact, or the history, may name it.
 -- - The statuses themselves are the vocabulary of the company, as the sources
 --   of migration 0015 are a vocabulary of Weft: every person with a full
 --   session reads them. Which status a contact has is the field "status" of
@@ -277,7 +284,11 @@ $$;
 
 alter table weft.contacts alter column status_id set not null;
 
--- 4. The history of the status of each contact.
+-- 4. The history of the status of each contact. Each change is written under
+-- the lock of the team and of the contact's row, so the order in which the rows
+-- get their seq is the order of the changes; changed_at is the time of the
+-- write itself (clock_timestamp()), not the start of its transaction, which may
+-- have begun before a change that took the lock first.
 create table weft.contact_status_changes (
   company_id uuid not null,
   id uuid not null default gen_random_uuid() primary key,
@@ -286,7 +297,8 @@ create table weft.contact_status_changes (
   to_status uuid not null,
   changed_by uuid not null references weft_auth.users (id),
   call_id uuid not null,
-  changed_at timestamptz not null default now(),
+  seq bigint not null generated always as identity,
+  changed_at timestamptz not null default clock_timestamp(),
   constraint contact_status_changes_company_id_id_key unique (company_id, id),
   constraint contact_status_changes_contact foreign key (company_id, contact_id)
     references weft.contacts (company_id, id) on delete cascade,
@@ -301,7 +313,7 @@ create table weft.contact_status_changes (
 );
 
 create index contact_status_changes_contact on weft.contact_status_changes
-  (company_id, contact_id, changed_at);
+  (company_id, contact_id, seq);
 
 alter table weft.contact_status_changes enable row level security;
 alter table weft.contact_status_changes force row level security;
@@ -365,6 +377,78 @@ begin
   alter table weft.companies force row level security;
 end
 $$;
+
+-- The admission of 0015, with one more rule for the contacts: a person changes
+-- a contact only when one bundle of theirs reads every field the action
+-- writes on it, and only a contact that exists. A bundle that updates the
+-- status of every contact but reads none of them, or reads fewer than it
+-- updates, changes no contact it does not read, and learns nothing of one: a
+-- contact out of reading, and one that does not exist, are refused alike, with
+-- the same answer (42501), before any attempt is opened. The ready roles read
+-- what they update, so their answers do not change; the owner, who reaches
+-- every contact, is refused a contact that does not exist before the attempt
+-- now, not by the change. The rule runs where every admission of a person's
+-- call runs: before the attempt, again in the transaction of the change, and
+-- once more under the lock of the team (weft.team_effect()).
+create or replace function weft.audit_admitted(
+  p_actor_kind text,
+  p_actor_name text,
+  p_action_id text,
+  p_action_version integer,
+  p_target_kind text,
+  p_target_id uuid
+) returns weft_meta.actions
+  language plpgsql
+  stable
+  set search_path = ''
+  as $$
+  declare
+    registered weft_meta.actions%rowtype;
+    person pg_catalog.uuid;
+    target_sites pg_catalog.uuid[];
+    target_assignee pg_catalog.uuid;
+  begin
+    registered := weft.audit_registered(
+      p_actor_kind, p_actor_name, p_action_id, p_action_version, p_target_kind, p_target_id
+    );
+    if registered.historical then
+      raise exception 'the action is kept only for the facts that name it' using errcode = '42501';
+    end if;
+    if p_actor_kind = 'user' then
+      person := p_actor_name::pg_catalog.uuid;
+      if weft.proven_person() is distinct from person then
+        raise exception 'the action does not allow this actor' using errcode = '42501';
+      end if;
+      if registered.grant_operation = 'create' then
+        select s.sites, s.assignee into target_sites, target_assignee
+          from weft.new_record_scope(p_target_kind, person) s;
+      else
+        select s.sites, s.assignee into target_sites, target_assignee
+          from weft.record_scope(p_target_kind, p_target_id) s;
+      end if;
+      if not weft.grant_covers(
+        person, registered.grant_resource, registered.grant_operation, registered.grant_fields,
+        case when registered.grant_operation = 'create' then null else p_target_id end,
+        target_sites, target_assignee
+      ) then
+        raise exception 'no single bundle of the person''s roles covers the call'
+          using errcode = '42501';
+      end if;
+      if p_target_kind = 'contact' and registered.grant_operation <> 'create' and (
+        not exists (select from weft.contacts c where c.id = p_target_id)
+        or not (
+          registered.grant_fields operator(pg_catalog.<@) weft.visible_fields(
+            person, registered.grant_resource, p_target_id, target_sites, target_assignee
+          )
+        )
+      ) then
+        raise exception 'no single bundle of the person''s roles covers the call'
+          using errcode = '42501';
+      end if;
+    end if;
+    return registered;
+  end
+  $$;
 
 -- 6. The changes, each inside its admitted call.
 
@@ -494,6 +578,32 @@ create function weft.contact_status_id_from_seed(p_seed uuid) returns uuid
 
 revoke all on function weft.contact_status_id_from_seed(uuid) from public;
 
+-- The label of a status as both write boundaries keep it: statusLabel() of
+-- @weft/core makes the same of what a form sends, and the changes below make
+-- it of what a call sends, so a label written straight through the registry is
+-- kept as the form keeps it. Each control character becomes a space; each run
+-- of blanks (the white space of JavaScript's \s and trim()) becomes one space;
+-- the ends are trimmed; nothing left is null, which gives a ready status its
+-- translated name back, and which a status the company added cannot have.
+create function weft.contact_status_label(p_label text) returns text
+  language sql
+  immutable
+  set search_path = ''
+  as $$
+    select nullif(
+      pg_catalog.btrim(
+        pg_catalog.regexp_replace(
+          pg_catalog.regexp_replace(p_label, '[\x01-\x1f\x7f-\x9f]', ' ', 'g'),
+          '[    -     　﻿]+', ' ', 'g'
+        ),
+        ' '
+      ),
+      ''
+    )
+  $$;
+
+revoke all on function weft.contact_status_label(text) from public;
+
 -- Creates status p_status, the last among its siblings, for the proven
 -- person: a status of the first level of type p_type, or, when p_parent is
 -- given, a sub-status of p_parent, which takes the parent's type (p_type is
@@ -501,7 +611,7 @@ revoke all on function weft.contact_status_id_from_seed(uuid) from public;
 -- is refused (42501) before anything is read. One single bundle must create
 -- the label and the colour of a status. A parent that does not exist, or that
 -- is a sub-status itself, fails with P0002; a type that is not one fails with
--- 22023.
+-- 22023. The label is kept as weft.contact_status_label() makes it.
 create function weft.contact_status_create(
   p_call uuid,
   p_status uuid,
@@ -547,14 +657,18 @@ create function weft.contact_status_create(
       from weft.contact_statuses s
      where s.parent_id is not distinct from p_parent;
     insert into weft.contact_statuses (company_id, id, parent_id, type, label, colour, position)
-    values (company, p_status, p_parent, status_type, p_label, p_colour, next_position);
+    values (
+      company, p_status, p_parent, status_type, weft.contact_status_label(p_label), p_colour,
+      next_position
+    );
   end
   $$;
 
 revoke all on function weft.contact_status_create(uuid, uuid, uuid, text, uuid, text, text) from public;
 
--- Gives status p_status label p_label (null: the translated name of a ready
--- status, which only a ready status may go back to) and colour p_colour, for
+-- Gives status p_status label p_label, as weft.contact_status_label() makes it
+-- (null, or blanks only: the translated name of a ready status, which only a
+-- ready status may go back to), and colour p_colour, for
 -- the proven person; the type does not change. One single bundle must update
 -- both. Answers the label and the colour it replaced, as text ("" for no
 -- label). A status that does not exist fails with P0002.
@@ -580,7 +694,9 @@ create function weft.contact_status_change(p_call uuid, p_status uuid, p_label t
       raise exception 'the status does not exist' using errcode = 'P0002';
     end if;
     replaced := array[coalesce(found_status.label, ''), found_status.colour];
-    update weft.contact_statuses s set label = p_label, colour = p_colour where s.id = p_status;
+    update weft.contact_statuses s
+       set label = weft.contact_status_label(p_label), colour = p_colour
+     where s.id = p_status;
     -- The fact of the call keeps what the change replaced (its body).
     update weft.team_effects e set previous = replaced where e.id = p_call;
     return replaced;
@@ -592,9 +708,16 @@ revoke all on function weft.contact_status_change(uuid, uuid, text, text) from p
 -- Moves status p_status one place up (p_direction 'up') or down ('down') among
 -- its siblings, for the proven person, by swapping places with the sibling
 -- next to it; the first one does not go up and the last one does not go down.
--- Answers whether it moved. A status that does not exist fails with P0002; a
--- direction that is not one fails with 22023.
-create function weft.contact_status_move(p_call uuid, p_status uuid, p_direction text) returns boolean
+-- A move changes the place of that sibling too, so it takes one bundle of the
+-- person that updates the position of every status (scope "all"): a bundle
+-- that reaches the moving status alone, by a share, does not move it (42501).
+-- Answers what the move did, which the fact of the call keeps as its body (the
+-- inverse needs it): the direction, the sibling it swapped with, the position
+-- the status left and the one it took; null, and no body, when it did not
+-- move, which leaves nothing to undo. A status that does not exist fails with
+-- P0002; a direction that is not one fails with 22023.
+create function weft.contact_status_move(p_call uuid, p_status uuid, p_direction text)
+  returns text[]
   language plpgsql
   volatile
   security definer
@@ -602,12 +725,18 @@ create function weft.contact_status_move(p_call uuid, p_status uuid, p_direction
   as $$
   declare
     company pg_catalog.uuid := weft.team_effect(p_call, 'core.contact_status.moved', 'contact_status', p_status);
+    person pg_catalog.uuid := weft.require_person();
     moving weft.contact_statuses%rowtype;
     other weft.contact_statuses%rowtype;
     spare pg_catalog.int4;
+    swapped pg_catalog.text[];
   begin
     if p_direction is null or p_direction not in ('up', 'down') then
       raise exception 'a status moves up or down' using errcode = '22023';
+    end if;
+    if not weft.grant_covers(person, 'contact_status', 'update', '{position}', null, null, null) then
+      raise exception 'no single bundle of the person''s roles updates the position of every status'
+        using errcode = '42501';
     end if;
     select s.* into moving from weft.contact_statuses s where s.id = p_status for update;
     if not found then
@@ -629,7 +758,7 @@ create function weft.contact_status_move(p_call uuid, p_status uuid, p_direction
          for update;
     end if;
     if other.id is null then
-      return false;
+      return null;
     end if;
     select coalesce(pg_catalog.max(s.position), 0) + 1 into spare
       from weft.contact_statuses s
@@ -637,7 +766,13 @@ create function weft.contact_status_move(p_call uuid, p_status uuid, p_direction
     update weft.contact_statuses s set position = spare where s.id = moving.id;
     update weft.contact_statuses s set position = moving.position where s.id = other.id;
     update weft.contact_statuses s set position = other.position where s.id = moving.id;
-    return true;
+    swapped := array[
+      p_direction, other.id::pg_catalog.text, moving.position::pg_catalog.text,
+      other.position::pg_catalog.text
+    ];
+    -- The fact of the call keeps what the move did (its body).
+    update weft.team_effects e set previous = swapped where e.id = p_call;
+    return swapped;
   end
   $$;
 
@@ -653,7 +788,7 @@ values
    '{label,colour}', true),
   ('core.contact_status.changed', 1, 'contact_status', '{}', 365, 'contact_status', 'update',
    '{label,colour}', true),
-  ('core.contact_status.moved', 1, 'contact_status', '{}', null, 'contact_status', 'update',
+  ('core.contact_status.moved', 1, 'contact_status', '{}', 365, 'contact_status', 'update',
    '{position}', true);
 
 -- 7. The reads, as the proven person may see them. Each one checks the
@@ -746,8 +881,10 @@ create function weft.contact_status_for(p_contact uuid)
 
 revoke all on function weft.contact_status_for(uuid) from public;
 
--- The history of the status of contact p_contact, newest first, when the
--- proven person may read its field "status"; none otherwise.
+-- The history of the status of contact p_contact, newest first (by the order
+-- in which the changes were made), when the proven person may read its field
+-- "status"; none otherwise. Stable, as weft.contact_status_for(): one statement
+-- that calls both reads the status and its history of one same moment.
 create function weft.contact_status_changes_for(p_contact uuid)
   returns table (
     id uuid,
@@ -780,7 +917,7 @@ create function weft.contact_status_changes_for(p_contact uuid)
              weft.person_name_for(viewer, h.changed_by), h.changed_at
         from weft.contact_status_changes h
        where h.contact_id = p_contact
-       order by h.changed_at desc, h.id desc;
+       order by h.seq desc;
   end
   $$;
 
@@ -789,9 +926,7 @@ revoke all on function weft.contact_status_changes_for(uuid) from public;
 -- The list of 0015 (weft.contacts_for()), with the status of each contact
 -- when the person may read it, and one more filter: p_status, a status, which
 -- also takes its sub-statuses; it matches only the contacts whose status the
--- person may read.
-drop function weft.contacts_for(text, text, text, text, uuid, uuid, uuid, integer);
-
+-- person may read. The list of 0015, with its eight arguments, stays below.
 create function weft.contacts_for(
   p_search text,
   p_email text,
@@ -936,6 +1071,50 @@ create function weft.contacts_for(
   $$;
 
 revoke all on function weft.contacts_for(text, text, text, text, uuid, uuid, uuid, uuid, integer) from public;
+
+-- The list of 0015 with its eight arguments and its columns, as the app of S14
+-- calls it, now an alias of the list above with no status filter, and without
+-- "status" among its hidden fields, which that app does not know. The
+-- installer applies this migration while the app of S14 still serves; that
+-- app keeps listing contacts until the app of S15 replaces it. Kept for that
+-- upgrade window; a later migration drops it. Its grant to weft_business
+-- (migration 0015) stays.
+create or replace function weft.contacts_for(
+  p_search text,
+  p_email text,
+  p_kind text,
+  p_source text,
+  p_site uuid,
+  p_assignee uuid,
+  p_after uuid,
+  p_limit integer
+)
+  returns table (
+    id uuid,
+    kind text,
+    name text,
+    source text,
+    site_id uuid,
+    site_name text,
+    assignee uuid,
+    assignee_name text,
+    email text,
+    phone text,
+    created_at timestamptz,
+    hidden text[]
+  )
+  language sql
+  stable
+  security definer
+  set search_path = ''
+  as $$
+    select f.id, f.kind, f.name, f.source, f.site_id, f.site_name, f.assignee, f.assignee_name,
+           f.email, f.phone, f.created_at, pg_catalog.array_remove(f.hidden, 'status')
+      from weft.contacts_for(
+        p_search, p_email, p_kind, p_source, p_site, p_assignee, null::pg_catalog.uuid, p_after,
+        p_limit
+      ) f
+  $$;
 
 -- 8. Grants: the business role changes statuses and manages them in a
 -- person's name, and reads them as that person may.

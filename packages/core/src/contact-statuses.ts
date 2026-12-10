@@ -198,9 +198,10 @@ function requireUuid(value: unknown, problem: ContactStatusProblem): string {
 }
 
 /**
- * The label of a status as the database keeps it: without control
- * characters, trimmed, with its inner runs of white space as one space; ""
- * when nothing is left. A ContactStatusInputError ("label") when it is longer
+ * The label of a status as the database keeps it, whichever way it is
+ * written (weft.contact_status_label() of migration 0016 makes the same of a
+ * label a call sends): each control character a space, trimmed, with its inner
+ * runs of white space as one space; "" when nothing is left. A ContactStatusInputError ("label") when it is longer
  * than CONTACT_STATUS_LIMITS.label characters, counted as the database counts
  * them (code points, so an emoji is one).
  */
@@ -319,35 +320,41 @@ export async function readContactStatus(
   if (typeof contactId !== "string" || !UUID.test(contactId)) return null;
   const id = contactId.toLowerCase();
   return asViewer(pool, companyId, viewer, async (client) => {
-    const found = await client.query<{ status_id: string; can_set: boolean }>(
-      "select status_id, can_set from weft.contact_status_for($1)",
-      [id],
-    );
-    const row = found.rows[0];
-    if (row === undefined) return null;
-    const history = await client.query<{
-      id: string;
+    // One statement, so the status and its history are of one same moment:
+    // both reads are stable, and see the snapshot of the statement.
+    const found = await client.query<{
+      status_id: string;
+      can_set: boolean;
+      change_id: string | null;
       from_status: string;
       to_status: string;
       changed_by: string;
       changed_by_name: string | null;
       changed_at: Date;
     }>(
-      `select id, from_status, to_status, changed_by, changed_by_name, changed_at
-         from weft.contact_status_changes_for($1)`,
+      `select s.status_id, s.can_set, h.id as change_id, h.from_status, h.to_status,
+              h.changed_by, h.changed_by_name, h.changed_at
+         from weft.contact_status_for($1) s
+         left join lateral weft.contact_status_changes_for($1) with ordinality
+           as h (id, from_status, to_status, changed_by, changed_by_name, changed_at, n) on true
+        order by h.n`,
       [id],
     );
+    const first = found.rows[0];
+    if (first === undefined) return null;
     return {
-      statusId: row.status_id,
-      canSet: row.can_set,
-      history: history.rows.map((change) => ({
-        id: change.id,
-        fromStatusId: change.from_status,
-        toStatusId: change.to_status,
-        changedById: change.changed_by,
-        changedByName: change.changed_by_name,
-        changedAt: change.changed_at,
-      })),
+      statusId: first.status_id,
+      canSet: first.can_set,
+      history: found.rows
+        .filter((change) => change.change_id !== null)
+        .map((change) => ({
+          id: change.change_id as string,
+          fromStatusId: change.from_status,
+          toStatusId: change.to_status,
+          changedById: change.changed_by,
+          changedByName: change.changed_by_name,
+          changedAt: change.changed_at,
+        })),
     };
   });
 }

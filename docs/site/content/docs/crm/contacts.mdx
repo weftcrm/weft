@@ -64,7 +64,7 @@ Every contact has one **status**. A new contact starts at the first status of ty
 
 Every company starts with these four statuses, in this order: **New** (open, blue), **In contact** (open, teal), **Customer** (customer, green) and **Lost** (lost, grey). Their names follow the language of the interface (**Nuovo**, **In contatto**, **Cliente**, **Perso** in Italian) until the owner gives one a name of the company's own.
 
-To change a contact's status, open its page, choose the new status under **Status** and press **Change the status**. Weft records the change in the contact's history, with your name and the time, and in the action log, in your name (`core.contact.status_changed`). Choosing the status the contact has already changes nothing and records nothing. You can change the status of a contact only when your roles let you change that contact: the same contacts, at the same sites, as for its notes (see [Who sees what](#who-sees-what)).
+To change a contact's status, open its page, choose the new status under **Status** and press **Change the status**. Weft records the change in the contact's history, with your name and the time, and in the action log, in your name (`core.contact.status_changed`). Choosing the status the contact has already changes nothing and records nothing. You can change the status of a contact only when your roles let you change that contact, and also let you see its status: the same contacts, at the same sites, as for its notes (see [Who sees what](#who-sees-what)). A contact you cannot see is refused exactly as one that does not exist. When two people change the same contact's status at the same moment, Weft makes one change after the other, and the history lists them in that order.
 
 For example, at Bottega Esempio, with the interface in Italian, Giulia opens Anna's page, chooses **In contatto** and presses **Cambia lo stato**. Anna's status shows **In contatto**, and the history reads "Da Nuovo a In contatto, Giulia" with the time. Luca, at Torino, cannot see Anna and cannot change her status.
 
@@ -80,7 +80,9 @@ The owner manages the statuses in **Settings**, under **Contact statuses**. Only
 
 Renaming a status, changing its colour or its place never changes its type, and the type of a status cannot be changed at all. What Weft does by type keeps working whatever the names: for example, the action that makes a contact a customer moves it to the first status of type customer, even when the owner renamed **Customer** to **Loyal customer**. A status cannot be removed in this version.
 
-Each change is recorded in the action log, in the owner's name (`core.contact_status.created`, `core.contact_status.changed`, `core.contact_status.moved`). A change of name or colour keeps the name and the colour it replaced for a year.
+Each change is recorded in the action log, in the owner's name (`core.contact_status.created`, `core.contact_status.changed`, `core.contact_status.moved`). A change of name or colour keeps the name and the colour it replaced for a year. A move keeps, for a year, which way the status moved and the status it swapped places with. Moving a status changes the place of the status next to it as well, so only a role that manages every status can move one.
+
+Weft tidies a name the same way however it arrives: spaces at the ends are removed, several spaces in a row become one, and a name of spaces only gives a ready status its translated name back.
 
 When Weft has reached its disk cap, it refuses a change of status and a change of the statuses, as it refuses a new contact.
 

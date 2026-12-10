@@ -1253,8 +1253,10 @@ const CONTACT_NOTE_ADDED: ActionDef<NoteInput> = {
 
 /**
  * A person sets the status of a contact: one bundle of their roles must update
- * its field "status". The history keeps the status it replaced, so the
- * inverse is this same action back to that status.
+ * its field "status" and read it (migration 0016). The history row of the call
+ * keeps the status it replaced, so the inverse is this same action back to
+ * that status; a call that changed nothing has no history row, and leaves
+ * nothing to undo.
  */
 const CONTACT_STATUS_CHANGED: ActionDef<StatusChangeInput, StatusChangeOutput> = {
   id: "core.contact.status_changed",
@@ -1278,8 +1280,9 @@ const CONTACT_STATUS_CHANGED: ActionDef<StatusChangeInput, StatusChangeOutput> =
 /**
  * A contact becomes a customer: it moves to the first status of type
  * "customer", unless its status is of that type already. The core action a
- * plugin calls when a deal is won (S34, D7); admitted on the same bundle as a
- * change of status. The history keeps the status it replaced.
+ * plugin calls when a deal is won (S34, D7); admitted on the same bundles as a
+ * change of status. The history row of the call keeps the status it replaced;
+ * a call that changed nothing has none, and leaves nothing to undo.
  */
 const CONTACT_BECAME_CUSTOMER: ActionDef<NoInput, BecameCustomerOutput> = {
   id: "core.contact.became_customer",
@@ -1372,9 +1375,19 @@ const CONTACT_STATUS_EDITED: ActionDef<StatusEditInput> = {
 };
 
 /**
+ * The body kept with the fact of a move that moved a status: [direction,
+ * sibling it swapped with, position it left, position it took]. A move that
+ * changed nothing keeps no body, and leaves nothing to undo.
+ */
+export interface MovedStatus {
+  readonly previous: readonly string[];
+}
+
+/**
  * A person moves a status one place up or down among its siblings: one bundle
- * of their roles must update its position (the owner). The inverse is the move
- * the other way.
+ * of their roles must update the position of every status (the owner), since
+ * the sibling moves too. The fact keeps what the move did, so the inverse is
+ * the move the other way, while the same sibling is still next to it.
  */
 const CONTACT_STATUS_MOVED: ActionDef<StatusMoveInput, StatusMoveOutput> = {
   id: "core.contact_status.moved",
@@ -1385,16 +1398,20 @@ const CONTACT_STATUS_MOVED: ActionDef<StatusMoveInput, StatusMoveOutput> = {
     grant: { resource: "contact_status", operation: "update", fields: ["position"] },
   },
   undo: { kind: "inverse", action: "core.contact_status.moved@1" },
+  content: { keepDays: 365 },
   statements: {
-    move_status: "select weft.contact_status_move($1, $2, $3) as moved",
+    move_status: "select weft.contact_status_move($1, $2, $3) as swapped",
   },
   async run(data, call) {
-    const moved = await data.run<{ moved: boolean }>("move_status", [
+    const moved = await data.run<{ swapped: string[] | null }>("move_status", [
       call.callId,
       call.target.id,
       call.input.direction,
     ]);
-    return { output: { moved: moved.rows[0]?.moved === true } };
+    const swapped = moved.rows[0]?.swapped ?? null;
+    if (swapped === null) return { output: { moved: false } };
+    const kept: MovedStatus = { previous: swapped };
+    return { output: { moved: true }, content: kept };
   },
 };
 
