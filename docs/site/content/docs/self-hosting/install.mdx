@@ -80,6 +80,8 @@ Deploy the app together with its migrations. An older app refuses to connect to 
 
 For the S16 to S17 upgrade, stop all S16 app processes before applying migration `0018_relations`. Start the S17 app after migrating. S16 rejects new business connections once it sees the new database grants.
 
+For the S17 to S18 upgrade, stop the S17 app and jobs worker while PostgreSQL stays up. Apply `0019_activities`, then start both at S18. The migration adds activity grants to ready merge roles. Custom merge roles need activity reads on both contacts and one update bundle covering activities and the other merge fields.
+
 ## Create the company
 
 A newly migrated database holds no company yet, and the next steps need it. **There is no command for this step yet**, except for a test instance: `node src/cli.ts load-fixture`, from `packages/core` with `WEFT_DATABASE_URL` and `WEFT_COMPANY_ID` set, creates the example company "Bottega Esempio" and records the installation, and running it again keeps both. The supported way today is a short script that uses `@weft/core`, the same way Weft's own tests do. It inserts the company with the uuid of `WEFT_COMPANY_ID`, inside that company's context (row-level security admits nothing else), then records the installation in the action log.
