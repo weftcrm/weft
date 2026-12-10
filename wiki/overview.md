@@ -24,6 +24,7 @@ A pnpm workspace in TypeScript.
 - [`plugins`](../plugins/README.md): official plugins. [`vendite`](../plugins/vendite/README.md) (Sales) is a placeholder, with a [`content`](../plugins/vendite/content/README.md) folder for its templates and texts
 - [`tooling/license-check`](../tooling/license-check/README.md): CI check of the licence boundary and SPDX headers
 - [`tooling/test-guards`](../tooling/test-guards/README.md): tests of the scripts that guard the test suites
+- [`deploy/test-server`](../deploy/test-server/README.md): installs one Linux server with Docker Compose: PostgreSQL, the app, the Caddy edge and the disk measurement
 - `docs`: developer documentation. [`docs/site`](../docs/site/README.md) holds the public documentation: English MDX pages under `docs/site/content/docs` and `docs/site/content/llms.txt`. It is content only; there is no site build yet
 
 ## Licences
