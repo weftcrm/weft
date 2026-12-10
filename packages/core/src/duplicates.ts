@@ -239,13 +239,16 @@ export async function checkContactDuplicates(
         name: string | null;
         site_label: string | null;
         assignee_display_name: string | null;
+        limited: boolean;
       }>(
-        `select seen, contact_id, name, site_label, assignee_display_name
+        `select seen, contact_id, name, site_label, assignee_display_name, limited
            from weft.contact_duplicate_check($1, $2, $3)`,
         [values.name, values.email, values.phone],
       );
       return found.rows;
     });
+    // Past the budget the database answers one row that says so, and commits.
+    if (rows.some((row) => row.limited)) return { state: "limited" };
     const seen: SeenDuplicate[] = [];
     let elsewhere: HiddenDuplicate | null = null;
     for (const row of rows) {
@@ -262,7 +265,6 @@ export async function checkContactDuplicates(
     }
     return { state: "checked", seen, elsewhere };
   } catch (error) {
-    if (errorCode(error) === "WFD01") return { state: "limited" };
     // A session that stopped being a full one of the viewer since the caller
     // checked it: a denial, not a failure.
     if (errorCode(error) === "42501") return { state: "denied" };

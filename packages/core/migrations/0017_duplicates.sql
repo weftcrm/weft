@@ -22,7 +22,7 @@
 --   answered with its id, as their list would show it. The check takes whole
 --   values only (a name, an email address, a phone number of at least six
 --   digits) and costs one unit of a budget per person: at most 30 checks in 10
---   minutes [proposal]; past it the check is refused (WFD01) until the oldest
+--   minutes [proposal]; past it the check answers limited until the oldest
 --   one leaves the window.
 -- - On the page of a contact, weft.contact_duplicates_for() answers the same
 --   about the other contacts that share a key of the fields the person reads
@@ -285,6 +285,8 @@ create table weft.duplicate_checks (
 );
 
 create index duplicate_checks_person on weft.duplicate_checks (company_id, person, checked_at);
+-- The sweep of a company's checks out of the window reads them by time.
+create index duplicate_checks_expiry on weft.duplicate_checks (company_id, checked_at);
 
 alter table weft.contact_merges enable row level security;
 alter table weft.contact_merges force row level security;
@@ -896,10 +898,12 @@ create function weft.duplicate_keys_digest(p_check uuid, p_keys text) returns te
 revoke all on function weft.duplicate_keys_digest(uuid, text) from public;
 
 -- Removes the checks of every person of the current company that left the
--- window of 10 minutes, skipping a row another call holds now (it goes on a
--- later pass); the number removed. Every check and the pass of the jobs
--- worker run it, so a row outlives its window only until the company's next
--- check or jobs pass, whoever made it.
+-- window of 10 minutes, the oldest first and at most 100 per call, skipping a
+-- row another call holds now (it goes on a later call); the number removed.
+-- The cutoff is taken once, and the index of the company and the time serves
+-- the scan. Every check, one that answers limited too (it commits), and every
+-- pass of the jobs worker run it, so a row outlives its window only until
+-- enough of the company's next checks or jobs passes, whoever made it.
 create function weft.sweep_duplicate_checks() returns integer
   language plpgsql
   volatile
@@ -908,14 +912,17 @@ create function weft.sweep_duplicate_checks() returns integer
   as $$
   declare
     company pg_catalog.uuid := weft.require_company();
+    cutoff pg_catalog.timestamptz :=
+      pg_catalog.clock_timestamp() - pg_catalog.make_interval(mins => 10);
     swept pg_catalog.int4;
   begin
     with gone as (
       delete from weft.duplicate_checks d
        where d.id in (
          select o.id from weft.duplicate_checks o
-          where o.company_id = company
-            and o.checked_at <= pg_catalog.clock_timestamp() - pg_catalog.make_interval(mins => 10)
+          where o.company_id = company and o.checked_at <= cutoff
+          order by o.checked_at
+          limit 100
             for update skip locked
        )
       returning d.id
@@ -953,13 +960,14 @@ create function weft.spend_duplicate_check(
   declare
     spent pg_catalog.int4;
     check_id pg_catalog.uuid;
+    cutoff pg_catalog.timestamptz;
   begin
     perform pg_catalog.pg_advisory_xact_lock(
       pg_catalog.hashtextextended('weft.duplicate_check:' || p_person::pg_catalog.text, 0)
     );
+    cutoff := pg_catalog.clock_timestamp() - pg_catalog.make_interval(mins => 10);
     delete from weft.duplicate_checks d
-     where d.person = p_person
-       and d.checked_at <= pg_catalog.clock_timestamp() - pg_catalog.make_interval(mins => 10);
+     where d.person = p_person and d.checked_at <= cutoff;
     -- And those of everyone else of the company out of the window.
     perform weft.sweep_duplicate_checks();
     if p_contact is not null and p_keys is not null and exists (
@@ -996,7 +1004,10 @@ revoke all on function weft.spend_duplicate_check(uuid, uuid, uuid, text) from p
 -- (as core writes one) and a phone number of at least six digits; a value
 -- that gives no key is not compared, and nothing is checked or counted when
 -- none does. Each check that compares something costs one unit of the
--- person's budget, 30 in 10 minutes: past it, WFD01 and nothing is read.
+-- person's budget, 30 in 10 minutes: past it, one row says only that the
+-- check waits (limited, every other column null or false) and nothing is
+-- read. It is an answer, not an error, so the call commits, and with it the
+-- sweep of the company's checks out of the window that the budget ran.
 -- The rows: up to five contacts the person sees, matched on a field they read
 -- on that contact (seen, with the id, the name as they read it, and the site
 -- and the assignee as they read them), then at most one other (seen false),
@@ -1012,7 +1023,8 @@ create function weft.contact_duplicate_check(p_name text, p_email text, p_phone 
     contact_id uuid,
     name text,
     site_label text,
-    assignee_display_name text
+    assignee_display_name text,
+    limited boolean
   )
   language plpgsql
   volatile
@@ -1041,8 +1053,10 @@ create function weft.contact_duplicate_check(p_name text, p_email text, p_phone 
       return;
     end if;
     if not weft.spend_duplicate_check(company, viewer, null, null) then
-      raise exception 'the person has made as many duplicate checks as the window allows'
-        using errcode = 'WFD01';
+      return query
+        select false, null::pg_catalog.uuid, null::pg_catalog.text, null::pg_catalog.text,
+               null::pg_catalog.text, true;
+      return;
     end if;
     hints := weft.visible_fields(viewer, 'contact_duplicate', null, null, null);
     return query
@@ -1066,7 +1080,8 @@ create function weft.contact_duplicate_check(p_name text, p_email text, p_phone 
       (select true, j.found_id,
               case when 'name' = any (j.visible) then j.found_name end,
               weft.site_name_for(viewer, j.found_site),
-              weft.person_name_for(viewer, j.found_assignee)
+              weft.person_name_for(viewer, j.found_assignee),
+              false
          from judged j
         where j.visible operator(pg_catalog.&&) j.kinds
         order by j.found_created, j.found_id
@@ -1076,7 +1091,8 @@ create function weft.contact_duplicate_check(p_name text, p_email text, p_phone 
               case when 'site' = any (hints) then
                 (select s.name from weft.sites s where s.id = j.found_site) end,
               case when 'assignee' = any (hints) then
-                (select u.name from weft_auth.users u where u.id = j.found_assignee) end
+                (select u.name from weft_auth.users u where u.id = j.found_assignee) end,
+              false
          from judged j
         where not (j.visible operator(pg_catalog.&&) j.kinds) and 'exists' = any (hints)
         order by j.found_created, j.found_id

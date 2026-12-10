@@ -316,6 +316,7 @@ describe("duplicate demo", () => {
         name: null,
         site_label: "Milano",
         assignee_display_name: "Giulia",
+        limited: false,
       },
     ]);
     // Giulia sees Anna, so her own check names her, with her id.
