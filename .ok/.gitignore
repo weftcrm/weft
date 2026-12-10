@@ -1,0 +1,4 @@
+# Everything here is per-machine state, except the two shared files below.
+/*
+!/.gitignore
+!/config.yml

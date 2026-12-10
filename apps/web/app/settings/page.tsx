@@ -1,0 +1,276 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// The settings section: the interface language for everyone; with a full
+// session, the team (team.tsx, S10, S11), as the person's roles let them see
+// it; with a session that passed the second factor, the change of one's own
+// password (S09), which needs it (a full session without one, S11, gets a link
+// to turn it on instead); and for the owner, the thresholds of the lock and the
+// accounts locked now, each with an unlock button (S09). The forms are in actions.ts; the page shows a refused
+// form again with a fixed reason, never with a value typed.
+import {
+  LOCKOUT_BOUNDS,
+  type LockedAccount,
+  type LockoutSettings,
+  type PersonActor,
+} from "@weft/core";
+import type { Block } from "@weft/plugin-ui";
+import type { Metadata } from "next";
+import { headers } from "next/headers";
+import { setLocale } from "../../i18n/actions";
+import { LOCALES } from "../../i18n/locale";
+import { requestLocale } from "../../i18n/request";
+import { type MessageKey, type Translate, translator } from "../../i18n/translate";
+import { ENROLMENT_PATH, visitorOf } from "../../lib/access";
+import { isOwner, lockoutOverview } from "../../lib/auth";
+import {
+  CHANGE_PASSWORD_ERRORS,
+  errorKey,
+  LOCKOUT_ERRORS,
+  TEAM_DONE,
+  TEAM_ERRORS,
+} from "../../lib/forms";
+import { logEvent } from "../../lib/log";
+import { PASSWORD_LENGTH } from "../../lib/password";
+import { personOf, readSession } from "../../lib/visitor";
+import { Blocks } from "../../ui/blocks";
+import { FormError, Input } from "../../ui/input";
+import { Room } from "../../ui/room";
+import { changeOwnPasswordAction, changeThresholdsAction, unlockAction } from "./actions";
+import { readTeamFor, TeamSection } from "./team";
+
+export const dynamic = "force-dynamic";
+
+export async function generateMetadata(): Promise<Metadata> {
+  const t = translator(await requestLocale());
+  return { title: `${t("settings.title")} · Weft` };
+}
+
+type Query = Record<string, string | string[] | undefined>;
+
+function PasswordSection({ t, query }: { t: Translate; query: Query }) {
+  const error = errorKey(CHANGE_PASSWORD_ERRORS, query.password);
+  return (
+    <section className="room__section" aria-labelledby="settings-password">
+      <h2 className="room__heading" id="settings-password">
+        {t("settings.password.heading")}
+      </h2>
+      <p className="room__text">{t("settings.password.intro")}</p>
+      <form className="form" action={changeOwnPasswordAction}>
+        <FormError
+          text={
+            error === undefined ? undefined : t(`settings.password.error.${error}`, PASSWORD_LENGTH)
+          }
+        />
+        <Input
+          name="current"
+          label={t("settings.password.current")}
+          type="password"
+          autoComplete="current-password"
+        />
+        <Input
+          name="password"
+          label={t("settings.password.new")}
+          hint={t("settings.password.new.hint", PASSWORD_LENGTH)}
+          type="password"
+          autoComplete="new-password"
+        />
+        <Input
+          name="confirm"
+          label={t("settings.password.confirm")}
+          type="password"
+          autoComplete="new-password"
+        />
+        <button type="submit" className="button button--primary">
+          {t("settings.password.submit")}
+        </button>
+      </form>
+    </section>
+  );
+}
+
+const THRESHOLDS = ["maxFailures", "windowMinutes", "lockMinutes"] as const;
+
+/** For a full session without the second factor (S11): the password changes only with one. */
+function PasswordHint({ t }: { t: Translate }) {
+  return (
+    <section className="room__section" aria-labelledby="settings-password">
+      <h2 className="room__heading" id="settings-password">
+        {t("settings.password.heading")}
+      </h2>
+      <p className="room__text">{t("settings.password.needsSecondFactor")}</p>
+      <p className="room__text">
+        <a href={ENROLMENT_PATH}>{t("settings.password.enrol")}</a>
+      </p>
+    </section>
+  );
+}
+
+function LockoutSection({
+  t,
+  query,
+  settings,
+  locked,
+  locale,
+}: {
+  t: Translate;
+  query: Query;
+  settings: LockoutSettings;
+  locked: readonly LockedAccount[];
+  locale: string;
+}) {
+  const error = errorKey(LOCKOUT_ERRORS, query.lockout);
+  const done =
+    query.lockout === "saved" || query.lockout === "unlocked" ? query.lockout : undefined;
+  // With the time zone of the server beside it, so the owner reads the end of
+  // a lock right wherever they are.
+  const time = new Intl.DateTimeFormat(locale, {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZoneName: "short",
+  });
+  return (
+    <section className="room__section" aria-labelledby="settings-lockout">
+      <h2 className="room__heading" id="settings-lockout">
+        {t("settings.lockout.heading")}
+      </h2>
+      <p className="room__text">{t("settings.lockout.intro")}</p>
+      {done === undefined ? null : (
+        <p className="room__text" role="status">
+          {t(`settings.lockout.${done}`)}
+        </p>
+      )}
+      <FormError text={error === undefined ? undefined : t(`settings.lockout.error.${error}`)} />
+      <form className="form" action={changeThresholdsAction}>
+        {THRESHOLDS.map((name) => (
+          <Input
+            key={name}
+            name={name}
+            label={t(`settings.lockout.${name}`)}
+            hint={t(`settings.lockout.${name}.hint`, LOCKOUT_BOUNDS[name])}
+            type="number"
+            inputMode="numeric"
+            autoComplete="off"
+            min={LOCKOUT_BOUNDS[name].min}
+            max={LOCKOUT_BOUNDS[name].max}
+            defaultValue={String(settings[name])}
+          />
+        ))}
+        <button type="submit" className="button button--primary">
+          {t("settings.lockout.save")}
+        </button>
+      </form>
+      <h3 className="room__heading">{t("settings.lockout.locked.heading")}</h3>
+      {locked.length === 0 ? (
+        <p className="room__text">{t("settings.lockout.locked.none")}</p>
+      ) : (
+        <ul className="room__list" data-testid="locked-accounts">
+          {locked.map((account) => (
+            <li key={account.userId}>
+              <form className="form form--inline" action={unlockAction}>
+                <span>
+                  {t("settings.lockout.locked.until", {
+                    name: account.name,
+                    email: account.email,
+                    time: time.format(account.lockedUntil),
+                  })}
+                </span>
+                <input type="hidden" name="user" value={account.userId} />
+                <button type="submit" className="button">
+                  {t("settings.lockout.unlock")}
+                </button>
+              </form>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+/**
+ * What the session of the request may see here. When the session, the owner or
+ * the lock cannot be read, the page shows only the language: the parts that
+ * need them are hidden, never shown to the wrong person.
+ */
+async function signedIn(): Promise<{
+  full: boolean;
+  secondFactor?: boolean;
+  person?: PersonActor | undefined;
+  overview?: { settings: LockoutSettings; locked: readonly LockedAccount[] };
+}> {
+  try {
+    const session = await readSession(await headers());
+    if (visitorOf(session) !== "full" || session === null) return { full: false };
+    const person = personOf(session);
+    const secondFactor = session.session.secondFactorAt != null;
+    if (person === undefined || !(await isOwner(person)))
+      return { full: true, secondFactor, person };
+    return { full: true, secondFactor, person, overview: await lockoutOverview(person) };
+  } catch (error) {
+    logEvent("settings.lockout-unavailable", error);
+    return { full: false };
+  }
+}
+
+export default async function SettingsPage({
+  searchParams,
+}: {
+  searchParams?: Promise<Query>;
+} = {}) {
+  const locale = await requestLocale();
+  const t = translator(locale);
+  const query = (await searchParams) ?? {};
+  const { full, secondFactor, person, overview } = await signedIn();
+  const team = person === undefined ? undefined : await readTeamFor(person);
+  const language: readonly Block<MessageKey>[] = [
+    {
+      component: "field",
+      input: "choice",
+      name: "locale",
+      label: "settings.language.label",
+      hint: "settings.language.hint",
+      options: LOCALES.map((value) => ({ value, label: `settings.language.${value}` as const })),
+      value: locale,
+    },
+    { component: "button", label: "settings.language.save", variant: "primary", submit: true },
+  ];
+  return (
+    <Room title={t("settings.title")} intro={t("settings.intro")}>
+      <section className="room__section" aria-labelledby="settings-language">
+        <h2 className="room__heading" id="settings-language">
+          {t("settings.language.heading")}
+        </h2>
+        <form className="form" action={setLocale}>
+          <Blocks t={t} blocks={language} />
+        </form>
+      </section>
+      {full ? (
+        secondFactor ? (
+          <PasswordSection t={t} query={query} />
+        ) : (
+          <PasswordHint t={t} />
+        )
+      ) : null}
+      {overview === undefined ? null : (
+        <LockoutSection
+          t={t}
+          query={query}
+          settings={overview.settings}
+          locked={overview.locked}
+          locale={locale}
+        />
+      )}
+      {team === undefined ? null : (
+        <TeamSection
+          t={t}
+          me={person?.id ?? ""}
+          team={team}
+          done={errorKey(TEAM_DONE, query.done)}
+          error={errorKey(TEAM_ERRORS, query.error)}
+        />
+      )}
+    </Room>
+  );
+}

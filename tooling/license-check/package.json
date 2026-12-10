@@ -1,0 +1,22 @@
+{
+  "name": "@weft/license-check",
+  "version": "0.0.0",
+  "private": true,
+  "description": "CI check: MIT folders never import AGPL code, and every source file has the right SPDX header.",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "scripts": {
+    "check": "node src/cli.ts ../..",
+    "typecheck": "tsc --noEmit",
+    "test": "node ../../scripts/run-tests.mjs --class unit"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "@typescript/native": "npm:typescript@7.0.2",
+    "vitest": "5.1.2"
+  },
+  "dependencies": {
+    "typescript": "npm:@typescript/typescript6@6.0.2",
+    "yaml": "2.9.1"
+  }
+}

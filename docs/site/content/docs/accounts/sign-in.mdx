@@ -1,0 +1,52 @@
+---
+title: Sign in
+description: How the first owner is created, which pages open before sign-in, how people sign in and out, and how to change your password.
+---
+
+# Sign in
+
+Weft has no sign-up page. The first owner of a company is created with an install code; everyone else is added by someone whose role allows it (see [Sites, roles and permissions](/docs/team/sites-roles-permissions)).
+
+## The first owner
+
+The person who installs Weft issues an install code (see [Install Weft](/docs/self-hosting/install)) and gives it to the owner. The owner opens `/setup` and fills in:
+
+- the install code;
+- their name and email address;
+- a password, twice.
+
+For example, Marco, the owner of Bottega Esempio, types the code, the name, `marco@bottega-esempio.example` and a password. Weft creates the account, gives it the ready role **Owner**, signs Marco in and opens two-step sign-in.
+
+A code works once, for 24 hours. When the form comes back with a problem in what was typed, such as an invalid address or two different passwords, the code still works. When it comes back about the code itself, check the code and type it again: it may have been mistyped, or it may be expired, replaced by a newer one or already used. If it is no longer valid, ask for a new one. If the account was created but signing in fails right after, Weft opens the sign-in page: sign in there with the new email and password. Once the company has its owner, `/setup` no longer exists.
+
+## Signing in
+
+Before you sign in, Weft opens only the home page, the sign-in page, the password reset pages, `/setup` and the status page `/stato`. Any other page sends you to `/sign-in`.
+
+Open `/sign-in` and type your email and password. Then:
+
+- if you have set up two-step sign-in, Weft asks for the code of your authenticator app, or a recovery code;
+- if one of your roles requires it and you have not set it up yet, Weft asks you to set up the authenticator app first: there is no recovery code yet at that point;
+- otherwise you are in.
+
+Until you pass that step, Weft shows you only the two-step sign-in page and a way to sign out. See [Two-step sign-in](/docs/accounts/two-factor).
+
+If the email or the password is wrong, Weft says so without telling which one. After too many wrong attempts the account is blocked for a while (see [Blocked sign-ins](/docs/accounts/lockout)). A person the owner has deactivated gets the same answer as for a wrong password, until the owner reactivates them.
+
+If you forgot your password, follow **Forgot your password?** on the sign-in page (see [Reset your password](/docs/accounts/password-reset)).
+
+## Passwords
+
+A password has from 12 to 128 characters. Weft counts them as UTF-16 code units: most letters count 1, and an emoji outside the basic range counts 2. Weft stores only a slow hash of the password.
+
+## Changing your password
+
+In **Settings**, under **Password**, type your current password and the new one twice.
+
+You can change it only from a session that used two-step sign-in, and only shortly after: within 15 minutes. Later, sign out, sign in again and change it then. If you have not set up two-step sign-in, Settings offers to turn it on instead; or ask for a reset link on the sign-in page (see [Reset your password](/docs/accounts/password-reset)).
+
+After the change every one of your sessions closes, this one included. You sign in again with the new password.
+
+## Signing out
+
+Use **Sign out**. Weft ends the session and opens the sign-in page.

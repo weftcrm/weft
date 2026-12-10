@@ -1,0 +1,30 @@
+{
+  "name": "@weft/plugin-manifest",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Schema and validator of the Weft plugin manifest, format 2. MIT licensed.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "weft": "./src/cli.ts"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src",
+    "fixtures",
+    "LICENSE",
+    "README.md"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node ../../scripts/run-tests.mjs --class unit --require \"src/manifest.test.ts::checkManifest explains the Vendite manifest in Italian\" --require \"src/manifest.test.ts::checkManifest rejects a wildcard field\" --require \"src/manifest.test.ts::checkManifest keeps one grant per operation\" --require \"src/manifest.test.ts::checkManifest rejects a plugin id used as a capability\" --require \"src/manifest.test.ts::checkManifest accepts a core action reference in id@version form and rejects a bare id\" --require \"src/manifest.test.ts::checkManifest explains export, contact search, a subscription and side effects in both languages\" --require \"src/schema.test.ts::MANIFEST_SCHEMA accepts every fixture the validator accepts\" --require \"src/schema.test.ts::MANIFEST_SCHEMA rejects a wildcard field, a framed view, an unknown property and a bare action id\" --require \"src/schema.test.ts::MANIFEST_SCHEMA agrees with the validator on an engine range, an action reference bound and a connector path limit\" --require \"src/cli.test.ts::weft plugin check prints the Italian explanation of the Vendite manifest\""
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "ajv": "8.17.1",
+    "typescript": "6.0.3",
+    "vitest": "5.1.2"
+  }
+}

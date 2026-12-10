@@ -1,0 +1,44 @@
+# @weft/plugin-ui
+
+The declarative view schema that plugins use to show their screens in the slots the core provides (design §I.3).
+
+A view is data, never code. A plugin describes what it wants to show with building blocks, and the Weft core draws them with its own components and styles. A block carries no markup, script or style of its own, so a plugin cannot change how the core looks or behaves. Plugins add to the predefined slots and never change the core screens.
+
+## Building blocks
+
+| Block    | What it shows                                                                         |
+| -------- | ------------------------------------------------------------------------------------- |
+| `button` | a button; `variant` `primary` or `secondary`; with `submit` it sends its form         |
+| `list`   | rows of data (`id`, `title`, optional `detail`), and a text shown when there are none |
+| `field`  | a labelled form field: `input` `text`, or `choice` with a fixed list of options       |
+
+Texts are translation keys (`contacts.empty`), not words: the core looks each key up in the catalog of the viewer's language. The types take the key type as a parameter, so `Block<MessageKey>` with a typed catalog turns a missing key into a compile error. Data shown as it is, such as a contact's name in a list row, is plain text.
+
+```ts
+import { type Block, parseBlock } from "@weft/plugin-ui";
+
+const empty: Block = {
+  component: "list",
+  label: "greetings.list",
+  items: [],
+  empty: "greetings.empty",
+};
+
+const result = parseBlock(JSON.parse(input));
+if (!result.ok) console.error(result.errors); // e.g. "block.style: unknown property"
+```
+
+`parseBlock` checks that a value is exactly one building block and returns a copy. It is fail-closed: an unknown component, an unknown property, an accessor instead of a plain value (on an object or an array entry, never called), an array with empty slots or extra properties, or a value of the wrong type refuses the whole block. Rendering plugin views into the core's slots comes with S27.
+
+There are no stylesheets here: the licence gate rejects every stylesheet file in MIT paths, and the look of the blocks belongs to the core.
+
+## Licence boundary
+
+This folder is MIT licensed (see `LICENSE` here), unlike the rest of the repository, which is AGPL-3.0-only. The MIT licence of this folder puts no condition on the licence of a plugin that uses it. Whether a whole plugin may use a licence other than the AGPL depends on what else it contains: see [docs/licensing.md](../../docs/licensing.md).
+
+To keep that true:
+
+- code here must never reference AGPL code (the core app, official plugins, tooling), by import, re-export, `require`, dynamic import, path alias or symlink; module targets must be static. CI fails otherwise (`pnpm check:licenses`);
+- the whole runtime dependency graph must be permissively licensed and verifiable; a dependency whose licence cannot be verified fails the check. The package has no runtime dependency today;
+- every source file starts with `// SPDX-License-Identifier: MIT`;
+- code moved here from AGPL folders needs a formal relicensing by whoever holds its rights. Do not copy it.

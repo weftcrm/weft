@@ -1,0 +1,25 @@
+# Code owners for this repository.
+#
+# GitHub uses the last matching rule, so the general rule comes first and the
+# specific paths after it. With "Require review from Code Owners" enabled on
+# main, a change to any of these paths needs the code owner's review.
+
+# Everything.
+*                            @matteoeusebi
+
+# CI, scripts and tooling: they decide what runs, with which inputs, and which
+# code may be MIT. A change here can move code across the MIT/AGPL boundary
+# (see docs/licensing.md).
+/.github/                    @matteoeusebi
+/scripts/                    @matteoeusebi
+/tooling/                    @matteoeusebi
+/license-policy.json         @matteoeusebi
+
+# Licences and legal texts.
+/LICENSE*                    @matteoeusebi
+/NOTICE                      @matteoeusebi
+/CLA.md                      @matteoeusebi
+/PLUGIN-EXCEPTION.md         @matteoeusebi
+/CONTRIBUTING.md             @matteoeusebi
+/packages/*/LICENSE*         @matteoeusebi
+/plugins/*/content/LICENSE*  @matteoeusebi

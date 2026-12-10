@@ -1,0 +1,50 @@
+Weft
+Copyright (c) 2026 Matteo Eusebi
+
+This notice applies to the rights held by Matteo Eusebi. Third-party material
+remains subject to its own notices and terms.
+
+Licences in this repository
+---------------------------
+
+Unless a folder says otherwise, everything in this repository is licensed
+under the GNU Affero General Public License, version 3 only
+(SPDX: AGPL-3.0-only). The full text is in LICENSE.
+
+These folders use a different licence, stated in a LICENSE file inside them:
+
+  packages/plugin-sdk/        MIT      (Weft Plugin SDK)
+  packages/plugin-ui/         MIT      (Weft Plugin UI Kit)
+  packages/plugin-manifest/   MIT      (plugin manifest format)
+  plugins/*/content/          CC0-1.0  (templates and texts of official plugins)
+
+To the extent he holds the relevant rights, Matteo Eusebi applies CC0 1.0
+Universal, including its public license fallback, to the material in
+plugins/*/content/.
+
+The authoritative map is license-policy.json. Every source file carries an
+SPDX-License-Identifier header. CI checks that headers, package manifests and
+licence texts match the policy, and that MIT folders never reference AGPL
+code (tooling/license-check).
+
+Weft Plugin Exception
+---------------------
+
+PLUGIN-EXCEPTION.md holds a DRAFT additional permission under AGPL-3.0
+section 7. It would cover only code in this repository that is licensed
+under AGPL-3.0-only, not the MIT or CC0 parts. It is not in force. It takes
+effect only through a written grant by the rightsholders of the covered code,
+which will name the grantors, the covered code and the exact text; a lawyer's
+review alone does not put it in force.
+
+No additional permission has been granted for any code.
+
+External contributions are paused until the reviewed CLA and its signing
+process are active.
+
+Trademarks
+----------
+
+Weft™ is used by Matteo Eusebi as a trademark for the Weft project.
+The copyright licences do not grant trademark rights. This notice does not
+restrict uses permitted by applicable law.

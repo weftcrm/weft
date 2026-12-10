@@ -1,0 +1,171 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// @weft/core/testing: a throwaway database for each database test file, and a
+// local SMTP stub (smtp-stub.ts) for the tests of mail.
+//
+// DATABASE_URL names an admin connection (CI uses the postgres superuser of a
+// throwaway server). createTestDatabase() provisions the four Weft roles, creates
+// a fresh database owned by weft_migrator, and by default applies the shipped
+// migrations as weft_migrator. Tests then connect as the real roles: the URL of
+// each role is DATABASE_URL with that user, no password and the new database, so
+// the server must trust local connections for those roles, as the CI server does.
+import { randomBytes } from "node:crypto";
+import pg from "pg";
+import { migrate } from "./migrate.ts";
+import { loadShippedMigrations } from "./migration-files.ts";
+import { MIGRATOR_ROLE, provisionDatabase, provisionRoles, type WeftRole } from "./roles.ts";
+
+export {
+  mailText,
+  type ReceivedMail,
+  type SmtpStub,
+  type StubFault,
+  startSmtpStub,
+} from "./smtp-stub.ts";
+
+export interface TestDatabase {
+  /** Name of the database, for example "weft_test_3f9a1c0b2d4e". */
+  name: string;
+  /** Admin connection to this database (for checks no Weft role may run). */
+  adminUrl: string;
+  /** Connection to this database as one of the Weft roles. */
+  urlFor(role: WeftRole): string;
+  /** Opens a connected client as `role` (or as the admin); `drop()` closes it. */
+  connect(role: WeftRole | "admin"): Promise<pg.Client>;
+  /** Closes every client opened by `connect()` and drops the database. */
+  drop(): Promise<void>;
+}
+
+function adminUrl(): string {
+  const url = process.env.DATABASE_URL;
+  if (!url) throw new Error("DATABASE_URL is required for the database tests");
+  return url;
+}
+
+function withDatabase(url: string, database: string, user?: string): string {
+  const parsed = new URL(url);
+  parsed.pathname = `/${database}`;
+  if (user !== undefined) {
+    parsed.username = user;
+    parsed.password = "";
+  }
+  return parsed.toString();
+}
+
+export async function createTestDatabase(
+  options: { migrate?: boolean } = {},
+): Promise<TestDatabase> {
+  const admin = new pg.Client({ connectionString: adminUrl() });
+  const name = `weft_test_${randomBytes(6).toString("hex")}`;
+  await admin.connect();
+  try {
+    await provisionRoles(admin);
+    await provisionDatabase(admin, name);
+  } finally {
+    await admin.end();
+  }
+
+  const clients: pg.Client[] = [];
+  const database: TestDatabase = {
+    name,
+    adminUrl: withDatabase(adminUrl(), name),
+    urlFor: (role) => withDatabase(adminUrl(), name, role),
+    async connect(role) {
+      const client = new pg.Client({
+        connectionString: role === "admin" ? database.adminUrl : database.urlFor(role),
+      });
+      await client.connect();
+      clients.push(client);
+      return client;
+    },
+    async drop() {
+      await Promise.all(clients.splice(0).map((client) => client.end().catch(() => undefined)));
+      const dropper = new pg.Client({ connectionString: adminUrl() });
+      await dropper.connect();
+      try {
+        await dropper.query(
+          `drop database if exists ${dropper.escapeIdentifier(name)} with (force)`,
+        );
+      } finally {
+        await dropper.end();
+      }
+    },
+  };
+
+  if (options.migrate !== false) {
+    try {
+      const migrator = await database.connect(MIGRATOR_ROLE);
+      await migrate(migrator, await loadShippedMigrations());
+    } catch (error) {
+      await database.drop();
+      throw error;
+    }
+  }
+  return database;
+}
+
+/**
+ * Opens a full session for person `userId`, as the admin: the person counts as
+ * enrolled in the second factor (with a stand-in secret, never a real one), and
+ * the session passed it when it opened, under the person's credential version.
+ * Returns the session's token, which the business role proves (S10). Only for
+ * tests that are not about signing in; those sign in for real.
+ */
+export async function openFullSession(database: TestDatabase, userId: string): Promise<string> {
+  const token = randomBytes(24).toString("base64url");
+  const admin = new pg.Client({ connectionString: database.adminUrl });
+  await admin.connect();
+  try {
+    await admin.query("begin");
+    await admin.query(
+      `insert into weft_auth.two_factors (user_id, secret) values ($1, $2)
+       on conflict (user_id) do nothing`,
+      [userId, Buffer.alloc(48)],
+    );
+    await admin.query("update weft_auth.users set two_factor_enabled = true where id = $1", [
+      userId,
+    ]);
+    const opened = await admin.query(
+      `insert into weft_auth.sessions (user_id, token, expires_at, second_factor_at, credential_version)
+       select u.id, $2, now() + interval '1 hour', now(), u.credential_version
+         from weft_auth.users u where u.id = $1`,
+      [userId, token],
+    );
+    if (opened.rowCount !== 1) throw new Error("no such person");
+    await admin.query("commit");
+  } catch (error) {
+    await admin.query("rollback").catch(() => undefined);
+    throw error;
+  } finally {
+    await admin.end();
+  }
+  return token;
+}
+
+/**
+ * Opens a session for person `userId` that has not passed the second factor,
+ * as the admin, under the person's credential version: what a password alone
+ * opens (or, with `firstFactor` "provider", what a sign-in provider would open,
+ * S11). Whether it is a full or a restricted session is for the database to
+ * say (weft.session_standing()). Returns the session's token.
+ */
+export async function openPasswordSession(
+  database: TestDatabase,
+  userId: string,
+  firstFactor: "password" | "provider" = "password",
+): Promise<string> {
+  const token = randomBytes(24).toString("base64url");
+  const admin = new pg.Client({ connectionString: database.adminUrl });
+  await admin.connect();
+  try {
+    const opened = await admin.query(
+      `insert into weft_auth.sessions (user_id, token, expires_at, credential_version, first_factor)
+       select u.id, $2, now() + interval '1 hour', u.credential_version, $3
+         from weft_auth.users u where u.id = $1`,
+      [userId, token, firstFactor],
+    );
+    if (opened.rowCount !== 1) throw new Error("no such person");
+  } finally {
+    await admin.end();
+  }
+  return token;
+}

@@ -1,0 +1,203 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import type pg from "pg";
+import { afterEach, describe, expect, it } from "vitest";
+import { loadShippedMigrations, MIGRATION_LOCK, type Migration, migrate } from "../../src/admin.ts";
+import { BUSINESS_ROLE, JOBS_ROLE, MIGRATOR_ROLE, RUNTIME_ROLE } from "../../src/index.ts";
+import { createTestDatabase, type TestDatabase } from "../../src/testing.ts";
+
+const SHIPPED = [
+  "0001_foundation",
+  "0002_companies",
+  "0003_sites",
+  "0004_audit",
+  "0005_owner",
+  "0006_jobs",
+  "0007_two_factor",
+  "0008_password_reset",
+  "0009_lockout",
+  "0010_lockout_followup",
+  "0011_grants",
+  "0012_grants_followup",
+  "0013_required_second_factor",
+];
+
+const databases: TestDatabase[] = [];
+
+async function emptyDatabase(): Promise<TestDatabase> {
+  const database = await createTestDatabase({ migrate: false });
+  databases.push(database);
+  return database;
+}
+
+afterEach(async () => {
+  await Promise.all(databases.splice(0).map((database) => database.drop()));
+});
+
+async function recorded(client: pg.ClientBase) {
+  const result = await client.query<{ version: number; name: string; applied_at: Date }>(
+    "select version, name, checksum, applied_at from weft_meta.schema_migrations order by version",
+  );
+  return result.rows;
+}
+
+async function tableExists(client: pg.ClientBase, name: string): Promise<boolean> {
+  const result = await client.query<{ found: string | null }>(
+    "select pg_catalog.to_regclass($1)::text as found",
+    [name],
+  );
+  return result.rows[0]?.found !== null;
+}
+
+/** Tables, columns, policies and grants of the Weft schemas, to compare two states. */
+async function schemaFingerprint(client: pg.ClientBase): Promise<unknown[]> {
+  const result = await client.query(
+    `select c.relname, a.attname, a.atttypid::regtype::text as type, c.relacl::text as acl,
+            (select string_agg(polname, ',' order by polname) from pg_catalog.pg_policy p
+              where p.polrelid = c.oid) as policies
+       from pg_catalog.pg_class c
+       join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+       join pg_catalog.pg_attribute a on a.attrelid = c.oid and a.attnum > 0
+      where n.nspname in ('weft', 'weft_meta')
+      order by c.relname, a.attnum`,
+  );
+  return result.rows;
+}
+
+describe("migration runner", () => {
+  it("applies the shipped migrations in order as weft_migrator, which owns every table", async () => {
+    const database = await emptyDatabase();
+    const migrator = await database.connect(MIGRATOR_ROLE);
+
+    const result = await migrate(migrator, await loadShippedMigrations());
+
+    expect(result).toEqual({ applied: SHIPPED, alreadyApplied: 0 });
+    expect((await recorded(migrator)).map((row) => row.name)).toEqual(SHIPPED);
+    const owners = await migrator.query<{ owner: string }>(
+      `select distinct pg_catalog.pg_get_userbyid(c.relowner) as owner
+         from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+        where n.nspname in ('weft', 'weft_meta')`,
+    );
+    expect(owners.rows).toEqual([{ owner: MIGRATOR_ROLE }]);
+  });
+
+  it("is idempotent: a second run applies nothing and changes nothing", async () => {
+    const database = await emptyDatabase();
+    const migrator = await database.connect(MIGRATOR_ROLE);
+    const shipped = await loadShippedMigrations();
+    await migrate(migrator, shipped);
+    const rowsBefore = await recorded(migrator);
+    const schemaBefore = await schemaFingerprint(migrator);
+
+    const second = await migrate(migrator, shipped);
+
+    expect(second).toEqual({ applied: [], alreadyApplied: SHIPPED.length });
+    expect(await recorded(migrator)).toEqual(rowsBefore);
+    expect(await schemaFingerprint(migrator)).toEqual(schemaBefore);
+  });
+
+  it("lets one of two concurrent runs apply the migrations and the other none", async () => {
+    const database = await emptyDatabase();
+    const shipped = await loadShippedMigrations();
+    const [first, second] = [
+      await database.connect(MIGRATOR_ROLE),
+      await database.connect(MIGRATOR_ROLE),
+    ];
+
+    const results = await Promise.all([migrate(first, shipped), migrate(second, shipped)]);
+
+    const counts = results.map((result) => result.applied.length).sort();
+    expect(counts).toEqual([0, SHIPPED.length]);
+    expect(results.map((result) => result.alreadyApplied).sort()).toEqual([0, SHIPPED.length]);
+    expect((await recorded(first)).map((row) => row.name)).toEqual(SHIPPED);
+  });
+
+  it("waits while another session holds the migration lock", async () => {
+    const database = await emptyDatabase();
+    const holder = await database.connect(MIGRATOR_ROLE);
+    const runner = await database.connect(MIGRATOR_ROLE);
+    const observer = await database.connect("admin");
+    await holder.query("select pg_catalog.pg_advisory_lock(pg_catalog.hashtextextended($1, 0))", [
+      MIGRATION_LOCK,
+    ]);
+
+    const running = migrate(runner, await loadShippedMigrations());
+    const deadline = Date.now() + 10_000;
+    let waiting = 0;
+    while (waiting === 0 && Date.now() < deadline) {
+      const locks = await observer.query<{ waiting: number }>(
+        `select count(*)::int as waiting from pg_catalog.pg_locks
+          where locktype = 'advisory' and not granted
+            and database = (select oid from pg_catalog.pg_database where datname = current_database())`,
+      );
+      waiting = locks.rows[0]?.waiting ?? 0;
+    }
+    expect(waiting).toBe(1);
+    expect(await tableExists(observer, "weft_meta.schema_migrations")).toBe(false);
+
+    await holder.query("select pg_catalog.pg_advisory_unlock(pg_catalog.hashtextextended($1, 0))", [
+      MIGRATION_LOCK,
+    ]);
+    expect((await running).applied).toEqual(SHIPPED);
+  });
+
+  it("refuses a migration that changed after it was applied", async () => {
+    const database = await emptyDatabase();
+    const migrator = await database.connect(MIGRATOR_ROLE);
+    const shipped = await loadShippedMigrations();
+    await migrate(migrator, shipped);
+
+    const edited = shipped.map((migration) =>
+      migration.name === "0002_companies"
+        ? { ...migration, sql: `${migration.sql}\n-- edited\n` }
+        : migration,
+    );
+
+    await expect(migrate(migrator, edited)).rejects.toThrow(
+      /migration 0002_companies differs from the one applied/,
+    );
+  });
+
+  it("refuses a database that has migrations this code does not know", async () => {
+    const database = await emptyDatabase();
+    const migrator = await database.connect(MIGRATOR_ROLE);
+    const shipped = await loadShippedMigrations();
+    await migrate(migrator, shipped);
+
+    await expect(migrate(migrator, shipped.slice(0, 2))).rejects.toThrow(
+      /the database has migration 0003_sites, which this code does not know/,
+    );
+  });
+
+  it("rolls back a failing migration completely and keeps the ones before it", async () => {
+    const database = await emptyDatabase();
+    const migrator = await database.connect(MIGRATOR_ROLE);
+    const version = SHIPPED.length + 1;
+    const name = `${String(version).padStart(4, "0")}_broken`;
+    const broken: Migration = {
+      version,
+      name,
+      sql: "create table weft.half_done (id integer); select 1 / 0;",
+    };
+
+    await expect(migrate(migrator, [...(await loadShippedMigrations()), broken])).rejects.toThrow(
+      `migration ${name} failed and was rolled back: division by zero`,
+    );
+
+    expect((await recorded(migrator)).map((row) => row.name)).toEqual(SHIPPED);
+    expect(await tableExists(migrator, "weft.half_done")).toBe(false);
+  });
+
+  it("refuses to run as a superuser or as a runtime role", async () => {
+    const database = await emptyDatabase();
+    const shipped = await loadShippedMigrations();
+
+    for (const role of ["admin", RUNTIME_ROLE, JOBS_ROLE, BUSINESS_ROLE] as const) {
+      const client = await database.connect(role);
+      await expect(migrate(client, shipped)).rejects.toThrow(
+        /migrations must run as weft_migrator/,
+      );
+    }
+    const observer = await database.connect("admin");
+    expect(await tableExists(observer, "weft_meta.schema_migrations")).toBe(false);
+  });
+});

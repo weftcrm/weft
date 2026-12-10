@@ -1,0 +1,240 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+"use server";
+// The forms of Settings that need a full session.
+//
+// Changing one's own password, and the owner's part, the thresholds of the lock
+// and the unlock of an account (S09). Each answers by going back to Settings
+// with a fixed reason in the address, never with a value typed. The database
+// checks again that the session is open and, for the owner's part, that it is
+// the owner's.
+//
+// The team (S10): add a site, add a person, set the roles and the sites of a
+// person. Every form checks on the server who sends it, whatever the page
+// offered: only the person of a full session may send one (requirePerson; a
+// restricted session or an anonymous visitor gets 403). The person then acts in
+// their own name, with their session ({ kind: "user", id, session }), through
+// the action registry of @weft/core, on the business pool: the database proves
+// the session, admits the call only when one single bundle of that person's
+// roles covers it on its target, and the call leaves its fact. A refused form
+// comes back to the page with the reason only, never with what was typed.
+//
+// The owner's part of the team (S11): reset a person's second factor,
+// deactivate or reactivate a person, and turn the second factor of a role on
+// or off. They go the same way; the database refuses a change a person makes
+// to themselves, and one that would leave the company without an active owner
+// who has the second factor.
+import {
+  ActionDeniedError,
+  ActionFailedError,
+  createPerson,
+  createSite,
+  deactivatePerson,
+  EmailTakenError,
+  type PersonActor,
+  reactivatePerson,
+  resetSecondFactor,
+  setPersonRoles,
+  setPersonSites,
+  setRoleSecondFactor,
+} from "@weft/core";
+import { hashPassword } from "better-auth/crypto";
+import { headers } from "next/headers";
+import { redirect } from "next/navigation";
+import type pg from "pg";
+import { SETTINGS_PATH, SIGN_IN_PATH, visitorOf } from "../../lib/access";
+import { changeOwnPassword, changeThresholdsAsOwner, unlockAsOwner } from "../../lib/auth";
+import { instanceCompanyId } from "../../lib/company";
+import { businessPool } from "../../lib/database";
+import {
+  type ChangePasswordError,
+  type LockoutError,
+  readAssignmentForm,
+  readChangePasswordForm,
+  readLockoutForm,
+  readPersonChoice,
+  readPersonForm,
+  readRequirementForm,
+  readSiteForm,
+  readUnlockForm,
+  type TeamDone,
+  type TeamError,
+} from "../../lib/forms";
+import { logEvent } from "../../lib/log";
+import { personOf, readSession, refuseRestricted, requirePerson } from "../../lib/visitor";
+
+const back = (field: "password" | "lockout", value: string): never =>
+  redirect(`${SETTINGS_PATH}?${field}=${value}`);
+
+/** The full session of the request, or undefined (anonymous, restricted, or not readable). */
+async function fullSession() {
+  const session = await readSession(await headers());
+  return visitorOf(session) === "full" && session !== null ? session : undefined;
+}
+
+/** Changes the password of the person signed in; on success every session closes. */
+export async function changeOwnPasswordAction(form: FormData): Promise<void> {
+  const refused = (error: ChangePasswordError) => back("password", error);
+  let session: Awaited<ReturnType<typeof fullSession>>;
+  try {
+    session = await fullSession();
+  } catch (error) {
+    logEvent("settings.password-unavailable", error);
+    return refused("unavailable");
+  }
+  if (session === undefined) return refused("refused");
+  const read = readChangePasswordForm(form);
+  if (!read.ok) return refused(read.error);
+  let result: Awaited<ReturnType<typeof changeOwnPassword>>;
+  try {
+    result = await changeOwnPassword(session, read.value);
+  } catch (error) {
+    logEvent("settings.password-unavailable", error);
+    return refused("unavailable");
+  }
+  if (!result.ok) return refused(result.reason === "password" ? "current" : result.reason);
+  redirect(`${SIGN_IN_PATH}?password=changed`);
+}
+
+/** Runs an owner's change in the name of the person of the request's full session. */
+async function asOwner(run: (person: PersonActor) => Promise<LockoutError | "ok">, done: string) {
+  let outcome: LockoutError | "ok";
+  try {
+    const session = await fullSession();
+    const person = session === undefined ? undefined : personOf(session);
+    outcome = person === undefined ? "refused" : await run(person);
+  } catch (error) {
+    logEvent("settings.lockout-unavailable", error);
+    outcome = "unavailable";
+  }
+  return back("lockout", outcome === "ok" ? done : outcome);
+}
+
+/** The owner changes the thresholds of the lock. */
+export async function changeThresholdsAction(form: FormData): Promise<void> {
+  const values = readLockoutForm(form);
+  if (values === undefined) return back("lockout", "bounds");
+  await asOwner(async (person) => {
+    const result = await changeThresholdsAsOwner(person, values);
+    return result.ok ? "ok" : result.reason;
+  }, "saved");
+}
+
+/** The owner unlocks an account. */
+export async function unlockAction(form: FormData): Promise<void> {
+  const user = readUnlockForm(form);
+  if (user === undefined) return back("lockout", "refused");
+  await asOwner(
+    async (person) => ((await unlockAsOwner(person, user)) ? "ok" : "refused"),
+    "unlocked",
+  );
+}
+
+// The team (S10).
+
+const backToTeam = (answer: { done: TeamDone } | { error: TeamError }): never =>
+  redirect(
+    "done" in answer
+      ? `${SETTINGS_PATH}?done=${answer.done}#team`
+      : `${SETTINGS_PATH}?error=${answer.error}#team`,
+  );
+
+interface Caller {
+  pool: pg.Pool;
+  companyId: string;
+  actor: PersonActor;
+}
+
+/** The person who sends the form, in the company of this instance. */
+async function caller(): Promise<Caller> {
+  const requestHeaders = await headers();
+  await refuseRestricted(requestHeaders);
+  const actor = await requirePerson(requestHeaders);
+  const pool = businessPool();
+  const companyId = instanceCompanyId();
+  if (pool === undefined || companyId === undefined) {
+    logEvent("team.unavailable");
+    return backToTeam({ error: "unavailable" });
+  }
+  return { pool, companyId, actor };
+}
+
+/** Runs `work`, then goes back to the page saying `done`, or why it was refused. */
+async function answer(done: TeamDone, work: () => Promise<unknown>): Promise<never> {
+  let error: TeamError | undefined;
+  try {
+    await work();
+  } catch (caught) {
+    if (caught instanceof ActionDeniedError) error = "denied";
+    else if (caught instanceof EmailTakenError) error = "taken";
+    else if (caught instanceof ActionFailedError) {
+      // For example the last owner giving up the role: nothing was kept.
+      logEvent("team.failed", caught);
+      error = "failed";
+    } else throw caught;
+  }
+  return backToTeam(error === undefined ? { done } : { error });
+}
+
+export async function addSite(form: FormData): Promise<void> {
+  const { pool, companyId, actor } = await caller();
+  const read = readSiteForm(form);
+  if (!read.ok) return backToTeam({ error: read.error });
+  return answer("site", () => createSite(pool, companyId, actor, read.value.name));
+}
+
+export async function addPerson(form: FormData): Promise<void> {
+  const { pool, companyId, actor } = await caller();
+  const read = readPersonForm(form);
+  if (!read.ok) return backToTeam({ error: read.error });
+  const { name, email, password } = read.value;
+  return answer("person", () =>
+    createPerson(pool, companyId, actor, { name, email }, () => hashPassword(password)),
+  );
+}
+
+export async function setRoles(form: FormData): Promise<void> {
+  const { pool, companyId, actor } = await caller();
+  const read = readAssignmentForm(form, "role");
+  if (!read.ok) return backToTeam({ error: read.error });
+  const { person, ids } = read.value;
+  return answer("roles", () => setPersonRoles(pool, companyId, actor, person, ids));
+}
+
+export async function setSites(form: FormData): Promise<void> {
+  const { pool, companyId, actor } = await caller();
+  const read = readAssignmentForm(form, "site");
+  if (!read.ok) return backToTeam({ error: read.error });
+  const { person, ids } = read.value;
+  return answer("sites", () => setPersonSites(pool, companyId, actor, person, ids));
+}
+
+// The owner's part of the team (S11).
+
+export async function resetSecondFactorAction(form: FormData): Promise<void> {
+  const { pool, companyId, actor } = await caller();
+  const read = readPersonChoice(form);
+  if (!read.ok) return backToTeam({ error: read.error });
+  return answer("reset", () => resetSecondFactor(pool, companyId, actor, read.value.person));
+}
+
+export async function deactivateAction(form: FormData): Promise<void> {
+  const { pool, companyId, actor } = await caller();
+  const read = readPersonChoice(form);
+  if (!read.ok) return backToTeam({ error: read.error });
+  return answer("deactivated", () => deactivatePerson(pool, companyId, actor, read.value.person));
+}
+
+export async function reactivateAction(form: FormData): Promise<void> {
+  const { pool, companyId, actor } = await caller();
+  const read = readPersonChoice(form);
+  if (!read.ok) return backToTeam({ error: read.error });
+  return answer("reactivated", () => reactivatePerson(pool, companyId, actor, read.value.person));
+}
+
+export async function setRequirementAction(form: FormData): Promise<void> {
+  const { pool, companyId, actor } = await caller();
+  const read = readRequirementForm(form);
+  if (!read.ok) return backToTeam({ error: read.error });
+  const { role, required } = read.value;
+  return answer("requirement", () => setRoleSecondFactor(pool, companyId, actor, role, required));
+}

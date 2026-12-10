@@ -1,0 +1,252 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// The four database roles of Weft and the admin step that creates them.
+//
+// - weft_migrator owns the database and every object in it, and applies migrations.
+// - weft_runtime is what the app connects as for sign-in and setup: Better Auth's
+//   tables, the install code, the first owner and the second factor.
+// - weft_jobs is what background jobs connect as (from S04).
+// - weft_business is what the app connects as to read and change business data
+//   for a person (from S10). It holds no privilege on any table, and cannot read
+//   the sign-in tables: it reaches data only through functions that answer for
+//   the person whose session the transaction proved (migration 0011).
+//
+// None of them is a superuser, none has BYPASSRLS, CREATEDB, CREATEROLE or
+// REPLICATION, none is a member of another role, and the runtime roles own nothing,
+// so forced row-level security binds every query they make.
+//
+// Provisioning needs a superuser connection: that is the only bootstrap Weft
+// supports and tests. The app never holds one. Provisioning refuses to reuse an
+// existing role that is a member of another role, or a runtime role that owns
+// something or holds privileges outside the Weft databases (databases owned by
+// weft_migrator), or more than CONNECT on a Weft database. It never repairs such a
+// role: an operator must look at it. Privileges inside a Weft database are checked
+// by the runtime connection check (session.ts) on every new connection.
+//
+// Roles are created without a password: the install script sets passwords on the
+// target (S13), and local and CI servers trust local connections.
+import type pg from "pg";
+
+export const MIGRATOR_ROLE = "weft_migrator";
+export const RUNTIME_ROLE = "weft_runtime";
+export const JOBS_ROLE = "weft_jobs";
+export const BUSINESS_ROLE = "weft_business";
+
+export const ROLES = [MIGRATOR_ROLE, RUNTIME_ROLE, JOBS_ROLE, BUSINESS_ROLE] as const;
+
+/** The schema of the sign-in tables (users, accounts, sessions), outside the tenant schema weft. */
+export const AUTH_SCHEMA = "weft_auth";
+export type WeftRole = (typeof ROLES)[number];
+
+/**
+ * Names of the four roles. Provisioning uses the Weft names; tests pass other names,
+ * so they can damage roles without touching the roles that other tests share.
+ */
+export interface RoleNames {
+  migrator: string;
+  runtime: string;
+  jobs: string;
+  business: string;
+}
+
+export const WEFT_ROLE_NAMES: Readonly<RoleNames> = Object.freeze({
+  migrator: MIGRATOR_ROLE,
+  runtime: RUNTIME_ROLE,
+  jobs: JOBS_ROLE,
+  business: BUSINESS_ROLE,
+});
+
+/** Role attributes, asserted on every provisioning run. */
+const ATTRIBUTES = "LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT";
+
+/** Key of the advisory lock that serialises concurrent provisioning runs. */
+const PROVISION_LOCK = "weft.provision";
+
+const DATABASE_NAME = /^[a-z_][a-z0-9_]{0,62}$/;
+
+const DUPLICATE_OBJECT = "42710";
+
+/**
+ * Everything that makes the existing roles unsafe to reuse, across the whole server.
+ * pg_shdepend records, for every database, which objects a role owns ('o') and on
+ * which objects it holds privileges or appears in a policy (the other types).
+ * $1 is the migrator, $2, $3 and $4 the runtime roles.
+ */
+const ROLE_PROBLEMS = `
+  with weft as (
+    select oid, rolname from pg_catalog.pg_roles where rolname in ($1, $2, $3, $4)
+  ), runtime as (
+    select oid, rolname from weft where rolname in ($2, $3, $4)
+  ), weft_databases as (
+    select d.oid from pg_catalog.pg_database d
+      join pg_catalog.pg_roles o on o.oid = d.datdba
+     where o.rolname = $1
+  ), dependencies as (
+    select r.rolname, d.deptype, d.dbid, d.classid, d.objid, db.datname
+      from pg_catalog.pg_shdepend d
+      join runtime r on r.oid = d.refobjid
+      left join pg_catalog.pg_database db on db.oid = d.dbid
+     where d.refclassid = 'pg_catalog.pg_authid'::pg_catalog.regclass
+  )
+  select pg_catalog.format('%s is a member of %s', r.rolname, g.rolname) as problem
+    from pg_catalog.pg_auth_members m
+    join weft r on r.oid = m.member
+    join pg_catalog.pg_roles g on g.oid = m.roleid
+  union all
+  select pg_catalog.format('%s owns %s object(s) %s', rolname, count(*),
+           case when dbid = 0 then 'shared by the whole server, such as a database'
+                else pg_catalog.format('in database "%s"', datname) end)
+    from dependencies
+   where deptype = 'o'
+   group by rolname, dbid, datname
+  union all
+  select pg_catalog.format('%s holds privileges %s', rolname,
+           case when dbid = 0 then 'on an object shared by the whole server'
+                else pg_catalog.format('in database "%s", which is not a Weft database', datname) end)
+    from dependencies
+   where deptype <> 'o'
+     and case when dbid = 0
+              then not (classid = 'pg_catalog.pg_database'::pg_catalog.regclass
+                        and objid in (select oid from weft_databases))
+              else dbid not in (select oid from weft_databases) end
+   group by rolname, dbid, datname
+  union all
+  select pg_catalog.format('%s has %s%s on database "%s"', r.rolname, a.privilege_type,
+           case when a.is_grantable then ' with grant option' else '' end, db.datname)
+    from pg_catalog.pg_database db
+   cross join lateral pg_catalog.aclexplode(db.datacl) a
+    join runtime r on r.oid = a.grantee
+   where db.oid in (select oid from weft_databases)
+     and (a.privilege_type <> 'CONNECT' or a.is_grantable)
+   order by 1`;
+
+/** Refuses an admin connection that is not a superuser. */
+async function assertSuperuser(admin: pg.ClientBase): Promise<void> {
+  const result = await admin.query<{ superuser: string; user: string }>(
+    "select pg_catalog.current_setting('is_superuser') as superuser, current_user::text as user",
+  );
+  const row = result.rows[0];
+  if (row?.superuser !== "on") {
+    throw new Error(`provisioning needs a superuser connection, and "${row?.user}" is not one`);
+  }
+}
+
+/** Throws when an existing role cannot be reused safely; changes nothing. */
+async function assertRolesReusable(admin: pg.ClientBase, names: RoleNames): Promise<void> {
+  const result = await admin.query<{ problem: string }>(ROLE_PROBLEMS, [
+    names.migrator,
+    names.runtime,
+    names.jobs,
+    names.business,
+  ]);
+  if (result.rows.length > 0) {
+    throw new Error(
+      `the existing roles cannot be reused safely: ${result.rows.map((row) => row.problem).join("; ")}. ` +
+        "Remove these memberships, objects and privileges, or drop the roles, then provision again",
+    );
+  }
+}
+
+/**
+ * Creates the four roles, or resets their attributes when they exist. Idempotent.
+ * Refuses, before changing anything, roles that cannot be reused safely.
+ */
+export async function provisionRoles(
+  admin: pg.ClientBase,
+  names: RoleNames = WEFT_ROLE_NAMES,
+): Promise<void> {
+  await assertSuperuser(admin);
+  await withAdvisoryLock(admin, PROVISION_LOCK, async () => {
+    await assertRolesReusable(admin, names);
+    for (const role of [names.migrator, names.runtime, names.jobs, names.business]) {
+      const name = admin.escapeIdentifier(role);
+      const exists = await admin.query("select 1 from pg_catalog.pg_roles where rolname = $1", [
+        role,
+      ]);
+      if (exists.rowCount === 0) {
+        try {
+          await admin.query(`create role ${name} ${ATTRIBUTES}`);
+          continue;
+        } catch (error) {
+          // Another server session created it between the check and here.
+          if ((error as { code?: string }).code !== DUPLICATE_OBJECT) throw error;
+        }
+      }
+      await admin.query(`alter role ${name} ${ATTRIBUTES}`);
+    }
+  });
+}
+
+/**
+ * Creates the database owned by the migrator, or checks the owner of an existing
+ * one, and lets only the four roles connect. The roles must exist. Refuses, before
+ * changing anything, roles that cannot be reused safely.
+ */
+export async function provisionDatabase(
+  admin: pg.ClientBase,
+  database: string,
+  names: RoleNames = WEFT_ROLE_NAMES,
+): Promise<void> {
+  if (!DATABASE_NAME.test(database)) {
+    throw new Error(
+      `database name "${database}" must be lowercase letters, digits and underscores (at most 63)`,
+    );
+  }
+  await assertSuperuser(admin);
+  const name = admin.escapeIdentifier(database);
+  await withAdvisoryLock(admin, PROVISION_LOCK, async () => {
+    const existing = await admin.query<{ owner: string }>(
+      `select pg_catalog.pg_get_userbyid(datdba) as owner
+         from pg_catalog.pg_database where datname = $1`,
+      [database],
+    );
+    const owner = existing.rows[0]?.owner;
+    if (owner !== undefined && owner !== names.migrator) {
+      throw new Error(`database "${database}" is owned by "${owner}", not by ${names.migrator}`);
+    }
+    await assertRolesReusable(admin, names);
+    if (owner === undefined) {
+      await admin.query(`create database ${name} owner ${admin.escapeIdentifier(names.migrator)}`);
+    }
+    // Only the Weft roles may connect, and nobody may create temporary objects
+    // except the owner (temporary objects could shadow names in the search path).
+    await admin.query(`revoke all on database ${name} from public`);
+    await admin.query(
+      `grant connect on database ${name} to ${[
+        names.migrator,
+        names.runtime,
+        names.jobs,
+        names.business,
+      ]
+        .map((role) => admin.escapeIdentifier(role))
+        .join(", ")}`,
+    );
+  });
+}
+
+/**
+ * Runs `work` while holding a session-level advisory lock on `key`. Advisory locks
+ * belong to one database: two sessions conflict only when they are connected to
+ * the same one. A second caller waits until the first releases the lock.
+ */
+export async function withAdvisoryLock<T>(
+  client: pg.ClientBase,
+  key: string,
+  work: () => Promise<T>,
+): Promise<T> {
+  const unlock = () =>
+    client.query("select pg_catalog.pg_advisory_unlock(pg_catalog.hashtextextended($1, 0))", [key]);
+  await client.query("select pg_catalog.pg_advisory_lock(pg_catalog.hashtextextended($1, 0))", [
+    key,
+  ]);
+  let result: T;
+  try {
+    result = await work();
+  } catch (error) {
+    // Report the error of `work`, not a failed unlock: when the connection is
+    // broken the server has already released the session's locks.
+    await unlock().catch(() => undefined);
+    throw error;
+  }
+  await unlock();
+  return result;
+}

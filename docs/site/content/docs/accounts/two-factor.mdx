@@ -1,0 +1,67 @@
+---
+title: Two-step sign-in
+description: Who must use two-step sign-in, the code of an authenticator app (TOTP), the 10 recovery codes, the lock after too many wrong codes, and the owner's reset.
+---
+
+# Two-step sign-in
+
+After the password, Weft can ask for a second proof that it is you: the code of an authenticator app on your phone, or one of your recovery codes.
+
+## Who must use it
+
+Weft asks for the second step when:
+
+- one of your roles requires it; or
+- you have set it up, even by choice.
+
+Of the ready roles, **Owner** and **Site manager** require it; **Sales**, **Warehouse** and **Read only** do not. The owner can change this for every role except **Owner**, which always requires it (see [Sites, roles and permissions](/docs/team/sites-roles-permissions)).
+
+When a role of yours requires it and you have not set it up yet, Weft shows you only the page **Two-step sign-in**, and a way to sign out, until you do. This also applies to a session already open: the change counts from the next page you open.
+
+When no role of yours requires it and you have not set it up, you can still turn it on: open **Two-step sign-in** (`/two-factor`), or follow **Turn on two-step sign-in**, which **Settings** shows in place of the password form. **Not now: back to Weft** leaves it off. Once it is on, Weft asks for the code every time you sign in.
+
+## Setting it up
+
+On the page **Two-step sign-in**:
+
+1. In an authenticator app, for example Google Authenticator, Microsoft Authenticator or 1Password, add an account with the key the page shows. On the phone itself you can open the link instead.
+2. Type the 6-digit code the app shows, and choose **Turn on two-step sign-in**.
+
+If you mistype the code, try again with the same key. The key on the page is valid for 15 minutes; after that, the page offers a new one.
+
+Wrong codes typed while setting up count against the account lock (see [Blocked sign-ins](/docs/accounts/lockout)).
+
+## Recovery codes
+
+When the code confirms the setup, Weft shows 10 recovery codes, **once**. Going back or reloading does not show them again. Write them down or print them, and keep them somewhere safe.
+
+Each recovery code signs you in once, without your phone. The page tells you how many you have left.
+
+## Signing in
+
+After your password, Weft asks:
+
+- **With your phone**: type the code of the app. Each code works once.
+- **Without your phone**: type one of your recovery codes.
+
+## Too many wrong codes
+
+After 5 wrong codes of the app in a row, the code of the app is locked for your account, from every device. Sign in with a recovery code: that lifts the lock, and the code of the app works again.
+
+A right code of the app resets the count. Wrong recovery codes are not counted.
+
+## How Weft keeps it
+
+- The key of your app is stored encrypted, with a key derived from the sign-in secret of the server, and bound to you.
+- Weft keeps only a hash of each recovery code.
+- No key, code or session token reaches the action log or the server log.
+
+## When the owner resets it
+
+If you lose your phone and your recovery codes, ask the owner. In **Settings**, under **Team**, the owner can choose **Reset two-step sign-in** for you. Weft then removes your authenticator key and recovery codes and signs you out everywhere. If a role of yours requires it, you set it up again at your next sign-in, with a new key.
+
+Nobody can reset their own two-step sign-in this way, and a reset cannot be undone. The reset is recorded in the action log.
+
+## The sign-in secret
+
+If the administrator changes the sign-in secret (`WEFT_AUTH_SECRET`), the stored keys can no longer be read and the codes of the app stop working. People then sign in with a recovery code, or ask the owner for a reset.

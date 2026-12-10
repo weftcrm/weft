@@ -1,0 +1,163 @@
+---
+title: Install Weft
+description: Requirements, the four database roles, the settings, and the commands that set up the database, the company and its first owner, the app behind its edge proxy, and the work command.
+---
+
+# Install Weft
+
+Weft runs from its source code for now: there is no packaged release and no install script yet. This page describes what a server needs and the commands that exist today.
+
+## Requirements
+
+- **Node.js 24**, the version tested in CI, and **pnpm 12**. The Weft commands run TypeScript files directly with `node`, without any flag.
+- **PostgreSQL 19 or 18.** Weft's database and browser tests run on both.
+- **A superuser connection** to that server, for each run of `pnpm db:provision`: on the first install and on every upgrade. The app never holds it.
+
+The `work` command, which sends mail, also needs an SMTP server (see [The work command](#the-work-command)). The app and the setup of the first owner run without one.
+
+## Database roles
+
+Weft creates four PostgreSQL roles. None is a superuser, and none can bypass row-level security, create databases or create roles.
+
+| Role            | Used by                                       | What it may do                                                    |
+| --------------- | --------------------------------------------- | ----------------------------------------------------------------- |
+| `weft_migrator` | `pnpm db:migrate`                             | owns the database and everything in it; applies the migrations    |
+| `weft_runtime`  | the app, for sign-in and setup                | only what the migrations grant it, row by row                     |
+| `weft_jobs`     | the `work` command                            | only what the migrations grant it, row by row                     |
+| `weft_business` | the app, for the data of the signed-in person | no table at all: only functions that answer for that one person   |
+
+The roles are created without passwords. On a server that does not trust local connections, set their passwords yourself before you connect as them.
+
+Every business table has row-level security turned on and forced, and each row belongs to one company. One database holds one company.
+
+## Settings
+
+Weft reads its settings from the environment only. Keep the secrets out of the repository and out of logs. When a setting is missing, the commands name it in their message. The sign-in secret and the mail settings are checked without ever printing their values. Other messages may quote what was given: for example, `pnpm db:provision` quotes a malformed database name.
+
+**To create the database** (`pnpm db:provision`):
+
+- `WEFT_ADMIN_DATABASE_URL`: a superuser connection to the server.
+- `WEFT_DATABASE_NAME`: the name of the database to create.
+
+**To apply the migrations** (`pnpm db:migrate`):
+
+- `WEFT_MIGRATOR_DATABASE_URL`: a connection to the Weft database as `weft_migrator`.
+
+**For the app:**
+
+- `WEFT_DATABASE_URL`: a connection as `weft_runtime`.
+- `WEFT_BUSINESS_DATABASE_URL`: a connection as `weft_business`.
+- `WEFT_COMPANY_ID`: the uuid of the company this instance serves. It is not a secret.
+- `WEFT_AUTH_SECRET`: the key that signs sessions and protects the second factor and the password reset links, at least 32 characters. Generate it on the server as random characters, for example with `openssl rand -hex 32`. It is a secret. Changing it:
+  - signs everyone out;
+  - makes the codes of the authenticator apps stop working, so people sign in with a recovery code, or the owner resets their two-step sign-in;
+  - makes every password reset link already sent stop working, so people ask for a new one.
+- `WEFT_BASE_URL`: the address people use. It must be `https`, except `http://localhost` or `http://127.0.0.1` on a developer machine, and must not hold a user name or a password. Weft uses only its scheme, host and port. Sign-in accepts forms only from this address.
+- `WEFT_EDGE_SECRET`: the secret the edge proxy adds to every request, at least 32 characters (see [Behind the edge proxy](#behind-the-edge-proxy)). Generate it on the server as random characters that fit in a header, for example with `openssl rand -hex 32`: its length alone does not make it hard to guess. Give it only to the app and the proxy. It is a secret. It is required when `WEFT_BASE_URL` is not `localhost` or `127.0.0.1`: without it the app answers every request with 503.
+
+Without `WEFT_AUTH_SECRET` and `WEFT_BASE_URL`, nobody can sign in.
+
+**For the `work` command:**
+
+- `WEFT_JOBS_DATABASE_URL`: a connection as `weft_jobs`.
+- `WEFT_COMPANY_ID`: the same company.
+- `WEFT_AUTH_SECRET`: the same secret as the app, to write the password reset links.
+- `WEFT_SMTP_HOST`, `WEFT_SMTP_PORT`, `WEFT_SMTP_USER`, `WEFT_SMTP_PASSWORD`: the mail server. Ports 465 and 2465 use TLS from the start. Any other port must offer STARTTLS, except a server on the same machine (`localhost`, `127.0.0.1` or `::1`), which is reached without TLS.
+- `WEFT_SMTP_FROM`: the sender, a bare email address.
+- `WEFT_MAIL_ALLOWLIST`: the exact addresses mail may go to, separated by commas. Weft sends no mail to any other address. When the setting is missing or empty, `work` still starts, but sends no mail at all.
+
+## Set up the database
+
+From the repository:
+
+1. Install the dependencies with `pnpm install`.
+2. Run `pnpm db:provision`. It creates the four roles and the database, or checks the ones that exist. On roles that exist, it sets their attributes back to the ones above. It refuses, before changing anything, a role it should not reuse: for example one that is a member of another role, or a runtime role that owns something. It never repairs such a role: look at it yourself. On success it prints the names of the roles and of the database.
+3. Run `pnpm db:migrate`. It applies the migrations in order, each in its own transaction, and refuses a database with migrations it does not know. It prints how many migrations are applied.
+
+Always run `pnpm db:provision` **before** `pnpm db:migrate`, on a new install and on every upgrade: a newer version may need a role that does not exist yet. Both commands can run again safely.
+
+Deploy the app together with its migrations. An older app refuses to connect to a database whose migrations grant more than it knows.
+
+## Create the company
+
+A newly migrated database holds no company yet, and the next steps need it. **There is no command for this step yet.** The supported way today is a short script that uses `@weft/core`, the same way Weft's own tests do. It inserts the company with the uuid of `WEFT_COMPANY_ID`, inside that company's context (row-level security admits nothing else), then records the installation in the action log.
+
+1. Choose a new uuid for the company and set it as `WEFT_COMPANY_ID`. Set `WEFT_DATABASE_URL` too, as `weft_runtime`.
+2. Save this file as `create-company.ts` in `packages/core`, and change the name of the company:
+
+```ts
+import { createPool, readInstallation, recordInstallation, withCompany } from "./src/index.ts";
+
+const url = process.env.WEFT_DATABASE_URL;
+const companyId = process.env.WEFT_COMPANY_ID;
+if (!url || !companyId) throw new Error("WEFT_DATABASE_URL and WEFT_COMPANY_ID must be set");
+
+const pool = createPool(url);
+try {
+  const found = await withCompany(pool, companyId, (client) =>
+    client.query("select 1 from weft.companies where id = $1", [companyId]),
+  );
+  if (found.rowCount === 0) {
+    await withCompany(pool, companyId, (client) =>
+      client.query("insert into weft.companies (id, name) values ($1, $2)", [
+        companyId,
+        "Bottega Esempio",
+      ]),
+    );
+  }
+  if ((await readInstallation(pool, companyId)) === undefined) {
+    await recordInstallation(pool, companyId);
+  }
+  console.log("The company is ready.");
+} finally {
+  await pool.end();
+}
+```
+
+3. From `packages/core`, run `node create-company.ts`. It prints `The company is ready.` Then delete the file.
+
+The script does two steps: it creates the company, then records the installation. Each step runs only when it is still missing, so if the script stops halfway, for example on a lost connection, run it again with the same `WEFT_COMPANY_ID`: it finishes what is left. A database holds exactly one company: with a different uuid, the script fails.
+
+## The first owner
+
+With `WEFT_DATABASE_URL` and `WEFT_COMPANY_ID` set, run `pnpm install:code` in a terminal. It prints a one-time install code, valid 24 hours. The command refuses to run when its output goes to a file or a pipe. Weft keeps only a hash of the code: give it to the owner, who uses it on the setup page (see [Sign in](/docs/accounts/sign-in)), and clear the terminal afterwards. A terminal that records its session keeps the code: use one that does not. Issuing a new code cancels the previous one.
+
+## Run the app
+
+Build the app with `pnpm --filter @weft/web build` and start it with `pnpm --filter @weft/web start`, with the app's settings in the environment.
+
+The status page, `/stato`, shows the PostgreSQL version, how many migrations the database has applied, whether row-level security is on, and when Weft was installed.
+
+Until a person signs in, Weft opens only the home page, `/sign-in`, `/forgot-password`, `/reset-password`, `/setup` and `/stato`. Any other page sends them to `/sign-in`, and any other form is refused (403).
+
+## Behind the edge proxy
+
+On a server, people reach Weft through an edge proxy that terminates TLS, such as Caddy or nginx. Weft trusts only the requests that come through it. The proxy must, on every request it passes to the app:
+
+- set `x-weft-client-ip` to the address of the client, replacing any value the client sent;
+- set `x-weft-edge-secret` to the value of `WEFT_EDGE_SECRET`, replacing any value the client sent.
+
+The app answers a request without the right `x-weft-edge-secret` with 403 and an empty page, before it reads anything else: pages, forms, sign-in and the app's own files alike. So a request that reaches the app's port directly, bypassing the proxy, opens nothing, and its `x-weft-client-ip` is never read: it does not count toward the sign-in rate limit of the address it names either. Weft records the client address with each session.
+
+One answer comes before that check: an address that ends with a slash, such as `/contacts/`, gets a redirect (308) to the same address without it, from Next.js. It carries nothing but that address, which is then refused like any other.
+
+Keep the app's port closed to everyone but the proxy all the same.
+
+On a developer machine (`WEFT_BASE_URL` is `http://localhost` or `http://127.0.0.1`) the proxy is optional: without `WEFT_EDGE_SECRET` every request is answered, and Weft ignores `x-weft-client-ip` and records no client address. Blocked sign-ins (see [Blocked sign-ins](/docs/accounts/lockout)) work the same with or without the proxy.
+
+## The work command
+
+`work` runs the background jobs and sends the mail: password reset links and notices of blocked accounts. Without it, none of that mail is sent. Run it next to the app, from `packages/core`:
+
+```sh
+node src/cli.ts work
+```
+
+Each pass runs at most one job that is due, then sends at most 20 pending mails.
+
+- Without options, `work` repeats its pass until it is stopped (SIGINT or SIGTERM). A temporary database error does not stop it: it tries again after a pause.
+- With `--once`, it runs a single pass and exits. An error ends it.
+
+`work` refuses to start when a mail setting is missing or malformed: it names the setting and never prints its value.
+
+When sending fails before Weft started to hand over the message itself, the mail is marked as not sent. When the answer is lost after Weft started to hand over the message, Weft cannot know whether the server accepted it: it marks that mail as unknown and never sends it again. The mail may or may not have arrived.

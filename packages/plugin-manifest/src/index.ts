@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: MIT
+
+/**
+ * Manifest format 2: the schema, the validator and the plain-language summary.
+ * `weft plugin check` is `src/cli.ts`.
+ */
+export { type ActionRef, actionRef, parseActionRef } from "./action-ref.ts";
+export {
+  CAPABILITY_PATTERN,
+  EFFECTS,
+  type EffectName,
+  FIELD_PATH_PATTERN,
+  isCapabilityName,
+  isFieldPath,
+  MANIFEST_OPS,
+  MAX_ACTION_VERSION,
+  type ManifestOp,
+  RISKS,
+  type Risk,
+} from "./names.ts";
+export { MANIFEST_FORMAT_VERSION, MANIFEST_SCHEMA } from "./schema.ts";
+export { SUMMARY_LANGS, type SummaryLang, summarize } from "./summary.ts";
+export {
+  type CheckResult,
+  checkManifest,
+  type FieldGrant,
+  type FileGrant,
+  type ManifestAction,
+  type ManifestConnector,
+  type ManifestEvent,
+  type ManifestGrant,
+  type ManifestJob,
+  type ManifestView,
+  type PluginManifest,
+} from "./validate.ts";

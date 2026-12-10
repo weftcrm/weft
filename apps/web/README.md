@@ -1,0 +1,74 @@
+# @weft/web: the Weft core app
+
+Licence: AGPL-3.0-only (see the root `LICENSE`).
+
+This is the core of Weft: a single Next.js app that will hold the parts every company needs, whatever it sells. The framework-independent part lives in `packages/core`. So far the app has a status page, `/stato`, that shows whether the database is ready and when Weft was installed, and sign-in with the setup of the first owner (see below).
+
+What will go here, following the approved design:
+
+- contacts and customer companies, activities and calendar;
+- users, roles and locations, with permissions enforced in the core;
+- the record-type engine and the automation engine (definitions are data, not code);
+- knowledge archive, files, notifications and the action log;
+- the AI layer and MCP (server and client);
+- the plugin host, which enforces each plugin's manifest.
+
+Not here: quotes, orders, price lists, WhatsApp and other channel integrations, country-specific tax rules. Those belong in plugins (`plugins/`). Nothing customer-specific ever goes in this repository.
+
+Stack: Next.js 16, TypeScript, PostgreSQL (19 by default, every test also on 18). Authentication: Better Auth 1.7.30 (exact pin), email and password, on PostgreSQL only.
+
+## Configuration
+
+- `WEFT_DATABASE_URL`: the app's connection for sign-in and setup, as `weft_runtime` (for example `postgres://weft_runtime@localhost:5432/weft`). The app never holds the migrator or an admin connection. Create the database and apply the migrations first (see `packages/core/README.md`).
+- `WEFT_BUSINESS_DATABASE_URL`: the app's connection for a person's data, as `weft_business` (for example `postgres://weft_business@localhost:5432/weft`). The role holds no privilege on any table: each transaction proves the person's session and reads or changes data only through functions that answer for that person (S10). The team settings need it. On an install older than S10, run `pnpm db:provision` before `pnpm db:migrate` to create the role, then set this variable (see "Upgrading an existing install" in `packages/core/README.md`).
+- `WEFT_COMPANY_ID`: the uuid of the company this instance serves. v1 holds one company per database, and row-level security shows a company's rows only to a transaction that names it, so pages read before anyone signs in (the status page) need to be told which one. It is not a secret.
+- `WEFT_AUTH_SECRET`: the key Better Auth signs session cookies with, at least 32 characters. Generate it on the target (for example `openssl rand -hex 32`) and keep it out of the repository and the logs. A secret: changing it signs everyone out.
+- `WEFT_BASE_URL`: the address people use, such as `https://weft.example`. It must be `https`, except `http://localhost` or `http://127.0.0.1` on a developer machine. Sign-in accepts forms only from this origin.
+
+Without `WEFT_AUTH_SECRET` and `WEFT_BASE_URL`, pages still open for visitors without a session, but signing in, the setup page's sign-in and any request that carries a session cookie answer 503: a session that cannot be checked is never let through.
+
+## Sign-in and the first owner
+
+- `/setup`: creates the company's first owner with the install code (`pnpm install:code`, see `packages/core/README.md`): code, name, email, password twice (12 to 128 characters, a proposal, counted as Better Auth counts them: `String.length`, UTF-16 code units, so "é" counts 1 and an emoji outside the Basic Multilingual Plane counts 2). It goes through the action registry and leaves its fact, then signs the owner in and opens `/two-factor`. It answers 404 once the company has its owner, or without a database or a company.
+  - It spends the code only for an owner who can sign in: the address must pass Better Auth's own rule (zod's `z.email()`, the same version Better Auth uses, plus 254 characters at most), the password its length, and sign-in must be configured with its tables in place (`assertAuthReady()`) before anything is written. Otherwise the form comes back with the reason and the code still works. Should sign-in still fail once the owner exists, the page sends the owner to `/sign-in`.
+  - The password is hashed (scrypt, deliberately slow) only after the code passed its cheap checks, so requests with a fake or spent code cost no hash.
+- `/sign-in`: email and password. There is no sign-up page or route.
+- `/two-factor`: where a signed-in person lands when their session needs the second factor: to enrol it, or to give its code. From S11 a password alone gives a full session when the person has not set up the second factor and none of their roles requires it; such a person may still open `/two-factor` to enrol by choice, with a link back.
+- `/sign-out`: a plain form POST from Weft's own origin (not a server action); it ends the session and opens `/sign-in`.
+- `/settings`: with a session that passed the second factor, the person changes their own password (current, new, repeat); on success every session closes and `/sign-in` opens. The owner also sees the thresholds of the lock and the accounts locked now, each with an unlock button (S09, see `packages/core/README.md`, "Lockout").
+- Lockout (S09): too many wrong passwords lock the account for a while; a locked account's right password gets the answer of a wrong one, and the sign-in page says that too many attempts block signing in for a while, to everyone.
+
+Who may reach what is decided in `lib/access.ts` and applied by the proxy (`proxy.ts`) before every page, route handler and server action, and by Better Auth itself: a plugin before every route under `/api/auth`, and a hook before every endpoint call, from HTTP or from the app's own code.
+
+- Better Auth's routes are closed unless listed: only `POST /sign-in/email`, `POST /sign-out` and `GET /get-session` exist; everything else (sign-up, password reset, account changes, unknown paths, `OPTIONS` on any of them) answers 404.
+- The Better Auth instance is private to `lib/auth.ts`. The app gets only the route handler, the session of a request, sign-in with a password and sign-out; the hook refuses the app's own calls to any other endpoint (404), and sign-in for a request that holds a session without a second factor (403).
+- Whether a request has a session is decided by Better Auth itself, with its own cookie parser and cookie name (`weft.session_token`, or `__Secure-weft.session_token` over https), so the access check and Better Auth never read the cookies differently. A request without the session cookie (no cookies, or only others such as the language) is anonymous at no cost and never asks the database, so pages such as `/stato` keep working for it while the database is down; a request with the session cookie that cannot be checked is refused with 503.
+- Pages and route handlers answer `GET`, `HEAD` and `POST` only; any other method, `OPTIONS` included, answers 405.
+- A restricted session reaches `/two-factor` and sign-out, and gets 403 everywhere else, every server action and the other Better Auth routes included. Each server action also checks it itself (`refuseRestricted()`). Whether a session is full or restricted is asked of the database on every request that carries one (`sessionStanding()` of `@weft/core`, S11): a role that starts to require the second factor restricts an open session at its next request, and a deactivated person's session is no session at all.
+- A visitor without a session (S12) opens only the public pages (`PUBLIC_PATHS`: `/`, `/sign-in`, `/forgot-password`, `/reset-password`, `/setup` and `/stato`), with their forms and server actions, and may post `/sign-out`. Any other page answers 303 to `/sign-in`, and any other post or server action 403, with a page that links to sign-in.
+- The trusted edge (S12, `lib/edge.ts`): when `WEFT_EDGE_SECRET` is set, every request must carry it in `x-weft-edge-secret`, or it is refused with 403 and an empty body before anything else runs: in the proxy for pages, route handlers, server actions and the build's files, and in the sign-in route itself for Better Auth's routes, every method included, before Better Auth runs (`authIngress()`): Better Auth checks its tables and counts the rate limit of the client address before any plugin, so a request that bypassed the edge must never reach it. The Better Auth plugin checks the edge again. The one answer before the check is Next.js's own redirect (308) of an address with a trailing slash, which carries only that address. The secret is required when `WEFT_BASE_URL` is not this computer (without it every request answers 503), and is compared in constant time.
+- The client address is read only from `x-weft-client-ip`, and only when there is an edge; with no edge Better Auth's IP tracking is off, so its in-memory rate limiter is off too and Weft's lockout in PostgreSQL is the only limit. Better Auth telemetry is off, and sign-in refuses to start (503) while `BETTER_AUTH_TELEMETRY` or `BETTER_AUTH_TELEMETRY_DEBUG` would turn it on.
+- `WEFT_BASE_URL` is read once for everything (`readBaseURL()` in `lib/edge.ts`): https, or http on this computer, with no user name or password, and only its origin is used, by sign-in, the reset links and the redirect to sign-in. While it is not valid, the redirect goes to the sign-in page of the request's own address.
+- A sign-in route that Better Auth answers with an error of its own (500, such as the store stopping in the middle of a sign-in) answers 503, as when sign-in cannot start.
+- Sign-in errors reach the server log as one of a fixed list of event names and approved codes only (`lib/log.ts`): the error's class name and code when they are in its explicit lists (Better Auth's codes, the PostgreSQL and Node.js codes sign-in can meet), "other" when they are not, and its HTTP status; never its message, details or stack. Better Auth logs through the same filter, keeping only the level of its lines.
+
+## Team settings (S10)
+
+`/settings` shows, under the language, the team of the company to the person of a full session, and to nobody else: its sites, its people, and the roles and sites of each person (`app/settings/team.tsx`). What it lists comes from the database as that person's roles let them see it (`readTeam()`, `readSites()`, `readRoles()` of `@weft/core`): a person no bundle reaches is not listed, and a field no bundle names is shown as not visible, never sent and hidden. The forms (add a site, add a person with a first password, set the roles, set the sites) appear only when the person's bundles cover them, as a convenience: each is a server action (`app/settings/actions.ts`) that refuses a restricted session or a visitor without a session (403, `requirePerson()`), then acts in the person's own name through the action registry, so the database admits it only when one bundle of their roles covers it, and leaves its fact. A refused form comes back with the reason (`?error=denied`, `name`, `email`, `taken`, `password`, `confirm`, `choice`, `failed`, `unavailable`), never with what was typed. A new person has no role and no site, so sees nothing until someone gives them some; they sign in with the first password and enrol the second factor like the owner.
+
+## Required second factor and deactivation (S11)
+
+The owner sees, in the team on `/settings`, whether each person is active and has the second factor, and the roles that require it, each with a switch (the owner role always requires it, so it has none). For each other person the owner may reset the second factor (the person is signed out and enrols again if a role requires it), deactivate them (every session closes, and sign-in answers as for a wrong password) or reactivate them. Each is a server action that acts in the owner's name through the action registry and leaves its fact; nobody can do these to themselves, and the company always keeps an active owner with the second factor (`?error=failed` otherwise). A person with a full session but no second factor sees, instead of the password form, a link to set the second factor up: changing the password needs a recent second factor (S09). See `packages/core/README.md`, "Required second factor and deactivation".
+
+## Status page
+
+`/stato` shows the PostgreSQL major version, how many of the shipped migrations the database applied, and whether row-level security is on: every business table has it enabled and forced, and the app's own connection cannot bypass it (not a superuser, no `BYPASSRLS`, not the table owner). It also shows the first line of the company's action log, "Weft installed" with its time in UTC, and nothing else of the log: the app's role cannot read audit rows. It runs on every request, in the language of the request.
+
+## Scripts
+
+- `pnpm dev`: start the development server.
+- `pnpm typecheck`: generate Next.js route types and run `tsc`.
+- `pnpm test`: unit tests (no database).
+- `pnpm test:db`: database tests; needs `DATABASE_URL` (see `packages/core/README.md`).
+- `pnpm test:browser`: browser tests in Chromium (`test/browser/*.browser.test.ts`; sealed unless named `*.public.browser.test.ts`), against the built app on `127.0.0.1:3100`; run `pnpm build` first. The smoke test opens the home page with the browser in Italian and checks the title, the heading and the main menu. The first-owner test is the demo of S06, S07 and S10: on a freshly migrated database it creates "Bottega Esempio", issues an install code, creates Marco on `/setup` and lands on `/two-factor`; it needs `WEFT_DATABASE_URL`, `WEFT_BUSINESS_DATABASE_URL`, `WEFT_COMPANY_ID` (a new uuid), `WEFT_AUTH_SECRET` and `WEFT_BASE_URL=http://127.0.0.1:3100`, and takes the owner's password from `WEFT_BROWSER_PASSWORD` (a random one when unset). It is a sealed browser test, as is every one that meets a credential: only `*.public.browser.test.ts` files approved in `scripts/public-browser-tests.mjs` (the smoke test, which runs with no `WEFT_` variable) publish anything, and `run-tests.mjs` keeps no trace, screenshot, video, report or `error-context.md` of a sealed test, pass or fail, and prints of it only outcomes, lines and fixed error codes. It types the code and the password without naming them in the log, and checks addresses and page errors without printing them (`test/browser/safe-expect.ts`); Playwright and the app it starts get only the environment they need (`scripts/run-tests.mjs`), and the reports keep only the commit SHA of the git and CI metadata. CI then searches the whole report, file names and contents, traces and the HTML report included, for install codes, recovery codes, tickets, session cookies and every secret of the job's environment (`scripts/scan-browser-artefact.mjs`), and uploads it only when that scan passes. Chromium is installed in CI only; see `CONTRIBUTING.md` to run it locally.
+- `pnpm serve:browser`: `next start` on `127.0.0.1`, used by the browser tests (the port comes from `PORT`).

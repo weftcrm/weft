@@ -1,0 +1,24 @@
+{
+  "name": "@weft/plugin-ui",
+  "version": "0.0.0",
+  "private": true,
+  "description": "UI components for Weft plugins. MIT licensed.",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src",
+    "LICENSE",
+    "README.md"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node ../../scripts/run-tests.mjs --class unit --require \"src/index.test.ts::@weft/plugin-ui offers exactly the first three building blocks\" --require \"src/parse.test.ts::parseBlock accepts a button and returns an equal copy\" --require \"src/parse.test.ts::parseBlock accepts a list and returns an equal copy\" --require \"src/parse.test.ts::parseBlock accepts a choice field and returns an equal copy\" --require \"src/parse.test.ts::parseBlock refuses an unknown component\" --require \"src/parse.test.ts::parseBlock refuses anything that is not a plain object\" --require \"src/parse.test.ts::parseBlock refuses unknown properties, so a block cannot carry styles, scripts or handlers\" --require \"src/parse.test.ts::parseBlock refuses accessors without calling them\" --require \"src/parse.test.ts::parseBlock refuses accessor entries in a list's items without calling them\" --require \"src/parse.test.ts::parseBlock refuses accessor entries in a choice's options without calling them\" --require \"src/parse.test.ts::parseBlock refuses extra properties on the items and options arrays\" --require \"src/parse.test.ts::parseBlock refuses arrays with empty slots without visiting them, however long\" --require \"src/parse.test.ts::parseBlock refuses array-like values that are not plain arrays\""
+  },
+  "devDependencies": {
+    "typescript": "6.0.3",
+    "vitest": "5.1.2"
+  }
+}

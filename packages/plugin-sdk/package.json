@@ -1,0 +1,28 @@
+{
+  "name": "@weft/plugin-sdk",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Kit for plugin authors: RPC client and in-process test harness. MIT licensed.",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src",
+    "LICENSE",
+    "README.md"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node ../../scripts/run-tests.mjs --class unit --require \"src/rpc.test.ts::plugin client sends the context token on every call and refuses an action id without a version\" --require \"src/rpc.test.ts::plugin client refuses a missing or non-string context token\" --require \"src/rpc.test.ts::test harness rejects a context token it did not issue\" --require \"src/rpc.test.ts::test harness awaits an async handler and turns a rejection into an error reply\""
+  },
+  "dependencies": {
+    "@weft/plugin-manifest": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "typescript": "6.0.3",
+    "vitest": "5.1.2"
+  }
+}

@@ -1,0 +1,14 @@
+# Weft
+
+> Weft is an open source, modular platform with AI at the centre, starting as a CRM: a small core every company needs, and plugins on top. This file lists every page of the Weft documentation, for AI assistants.
+
+## Docs
+
+- [Weft](/docs): What Weft is, what this version can do, and the list of pages.
+- [Install Weft](/docs/self-hosting/install): Requirements (Node.js 24, PostgreSQL 19 or 18), the four database roles, the settings by name, `pnpm db:provision` before `pnpm db:migrate`, creating the company with a short, resumable script (no command yet), the install code, the edge proxy and `WEFT_EDGE_SECRET`, the pages open before sign-in, and the `work` command.
+- [Sign in](/docs/accounts/sign-in): How the first owner is created with an install code, which pages open before sign-in, how people sign in and out, and how to change your password.
+- [Reset your password](/docs/accounts/password-reset): How a person sets a new password with a single-use link sent by email, and what the administrator needs for the mail to go out.
+- [Two-step sign-in](/docs/accounts/two-factor): Which roles require it, the code of an authenticator app (TOTP), the 10 single-use recovery codes, the lock after 5 wrong authenticator codes, and the owner's reset.
+- [Blocked sign-ins](/docs/accounts/lockout): What blocks an account after too many wrong attempts, the limits the owner can set, and how the owner lifts a block.
+- [Sites, roles and permissions](/docs/team/sites-roles-permissions): Sites, people, the five ready roles, which roles require two-step sign-in, the owner's reset, deactivation and reactivation, the rule that one single permission must cover a whole change, and how the fields a person reads of a record combine.
+- [Plugins](/docs/developers/plugins): The plugin card (format 2) and `weft plugin check`, the plugin SDK and the view blocks as contracts, and what is not there yet (no plugin host).

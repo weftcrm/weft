@@ -1,0 +1,167 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// The privileges the migrations grant to each runtime role, and nothing else. The
+// runtime connection check (session.ts) refuses a connection whose role holds any
+// other privilege on an object of its database, or when PUBLIC holds one, so an
+// excess grant such as TRUNCATE (which row-level security does not govern) never
+// reaches the app.
+//
+// Keep this list in step with the migrations: a migration that grants a runtime
+// role something new adds it here. A database test compares a freshly migrated
+// database with this list, both ways.
+//
+// Each entry is "<kind> <schema>.<object>[.<column>]: <PRIVILEGE>", where kind is
+// table, view, materialized view, sequence, foreign table, column or function. A
+// column entry is a column-level grant, such as UPDATE (name).
+import { BUSINESS_ROLE, JOBS_ROLE, RUNTIME_ROLE } from "./roles.ts";
+
+const READ_MIGRATIONS = [
+  "table weft_meta.schema_migrations: SELECT",
+  "function weft.current_company_id(): EXECUTE",
+];
+
+export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Object.freeze({
+  [RUNTIME_ROLE]: Object.freeze([
+    ...READ_MIGRATIONS,
+    // 0002_companies
+    "table weft.companies: SELECT",
+    "table weft.companies: INSERT",
+    "column weft.companies.name: UPDATE",
+    // 0003_sites: none since 0011_grants, which revokes them. Sites are read
+    // and changed only through the functions of the business role.
+    // 0004_audit: the app holds no privilege on the log's tables. It asks the
+    // registry of the database whether it admits a call, writes facts only
+    // through the audit writer, and reads nothing of the log but the
+    // installation time.
+    "function weft.admit_action(p_actor_kind text, p_actor_name text, p_action_id text, p_action_version integer, p_target_kind text, p_target_id uuid): EXECUTE",
+    "function weft.record_action(p_call_id uuid, p_outcome text, p_actor_kind text, p_actor_name text, p_via text, p_action_id text, p_action_version integer, p_target_kind text, p_target_id uuid, p_body jsonb): EXECUTE",
+    "function weft.installed_at(): EXECUTE",
+    // 0005_owner: the sign-in tables, outside tenant policies. People and their
+    // password accounts are only created (by the owner action), never changed
+    // or removed by the app yet; sessions are opened, refreshed and closed.
+    "table weft_auth.users: SELECT",
+    "table weft_auth.users: INSERT",
+    "table weft_auth.accounts: SELECT",
+    "table weft_auth.accounts: INSERT",
+    "table weft_auth.sessions: SELECT",
+    "table weft_auth.sessions: INSERT",
+    "table weft_auth.sessions: UPDATE",
+    "table weft_auth.sessions: DELETE",
+    // 0005_owner: install codes, by hash; issued, revoked and used.
+    "table weft.install_codes: SELECT",
+    "column weft.install_codes.company_id: INSERT",
+    "column weft.install_codes.code_hash: INSERT",
+    "column weft.install_codes.expires_at: INSERT",
+    "column weft.install_codes.revoked_at: UPDATE",
+    "column weft.install_codes.used_at: UPDATE",
+    "column weft.install_codes.owner_user_id: UPDATE",
+    // 0006_jobs: the app writes the pending attempt and the outbox, reconciles
+    // one call it gave up on, and reads the latest ping. It holds no table
+    // privilege on any of them.
+    "function weft.open_action_attempt(p_call_id uuid, p_actor_kind text, p_actor_name text, p_via text, p_action_id text, p_action_version integer, p_target_kind text, p_target_id uuid, p_owner text, p_lease_seconds integer): EXECUTE",
+    "function weft.touch_action_attempt(p_call_id uuid, p_lease_seconds integer): EXECUTE",
+    "function weft.close_action_attempt(p_call_id uuid): EXECUTE",
+    "function weft.reconcile_action_attempt(p_call_id uuid): EXECUTE",
+    "function weft.append_outbox(p_kind text, p_payload jsonb): EXECUTE",
+    "function weft.append_effect(p_effect_key text, p_payload jsonb): EXECUTE",
+    "function weft.latest_ping(): EXECUTE",
+    // 0007_two_factor: enrolment marks the person and keeps the sealed secret and
+    // the hashes of the recovery codes; a sign-in step records the step accepted,
+    // the count of wrong codes, the lock and a used recovery code. Nothing of the
+    // second factor is removed by the app.
+    "column weft_auth.users.two_factor_enabled: UPDATE",
+    "column weft_auth.users.updated_at: UPDATE",
+    "table weft_auth.two_factors: SELECT",
+    "table weft_auth.two_factors: INSERT",
+    "column weft_auth.two_factors.last_step: UPDATE",
+    "column weft_auth.two_factors.failed_attempts: UPDATE",
+    "column weft_auth.two_factors.locked_at: UPDATE",
+    "table weft_auth.recovery_codes: SELECT",
+    "table weft_auth.recovery_codes: INSERT",
+    "column weft_auth.recovery_codes.used_at: UPDATE",
+    // 0008_password_reset: a reset spends the link, revokes any other, sets the
+    // password, raises the credential version and closes the sessions. The app
+    // issues no link (the worker does, below), changes no hash, expiry or
+    // version of a link, and removes none.
+    "table weft_auth.password_resets: SELECT",
+    "column weft_auth.password_resets.used_at: UPDATE",
+    "column weft_auth.password_resets.revoked_at: UPDATE",
+    "column weft_auth.users.credential_version: UPDATE",
+    "column weft_auth.accounts.password: UPDATE",
+    "column weft_auth.accounts.updated_at: UPDATE",
+    // 0009_lockout: the app reads the thresholds and who is locked; it counts a
+    // failure, queues a reset request within the budget of its address, and
+    // carried out the owner's unlock and thresholds until 0012_grants_followup
+    // gave them to the business role; each function is bound to an admitted
+    // call of its action and its fact.
+    "table weft_auth.lockout_settings: SELECT",
+    "table weft_auth.account_locks: SELECT",
+    "function weft.record_sign_in_failure(p_call_id uuid, p_email_hash bytea, p_user_id uuid, p_credential_version integer): EXECUTE",
+    "function weft.record_secret_failure(p_call_id uuid, p_user_id uuid, p_check text, p_session_token text): EXECUTE",
+    "function weft.request_password_reset(p_call_id uuid, p_email_hash bytea, p_locale text, p_link text): EXECUTE",
+    // 0013_required_second_factor: what a session is now (full, restricted or
+    // none), from the person and their roles, asked on every request that
+    // carries one. Nothing on whether a person is active: only the team
+    // functions of the business role change it.
+    "function weft.session_standing(p_token text): EXECUTE",
+  ]),
+  [JOBS_ROLE]: Object.freeze([
+    ...READ_MIGRATIONS,
+    "table weft.companies: SELECT",
+    // 0006_jobs: the worker reaches the queue only through these functions.
+    "function weft.reconcile_expired_attempts(): EXECUTE",
+    "function weft.dispatch_outbox(p_limit integer): EXECUTE",
+    "function weft.claim_job(p_owner text, p_lease_seconds integer): EXECUTE",
+    "function weft.finish_job(p_id uuid, p_owner text, p_attempt integer, p_state text, p_error text): EXECUTE",
+    "function weft.sweep_jobs(p_backoff interval): EXECUTE",
+    "function weft.unlock_effect(p_id uuid): EXECUTE",
+    "function weft.record_ping(p_job_id uuid): EXECUTE",
+    "function weft.claim_effect(p_owner text, p_lease_seconds integer): EXECUTE",
+    "function weft.finish_effect(p_id uuid, p_owner text, p_claim_token uuid, p_state text, p_message_id text): EXECUTE",
+    "function weft.hold_effect(p_id uuid, p_owner text, p_claim_token uuid): EXECUTE",
+    "function weft.abandon_effect(p_id uuid, p_owner text, p_claim_token uuid): EXECUTE",
+    "function weft.sweep_effects(): EXECUTE",
+    "function weft.insert_schedule(p_kind text, p_payload jsonb, p_tz text, p_misfire_policy text, p_next_run_at timestamp with time zone, p_interval_seconds integer): EXECUTE",
+    "function weft.lock_effect(p_id uuid): EXECUTE",
+    "function weft.set_schedule_state(p_id uuid, p_state text): EXECUTE",
+    "function weft.fire_schedules(p_grace interval): EXECUTE",
+    // 0008_password_reset: the job of a reset request issues the link and
+    // writes its mail, only through this function.
+    "function weft.issue_password_reset(p_job_id uuid, p_owner text, p_attempt integer, p_reset_id uuid, p_token_hash bytea, p_valid_minutes integer, p_max_age_minutes integer): EXECUTE",
+  ]),
+  // 0011_grants: what the app reads and changes for a person. No table: the
+  // role proves the person's session, reads only through the functions that
+  // answer for that person, changes the team only through its admitted
+  // actions, and reaches the action log only through the functions of the
+  // person, never through those of the system (0004, 0006).
+  [BUSINESS_ROLE]: Object.freeze([
+    "function weft.prove_session(p_token text): EXECUTE",
+    "function weft.my_bundles(): EXECUTE",
+    "function weft.team_members(): EXECUTE",
+    "function weft.sites_for(): EXECUTE",
+    "function weft.roles_for(): EXECUTE",
+    "function weft.team_create_site(p_call uuid, p_site uuid, p_name text): EXECUTE",
+    "function weft.team_create_person(p_call uuid, p_person uuid, p_name text, p_email text, p_password_hash text): EXECUTE",
+    "function weft.team_set_roles(p_call uuid, p_person uuid, p_roles uuid[]): EXECUTE",
+    "function weft.team_set_sites(p_call uuid, p_person uuid, p_sites uuid[]): EXECUTE",
+    "function weft.admit_person_action(p_action_id text, p_action_version integer, p_target_kind text, p_target_id uuid): EXECUTE",
+    "function weft.open_person_attempt(p_call_id uuid, p_via text, p_action_id text, p_action_version integer, p_target_kind text, p_target_id uuid, p_owner text, p_lease_seconds integer): EXECUTE",
+    "function weft.touch_person_attempt(p_call_id uuid, p_lease_seconds integer): EXECUTE",
+    "function weft.finish_person_call(p_call_id uuid, p_body jsonb): EXECUTE",
+    "function weft.fail_person_call(p_call_id uuid, p_owner text): EXECUTE",
+    // 0012_grants_followup: the owner's lockout settings (S09), for a person
+    // whose bundle covers them. The runtime role no longer runs them.
+    "function weft.manages_lockout(): EXECUTE",
+    "function weft.lockout_settings_for(): EXECUTE",
+    "function weft.locked_accounts_for(): EXECUTE",
+    "function weft.unlock_person_account(p_call_id uuid, p_user_id uuid): EXECUTE",
+    "function weft.change_person_lockout_settings(p_call_id uuid, p_max_failures integer, p_window_minutes integer, p_lock_minutes integer): EXECUTE",
+    // 0013_required_second_factor: who is active and has a second factor,
+    // which roles require it, and the owner's changes of those.
+    "function weft.team_access(): EXECUTE",
+    "function weft.role_second_factor(): EXECUTE",
+    "function weft.team_reset_second_factor(p_call uuid, p_person uuid): EXECUTE",
+    "function weft.team_deactivate_person(p_call uuid, p_person uuid): EXECUTE",
+    "function weft.team_reactivate_person(p_call uuid, p_person uuid): EXECUTE",
+    "function weft.team_set_role_second_factor(p_call uuid, p_role uuid, p_required boolean): EXECUTE",
+  ]),
+});

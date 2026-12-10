@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+"use server";
+// Signs in with email and password. The session this opens has not passed the
+// second factor. When it needs one (the person enrolled one, or a role of
+// theirs requires it, S11), the person goes to the second-factor page next: to
+// enrol the code of an authenticator app, or to type its code (S07). Otherwise
+// the session is a full one and the person goes to the home page.
+// Every refusal reads the same, so the form does not tell which accounts exist.
+import { isAPIError } from "better-auth/api";
+import { headers } from "next/headers";
+import { redirect } from "next/navigation";
+import { ENROLMENT_PATH, SIGN_IN_PATH } from "../../lib/access";
+import { signInWithPassword } from "../../lib/auth";
+import { readSignInForm, type SignInError } from "../../lib/forms";
+import { logEvent } from "../../lib/log";
+import { refuseRestricted } from "../../lib/visitor";
+
+const refused = (error: SignInError): never => redirect(`${SIGN_IN_PATH}?error=${error}`);
+
+export async function signIn(form: FormData): Promise<void> {
+  const requestHeaders = await headers();
+  await refuseRestricted(requestHeaders);
+  const credentials = readSignInForm(form);
+  if (credentials === undefined) return refused("credentials");
+
+  let full = false;
+  try {
+    full = (await signInWithPassword(credentials, requestHeaders)).standing === "full";
+  } catch (error) {
+    // Better Auth answers wrong credentials with a 4xx APIError; anything else
+    // (no database, no configuration) is a service that cannot sign in now.
+    if (isAPIError(error) && Number(error.statusCode) < 500) return refused("credentials");
+    logEvent("sign-in.unavailable", error);
+    return refused("unavailable");
+  }
+  redirect(full ? "/" : ENROLMENT_PATH);
+}

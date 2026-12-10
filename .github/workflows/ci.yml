@@ -1,0 +1,372 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# Cancel a run when a newer commit arrives on the same branch or pull request.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Lint, typecheck, unit tests, licences
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Lint (Biome)
+        run: pnpm lint
+      - name: Licence boundary and SPDX headers
+        run: pnpm check:licenses
+      - name: Typecheck
+        run: pnpm typecheck
+      - name: Unit tests
+        run: pnpm test
+
+  postgres:
+    name: PostgreSQL ${{ matrix.postgres }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        # 19 is the default; every test also runs on 18.
+        postgres: ["19", "18"]
+    services:
+      postgres:
+        image: postgres:${{ matrix.postgres }}
+        env:
+          # Throwaway CI database, reachable only from this job: no password needed.
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: weft_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://postgres@localhost:5432/weft_test
+      PG_MAJOR: ${{ matrix.postgres }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Database tests
+        run: pnpm test:db
+
+  # The sealed browser tests: the ones that sign in or may meet a credential,
+  # against this job's PostgreSQL and the app built here, with the secrets made
+  # for this run. The published (public) browser test never runs here: it runs
+  # in "browser-public", in a sandbox. Nothing of the sealed tests leaves the
+  # job (scripts/run-tests.mjs keeps none of their results), so this job keeps
+  # no artefact. The code of the checkout runs here with those secrets by
+  # design (it is the app under test): what is checked from the trusted copy
+  # is the list of approved sealed tests, before the checkout runs.
+  browser:
+    name: Browser tests, PostgreSQL ${{ matrix.postgres }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ["19", "18"]
+    services:
+      postgres:
+        image: postgres:${{ matrix.postgres }}
+        env:
+          # Throwaway CI database, reachable only from this job: no password needed.
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # The sealed browser tests only (scripts/run-tests.mjs).
+      WEFT_BROWSER_RUNS: sealed
+    steps:
+      # The checkout under test, with its history: the trusted commit is read
+      # from it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # The trusted copy (see "browser-public" for the same step).
+      - name: Export the trusted copy
+        id: trusted
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSHED_SHA: ${{ github.sha }}
+          REQUIRED: >-
+            scripts/browser-inventory.mjs scripts/script-words.mjs scripts/test-classes.mjs
+            apps/web/package.json
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = pull_request ]; then
+            sha="$BASE_SHA"
+            what="the base commit of the pull request"
+          else
+            sha="$PUSHED_SHA"
+            what="the pushed commit"
+          fi
+          if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || ! git cat-file -e "$sha^{commit}"; then
+            echo "::error title=No trusted commit::the trusted commit '$sha' is not in the checkout's history"
+            exit 1
+          fi
+          dir="$(mktemp -d "$RUNNER_TEMP/weft-trusted.XXXXXX")"
+          if [ ! -d "$dir" ] || [ -L "$dir" ]; then
+            echo "::error title=No trusted folder::$dir is not a new folder"
+            exit 1
+          fi
+          git archive --format=tar "$sha" | tar -x -C "$dir"
+          for file in $REQUIRED; do
+            if [ ! -f "$dir/$file" ] || [ -L "$dir/$file" ]; then
+              echo "::error title=Trusted harness incomplete::$file is not a file of the trusted commit $sha; nothing falls back to the checkout's copy"
+              exit 1
+            fi
+          done
+          node_version="$(cat "$dir/.node-version" 2>/dev/null || true)"
+          if ! [[ "$node_version" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]]; then
+            echo "::error title=Trusted harness incomplete::.node-version of the trusted commit $sha is not a Node.js version"
+            exit 1
+          fi
+          echo "The trusted copy: $what, commit $sha, exported to $dir"
+          {
+            echo "dir=$dir"
+            echo "sha=$sha"
+            echo "node-version=$node_version"
+            echo "package-json=$(realpath --relative-to="$GITHUB_WORKSPACE" "$dir/package.json")"
+          } >>"$GITHUB_OUTPUT"
+      # Before anything of the checkout runs or is read by a tool (pnpm's
+      # setup and the store cache below read it): it must still require every
+      # sealed browser test the trusted copy requires, so a pull request
+      # cannot narrow the sealed suite through its own manifest. The trusted
+      # check runs on the runner's own Node.js. Changes to the harness the
+      # sealed run relies on are named as warnings.
+      - name: Check the approved sealed browser tests
+        env:
+          TRUSTED: ${{ steps.trusted.outputs.dir }}
+        run: |
+          node "$TRUSTED/scripts/browser-inventory.mjs" sealed --trusted "$TRUSTED" --checkout "$GITHUB_WORKSPACE"
+          rm -rf "$TRUSTED"
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # The test-script guard, before the secrets of the run exist: among its
+      # checks, nothing of the checkout may run when pnpm starts the suite.
+      - name: Check the test scripts and the published browser tests
+        id: guard
+        run: node scripts/check-test-scripts.mjs
+      # Browsers are installed here only: never by pnpm install, never on a developer machine.
+      - name: Install Chromium for Playwright
+        run: pnpm --filter @weft/web exec playwright install --with-deps --only-shell chromium
+      # The app under test runs against this job's PostgreSQL, set up as an install would.
+      - name: Create the Weft database and apply the migrations
+        run: |
+          WEFT_ADMIN_DATABASE_URL=postgres://postgres@localhost:5432/postgres WEFT_DATABASE_NAME=weft pnpm db:provision
+          WEFT_MIGRATOR_DATABASE_URL=postgres://weft_migrator@localhost:5432/weft pnpm db:migrate
+      - name: Build the web app
+        run: pnpm --filter @weft/web build
+      # Everything the sealed tests are given: the app's database and address, a
+      # sign-in secret and the fixture owner's password, made for this run only
+      # and masked in the log, and the uuid of the company the first-owner demo
+      # sets up.
+      - name: Configure the browser suite for this run
+        run: |
+          echo "WEFT_DATABASE_URL=postgres://weft_runtime@localhost:5432/weft" >> "$GITHUB_ENV"
+          echo "WEFT_BUSINESS_DATABASE_URL=postgres://weft_business@localhost:5432/weft" >> "$GITHUB_ENV"
+          echo "WEFT_BASE_URL=http://127.0.0.1:3100" >> "$GITHUB_ENV"
+          secret="$(openssl rand -hex 32)"
+          echo "::add-mask::$secret"
+          echo "WEFT_AUTH_SECRET=$secret" >> "$GITHUB_ENV"
+          password="$(openssl rand -hex 16)"
+          echo "::add-mask::$password"
+          echo "WEFT_BROWSER_PASSWORD=$password" >> "$GITHUB_ENV"
+          echo "WEFT_COMPANY_ID=$(cat /proc/sys/kernel/random/uuid)" >> "$GITHUB_ENV"
+      - name: Browser tests
+        run: pnpm test:browser
+
+  # The public browser test (S05: the home page). The checkout under test is
+  # only data here: its dependencies are installed, and its app built and
+  # served, inside sandboxes (scripts/public-browser-sandbox.sh) as a user of
+  # their own, in a private root with no file, socket or process of the
+  # runner, with no variable of the job. The install is given only the
+  # dependency inputs and reaches only the registry; while the app runs, there
+  # is no network but its own loopback. The verdict comes from a trusted
+  # probe: the smoke test, Playwright and Chromium of the trusted copy, run as
+  # another user against that app, and passes only when the build, the app,
+  # the probe and its report all pass. Everything that runs on the runner or
+  # decides the result (the launcher, the dependency inputs, the probe, the
+  # report collector, the verdict, the scan) comes from the trusted copy, not
+  # from the checkout. The job holds no secret of the app, no database, no
+  # sealed app and no cache shared with other jobs; its token can only read
+  # the repository, and no checkout keeps it.
+  browser-public:
+    name: Public browser test, sandboxed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    env:
+      # Where the trusted Playwright installs Chromium, which the probe reads.
+      PLAYWRIGHT_BROWSERS_PATH: /opt/weft-sandbox/tools/browsers
+    steps:
+      # The checkout under test: data only, staged for the sandboxes. Its
+      # history holds the trusted commit.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # The trusted copy of the repository, which decides this job: the base
+      # commit of the pull request, or the commit pushed to main, exported from
+      # git into a new folder of the runner's temporary folder, outside the
+      # checkout, so no path of the checkout can redirect it. Every file of
+      # the harness must be in it; nothing falls back to the checkout's copy.
+      # There is no exception: a pull request's own head never decides it,
+      # so a change to the harness takes effect only once it is on main.
+      - name: Export the trusted copy
+        id: trusted
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSHED_SHA: ${{ github.sha }}
+          REQUIRED: >-
+            scripts/public-browser-sandbox.sh scripts/collect-browser-report.py
+            scripts/browser-inventory.mjs scripts/script-words.mjs scripts/test-classes.mjs
+            scripts/browser-dependency-inputs.mjs scripts/public-browser-probe.config.mjs
+            scripts/scan-browser-artefact.mjs
+            tooling/test-guards/fixtures/public-browser-sandbox/hostile-workload.sh
+            package.json pnpm-lock.yaml apps/web/package.json tooling/test-guards/package.json
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = pull_request ]; then
+            sha="$BASE_SHA"
+            what="the base commit of the pull request"
+          else
+            sha="$PUSHED_SHA"
+            what="the pushed commit"
+          fi
+          if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || ! git cat-file -e "$sha^{commit}"; then
+            echo "::error title=No trusted commit::the trusted commit '$sha' is not in the checkout's history"
+            exit 1
+          fi
+          dir="$(mktemp -d "$RUNNER_TEMP/weft-trusted.XXXXXX")"
+          if [ ! -d "$dir" ] || [ -L "$dir" ]; then
+            echo "::error title=No trusted folder::$dir is not a new folder"
+            exit 1
+          fi
+          git archive --format=tar "$sha" | tar -x -C "$dir"
+          for file in $REQUIRED; do
+            if [ ! -f "$dir/$file" ] || [ -L "$dir/$file" ]; then
+              echo "::error title=Trusted harness incomplete::$file is not a file of the trusted commit $sha; nothing falls back to the checkout's copy"
+              exit 1
+            fi
+          done
+          node_version="$(cat "$dir/.node-version" 2>/dev/null || true)"
+          if ! [[ "$node_version" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]]; then
+            echo "::error title=Trusted harness incomplete::.node-version of the trusted commit $sha is not a Node.js version"
+            exit 1
+          fi
+          echo "The trusted copy: $what, commit $sha, exported to $dir"
+          {
+            echo "dir=$dir"
+            echo "sha=$sha"
+            echo "node-version=$node_version"
+            echo "package-json=$(realpath --relative-to="$GITHUB_WORKSPACE" "$dir/package.json")"
+          } >>"$GITHUB_OUTPUT"
+      - name: Set up the sandbox's users and the trusted harness
+        env:
+          TRUSTED: ${{ steps.trusted.outputs.dir }}
+        run: bash "$TRUSTED/scripts/public-browser-sandbox.sh" setup "$TRUSTED"
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          # Outside the runner's home; the version the trusted copy names
+          # (the action reads this path from the workspace's folder).
+          dest: /opt/weft-sandbox/tools/pnpm
+          package_json_file: ${{ steps.trusted.outputs.package-json }}
+      # No cache: nothing this job writes is read by another job.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ steps.trusted.outputs.node-version }}
+      # The trusted copy's dependencies (no lifecycle script) and Chromium,
+      # installed by its own Playwright; then root's and read-only.
+      - name: Install the trusted harness and Chromium
+        run: bash /opt/weft-sandbox/harness/scripts/public-browser-sandbox.sh harness
+      # A listener made reachable on purpose must stop the sandbox before any
+      # workload, and a hostile workload must neither reach the log nor pass.
+      - name: Self-test of the sandbox
+        run: bash /opt/weft-sandbox/harness/scripts/public-browser-sandbox.sh selftest
+      # The sandboxes: the check (the step fails if a connection it must not
+      # open succeeds, or the private root holds more than its allowlist), the
+      # install, the build, the app, the trusted probe; then the report is
+      # copied out, or nothing is. Outputs: export (ok when the report was
+      # copied) and verdict (passed only when the build exited 0, the app
+      # answered, the probe exited 0 and its report holds every approved
+      # public test passed).
+      - name: Public browser test, in the sandbox
+        id: sandbox
+        run: bash /opt/weft-sandbox/harness/scripts/public-browser-sandbox.sh run
+      # As a second layer, pass or fail, the copied report is searched for
+      # install codes, recovery codes, tickets, session cookies and every
+      # secret of this job's environment, in file names and contents, inside
+      # traces and the HTML report too. Any finding, or any error of the scan,
+      # fails this step.
+      - name: Keep credentials out of the browser report
+        id: scan
+        if: ${{ !cancelled() && steps.sandbox.outputs.export == 'ok' }}
+        working-directory: /opt/weft-sandbox/harness
+        run: node scripts/scan-browser-artefact.mjs "$RUNNER_TEMP/weft-browser-report/"
+      # The probe's screenshots, traces and HTML report, with the end of each
+      # sandbox log, kept whether the test passed or not, and only once the
+      # trusted copy-out and the scan above have both succeeded.
+      - name: Keep the browser report
+        if: ${{ !cancelled() && steps.sandbox.outputs.export == 'ok' && steps.scan.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-tests-public
+          path: ${{ runner.temp }}/weft-browser-report/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 30
+      # The verdict of the trusted probe: every approved public test passed,
+      # none skipped or missing.
+      - name: Public browser test result
+        if: ${{ !cancelled() }}
+        env:
+          VERDICT: ${{ steps.sandbox.outputs.verdict }}
+        run: |
+          if [ "$VERDICT" != passed ]; then
+            echo "The trusted probe did not pass (verdict: ${VERDICT:-none}); see the step above and the browser-tests-public artefact."
+            exit 1
+          fi
+          echo "The trusted probe passed: every approved public browser test passed."

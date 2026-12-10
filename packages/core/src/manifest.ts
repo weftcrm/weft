@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// The migrations this code ships, compiled in, so that the app can tell how many
+// migrations exist (and whether the database applied the same ones) without
+// reading files at run time. A unit test and the migrate command check that this
+// list matches packages/core/migrations exactly; when they differ, they print the
+// entry to add.
+
+export interface MigrationEntry {
+  version: number;
+  name: string;
+  /** SHA-256 of the file, in hex. */
+  checksum: string;
+}
+
+export const MIGRATIONS: readonly MigrationEntry[] = Object.freeze([
+  {
+    version: 1,
+    name: "0001_foundation",
+    checksum: "185816667902140139624cc6ff21fc4ef947c203d4ceda746b3ac7aa207dbf4b",
+  },
+  {
+    version: 2,
+    name: "0002_companies",
+    checksum: "3a4c1039e256431d72a9a10ab7bda2381f118e7abbcdf8d9aa941fb2f15d4421",
+  },
+  {
+    version: 3,
+    name: "0003_sites",
+    checksum: "511fd5038f7692f603fd12fa9392470f8496b7a6469b84a401e66888eecfb09f",
+  },
+  {
+    version: 4,
+    name: "0004_audit",
+    checksum: "d2435c49c3b5d6fe04dec7c78d765a07e1db2918b23009a7275a875701688c0f",
+  },
+  {
+    version: 5,
+    name: "0005_owner",
+    checksum: "59dbe925b93b9ff18ec60d48f946d40759a71367b63d1df79cab763aa1575e57",
+  },
+  {
+    version: 6,
+    name: "0006_jobs",
+    checksum: "1ed134f2a52a5a3df3c1a3ee69f89040bd87d7d6ac07120cf8c146636aabd203",
+  },
+  {
+    version: 7,
+    name: "0007_two_factor",
+    checksum: "72407131d90c6376f0b3509c4b457d508f109173845b979f2a946638946b05c1",
+  },
+  {
+    version: 8,
+    name: "0008_password_reset",
+    checksum: "50dc827448fcaaa8daef26258afc7b570cc8245e990cc597b1913b38d333c336",
+  },
+  {
+    version: 9,
+    name: "0009_lockout",
+    checksum: "cf7300d6d08291e8bf442fbe54d32c5838f9b3d9c57692d740d970a6628f5d77",
+  },
+  {
+    version: 10,
+    name: "0010_lockout_followup",
+    checksum: "c25a6106807dbf4eb178c8506858dea3bea91fe32377940b02a7efd3163ed360",
+  },
+  {
+    version: 11,
+    name: "0011_grants",
+    checksum: "e69dbe932b43e591288048ac526e60638151c4018515205b53ae582b6b047640",
+  },
+  {
+    version: 12,
+    name: "0012_grants_followup",
+    checksum: "7af68cb44585d7a0d103a0599a6c742c4740c14289dd04ca04eb470ef4da19bb",
+  },
+  {
+    version: 13,
+    name: "0013_required_second_factor",
+    checksum: "f667b0153b87e527d0b6cde26a2d8f00e1dcf8e07131cf961b2362c02daa052e",
+  },
+]);

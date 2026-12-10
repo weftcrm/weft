@@ -1,0 +1,38 @@
+---
+title: Weft
+description: What Weft is, what this version can do, and the list of pages.
+---
+
+# Weft
+
+Weft is an open source, modular platform with AI at the centre, starting as a CRM. It has a small core that every company needs, and plugins on top for the rest. Anyone can write a plugin. Every change the core makes to the company's data, such as creating the first owner or setting a person's roles, is an action with a fixed name and version, and leaves a record in the company's action log.
+
+Weft needs only the app and a PostgreSQL database. Mail, such as password reset links, also needs the `work` command and an SMTP server (see [Install Weft](/docs/self-hosting/install)).
+
+## What this version can do
+
+This is an early version. Today Weft has:
+
+- the setup of a company's first owner, with a one-time install code;
+- sign-in with email and password, and two-step sign-in with an authenticator app and recovery codes, required by the roles that need it;
+- password reset by email;
+- a lock on accounts after too many wrong attempts, which the owner can set and lift;
+- sites, people and roles, and permissions that decide what each person sees and changes; the owner can reset a person's two-step sign-in, and deactivate or reactivate a person;
+- a status page, `/stato`, that shows whether the database is ready;
+- the plugin card format and the command that checks and explains a card.
+
+Not there yet: contacts and the agenda (their sections are empty), the AI layer and MCP, and installing or running plugins.
+
+The interface is in English and Italian. Weft follows the language of the browser, and uses English when the browser asks for neither. In **Settings**, a person can pick the language; Weft remembers that choice in that browser.
+
+## Pages
+
+- [Install Weft](/docs/self-hosting/install): requirements, database roles, settings and commands.
+- [Sign in](/docs/accounts/sign-in): signing in, the first owner, signing out and changing your password.
+- [Reset your password](/docs/accounts/password-reset): the email link that sets a new password.
+- [Two-step sign-in](/docs/accounts/two-factor): who must use it, the authenticator app, the recovery codes and the owner's reset.
+- [Blocked sign-ins](/docs/accounts/lockout): what blocks an account, for how long, and how the owner lifts it.
+- [Sites, roles and permissions](/docs/team/sites-roles-permissions): the team, the five ready roles, what each can see and change, and deactivating a person.
+- [Plugins](/docs/developers/plugins): the plugin card, `weft plugin check` and the plugin SDK.
+
+The same list, for AI assistants, is in [llms.txt](/llms.txt).

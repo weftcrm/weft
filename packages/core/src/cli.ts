@@ -1,0 +1,180 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Database commands. Connection strings come only from the environment and are
+// never printed.
+//
+//   provision  creates the roles and the database, or checks existing ones.
+//              WEFT_ADMIN_DATABASE_URL: a superuser (the only supported bootstrap)
+//              WEFT_DATABASE_NAME: the database to create, for example "weft"
+//   migrate    applies the shipped migrations.
+//              WEFT_MIGRATOR_DATABASE_URL: weft_migrator on that database
+//   install-code
+//              issues the one-time code that creates the company's first owner
+//              on the setup page, and shows it in the terminal of the installer.
+//              It is written only to a terminal, never to a pipe or a file, so
+//              no redirect or pipe can capture it. A terminal that records its
+//              session can still keep it: use one that does not. Issuing a new
+//              code revokes the one before.
+//              WEFT_DATABASE_URL: weft_runtime on that database
+//              WEFT_COMPANY_ID: the company, which must exist
+//   enqueue-ping  writes one core.ping event.
+//              WEFT_DATABASE_URL: weft_runtime
+//              WEFT_COMPANY_ID: the company
+//   work [--once] [--stop-after-claim] [--lease-seconds=N] [--backoff=INTERVAL]
+//              [--interval-ms=N]
+//              repeats until SIGINT or SIGTERM. --once is a single pass.
+//              A lease of 0 seconds claims and does not finish. The resume pass
+//              of the restart demo uses --backoff='0 seconds' so the swept job
+//              is available at once. A transient database error does not end
+//              the repeating worker. After each pass it sends the pending mail
+//              (S08); it refuses to start when a mail setting is missing,
+//              naming the setting and never printing a value.
+//              WEFT_JOBS_DATABASE_URL: weft_jobs
+//              WEFT_COMPANY_ID: the company
+//              WEFT_SMTP_HOST, WEFT_SMTP_PORT, WEFT_SMTP_USER, WEFT_SMTP_PASSWORD,
+//              WEFT_SMTP_FROM: the mail server (src/mail/settings.ts)
+//              WEFT_MAIL_ALLOWLIST: the exact addresses mail may go to
+//              WEFT_AUTH_SECRET: the sign-in secret, for the reset links
+import pg from "pg";
+import { createPool } from "./index.ts";
+import { deliverPendingEffects, enqueuePing, runOnce, runWorker } from "./jobs.ts";
+import { mailFromEnvironment } from "./mail/worker.ts";
+import { migrate } from "./migrate.ts";
+import { loadShippedMigrations } from "./migration-files.ts";
+import { CompanySetUpError, INSTALL_CODE_VALID_HOURS, issueInstallCode } from "./owner.ts";
+import { JOBS_ROLE, provisionDatabase, provisionRoles, ROLES } from "./roles.ts";
+
+function requireEnv(name: string): string {
+  const value = process.env[name];
+  if (!value) throw new Error(`${name} is not set`);
+  return value;
+}
+
+async function withClient<T>(url: string, work: (client: pg.Client) => Promise<T>): Promise<T> {
+  const client = new pg.Client({ connectionString: url, application_name: "weft-cli" });
+  await client.connect();
+  try {
+    return await work(client);
+  } finally {
+    await client.end();
+  }
+}
+
+async function main(command: string | undefined): Promise<void> {
+  switch (command) {
+    case "provision": {
+      const url = requireEnv("WEFT_ADMIN_DATABASE_URL");
+      const database = requireEnv("WEFT_DATABASE_NAME");
+      await withClient(url, async (admin) => {
+        await provisionRoles(admin);
+        await provisionDatabase(admin, database);
+      });
+      console.log(`Roles ${ROLES.join(", ")} and database "${database}" are ready.`);
+      return;
+    }
+    case "migrate": {
+      const url = requireEnv("WEFT_MIGRATOR_DATABASE_URL");
+      const migrations = await loadShippedMigrations();
+      const result = await withClient(url, (client) => migrate(client, migrations));
+      const total = result.alreadyApplied + result.applied.length;
+      console.log(
+        result.applied.length === 0
+          ? `Database up to date: ${total} of ${migrations.length} migrations applied.`
+          : `Applied ${result.applied.join(", ")}: ${total} of ${migrations.length} migrations applied.`,
+      );
+      return;
+    }
+    case "install-code": {
+      if (!process.stdout.isTTY) {
+        throw new Error(
+          "the install code is shown only in a terminal: run this command in one, without redirecting its output",
+        );
+      }
+      const url = requireEnv("WEFT_DATABASE_URL");
+      const companyId = requireEnv("WEFT_COMPANY_ID");
+      const pool = createPool(url);
+      try {
+        const code = await issueInstallCode(pool, companyId);
+        process.stdout.write(
+          `Install code, valid ${INSTALL_CODE_VALID_HOURS} hours, for one use on the setup page (/setup):\n\n  ${code}\n\nWeft keeps only a hash of it: keep the code to yourself until the owner is created, and clear this terminal afterwards.\n`,
+        );
+      } catch (error) {
+        if (error instanceof CompanySetUpError)
+          throw new Error("the company already has its owner");
+        throw error;
+      } finally {
+        await pool.end();
+      }
+      return;
+    }
+    case "enqueue-ping": {
+      const pool = createPool(requireEnv("WEFT_DATABASE_URL"));
+      try {
+        const id = await enqueuePing(pool, requireEnv("WEFT_COMPANY_ID"));
+        console.log(`Enqueued ping ${id}.`);
+      } finally {
+        await pool.end();
+      }
+      return;
+    }
+    case "work": {
+      // Before anything else: a worker that cannot send mail does not start.
+      const mail = mailFromEnvironment();
+      const args = process.argv.slice(3);
+      const leaseArg = args.find((arg) => arg.startsWith("--lease-seconds="));
+      const leaseSeconds =
+        leaseArg === undefined ? 30 : Number(leaseArg.slice("--lease-seconds=".length));
+      const backoffArg = args.find((arg) => arg.startsWith("--backoff="));
+      const intervalArg = args.find((arg) => arg.startsWith("--interval-ms="));
+      const intervalMs =
+        intervalArg === undefined ? undefined : Number(intervalArg.slice("--interval-ms=".length));
+      const pool = createPool(requireEnv("WEFT_JOBS_DATABASE_URL"), { role: JOBS_ROLE });
+      const companyId = requireEnv("WEFT_COMPANY_ID");
+      const work = {
+        leaseSeconds,
+        stopAfterClaim: args.includes("--stop-after-claim"),
+        handlers: mail.handlers,
+        ...(backoffArg === undefined ? {} : { backoff: backoffArg.slice("--backoff=".length) }),
+      };
+      const report = (result: Awaited<ReturnType<typeof runOnce>>, delivered: number) => {
+        console.log(
+          `Reconciled ${result.reconciled}, swept ${result.sweptJobs} jobs and ${result.sweptEffects} effects, fired ${result.fired}, dispatched ${result.dispatched}, claimed ${result.claimed ?? "none"}, finished ${result.finished ?? "none"}, delivered ${delivered} effects.`,
+        );
+      };
+      try {
+        if (args.includes("--once")) {
+          const result = await runOnce(pool, companyId, work);
+          const delivered = work.stopAfterClaim
+            ? 0
+            : await deliverPendingEffects(pool, companyId, mail.deliver);
+          report(result, delivered);
+          return;
+        }
+        const controller = new AbortController();
+        const stop = () => controller.abort();
+        process.on("SIGINT", stop);
+        process.on("SIGTERM", stop);
+        await runWorker(pool, companyId, {
+          ...work,
+          ...(intervalMs === undefined ? {} : { intervalMs }),
+          signal: controller.signal,
+          deliver: mail.deliver,
+        });
+      } finally {
+        await pool.end();
+      }
+      return;
+    }
+    default:
+      console.error(
+        "Usage: node src/cli.ts provision|migrate|install-code|enqueue-ping|work (see the comment at the top)",
+      );
+      process.exit(2);
+  }
+}
+
+try {
+  await main(process.argv[2]);
+} catch (error) {
+  console.error(`weft db: ${(error as Error).message}`);
+  process.exit(1);
+}

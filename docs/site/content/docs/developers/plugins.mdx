@@ -1,0 +1,101 @@
+---
+title: Plugins
+description: The plugin card (format 2), the weft plugin check command, the plugin SDK and the view blocks, and what is not there yet.
+---
+
+# Plugins
+
+Weft plugins are designed to add to the slots the core provides, never to change the core's own screens. Each plugin declares, on its **card** (the manifest), everything it reads, writes and does. Today the card, the SDK and the view blocks are **contracts**: they define how a plugin will talk to Weft. The host that will load plugins, apply their cards and block anything a card does not declare is not built yet.
+
+## What is not there yet
+
+This version has the card format, the command that checks a card, and the kits a plugin is written with. It does **not** yet:
+
+- install, turn on, turn off or run a plugin;
+- enforce the grants of a card, or check grants on SDK calls;
+- issue context tokens to plugins;
+- load or draw a plugin's views in the core;
+- accept framed views (`kind: "frame"`): a card that asks for one is refused.
+
+Today the three packages, `@weft/plugin-manifest`, `@weft/plugin-sdk` and `@weft/plugin-ui`, are workspace packages of the Weft repository, not yet published to npm, used from a checkout of it. The official Sales plugin has no code yet: its card exists, as a fixture of `@weft/plugin-manifest`.
+
+## The card, format 2
+
+A card is a JSON file. It says:
+
+- who the plugin is: `id`, `version`, `publisher`, and the Weft versions it supports (`engines`);
+- the capabilities it needs and provides, by name, never by plugin id;
+- the record types it adds, and the fields it reads and writes, with one grant per resource and operation and never `*`;
+- its actions, each with a risk and its effects, and the core actions it calls, written `id@version`, for example `core.contact.read@1` (an illustration of the form: the core has no such action yet, and the check verifies only the form);
+- the events it emits and subscribes to, its declarative views, its connectors, its schedules and its declarative migrations.
+
+A small valid card, for an example plugin of Bottega Esempio:
+
+```json
+{
+  "format": 2,
+  "id": "com.example.bottega",
+  "version": "1.0.0",
+  "publisher": "example",
+  "engines": { "weft": ">=1.2.0 <2.0.0" },
+  "requiresCapabilities": { "sales.quotes": "^1", "sales.orders": "^1" },
+  "providesCapabilities": { "bottega.shelves": "1.0" },
+  "data": {
+    "adds": { "recordTypes": ["bottega.item", "bottega.visit", "bottega.home_visit"] },
+    "grants": [
+      { "resource": "core.contact", "op": "read", "fields": ["name", "phones", "relations"] }
+    ],
+    "export": false,
+    "search": ["bottega.visit"]
+  },
+  "actions": [{ "id": "bottega.item.count", "version": 1, "risk": "read", "effects": [] }]
+}
+```
+
+The check refuses the whole card on any unknown property, a wildcard field, a second grant for the same resource and operation, or a plugin id used as a capability. A parent field does not include its children: list both paths. Effect names come from a fixed list.
+
+`@weft/plugin-manifest` also exports the JSON Schema of the card (`MANIFEST_SCHEMA`) and the check itself (`checkManifest`). The check also applies rules a schema cannot state, such as one grant per operation, so the schema does not replace it.
+
+## `weft plugin check`
+
+The command reads a card, checks it and explains in plain words what the plugin does. It never runs the file as code.
+
+From a checkout of the Weft repository, run it from `packages/plugin-manifest`:
+
+```sh
+node src/cli.ts plugin check fixtures/vendite.manifest.json --lang en
+```
+
+The package declares the command as `weft`, so a package that depends on `@weft/plugin-manifest` can run `weft plugin check manifest.json` once `weft` is on its path. The explanation is in Italian by default; `--lang en` gives English.
+
+On the card of the Sales plugin it prints:
+
+```text
+Adds quotes and orders. Reads the name and phone of contacts.
+```
+
+The command exits with 0 when the card is valid, 1 when it is not (it prints each problem) or cannot be read, and 2 when the command itself is wrong. A card may be at most 64 KiB.
+
+## The plugin SDK
+
+`@weft/plugin-sdk` is the kit a plugin will use to talk to Weft: a plugin is to reach the core only through its client, `createPluginClient`. The process that runs a plugin is not built yet. The client attaches to every call the context token it was given; it does not read the token and does not decide grants.
+
+Its methods:
+
+- `records.read`: one record of one resource, with the fields named in the call;
+- `records.write`: `create` or `update`, with the fields named in the call;
+- `actions.call`: a core action, named `id@version`.
+
+`createTestHarness` is an in-process stand-in for the core, for tests. It issues one token and answers the calls that present it. It does not install a plugin, draw a view or check grants.
+
+## View blocks
+
+`@weft/plugin-ui` describes screens as data, never code. A view is made of blocks, `button`, `list` and `field`, meant to be drawn by the core with its own components and styles, so a plugin cannot change how the core looks or behaves. Today the core draws its own screens with these blocks; it does not load plugin views yet. Labels and the other interface texts are translation keys, looked up in the viewer's language. Data shown as it is, such as the title and detail of a list row, is plain text.
+
+## Licences
+
+- The SDK, the view blocks and the card schema are MIT licensed. Using them puts no condition on the licence of a plugin, but copies of them, or of substantial parts of them, must keep their copyright notice and MIT licence text.
+- The core and the official plugins are AGPL-3.0-only. A plugin that copies or changes code, texts, schemas, templates or interface components of the core or of an official plugin can take on AGPL obligations, depending on what it takes, how it is combined and how it is distributed or offered.
+- The templates and texts in the `content` folder of each official plugin are offered under CC0-1.0, to the extent of the rights of the person who applied it: any plugin, under any licence, may copy and adapt them. CC0 does not cover patents, trademarks or rights of third parties.
+
+In the project's view, a plugin written only with the MIT kits, running in its own process, talking to Weft only through the card and the plugin protocol, and containing no AGPL part of Weft is very likely not a derivative work of the core. That is the project's position, not legal advice, and no extra licence exception is in force.

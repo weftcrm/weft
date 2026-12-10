@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=https://unpkg.com/@inkeep/open-knowledge@latest/dist/schemas/v0/config.project.schema.json
+# Open Knowledge settings shared by this repository. Each machine can choose its
+# own sync mode in the untracked .ok/local/config.yml.
+
+content:
+  dir: .
+
+# Manual mode (no scheduled commit, pull or push) is the shared default only: it
+# applies until a machine chooses its own autoSync.mode. Keep Manual: pages must
+# reach main only through reviewed pull requests.
+autoSync:
+  default: "off"
+
+contentRules:
+  markdownlint:
+    enabled: true

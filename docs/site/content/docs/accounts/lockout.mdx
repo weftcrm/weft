@@ -1,0 +1,49 @@
+---
+title: Blocked sign-ins
+description: What blocks an account after too many wrong attempts, for how long, and how the owner sets the limits and lifts a block.
+---
+
+# Blocked sign-ins
+
+Too many wrong attempts in a short time block an account for a while. This makes guessing a password slow.
+
+## What counts
+
+- a wrong password at sign-in;
+- a wrong current password when changing it in **Settings**;
+- a wrong code while setting up the authenticator app.
+
+A password that opens a session resets the count. A right password typed while the account is blocked opens no session, so it does not reset it. The sign-in attempts of a person the owner has deactivated count against no one. The wrong codes of the app after setup have their own limit (see [Two-step sign-in](/docs/accounts/two-factor)) and do not count here.
+
+## The limits
+
+By default, 5 wrong attempts within 15 minutes block the account for 15 minutes. The owner can change the limits:
+
+| Limit                                | Default    | Allowed         |
+| ------------------------------------ | ---------- | --------------- |
+| Wrong attempts that block an account | 5          | 3 to 10         |
+| Within how many minutes              | 15 minutes | 5 to 60 minutes |
+| Minutes the block lasts              | 15 minutes | 5 to 60 minutes |
+
+The count and the block live in the database, so they hold across every app process and across restarts.
+
+## While an account is blocked
+
+- Signing in fails, even with the right password, with the same answer as a wrong one: the form never tells that the password was right.
+- The password cannot be changed, and the authenticator app cannot be set up.
+- Sessions opened before the block go on.
+- A password reset does not lift the block.
+
+The attempt that blocks the account also queues an email to its person, in Italian and English, that says for how many minutes. The `work` command sends it, and only to addresses on the allow-list (see [Install Weft](/docs/self-hosting/install)).
+
+## For the owner
+
+In **Settings**, under **Blocked sign-ins**, the owner:
+
+- sets the three limits; the new limits apply at once to the attempts that follow, and a block already running keeps its end;
+- sees the accounts blocked now, each with the time its block ends;
+- lifts a block with **Unblock**.
+
+For example, Giulia of Bottega Esempio mistypes the password five times. Marco, the owner, sees the account of Giulia under **Blocked accounts** and chooses **Unblock**: Giulia can sign in again at once.
+
+Only a person whose roles cover the lock sees this part. Of the ready roles, only **Owner** does. Every change of the limits and every unblock is recorded in the action log.

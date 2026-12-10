@@ -1,0 +1,26 @@
+{
+  "name": "weft",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "packageManager": "pnpm@12.26.0",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "typecheck": "pnpm -r --parallel typecheck",
+    "test": "node scripts/check-test-scripts.mjs && pnpm --filter @weft/web --fail-if-no-match test && pnpm -r --filter \"!@weft/web\" test",
+    "test:db": "pnpm -r --fail-if-no-match test:db",
+    "test:browser": "pnpm -r --workspace-concurrency=1 --fail-if-no-match test:browser",
+    "check:licenses": "pnpm --filter @weft/license-check --fail-if-no-match check",
+    "db:provision": "pnpm --filter @weft/core --fail-if-no-match db:provision",
+    "db:migrate": "pnpm --filter @weft/core --fail-if-no-match db:migrate",
+    "install:code": "pnpm --filter @weft/core --fail-if-no-match install:code"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.10",
+    "@typescript/typescript6": "6.0.2",
+    "typescript": "7.0.2"
+  }
+}

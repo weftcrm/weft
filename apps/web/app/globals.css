@@ -1,0 +1,388 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/*
+ * Styles of the core: the app shell and the building blocks it draws.
+ * Plugins bring no styles of their own; their blocks look like these.
+ */
+
+:root {
+  color-scheme: light dark;
+  --color-page: #f6f5f2;
+  --color-surface: #ffffff;
+  --color-text: #1f1e1b;
+  --color-muted: #5c5a54;
+  --color-border: #dcd9d1;
+  --color-accent: #2c5b4e;
+  --color-accent-text: #ffffff;
+  --color-accent-soft: #e3ece8;
+  --color-focus: #1d63d8;
+  --radius: 6px;
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-size: 100%;
+  line-height: 1.5;
+  color: var(--color-text);
+  background: var(--color-page);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-page: #161614;
+    --color-surface: #201f1c;
+    --color-text: #ecebe6;
+    --color-muted: #aeaba2;
+    --color-border: #3a3833;
+    --color-accent: #7fbfa9;
+    --color-accent-text: #10221c;
+    --color-accent-soft: #243630;
+    --color-focus: #8ab4ff;
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+/* Shell: brand and menu on top on small screens, in a side column on wide ones. */
+
+.shell {
+  min-height: 100vh;
+  display: grid;
+  grid-template-rows: auto 1fr;
+}
+
+.shell__skip {
+  position: absolute;
+  left: var(--space-4);
+  top: -10rem;
+  padding: var(--space-2) var(--space-4);
+  background: var(--color-surface);
+  color: var(--color-text);
+  border-radius: var(--radius);
+}
+
+.shell__skip:focus {
+  top: var(--space-4);
+}
+
+.shell__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-6);
+  padding: var(--space-3) var(--space-4);
+  background: var(--color-surface);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.shell__brand {
+  font-weight: 700;
+  font-size: 1.25rem;
+  color: var(--color-text);
+  text-decoration: none;
+}
+
+.shell__menu {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.shell__link {
+  display: block;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius);
+  color: var(--color-text);
+  text-decoration: none;
+}
+
+.shell__link:hover {
+  background: var(--color-accent-soft);
+}
+
+.shell__link[aria-current="page"] {
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+  font-weight: 600;
+}
+
+.shell__content {
+  padding: var(--space-6) var(--space-4);
+}
+
+.shell__content:focus {
+  outline: none;
+}
+
+@media (min-width: 48rem) {
+  .shell {
+    grid-template-columns: 14rem 1fr;
+    grid-template-rows: none;
+  }
+
+  .shell__header {
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-start;
+    border-bottom: none;
+    border-right: 1px solid var(--color-border);
+    padding: var(--space-6) var(--space-4);
+  }
+
+  .shell__menu {
+    flex-direction: column;
+  }
+
+  .shell__content {
+    padding: var(--space-8);
+  }
+}
+
+/* Rooms: one per section of the app. */
+
+.room {
+  max-width: 48rem;
+}
+
+.room__header {
+  margin-bottom: var(--space-6);
+}
+
+.room__title {
+  margin: 0;
+  font-size: 1.75rem;
+  line-height: 1.2;
+}
+
+.room__intro {
+  margin: var(--space-2) 0 0;
+  color: var(--color-muted);
+}
+
+.room__section {
+  padding: var(--space-6);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+}
+
+.room__heading {
+  margin: 0 0 var(--space-4);
+  font-size: 1.125rem;
+}
+
+.form {
+  display: grid;
+  gap: var(--space-4);
+  justify-items: start;
+}
+
+/* Building blocks. */
+
+.button {
+  font: inherit;
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text);
+  cursor: pointer;
+}
+
+.button--primary {
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+  color: var(--color-accent-text);
+}
+
+.list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+}
+
+.list__item {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-4);
+}
+
+.list__item + .list__item {
+  border-top: 1px solid var(--color-border);
+}
+
+.list__detail {
+  color: var(--color-muted);
+}
+
+.list--empty {
+  padding: var(--space-8) var(--space-4);
+  text-align: center;
+  color: var(--color-muted);
+  border-style: dashed;
+}
+
+.field {
+  display: grid;
+  gap: var(--space-1);
+  min-width: min(20rem, 100%);
+}
+
+.field__label {
+  font-weight: 600;
+}
+
+.field__input {
+  font: inherit;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+
+.field__hint {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--color-muted);
+}
+
+/* Forms of the core (setup, sign-in). */
+
+.form__error {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-left: 3px solid currentColor;
+  background: var(--color-surface);
+  font-weight: 600;
+}
+
+.room__text {
+  margin: 0 0 var(--space-4);
+}
+
+/* Settings: the accounts locked now, each with its unlock button (S09). */
+
+.room__list {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.form--inline {
+  grid-auto-flow: column;
+  align-items: center;
+  justify-content: start;
+}
+
+@media (max-width: 40rem) {
+  .form--inline {
+    grid-auto-flow: row;
+  }
+}
+
+/* The second-factor page: the key of the app and the recovery codes. */
+
+.secret {
+  margin: 0 0 var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 1.125rem;
+  letter-spacing: 0.05em;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  overflow-wrap: anywhere;
+}
+
+.codes {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
+  gap: var(--space-2);
+  margin: 0 0 var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  list-style: none;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+}
+
+.steps {
+  display: grid;
+  gap: var(--space-6);
+  margin-bottom: var(--space-6);
+}
+
+/* The team settings: sites, people, and the roles and sites of each person. */
+
+.team__heading {
+  margin: var(--space-4) 0 var(--space-2);
+  font-size: 1rem;
+}
+
+.team__list {
+  margin: 0 0 var(--space-4);
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: var(--space-3);
+}
+
+.team__person {
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+}
+
+.team__name,
+.team__detail {
+  margin: 0 0 var(--space-1);
+}
+
+.choices {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+}
+
+.choices__option {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.form__notice {
+  margin: 0 0 var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-left: 3px solid currentColor;
+  background: var(--color-surface);
+}

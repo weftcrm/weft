@@ -1,0 +1,10 @@
+{
+  "$comment": "Licence of every tracked path. The most specific rule wins; '*' matches one path segment. Checked by tooling/license-check (pnpm check:licenses). Package manifests must agree with this file, never the other way round.",
+  "default": "AGPL-3.0-only",
+  "rules": [
+    { "path": "packages/plugin-sdk", "license": "MIT" },
+    { "path": "packages/plugin-ui", "license": "MIT" },
+    { "path": "packages/plugin-manifest", "license": "MIT" },
+    { "path": "plugins/*/content", "license": "CC0-1.0", "code": false }
+  ]
+}

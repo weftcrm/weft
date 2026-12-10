@@ -1,0 +1,78 @@
+---
+title: Sites, roles and permissions
+description: Sites, people, the five ready roles, which roles require two-step sign-in, how the owner resets it or deactivates a person, and how Weft decides what each person can see and change.
+---
+
+# Sites, roles and permissions
+
+Weft decides in the database what each person can see and change. A page can only show what the database lets that person read.
+
+## Sites and people
+
+A **site** is a place the company works from, such as a shop or a warehouse. Each person works in zero or more sites, and has zero or more roles.
+
+The team is in **Settings**, under **Team**: the sites of the company, its people, and the roles and sites of each person. You see and change only what your roles allow. A person your roles do not reach is not listed. When your roles do not cover a person's email address, it is left out; when they do not cover their name, roles or sites, Weft shows **Not visible to you**.
+
+Depending on your roles, the same part offers the forms to:
+
+- add a site;
+- add a person, with a name, an email address and a first password;
+- set the roles of a person;
+- set the sites of a person.
+
+A new person has no role and no site, so they see no company data until someone gives them some. They can still sign in with the first password, use their own settings, such as the language, and set up two-step sign-in.
+
+Weft refuses a change of the team that would leave the company without an active owner who has set up two-step sign-in. The first owner sets it up at the first sign-in after setup, since the role **Owner** requires it.
+
+Every change is an action, done in the name of the person who made it, and recorded in the action log.
+
+## Access: two-step sign-in and deactivation
+
+The owner also sees, for each person, whether the account is **active** and whether two-step sign-in is **on**. For each other person, the owner can:
+
+- **Reset two-step sign-in**: removes the person's authenticator key and recovery codes and signs them out everywhere. If a role of theirs requires it, they set it up again at their next sign-in. A reset cannot be undone.
+- **Deactivate**: signs the person out everywhere at once and cancels their open password reset link. They cannot sign in: sign-in answers as for a wrong password, and no attempt of theirs is counted or blocks anything.
+- **Reactivate**: the person can sign in again, with the usual checks: a block of their account that is still running, and two-step sign-in when they use it or a role requires it.
+
+Nobody can do these to themselves.
+
+Under **Two-step sign-in by role**, the owner chooses which roles require it (**Require it** or **Stop requiring it**). A person whose role requires it must set it up at their next access, and can do nothing else until then; the change applies from the next page each person opens. The role **Owner** always requires it.
+
+Each of these changes is recorded in the action log.
+
+## The five ready roles
+
+Every company starts with the same five roles. The table sums up the permissions each one holds. Some of them have no screen yet: they are marked *not available yet*.
+
+| Role             | Contacts (*not available yet*)                                        | People                                                   | Sites and roles                                  |
+| ---------------- | --------------------------------------------------------------------- | -------------------------------------------------------- | ------------------------------------------------ |
+| **Owner**        | reads, adds, changes and deletes every contact                        | reads everyone; adds people; sets their roles and sites  | reads and adds sites (renaming: *not available yet*); reads the roles |
+| **Site manager** | reads, adds and changes the contacts of their sites                   | reads the people of their sites; the names of everyone   | reads the names                                  |
+| **Sales**        | reads, adds and changes the contacts assigned to them or shared with them | reads the names of everyone                          | reads the names                                  |
+| **Warehouse**    | reads the name and address of the contacts of their sites             | reads the names of everyone                              | reads the names                                  |
+| **Read only**    | reads the contacts of their sites                                     | reads the names of everyone                              | reads the names                                  |
+
+Two-step sign-in is required by default for **Owner** and **Site manager**, and not for **Sales**, **Warehouse** and **Read only**.
+
+Of the ready roles, only **Owner** also sees whether people are active and use two-step sign-in, resets it, deactivates and reactivates people, chooses which roles require it, and sees and lifts blocked sign-ins and sets their limits (see [Blocked sign-ins](/docs/accounts/lockout)). In this version only the owner can change the team.
+
+The contacts section itself is still empty in this version: the contact permissions are in place for when it arrives.
+
+There is no form yet to create a role of your own.
+
+## How a permission works
+
+A role is a set of **permissions**. Each permission names:
+
+- a kind of record: contacts, people, sites, roles, or the company itself (for the limits of blocked sign-ins);
+- one operation: read, create, update or delete;
+- the fields it covers;
+- a scope: **all** records, the records of the person's **sites**, or the records that are the person's **own** (assigned to them or shared with them; having created a record does not count).
+
+Weft uses permissions in two ways.
+
+**To allow a change.** A change, such as adding a site or setting a person's roles, is allowed only when **one single permission** covers all of it: the operation, every field it changes, and the record within its scope. The fields of one permission never combine with the scope of another.
+
+**To show a record.** What a person reads of a record is every field of the read permissions whose scope reaches that record, together. For example, at Bottega Esempio, Giulia has the roles **Sales** and **Warehouse**, and works in the Milano site. Once contacts arrive, Giulia would read the address of every contact of Milano, through **Warehouse**, but the phone only of the contacts assigned to or shared with Giulia, through **Sales**.
+
+A person with no role has no permission: they see no company data and can change none.

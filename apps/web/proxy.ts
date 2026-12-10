@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Runs before every request of the app but Better Auth's routes (Next.js
+// proxy, Node.js runtime): pages, route handlers, server actions and the
+// build's static files. First, a request that bypassed the edge is refused
+// with 403 (lib/edge.ts; 503 while the edge is not configured). The build's
+// static files then pass. Everything else gets lib/access.ts: methods other
+// than GET, HEAD and POST answer 405 (OPTIONS included, which Next.js would
+// otherwise answer itself); an anonymous visitor reaches only the public
+// pages, is sent to sign in (303) from any other page, and is refused (403)
+// any other post or server action; a restricted session (the person has not
+// passed the second factor that applies to them) reaches the enrolment page
+// and sign-out, and gets 403 everywhere else, server actions included.
+// Better Auth's own routes (/api/auth/...) apply the same rules in
+// lib/auth.ts. Requests without cookies pass without asking Better Auth. When
+// a session cannot be checked (database down, or sign-in not configured while
+// the cookies may hold a session) the request is refused with 503, never let
+// through.
+import type { NextRequest } from "next/server";
+import { appAccess, SIGN_IN_PATH } from "./lib/access";
+import { edgeRefusal, edgeSecret, readBaseURL, throughEdge } from "./lib/edge";
+import { logEvent } from "./lib/log";
+import { refusalPage } from "./lib/refusal";
+import { readVisitor } from "./lib/visitor";
+
+/** The build's own files, which hold no data and need no session. */
+const STATIC = /^\/(?:_next\/static\/|_next\/image(?:\/|$)|favicon\.ico$)/;
+
+/**
+ * The sign-in page as an absolute address, which the runtime requires of a
+ * Location header: on the origin of Weft's own address (WEFT_BASE_URL), checked
+ * as sign-in checks it (readBaseURL), or on the origin of the request when that
+ * address is not set or not valid (sign-in is not configured then).
+ */
+function signInAddress(request: NextRequest): string {
+  const base = readBaseURL(process.env.WEFT_BASE_URL);
+  const origin = "origin" in base ? base.origin : request.nextUrl.origin;
+  return new URL(SIGN_IN_PATH, origin).toString();
+}
+
+export async function proxy(request: NextRequest): Promise<Response | undefined> {
+  let secret: string | undefined;
+  try {
+    secret = edgeSecret();
+  } catch (error) {
+    logEvent("proxy.edge-unconfigured", error);
+    return refusalPage(request.headers, 503);
+  }
+  if (!throughEdge(request.headers, secret)) return edgeRefusal();
+  const path = request.nextUrl.pathname;
+  const verb = request.method.toUpperCase();
+  if (STATIC.test(path) && (verb === "GET" || verb === "HEAD")) return undefined;
+  const serverAction = request.headers.has("next-action");
+  if (appAccess(request.method, path, serverAction, "anonymous") === 405) {
+    return new Response(null, {
+      status: 405,
+      headers: { allow: "GET, HEAD, POST", "cache-control": "no-store" },
+    });
+  }
+  let visitor: Awaited<ReturnType<typeof readVisitor>>;
+  try {
+    visitor = await readVisitor(request.headers);
+  } catch (error) {
+    logEvent("proxy.session-unchecked", error);
+    return refusalPage(request.headers, 503);
+  }
+  const access = appAccess(request.method, path, serverAction, visitor);
+  if (access === "allow") return undefined;
+  if (access === "sign-in") {
+    return new Response(null, {
+      status: 303,
+      headers: { location: signInAddress(request), "cache-control": "no-store" },
+    });
+  }
+  return refusalPage(request.headers, 403, visitor);
+}
+
+export const config = {
+  // Everything but Better Auth's routes, which check the edge themselves (lib/auth.ts).
+  matcher: ["/((?!api/auth/).*)"],
+};

@@ -1,0 +1,936 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// The owner's demo of S06 in a real browser: the installer has issued an
+// install code; Marco opens the setup page, creates himself as the owner of
+// "Bottega Esempio" and lands on the enrolment page, signed in. Until he enrols
+// a second factor (S07) every other page answers 403. He signs out, the setup
+// page is gone, and he signs in again with his password.
+//
+// Then the owner's demo of S07: Marco enrols the code of an authenticator app
+// from that restricted session, sees his recovery codes once and goes home;
+// later he signs in with the password and a recovery code, and once more with
+// the password and the code of the app. The test plays the app: it takes the
+// key and the recovery codes from the pages and works out the codes itself.
+//
+// The app under test (`next start`) reads WEFT_DATABASE_URL, WEFT_COMPANY_ID,
+// WEFT_AUTH_SECRET and WEFT_BASE_URL from the environment, as CI sets them. The
+// test creates the company and issues the code through @weft/core, as an
+// install would; the code never leaves the test.
+//
+// Then the owner's demo of S10: signed in with the password and the code of
+// the app, Marco opens the settings, adds the sites Milano and Torino, then
+// Giulia and Luca, and gives each the sales role and a site: Giulia Milano,
+// Luca Torino. (The composition of two roles, bundle by bundle, is shown on
+// contacts by packages/core/test/db/grants.db.test.ts: contacts arrive with S14.)
+//
+// Credentials stay out of the artefact CI keeps, pass or fail:
+// - This file is a sealed browser test (scripts/test-classes.mjs: only
+//   *.public.browser.test.ts files publish anything). run-tests.mjs runs it on
+//   its own, with no trace, screenshot, video or HTML report, and with its
+//   results, error-context.md included, in a temporary folder it deletes once
+//   it has read the outcome. Nothing of it reaches .test-results/browser/.
+// - The browser never holds the key or a recovery code all the same. Every
+//   page of the second factor is fetched by the test (maskSecrets) and handed
+//   to the browser with the key, its otpauth:// address and the recovery codes
+//   replaced by "_" of the same length; the originals stay in the test's
+//   memory (test/browser/secrets.ts). The test checks it: after each such
+//   page, neither the HTML nor the accessibility tree holds what was masked.
+// - The code, the password, the codes of the app and the recovery code are
+//   typed without naming them in the steps the runner prints, and no assertion
+//   hands one to a matcher: addresses and the page's errors are checked with
+//   test/browser/safe-expect.ts, which prints neither, since the CI log keeps
+//   what a failing matcher prints.
+import { type ChildProcess, spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { fileURLToPath } from "node:url";
+import {
+  type Browser,
+  type BrowserContext,
+  expect,
+  type Locator,
+  type Page,
+  test,
+} from "@playwright/test";
+import {
+  createPool,
+  deliverPendingEffects,
+  isCompanySetUp,
+  issueInstallCode,
+  JOBS_ROLE,
+  mailSetup,
+  recordInstallation,
+  runOnce,
+  totpCode,
+  totpStep,
+  withCompany,
+} from "@weft/core";
+import { startSmtpStub } from "@weft/core/testing";
+import { expectAt, expectNoPageErrors, pageErrors } from "./safe-expect";
+import { maskSecrets, nothingMasked, secretsInBrowser } from "./secrets";
+
+const EMAIL = "marco@bottega-esempio.example";
+// Made for this run (CI makes it, masks it and searches the artefact for it).
+const PASSWORD = process.env.WEFT_BROWSER_PASSWORD || randomBytes(16).toString("hex");
+
+/** What the second test leaves for the third: the secret of Marco's app, and the last step it used. */
+const marco: { secret: Buffer; lastStep: number } = { secret: Buffer.alloc(0), lastStep: 0 };
+
+/** The first passwords Marco gives Giulia and Luca (made for this run, kept only in memory). */
+const people = { Giulia: "", Luca: "" };
+
+/** Types `value` into `field` without the value showing in the report's step title. */
+async function typeQuietly(field: Locator, value: string): Promise<void> {
+  await field.evaluate((input, typed) => {
+    (input as HTMLInputElement).value = typed;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  }, value);
+}
+
+/** Installs "Bottega Esempio" if needed and returns a fresh install code. */
+async function installAndIssueCode(): Promise<string> {
+  const url = process.env.WEFT_DATABASE_URL;
+  const company = process.env.WEFT_COMPANY_ID;
+  if (!url || !company) throw new Error("WEFT_DATABASE_URL and WEFT_COMPANY_ID must be set");
+  const pool = createPool(url);
+  try {
+    const existing = await withCompany(pool, company, (client) =>
+      client.query("select 1 from weft.companies"),
+    );
+    if (existing.rowCount === 0) {
+      await withCompany(pool, company, (client) =>
+        client.query("insert into weft.companies (id, name) values ($1, 'Bottega Esempio')", [
+          company,
+        ]),
+      );
+      await recordInstallation(pool, company);
+    }
+    if (await isCompanySetUp(pool, company)) {
+      throw new Error("this database already has its owner: run the demo on a fresh database");
+    }
+    return await issueInstallCode(pool, company);
+  } finally {
+    await pool.end();
+  }
+}
+
+/** The secret behind a key shown on the page, read back as an authenticator app reads it. */
+function secretOfKey(key: string): Buffer {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  let bits = 0;
+  let value = 0;
+  const out: number[] = [];
+  for (const letter of key.replace(/\s/g, "")) {
+    value = (value << 5) | alphabet.indexOf(letter);
+    bits += 5;
+    if (bits >= 8) {
+      out.push((value >>> (bits - 8)) & 0xff);
+      bits -= 8;
+    }
+  }
+  return Buffer.from(out);
+}
+
+/** Signs in with the password, from a browser that holds no session. */
+async function signInWithPassword(page: Page): Promise<void> {
+  await page.context().clearCookies();
+  await page.goto("/sign-in");
+  await page.getByLabel("Email").fill(EMAIL);
+  await typeQuietly(page.getByLabel("Password", { exact: true }), PASSWORD);
+  await page.getByRole("button", { name: "Accedi" }).click();
+  await expectAt(page, /\/two-factor$/);
+}
+
+/** The session cookie the browser holds now, never printed. */
+async function sessionToken(page: Page): Promise<string | undefined> {
+  const cookies = await page.context().cookies();
+  return cookies.find(({ name }) => name === "weft.session_token")?.value;
+}
+
+test.describe("first owner in a real browser", () => {
+  test.use({ locale: "it-IT" });
+
+  test("creates Marco with the install code and lands on the enrolment page", async ({ page }) => {
+    const errors = pageErrors(page);
+    const masked = nothingMasked();
+    await maskSecrets(page, masked);
+    const code = await installAndIssueCode();
+
+    const setup = await page.goto("/setup");
+    expect(setup?.status()).toBe(200);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Prepara Weft");
+    await typeQuietly(page.getByLabel("Codice di installazione"), code);
+    await page.getByLabel("Il tuo nome").fill("Marco");
+    await page.getByLabel("Email").fill(EMAIL);
+    await typeQuietly(page.getByLabel("Password", { exact: true }), PASSWORD);
+    await typeQuietly(page.getByLabel("Ripeti la password"), PASSWORD);
+    await page.getByRole("button", { name: "Crea il titolare" }).click();
+
+    // The demo: Marco is signed in and lands on the enrolment page.
+    await expectAt(page, /\/two-factor$/);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Accesso in due passaggi");
+    await expect(page.getByText(`Hai fatto l'accesso come Marco (${EMAIL}).`)).toBeVisible();
+    // The page offered a key, and the browser holds only its mask. No
+    // screenshot of it is kept all the same.
+    expect(masked.keys.length, "keys masked").toBe(1);
+    expect(await secretsInBrowser(page, masked), "secrets in the browser").toBe(0);
+    expectNoPageErrors(errors);
+
+    // Without a second factor, everything else is refused.
+    for (const path of ["/", "/contacts", "/settings", "/stato", "/setup"]) {
+      const refused = await page.goto(path);
+      expect(refused?.status(), path).toBe(403);
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText("Non permesso");
+    }
+    // Better Auth's routes too: a route the session may not use is 403; a
+    // closed or unknown one is 404; OPTIONS is never answered with 204.
+    expect((await page.request.get("/api/auth/get-session")).status()).toBe(403);
+    expect((await page.request.post("/api/auth/sign-up/email", { data: {} })).status()).toBe(404);
+    expect((await page.request.get("/api/auth/no-such-route")).status()).toBe(404);
+    for (const path of ["/api/auth/sign-in/email", "/api/auth/no-such-route"]) {
+      expect((await page.request.fetch(path, { method: "OPTIONS" })).status(), path).toBe(404);
+    }
+    for (const path of ["/", "/two-factor", "/sign-out"]) {
+      expect((await page.request.fetch(path, { method: "OPTIONS" })).status(), path).toBe(405);
+    }
+    await page.getByRole("link", { name: "Vai all'accesso in due passaggi" }).click();
+    await expectAt(page, /\/two-factor$/);
+
+    // Signing out ends the session; the setup page is gone for good.
+    await page.getByRole("button", { name: "Esci" }).click();
+    await expectAt(page, /\/sign-in$/);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Accedi");
+    expect((await page.goto("/setup"))?.status()).toBe(404);
+
+    // Marco signs in again with his password, and lands on the enrolment page again.
+    await page.goto("/sign-in");
+    await page.getByLabel("Email").fill(EMAIL);
+    await typeQuietly(page.getByLabel("Password", { exact: true }), PASSWORD);
+    await page.getByRole("button", { name: "Accedi" }).click();
+    await expectAt(page, /\/two-factor$/);
+    await expect(page.getByText(`Hai fatto l'accesso come Marco (${EMAIL}).`)).toBeVisible();
+    expectNoPageErrors(errors);
+  });
+  test("enrols the code of the app from the restricted session, sees the recovery codes once, then signs in with one", async ({
+    page,
+  }) => {
+    const errors = pageErrors(page);
+    const masked = nothingMasked();
+    await maskSecrets(page, masked);
+    await signInWithPassword(page);
+    const restricted = await sessionToken(page);
+
+    // Marco adds the key to the app. The test has it from the mask; the page
+    // shows "_" in its place, and offers no recovery code yet.
+    await expect(page.getByRole("heading", { level: 2, name: /Aggiungi Weft/ })).toBeVisible();
+    expect(masked.keys.length, "keys masked").toBe(1);
+    expect(masked.codes.length, "recovery codes on the enrolment page").toBe(0);
+    expect(await secretsInBrowser(page, masked), "secrets in the browser").toBe(0);
+    const secret = secretOfKey(masked.keys[0] ?? "");
+    expect(secret.length).toBe(20);
+    marco.secret = secret;
+    const enrolledAt = totpStep(Date.now());
+    await typeQuietly(page.getByLabel("Codice dell'app"), totpCode(secret, enrolledAt));
+    await page.getByRole("button", { name: "Attiva l'accesso in due passaggi" }).click();
+
+    // The demo: enrolled, the recovery codes shown once, in a new session.
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("I tuoi codici di riserva");
+    expect(masked.codes.length, "recovery codes masked").toBe(10);
+    expect(masked.codePages, "answers that held recovery codes").toBe(1);
+    expect(await secretsInBrowser(page, masked), "secrets in the browser").toBe(0);
+    const recoveryCodes = [...masked.codes];
+    const full = await sessionToken(page);
+    expect(full === undefined || full === restricted, "the session changed").toBe(false);
+    await page.getByRole("link", { name: "Li ho conservati: continua su Weft" }).click();
+    await expectAt(page, /\/$/);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+      "Ti diamo il benvenuto in Weft",
+    );
+    for (const path of ["/contacts", "/settings", "/stato"]) {
+      expect((await page.goto(path))?.status(), path).toBe(200);
+    }
+    // The enrolment page has nothing more to offer, and no page shows the codes again.
+    await page.goto("/two-factor");
+    await expectAt(page, /\/$/);
+
+    // Later, without the phone: the password, then a recovery code.
+    await signInWithPassword(page);
+    await expect(page.getByRole("heading", { level: 2, name: "Senza il telefono" })).toBeVisible();
+    await expect(page.locator('[data-secret="key"]')).toHaveCount(0);
+    expect((await page.goto("/contacts"))?.status()).toBe(403);
+    await page.goto("/two-factor");
+    await typeQuietly(page.getByLabel("Codice di riserva"), recoveryCodes[0] ?? "");
+    await page.getByRole("button", { name: "Entra con un codice di riserva" }).click();
+    await expectAt(page, /\/$/);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+      "Ti diamo il benvenuto in Weft",
+    );
+    expect((await page.goto("/contacts"))?.status()).toBe(200);
+
+    // The same recovery code does not work twice.
+    await signInWithPassword(page);
+    await expect(page.getByText("Te ne restano 9.")).toBeVisible();
+    await typeQuietly(page.getByLabel("Codice di riserva"), recoveryCodes[0] ?? "");
+    await page.getByRole("button", { name: "Entra con un codice di riserva" }).click();
+    await expectAt(page, /\/two-factor\?error=code$/);
+    await expect(
+      page.getByText("Il codice non è giusto, oppure è già stato usato. Riprova."),
+    ).toBeVisible();
+
+    // With the phone: the next code of the app.
+    marco.lastStep = totpStep(Date.now()) + 1;
+    await typeQuietly(page.getByLabel("Codice dell'app"), totpCode(secret, marco.lastStep));
+    await page.getByRole("button", { name: "Continua" }).click();
+    await expectAt(page, /\/$/);
+    expect((await page.goto("/contacts"))?.status()).toBe(200);
+    // No answer but the one after enrolment ever held a recovery code.
+    expect(masked.codes.length, "recovery codes masked").toBe(10);
+    expect(masked.codePages, "answers that held recovery codes").toBe(1);
+    expectNoPageErrors(errors);
+  });
+
+  test("sets up the team: Milano and Torino, then Giulia (sales, Milano) and Luca (sales, Torino)", async ({
+    page,
+  }) => {
+    // The code of the app may have to wait for the next step after the last one used.
+    test.setTimeout(120_000);
+    const errors = pageErrors(page);
+    await signInWithPassword(page);
+    const step = marco.lastStep + 1;
+    while (totpStep(Date.now()) + 1 < step) await page.waitForTimeout(1_000);
+    marco.lastStep = step;
+    await typeQuietly(page.getByLabel("Codice dell'app"), totpCode(marco.secret, step));
+    await page.getByRole("button", { name: "Continua" }).click();
+    await expectAt(page, /\/$/);
+
+    await page.goto("/settings");
+    const team = page.locator("section", { has: page.getByRole("heading", { name: "Squadra" }) });
+    await expect(team.getByText("Ancora nessuna sede.")).toBeVisible();
+    for (const site of ["Milano", "Torino"]) {
+      await team.getByLabel("Nome della nuova sede").fill(site);
+      await team.getByRole("button", { name: "Aggiungi la sede" }).click();
+      await expectAt(page, /\/settings\?done=site(#team)?$/);
+      // The address is the same for both sites: wait for this one in the list.
+      await expect(team.locator('[data-team="sites"] li', { hasText: site })).toBeVisible();
+      await expect(page.getByText("La sede è stata aggiunta.")).toBeVisible();
+    }
+    for (const name of ["Giulia", "Luca"] as const) {
+      const password = randomBytes(16).toString("hex");
+      people[name] = password;
+      await team.getByLabel("Nome", { exact: true }).fill(name);
+      await team.getByLabel("Email").fill(`${name.toLowerCase()}@bottega-esempio.example`);
+      await typeQuietly(team.getByLabel("Prima password"), password);
+      await typeQuietly(team.getByLabel("Ripeti la password"), password);
+      await team.getByRole("button", { name: "Aggiungi la persona" }).click();
+      await expectAt(page, /\/settings\?done=person(#team)?$/);
+      await expect(team.locator("li[data-person]").filter({ hasText: name })).toBeVisible();
+    }
+    for (const [name, site] of [
+      ["Giulia", "Milano"],
+      ["Luca", "Torino"],
+    ] as const) {
+      const person = () => team.locator("li[data-person]").filter({ hasText: name });
+      await person().getByLabel("Commerciale").check();
+      await person().getByRole("button", { name: "Salva i ruoli" }).click();
+      await expectAt(page, /\/settings\?done=roles(#team)?$/);
+      await expect(person().getByText("Ruoli: Commerciale")).toBeVisible();
+      await person().getByLabel(site).check();
+      await person().getByRole("button", { name: "Salva le sedi" }).click();
+      await expectAt(page, /\/settings\?done=sites(#team)?$/);
+      await expect(person().getByText(`Sedi: ${site}`)).toBeVisible();
+    }
+
+    // The demo: each person with the role and the site Marco gave them.
+    const giulia = team.locator("li[data-person]").filter({ hasText: "Giulia" });
+    const luca = team.locator("li[data-person]").filter({ hasText: "Luca" });
+    await expect(giulia.getByText("Ruoli: Commerciale")).toBeVisible();
+    await expect(giulia.getByText("Sedi: Milano")).toBeVisible();
+    await expect(luca.getByText("Ruoli: Commerciale")).toBeVisible();
+    await expect(luca.getByText("Sedi: Torino")).toBeVisible();
+    await expect(
+      team.locator("li[data-person]").filter({ hasText: "Marco" }).getByText("Ruoli: Titolare"),
+    ).toBeVisible();
+    expectNoPageErrors(errors);
+  });
+});
+
+// The auth acceptance gate of S12 in a real browser, after the demos above:
+// Marco, Giulia and Luca exist, and only Marco has the second factor.
+// - A visitor who is not signed in is sent to sign in from every page but the
+//   public ones, and every other form is refused.
+// - Marco deactivates Luca from the settings: Luca's open session, in another
+//   browser, ends at its next page; reactivated, he signs in again.
+// - A second `next start` of the same build, on another port and the same
+//   database, is a second app process: a session, a sign-out and the lock count
+//   hold on both, and a session outlives a restart of the process.
+// - Marco makes the second factor required for sales: Giulia enrols the code of
+//   an app, signs in with it, and loses it when Marco resets it.
+
+const PACKAGE = fileURLToPath(new URL("../..", import.meta.url));
+/** Weft's own origin (WEFT_BASE_URL), which a sign-in request must come from. */
+const ORIGIN = process.env.WEFT_BASE_URL || "http://127.0.0.1:3100";
+const SECOND_PORT = 3101;
+const SECOND = `http://127.0.0.1:${SECOND_PORT}`;
+/** A third process of the same build, behind a trusted edge (lib/edge.ts). */
+const EDGE_PORT = 3102;
+const EDGE_ORIGIN = `http://127.0.0.1:${EDGE_PORT}`;
+/** The headers of the trusted edge (lib/edge.ts, lib/auth.ts). */
+const EDGE_HEADER = "x-weft-edge-secret";
+const CLIENT_IP_HEADER = "x-weft-client-ip";
+const GIULIA = "giulia@bottega-esempio.example";
+const LUCA = "luca@bottega-esempio.example";
+
+type StorageState = Awaited<ReturnType<BrowserContext["storageState"]>>;
+/** Marco's full session, kept for the tests after the one that opens it. */
+let marcoState: StorageState | undefined;
+
+/** A browser that holds Marco's full session, opened by an earlier test. */
+async function ownerContext(
+  browser: Browser,
+  baseURL: string | undefined,
+): Promise<BrowserContext> {
+  if (marcoState === undefined)
+    throw new Error("Marco's session was not opened by the test before");
+  return browser.newContext({
+    baseURL: baseURL ?? ORIGIN,
+    storageState: marcoState,
+    locale: "it-IT",
+  });
+}
+
+/**
+ * Runs the worker once, as `node src/cli.ts work` would, against a local SMTP
+ * stub that accepts mail for `to` only: the number of mails `to` received. It
+ * leaves the queue empty for the tests after this one.
+ */
+async function mailsFromWorker(to: string): Promise<number> {
+  const url = process.env.WEFT_DATABASE_URL;
+  const company = process.env.WEFT_COMPANY_ID;
+  const secret = process.env.WEFT_AUTH_SECRET;
+  if (!url || !company || !secret) {
+    throw new Error("WEFT_DATABASE_URL, WEFT_COMPANY_ID and WEFT_AUTH_SECRET must be set");
+  }
+  const jobsUrl = new URL(url);
+  jobsUrl.username = JOBS_ROLE;
+  jobsUrl.password = "";
+  const stub = await startSmtpStub();
+  const jobs = createPool(jobsUrl.href, { role: JOBS_ROLE });
+  try {
+    const worker = mailSetup(
+      {
+        host: stub.host,
+        port: stub.port,
+        user: stub.user,
+        password: stub.password,
+        from: "noreply@bottega-esempio.example",
+        allowList: [to],
+        security: "local",
+      },
+      secret,
+    );
+    while ((await runOnce(jobs, company, { handlers: worker.handlers })).claimed !== null) {
+      // One job per pass, until none is left.
+    }
+    await deliverPendingEffects(jobs, company, worker.deliver);
+    return stub.received.filter((mail) => mail.to.includes(to)).length;
+  } finally {
+    await stub.stop();
+    await jobs.end();
+  }
+}
+
+/** Signs Marco in with the password and the next code of the app. */
+async function signInMarco(page: Page): Promise<void> {
+  await signInWithPassword(page);
+  const step = marco.lastStep + 1;
+  while (totpStep(Date.now()) + 1 < step) await page.waitForTimeout(1_000);
+  marco.lastStep = step;
+  await typeQuietly(page.getByLabel("Codice dell'app"), totpCode(marco.secret, step));
+  await page.getByRole("button", { name: "Continua" }).click();
+  await expectAt(page, /\/$/);
+}
+
+/** Signs in with an address and a password on the sign-in page. */
+async function signInAs(page: Page, email: string, password: string): Promise<void> {
+  await page.goto("/sign-in");
+  await page.getByLabel("Email").fill(email);
+  await typeQuietly(page.getByLabel("Password", { exact: true }), password);
+  await page.getByRole("button", { name: "Accedi" }).click();
+}
+
+/** Whether anything answers HTTP on `port`. */
+async function answersOn(port: number): Promise<boolean> {
+  try {
+    await fetch(`http://127.0.0.1:${port}/stato`, { redirect: "manual" });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Starts another app process of the same build on `port`, with `env` over the
+ * test's environment, once its status page answers `ready.status` to a request
+ * with `ready.headers`. The port must be free before, and the process still
+ * running when it answers, so the answer is its own.
+ */
+async function startApp(
+  port: number,
+  env: Record<string, string> = {},
+  ready: { status: number; headers?: Record<string, string> } = { status: 200 },
+): Promise<ChildProcess> {
+  if (await answersOn(port)) throw new Error(`port ${port} is in use by another process`);
+  const child = spawn("pnpm", ["run", "--silent", "serve:browser"], {
+    cwd: PACKAGE,
+    env: { ...process.env, ...env, PORT: String(port) },
+    stdio: "ignore",
+    detached: true,
+  });
+  const running = () => child.exitCode === null && child.signalCode === null;
+  const deadline = Date.now() + 90_000;
+  for (;;) {
+    try {
+      const answer = await fetch(`http://127.0.0.1:${port}/stato`, {
+        headers: ready.headers ?? {},
+        redirect: "manual",
+      });
+      if (answer.status === ready.status && running()) return child;
+    } catch {
+      // Not listening yet.
+    }
+    if (Date.now() > deadline || !running()) {
+      await stopApp(child);
+      throw new Error(`the app process did not start on port ${port}`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+}
+
+/** Stops an app process started by startApp, with everything it started. */
+async function stopApp(child: ChildProcess | undefined): Promise<void> {
+  if (child?.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
+  const exited = new Promise((resolve) => child.once("exit", resolve));
+  try {
+    process.kill(-child.pid, "SIGTERM");
+  } catch {
+    return;
+  }
+  await exited;
+}
+
+/** Signs in through the sign-in route of the process at `base`: the status, and the session cookie. */
+async function signInOn(
+  base: string,
+  email: string,
+  password: string,
+): Promise<{ status: number; cookie: string | undefined }> {
+  const response = await fetch(`${base}/api/auth/sign-in/email`, {
+    method: "POST",
+    headers: { origin: ORIGIN, "content-type": "application/json" },
+    body: JSON.stringify({ email, password }),
+    redirect: "manual",
+  });
+  const cookie = response.headers
+    .getSetCookie()
+    .map((each) => each.split(";")[0] ?? "")
+    .find((pair) => pair.startsWith("weft.session_token=") && pair !== "weft.session_token=");
+  return { status: response.status, cookie };
+}
+
+/** Whether the process at `base` reads a session from `cookie`. */
+async function hasSession(base: string, cookie: string): Promise<boolean> {
+  const response = await fetch(`${base}/api/auth/get-session`, { headers: { cookie } });
+  return response.status === 200 && (await response.json()) !== null;
+}
+
+/** What the process at `base` answers a GET of `path` with `cookie`, without following it. */
+async function statusOn(base: string, path: string, cookie: string): Promise<number> {
+  return (await fetch(`${base}${path}`, { headers: { cookie }, redirect: "manual" })).status;
+}
+
+test.describe("auth acceptance gate in a real browser", () => {
+  test.use({ locale: "it-IT" });
+
+  test("sends a visitor who is not signed in to sign in from every page but the public ones, and refuses every other form", async ({
+    page,
+  }) => {
+    const errors = pageErrors(page);
+    for (const path of ["/contacts", "/agenda", "/settings", "/two-factor", "/nothing-here"]) {
+      await page.goto(path);
+      await expectAt(page, /\/sign-in$/);
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText("Accedi");
+    }
+    for (const path of ["/", "/stato", "/sign-in", "/forgot-password", "/reset-password"]) {
+      expect((await page.goto(path))?.status(), path).toBe(200);
+    }
+    // The setup page is public, and gone once the owner exists.
+    expect((await page.goto("/setup"))?.status()).toBe(404);
+    for (const path of ["/contacts", "/settings", "/two-factor/enrol", "/two-factor/verify"]) {
+      const refused = await page.request.post(path, { form: {}, maxRedirects: 0 });
+      expect(refused.status(), path).toBe(403);
+    }
+    const toSignIn = await page.request.get("/settings", { maxRedirects: 0 });
+    expect(toSignIn.status()).toBe(303);
+    // Next writes a Location on Weft's own address back as a path.
+    const location = new URL(toSignIn.headers().location ?? "", ORIGIN);
+    expect(location.origin === new URL(ORIGIN).origin && location.pathname === "/sign-in").toBe(
+      true,
+    );
+    expectNoPageErrors(errors);
+  });
+
+  test("lets Marco deactivate Luca: Luca's open session ends at its next page, and he cannot sign in until Marco reactivates him", async ({
+    page,
+    browser,
+    baseURL,
+  }) => {
+    test.setTimeout(120_000);
+    const errors = pageErrors(page);
+    const luca = await browser.newContext({ baseURL: baseURL ?? ORIGIN, locale: "it-IT" });
+    try {
+      const lucaPage = await luca.newPage();
+      await signInAs(lucaPage, LUCA, people.Luca);
+      await expectAt(lucaPage, /\/$/);
+      expect((await lucaPage.goto("/contacts"))?.status()).toBe(200);
+
+      await signInMarco(page);
+      marcoState = await page.context().storageState();
+      await page.goto("/settings");
+      const person = page.locator("li[data-person]").filter({ hasText: "Luca" });
+      await person.getByRole("button", { name: "Disattiva" }).click();
+      await expectAt(page, /\/settings\?done=deactivated(#team)?$/);
+      await expect(person.locator('[data-active="false"]')).toBeVisible();
+
+      // Luca's next page: his session is gone, and his password opens nothing.
+      await lucaPage.goto("/contacts");
+      await expectAt(lucaPage, /\/sign-in$/);
+      await signInAs(lucaPage, LUCA, people.Luca);
+      await expectAt(lucaPage, /\/sign-in\?error=credentials$/);
+
+      await person.getByRole("button", { name: "Riattiva" }).click();
+      await expectAt(page, /\/settings\?done=reactivated(#team)?$/);
+      await expect(person.locator('[data-active="true"]')).toBeVisible();
+      await signInAs(lucaPage, LUCA, people.Luca);
+      await expectAt(lucaPage, /\/$/);
+      expectNoPageErrors(errors);
+    } finally {
+      await luca.close();
+    }
+  });
+
+  test("shares a session, its sign-out and the lock count between two app processes, and keeps the session across a restart", async ({
+    browser,
+    baseURL,
+  }) => {
+    test.setTimeout(240_000);
+    const first = baseURL ?? ORIGIN;
+    let second = await startApp(SECOND_PORT);
+    try {
+      // A session the first process opens is a session for the second.
+      const opened = await signInOn(first, LUCA, people.Luca);
+      expect(opened.status).toBe(200);
+      const cookie = opened.cookie ?? "";
+      expect(await hasSession(SECOND, cookie), "the session on the second process").toBe(true);
+      expect(await statusOn(SECOND, "/contacts", cookie)).toBe(200);
+
+      // The second process restarts: the session holds.
+      await stopApp(second);
+      second = await startApp(SECOND_PORT);
+      expect(await hasSession(SECOND, cookie), "the session after a restart").toBe(true);
+
+      // Signing out on the first closes it on the second.
+      const out = await fetch(`${first}/api/auth/sign-out`, {
+        method: "POST",
+        headers: { cookie, origin: ORIGIN, "content-type": "application/json" },
+        body: "{}",
+      });
+      expect(out.status).toBe(200);
+      expect(await hasSession(SECOND, cookie), "the session after sign-out").toBe(false);
+      expect(await statusOn(SECOND, "/contacts", cookie)).toBe(303);
+
+      // Wrong passwords on both processes lock Luca on both.
+      for (const base of [first, SECOND, first, SECOND, first]) {
+        expect((await signInOn(base, LUCA, "non è la password di Luca")).status).toBe(401);
+      }
+      for (const base of [first, SECOND]) {
+        const refused = await signInOn(base, LUCA, people.Luca);
+        expect(refused.status).toBe(401);
+        expect(refused.cookie === undefined, "no session while locked").toBe(true);
+      }
+
+      // Marco unlocks him from the settings.
+      const owner = await ownerContext(browser, baseURL);
+      try {
+        const ownerPage = await owner.newPage();
+        await ownerPage.goto("/settings");
+        const locked = ownerPage.getByTestId("locked-accounts").locator("li", { hasText: "Luca" });
+        await locked.getByRole("button", { name: "Sblocca" }).click();
+        await expectAt(ownerPage, /\/settings\?lockout=unlocked$/);
+      } finally {
+        await owner.close();
+      }
+      // The lock, counted by both processes, sent Luca one notice.
+      expect(await mailsFromWorker(LUCA), "lock notices to Luca").toBe(1);
+      const again = await signInOn(SECOND, LUCA, people.Luca);
+      expect(again.status).toBe(200);
+      expect(await hasSession(first, again.cookie ?? ""), "the new session on the first").toBe(
+        true,
+      );
+    } finally {
+      await stopApp(second);
+    }
+  });
+
+  test("lets Giulia enrol the code of an app once sales requires it, sign in with it, and enrol again after Marco resets it", async ({
+    page,
+    browser,
+    baseURL,
+  }) => {
+    test.setTimeout(120_000);
+    const errors = pageErrors(page);
+    const masked = nothingMasked();
+    await maskSecrets(page, masked);
+    const owner = await ownerContext(browser, baseURL);
+    try {
+      const ownerPage = await owner.newPage();
+      // Sales does not require it yet: a password alone opens a full session.
+      await signInAs(page, GIULIA, people.Giulia);
+      await expectAt(page, /\/$/);
+
+      await ownerPage.goto("/settings");
+      const sales = ownerPage.locator('[data-team="requirements"] li', { hasText: "Commerciale" });
+      await sales.getByRole("button", { name: "Richiedilo" }).click();
+      await expectAt(ownerPage, /\/settings\?done=requirement(#team)?$/);
+
+      // Giulia's next page is refused until she enrols.
+      expect((await page.goto("/contacts"))?.status()).toBe(403);
+      await page.goto("/two-factor");
+      await expect(page.getByRole("heading", { level: 2, name: /Aggiungi Weft/ })).toBeVisible();
+      expect(masked.keys.length, "keys masked").toBe(1);
+      expect(await secretsInBrowser(page, masked), "secrets in the browser").toBe(0);
+      const secret = secretOfKey(masked.keys[0] ?? "");
+      let step = totpStep(Date.now());
+      await typeQuietly(page.getByLabel("Codice dell'app"), totpCode(secret, step));
+      await page.getByRole("button", { name: "Attiva l'accesso in due passaggi" }).click();
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText("I tuoi codici di riserva");
+      expect(masked.codes.length, "recovery codes masked").toBe(10);
+      expect(await secretsInBrowser(page, masked), "secrets in the browser").toBe(0);
+      await page.getByRole("link", { name: "Li ho conservati: continua su Weft" }).click();
+      await expectAt(page, /\/$/);
+      expect((await page.goto("/contacts"))?.status()).toBe(200);
+
+      // Later: the password, then the next code of the app.
+      await page.context().clearCookies();
+      await signInAs(page, GIULIA, people.Giulia);
+      await expectAt(page, /\/two-factor$/);
+      expect((await page.goto("/contacts"))?.status()).toBe(403);
+      await page.goto("/two-factor");
+      step += 1;
+      while (totpStep(Date.now()) + 1 < step) await page.waitForTimeout(1_000);
+      await typeQuietly(page.getByLabel("Codice dell'app"), totpCode(secret, step));
+      await page.getByRole("button", { name: "Continua" }).click();
+      await expectAt(page, /\/$/);
+      expect((await page.goto("/contacts"))?.status()).toBe(200);
+
+      // Marco resets it: Giulia's session closes, and she must enrol a new key.
+      await ownerPage.goto("/settings");
+      const giulia = ownerPage.locator("li[data-person]").filter({ hasText: "Giulia" });
+      await expect(giulia.locator('[data-second-factor="true"]')).toBeVisible();
+      await giulia.getByRole("button", { name: "Azzera l'accesso in due passaggi" }).click();
+      await expectAt(ownerPage, /\/settings\?done=reset(#team)?$/);
+      await expect(giulia.locator('[data-second-factor="false"]')).toBeVisible();
+      await page.goto("/contacts");
+      await expectAt(page, /\/sign-in$/);
+      await signInAs(page, GIULIA, people.Giulia);
+      await expectAt(page, /\/two-factor$/);
+      await expect(page.getByRole("heading", { level: 2, name: /Aggiungi Weft/ })).toBeVisible();
+      expect(masked.keys.length > 1 && masked.keys.at(-1) !== masked.keys[0], "a new key").toBe(
+        true,
+      );
+      expect(await secretsInBrowser(page, masked), "secrets in the browser").toBe(0);
+      // She enrols the new key: the old one no longer counts.
+      const renewed = secretOfKey(masked.keys.at(-1) ?? "");
+      await typeQuietly(
+        page.getByLabel("Codice dell'app"),
+        totpCode(renewed, totpStep(Date.now())),
+      );
+      await page.getByRole("button", { name: "Attiva l'accesso in due passaggi" }).click();
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText("I tuoi codici di riserva");
+      expect(masked.codes.length, "new recovery codes masked").toBe(20);
+      expect(await secretsInBrowser(page, masked), "secrets in the browser").toBe(0);
+      await page.getByRole("link", { name: "Li ho conservati: continua su Weft" }).click();
+      await expectAt(page, /\/$/);
+      expect((await page.goto("/contacts"))?.status()).toBe(200);
+
+      // Sales no longer requires it.
+      await ownerPage.goto("/settings");
+      await sales.getByRole("button", { name: "Non richiederlo più" }).click();
+      await expectAt(ownerPage, /\/settings\?done=requirement(#team)?$/);
+      expectNoPageErrors(errors);
+    } finally {
+      await owner.close();
+    }
+  });
+
+  test("answers behind a trusted edge only what carries its secret: built files, pages, server actions, route handlers and every method of the sign-in routes, before the rate limit counts anything", async () => {
+    test.setTimeout(180_000);
+    const secret = randomBytes(32).toString("hex");
+    const app = await startApp(
+      EDGE_PORT,
+      { WEFT_BASE_URL: EDGE_ORIGIN, WEFT_EDGE_SECRET: secret },
+      { status: 200, headers: { [EDGE_HEADER]: secret } },
+    );
+    try {
+      const send = (path: string, init: RequestInit, edge: string | undefined) =>
+        fetch(`${EDGE_ORIGIN}${path}`, {
+          ...init,
+          redirect: "manual",
+          headers: {
+            ...(init.headers as Record<string, string> | undefined),
+            ...(edge === undefined ? {} : { [EDGE_HEADER]: edge }),
+          },
+        });
+      // A file of the build, as the home page links it.
+      const home = await (await send("/", {}, secret)).text();
+      const built = /\/_next\/static\/[^"'\s]+\.js/.exec(home)?.[0];
+      expect(built !== undefined, "a built file on the home page").toBe(true);
+      const json = { origin: EDGE_ORIGIN, "content-type": "application/json" };
+      // What each answers through the edge (an address without an account
+      // counts toward no lock).
+      const targets: { name: string; path: string; init: RequestInit; through: number }[] = [
+        { name: "built file", path: built ?? "", init: {}, through: 200 },
+        { name: "page", path: "/stato", init: {}, through: 200 },
+        { name: "page HEAD", path: "/stato", init: { method: "HEAD" }, through: 200 },
+        { name: "closed page", path: "/settings", init: {}, through: 303 },
+        {
+          name: "server action",
+          path: "/settings",
+          init: { method: "POST", headers: { "next-action": "7f00", origin: EDGE_ORIGIN } },
+          through: 403,
+        },
+        {
+          name: "route handler",
+          path: "/sign-out",
+          init: { method: "POST", headers: { origin: EDGE_ORIGIN } },
+          through: 303,
+        },
+        { name: "session", path: "/api/auth/get-session", init: {}, through: 200 },
+        {
+          name: "session HEAD",
+          path: "/api/auth/get-session",
+          init: { method: "HEAD" },
+          through: 200,
+        },
+        {
+          name: "sign-in",
+          path: "/api/auth/sign-in/email",
+          init: {
+            method: "POST",
+            headers: json,
+            body: JSON.stringify({ email: "nessuno@bottega-esempio.example", password: "x" }),
+          },
+          through: 401,
+        },
+        {
+          name: "sign-in OPTIONS",
+          path: "/api/auth/sign-in/email",
+          init: { method: "OPTIONS" },
+          through: 404,
+        },
+        {
+          name: "sign-in PUT",
+          path: "/api/auth/sign-in/email",
+          init: { method: "PUT", headers: json, body: "{}" },
+          through: 404,
+        },
+        { name: "unknown route", path: "/api/auth/ok", init: {}, through: 404 },
+      ];
+      for (const target of targets) {
+        for (const [variant, edge] of [
+          ["no secret", undefined],
+          ["empty secret", ""],
+          ["wrong secret", randomBytes(32).toString("hex")],
+        ] as const) {
+          const answer = await send(target.path, target.init, edge);
+          const label = `${target.name}, ${variant}`;
+          expect(answer.status, label).toBe(403);
+          expect(answer.headers.get("cache-control"), label).toBe("no-store");
+          expect(await answer.text(), label).toBe("");
+        }
+        const answer = await send(target.path, target.init, secret);
+        expect(answer.status, `${target.name}, through the edge`).toBe(target.through);
+        if (target.through === 403) {
+          // Weft's own refusal page, not the edge's empty answer.
+          expect((await answer.text()).length > 0, `${target.name}: the refusal page`).toBe(true);
+        }
+      }
+
+      // Requests that bypass the edge, naming a client's address, never reach
+      // Better Auth: none is answered by its rate limit (429), and they spend
+      // none of that address's budget (three sign-ins in ten seconds).
+      const client = { ...json, [CLIENT_IP_HEADER]: "203.0.113.7" };
+      const signIn = (edge: string | undefined, password: string) =>
+        send(
+          "/api/auth/sign-in/email",
+          { method: "POST", headers: client, body: JSON.stringify({ email: EMAIL, password }) },
+          edge,
+        );
+      for (const edge of [undefined, "", randomBytes(32).toString("hex"), undefined, "", "x"]) {
+        expect((await signIn(edge, PASSWORD)).status, "bypassing the edge").toBe(403);
+      }
+      // The client itself, through the edge, signs in at once.
+      const opened = await signIn(secret, PASSWORD);
+      expect(opened.status, "the client through the edge").toBe(200);
+      expect(
+        opened.headers.getSetCookie().some((each) => each.startsWith("weft.session_token=")),
+        "a session",
+      ).toBe(true);
+      // The limit itself holds through the edge.
+      const statuses: number[] = [];
+      for (let i = 0; i < 4; i++) statuses.push((await signIn(secret, PASSWORD)).status);
+      expect(statuses.includes(429), "the rate limit through the edge").toBe(true);
+
+      // Next.js answers a path with a trailing slash with its own redirect
+      // (308) before the proxy runs: it carries only the path without the
+      // slash, which is then refused like any other.
+      const slash = await send("/stato/", {}, undefined);
+      expect(slash.status).toBe(308);
+      expect(slash.headers.get("location")).toBe("/stato");
+      expect((await send("/stato", {}, undefined)).status).toBe(403);
+    } finally {
+      await stopApp(app);
+    }
+  });
+
+  test("serves nothing at an address that is not this computer while the edge is not configured", async () => {
+    test.setTimeout(180_000);
+    const app = await startApp(
+      EDGE_PORT,
+      { WEFT_BASE_URL: "https://weft.example", WEFT_EDGE_SECRET: "" },
+      { status: 503 },
+    );
+    try {
+      for (const [method, path] of [
+        ["GET", "/"],
+        ["GET", "/stato"],
+        ["GET", "/favicon.ico"],
+        ["POST", "/sign-out"],
+        ["GET", "/api/auth/get-session"],
+        ["POST", "/api/auth/sign-in/email"],
+        ["OPTIONS", "/api/auth/sign-in/email"],
+        ["PUT", "/api/auth/sign-in/email"],
+      ] as const) {
+        for (const edge of [undefined, randomBytes(32).toString("hex")]) {
+          const answer = await fetch(`${EDGE_ORIGIN}${path}`, {
+            method,
+            redirect: "manual",
+            headers: edge === undefined ? {} : { [EDGE_HEADER]: edge },
+          });
+          const label = `${method} ${path}${edge === undefined ? "" : ", with a secret"}`;
+          expect(answer.status, label).toBe(503);
+          expect(answer.headers.get("cache-control"), label).toBe("no-store");
+        }
+      }
+    } finally {
+      await stopApp(app);
+    }
+  });
+});

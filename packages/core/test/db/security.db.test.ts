@@ -1,0 +1,468 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { randomBytes, randomUUID } from "node:crypto";
+import pg from "pg";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { provisionDatabase, provisionRoles } from "../../src/admin.ts";
+import {
+  BUSINESS_ROLE,
+  createPool,
+  JOBS_ROLE,
+  MIGRATOR_ROLE,
+  RUNTIME_ROLE,
+  runtimeConnectionProblems,
+  UnsafeConnectionError,
+  withCompany,
+} from "../../src/index.ts";
+import { createTestDatabase, type TestDatabase } from "../../src/testing.ts";
+import { createPlaces, placesPool } from "./places.ts";
+
+// Fixture: the fictional company "Bottega Esempio" with its places Milano and Torino (places.ts).
+const COMPANY_ID = randomUUID();
+
+let database: TestDatabase;
+let runtime: pg.Pool;
+/** A database with the places of the tests (places.ts), for row-level security. */
+let rls: TestDatabase;
+let places: pg.Pool;
+/** Throwaway login roles damaged on purpose; dropped after the database. */
+const extraRoles: string[] = [];
+
+beforeAll(async () => {
+  database = await createTestDatabase();
+  runtime = createPool(database.urlFor(RUNTIME_ROLE));
+  await withCompany(runtime, COMPANY_ID, (client) =>
+    client.query("insert into weft.companies (id, name) values ($1, 'Bottega Esempio')", [
+      COMPANY_ID,
+    ]),
+  );
+  rls = await createTestDatabase();
+  await createPlaces(await rls.connect("admin"), { jobs: true });
+  places = placesPool(rls.urlFor(RUNTIME_ROLE));
+  await withCompany(places, COMPANY_ID, async (client) => {
+    await client.query("insert into weft.companies (id, name) values ($1, 'Bottega Esempio')", [
+      COMPANY_ID,
+    ]);
+    await client.query(
+      "insert into weft_fixture.places (company_id, name) values ($1, 'Milano'), ($1, 'Torino')",
+      [COMPANY_ID],
+    );
+  });
+});
+
+afterAll(async () => {
+  await runtime?.end();
+  await places?.end();
+  await database?.drop();
+  await rls?.drop();
+  if (extraRoles.length > 0) {
+    const admin = new pg.Client({ connectionString: process.env.DATABASE_URL });
+    await admin.connect();
+    try {
+      for (const role of extraRoles) {
+        await admin.query(`drop role if exists ${admin.escapeIdentifier(role)}`);
+      }
+    } finally {
+      await admin.end();
+    }
+  }
+});
+
+async function counts(client: pg.ClientBase | pg.Pool) {
+  const result = await client.query<{ companies: number; sites: number }>(
+    `select (select count(*) from weft.companies)::int as companies,
+            (select count(*) from weft_fixture.places)::int as sites`,
+  );
+  return result.rows[0];
+}
+
+function errorCode(error: unknown): string | undefined {
+  return (error as { code?: string }).code;
+}
+
+describe("row-level security", () => {
+  it("denies every row without a company context, to every Weft role", async () => {
+    for (const role of [RUNTIME_ROLE, JOBS_ROLE, MIGRATOR_ROLE] as const) {
+      const client = await rls.connect(role);
+      expect(await counts(client), role).toEqual({ companies: 0, sites: 0 });
+    }
+    // The rows exist: the admin, a superuser, bypasses row-level security.
+    expect(await counts(await rls.connect("admin"))).toEqual({ companies: 1, sites: 2 });
+  });
+
+  it("shows the rows of the company inside its transaction, and nothing after it ends", async () => {
+    // One connection, so the query after the transaction reuses the same session.
+    const single = new pg.Pool({ connectionString: rls.urlFor(RUNTIME_ROLE), max: 1 });
+    try {
+      const inside = await withCompany(single, COMPANY_ID, (client) => counts(client));
+      expect(inside).toEqual({ companies: 1, sites: 2 });
+
+      expect(await counts(single)).toEqual({ companies: 0, sites: 0 });
+      const setting = await single.query<{ value: string | null }>(
+        "select current_setting('weft.company_id', true) as value",
+      );
+      expect(setting.rows[0]?.value ?? "").toBe("");
+    } finally {
+      await single.end();
+    }
+  });
+
+  it("clears a company context the work leaves at session scope, and discards a connection that holds one outside withCompany()", async () => {
+    // One connection, so each query reuses the same session while it lives.
+    const single = new pg.Pool({ connectionString: rls.urlFor(RUNTIME_ROLE), max: 1 });
+    const backend = async () =>
+      (await single.query<{ pid: number }>("select pg_backend_pid() as pid")).rows[0]?.pid;
+    const setting = async () =>
+      (
+        await single.query<{ value: string | null }>(
+          "select current_setting('weft.company_id', true) as value",
+        )
+      ).rows[0]?.value ?? "";
+    try {
+      // The work sets the same company at session scope, which outlives the transaction.
+      const pid = await backend();
+      await withCompany(single, COMPANY_ID, (client) =>
+        client.query("select pg_catalog.set_config('weft.company_id', $1, false)", [COMPANY_ID]),
+      );
+      expect(await backend()).toBe(pid);
+      expect(await setting()).toBe("");
+      expect(await counts(single)).toEqual({ companies: 0, sites: 0 });
+
+      // A company set outside withCompany(): the next call refuses the connection,
+      // which the pool then replaces, and runs nothing on it.
+      await single.query("select pg_catalog.set_config('weft.company_id', $1, false)", [
+        COMPANY_ID,
+      ]);
+      let ran = false;
+      await expect(
+        withCompany(single, COMPANY_ID, async () => {
+          ran = true;
+        }),
+      ).rejects.toThrow(
+        "a pooled connection held a company context outside withCompany(): it was discarded",
+      );
+      expect(ran).toBe(false);
+      expect(await backend()).not.toBe(pid);
+      expect(await setting()).toBe("");
+      expect(await withCompany(single, COMPANY_ID, (client) => counts(client))).toEqual({
+        companies: 1,
+        sites: 2,
+      });
+    } finally {
+      await single.end();
+    }
+  });
+
+  it("shows nothing under the context of another company", async () => {
+    expect(await withCompany(places, randomUUID(), (client) => counts(client))).toEqual({
+      companies: 0,
+      sites: 0,
+    });
+  });
+
+  it("refuses to write a row for another company", async () => {
+    const error = await withCompany(places, COMPANY_ID, (client) =>
+      client.query("insert into weft_fixture.places (company_id, name) values ($1, 'Napoli')", [
+        randomUUID(),
+      ]),
+    ).catch((caught: unknown) => caught);
+    expect(errorCode(error)).toBe("42501");
+    expect(String(error)).toMatch(/row-level security/);
+  });
+
+  it("fails and keeps nothing when the work swallows a database error", async () => {
+    const outcome = await withCompany(places, COMPANY_ID, async (client) => {
+      await client.query(
+        "insert into weft_fixture.places (company_id, name) values ($1, 'Genova')",
+        [COMPANY_ID],
+      );
+      // A row for another company fails; the work catches the error and returns.
+      await client
+        .query("insert into weft_fixture.places (company_id, name) values ($1, 'Napoli')", [
+          randomUUID(),
+        ])
+        .catch(() => undefined);
+      return "done";
+    }).catch((caught: unknown) => caught);
+
+    expect(outcome).toBeInstanceOf(Error);
+    expect(String(outcome)).toMatch(/not committed \(the server answered ROLLBACK\)/);
+    // Genova was thrown away with the transaction, and the pool still works.
+    expect(await withCompany(places, COMPANY_ID, (client) => counts(client))).toEqual({
+      companies: 1,
+      sites: 2,
+    });
+  });
+
+  it("fails closed when the context is not a uuid", async () => {
+    const client = await rls.connect(RUNTIME_ROLE);
+    await client.query("begin");
+    await client.query("select set_config('weft.company_id', 'not-a-uuid', true)");
+    const error = await client
+      .query("select count(*) from weft_fixture.places")
+      .catch((e: unknown) => e);
+    await client.query("rollback");
+    expect(errorCode(error)).toBe("22P02");
+  });
+
+  it("is enabled and forced on every table in the weft schema", async () => {
+    const admin = await rls.connect("admin");
+    const tables = await admin.query<{ name: string; enabled: boolean; forced: boolean }>(
+      `select c.relname as name, c.relrowsecurity as enabled, c.relforcerowsecurity as forced
+         from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+        where n.nspname = 'weft' and c.relkind in ('r', 'p') order by c.relname`,
+    );
+    expect(tables.rows.map((row) => row.name)).toEqual([
+      "action_attempts",
+      "audit_content",
+      "audit_facts",
+      "companies",
+      "external_effects",
+      "install_codes",
+      "jobs",
+      "outbox",
+      "pings",
+      "record_shares",
+      "role_grants",
+      "roles",
+      "schedules",
+      "session_proofs",
+      "sites",
+      "team_effects",
+      "user_roles",
+      "user_sites",
+    ]);
+    for (const row of tables.rows)
+      expect(row, row.name).toMatchObject({ enabled: true, forced: true });
+  });
+
+  it("finds company_id and a unique (company_id, id) key on every business table", async () => {
+    const admin = await rls.connect("admin");
+    const tables = await admin.query<{ name: string; company_id: boolean; unique_key: boolean }>(
+      `select c.relname as name,
+              exists (select 1 from pg_catalog.pg_attribute a
+                       where a.attrelid = c.oid and a.attname = 'company_id'
+                         and a.atttypid = 'uuid'::regtype and a.attnotnull) as company_id,
+              exists (select 1 from pg_catalog.pg_index i
+                       where i.indrelid = c.oid and i.indisunique and i.indpred is null
+                         and (select array_agg(a.attname::text order by a.attname)
+                                from pg_catalog.pg_attribute a
+                               where a.attrelid = c.oid and a.attnum = any (i.indkey))
+                             = array['company_id', 'id']
+                         and i.indnkeyatts = 2) as unique_key
+         from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+        where n.nspname = 'weft' and c.relkind in ('r', 'p')
+          and c.relname <> 'companies' -- the tenant root: its id is the company id
+        order by c.relname`,
+    );
+    expect(tables.rows.length).toBeGreaterThan(0);
+    for (const row of tables.rows) {
+      expect(row, row.name).toMatchObject({ company_id: true, unique_key: true });
+    }
+  });
+});
+
+describe("database roles", () => {
+  it("runtime roles are not superuser, have no BYPASSRLS and own no table", async () => {
+    const admin = await database.connect("admin");
+    const roles = await admin.query(
+      `select rolname, rolsuper, rolbypassrls, rolcreatedb, rolcreaterole, rolreplication
+         from pg_catalog.pg_roles where rolname = any ($1) order by rolname`,
+      [[MIGRATOR_ROLE, RUNTIME_ROLE, JOBS_ROLE, BUSINESS_ROLE]],
+    );
+    expect(roles.rows).toHaveLength(4);
+    for (const role of roles.rows) {
+      expect(role).toMatchObject({
+        rolsuper: false,
+        rolbypassrls: false,
+        rolcreatedb: false,
+        rolcreaterole: false,
+        rolreplication: false,
+      });
+    }
+
+    for (const role of [RUNTIME_ROLE, JOBS_ROLE, BUSINESS_ROLE]) {
+      const checks = await admin.query(
+        `select
+           (select count(*)::int from pg_catalog.pg_class c
+              where pg_catalog.pg_has_role($1::name, c.relowner, 'MEMBER')
+                and c.relnamespace in (select oid from pg_catalog.pg_namespace
+                                        where nspname in ('weft', 'weft_meta', 'weft_auth', 'public'))
+           ) as owned,
+           pg_catalog.pg_has_role($1::name, $2::name, 'MEMBER') as member_of_migrator,
+           pg_catalog.has_schema_privilege($1::name, 'weft', 'CREATE') as create_in_weft,
+           pg_catalog.has_schema_privilege($1::name, 'public', 'CREATE') as create_in_public,
+           pg_catalog.has_database_privilege($1::name, current_database(), 'CREATE') as create_schema,
+           pg_catalog.has_database_privilege($1::name, current_database(), 'TEMP') as create_temp`,
+        [role, MIGRATOR_ROLE],
+      );
+      expect(checks.rows[0], role).toEqual({
+        owned: 0,
+        member_of_migrator: false,
+        create_in_weft: false,
+        create_in_public: false,
+        create_schema: false,
+        create_temp: false,
+      });
+    }
+  });
+
+  it("the runtime pool refuses a superuser, the owner and the wrong runtime role", async () => {
+    const refusal = async (url: string, role?: string) => {
+      const pool = createPool(url, role === undefined ? {} : { role });
+      try {
+        return await pool.query("select 1").catch((caught: unknown) => caught);
+      } finally {
+        await pool.end();
+      }
+    };
+
+    const asAdmin = await refusal(database.adminUrl);
+    expect(asAdmin).toBeInstanceOf(UnsafeConnectionError);
+    expect(String(asAdmin)).toMatch(/it is connected as "[^"]+"; the role is a superuser/);
+
+    const asOwner = await refusal(database.urlFor(MIGRATOR_ROLE));
+    expect(asOwner).toBeInstanceOf(UnsafeConnectionError);
+    expect(String(asOwner)).toContain(`it is connected as "${MIGRATOR_ROLE}"`);
+    expect(String(asOwner)).toMatch(/the role owns \d+ object\(s\), so it can act as an owner/);
+
+    const asJobs = await refusal(database.urlFor(JOBS_ROLE));
+    // weft_jobs holds the job functions. The runtime pool's allow-list does not.
+    expect((asJobs as UnsafeConnectionError).problems).toEqual([
+      `it is connected as "${JOBS_ROLE}"`,
+      "the role holds function weft.abandon_effect(p_id uuid, p_owner text, p_claim_token uuid): EXECUTE, which no migration grants",
+      "the role holds function weft.claim_effect(p_owner text, p_lease_seconds integer): EXECUTE, which no migration grants",
+      "the role holds function weft.claim_job(p_owner text, p_lease_seconds integer): EXECUTE, which no migration grants",
+      "the role holds function weft.dispatch_outbox(p_limit integer): EXECUTE, which no migration grants",
+      "the role holds function weft.finish_effect(p_id uuid, p_owner text, p_claim_token uuid, p_state text, p_message_id text): EXECUTE, which no migration grants",
+      "the role holds function weft.finish_job(p_id uuid, p_owner text, p_attempt integer, p_state text, p_error text): EXECUTE, which no migration grants",
+      "the role holds function weft.fire_schedules(p_grace interval): EXECUTE, which no migration grants",
+      "the role holds function weft.hold_effect(p_id uuid, p_owner text, p_claim_token uuid): EXECUTE, which no migration grants",
+      "the role holds function weft.insert_schedule(p_kind text, p_payload jsonb, p_tz text, p_misfire_policy text, p_next_run_at timestamp with time zone, p_interval_seconds integer): EXECUTE, which no migration grants",
+      "the role holds function weft.issue_password_reset(p_job_id uuid, p_owner text, p_attempt integer, p_reset_id uuid, p_token_hash bytea, p_valid_minutes integer, p_max_age_minutes integer): EXECUTE, which no migration grants",
+      "the role holds function weft.lock_effect(p_id uuid): EXECUTE, which no migration grants",
+      "the role holds function weft.reconcile_expired_attempts(): EXECUTE, which no migration grants",
+      "the role holds function weft.record_ping(p_job_id uuid): EXECUTE, which no migration grants",
+      "the role holds function weft.set_schedule_state(p_id uuid, p_state text): EXECUTE, which no migration grants",
+      "the role holds function weft.sweep_effects(): EXECUTE, which no migration grants",
+      "the role holds function weft.sweep_jobs(p_backoff interval): EXECUTE, which no migration grants",
+      "the role holds function weft.unlock_effect(p_id uuid): EXECUTE, which no migration grants",
+    ]);
+    // weft_jobs is accepted by a pool made for it.
+    expect(await refusal(database.urlFor(JOBS_ROLE), JOBS_ROLE)).toMatchObject({ rowCount: 1 });
+    // So is weft_business, which the runtime pool refuses: the app keeps the
+    // credentials of sign-in and of business data apart.
+    expect(await refusal(database.urlFor(BUSINESS_ROLE))).toBeInstanceOf(UnsafeConnectionError);
+    expect(await refusal(database.urlFor(BUSINESS_ROLE), BUSINESS_ROLE)).toMatchObject({
+      rowCount: 1,
+    });
+  });
+
+  it("the runtime check refuses roles that are members, owners or may create objects", async () => {
+    const admin = await database.connect("admin");
+    const prefix = `weft_s${randomBytes(4).toString("hex")}`;
+    const damaged = {
+      member: `${prefix}_member`,
+      owner: `${prefix}_owner`,
+      creator: `${prefix}_creator`,
+    };
+    for (const role of Object.values(damaged)) {
+      extraRoles.push(role);
+      const name = admin.escapeIdentifier(role);
+      await admin.query(`create role ${name} login nosuperuser noinherit`);
+      await admin.query(
+        `grant connect on database ${admin.escapeIdentifier(database.name)} to ${name}`,
+      );
+    }
+    const id = (role: string) => admin.escapeIdentifier(role);
+    await admin.query(`grant ${MIGRATOR_ROLE} to ${id(damaged.member)}`);
+    await admin.query(`create table public.${id(`${damaged.owner}_t`)} (x int)`);
+    await admin.query(
+      `alter table public.${id(`${damaged.owner}_t`)} owner to ${id(damaged.owner)}`,
+    );
+    await admin.query(`grant create on schema public to ${id(damaged.creator)}`);
+    await admin.query(
+      `grant temporary on database ${admin.escapeIdentifier(database.name)} to ${id(damaged.creator)}`,
+    );
+
+    const problemsOf = async (role: string) => {
+      const url = new URL(database.adminUrl);
+      url.username = role;
+      url.password = "";
+      const client = new pg.Client({ connectionString: url.toString() });
+      await client.connect();
+      try {
+        return await runtimeConnectionProblems(client, role);
+      } finally {
+        await client.end();
+      }
+    };
+    expect(await problemsOf(damaged.member)).toEqual([
+      `the role is a member of ${MIGRATOR_ROLE}, so it can act as them`,
+    ]);
+    expect(await problemsOf(damaged.owner)).toEqual([
+      "the role owns 1 object(s), so it can act as an owner",
+    ]);
+    expect(await problemsOf(damaged.creator)).toEqual([
+      "the role can create temporary tables",
+      "the role can create objects in schema public",
+    ]);
+
+    // A superuser session that switched to weft_runtime is still a superuser session.
+    const switched = await database.connect("admin");
+    await switched.query(`set role ${RUNTIME_ROLE}`);
+    const problems = await runtimeConnectionProblems(switched, RUNTIME_ROLE);
+    expect(problems).toContain(`it acts as "${RUNTIME_ROLE}" (SET ROLE)`);
+    expect(problems).toContain("the role is a superuser");
+
+    // The real runtime role passes.
+    expect(
+      await runtimeConnectionProblems(await database.connect(RUNTIME_ROLE), RUNTIME_ROLE),
+    ).toEqual([]);
+  });
+
+  it("provisioning runs again without changing anything", async () => {
+    const admin = new pg.Client({ connectionString: process.env.DATABASE_URL });
+    await admin.connect();
+    try {
+      await provisionRoles(admin);
+      await provisionDatabase(admin, database.name);
+      const owner = await admin.query<{ owner: string }>(
+        "select pg_catalog.pg_get_userbyid(datdba) as owner from pg_catalog.pg_database where datname = $1",
+        [database.name],
+      );
+      expect(owner.rows[0]?.owner).toBe(MIGRATOR_ROLE);
+    } finally {
+      await admin.end();
+    }
+    const companies = await withCompany(runtime, COMPANY_ID, (client) =>
+      client.query<{ n: number }>("select count(*)::integer as n from weft.companies"),
+    );
+    expect(companies.rows[0]?.n).toBe(1);
+  });
+});
+
+describe("tenancy", () => {
+  it("holds at most one company, whoever inserts it", async () => {
+    const other = randomUUID();
+    const asRuntime = await withCompany(runtime, other, (client) =>
+      client.query("insert into weft.companies (id, name) values ($1, 'Altra Azienda')", [other]),
+    ).catch((caught: unknown) => caught);
+    expect(errorCode(asRuntime)).toBe("23505");
+
+    // Not even the admin, who bypasses row-level security, can add a second company.
+    const admin = await database.connect("admin");
+    const asAdmin = await admin
+      .query("insert into weft.companies (name) values ('Altra Azienda')")
+      .catch((caught: unknown) => caught);
+    expect(errorCode(asAdmin)).toBe("23505");
+    expect(String(asAdmin)).toMatch(/companies_one_company/);
+  });
+
+  it("refuses a site whose company does not exist", async () => {
+    const admin = await database.connect("admin");
+    const error = await admin
+      .query("insert into weft.sites (company_id, name) values ($1, 'Napoli')", [randomUUID()])
+      .catch((caught: unknown) => caught);
+    expect(errorCode(error)).toBe("23503");
+  });
+});

@@ -1,0 +1,37 @@
+# Overview
+
+Weft is an open source modular platform with AI at the center, launched as a CRM. In the target architecture, a small core will hold what every company needs, plugins will add to it, and every feature will be an action that people use by clicking and AI uses on their behalf, within the same permissions. It will need only the app and a PostgreSQL database. Password-reset mail and an account-lock notice, as shipped, also need the `work` process and an SMTP server. The worker sends only to an address on the allow-list. The [README](../README.md) has the longer description.
+
+Much of this does not exist yet. [Status](./status.md) says what has shipped.
+
+## Wiki pages
+
+- [Status](./status.md): which slices of the plan are on `main`
+- [Testing](./testing.md): how to run the checks, locally and in CI
+- [Decisions](./decisions.md): technical decisions and their reasons
+- [Lessons](./lessons.md): what went wrong or nearly did, and the rule that came out of it
+
+## Monorepo layout
+
+A pnpm workspace in TypeScript.
+
+- [`apps/web`](../apps/web/README.md): the core app (Next.js 16)
+- [`apps/desktop`](../apps/desktop/README.md): desktop app, placeholder
+- [`packages/core`](../packages/core/README.md): framework-independent core with database, roles and tenancy
+- [`packages/plugin-sdk`](../packages/plugin-sdk/README.md): RPC client and in-process test harness for plugin authors
+- [`packages/plugin-ui`](../packages/plugin-ui/README.md): declarative building blocks for plugin views
+- [`packages/plugin-manifest`](../packages/plugin-manifest/README.md): JSON Schema and checker for plugin manifest format 2
+- [`plugins`](../plugins/README.md): official plugins. [`vendite`](../plugins/vendite/README.md) (Sales) is a placeholder, with a [`content`](../plugins/vendite/content/README.md) folder for its templates and texts
+- [`tooling/license-check`](../tooling/license-check/README.md): CI check of the licence boundary and SPDX headers
+- [`tooling/test-guards`](../tooling/test-guards/README.md): tests of the scripts that guard the test suites
+- `docs`: developer documentation. [`docs/site`](../docs/site/README.md) holds the public documentation: English MDX pages under `docs/site/content/docs` and `docs/site/content/llms.txt`. It is content only; there is no site build yet
+
+## Licences
+
+- **AGPL-3.0-only:** everything not listed below, including the core and official plugins.
+- **MIT:** `packages/plugin-sdk`, `packages/plugin-ui` and `packages/plugin-manifest`.
+- **CC0-1.0:** `plugins/*/content`, the templates and texts of official plugins.
+
+Using the MIT packages does not by itself make a plugin free of the AGPL. Read [Licences and plugins](../docs/licensing.md) before relying on this list. The plugin exception in [PLUGIN-EXCEPTION.md](../PLUGIN-EXCEPTION.md) is a draft and is not in force.
+
+Working on the code: [CONTRIBUTING](../CONTRIBUTING.md). Reporting a vulnerability: [SECURITY](../SECURITY.md).

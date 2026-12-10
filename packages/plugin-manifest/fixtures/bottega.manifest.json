@@ -1,0 +1,62 @@
+{
+  "format": 2,
+  "id": "com.example.bottega",
+  "version": "1.0.0",
+  "publisher": "example",
+  "engines": { "weft": ">=1.2.0 <2.0.0" },
+  "requiresCapabilities": { "sales.quotes": "^1", "sales.orders": "^1" },
+  "providesCapabilities": { "bottega.shelves": "1.0" },
+  "data": {
+    "adds": {
+      "recordTypes": ["bottega.item", "bottega.visit", "bottega.home_visit"],
+      "lineKinds": [
+        { "key": "bottega.shelf", "schema": "./schemas/shelf-line.json", "printable": true }
+      ]
+    },
+    "grants": [
+      { "resource": "core.contact", "op": "read", "fields": ["name", "phones", "relations"] },
+      { "resource": "sales.quote", "op": "read", "fields": ["lines", "number", "contact_id"] },
+      {
+        "resource": "sales.quote",
+        "op": "update",
+        "fields": ["lines[kind=bottega.shelf].ext"]
+      },
+      { "resource": "core.file", "op": "create", "scope": "own_plugin" },
+      { "resource": "core.file", "op": "read", "scope": "own_plugin" }
+    ],
+    "export": false,
+    "search": ["bottega.visit"]
+  },
+  "actions": [
+    { "id": "bottega.item.count", "version": 1, "risk": "read", "effects": [] },
+    {
+      "id": "bottega.visit.send_note",
+      "version": 1,
+      "risk": "customer_message",
+      "effects": ["messaging.send"]
+    }
+  ],
+  "events": {
+    "emits": [
+      { "id": "bottega.visit.completed", "version": 1, "fields": ["visit_id", "contact_id"] }
+    ],
+    "subscribes": [
+      { "id": "sales.quote.accepted", "version": 1, "fields": ["quote_id", "contact_id"] }
+    ]
+  },
+  "ui": [{ "slot": "contact.detail.tab", "kind": "declarative", "view": "./ui/detail.view.json" }],
+  "connectors": [
+    {
+      "id": "catalog_feed",
+      "baseUrl": "configured-at-install",
+      "methods": ["POST"],
+      "paths": ["/v1/items"],
+      "secretRef": "catalog_token",
+      "maxBodyKb": 512
+    }
+  ],
+  "jobs": [
+    { "id": "evening_reminders", "schedule": "0 16 * * *", "timezone": "site", "misfire": "skip" }
+  ],
+  "migrations": { "kind": "declarative", "steps": "./migrations/" }
+}

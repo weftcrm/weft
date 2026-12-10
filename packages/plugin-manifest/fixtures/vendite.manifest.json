@@ -1,0 +1,29 @@
+{
+  "format": 2,
+  "id": "com.weft.vendite",
+  "version": "0.1.0",
+  "publisher": "weft",
+  "engines": { "weft": ">=0.1.0 <1.0.0" },
+  "requiresCapabilities": {},
+  "providesCapabilities": {
+    "sales.quotes": "1",
+    "sales.orders": "1"
+  },
+  "data": {
+    "adds": {
+      "recordTypes": ["sales.quote", "sales.order"]
+    },
+    "grants": [{ "resource": "core.contact", "op": "read", "fields": ["name", "phone"] }],
+    "export": false,
+    "search": []
+  },
+  "actions": [
+    {
+      "id": "sales.quote.draft",
+      "version": 1,
+      "risk": "internal_write",
+      "effects": ["records.write"],
+      "calls": ["core.contact.read@1"]
+    }
+  ]
+}

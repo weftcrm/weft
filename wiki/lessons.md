@@ -1,0 +1,50 @@
+# Lessons
+
+Each lesson comes from a gap that review or testing found. The fixes are on `main`, with regression tests.
+
+## Licence gate
+
+- **Ban what you cannot verify.** Token scanning of stylesheets was bypassed repeatedly (lists of imports, CSS Modules `composes`, comment markers inside strings). The gate now rejects files with known stylesheet extensions in MIT paths.
+- **Check what gets loaded, not what is written.** An import name can resolve to something else through path aliases, package `imports` and `exports` conditions, or links. For the static references it supports, the gate checks the resolved targets and their packages. Code built at run time is not analysed.
+- **List the file types explicitly, and revisit the list.** SQL migrations arrived before the header check covered `.sql` files.
+
+## Tests
+
+- **A green run can mean nothing ran.** Filters, exclude patterns or a skipped test pass silently. A guarded run now fails when no test passed, or when a _required_ test was skipped or is missing. Skipping an optional test does not fail a guarded unit or database run, while any skipped browser test fails the browser suite. See [Testing](./testing.md).
+- **Do not keep a browser report that saw a secret.** A trace can hold a typed password, a session cookie, an authenticator key, an `otpauth://` address, a recovery code or an enrolment ticket. Sealing comes first: a test that can meet one of those is not public. The runner deletes its artefacts and its raw session output, pass or fail. The log still shows the outcome, the file and line, allowed step titles, error codes and counts. The scan of the published report is second. It looks for shapes it knows, including credentials inside URLs. It does not catch every form a secret can take. See [Testing](./testing.md).
+- **A second factor is proved in the database, not in the process.** The accepted TOTP step and the lock after five wrong codes are columns. A recovery code is a hash. Whether this session passed is set when the session opens and cannot be updated later.
+- **Order action ids by bytes.** The database collation can sort `core.password.changed` before `core.password.change_refused`. The check that the registered actions match the code orders `action_id` with `collate "C"`.
+
+## PostgreSQL
+
+- **Role attributes are not the whole story.** A role can gain rights through membership, ownership, direct or `PUBLIC` grants and default privileges. The connection check looks at these in the current database; the list of what it inspects is in [Decisions](./decisions.md).
+- **A tenant setting can be preset.** A default on the role or database, or a connection option, can set `weft.company_id` and show that company's rows outside `withCompany()`. Such sessions are refused.
+- **`COMMIT` can answer `ROLLBACK`.** If a statement failed and the code caught the error, the server discards the transaction without raising on commit. [`withCompany()`](../packages/core/src/context.ts) checks the answer.
+- **Bound the waits.** A server that stops answering must not hang requests. By default the runtime pool waits 5 s for a connection, 10 s per statement and 15 s per query; callers can override these. A connection that fails while idle is logged and discarded, so later requests open a new one.
+- **Transaction-local is not enough on a pool.** A `SELECT` can call `set_config(..., false)` and leave a company on the connection. [`withCompany()`](../packages/core/src/context.ts) checks the connection before use and clears it afterwards.
+- **`TRUNCATE` ignores row-level security.** The action log owner gives up the privilege, and a trigger refuses a truncate.
+- **`now()` is frozen for the whole transaction.** An expiry compared with it stays visible to an open transaction; the policy uses `statement_timestamp()`.
+
+## Action log
+
+- **Refuse before the effect, not after.** The database is asked to admit a call before its handler runs, so an unknown action, a disallowed actor, a wrong target or a missing company runs nothing. Admission is not a promise to record: the writer can still reject the entry later, for example for a body the action does not keep.
+- **Recovery needs retries, including lock timeouts.** One attempt to record a failure is not enough, and `55P03` is transient too. Retries are bounded.
+- **A matching id is not a matching call.** A repeated call id gets the stored outcome only if the other details of the call match.
+
+## Jobs
+
+- **Commit the claim before the handler.** The lease is stored and committed first. Finish names that claim's attempt count, so an earlier claim of the same owner cannot finish a later lease.
+- **Mark an effect sending before the provider, and do not send unknown again.** `sending` is its own committed transaction. The sweep can mark an expired row `unknown`. So can the delivery, on its own claim, when the answer is not clear. Nothing here claims `unknown` again.
+- **A late schedule jumps once.** A repeating miss moves `next_run_at` in one step to the first slot after the poll, so a long outage does not enqueue one job per missed tick.
+
+## Grants
+
+- **Prove the acting person in the database.** Reads and team changes take the acting person from the proved session, not from a parameter. A team change can still take the id of the person it changes. The role that can read session tokens cannot call those functions.
+- **Commit the team change with its fact.** The receipt is inserted before the write. A deferred check refuses a receipt that is not recorded, or an attempt that is still open. Role and site assignment keep the previous set in the fact body and clear it from the receipt. Creating a site or a person keeps no body.
+
+## Application code
+
+- **Indexing an array can run code.** Reading `raw[index]` calls an accessor. Untrusted arrays are read through property descriptors, like objects.
+- **Do not derive element ids from field names.** Two forms with the same field name collided; ids now come from React's `useId`.
+
+The reasoning behind the rules is in [Decisions](./decisions.md).

@@ -1,0 +1,1244 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// The actions of the core, and the registry the package exports:
+// - "Weft installed", a system event that changes nothing; its fact is the first
+//   line of the company's action log, and the status page shows it;
+// - "install code issued" and "owner created" (S06, owner.ts): the installer
+//   issues a one-time code from the command line, and whoever holds it acts as
+//   the installer on the setup page to create the company's first owner;
+// - the second factor (S07, two-factor.ts): enrolled, signed in with the code of
+//   the app or with a recovery code, a wrong code counted, the code locked. The
+//   sign-in of Weft carries them out for the person, who is their target.
+// - password reset (S08, password-reset.ts): a reset link requested, with the
+//   mail that carries it, and a new password set with that link. The sign-in of
+//   Weft carries them out for the person, who is their target.
+// - lockout (S09, lockout.ts): a failed check of a person's secret counted (a
+//   wrong password at sign-in or when changing it, a wrong code when enrolling
+//   the app), the last one locking the account; a password changed by the
+//   person; and the owner's unlock and thresholds, in the owner's own name
+//   since migration 0012, with a grant of S10 (@2; the settings of Weft
+//   carried them out for the owner before, @1).
+// - the team (S10, team.ts): a person creates a site or another person, and
+//   sets someone's roles and sites, in their own name, with their session; the
+//   database admits each call only for the person of that session, when one
+//   bundle of their roles covers it.
+//
+// authorize() and performAction() are bound to this registry: there is no way to
+// hand them another one, and the definitions, handlers included, stay in this
+// module and in the registry. Migration 0004 registers the same actions in the
+// database (weft_meta.actions), where the audit writer checks every fact.
+import type pg from "pg";
+import type { ActionData, ActionDef, ActionInfo } from "./actions.ts";
+import { createActionRegistry } from "./audit.ts";
+import type {
+  FailureInput,
+  FailureOutput,
+  LockoutSettings,
+  LockoutSettingsInput,
+  PasswordChangeInput,
+  SignInFailureInput,
+  UnlockInput,
+} from "./lockout.ts";
+import type { ResetCompletedInput, ResetRequestedInput } from "./password-reset.ts";
+import type {
+  CodeRefusedInput,
+  CodeRefusedOutput,
+  EnrolmentInput,
+  RecoveryInput,
+  RotationInput,
+  VerifiedInput,
+} from "./two-factor.ts";
+
+/** The installer: the system component that sets Weft up for a company. */
+export const INSTALLER = Object.freeze({ kind: "system", name: "installer" } as const);
+
+const INSTALLED: ActionDef = {
+  id: "core.system.installed",
+  version: 1,
+  target: "company",
+  allow: { system: [INSTALLER.name] },
+  undo: {
+    kind: "none",
+    reason:
+      "It records that Weft was installed and changes nothing, so there is nothing to put back.",
+  },
+  async run() {
+    return {};
+  },
+};
+
+/** What issuing an install code needs: the hash of the code, never the code. */
+export interface InstallCodeInput {
+  /** SHA-256 of the normalized code (owner.ts). */
+  readonly codeHash: Buffer;
+  /** How many hours the code stays valid. */
+  readonly validHours: number;
+}
+
+const INSTALL_CODE_ISSUED: ActionDef<InstallCodeInput> = {
+  id: "core.install_code.issued",
+  version: 1,
+  target: "company",
+  allow: { system: [INSTALLER.name] },
+  undo: {
+    kind: "none",
+    reason:
+      "A code is shown once and cannot be taken back from whoever saw it; issuing a new one revokes it.",
+  },
+  statements: {
+    revoke_open:
+      "update weft.install_codes set revoked_at = now() where used_at is null and revoked_at is null",
+    issue: `insert into weft.install_codes (company_id, code_hash, expires_at)
+            select weft.current_company_id(), $1, now() + pg_catalog.make_interval(hours => $2)
+             where not exists (select from weft.install_codes where used_at is not null)
+            returning id`,
+  },
+  async run(data, call) {
+    const { codeHash, validHours } = call.input;
+    await data.run("revoke_open");
+    const issued = await data.run("issue", [codeHash, validHours]);
+    if (issued.rowCount !== 1) throw new Error("the company already has its owner");
+    return {};
+  },
+};
+
+/** What creating the first owner needs. The password arrives hashed. */
+export interface OwnerInput {
+  /** SHA-256 of the normalized install code. */
+  readonly codeHash: Buffer;
+  readonly name: string;
+  /** Trimmed and in lowercase. */
+  readonly email: string;
+  /** The password hash Better Auth verifies at sign-in (scrypt). */
+  readonly passwordHash: string;
+}
+
+const OWNER_CREATED: ActionDef<OwnerInput> = {
+  id: "core.owner.created",
+  version: 1,
+  target: "user",
+  allow: { system: [INSTALLER.name] },
+  undo: {
+    kind: "none",
+    reason:
+      "The install code is spent and the company has no other owner; someone who leaves is deactivated instead (S11).",
+  },
+  statements: {
+    add_user: `insert into weft_auth.users (id, name, email, email_verified, created_at, updated_at)
+               values ($1, $2, $3, false, now(), now())`,
+    add_password: `insert into weft_auth.accounts (user_id, account_id, provider_id, password, created_at, updated_at)
+                   values ($1::uuid, $1::uuid::text, 'credential', $2, now(), now())`,
+    use_code: `update weft.install_codes set used_at = now(), owner_user_id = $2
+                where code_hash = $1 and used_at is null and revoked_at is null and expires_at > now()
+                returning id`,
+  },
+  async run(data, call) {
+    const { codeHash, name, email, passwordHash } = call.input;
+    const userId = call.target.id;
+    await data.run("add_user", [userId, name, email]);
+    await data.run("add_password", [userId, passwordHash]);
+    const used = await data.run("use_code", [codeHash, userId]);
+    // Spending the code gives the person the ready role "owner" (S10): the
+    // database does it, for this call only (migration 0011).
+    if (used.rowCount !== 1) throw new Error("the install code is not valid any more");
+    return {};
+  },
+};
+
+/**
+ * The sign-in of Weft: the system component that carries out a person's steps
+ * of the second factor (S07). The person is the target of each call. People act
+ * in their own name once they have grants (S10).
+ */
+export const SIGN_IN = Object.freeze({ kind: "system", name: "sign_in" } as const);
+
+// Every step of the second factor (two-factor.ts) is bound to the session the
+// request holds: the first statement locks it, and finds it only while it is
+// open, restricted (it has not passed the second factor) and the person's. The
+// lock comes before any other row the step touches, in every step, so a step,
+// a wrong code and a sign-out of the same session are serialised, and two
+// steps of the same person never wait on each other in opposite orders.
+//
+// A step can wait for that lock (behind a sign-out, a rotation or another
+// step). now() is the start of the transaction, so once the lock is held the
+// step asks again whether the session is still open by the clock of the
+// database at that moment (clock_timestamp()), before it changes anything: a
+// session that expired while the step waited is not charged and opens nothing.
+//
+// Then the step locks the person's row, and only then touches the person's
+// second factor (the secret of the app, its count, the recovery codes): the
+// session, the person, then those rows, the order of the owner's reset of the
+// second factor (migration 0013), so the two never wait on each other in
+// opposite orders. With the person's row held, the session must still be one
+// the person may use: issued under the current credential version, of an
+// active person. A change that closes every session of the person leaves a
+// session a step holds as a row (migration 0013, weft.team_close_sessions());
+// that check makes it worth nothing here.
+const SESSION_STATEMENTS = {
+  lock_session: `select id from weft_auth.sessions
+                  where token = $2 and user_id = $1
+                    and expires_at > now() and second_factor_at is null
+                  for update`,
+  lock_person: "select id from weft_auth.users where id = $1 for update",
+  session_open: `select s.id from weft_auth.sessions s
+                   join weft_auth.users u on u.id = s.user_id
+                  where s.token = $2 and s.user_id = $1
+                    and s.expires_at > pg_catalog.clock_timestamp()
+                    and s.credential_version = u.credential_version
+                    and u.deactivated_at is null`,
+} as const;
+
+// The steps that open a session which has passed the second factor end with
+// these two statements: the new session copies the address, the browser and the
+// expiry of the locked one, so a step never lengthens a session; then that one
+// is closed. The database refuses a passed session for a person who has not
+// enrolled (migration 0007). The new session also carries the credential version
+// of the locked one (S08): the database issues it only while that is still the
+// person's version, so a step never revives the credentials a password reset
+// replaced (migration 0008), and how the locked one was opened (first_factor,
+// S11): a session a sign-in provider opened stays one after the second factor.
+const ROTATE_SESSION = {
+  ...SESSION_STATEMENTS,
+  open_session: `insert into weft_auth.sessions
+                   (user_id, token, expires_at, ip_address, user_agent, created_at, updated_at, second_factor_at,
+                    credential_version, first_factor)
+                 select s.user_id, $3, s.expires_at, s.ip_address, s.user_agent, now(), now(), now(),
+                        s.credential_version, s.first_factor
+                   from weft_auth.sessions s
+                  where s.token = $2 and s.user_id = $1
+                 returning id`,
+  close_session: "delete from weft_auth.sessions where token = $2 and user_id = $1 returning id",
+} as const;
+
+const SESSION_GONE = "the session that asked is not open any more";
+
+// Whether the account is locked (S09), by the clock of the database at the
+// moment the statement runs. A step runs it once it holds the person's row.
+const ACCOUNT_LOCK_STATEMENTS = {
+  account_locked: `select 1 from weft_auth.account_locks
+                    where user_id = $1 and locked_until > pg_catalog.clock_timestamp()`,
+} as const;
+
+const ACCOUNT_LOCKED = "the account is locked after too many failed attempts";
+
+/** Throws when the account is locked: the call then keeps nothing. */
+async function refuseLocked(data: ActionData, userId: string): Promise<void> {
+  const locked = await data.run("account_locked", [userId]);
+  if (locked.rowCount !== 0) throw new Error(ACCOUNT_LOCKED);
+}
+
+/**
+ * Locks the session of the request, then the person's row, and checks, with
+ * both held, that the session has not expired meanwhile and is still one the
+ * person may use (current credentials, an active person); or throws: the call
+ * then keeps nothing.
+ */
+async function lockSession(data: ActionData, userId: string, token: string): Promise<void> {
+  const locked = await data.run("lock_session", [userId, token]);
+  if (locked.rowCount !== 1) throw new Error(SESSION_GONE);
+  const person = await data.run("lock_person", [userId]);
+  if (person.rowCount !== 1) throw new Error(SESSION_GONE);
+  const open = await data.run("session_open", [userId, token]);
+  if (open.rowCount !== 1) throw new Error(SESSION_GONE);
+}
+
+/** Opens the new session in place of the locked one and closes it, or throws. */
+async function rotateSession(
+  data: ActionData,
+  userId: string,
+  input: RotationInput,
+): Promise<void> {
+  const opened = await data.run("open_session", [userId, input.oldToken, input.newToken]);
+  if (opened.rowCount !== 1) throw new Error(SESSION_GONE);
+  const closed = await data.run("close_session", [userId, input.oldToken]);
+  if (closed.rowCount !== 1) throw new Error(SESSION_GONE);
+}
+
+const NO_UNDO_SIGN_IN =
+  "It opened a session and closed the one before; signing out ends it, and nothing else is put back.";
+
+const TWO_FACTOR_ENROLLED: ActionDef<EnrolmentInput> = {
+  id: "core.two_factor.enrolled",
+  version: 1,
+  target: "user",
+  allow: { system: [SIGN_IN.name] },
+  undo: {
+    kind: "none",
+    reason:
+      "The person proved the code of the app; taking it away again is the owner's reset of the second factor (S11), a separate action.",
+  },
+  statements: {
+    ...ROTATE_SESSION,
+    enable: `update weft_auth.users set two_factor_enabled = true, updated_at = now()
+              where id = $1 and not two_factor_enabled
+             returning id`,
+    store_secret: `insert into weft_auth.two_factors (user_id, secret, last_step)
+                   values ($1, $2, $3)`,
+    store_codes: `insert into weft_auth.recovery_codes (user_id, code_hash)
+                  select $1, h from pg_catalog.unnest($2::bytea[]) as h`,
+    ...ACCOUNT_LOCK_STATEMENTS,
+  },
+  async run(data, call) {
+    const userId = call.target.id;
+    const { secret, codeHashes, step } = call.input;
+    await lockSession(data, userId, call.input.oldToken);
+    const enabled = await data.run("enable", [userId]);
+    if (enabled.rowCount !== 1) throw new Error("the person has enrolled already");
+    // The update holds the person's row, so a failure that locks the account
+    // (S09) either committed before, and is seen here, or waits for this step.
+    await refuseLocked(data, userId);
+    await data.run("store_secret", [userId, secret, step]);
+    const codes = await data.run("store_codes", [userId, codeHashes]);
+    if (codes.rowCount !== codeHashes.length) throw new Error("the recovery codes were not kept");
+    await rotateSession(data, userId, call.input);
+    return {};
+  },
+};
+
+const TWO_FACTOR_VERIFIED: ActionDef<VerifiedInput> = {
+  id: "core.two_factor.verified",
+  version: 1,
+  target: "user",
+  allow: { system: [SIGN_IN.name] },
+  undo: { kind: "none", reason: NO_UNDO_SIGN_IN },
+  statements: {
+    ...ROTATE_SESSION,
+    accept: `update weft_auth.two_factors set last_step = $2, failed_attempts = 0
+              where user_id = $1 and locked_at is null and failed_attempts < $3
+                and (last_step is null or last_step < $2)
+             returning user_id`,
+  },
+  async run(data, call) {
+    const userId = call.target.id;
+    await lockSession(data, userId, call.input.oldToken);
+    const accepted = await data.run("accept", [userId, call.input.step, call.input.budget]);
+    if (accepted.rowCount !== 1)
+      throw new Error("the code is used, or the code of the app is locked");
+    await rotateSession(data, userId, call.input);
+    return {};
+  },
+};
+
+const TWO_FACTOR_RECOVERY_USED: ActionDef<RecoveryInput> = {
+  id: "core.two_factor.recovery_used",
+  version: 1,
+  target: "user",
+  allow: { system: [SIGN_IN.name] },
+  undo: {
+    kind: "none",
+    reason: "A recovery code works once; using it cannot be taken back.",
+  },
+  statements: {
+    ...ROTATE_SESSION,
+    use_code: `update weft_auth.recovery_codes set used_at = now()
+                where user_id = $1 and code_hash = $2 and used_at is null
+               returning user_id`,
+    lift_lock: `update weft_auth.two_factors set failed_attempts = 0, locked_at = null
+                 where user_id = $1`,
+  },
+  async run(data, call) {
+    const userId = call.target.id;
+    await lockSession(data, userId, call.input.oldToken);
+    const used = await data.run("use_code", [userId, call.input.codeHash]);
+    if (used.rowCount !== 1) throw new Error("the recovery code is not valid any more");
+    await data.run("lift_lock", [userId]);
+    await rotateSession(data, userId, call.input);
+    return {};
+  },
+};
+
+/** The body kept with the fact of the wrong code that locked the code of the app. */
+export const LOCKED_BODY = Object.freeze({ locked: true });
+
+const TWO_FACTOR_CODE_REFUSED: ActionDef<CodeRefusedInput, CodeRefusedOutput> = {
+  id: "core.two_factor.code_refused",
+  version: 1,
+  target: "user",
+  allow: { system: [SIGN_IN.name] },
+  undo: {
+    kind: "none",
+    reason:
+      "It counts a wrong code against the account, and the last one locks the code of the app; a right code resets the count, and only a recovery code or the owner's reset (S11) lifts the lock.",
+  },
+  // Only the wrong code that locks keeps a body, { "locked": true }, so the fact
+  // of the lock is the fact of that code, written in the same transaction. Kept
+  // as long as the fact itself (12 months).
+  content: { keepDays: 365 },
+  statements: {
+    ...SESSION_STATEMENTS,
+    // The row lock of the count serialises wrong codes across sessions and
+    // processes; once the budget is spent nothing more is counted. The code that
+    // spends it locks in the same statement.
+    count: `update weft_auth.two_factors
+               set failed_attempts = failed_attempts + 1,
+                   locked_at = case when failed_attempts + 1 >= $2 then now() end
+             where user_id = $1 and locked_at is null and failed_attempts < $2
+            returning failed_attempts, locked_at is not null as locked`,
+  },
+  async run(data, call) {
+    const userId = call.target.id;
+    await lockSession(data, userId, call.input.token);
+    const counted = await data.run<{ failed_attempts: number; locked: boolean }>("count", [
+      userId,
+      call.input.budget,
+    ]);
+    const row = counted.rows[0];
+    if (row === undefined) return { output: { attempts: null, locked: true } };
+    return row.locked
+      ? { output: { attempts: row.failed_attempts, locked: true }, content: LOCKED_BODY }
+      : { output: { attempts: row.failed_attempts, locked: false } };
+  },
+};
+
+/** The outbox and job kind of a reset request: the worker issues the link. */
+export const PASSWORD_RESET_JOB = "core.password_reset.requested";
+
+/**
+ * A reset link requested (S08). It names the company, never a person, and does
+ * the same work whatever the address: one outbox row with the SHA-256 of the
+ * address, the language and the reset page. The worker turns the row into a
+ * job, and the job alone matches the address to a person, revokes the open
+ * link, issues the new one and writes its mail (weft.issue_password_reset,
+ * migration 0008). So neither the answer nor the time of a request tells
+ * whether the address has an account, and the address itself is kept nowhere.
+ *
+ * This is the request as S08 shipped it, with no budget. It stays registered
+ * for the facts that name it; the app calls @2 since S09, and a request queued
+ * by @1 after migration 0009 has no verdict, so its job issues no link.
+ */
+const PASSWORD_RESET_REQUESTED_V1: ActionDef<ResetRequestedInput> = {
+  id: "core.password_reset.requested",
+  version: 1,
+  target: "company",
+  allow: { system: [SIGN_IN.name] },
+  undo: {
+    kind: "none",
+    reason:
+      "The mail with the link has left, or will; the link expires by itself, and a newer request replaces it.",
+  },
+  statements: {
+    enqueue: `select weft.append_outbox(
+                     $1::text,
+                     pg_catalog.jsonb_build_object(
+                       'email_hash', $2::text, 'locale', $3::text, 'link', $4::text)) as id`,
+  },
+  async run(data, call) {
+    const { emailHash, locale, linkBase } = call.input;
+    const queued = await data.run("enqueue", [PASSWORD_RESET_JOB, emailHash, locale, linkBase]);
+    if (queued.rowCount !== 1) throw new Error("the request was not queued");
+    return {};
+  },
+};
+
+/**
+ * Asking for a reset link (S08) within the budget of the address (S09): the
+ * same request as @1, written by weft.request_password_reset (migration 0009),
+ * which also counts it against the budget of the address and keeps the
+ * verdict for the worker. A request over budget is queued all the same and
+ * issues no link, so it answers and takes as long as any other. The function
+ * refuses unless it runs inside this call, and its change commits only with
+ * the call's fact.
+ */
+const PASSWORD_RESET_REQUESTED: ActionDef<ResetRequestedInput> = {
+  id: "core.password_reset.requested",
+  version: 2,
+  target: "company",
+  allow: { system: [SIGN_IN.name] },
+  undo: {
+    kind: "none",
+    reason:
+      "The mail with the link has left, or will; the link expires by itself, and a newer request replaces it.",
+  },
+  statements: {
+    enqueue: `select weft.request_password_reset(
+                       $1::uuid, pg_catalog.decode($2::text, 'hex'), $3::text, $4::text) as id`,
+  },
+  async run(data, call) {
+    const { emailHash, locale, linkBase } = call.input;
+    const queued = await data.run("enqueue", [call.callId, emailHash, locale, linkBase]);
+    if (queued.rowCount !== 1) throw new Error("the request was not queued");
+    return {};
+  },
+};
+
+/**
+ * Every session of a person, locked in the order of their ids: a password reset
+ * (S08) and a change of password (S09) lock them so, before the person's row,
+ * and two of them never wait on each other in opposite orders.
+ */
+const LOCK_ALL_SESSIONS =
+  "select id from weft_auth.sessions where user_id = $1 order by id for update";
+
+/**
+ * Closes every session of the person that no other transaction holds, without
+ * waiting, once the person's row is held and the credential version raised. A
+ * session opened after LOCK_ALL_SESSIONS read the sessions, and held now by a
+ * step that waits for the person's row, stays: waiting for it would deadlock.
+ * It was issued under the old version, so the database refuses it everywhere,
+ * and the person's next session removes it (migration 0013).
+ */
+const CLOSE_ALL_SESSIONS = `delete from weft_auth.sessions
+                             where id in (select id from weft_auth.sessions
+                                           where user_id = $1 for update skip locked)`;
+
+/**
+ * A new password set with a reset link (S08). One transaction locks the
+ * person's sessions and row, spends the link (only the unused, unrevoked,
+ * unexpired link with this id and hash, issued under the current version and
+ * after the person's address last changed), raises the credential version,
+ * sets the password hash, revokes any other open link and closes every session
+ * of the person. Two uses of one link at once: the second waits, then finds it
+ * spent, and fails as a whole. A failure at any step keeps nothing: the link
+ * stays usable, the password, the version and the sessions stay as they were.
+ *
+ * The sessions are locked before the person's row, as every step of the second
+ * factor does (S07), so a reset and a step never wait on each other in opposite
+ * orders; all of them at once, in the order of their ids, as a change of
+ * password does (S09), so two of these never wait on each other either. A session a sign-in issues meanwhile is either refused by the
+ * database (it checked the old version) or committed before the version rises,
+ * and then closed by the last statement, unless a step holds it
+ * (CLOSE_ALL_SESSIONS).
+ */
+const PASSWORD_RESET_COMPLETED: ActionDef<ResetCompletedInput> = {
+  id: "core.password_reset.completed",
+  version: 1,
+  target: "user",
+  allow: { system: [SIGN_IN.name] },
+  undo: {
+    kind: "none",
+    reason:
+      "The old password is not kept, only its replacement; the person sets another one with a new link.",
+  },
+  statements: {
+    lock_sessions: LOCK_ALL_SESSIONS,
+    lock_person: "select id from weft_auth.users where id = $1 for update",
+    raise_version: `update weft_auth.users
+                       set credential_version = credential_version + 1, updated_at = now()
+                     where id = $1
+                    returning credential_version`,
+    spend_link: `update weft_auth.password_resets r set used_at = pg_catalog.clock_timestamp()
+                   from weft_auth.users u
+                  where r.id = $3 and r.user_id = $1 and r.token_hash = $2
+                    and u.id = r.user_id
+                    and r.used_at is null and r.revoked_at is null
+                    and r.expires_at > pg_catalog.clock_timestamp()
+                    and r.credential_version = u.credential_version
+                    and r.created_at >= u.credentials_since
+                 returning r.id`,
+    set_password: `update weft_auth.accounts set password = $2, updated_at = now()
+                    where user_id = $1 and provider_id = 'credential'
+                   returning id`,
+    revoke_others: `update weft_auth.password_resets set revoked_at = now()
+                     where user_id = $1 and used_at is null and revoked_at is null`,
+    close_sessions: CLOSE_ALL_SESSIONS,
+  },
+  async run(data, call) {
+    const userId = call.target.id;
+    const { resetId, tokenHash, passwordHash } = call.input;
+    await data.run("lock_sessions", [userId]);
+    // The link is checked against the person's row under its lock, before the
+    // reset raises the version. Both times are compared in PostgreSQL, at full
+    // precision: a JavaScript Date keeps only milliseconds, and an address
+    // changed in the same millisecond after the link was issued would pass.
+    const person = await data.run("lock_person", [userId]);
+    if (person.rowCount !== 1) throw new Error("the person does not exist");
+    const spent = await data.run("spend_link", [userId, tokenHash, resetId]);
+    if (spent.rowCount !== 1) throw new Error("the reset link is not valid any more");
+    const raised = await data.run<{ credential_version: number }>("raise_version", [userId]);
+    if (raised.rowCount !== 1) throw new Error("the person does not exist");
+    const set = await data.run("set_password", [userId, passwordHash]);
+    if (set.rowCount !== 1) throw new Error("the person has no password to replace");
+    await data.run("revoke_others", [userId]);
+    await data.run("close_sessions", [userId]);
+    return {};
+  },
+};
+
+// Lockout (S09). Every counted failure runs weft.record_sign_in_failure or
+// weft.record_secret_failure (migrations 0009 and 0010), which lock the person's row, so
+// failures of one person from any session or process are counted one after
+// the other. The one that reaches the threshold locks the account, clears the
+// count and writes the mail that tells the person, in the same transaction;
+// its fact keeps LOCKED_BODY. While the account is locked nothing more is
+// counted. Each function refuses unless it runs inside the call of its action
+// (the call's id), and its change commits only with the call's fact.
+const COUNT_SIGN_IN_FAILURE = {
+  count_failure: `select failures, locked
+                    from weft.record_sign_in_failure($1::uuid, pg_catalog.decode($2::text, 'hex'),
+                                                     $3::uuid, $4::integer)`,
+} as const;
+
+// The database checks the session again with the person's row locked, right
+// before it counts: open, the person's, and for a change of password a recent
+// full session.
+const COUNT_SECRET_FAILURE = {
+  count_failure: "select failures, locked from weft.record_secret_failure($1, $2, $3, $4)",
+} as const;
+
+/** The checks of a person's secret whose failures count towards the lock. */
+export type CountedCheck = "sign_in_password" | "change_password" | "enrolment_code";
+
+async function countFailure(
+  data: ActionData,
+  params: readonly unknown[],
+): Promise<{ output: FailureOutput; content?: typeof LOCKED_BODY }> {
+  const counted = await data.run<{ failures: number | null; locked: boolean }>(
+    "count_failure",
+    params,
+  );
+  const row = counted.rows[0];
+  if (row === undefined) throw new Error("the failure was not counted");
+  // Locked before this failure: nothing was counted and nothing is kept.
+  if (row.failures === null) return { output: { failures: null, locked: true } };
+  return row.locked
+    ? { output: { failures: row.failures, locked: true }, content: LOCKED_BODY }
+    : { output: { failures: row.failures, locked: false } };
+}
+
+/**
+ * How recently a session must have passed the second factor for the person to
+ * change the password from it (the P2 recent-second-factor rule). **[proposal]** An older full
+ * session is refused: the person signs in again, with the second factor.
+ */
+export const RECENT_SECOND_FACTOR_MINUTES = 15;
+
+// The session a change of password is sent from: open, the person's, past the
+// second factor (a full session), and past it within
+// RECENT_SECOND_FACTOR_MINUTES, by the clock of the database when the
+// statement runs (after the sessions are locked), issued under the person's
+// current credential version, of an active person (S11): a session a change
+// left as a row (migration 0013) never replaces the password.
+const FULL_SESSION_STATEMENTS = {
+  full_session_open: `select s.id from weft_auth.sessions s
+                       join weft_auth.users u on u.id = s.user_id
+                       where s.token = $2 and s.user_id = $1
+                         and s.expires_at > pg_catalog.clock_timestamp()
+                         and s.second_factor_at > pg_catalog.clock_timestamp()
+                               - interval '${RECENT_SECOND_FACTOR_MINUTES} minutes'
+                         and s.credential_version = u.credential_version
+                         and u.deactivated_at is null`,
+} as const;
+
+/** Throws unless the session is a recent full session of the person: the call then keeps nothing. */
+async function requireFullSession(data: ActionData, userId: string, token: string): Promise<void> {
+  const open = await data.run("full_session_open", [userId, token]);
+  if (open.rowCount !== 1) throw new Error(SESSION_GONE);
+}
+
+const NO_UNDO_FAILURE =
+  "It counts a failed attempt against the account, and the last one locks it; a password that signs in clears the count, the lock ends by itself, and the owner can lift it.";
+
+/**
+ * A wrong password at sign-in (S09), for any address: the fact targets the
+ * company and names no one. The database counts it for the person and the
+ * credential generation the sign-in read before checking the password, while
+ * they still have that address and password, or for nobody, with the same work.
+ */
+const SIGN_IN_PASSWORD_REFUSED: ActionDef<SignInFailureInput, FailureOutput> = {
+  id: "core.sign_in.password_refused",
+  version: 1,
+  target: "company",
+  allow: { system: [SIGN_IN.name] },
+  undo: { kind: "none", reason: NO_UNDO_FAILURE },
+  // Only the failure that locks keeps a body, { "locked": true }, as long as
+  // the fact itself (12 months).
+  content: { keepDays: 365 },
+  statements: COUNT_SIGN_IN_FAILURE,
+  async run(data, call) {
+    const hash = call.input?.emailHash;
+    if (typeof hash !== "string" || !/^[0-9a-f]{64}$/.test(hash)) {
+      throw new Error("a failed sign-in needs the hash of an address");
+    }
+    // The person and the generation of their credentials the sign-in read
+    // before the password was checked, or neither.
+    const holder = call.input.holder ?? null;
+    if (
+      holder !== null &&
+      (typeof holder.userId !== "string" || !Number.isInteger(holder.credentialVersion))
+    ) {
+      throw new Error("a failed sign-in names the person it read, or none");
+    }
+    return countFailure(data, [
+      call.callId,
+      hash,
+      holder?.userId ?? null,
+      holder?.credentialVersion ?? null,
+    ]);
+  },
+};
+
+const PASSWORD_CHANGE_REFUSED: ActionDef<FailureInput, FailureOutput> = {
+  id: "core.password.change_refused",
+  version: 1,
+  target: "user",
+  allow: { system: [SIGN_IN.name] },
+  undo: { kind: "none", reason: NO_UNDO_FAILURE },
+  content: { keepDays: 365 },
+  statements: {
+    lock_session: `select id from weft_auth.sessions where token = $2 and user_id = $1 for update`,
+    ...FULL_SESSION_STATEMENTS,
+    ...COUNT_SECRET_FAILURE,
+  },
+  async run(data, call) {
+    const userId = call.target.id;
+    const token = requiredToken(call.input);
+    // Counted only while the session that sent it is open, the person's, and
+    // a recent full session.
+    const locked = await data.run("lock_session", [userId, token]);
+    if (locked.rowCount !== 1) throw new Error(SESSION_GONE);
+    await requireFullSession(data, userId, token);
+    return countFailure(data, [call.callId, userId, "change_password", token]);
+  },
+};
+
+const TWO_FACTOR_ENROLMENT_REFUSED: ActionDef<FailureInput, FailureOutput> = {
+  id: "core.two_factor.enrolment_refused",
+  version: 1,
+  target: "user",
+  allow: { system: [SIGN_IN.name] },
+  undo: { kind: "none", reason: NO_UNDO_FAILURE },
+  content: { keepDays: 365 },
+  statements: { ...SESSION_STATEMENTS, ...COUNT_SECRET_FAILURE },
+  async run(data, call) {
+    const userId = call.target.id;
+    // Counted only while the restricted session that sent it is open.
+    const token = requiredToken(call.input);
+    await lockSession(data, userId, token);
+    return countFailure(data, [call.callId, userId, "enrolment_code", token]);
+  },
+};
+
+function requiredToken(input: FailureInput | undefined): string {
+  const token = input?.sessionToken;
+  if (typeof token !== "string" || token === "") throw new Error(SESSION_GONE);
+  return token;
+}
+
+/**
+ * A new password set by the person from a full session, with the current one
+ * (S09). One transaction locks every session of the person in the order of
+ * their ids, as a password reset does (S08), then checks that the session it
+ * was sent from is still open and passed the second factor within
+ * RECENT_SECOND_FACTOR_MINUTES; locks the person's row; refuses when the
+ * account is locked;
+ * sets the password hash; raises the credential version, so every session and
+ * reset link issued before stops working (S08); revokes any open reset link;
+ * and closes every session of the person, the one that asked included. The
+ * person signs in again with the new password and the second factor.
+ */
+const PASSWORD_CHANGED: ActionDef<PasswordChangeInput> = {
+  id: "core.password.changed",
+  version: 1,
+  target: "user",
+  allow: { system: [SIGN_IN.name] },
+  undo: {
+    kind: "none",
+    reason:
+      "The old password is not kept, only its replacement; the person changes it again, or sets another one with a reset link.",
+  },
+  statements: {
+    ...FULL_SESSION_STATEMENTS,
+    ...ACCOUNT_LOCK_STATEMENTS,
+    lock_sessions: LOCK_ALL_SESSIONS,
+    lock_person: "select id from weft_auth.users where id = $1 for update",
+    raise_version: `update weft_auth.users
+                       set credential_version = credential_version + 1, updated_at = now()
+                     where id = $1
+                    returning credential_version`,
+    set_password: `update weft_auth.accounts set password = $2, updated_at = now()
+                    where user_id = $1 and provider_id = 'credential'
+                   returning id`,
+    revoke_links: `update weft_auth.password_resets set revoked_at = now()
+                    where user_id = $1 and used_at is null and revoked_at is null`,
+    close_sessions: CLOSE_ALL_SESSIONS,
+  },
+  async run(data, call) {
+    const userId = call.target.id;
+    const { sessionToken, passwordHash } = call.input;
+    // Two changes from two sessions of the person: the second waits here for
+    // the first, then finds its own session closed, and keeps nothing.
+    await data.run("lock_sessions", [userId]);
+    const person = await data.run("lock_person", [userId]);
+    if (person.rowCount !== 1) throw new Error("the person does not exist");
+    // With every lock held, by the clock of this moment: the wait for the
+    // person's row may have outlasted the session or its recent second factor.
+    await requireFullSession(data, userId, sessionToken);
+    await refuseLocked(data, userId);
+    const set = await data.run("set_password", [userId, passwordHash]);
+    if (set.rowCount !== 1) throw new Error("the person has no password to replace");
+    const raised = await data.run("raise_version", [userId]);
+    if (raised.rowCount !== 1) throw new Error("the person does not exist");
+    await data.run("revoke_links", [userId]);
+    await data.run("close_sessions", [userId]);
+    return {};
+  },
+};
+
+/**
+ * The settings of Weft, acting for the company's owner (S09): the system
+ * component that carried out the owner's unlock and thresholds (@1), naming
+ * the owner's open session. Since migration 0012 the owner acts in their own
+ * name, with a grant of S10 (@2), and the database refuses the @1 calls
+ * (weft.require_company_owner); they stay registered for the facts that name
+ * them.
+ */
+export const OWNER_SETTINGS = Object.freeze({ kind: "system", name: "owner_settings" } as const);
+
+/** The owner lifts the lock of an account and clears its count (S09, before migration 0012). */
+const ACCOUNT_UNLOCKED_V1: ActionDef<UnlockInput> = {
+  id: "core.account.unlocked",
+  version: 1,
+  target: "user",
+  allow: { system: [OWNER_SETTINGS.name] },
+  undo: {
+    kind: "none",
+    reason:
+      "A lock is set by failed attempts, never by hand; the next failures lock the account again.",
+  },
+  statements: {
+    unlock: "select weft.unlock_account($1, $2, $3) as unlocked",
+  },
+  async run(data, call) {
+    const done = await data.run<{ unlocked: boolean }>("unlock", [
+      call.callId,
+      call.input.ownerToken,
+      call.target.id,
+    ]);
+    if (done.rows[0]?.unlocked !== true) throw new Error("the account is not locked");
+    return {};
+  },
+};
+
+/**
+ * The owner changes the thresholds of the lock (S09, before migration 0012).
+ * Its fact keeps the values before and after.
+ */
+const LOCKOUT_SETTINGS_CHANGED_V1: ActionDef<LockoutSettingsInput> = {
+  id: "core.lockout.settings_changed",
+  version: 1,
+  target: "company",
+  allow: { system: [OWNER_SETTINGS.name] },
+  // Setting the values before again is the same action, with the values the
+  // fact keeps; S19 runs it against the grants of that moment.
+  undo: { kind: "inverse", action: "core.lockout.settings_changed@1" },
+  content: { keepDays: 365 },
+  statements: {
+    change: `select previous_max_failures, previous_window_minutes, previous_lock_minutes
+               from weft.change_lockout_settings($1, $2, $3, $4, $5)`,
+  },
+  async run(data, call) {
+    const { ownerToken, maxFailures, windowMinutes, lockMinutes } = call.input;
+    const changed = await data.run<{
+      previous_max_failures: number;
+      previous_window_minutes: number;
+      previous_lock_minutes: number;
+    }>("change", [call.callId, ownerToken, maxFailures, windowMinutes, lockMinutes]);
+    const before = changed.rows[0];
+    if (before === undefined) throw new Error("the thresholds were not changed");
+    return {
+      content: {
+        before: {
+          maxFailures: before.previous_max_failures,
+          windowMinutes: before.previous_window_minutes,
+          lockMinutes: before.previous_lock_minutes,
+        },
+        after: { maxFailures, windowMinutes, lockMinutes },
+      },
+    };
+  },
+};
+
+/**
+ * A person lifts the lock of an account and clears its count, in their own
+ * name: one bundle of their roles must update the field "lock" of that person
+ * (the ready role "owner" has it). weft.unlock_person_account (migration 0012)
+ * checks the person's session and the call again under the lock of the team,
+ * before and after the wait for the account, and its change commits only with
+ * the call's fact.
+ */
+const ACCOUNT_UNLOCKED: ActionDef<Record<string, never>> = {
+  id: "core.account.unlocked",
+  version: 2,
+  target: "user",
+  allow: { system: [], grant: { resource: "user", operation: "update", fields: ["lock"] } },
+  undo: {
+    kind: "none",
+    reason:
+      "A lock is set by failed attempts, never by hand; the next failures lock the account again.",
+  },
+  statements: {
+    unlock: "select weft.unlock_person_account($1, $2) as unlocked",
+  },
+  async run(data, call) {
+    const done = await data.run<{ unlocked: boolean }>("unlock", [call.callId, call.target.id]);
+    if (done.rows[0]?.unlocked !== true) throw new Error("the account is not locked");
+    return {};
+  },
+};
+
+/**
+ * A person changes the thresholds of the lock, in their own name: one bundle
+ * of their roles must update the field "lockout" of the company (the ready role
+ * "owner" has it). Its fact keeps the values before and after.
+ */
+const LOCKOUT_SETTINGS_CHANGED: ActionDef<LockoutSettings> = {
+  id: "core.lockout.settings_changed",
+  version: 2,
+  target: "company",
+  allow: {
+    system: [],
+    grant: { resource: "company", operation: "update", fields: ["lockout"] },
+  },
+  // Setting the values before again is the same action, with the values the
+  // fact keeps; S19 runs it against the grants of that moment.
+  undo: { kind: "inverse", action: "core.lockout.settings_changed@2" },
+  content: { keepDays: 365 },
+  statements: {
+    change: `select previous_max_failures, previous_window_minutes, previous_lock_minutes
+               from weft.change_person_lockout_settings($1, $2, $3, $4)`,
+  },
+  async run(data, call) {
+    const { maxFailures, windowMinutes, lockMinutes } = call.input;
+    const changed = await data.run<{
+      previous_max_failures: number;
+      previous_window_minutes: number;
+      previous_lock_minutes: number;
+    }>("change", [call.callId, maxFailures, windowMinutes, lockMinutes]);
+    const before = changed.rows[0];
+    if (before === undefined) throw new Error("the thresholds were not changed");
+    return {
+      content: {
+        before: {
+          maxFailures: before.previous_max_failures,
+          windowMinutes: before.previous_window_minutes,
+          lockMinutes: before.previous_lock_minutes,
+        },
+        after: { maxFailures, windowMinutes, lockMinutes },
+      },
+    };
+  },
+};
+
+/** What creating a site needs. */
+export interface SiteInput {
+  /** Trimmed, not blank. */
+  readonly name: string;
+}
+
+const SITE_CREATED: ActionDef<SiteInput> = {
+  id: "core.site.created",
+  version: 1,
+  target: "site",
+  allow: { system: [], grant: { resource: "site", operation: "create", fields: ["name"] } },
+  undo: {
+    kind: "none",
+    reason:
+      "People and records come to belong to a site; closing one is a separate decision of a later slice, not a step back.",
+  },
+  statements: {
+    add_site: "select weft.team_create_site($1, $2, $3)",
+  },
+  async run(data, call) {
+    await data.run("add_site", [call.callId, call.target.id, call.input.name]);
+    return {};
+  },
+};
+
+/** What creating a person needs. The password arrives hashed. */
+export interface PersonInput {
+  readonly name: string;
+  /** Trimmed and in lowercase. */
+  readonly email: string;
+  /** The password hash Better Auth verifies at sign-in (scrypt). */
+  readonly passwordHash: string;
+}
+
+const PERSON_CREATED: ActionDef<PersonInput> = {
+  id: "core.person.created",
+  version: 1,
+  target: "user",
+  allow: {
+    system: [],
+    grant: { resource: "user", operation: "create", fields: ["name", "email"] },
+  },
+  undo: {
+    kind: "none",
+    reason:
+      "The person may already have signed in; someone who leaves is deactivated instead (S11).",
+  },
+  statements: {
+    add_person: "select weft.team_create_person($1, $2, $3, $4, $5)",
+  },
+  async run(data, call) {
+    const { name, email, passwordHash } = call.input;
+    await data.run("add_person", [call.callId, call.target.id, name, email, passwordHash]);
+    return {};
+  },
+};
+
+/** The new set of roles, or of sites, of a person: ids, each once. */
+export interface SetInput {
+  readonly ids: readonly string[];
+}
+
+/** The body kept with the fact of a change of roles or sites: the set it replaced. */
+export interface ReplacedSet {
+  readonly previous: readonly string[];
+}
+
+// A change of roles or sites runs in the database, under the lock of the team
+// of the company: the call is admitted again there, the set it replaces is
+// read under the same lock, and the company keeps at least one owner
+// (weft.team_set_roles(), weft.team_set_sites(), migration 0011). The fact
+// keeps that set.
+const PERSON_ROLES_SET: ActionDef<SetInput> = {
+  id: "core.person.roles_set",
+  version: 1,
+  target: "user",
+  allow: { system: [], grant: { resource: "user", operation: "update", fields: ["roles"] } },
+  undo: { kind: "inverse", action: "core.person.roles_set@1" },
+  content: { keepDays: 365 },
+  statements: {
+    set_roles: "select weft.team_set_roles($1, $2, $3::uuid[]) as previous",
+  },
+  async run(data, call) {
+    const set = await data.run<{ previous: string[] }>("set_roles", [
+      call.callId,
+      call.target.id,
+      [...call.input.ids],
+    ]);
+    const replaced: ReplacedSet = { previous: set.rows[0]?.previous ?? [] };
+    return { content: replaced };
+  },
+};
+
+const PERSON_SITES_SET: ActionDef<SetInput> = {
+  id: "core.person.sites_set",
+  version: 1,
+  target: "user",
+  allow: { system: [], grant: { resource: "user", operation: "update", fields: ["sites"] } },
+  undo: { kind: "inverse", action: "core.person.sites_set@1" },
+  content: { keepDays: 365 },
+  statements: {
+    set_sites: "select weft.team_set_sites($1, $2, $3::uuid[]) as previous",
+  },
+  async run(data, call) {
+    const set = await data.run<{ previous: string[] }>("set_sites", [
+      call.callId,
+      call.target.id,
+      [...call.input.ids],
+    ]);
+    const replaced: ReplacedSet = { previous: set.rows[0]?.previous ?? [] };
+    return { content: replaced };
+  },
+};
+
+// The changes of S11 run in the database too, under the lock of the team
+// (migration 0013): nobody does them to themselves, and the company keeps an
+// active owner who has the second factor.
+
+/** The person a change of S11 applies to is its target: it needs no input. */
+export type NoInput = Record<string, never>;
+
+const PERSON_SECOND_FACTOR_RESET: ActionDef<NoInput> = {
+  id: "core.person.second_factor_reset",
+  version: 1,
+  target: "user",
+  allow: {
+    system: [],
+    grant: { resource: "user", operation: "update", fields: ["second_factor"] },
+  },
+  undo: {
+    kind: "none",
+    reason:
+      "The secret and the recovery codes are removed and never kept; the person enrols a new second factor instead.",
+  },
+  statements: {
+    reset: "select weft.team_reset_second_factor($1, $2)",
+  },
+  async run(data, call) {
+    await data.run("reset", [call.callId, call.target.id]);
+    return {};
+  },
+};
+
+const PERSON_DEACTIVATED: ActionDef<NoInput> = {
+  id: "core.person.deactivated",
+  version: 1,
+  target: "user",
+  allow: { system: [], grant: { resource: "user", operation: "update", fields: ["active"] } },
+  undo: { kind: "inverse", action: "core.person.reactivated@1" },
+  statements: {
+    deactivate: "select weft.team_deactivate_person($1, $2)",
+  },
+  async run(data, call) {
+    await data.run("deactivate", [call.callId, call.target.id]);
+    return {};
+  },
+};
+
+const PERSON_REACTIVATED: ActionDef<NoInput> = {
+  id: "core.person.reactivated",
+  version: 1,
+  target: "user",
+  allow: { system: [], grant: { resource: "user", operation: "update", fields: ["active"] } },
+  undo: { kind: "inverse", action: "core.person.deactivated@1" },
+  statements: {
+    reactivate: "select weft.team_reactivate_person($1, $2)",
+  },
+  async run(data, call) {
+    await data.run("reactivate", [call.callId, call.target.id]);
+    return {};
+  },
+};
+
+/** Whether a role requires the second factor. */
+export interface RequirementInput {
+  readonly required: boolean;
+}
+
+/** The body kept with the fact of a change of a role's requirement: the value it replaced. */
+export interface ReplacedRequirement {
+  /** ["true"] or ["false"]. */
+  readonly previous: readonly string[];
+}
+
+const ROLE_SECOND_FACTOR_SET: ActionDef<RequirementInput> = {
+  id: "core.role.second_factor_set",
+  version: 1,
+  target: "role",
+  allow: {
+    system: [],
+    grant: { resource: "role", operation: "update", fields: ["second_factor"] },
+  },
+  undo: { kind: "inverse", action: "core.role.second_factor_set@1" },
+  content: { keepDays: 365 },
+  statements: {
+    set_requirement: "select weft.team_set_role_second_factor($1, $2, $3) as previous",
+  },
+  async run(data, call) {
+    const set = await data.run<{ previous: string[] }>("set_requirement", [
+      call.callId,
+      call.target.id,
+      call.input.required,
+    ]);
+    const replaced: ReplacedRequirement = { previous: set.rows[0]?.previous ?? [] };
+    return { content: replaced };
+  },
+};
+
+const CORE = createActionRegistry([
+  INSTALLED,
+  INSTALL_CODE_ISSUED,
+  OWNER_CREATED,
+  TWO_FACTOR_ENROLLED,
+  TWO_FACTOR_VERIFIED,
+  TWO_FACTOR_RECOVERY_USED,
+  TWO_FACTOR_CODE_REFUSED,
+  PASSWORD_RESET_REQUESTED_V1,
+  PASSWORD_RESET_REQUESTED,
+  PASSWORD_RESET_COMPLETED,
+  SIGN_IN_PASSWORD_REFUSED,
+  PASSWORD_CHANGE_REFUSED,
+  TWO_FACTOR_ENROLMENT_REFUSED,
+  PASSWORD_CHANGED,
+  ACCOUNT_UNLOCKED_V1,
+  ACCOUNT_UNLOCKED,
+  LOCKOUT_SETTINGS_CHANGED_V1,
+  LOCKOUT_SETTINGS_CHANGED,
+  SITE_CREATED,
+  PERSON_CREATED,
+  PERSON_ROLES_SET,
+  PERSON_SITES_SET,
+  PERSON_SECOND_FACTOR_RESET,
+  PERSON_DEACTIVATED,
+  PERSON_REACTIVATED,
+  ROLE_SECOND_FACTOR_SET,
+]);
+
+/** A wrong password at sign-in, counted against the account (lockout.ts). */
+export const SIGN_IN_PASSWORD_REFUSED_REF = "core.sign_in.password_refused@1";
+/** A wrong current password when changing it, counted against the account. */
+export const PASSWORD_CHANGE_REFUSED_REF = "core.password.change_refused@1";
+/** A wrong code of the app when enrolling it, counted against the account. */
+export const TWO_FACTOR_ENROLMENT_REFUSED_REF = "core.two_factor.enrolment_refused@1";
+/** A new password set by the person with the current one. */
+export const PASSWORD_CHANGED_REF = "core.password.changed@1";
+/** A person with the grant (the owner) lifts the lock of an account (lockout.ts). */
+export const ACCOUNT_UNLOCKED_REF = "core.account.unlocked@2";
+/** A person with the grant (the owner) changes the thresholds of the lock. */
+export const LOCKOUT_SETTINGS_CHANGED_REF = "core.lockout.settings_changed@2";
+
+/** Requesting a reset link within the budget of the address (password-reset.ts). */
+export const PASSWORD_RESET_REQUESTED_REF = "core.password_reset.requested@2";
+/** Setting a new password with a reset link (password-reset.ts). */
+export const PASSWORD_RESET_COMPLETED_REF = "core.password_reset.completed@1";
+/** A person creates a site (team.ts). */
+export const SITE_CREATED_REF = "core.site.created@1";
+/** A person creates another person who can sign in (team.ts). */
+export const PERSON_CREATED_REF = "core.person.created@1";
+/** A person sets the roles of a person; the fact keeps the set it replaced. */
+export const PERSON_ROLES_SET_REF = "core.person.roles_set@1";
+/** A person sets the sites of a person; the fact keeps the set it replaced. */
+export const PERSON_SITES_SET_REF = "core.person.sites_set@1";
+
+/** The owner removes the second factor of another person and closes their sessions (team.ts). */
+export const PERSON_SECOND_FACTOR_RESET_REF = "core.person.second_factor_reset@1";
+/** A person deactivates another person: every session closes, and none opens. */
+export const PERSON_DEACTIVATED_REF = "core.person.deactivated@1";
+/** A person reactivates a deactivated person. */
+export const PERSON_REACTIVATED_REF = "core.person.reactivated@1";
+/** A person turns the second factor of a role on or off; the fact keeps the value it replaced. */
+export const ROLE_SECOND_FACTOR_SET_REF = "core.role.second_factor_set@1";
+
+/** Enrolling the code of an authenticator app (two-factor.ts). */
+export const TWO_FACTOR_ENROLLED_REF = "core.two_factor.enrolled@1";
+/** Signing in the second step with the code of the app. */
+export const TWO_FACTOR_VERIFIED_REF = "core.two_factor.verified@1";
+/** Signing in the second step with a recovery code. */
+export const TWO_FACTOR_RECOVERY_USED_REF = "core.two_factor.recovery_used@1";
+/**
+ * A wrong code of the app, counted against the account; the one that spends the
+ * budget also locks the code of the app, and its fact keeps LOCKED_BODY.
+ */
+export const TWO_FACTOR_CODE_REFUSED_REF = "core.two_factor.code_refused@1";
+
+/** Issuing an install code (owner.ts). */
+export const INSTALL_CODE_ISSUED_REF = "core.install_code.issued@1";
+/** Creating the first owner with an install code (owner.ts). */
+export const OWNER_CREATED_REF = "core.owner.created@1";
+
+/** "core.system.installed@1"; weft.installed_at() (migration 0004) looks for this id and version. */
+export const INSTALLED_REF = "core.system.installed@1";
+
+/** What every action of the core is, without its handler. */
+export const CORE_ACTIONS: readonly ActionInfo[] = Object.freeze(
+  CORE.refs.map((ref) => CORE.describe(ref) as ActionInfo),
+);
+
+/**
+ * The decision on a call to an action of the core, deny by default. It describes
+ * the action and carries no code: only performAction() runs an action.
+ */
+export const authorize = CORE.authorize;
+
+/**
+ * Carries out a call to an action of the core and records its fact: one
+ * "succeeded" fact with the effect, or one "failed" fact and nothing else, or no
+ * fact when the call is denied. See ActionRegistry.perform (audit.ts).
+ */
+export const performAction = CORE.perform;
+
+/**
+ * Records that Weft was installed for `companyId`, as the installer, from the
+ * command line. The company must exist. When it runs more than once, the first
+ * fact is the installation time.
+ */
+export async function recordInstallation(pool: pg.Pool, companyId: string): Promise<void> {
+  await performAction(pool, {
+    companyId,
+    actor: INSTALLER,
+    via: "cli",
+    action: INSTALLED_REF,
+    target: { kind: "company", id: companyId },
+  });
+}
