@@ -1291,6 +1291,75 @@ test.describe("contacts in a real browser", () => {
     }
   });
 
+  test("demo: Giulia schedules a call with Anna and sees it in her agenda", async ({
+    page,
+    browser,
+    baseURL,
+  }) => {
+    test.setTimeout(120_000);
+    await signInGiulia(page);
+    await page.goto("/contacts");
+    await page.getByRole("link", { name: "Anna", exact: true }).click();
+    const anna = new URL(page.url()).pathname;
+    const activity = page.getByRole("form", { name: "Programma attività" });
+    await activity.getByLabel("Tipo di attività").selectOption("call");
+    await activity.getByLabel("Titolo").fill("Richiamare Anna");
+    await activity.getByLabel("Data e ora").fill("2030-05-08T10:00");
+    await activity.getByRole("button", { name: "Programma attività" }).click();
+    await expectAt(page, /\?done=activity#activities$/);
+    const contactActivities = page.getByTestId("contact-activities");
+    await expect(contactActivities.locator("time")).toHaveAttribute(
+      "datetime",
+      "2030-05-08T08:00:00Z",
+    );
+    await expect(contactActivities).toContainText("Europe/Rome");
+
+    await page.locator("summary").filter({ hasText: "Assegna compito" }).click();
+    await page.getByLabel("Cerca per nome dell’assegnatario").fill("Luca");
+    await page.getByRole("button", { name: "Cerca assegnatari" }).click();
+    await expectAt(page, /\?assigneePrefix=Luca#activities$/);
+    const task = page.getByRole("form", { name: "Assegna compito" });
+    await task.getByLabel("Titolo").fill("Preparare il riepilogo");
+    await task.getByLabel("Assegnatario").selectOption({ label: "Luca" });
+    await task.getByLabel("Scadenza").fill("2030-05-08T11:00");
+    await task.getByRole("button", { name: "Assegna compito" }).click();
+    await expectAt(page, /\?done=activity#activities$/);
+    await expect(contactActivities).toContainText("Preparare il riepilogo");
+    await expect(contactActivities).toContainText("Luca");
+
+    await page.getByRole("link", { name: "Agenda", exact: true }).click();
+    await page.getByLabel("Data dell’agenda").fill("2030-05-08");
+    await page.getByRole("button", { name: "Mostra il giorno" }).click();
+    await expectAt(page, /\/agenda\?day=2030-05-08$/);
+    const entries = page.getByTestId("agenda-entries");
+    await expect(entries.locator("li")).toHaveCount(1);
+    await expect(entries).toContainText("Richiamare Anna");
+    await expect(entries.getByRole("link", { name: "Anna", exact: true })).toHaveAttribute(
+      "href",
+      `${anna}#activities`,
+    );
+    await entries.getByRole("link", { name: "Anna", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Anna", level: 1 })).toBeVisible();
+
+    const luca = await browser.newContext({
+      baseURL: baseURL ?? ORIGIN,
+      locale: "it-IT",
+      timezoneId: "America/New_York",
+    });
+    try {
+      const lucaPage = await luca.newPage();
+      await signInAs(lucaPage, LUCA, people.Luca);
+      await expectAt(lucaPage, /\/$/);
+      await lucaPage.goto("/agenda?day=2030-05-08");
+      await expect(lucaPage.getByTestId("agenda-entries")).toHaveCount(0);
+      await expect(lucaPage.getByText("Preparare il riepilogo")).toHaveCount(0);
+      const response = await lucaPage.goto(anna);
+      expect(response?.status()).toBe(404);
+    } finally {
+      await luca.close();
+    }
+  });
+
   test("adds no contact on an answer for values changed while the check ran: the next press checks the new ones", async ({
     page,
   }) => {

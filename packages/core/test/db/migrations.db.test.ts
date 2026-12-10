@@ -24,6 +24,7 @@ const SHIPPED = [
   "0016_contact_statuses",
   "0017_duplicates",
   "0018_relations",
+  "0019_activities",
 ];
 
 const databases: TestDatabase[] = [];

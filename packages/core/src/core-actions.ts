@@ -39,6 +39,7 @@
 // database (weft_meta.actions), where the audit writer checks every fact.
 import type pg from "pg";
 import type { ActionData, ActionDef, ActionInfo } from "./actions.ts";
+import type { ActivityInput } from "./activities.ts";
 import { createActionRegistry } from "./audit.ts";
 import { type ContactRelationChange, contactRelationChange } from "./contact-relations.ts";
 import type {
@@ -1251,6 +1252,26 @@ const CONTACT_NOTE_ADDED: ActionDef<NoteInput> = {
   },
 };
 
+/** Schedules a call, meeting or task under the contact's activity grant. */
+const CONTACT_ACTIVITY_ADDED: ActionDef<ActivityInput> = {
+  id: "core.contact.activity_added",
+  version: 1,
+  target: "contact",
+  allow: {
+    system: [],
+    grant: { resource: "contact", operation: "update", fields: ["activities"] },
+  },
+  undo: { kind: "none", reason: "The scheduling fact stays with the contact." },
+  statements: {
+    add_activity: "select weft.contact_add_activity($1, $2, $3, $4, $5, $6)",
+  },
+  async run(data, call) {
+    const { kind, title, localTime, assignee } = call.input;
+    await data.run("add_activity", [call.callId, call.target.id, kind, title, localTime, assignee]);
+    return {};
+  },
+};
+
 // The status of a contact (S15, contact-statuses.ts), written in the database
 // inside the admitted call and under the lock of the team (migration 0016),
 // with the history of every change. The admission of a change of status is the
@@ -1569,6 +1590,7 @@ const CORE = createActionRegistry([
   DISK_CAP_AUTHORISED,
   CONTACT_CREATED,
   CONTACT_NOTE_ADDED,
+  CONTACT_ACTIVITY_ADDED,
   CONTACT_STATUS_CHANGED,
   CONTACT_BECAME_CUSTOMER,
   CONTACT_STATUS_CREATED,
@@ -1619,6 +1641,7 @@ export const DISK_CAP_AUTHORISED_REF = "core.disk.cap_authorised@1";
 export const CONTACT_CREATED_REF = "core.contact.created@1";
 /** A person adds a note to a contact (contacts.ts). */
 export const CONTACT_NOTE_ADDED_REF = "core.contact.note_added@1";
+export const CONTACT_ACTIVITY_ADDED_REF = "core.contact.activity_added@1";
 /** A person sets the status of a contact (contact-statuses.ts). */
 export const CONTACT_STATUS_CHANGED_REF = "core.contact.status_changed@1";
 /**

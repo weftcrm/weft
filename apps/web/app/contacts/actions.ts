@@ -16,6 +16,9 @@
 import {
   ActionDeniedError,
   ActionFailedError,
+  ActivityInputError,
+  activityInput,
+  addContactActivity,
   addContactNote,
   ContactInputError,
   ContactStatusInputError,
@@ -275,4 +278,26 @@ export async function setRelationAction(form: FormData): Promise<void> {
     error === undefined ? { done: "relation" } : { error },
     "relations",
   );
+}
+
+/** Schedules a call, meeting or task from the contact page. */
+export async function addActivityAction(form: FormData): Promise<void> {
+  const who = await caller();
+  const contact = readNoteContact(form);
+  if (contact === undefined) return redirect(CONTACTS_PATH);
+  const back = (answer: string): never => redirect(`${contactPath(contact)}?${answer}#activities`);
+  if (who === undefined) return back("activity=unavailable");
+  try {
+    const input = activityInput({
+      kind: form.get("kind"),
+      title: form.get("title"),
+      localTime: form.get("localTime"),
+      assignee: form.get("assignee"),
+    });
+    await addContactActivity(who.pool, who.companyId, who.actor, contact, input);
+  } catch (error) {
+    const reason = error instanceof ActivityInputError ? error.problem : refusal(error);
+    return back(`activity=${reason}`);
+  }
+  return back("done=activity");
 }

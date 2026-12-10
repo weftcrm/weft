@@ -18,8 +18,10 @@ import {
   type ContactStatus,
   type ContactStatusView,
   type PersonActor,
+  readAgenda,
   readBundles,
   readContact,
+  readContactActivities,
   readContactDuplicates,
   readContactMerges,
   readContactPage,
@@ -181,4 +183,19 @@ export async function readContactDuplicatesFor(
     return { duplicates, merges, ownSites: places.map((place) => place.name) };
   });
   return part ?? null;
+}
+
+export function readContactActivitiesFor(
+  person: PersonActor,
+  id: string,
+  after: string | null,
+  peoplePrefix: string,
+) {
+  return asPerson((pool, companyId) =>
+    readContactActivities(pool, companyId, person, id, after, peoplePrefix),
+  );
+}
+
+export function readAgendaFor(person: PersonActor, day: string | null, after: string | null) {
+  return asPerson((pool, companyId) => readAgenda(pool, companyId, person, day, after));
 }

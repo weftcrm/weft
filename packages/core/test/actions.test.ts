@@ -255,6 +255,7 @@ describe("action registry", () => {
     expect(CORE_ACTIONS.map(({ ref }) => ref)).toEqual([
       "core.account.unlocked@1",
       "core.account.unlocked@2",
+      "core.contact.activity_added@1",
       "core.contact.became_customer@1",
       "core.contact.created@1",
       "core.contact.merged@1",

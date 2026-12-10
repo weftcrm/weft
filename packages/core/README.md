@@ -249,3 +249,13 @@ The first two are idempotent, and so is `load-fixture`: it keeps the company and
 
 - `pnpm test`: unit tests (no database).
 - `pnpm test:db`: database tests. `DATABASE_URL` names an admin connection to a PostgreSQL 19 or 18 server that trusts local connections, as the CI server does; each test file creates its own database and drops it at the end.
+
+### Activities and agenda (S18)
+
+`addContactActivity()` schedules a call or meeting for the actor, or a task for an explicit assignee, through `core.contact.activity_added@1`. Its audit fact targets the contact and retains no activity body. One update bundle must cover the contact's `activities` field, which the actor must also be able to read. A task may name the actor or an active person whose name the actor can read. The field is included in the ready roles' contact grants except for warehouse reads and read-only writes. `readContactActivities()` and `readAgenda()` require a full session and use the same contact grants. A hidden contact produces no agenda entry, including for a task's assignee. Names are masked separately.
+
+`weft.activities` holds calls, meetings and tasks, with forced tenant RLS. Only `weft_business` can execute the proven-session entry points, and no application role can query the table. The agenda reads a person and one saved civil date per request using `activities_agenda`. The detail uses `activities_contact` for one contact. Both return at most 50 visible entries and a continuation when there is another visible entry. The task assignee picker starts with the actor and searches an indexed prefix after two characters. S18 keeps reminders in the personal agenda. Delivery belongs to the notifications slice.
+
+The company time zone defaults to `Europe/Rome`. An operator can set `weft.companies.time_zone` or a site override in `weft.sites.time_zone` through the database under the company context. The database validates zone names against its IANA catalog. A null site zone inherits the company zone. The database resolves minute-precision civil times to instants, rejects a DST gap, and chooses the first occurrence of a repeated time. A booking stores the entered civil time, the resolved instant and the zone. Changing a zone leaves earlier bookings at their saved time.
+
+S16 merge journals each moved activity alongside the existing row kinds, keeping the previous SQL signatures. Authorization precedes the contact and moved-row locks. The inverse moves back only the recorded rows, verifies their digests, and leaves activities added after the merge on the survivor. After a merge, an activity requires a read grant both on its current contact and on its recorded origin, with the origin's own site, assignee and shares.

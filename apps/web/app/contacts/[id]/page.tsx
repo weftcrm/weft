@@ -50,12 +50,14 @@ import { addNoteAction, mergeAction, setStatusAction, unmergeAction } from "../a
 import {
   type ContactDuplicatesPart,
   type ContactStatusPart,
+  readContactActivitiesFor,
   readContactDuplicatesFor,
   readContactFor,
   readContactRelationsFor,
   readContactStatusFor,
   viewer,
 } from "../read";
+import { Activities } from "./activities";
 import { Relations } from "./relations";
 
 export const dynamic = "force-dynamic";
@@ -403,10 +405,17 @@ export default async function ContactPage({
   if (contact === null) notFound();
   const relatedSearch = contactRelationSearch(query.relatedSearch);
   const relationAfter = contactRelationCursor(query.relationAfter);
-  const [status, duplicates, relations] = await Promise.all([
+  const peoplePrefix = contactRelationSearch(query.assigneePrefix);
+  const [status, duplicates, relations, activities] = await Promise.all([
     readContactStatusFor(person, contact.id),
     readContactDuplicatesFor(person, contact.id),
     readContactRelationsFor(person, contact.id, relatedSearch, relationAfter),
+    readContactActivitiesFor(
+      person,
+      contact.id,
+      contactRelationCursor(query.activityAfter),
+      peoplePrefix,
+    ),
   ]);
   // With the time zone of the server beside it, as elsewhere in the app.
   const time = new Intl.DateTimeFormat(locale, {
@@ -437,6 +446,17 @@ export default async function ContactPage({
         )}
         <Channels t={t} contact={contact} />
         <Notes t={t} contact={contact} time={time} query={query} />
+        {activities ? (
+          <Activities
+            t={t}
+            locale={locale}
+            contact={contact.id}
+            view={activities}
+            done={query.done}
+            error={query.activity}
+            peoplePrefix={peoplePrefix}
+          />
+        ) : null}
         {relations === null ? null : (
           <Relations
             t={t}

@@ -453,3 +453,20 @@ export function createPool(connectionString: string, options: PoolOptions = {}):
   pool.on("error", (error) => onIdleError(error));
   return pool;
 }
+
+export {
+  ACTIVITY_KINDS,
+  ACTIVITY_TITLE_LIMIT,
+  type Activity,
+  type ActivityInput,
+  ActivityInputError,
+  type ActivityKind,
+  type Agenda,
+  activityInput,
+  addContactActivity,
+  adjacentAgendaDay,
+  agendaDay,
+  type ContactActivities,
+  readAgenda,
+  readContactActivities,
+} from "./activities.ts";
