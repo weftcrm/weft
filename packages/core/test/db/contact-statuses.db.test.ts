@@ -19,6 +19,7 @@ import { loadShippedMigrations, migrate } from "../../src/admin.ts";
 import {
   ActionDeniedError,
   ActionFailedError,
+  addContactNote,
   BUSINESS_ROLE,
   CONTACT_BECAME_CUSTOMER_REF,
   CONTACT_STATUS_CHANGED_REF,
@@ -950,6 +951,43 @@ describe("the status of a contact out of reading", () => {
   });
 });
 
+describe("notes beside the rule of reading what is written", () => {
+  it("stay append-only: a bundle that reads the contact and adds notes, without reading the old ones, adds one; a contact out of reading and one that does not exist are refused alike", async () => {
+    // Iva, at Milano, reads the names of the contacts of her site and adds
+    // notes to them; she reads no note.
+    const iva = await personWithRole("Iva", [
+      { resource: "contact", operation: "read", fields: ["name"], scope: "site" },
+      { resource: "contact", operation: "update", fields: ["notes"], scope: "site" },
+    ]);
+    const notesOf = async (contact: string) => {
+      const found = await admin.query<{ n: number }>(
+        "select count(*)::integer as n from weft.notes where contact_id = $1",
+        [contact],
+      );
+      return found.rows[0]?.n ?? -1;
+    };
+    const before = await notesOf(contacts.anna);
+    await addContactNote(business, COMPANY, iva, contacts.anna, "Richiamare lunedì.");
+    expect(await notesOf(contacts.anna)).toBe(before + 1);
+    // Paolo, at Torino, is out of her reading; the other id names no contact.
+    const facts = await factCount(iva);
+    for (const target of [contacts.paolo, randomUUID()]) {
+      const denied = await addContactNote(business, COMPANY, iva, target, "Negata.").catch(
+        (caught: unknown) => caught,
+      );
+      expect(denied).toBeInstanceOf(ActionDeniedError);
+      expect((denied as ActionDeniedError).reason).toBe("database");
+    }
+    expect(await factCount(iva)).toBe(facts);
+    expect(await notesOf(contacts.paolo)).toBe(0);
+    // Her status is still out of reach: a change of status needs its read.
+    const status = await setContactStatus(business, COMPANY, iva, contacts.anna, ready.lost).catch(
+      (caught: unknown) => caught,
+    );
+    expect(status).toBeInstanceOf(ActionDeniedError);
+  });
+});
+
 describe("the status of a contact shared with a person", () => {
   it("is read and changed through the share, both ways, only while the share exists", async () => {
     await setContactStatus(business, COMPANY, people.marco, contacts.anna, ready.new);
@@ -1149,6 +1187,32 @@ describe("a label written straight through the registry", () => {
       colour: "grey",
     });
     expect((await statuses()).find((status) => status.id === ready.lost)?.label).toBeNull();
+  });
+});
+
+describe("a label with a character the database cannot hold", () => {
+  it("is kept as the form keeps it through the registry too: an embedded NUL becomes a space", async () => {
+    const raw = "Senza\u0000nulla";
+    const seed = randomUUID();
+    const id = contactStatusIdFromSeed(seed);
+    await performAction(business, {
+      companyId: COMPANY,
+      actor: people.marco,
+      via: "web",
+      action: CONTACT_STATUS_CREATED_REF,
+      target: { kind: "contact_status", id },
+      input: { seed, type: "lost", parentId: null, label: raw, colour: "red" },
+    });
+    expect((await statuses()).find((status) => status.id === id)?.label).toBe(statusLabel(raw));
+    await performAction(business, {
+      companyId: COMPANY,
+      actor: people.marco,
+      via: "web",
+      action: CONTACT_STATUS_EDITED_REF,
+      target: { kind: "contact_status", id },
+      input: { label: "Ancora\u0000senza", colour: "red" },
+    });
+    expect((await statuses()).find((status) => status.id === id)?.label).toBe("Ancora senza");
   });
 });
 

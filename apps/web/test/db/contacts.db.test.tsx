@@ -908,3 +908,57 @@ async function beforeStatement<T>(
     spy.mockRestore();
   }
 }
+
+describe("notes on the web, for a role that adds them without reading them", () => {
+  it("shows Iva the note form on Anna's page and takes her note; a contact out of her reading and one that does not exist are refused alike", async () => {
+    const IVA = { name: "Iva", email: "iva@example.test", password: "una password per Iva" };
+    const role = await admin.query<{ id: string }>(
+      "insert into weft.roles (company_id, name) values ($1, 'Accoglienza') returning id::text",
+      [company],
+    );
+    const roleId = role.rows[0]?.id as string;
+    for (const [operation, fields] of [
+      ["read", "{name}"],
+      ["update", "{notes}"],
+    ] as const) {
+      await admin.query(
+        `insert into weft.role_grants (company_id, role_id, resource, operation, fields, scope)
+         values ($1, $2, 'contact', $3, $4, 'site')`,
+        [company, roleId, operation, fields],
+      );
+    }
+    as(full.marco);
+    await expectEnds(addPerson(form({ ...IVA, confirm: IVA.password })), {
+      redirect: "/settings?done=person#team",
+    });
+    const id = await idOf(IVA.email);
+    as(full.marco);
+    await expectEnds(setRoles(form({ person: id, role: roleId })), {
+      redirect: "/settings?done=roles#team",
+    });
+    as(full.marco);
+    await expectEnds(setSites(form({ person: id, site: sites.Milano as string })), {
+      redirect: "/settings?done=sites#team",
+    });
+    full.iva = await signIn(IVA);
+
+    const annaForIva = await page(full.iva, anna);
+    expectHolds(annaForIva, "Add the note");
+    expectLacks(annaForIva, "Asked for a quote.");
+    const before = await count("select count(*)::integer as n from weft.notes");
+    as(full.iva);
+    await expectEnds(addNoteAction(form({ contact: anna, body: "Richiamare lunedì." })), {
+      redirect: `/contacts/${anna}?done=noted#notes`,
+    });
+    expect(await count("select count(*)::integer as n from weft.notes")).toBe(before + 1);
+
+    const mobili = await contactNamed("Mobili Esempio");
+    for (const target of [mobili, randomUUID()]) {
+      as(full.iva);
+      await expectEnds(addNoteAction(form({ contact: target, body: "Negata." })), {
+        redirect: `/contacts/${target}?error=denied#notes`,
+      });
+    }
+    expect(await count("select count(*)::integer as n from weft.notes")).toBe(before + 1);
+  });
+});
