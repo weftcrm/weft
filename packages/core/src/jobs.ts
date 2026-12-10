@@ -297,6 +297,11 @@ export async function runOnce(
   const backoff = assertInterval(options.backoff ?? "1 second", "backoff");
   const grace = assertInterval(options.grace ?? "1 minute", "grace");
 
+  // Cleanup commits independently of dispatch, claim, and the handler.
+  await withCompany(pool, companyId, (client) =>
+    client.query("select weft.sweep_task_snapshots()"),
+  );
+
   const pass = await withCompany(pool, companyId, async (client) => {
     const reconciled = await count(client, "select weft.reconcile_expired_attempts() as n");
     const sweptEffects = await count(client, "select weft.sweep_effects() as n");

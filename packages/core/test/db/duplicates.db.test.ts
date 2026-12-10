@@ -147,7 +147,7 @@ async function personWithRole(
   return signedIn(id);
 }
 
-const ALL_FIELDS = ["address", "email", "name", "notes", "phone", "source", "status"];
+const ALL_FIELDS = ["activities", "address", "email", "name", "notes", "phone", "source", "status"];
 
 /** Runs `sql` as the migrator, in a transaction of the fixture company. */
 async function asMigrator<Row extends pg.QueryResultRow>(sql: string, values: unknown[] = []) {

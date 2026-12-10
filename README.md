@@ -38,6 +38,10 @@ pnpm lint && pnpm check:licenses && pnpm typecheck && pnpm test
 
 See [CONTRIBUTING.md](CONTRIBUTING.md).
 
+### Try the personal agenda
+
+Sign in as the fictional Giulia. Open Anna's contact, schedule a call in **Activities**, then select its date in **Agenda**. Open the entry to return to Anna. From the same contact, assign Luca a task by searching for his name and entering a due time. Luca's agenda stays empty for that task while Anna is outside his contact scope. See the [contacts guide](docs/site/content/docs/crm/contacts.mdx#activities-and-tasks).
+
 ## Licence
 
 The core and the official plugins are licensed under the [GNU AGPL-3.0-only](LICENSE). The plugin SDK, the plugin UI kit and the manifest schema are MIT, and the templates and texts in `plugins/*/content` are CC0-1.0: using them never forces a plugin under the AGPL. Using them does not by itself make every plugin free of the AGPL either: a plugin that copies or modifies code, UI components, schemas or texts from the core or from official plugins (other than the CC0 content) can take on AGPL obligations, depending on what it takes, how it is combined and how it is distributed or offered. The intended boundary is a plugin that talks to Weft only through the manifest, the plugin RPC protocol and the MIT libraries. Details in [NOTICE](NOTICE) and [docs/licensing.md](docs/licensing.md). A plugin exception under AGPL section 7 is drafted in [PLUGIN-EXCEPTION.md](PLUGIN-EXCEPTION.md). It is not in force: it takes effect only through a written grant by the holders of the rights in the covered AGPL code, and no additional permission has been granted for any code.

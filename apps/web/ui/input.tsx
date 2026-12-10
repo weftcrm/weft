@@ -19,12 +19,12 @@ export function Input({
 }: {
   name: string;
   label: string;
-  hint?: string;
-  type?: "text" | "email" | "password" | "number" | "tel" | "search";
+  hint?: string | undefined;
+  type?: "text" | "email" | "password" | "number" | "tel" | "search" | "date" | "datetime-local";
   autoComplete: string;
   inputMode?: "numeric" | "email";
-  min?: number;
-  max?: number;
+  min?: number | string;
+  max?: number | string;
   maxLength?: number;
   /** Never a secret: shown again in the page. */
   defaultValue?: string;

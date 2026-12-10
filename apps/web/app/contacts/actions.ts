@@ -16,9 +16,13 @@
 import {
   ActionDeniedError,
   ActionFailedError,
+  ActivityInputError,
+  activityInput,
+  addContactActivity,
   addContactNote,
   ContactInputError,
   ContactStatusInputError,
+  changeContactTask,
   checkContactDuplicates,
   createContact,
   mergeContacts,
@@ -26,6 +30,7 @@ import {
   readContactSites,
   setContactRelation,
   setContactStatus,
+  taskChangeInput,
   unmergeContacts,
 } from "@weft/core";
 import { headers } from "next/headers";
@@ -275,4 +280,50 @@ export async function setRelationAction(form: FormData): Promise<void> {
     error === undefined ? { done: "relation" } : { error },
     "relations",
   );
+}
+
+/** Schedules a call, meeting or task from the contact page. */
+export async function addActivityAction(form: FormData): Promise<void> {
+  const who = await caller();
+  const contact = readNoteContact(form);
+  if (contact === undefined) return redirect(CONTACTS_PATH);
+  const back = (answer: string): never => redirect(`${contactPath(contact)}?${answer}#activities`);
+  if (who === undefined) return back("activity=unavailable");
+  try {
+    const input = activityInput({
+      kind: form.get("kind"),
+      title: form.get("title"),
+      localTime: form.get("localTime"),
+      assignee: form.get("assignee"),
+    });
+    await addContactActivity(who.pool, who.companyId, who.actor, contact, input);
+  } catch (error) {
+    const reason = error instanceof ActivityInputError ? error.problem : refusal(error);
+    return back(`activity=${reason}`);
+  }
+  return back("done=activity");
+}
+
+/** Changes one visible task, or reverses its latest change. */
+export async function changeTaskAction(form: FormData): Promise<void> {
+  const who = await caller();
+  const contact = readNoteContact(form);
+  if (contact === undefined) return redirect(CONTACTS_PATH);
+  const back = (answer: string): never => redirect(`${contactPath(contact)}?${answer}#activities`);
+  if (who === undefined) return back("activity=unavailable");
+  let revision: string;
+  try {
+    const input = taskChangeInput({
+      operation: form.get("operation"),
+      task: form.get("task"),
+      revision: form.get("revision"),
+      title: form.get("title"),
+      localTime: form.get("localTime"),
+      assignee: form.get("assignee"),
+    });
+    revision = await changeContactTask(who.pool, who.companyId, who.actor, contact, input);
+  } catch (error) {
+    return back(`activity=${error instanceof ActivityInputError ? error.problem : refusal(error)}`);
+  }
+  return back(`done=task&taskUndo=${revision}`);
 }

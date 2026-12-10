@@ -131,6 +131,7 @@ export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Obje
     // 0017_duplicates: the pass clears the duplicate checks of the company
     // that left their window.
     "function weft.sweep_duplicate_checks(): EXECUTE",
+    "function weft.sweep_task_snapshots(): EXECUTE",
     // 0008_password_reset: the job of a reset request issues the link and
     // writes its mail, only through this function.
     "function weft.issue_password_reset(p_job_id uuid, p_owner text, p_attempt integer, p_reset_id uuid, p_token_hash bytea, p_valid_minutes integer, p_max_age_minutes integer): EXECUTE",
@@ -182,6 +183,7 @@ export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Obje
     // own name, through the admitted call of core.disk.cap_authorised@1.
     "function weft.manages_disk_cap(): EXECUTE",
     "function weft.disk_budget_for(): EXECUTE",
+    "function weft.agenda_for(p_day date, p_after uuid): EXECUTE",
     "function weft.authorise_disk_cap(p_call uuid, p_cap bigint): EXECUTE",
     // 0015_contacts: a person's contacts, read as that person may see them,
     // a page at a time, and created or noted in their own name through the
@@ -196,6 +198,9 @@ export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Obje
     "function weft.contact_sites_for(): EXECUTE",
     "function weft.contact_create_problem(p_site uuid, p_fields text[]): EXECUTE",
     "function weft.contact_create(p_call uuid, p_contact uuid, p_seed uuid, p_kind text, p_name text, p_source text, p_address text, p_site uuid, p_email text, p_phone text): EXECUTE",
+    "function weft.contact_activities_for(p_contact uuid, p_after uuid, p_people_prefix text): EXECUTE",
+    "function weft.contact_add_activity(p_call uuid, p_contact uuid, p_kind text, p_title text, p_local text, p_assignee uuid): EXECUTE",
+    "function weft.contact_change_task(p_call uuid, p_contact uuid, p_operation text, p_task uuid, p_revision uuid, p_title text, p_local text, p_assignee uuid): EXECUTE",
     "function weft.contact_add_note(p_call uuid, p_contact uuid, p_body text): EXECUTE",
     // 0016_contact_statuses: the statuses of the company, the status of a
     // contact and its history, read as the person may see them; the list of

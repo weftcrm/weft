@@ -213,6 +213,7 @@ describe("row-level security", () => {
     );
     expect(tables.rows.map((row) => row.name)).toEqual([
       "action_attempts",
+      "activities",
       "audit_content",
       "audit_facts",
       "companies",
@@ -238,6 +239,7 @@ describe("row-level security", () => {
       "schedules",
       "session_proofs",
       "sites",
+      "task_changes",
       "team_effects",
       "user_roles",
       "user_sites",
@@ -357,6 +359,7 @@ describe("database roles", () => {
       "the role holds function weft.sweep_duplicate_checks(): EXECUTE, which no migration grants",
       "the role holds function weft.sweep_effects(): EXECUTE, which no migration grants",
       "the role holds function weft.sweep_jobs(p_backoff interval): EXECUTE, which no migration grants",
+      "the role holds function weft.sweep_task_snapshots(): EXECUTE, which no migration grants",
       "the role holds function weft.unlock_effect(p_id uuid): EXECUTE, which no migration grants",
     ]);
     // weft_jobs is accepted by a pool made for it.
