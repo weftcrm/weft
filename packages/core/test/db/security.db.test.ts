@@ -239,6 +239,7 @@ describe("row-level security", () => {
       "schedules",
       "session_proofs",
       "sites",
+      "task_changes",
       "team_effects",
       "user_roles",
       "user_sites",

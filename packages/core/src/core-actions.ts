@@ -39,7 +39,7 @@
 // database (weft_meta.actions), where the audit writer checks every fact.
 import type pg from "pg";
 import type { ActionData, ActionDef, ActionInfo } from "./actions.ts";
-import type { ActivityInput } from "./activities.ts";
+import { type ActivityInput, type TaskChange, taskChangeInput } from "./activities.ts";
 import { createActionRegistry } from "./audit.ts";
 import { type ContactRelationChange, contactRelationChange } from "./contact-relations.ts";
 import type {
@@ -1272,6 +1272,35 @@ const CONTACT_ACTIVITY_ADDED: ActionDef<ActivityInput> = {
   },
 };
 
+const CONTACT_TASK_CHANGED: ActionDef<TaskChange, string> = {
+  id: "core.contact.task_changed",
+  version: 1,
+  target: "contact",
+  allow: {
+    system: [],
+    grant: { resource: "contact", operation: "update", fields: ["activities"] },
+  },
+  undo: { kind: "inverse", action: "core.contact.task_changed@1" },
+  content: { keepDays: 365 },
+  statements: {
+    change_task: "select weft.contact_change_task($1, $2, $3, $4, $5, $6, $7, $8) as previous",
+  },
+  async run(data, call) {
+    const input = taskChangeInput(call.input);
+    const result = await data.run<{ previous: string[] }>("change_task", [
+      call.callId,
+      call.target.id,
+      input.operation,
+      "task" in input ? input.task : null,
+      input.revision,
+      input.operation === "edit" ? input.title : null,
+      input.operation === "edit" ? input.localTime : null,
+      input.operation === "reassign" ? input.assignee : null,
+    ]);
+    return { output: call.callId, content: { previous: result.rows[0]?.previous } };
+  },
+};
+
 // The status of a contact (S15, contact-statuses.ts), written in the database
 // inside the admitted call and under the lock of the team (migration 0016),
 // with the history of every change. The admission of a change of status is the
@@ -1591,6 +1620,7 @@ const CORE = createActionRegistry([
   CONTACT_CREATED,
   CONTACT_NOTE_ADDED,
   CONTACT_ACTIVITY_ADDED,
+  CONTACT_TASK_CHANGED,
   CONTACT_STATUS_CHANGED,
   CONTACT_BECAME_CUSTOMER,
   CONTACT_STATUS_CREATED,
@@ -1641,6 +1671,7 @@ export const DISK_CAP_AUTHORISED_REF = "core.disk.cap_authorised@1";
 export const CONTACT_CREATED_REF = "core.contact.created@1";
 /** A person adds a note to a contact (contacts.ts). */
 export const CONTACT_NOTE_ADDED_REF = "core.contact.note_added@1";
+export const CONTACT_TASK_CHANGED_REF = "core.contact.task_changed@1";
 export const CONTACT_ACTIVITY_ADDED_REF = "core.contact.activity_added@1";
 /** A person sets the status of a contact (contact-statuses.ts). */
 export const CONTACT_STATUS_CHANGED_REF = "core.contact.status_changed@1";

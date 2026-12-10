@@ -467,6 +467,9 @@ export {
   adjacentAgendaDay,
   agendaDay,
   type ContactActivities,
+  changeContactTask,
   readAgenda,
   readContactActivities,
+  type TaskChange,
+  taskChangeInput,
 } from "./activities.ts";

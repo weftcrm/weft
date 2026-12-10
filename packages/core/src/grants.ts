@@ -199,6 +199,7 @@ export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Obje
     "function weft.contact_create(p_call uuid, p_contact uuid, p_seed uuid, p_kind text, p_name text, p_source text, p_address text, p_site uuid, p_email text, p_phone text): EXECUTE",
     "function weft.contact_activities_for(p_contact uuid, p_after uuid, p_people_prefix text): EXECUTE",
     "function weft.contact_add_activity(p_call uuid, p_contact uuid, p_kind text, p_title text, p_local text, p_assignee uuid): EXECUTE",
+    "function weft.contact_change_task(p_call uuid, p_contact uuid, p_operation text, p_task uuid, p_revision uuid, p_title text, p_local text, p_assignee uuid): EXECUTE",
     "function weft.contact_add_note(p_call uuid, p_contact uuid, p_body text): EXECUTE",
     // 0016_contact_statuses: the statuses of the company, the status of a
     // contact and its history, read as the person may see them; the list of

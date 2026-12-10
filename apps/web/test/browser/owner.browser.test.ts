@@ -1358,6 +1358,36 @@ test.describe("contacts in a real browser", () => {
     } finally {
       await luca.close();
     }
+    const row = contactActivities.locator("li").filter({ hasText: "Preparare il riepilogo" });
+    const undo = page.getByRole("button", { name: "Annulla modifica al compito", exact: true });
+    const openEditor = async () => {
+      if ((await row.locator("details").getAttribute("open")) === null) {
+        await row.locator("summary").click();
+      }
+    };
+    await openEditor();
+    await row.getByRole("button", { name: "Completa compito", exact: true }).click();
+    await expect(row.getByText("Completato", { exact: true })).toBeVisible();
+    await undo.click();
+    await expect(row.getByText("Completato", { exact: true })).toHaveCount(0);
+
+    await openEditor();
+    const edit = row.getByRole("form", { name: "Modifica compito" });
+    await edit.getByLabel("Scadenza").fill("2030-05-08T12:15");
+    await edit.getByRole("button", { name: "Modifica compito" }).click();
+    await expect(row.locator("time")).toHaveAttribute("datetime", "2030-05-08T10:15:00Z");
+    await openEditor();
+    const reassign = row.getByRole("form", { name: "Riassegna compito" });
+    await reassign.getByLabel("Assegnatario").selectOption({ label: "Giulia" });
+    await reassign.getByRole("button", { name: "Riassegna compito" }).click();
+    await expect(row).toContainText("Giulia");
+
+    await openEditor();
+    await row.getByRole("button", { name: "Elimina compito", exact: true }).click();
+    await expect(row).toHaveCount(0);
+    await undo.click();
+    await expect(row).toContainText("Giulia");
+    await expect(row.locator("time")).toHaveAttribute("datetime", "2030-05-08T10:15:00Z");
   });
 
   test("adds no contact on an answer for values changed while the check ran: the next press checks the new ones", async ({

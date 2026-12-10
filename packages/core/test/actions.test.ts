@@ -261,6 +261,7 @@ describe("action registry", () => {
       "core.contact.merged@1",
       "core.contact.note_added@1",
       "core.contact.relation_changed@1",
+      "core.contact.task_changed@1",
       "core.contact.status_changed@1",
       "core.contact.unmerged@1",
       "core.contact_status.changed@1",

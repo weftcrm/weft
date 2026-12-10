@@ -8,6 +8,7 @@ import {
   ActivityInputError,
   addContactActivity,
   BUSINESS_ROLE,
+  changeContactTask,
   createContact,
   createOwner,
   createPerson,
@@ -132,6 +133,8 @@ it("hides activities and assigned tasks from a reader at the other site", async 
     contactId: anna,
     contactName: "Anna Bianchi",
     kind: "task",
+    revision: rows[0]?.id,
+    completed: false,
     title: "Preparare il riepilogo",
     assigneeName: "Luca",
     localTime: `${DAY}T11:00`,
@@ -462,4 +465,298 @@ it("forces tenant RLS and gives only the business role the activity entry points
       });
     }
   }
+});
+
+async function newPerson(name: string, roles: string[], sites: string[] = []) {
+  const id = await createPerson(
+    business,
+    company,
+    owner,
+    { name, email: `${randomUUID()}@example.test` },
+    passwordHash,
+  );
+  await setPersonRoles(business, company, owner, id, roles);
+  if (sites.length) await setPersonSites(business, company, owner, id, sites);
+  return actor(id);
+}
+
+async function newRole(name: string, grants: readonly [string, string, string[], string][]) {
+  const role = randomUUID();
+  await admin.query("insert into weft.roles (company_id, id, name) values ($1, $2, $3)", [
+    company,
+    role,
+    name,
+  ]);
+  for (const [resource, operation, fields, scope] of grants) {
+    await admin.query(
+      "insert into weft.role_grants (company_id, role_id, resource, operation, fields, scope) values ($1,$2,$3,$4,$5,$6)",
+      [company, role, resource, operation, fields, scope],
+    );
+  }
+  return role;
+}
+
+it("bounds exact grant checks for 20000 hidden agenda and contact rows", async () => {
+  const day = "2034-02-02";
+  const survivor = await createContact(business, company, luca, {
+    kind: "person",
+    name: "Paolo Attività",
+    siteId: torino,
+  });
+  await addContactActivity(business, company, luca, survivor, {
+    ...call,
+    title: "Richiamo di Paolo",
+    localTime: "2034-02-01T10:00",
+  });
+  const expected = await activities(luca, survivor);
+  expect(expected?.rows.map(({ title }) => title)).toEqual(["Richiamo di Paolo"]);
+  const ago = performance.now();
+  await admin.query(
+    `insert into weft.activities
+       (company_id, id, contact_id, origin_id, kind, title, assignee, created_by,
+        scheduled_at, scheduled_local, time_zone)
+     select $1, gen_random_uuid(), case when grouped then $2::uuid else $3::uuid end, $2,
+       'task', 'Compito', case when grouped then $4::uuid else $5::uuid end, $5, '2034-02-02 09:00+00', '2034-02-02 10:00', 'Europe/Rome'
+       from generate_series(1, 20000), unnest(array[true, false]) grouped`,
+    [company, anna, survivor, luca.id, giulia.id],
+  );
+  await admin.query("analyze weft.activities");
+  const pool = new pg.Pool({ connectionString: database.adminUrl });
+  try {
+    await withCompany(pool, company, async (client) => {
+      await client.query("set local track_functions = 'all'");
+      await client.query("set local role weft_business");
+      await client.query("select weft.prove_session($1)", [luca.session]);
+      const start = performance.now();
+      const scheduled = await client.query<{ view: { rows: unknown[] } }>(
+        "select weft.agenda_for($1, null) as view",
+        [day],
+      );
+      const agendaMs = performance.now() - start;
+      const detailStart = performance.now();
+      const detail = await client.query<{ view: { rows: { title: string }[] } }>(
+        "select weft.contact_activities_for($1, null, null) as view",
+        [survivor],
+      );
+      const detailMs = performance.now() - detailStart;
+      expect(scheduled.rows[0]?.view).toEqual({ day, rows: [], next: null });
+      expect(detail.rows[0]?.view).toEqual(expected);
+      await client.query("reset role");
+      const counts = await client.query<{ name: string; calls: number }>(
+        `select funcname as name, calls::integer from pg_stat_xact_user_functions
+          where schemaname = 'weft' and funcname in ('activity_origin_visible', 'visible_fields')
+          order by funcname`,
+      );
+      console.info("activity prefilter probe", {
+        agendaMs,
+        detailMs,
+        counts: counts.rows,
+        fixtureMs: start - ago,
+      });
+      expect(counts.rows).toEqual([{ name: "visible_fields", calls: 3 }]);
+    });
+  } finally {
+    await pool.end();
+    await admin.query(
+      "delete from weft.activities where scheduled_local = timestamp '2034-02-02 10:00'",
+    );
+  }
+}, 30_000);
+
+it("requires activity grants for a merge or undo that moves activities", async () => {
+  const legacy = ["address", "email", "name", "notes", "phone", "source", "status"];
+  const role = await newRole("Fusioni", [
+    ["contact", "read", legacy, "all"],
+    ["contact", "update", legacy, "all"],
+  ]);
+  const merger = await newPerson("Sara", [role]);
+  const other = await createContact(business, company, owner, {
+    kind: "person",
+    name: "Anna Esempio",
+    siteId: milano,
+  });
+  const third = await createContact(business, company, owner, {
+    kind: "person",
+    name: "Paolo Esempio",
+    siteId: milano,
+  });
+  await mergeContacts(business, company, merger, third, other);
+  await unmergeContacts(business, company, merger, third, other);
+  await addContactActivity(business, company, owner, other, { ...call, title: "Richiamo" });
+  await expect(mergeContacts(business, company, merger, third, other)).rejects.toMatchObject({
+    problem: "merge",
+  });
+  await mergeContacts(business, company, owner, third, other);
+  await expect(unmergeContacts(business, company, merger, third, other)).rejects.toMatchObject({
+    problem: "merge",
+  });
+  await unmergeContacts(business, company, owner, third, other);
+  expect((await activities(owner, other))?.rows.map(({ title }) => title)).toEqual(["Richiamo"]);
+});
+
+it("orders a civil day by instant and resolves Today using the viewer's site clock", async () => {
+  await admin.query("update weft.sites set time_zone = 'America/New_York' where id = $1", [torino]);
+  try {
+    for (const [contact, title, time] of [
+      [paolo, "Torino primo", "09:00"],
+      [anna, "Milano", "10:00"],
+      [paolo, "Torino ultimo", "23:30"],
+    ] as const) {
+      await addContactActivity(business, company, owner, contact, {
+        ...call,
+        title,
+        localTime: `2030-05-10T${time}`,
+      });
+    }
+    expect(
+      (await agenda(owner, "2030-05-10")).rows.map(({ title, startsAt }) => [title, startsAt]),
+    ).toEqual([
+      ["Milano", "2030-05-10T08:00:00Z"],
+      ["Torino primo", "2030-05-10T13:00:00Z"],
+      ["Torino ultimo", "2030-05-11T03:30:00Z"],
+    ]);
+    await admin.query("begin");
+    await admin.query("select set_config('weft.company_id', $1, true)", [company]);
+    const result = await admin.query(
+      `select to_char(weft.agenda_today($1, $2, '2030-05-11 00:00Z'), 'YYYY-MM-DD') as site,
+              to_char(weft.agenda_today($1, $3, '2030-05-11 00:00Z'), 'YYYY-MM-DD') as company`,
+      [company, luca.id, owner.id],
+    );
+    expect(result.rows).toEqual([{ site: "2030-05-10", company: "2030-05-11" }]);
+  } finally {
+    await admin.query("rollback");
+    await admin.query("update weft.sites set time_zone = null where id = $1", [torino]);
+  }
+});
+
+it("offers only nameable active assignees, self first, and withholds tools from readers", async () => {
+  const grants = await newRole("Compiti della sede", [
+    ["contact", "read", ["activities", "name"], "all"],
+    ["contact", "update", ["activities"], "all"],
+    ["user", "read", ["name"], "site"],
+  ]);
+  const editor = await newPerson("Sara", [grants], [milano]);
+  const inactive = await newPerson("Scelta inattiva", [], [milano]);
+  const hidden = await newPerson("Scelta nascosta", [], [torino]);
+  await admin.query("update weft_auth.users set deactivated_at = now() where id = $1", [
+    inactive.id,
+  ]);
+  const names = await admin.query<{ id: string; name: string }>(
+    `insert into weft_auth.users (id, name, email)
+     select gen_random_uuid(), 'Scelta ' || to_char(i, 'FM00'), 'scelta-' || i || '@example.test'
+       from generate_series(1, 51) i returning id, name`,
+  );
+  await admin.query(
+    "insert into weft.user_sites (company_id,user_id,site_id) select $1, unnest($2::uuid[]), $3",
+    [company, names.rows.map(({ id }) => id), milano],
+  );
+  for (const assignee of [inactive.id, hidden.id, randomUUID()]) {
+    await expect(
+      addContactActivity(business, company, editor, anna, { ...call, kind: "task", assignee }),
+    ).rejects.toMatchObject({ reason: "database" });
+  }
+  const offer = (prefix: string) =>
+    readContactActivities(business, company, editor, anna, null, prefix);
+  const self = [{ id: editor.id, name: "Sara" }];
+  expect((await offer("S"))?.assignees).toEqual(self);
+  expect((await offer("Sc"))?.assignees).toEqual([...self, ...names.rows.slice(0, 49)]);
+  expect((await offer("Scelta in"))?.assignees).toEqual(self);
+  expect((await offer("Scelta na"))?.assignees).toEqual(self);
+  const readyRole = (await readRoles(business, company, owner)).find(
+    ({ readyKey }) => readyKey === "read_only",
+  );
+  if (readyRole === undefined) throw new Error("read_only is missing");
+  const reader = await newPerson("Carla", [readyRole.id], [milano]);
+  const readonly = await readContactActivities(business, company, reader, anna, null, "Sc");
+  expect({
+    canAdd: readonly?.canAdd,
+    assignees: readonly?.assignees,
+    editableTasks: readonly?.editableTasks,
+  }).toEqual({ canAdd: false, assignees: [], editableTasks: [] });
+});
+
+it("audits revision-checked task completion, editing, reassignment, deletion and exact undo", async () => {
+  const contact = await createContact(business, company, giulia, {
+    kind: "person",
+    name: "Anna Compiti",
+    siteId: milano,
+  });
+  const day = "2036-06-02";
+  await addContactActivity(business, company, giulia, contact, {
+    kind: "task",
+    assignee: giulia.id,
+    title: "Preparare",
+    localTime: `${day}T08:00`,
+  });
+  const original = (await activities(giulia, contact))?.rows[0];
+  if (!original) throw new Error("task was not created");
+  const task = original.id;
+  const change = (input: Parameters<typeof changeContactTask>[4]) =>
+    changeContactTask(business, company, giulia, contact, input);
+  const visible = async () => (await activities(giulia, contact))?.rows[0];
+  const undo = (revision: string) => change({ operation: "undo", revision });
+  const complete = await change({ operation: "complete", task, revision: task });
+  expect(await visible()).toMatchObject({ completed: true, revision: complete });
+  const reopened = await undo(complete);
+  expect(await visible()).toEqual({ ...original, revision: reopened });
+  await expect(undo(complete)).rejects.toMatchObject({ reason: "database" });
+
+  const edit = await change({
+    operation: "edit",
+    task,
+    revision: reopened,
+    title: "  Ric\thiama ",
+    localTime: `${day}T09:00`,
+  });
+  expect(await visible()).toMatchObject({
+    title: "Richiama",
+    localTime: `${day}T09:00`,
+    startsAt: `${day}T07:00:00Z`,
+  });
+  const restored = await undo(edit);
+  expect(await visible()).toEqual({ ...original, revision: restored });
+
+  const reassigned = await change({
+    operation: "reassign",
+    task,
+    revision: restored,
+    assignee: luca.id,
+  });
+  expect(await visible()).toEqual({ ...original, revision: reassigned, assigneeName: "Luca" });
+  expect(await agenda(luca, day)).toEqual({ day, rows: [], next: null });
+  const assignedBack = await undo(reassigned);
+
+  const deleted = await change({ operation: "delete", task, revision: assignedBack });
+  expect(await visible()).toBeUndefined();
+  expect(await agenda(giulia, day)).toEqual({ day, rows: [], next: null });
+  const undeleted = await undo(deleted);
+  expect(await visible()).toEqual({ ...original, revision: undeleted });
+  for (const target of [contact, randomUUID()]) {
+    await expect(
+      changeContactTask(business, company, luca, target, {
+        operation: "delete",
+        task,
+        revision: undeleted,
+      }),
+    ).rejects.toMatchObject({ reason: "database" });
+  }
+  const facts = await admin.query<{ id: string; body: unknown }>(
+    `select f.id, c.body from weft.audit_facts f left join weft.audit_content c on c.fact_id = f.id
+      where f.action_id = 'core.contact.task_changed' and f.target_id = $1 and f.outcome = 'succeeded'
+      order by f.occurred_at`,
+    [contact],
+  );
+  expect(facts.rows).toEqual(
+    [complete, reopened, edit, restored, reassigned, assignedBack, deleted, undeleted].map(
+      (revision, index) => ({
+        id: revision,
+        body: {
+          previous: [
+            revision,
+            ["complete", "undo", "edit", "undo", "reassign", "undo", "delete", "undo"][index],
+          ],
+        },
+      }),
+    ),
+  );
 });

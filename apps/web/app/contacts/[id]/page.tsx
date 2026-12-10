@@ -455,6 +455,7 @@ export default async function ContactPage({
             done={query.done}
             error={query.activity}
             peoplePrefix={peoplePrefix}
+            undo={contactRelationCursor(query.taskUndo)}
           />
         ) : null}
         {relations === null ? null : (

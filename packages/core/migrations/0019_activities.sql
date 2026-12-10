@@ -116,6 +116,9 @@ create table weft.activities (
     check (scheduled_local >= timestamp '1900-01-01' and scheduled_local < timestamp '9999-01-01'
       and date_trunc('minute', scheduled_local) = scheduled_local),
   time_zone text not null,
+  revision uuid,
+  completed boolean not null default false,
+  check (kind = 'task' or (revision is null and not completed)),
   unique (company_id, id),
   foreign key (company_id, contact_id) references weft.contacts (company_id, id),
   foreign key (company_id, origin_id) references weft.contacts (company_id, id),
@@ -125,7 +128,8 @@ create table weft.activities (
       between 1 and 200)
 );
 create index activities_contact on weft.activities (company_id, contact_id, scheduled_local desc, id desc);
-create index activities_agenda on weft.activities (company_id, assignee, scheduled_local, id);
+create index activities_agenda on weft.activities
+  (company_id, assignee, (scheduled_local::date), scheduled_at, id);
 create index users_activity_name_prefix on weft_auth.users
   ((lower(name) collate pg_catalog."C"), id) where deactivated_at is null;
 
@@ -140,6 +144,40 @@ insert into weft_meta.actions
    grant_operation, grant_fields, changes_team)
 values ('core.contact.activity_added', 1, 'contact', '{}', null, 'contact',
         'update', '{activities}', true);
+
+create function weft.activity_title(p_title text) returns text
+  language sql immutable set search_path = ''
+  as $$
+    select btrim(regexp_replace(p_title, U&'[\0001-\001F\007F-\009F]', '', 'g'))
+  $$;
+revoke all on function weft.activity_title(text) from public;
+
+create function weft.activity_wall_time(p_local text) returns timestamp
+  language plpgsql stable set search_path = ''
+  as $$
+  declare
+    local_time pg_catalog.timestamp;
+  begin
+    if p_local is null or p_local collate pg_catalog."C" !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}$' then
+      raise exception 'invalid local time' using errcode = '22007';
+    end if;
+    local_time := p_local::pg_catalog.timestamp;
+    if to_char(local_time, 'YYYY-MM-DD"T"HH24:MI') <> p_local
+       or local_time < timestamp '1900-01-01' or local_time >= timestamp '9999-01-01' then
+      raise exception 'invalid local time' using errcode = '22007';
+    end if;
+    return local_time;
+  end
+  $$;
+revoke all on function weft.activity_wall_time(text) from public;
+
+create function weft.activity_assignee_allowed(p_person uuid, p_assignee uuid) returns boolean
+  language sql stable set search_path = ''
+  as $$
+    select exists (select from weft_auth.users u where u.id = p_assignee and u.deactivated_at is null)
+       and (p_assignee = p_person or weft.person_name_for(p_person, p_assignee) is not null)
+  $$;
+revoke all on function weft.activity_assignee_allowed(uuid, uuid) from public;
 
 -- The assignee must be the actor or a person the actor may name. The lock
 -- taken by team_effect stabilizes deactivation, grants, and contact merges.
@@ -157,8 +195,7 @@ create function weft.contact_add_activity(
     assignee pg_catalog.uuid := coalesce(p_assignee, person);
   begin
     if (p_kind = 'task') is distinct from (p_assignee is not null)
-       or not exists (select from weft_auth.users u where u.id = assignee and u.deactivated_at is null)
-       or (assignee <> person and weft.person_name_for(person, assignee) is null) then
+       or not weft.activity_assignee_allowed(person, assignee) then
       raise exception 'activity target denied' using errcode = '42501';
     end if;
     select coalesce(s.time_zone, co.time_zone) into strict zone
@@ -166,14 +203,7 @@ create function weft.contact_add_activity(
       join weft.sites s on s.company_id = c.company_id and s.id = c.site_id
       join weft.companies co on co.id = c.company_id
      where c.company_id = company and c.id = p_contact;
-    if p_local is null or p_local collate pg_catalog."C" !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}$' then
-      raise exception 'invalid local time' using errcode = '22007';
-    end if;
-    local_time := p_local::pg_catalog.timestamp;
-    if to_char(local_time, 'YYYY-MM-DD"T"HH24:MI') <> p_local
-       or local_time < timestamp '1900-01-01' or local_time >= timestamp '9999-01-01' then
-      raise exception 'invalid local time' using errcode = '22007';
-    end if;
+    local_time := weft.activity_wall_time(p_local);
     instant := weft.activity_instant(local_time, zone);
     if instant is null then
       raise exception 'local time does not exist' using errcode = '22008';
@@ -182,12 +212,151 @@ create function weft.contact_add_activity(
       (company_id, id, contact_id, origin_id, kind, title, assignee, created_by,
        scheduled_at, scheduled_local, time_zone)
     values (company, p_call, p_contact, p_contact, p_kind,
-            btrim(regexp_replace(p_title, U&'[\0001-\001F\007F-\009F]', '', 'g')),
-            assignee, person, instant, local_time, zone);
+            weft.activity_title(p_title), assignee, person, instant, local_time, zone);
   end
   $$;
 revoke all on function weft.contact_add_activity(uuid, uuid, text, text, text, uuid) from public;
 grant execute on function weft.contact_add_activity(uuid, uuid, text, text, text, uuid) to weft_business;
+
+-- The private inverse stores the full previous row. The audit body keeps
+-- only the undo reference and operation, without task or assignee content.
+create table weft.task_changes (
+  company_id uuid not null,
+  id uuid primary key,
+  seq bigint generated always as identity,
+  task_id uuid not null,
+  contact_id uuid not null,
+  origin_id uuid not null,
+  before_row jsonb,
+  unique (company_id, id),
+  foreign key (company_id, id) references weft.audit_facts (company_id, id)
+    on delete cascade deferrable initially deferred,
+  foreign key (company_id, contact_id) references weft.contacts (company_id, id),
+  foreign key (company_id, origin_id) references weft.contacts (company_id, id)
+);
+create index task_changes_latest on weft.task_changes (company_id, task_id, seq desc);
+alter table weft.task_changes enable row level security;
+alter table weft.task_changes force row level security;
+create policy task_changes_tenant on weft.task_changes
+  using (company_id = weft.current_company_id())
+  with check (company_id = weft.current_company_id());
+
+insert into weft_meta.actions
+  (action_id, action_version, target_kind, allow_system, keep_days, grant_resource,
+   grant_operation, grant_fields, changes_team)
+values ('core.contact.task_changed', 1, 'contact', '{}', 365, 'contact',
+        'update', '{activities}', true);
+
+-- A moved task also requires permission to change activities at its origin.
+create function weft.task_origin_writable(p_person uuid, p_company uuid, p_contact uuid, p_origin uuid)
+  returns boolean language sql stable set search_path = ''
+  as $$
+    select p_contact = p_origin or exists (
+      select from weft.contacts c where c.company_id = p_company and c.id = p_origin
+       and 'activities' = any (weft.visible_fields(p_person, 'contact', c.id, array[c.site_id], c.assignee))
+       and weft.grant_covers(p_person, 'contact', 'update', '{activities}', c.id, array[c.site_id], c.assignee)
+    )
+  $$;
+revoke all on function weft.task_origin_writable(uuid, uuid, uuid, uuid) from public;
+
+create function weft.contact_change_task(
+  p_call uuid, p_contact uuid, p_operation text, p_task uuid, p_revision uuid,
+  p_title text, p_local text, p_assignee uuid
+) returns text[]
+  language plpgsql volatile security definer set search_path = ''
+  set timezone to 'UTC'
+  as $$
+  declare
+    company pg_catalog.uuid := weft.team_effect(p_call, 'core.contact.task_changed', 'contact', p_contact);
+    person pg_catalog.uuid := weft.require_full_person();
+    change weft.task_changes%rowtype;
+    prior weft.activities%rowtype;
+    replacement weft.activities%rowtype;
+    task pg_catalog.uuid := p_task;
+    origin pg_catalog.uuid;
+    active_revision pg_catalog.uuid;
+    inverse pg_catalog.text[] := array[p_call::pg_catalog.text, p_operation];
+  begin
+    if p_revision is null or p_operation is null
+       or p_operation not in ('complete', 'edit', 'reassign', 'delete', 'undo')
+       or (p_operation = 'undo') <> (p_task is null)
+       or (p_operation = 'edit') <> (p_title is not null and p_local is not null)
+       or (p_operation <> 'edit' and (p_title is not null or p_local is not null))
+       or (p_operation = 'reassign') <> (p_assignee is not null) then
+      raise exception 'activity target denied' using errcode = '42501';
+    end if;
+
+    if p_operation = 'undo' then
+      select h.* into change from weft.task_changes h
+       where h.company_id = company and h.id = p_revision and h.contact_id = p_contact
+         and exists (select from weft.audit_content ac
+           where ac.company_id = company and ac.fact_id = h.id and ac.expires_at > statement_timestamp());
+      task := change.task_id;
+    end if;
+    -- The team lock serializes task changes and contact merges. Read the
+    -- target without a row lock until both contact checks have passed.
+    select a.* into prior from weft.activities a
+     where a.company_id = company and a.id = task and a.contact_id = p_contact and a.kind = 'task';
+    origin := coalesce(prior.origin_id, change.origin_id);
+    if origin is null or not weft.task_origin_writable(person, company, p_contact, origin) then
+      raise exception 'activity target denied' using errcode = '42501';
+    end if;
+    active_revision := coalesce(prior.revision, prior.id);
+    if p_operation = 'undo' and prior.id is null then
+      -- A deleted row is absent. Only its last change can restore it, and
+      -- only while that same task id is absent everywhere in the company.
+      if not exists (select from weft.activities a where a.company_id = company and a.id = task) then
+        select h.id into active_revision from weft.task_changes h
+         where h.company_id = company and h.task_id = task order by h.seq desc limit 1;
+      end if;
+    end if;
+    if active_revision is distinct from p_revision then
+      raise exception 'activity target denied' using errcode = '42501';
+    end if;
+
+    replacement := prior;
+    case p_operation
+      when 'undo' then
+        replacement := jsonb_populate_record(null::weft.activities, change.before_row);
+      when 'complete' then
+        replacement.completed := true;
+      when 'edit' then
+        replacement.title := weft.activity_title(p_title);
+        replacement.scheduled_local := weft.activity_wall_time(p_local);
+        replacement.scheduled_at := weft.activity_instant(replacement.scheduled_local, prior.time_zone);
+        if replacement.scheduled_at is null then
+          raise exception 'local time does not exist' using errcode = '22008';
+        end if;
+      when 'reassign' then
+        replacement.assignee := p_assignee;
+      when 'delete' then
+        replacement := null;
+    end case;
+    if (p_operation = 'reassign' or replacement.assignee is distinct from prior.assignee)
+       and replacement.id is not null
+       and not weft.activity_assignee_allowed(person, replacement.assignee) then
+      raise exception 'activity target denied' using errcode = '42501';
+    end if;
+
+    insert into weft.task_changes (company_id, id, task_id, contact_id, origin_id, before_row)
+    values (company, p_call, task, p_contact, origin, case when prior.id is not null then to_jsonb(prior) end);
+    if replacement.id is null then
+      delete from weft.activities a where a.company_id = company and a.id = task;
+    elsif prior.id is null then
+      replacement.revision := p_call;
+      insert into weft.activities select (replacement).*;
+    else
+      update weft.activities a set
+        title = replacement.title, assignee = replacement.assignee, completed = replacement.completed,
+        scheduled_local = replacement.scheduled_local, scheduled_at = replacement.scheduled_at, revision = p_call
+       where a.company_id = company and a.id = task;
+    end if;
+    update weft.team_effects e set previous = inverse where e.id = p_call;
+    return inverse;
+  end
+  $$;
+revoke all on function weft.contact_change_task(uuid, uuid, text, uuid, uuid, text, text, uuid) from public;
+grant execute on function weft.contact_change_task(uuid, uuid, text, uuid, uuid, text, text, uuid) to weft_business;
 
 -- A moved activity keeps its source grant as a second gate. The source can
 -- be merged but its assignee, site and explicit shares are still evaluable.
@@ -215,9 +384,78 @@ create function weft.activity_projection(
       'assigneeName', weft.person_name_for(p_person, p_activity.assignee),
       'localTime', to_char(p_activity.scheduled_local, 'YYYY-MM-DD"T"HH24:MI'),
       'startsAt', to_char(p_activity.scheduled_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), 'timeZone', p_activity.time_zone
-    )
+    ) || case when p_activity.kind = 'task' then jsonb_build_object(
+      'revision', coalesce(p_activity.revision, p_activity.id), 'completed', p_activity.completed
+    ) else '{}'::jsonb end
   $$;
 revoke all on function weft.activity_projection(weft.activities, uuid, text) from public;
+
+-- The picker uses the same membership test as every other grant check. It
+-- computes the caller's bundles and sites once, and only evaluates the exact
+-- guards on eligible candidates in the indexed name range.
+create function weft.scope_membership(
+  p_scopes text[], p_at_site boolean, p_assigned boolean,
+  p_shared boolean, p_own_within_sites boolean
+) returns boolean
+  language sql immutable set search_path = ''
+  as $$
+    select 'all' = any (p_scopes)
+       or ('site' = any (p_scopes) and p_at_site)
+       or ('own' = any (p_scopes) and (p_shared
+         or (p_assigned and (not p_own_within_sites or p_at_site))))
+  $$;
+revoke all on function weft.scope_membership(text[], boolean, boolean, boolean, boolean) from public;
+
+create or replace function weft.scope_matches(
+  p_person uuid, p_scope text, p_resource text, p_record uuid, p_sites uuid[], p_assignee uuid
+) returns boolean
+  language sql stable security definer set search_path = ''
+  as $$
+    select weft.scope_membership(
+      array[p_scope],
+      case when p_scope in ('site', 'own')
+        then coalesce(p_sites operator(pg_catalog.&&) weft.person_sites(p_person), false)
+        else false end,
+      coalesce(p_assignee = p_person, false),
+      case when p_scope = 'own' then exists (
+        select from weft.record_shares s
+         where s.resource = p_resource and s.record_id = p_record and s.user_id = p_person
+      ) else false end,
+      case when p_scope = 'own' then coalesce((
+        select r.own_within_sites from weft_meta.resources r where r.resource = p_resource
+      ), false) else false end
+    ) is true
+  $$;
+
+create index record_shares_person_resource on weft.record_shares (company_id, user_id, resource, record_id);
+
+-- Scope facts are computed once for the reader. These filters are only a
+-- precondition. The final predicates still call the ordinary visibility gate.
+create function weft.activity_read_scopes(p_person uuid) returns text[]
+  language sql stable set search_path = ''
+  as $$
+    select coalesce(array_agg(distinct b.scope), '{}')
+      from weft.person_bundles(p_person) b
+     where b.resource = 'contact' and b.operation = 'read' and 'activities' = any (b.fields)
+  $$;
+revoke all on function weft.activity_read_scopes(uuid) from public;
+
+create function weft.activity_scope_allows(
+  p_person uuid, p_scopes text[], p_sites uuid[], p_within_sites boolean, p_contact weft.contacts
+) returns boolean
+  language sql stable set search_path = ''
+  as $$
+    select p_contact.id is not null and weft.scope_membership(
+      p_scopes, p_contact.site_id = any (p_sites), p_contact.assignee = p_person,
+      case when 'own' = any (p_scopes) then exists (
+        select from weft.record_shares r
+         where r.company_id = p_contact.company_id and r.resource = 'contact'
+           and r.record_id = p_contact.id and r.user_id = p_person
+      ) else false end,
+      p_within_sites
+    )
+  $$;
+revoke all on function weft.activity_scope_allows(uuid, text[], uuid[], boolean, weft.contacts) from public;
 
 create function weft.contact_activities_for(p_contact uuid, p_after uuid, p_people_prefix text)
   returns jsonb
@@ -227,6 +465,10 @@ create function weft.contact_activities_for(p_contact uuid, p_after uuid, p_peop
   declare
     company pg_catalog.uuid := weft.require_company();
     person pg_catalog.uuid := weft.require_full_person();
+    scopes pg_catalog.text[] := weft.activity_read_scopes(person);
+    sites pg_catalog.uuid[] := weft.person_sites(person);
+    within_sites pg_catalog.bool := (select r.own_within_sites
+      from weft_meta.resources r where r.resource = 'contact');
     target weft.contacts%rowtype;
     fields pg_catalog.text[];
     can_add pg_catalog.bool;
@@ -271,15 +513,27 @@ create function weft.contact_activities_for(p_contact uuid, p_after uuid, p_peop
     return (
       with page as materialized (
         select a from weft.activities a
+          left join lateral (
+            select o.* from weft.contacts o
+             where a.origin_id <> a.contact_id and o.company_id = a.company_id and o.id = a.origin_id
+               and weft.activity_scope_allows(person, scopes, sites, within_sites, o)
+             offset 0
+          ) origin on true
          where a.company_id = company and a.contact_id = p_contact
            and (a.scheduled_local, a.id) < (coalesce(after_time, 'infinity'), p_after)
-           and weft.activity_origin_visible(person, a)
+           and case when a.origin_id = a.contact_id then true
+                    when origin.id is not null
+                      then weft.activity_origin_visible(person, a)
+                    else false end
          order by a.scheduled_local desc, a.id desc limit 51
       ), shown as (
         select p.a from page p order by (p.a).scheduled_local desc, (p.a).id desc limit 50
       )
       select jsonb_build_object(
         'canAdd', can_add, 'timeZone', zone, 'assignees', assignees,
+        'editableTasks', coalesce((select jsonb_agg((s.a).id order by (s.a).id) from shown s
+          where can_add and (s.a).kind = 'task' and weft.task_origin_writable(
+            person, company, p_contact, (s.a).origin_id)), '[]'),
         'rows', coalesce((select jsonb_agg(weft.activity_projection(s.a, person,
           case when 'name' = any (fields) then target.name end)
           order by (s.a).scheduled_local desc, (s.a).id desc) from shown s), '[]'),
@@ -292,6 +546,21 @@ create function weft.contact_activities_for(p_contact uuid, p_after uuid, p_peop
 revoke all on function weft.contact_activities_for(uuid, uuid, text) from public;
 grant execute on function weft.contact_activities_for(uuid, uuid, text) to weft_business;
 
+-- With one effective site clock (including several sites on that clock),
+-- Today uses it. No sites or conflicting clocks use the company default.
+create function weft.agenda_today(p_company uuid, p_person uuid, p_now timestamptz) returns date
+  language sql stable set search_path = ''
+  as $$
+    select (p_now at time zone (
+      select case when count(distinct coalesce(s.time_zone, c.time_zone)) = 1
+               then min(coalesce(s.time_zone, c.time_zone)) else c.time_zone end
+        from weft.companies c
+        left join weft.sites s on s.company_id = c.id and s.id = any (weft.person_sites(p_person))
+       where c.id = p_company group by c.time_zone
+    ))::date
+  $$;
+revoke all on function weft.agenda_today(uuid, uuid, timestamptz) from public;
+
 create function weft.agenda_for(p_day date, p_after uuid) returns jsonb
   language plpgsql stable security definer set search_path = ''
   set plan_cache_mode = force_custom_plan
@@ -299,47 +568,61 @@ create function weft.agenda_for(p_day date, p_after uuid) returns jsonb
   declare
     company pg_catalog.uuid := weft.require_company();
     person pg_catalog.uuid := weft.require_full_person();
+    scopes pg_catalog.text[] := weft.activity_read_scopes(person);
+    sites pg_catalog.uuid[] := weft.person_sites(person);
+    within_sites pg_catalog.bool := (select r.own_within_sites
+      from weft_meta.resources r where r.resource = 'contact');
     day pg_catalog.date;
-    after_time pg_catalog.timestamp;
+    after_time pg_catalog.timestamptz;
   begin
-    select coalesce(p_day, (statement_timestamp() at time zone c.time_zone)::date) into day
-      from weft.companies c where c.id = company;
+    day := coalesce(p_day, weft.agenda_today(company, person, statement_timestamp()));
     if day < date '1900-01-01' or day >= date '9999-01-01' then
       raise exception 'invalid agenda day' using errcode = '22007';
     end if;
-    select a.scheduled_local into after_time
+    select a.scheduled_at into after_time
       from weft.activities a join weft.contacts c on c.company_id = a.company_id and c.id = a.contact_id
      where a.company_id = company and a.id = p_after and a.assignee = person
-       and a.scheduled_local >= day and a.scheduled_local < day + 1 and c.merged_into is null
+       and a.scheduled_local::date = day and c.merged_into is null
        and 'activities' = any (weft.visible_fields(person, 'contact', c.id, array[c.site_id], c.assignee))
        and weft.activity_origin_visible(person, a);
     return (
       with page as materialized (
-        select a, case when 'name' = any (v.fields) then c.name end as name
+        select a, c as contact
           from weft.activities a
           -- Resolve the one contact of each dated assignment by id. Do not
           -- let a hash join scan the company's contact table for this day.
           join lateral (
             select c.* from weft.contacts c
              where c.company_id = a.company_id and c.id = a.contact_id and c.merged_into is null
+               and weft.activity_scope_allows(person, scopes, sites, within_sites, c)
              offset 0
           ) c on true
-          cross join lateral (select weft.visible_fields(person, 'contact', c.id,
-            array[c.site_id], c.assignee) as fields) v
+          left join lateral (
+            select o.* from weft.contacts o
+             where a.origin_id <> a.contact_id and o.company_id = a.company_id and o.id = a.origin_id
+               and weft.activity_scope_allows(person, scopes, sites, within_sites, o)
+             offset 0
+          ) origin on true
          where a.company_id = company and a.assignee = person
-           and a.scheduled_local >= day and a.scheduled_local < day + 1
-           and (after_time is null or (a.scheduled_local, a.id) > (after_time, p_after))
-           and 'activities' = any (v.fields) and weft.activity_origin_visible(person, a)
-         order by a.scheduled_local, a.id limit 51
+           and a.scheduled_local::date = day
+           and (after_time is null or (a.scheduled_at, a.id) > (after_time, p_after))
+           and case when a.origin_id = a.contact_id or origin.id is not null
+                    then 'activities' = any (weft.visible_fields(person, 'contact', c.id,
+                           array[c.site_id], c.assignee))
+                         and weft.activity_origin_visible(person, a)
+                    else false end
+         order by a.scheduled_at, a.id limit 51
       ), shown as (
-        select p.* from page p order by (p.a).scheduled_local, (p.a).id limit 50
+        select p.* from page p order by (p.a).scheduled_at, (p.a).id limit 50
       )
       select jsonb_build_object(
         'day', to_char(day, 'YYYY-MM-DD'),
-        'rows', coalesce((select jsonb_agg(weft.activity_projection(s.a, person, s.name)
-          order by (s.a).scheduled_local, (s.a).id) from shown s), '[]'),
+        'rows', coalesce((select jsonb_agg(weft.activity_projection(s.a, person,
+          case when 'name' = any (weft.visible_fields(person, 'contact', (s.contact).id,
+            array[(s.contact).site_id], (s.contact).assignee)) then (s.contact).name end)
+          order by (s.a).scheduled_at, (s.a).id) from shown s), '[]'),
         'next', case when (select count(*) from page) > 50 then
-          (select (s.a).id from shown s order by (s.a).scheduled_local desc, (s.a).id desc limit 1) end
+          (select (s.a).id from shown s order by (s.a).scheduled_at desc, (s.a).id desc limit 1) end
       )
     );
   end
@@ -386,6 +669,101 @@ create or replace function weft.merge_move_digest(p_kind text, p_row uuid) retur
   $$;
 
 
+
+-- Check both endpoints with one bundle, including the activities field
+-- when the merge contract requires it.
+create function weft.contact_activity_merge_fields(
+  p_person uuid, survivor weft.contacts, absorbed weft.contacts, fields text[]
+) returns boolean
+  language sql stable set search_path = ''
+  as $$
+    select weft.visible_fields(p_person, 'contact', survivor.id, array[survivor.site_id], survivor.assignee)
+               operator(pg_catalog.@>) fields
+           and weft.visible_fields(p_person, 'contact', absorbed.id, array[absorbed.site_id], absorbed.assignee)
+               operator(pg_catalog.@>) fields
+           and weft.grant_covers_both(p_person, 'contact', 'update', fields,
+             survivor.id, array[survivor.site_id], survivor.assignee,
+             absorbed.id, array[absorbed.site_id], absorbed.assignee)
+  $$;
+revoke all on function weft.contact_activity_merge_fields(uuid, weft.contacts, weft.contacts, text[]) from public;
+
+create or replace function weft.contact_merge_allowed(p_person uuid, p_survivor uuid, p_absorbed uuid)
+  returns boolean
+  language plpgsql
+  stable
+  security definer
+  set search_path = ''
+  as $$
+  declare
+    fields pg_catalog.text[] := weft.contact_all_fields();
+    survivor weft.contacts%rowtype;
+    absorbed weft.contacts%rowtype;
+  begin
+    if p_person is null or p_survivor is null or p_absorbed is null or p_survivor = p_absorbed then
+      return false;
+    end if;
+    select c.* into survivor from weft.contacts c where c.id = p_survivor and c.merged_into is null;
+    if not found then
+      return false;
+    end if;
+    select c.* into absorbed from weft.contacts c where c.id = p_absorbed and c.merged_into is null;
+    if not found then
+      return false;
+    end if;
+    if not weft.contact_activity_merge_fields(p_person, survivor, absorbed, fields) then
+      return false;
+    end if;
+    if exists (select from weft.activities a where a.company_id = survivor.company_id
+      and a.contact_id in (p_survivor, p_absorbed)) then
+      return weft.contact_activity_merge_fields(p_person, survivor, absorbed, fields || '{activities}'::text[]);
+    end if;
+    return true;
+  end
+  $$;
+
+create or replace function weft.contact_undo_permitted(p_person uuid, p_survivor uuid, p_absorbed uuid)
+  returns weft.contact_merges
+  language plpgsql
+  stable
+  security definer
+  set search_path = ''
+  as $$
+  declare
+    fields pg_catalog.text[] := weft.contact_all_fields();
+    survivor weft.contacts%rowtype;
+    absorbed weft.contacts%rowtype;
+    latest weft.contact_merges%rowtype;
+  begin
+    if p_person is null or p_survivor is null or p_absorbed is null then
+      return null;
+    end if;
+    select c.* into survivor from weft.contacts c where c.id = p_survivor and c.merged_into is null;
+    if not found then
+      return null;
+    end if;
+    select c.* into absorbed from weft.contacts c where c.id = p_absorbed and c.merged_into = p_survivor;
+    if not found then
+      return null;
+    end if;
+    select m.* into latest
+      from weft.contact_merges m
+     where m.survivor_id = p_survivor and m.undone_at is null
+     order by m.seq desc
+     limit 1;
+    if latest.id is null or latest.absorbed_id <> p_absorbed then
+      return null;
+    end if;
+    if not weft.contact_activity_merge_fields(p_person, survivor, absorbed, fields) then
+      return null;
+    end if;
+    if exists (select from weft.contact_merge_moves v where v.company_id = latest.company_id
+      and v.merge_id = latest.id and v.kind = 'activity')
+      and not weft.contact_activity_merge_fields(p_person, survivor, absorbed, fields || '{activities}'::text[]) then
+      return null;
+    end if;
+    return latest;
+  end
+  $$;
 
 create or replace function weft.contact_merge(p_call uuid, p_survivor uuid, p_absorbed uuid) returns text[]
   language plpgsql
@@ -535,45 +913,6 @@ create or replace function weft.contact_unmerge(p_call uuid, p_survivor uuid, p_
     return array[p_absorbed::pg_catalog.text];
   end
   $$;
-
--- The picker uses the same membership test as every other grant check. It
--- computes the caller's bundles and sites once, and only evaluates the exact
--- guards on eligible candidates in the indexed name range.
-create function weft.scope_membership(
-  p_scopes text[], p_at_site boolean, p_assigned boolean,
-  p_shared boolean, p_own_within_sites boolean
-) returns boolean
-  language sql immutable set search_path = ''
-  as $$
-    select 'all' = any (p_scopes)
-       or ('site' = any (p_scopes) and p_at_site)
-       or ('own' = any (p_scopes) and (p_shared
-         or (p_assigned and (not p_own_within_sites or p_at_site))))
-  $$;
-revoke all on function weft.scope_membership(text[], boolean, boolean, boolean, boolean) from public;
-
-create or replace function weft.scope_matches(
-  p_person uuid, p_scope text, p_resource text, p_record uuid, p_sites uuid[], p_assignee uuid
-) returns boolean
-  language sql stable security definer set search_path = ''
-  as $$
-    select weft.scope_membership(
-      array[p_scope],
-      case when p_scope in ('site', 'own')
-        then coalesce(p_sites operator(pg_catalog.&&) weft.person_sites(p_person), false)
-        else false end,
-      coalesce(p_assignee = p_person, false),
-      case when p_scope = 'own' then exists (
-        select from weft.record_shares s
-         where s.resource = p_resource and s.record_id = p_record and s.user_id = p_person
-      ) else false end,
-      case when p_scope = 'own' then coalesce((
-        select r.own_within_sites from weft_meta.resources r where r.resource = p_resource
-      ), false) else false end
-    ) is true
-  $$;
-
-create index record_shares_person_resource on weft.record_shares (company_id, user_id, resource, record_id);
 
 create or replace function weft.contact_relation_candidates(
   p_person uuid, p_target weft.contacts, p_wanted text

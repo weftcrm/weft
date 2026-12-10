@@ -4,7 +4,11 @@ import type { PersonActor } from "./actions.ts";
 import { ActionDeniedError, ActionFailedError } from "./audit.ts";
 import { contactRelationCursor, contactRelationSearch } from "./contact-relations.ts";
 import { asViewer } from "./contacts.ts";
-import { CONTACT_ACTIVITY_ADDED_REF, performAction } from "./core-actions.ts";
+import {
+  CONTACT_ACTIVITY_ADDED_REF,
+  CONTACT_TASK_CHANGED_REF,
+  performAction,
+} from "./core-actions.ts";
 
 export const ACTIVITY_TITLE_LIMIT = 200;
 export const ACTIVITY_KINDS = ["call", "meeting", "task"] as const;
@@ -27,6 +31,8 @@ export interface Activity {
   readonly localTime: string;
   readonly startsAt: string;
   readonly timeZone: string;
+  readonly revision?: string;
+  readonly completed?: boolean;
 }
 
 interface ActivityPage {
@@ -36,6 +42,7 @@ interface ActivityPage {
 
 export interface ContactActivities extends ActivityPage {
   readonly canAdd: boolean;
+  readonly editableTasks: readonly string[];
   readonly timeZone: string | null;
   readonly assignees: readonly { readonly id: string; readonly name: string | null }[];
 }
@@ -90,14 +97,22 @@ export function activityInput(values: {
   if (kind === "task" ? assignee === null : values.assignee !== null) {
     throw new ActivityInputError("choice");
   }
+  return { kind, title: activityTitle(values.title), localTime: activityTime(localTime), assignee };
+}
+
+function activityTitle(value: unknown): string {
   const title =
-    typeof values.title === "string"
+    typeof value === "string"
       ? // biome-ignore lint/suspicious/noControlCharactersInRegex: strip controls before storage.
-        values.title.replace(/[\u0000-\u001f\u007f-\u009f]/g, "").replace(/^ +| +$/g, "")
+        value.replace(/[\u0000-\u001f\u007f-\u009f]/g, "").replace(/^ +| +$/g, "")
       : "";
   if (title.length === 0 || title.length > ACTIVITY_TITLE_LIMIT) {
     throw new ActivityInputError("title");
   }
+  return title;
+}
+
+function activityTime(localTime: unknown): string {
   if (
     typeof localTime !== "string" ||
     !/^[0-9]{4}-[0-9]{2}-[0-9]{2}T(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(localTime) ||
@@ -105,7 +120,7 @@ export function activityInput(values: {
   ) {
     throw new ActivityInputError("time");
   }
-  return { kind, title, localTime, assignee };
+  return localTime;
 }
 
 export async function addContactActivity(
@@ -128,13 +143,100 @@ export async function addContactActivity(
       input,
     });
   } catch (error) {
-    if (error instanceof ActionFailedError) {
-      if (error.cause instanceof ActionDeniedError) throw error.cause;
-      const code = (error.cause as { code?: string } | undefined)?.code;
-      if (code === "42501") throw new ActionDeniedError(CONTACT_ACTIVITY_ADDED_REF, "database");
-      if (code === "22007" || code === "22008") throw new ActivityInputError("time");
+    activityRefusal(CONTACT_ACTIVITY_ADDED_REF, error);
+  }
+}
+
+export type TaskChange =
+  | { readonly operation: "undo"; readonly revision: string }
+  | { readonly operation: "complete" | "delete"; readonly task: string; readonly revision: string }
+  | {
+      readonly operation: "edit";
+      readonly task: string;
+      readonly revision: string;
+      readonly title: string;
+      readonly localTime: string;
     }
-    throw error;
+  | {
+      readonly operation: "reassign";
+      readonly task: string;
+      readonly revision: string;
+      readonly assignee: string;
+    };
+
+export function taskChangeInput(values: {
+  operation: unknown;
+  task?: unknown;
+  revision: unknown;
+  title?: unknown;
+  localTime?: unknown;
+  assignee?: unknown;
+}): TaskChange {
+  const { operation } = values;
+  const revision = contactRelationCursor(values.revision);
+  if (
+    revision === null ||
+    (operation !== "edit" && (values.title != null || values.localTime != null)) ||
+    (operation !== "reassign" && values.assignee != null)
+  ) {
+    throw new ActivityInputError("choice");
+  }
+  if (operation === "undo" && values.task == null) return { operation, revision };
+  const task = contactRelationCursor(values.task);
+  if (task === null) throw new ActivityInputError("choice");
+  switch (operation) {
+    case "complete":
+    case "delete":
+      return { operation, task, revision };
+    case "edit":
+      return {
+        operation,
+        task,
+        revision,
+        title: activityTitle(values.title),
+        localTime: activityTime(values.localTime),
+      };
+    case "reassign": {
+      const assignee = contactRelationCursor(values.assignee);
+      if (assignee === null) throw new ActivityInputError("choice");
+      return { operation, task, revision, assignee };
+    }
+    default:
+      throw new ActivityInputError("choice");
+  }
+}
+
+function activityRefusal(action: string, error: unknown): never {
+  if (error instanceof ActionFailedError) {
+    if (error.cause instanceof ActionDeniedError) throw error.cause;
+    const code = (error.cause as { code?: string } | undefined)?.code;
+    if (code === "42501") throw new ActionDeniedError(action, "database");
+    if (code === "22007" || code === "22008") throw new ActivityInputError("time");
+  }
+  throw error;
+}
+
+export async function changeContactTask(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  contactId: string,
+  values: TaskChange,
+): Promise<string> {
+  const contact = contactRelationCursor(contactId);
+  if (contact === null) throw new ActionDeniedError(CONTACT_TASK_CHANGED_REF, "database");
+  const input = taskChangeInput(values);
+  try {
+    return await performAction(pool, {
+      companyId,
+      actor,
+      via: "web",
+      action: CONTACT_TASK_CHANGED_REF,
+      target: { kind: "contact", id: contact },
+      input,
+    });
+  } catch (error) {
+    return activityRefusal(CONTACT_TASK_CHANGED_REF, error);
   }
 }
 
