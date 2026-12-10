@@ -93,13 +93,15 @@ export default async function NewContactPage({
               />
             ) : null}
             {offer.fields.has("email") ? (
+              // Plain text: a browser's email field refuses or rewrites an
+              // accented domain on its own; the server converts it to ASCII.
               <Input
                 name="email"
                 label={t("contacts.field.email")}
                 hint={optional}
-                type="email"
+                type="text"
+                inputMode="email"
                 autoComplete="off"
-                maxLength={CONTACT_LIMITS.email}
                 required={false}
               />
             ) : null}

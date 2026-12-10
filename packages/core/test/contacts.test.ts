@@ -174,6 +174,9 @@ describe("contact values", () => {
       "info@caffè.example,paolo@example.test",
       "info@[caffè.example]",
       "info@caffè\u0085.example",
+      // A fullwidth delimiter, which the conversion would turn into an ASCII one.
+      "info@caffè？subject=ciao.example",
+      "info@caffè／x.example",
       // SMTPUTF8 local parts and quoted local parts are not taken.
       "caffè@example.test",
       '"info caffè"@example.test',

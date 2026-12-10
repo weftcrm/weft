@@ -22,7 +22,7 @@ export function Input({
   hint?: string;
   type?: "text" | "email" | "password" | "number" | "tel" | "search";
   autoComplete: string;
-  inputMode?: "numeric";
+  inputMode?: "numeric" | "email";
   min?: number;
   max?: number;
   maxLength?: number;

@@ -135,7 +135,10 @@ create index contacts_assignee on weft.contacts (company_id, assignee);
 -- a channel is the field of the grants that covers it. An email address is one
 -- mailbox: a local part of plain characters (the "atext" of RFC 5322, dots
 -- only between them, at most 64), an @, and a domain of letters, digits and
--- hyphens in labels separated by dots; no name, no list, no quoted part. The
+-- hyphens in labels separated by dots, each label at most 63 and the domain at
+-- most 253, as DNS holds them; no name, no list, no quoted part. A domain
+-- written with accents is kept in its ASCII form (xn--...): core converts it
+-- before the insert, the database takes only the converted form. The
 -- characters that delimit a mailto: address (? # % & / =) are kept: the
 -- interface escapes them in the link it makes.
 create table weft.contact_channels (
@@ -154,8 +157,9 @@ create table weft.contact_channels (
     case kind
       when 'email' then value = lower(value) and length(value) <= 254
         and length(split_part(value, '@', 1)) <= 64
+        and length(split_part(value, '@', 2)) <= 253
         and value ~ ('^[a-z0-9!#$%&''*+/=?^_`{|}~-]+(\.[a-z0-9!#$%&''*+/=?^_`{|}~-]+)*'
-                     '@[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$')
+                     '@[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$')
       when 'phone' then length(value) <= 40 and value ~ '^[+]?[0-9][0-9 ()./-]*[0-9]$'
     end
   )

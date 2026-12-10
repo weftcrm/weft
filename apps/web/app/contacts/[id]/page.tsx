@@ -146,11 +146,12 @@ function Notes({
             text={error === undefined ? undefined : t(`contacts.error.${error}`, CONTACT_LIMITS)}
           />
           <input type="hidden" name="contact" value={contact.id} />
+          {/* No native maxlength: a browser counts UTF-16 units, the server
+              counts characters, so an emoji would stop the field early. */}
           <TextArea
             name="body"
             label={t("contacts.notes.body")}
             hint={t("contacts.notes.body.hint", CONTACT_LIMITS)}
-            maxLength={CONTACT_LIMITS.note}
           />
           <button type="submit" className="button button--primary">
             {t("contacts.notes.submit")}

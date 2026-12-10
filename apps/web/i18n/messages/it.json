@@ -65,7 +65,7 @@
   "contacts.error.address": "Scrivi un indirizzo di al massimo {address} caratteri, su una riga.",
   "contacts.error.site": "Scegli una delle tue sedi.",
   "contacts.error.fields": "Nessuno dei tuoi ruoli aggiunge da solo un contatto con tutti questi dati. Togli quelli che i tuoi ruoli non aggiungono insieme, o chiedi al titolare.",
-  "contacts.error.email": "Scrivi un solo indirizzo email, con lettere, cifre e . _ + - e simili, senza spazi, virgole, virgolette o nomi.",
+  "contacts.error.email": "Scrivi un solo indirizzo email: prima della @, lettere senza accenti, cifre e . _ + - e simili; niente spazi, virgole, virgolette o nomi. Il dominio dopo la @ può avere accenti.",
   "contacts.error.phone": "Scrivi un numero di telefono solo con cifre, spazi e ( ) . / -, con un + iniziale facoltativo.",
   "contacts.error.note": "Scrivi una nota di al massimo {note} caratteri.",
   "contacts.error.failed": "Weft non è riuscito a salvare, e non è cambiato nulla. Ricarica la pagina e riprova.",

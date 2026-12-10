@@ -22,8 +22,10 @@
 // to a contact. The database admits each call only when one single bundle of
 // the person's roles covers it, and admits it again where the change is made.
 import { createHash, randomUUID } from "node:crypto";
+import { domainToASCII, domainToUnicode } from "node:url";
 import type pg from "pg";
 import type { PersonActor } from "./actions.ts";
+import { ActionDeniedError } from "./audit.ts";
 import { withCompany } from "./context.ts";
 import { CONTACT_CREATED_REF, CONTACT_NOTE_ADDED_REF, performAction } from "./core-actions.ts";
 import type { Site } from "./team.ts";
@@ -34,14 +36,26 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: the point is to remove them.
 const CONTROLS = /[\u0000-\u001f\u007f-\u009f]/g;
-// The same shapes as the checks of weft.contact_channels (migration 0015). An
-// email address is one single mailbox: a local part of the plain characters of
-// RFC 5322 (dot-atom, at most 64), an @ and a domain of ASCII labels. No
-// quotes, comments, brackets, commas or semicolons: a list or a name is not an
-// address, and a link to it could not mean a different one.
-const EMAIL =
-  /^[a-z0-9!#$%&'*+/=?^_`{|}~-]+(\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*@[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/;
+// An email address is one single mailbox: a local part of the plain ASCII
+// characters of RFC 5322 (dot-atom, at most 64), an @ and a domain of DNS
+// labels (letters, digits and hyphens, at most 63 each, at most 253 in all).
+// No quotes, comments, brackets, commas or semicolons: a list or a name is not
+// an address, and a link to it could not mean a different one. A local part
+// in another script (SMTPUTF8) and a quoted one are not taken. A domain
+// written in another script is kept in its ASCII form (IDNA, as URLs do),
+// label by label. The check of weft.contact_channels (migration 0015) takes
+// the same shape in ASCII.
+const EMAIL_LOCAL_PART = /^[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*$/;
 const EMAIL_LOCAL = 64;
+const DOMAIN_LABEL = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
+const EMAIL_DOMAIN = 253;
+// How a domain may be written: ASCII letters, digits, hyphens and dots, and
+// the characters of other scripts; never an ASCII delimiter, a space or a
+// control character, which the conversion to ASCII would drop or misread.
+const DOMAIN_WRITTEN = /^[A-Za-z0-9.\-\u00a1-\u{10ffff}]+$/u;
+// The dots that separate the labels of a domain (UTS 46).
+const DOMAIN_DOTS = /[.\u3002\uff0e\uff61]/;
+const ASCII = /^\p{ASCII}*$/u;
 // A note: not only blank characters (those String.prototype.trim() removes),
 // and no control character but tab and line breaks. The check of weft.notes
 // (migration 0015) is the same.
@@ -265,14 +279,58 @@ function line(value: unknown): string {
 }
 
 /**
- * An email address of a contact, trimmed and in lowercase, or null when it is
- * not one single mailbox of plain characters (see EMAIL).
+ * One label of a domain in ASCII, in lowercase: an ASCII label as written, a
+ * label in another script in its IDNA form (xn--...). Null when it is not one
+ * label, or is a malformed xn-- label, or begins or ends with a hyphen once
+ * read back.
+ */
+function asciiLabel(label: string): string | null {
+  if (label === "") return null;
+  const lower = ASCII.test(label) ? label.toLowerCase() : null;
+  if (lower !== null && !lower.startsWith("xn--")) return lower;
+  const ascii = domainToASCII(label);
+  if (ascii === "" || ascii.includes(".")) return null;
+  if (lower !== null && ascii !== lower) return null;
+  // Read back, the label must be Unicode that converts to the same ASCII: an
+  // xn-- label that does not decode is returned unchanged, so stays ASCII.
+  const read = domainToUnicode(ascii);
+  if (read === "" || ASCII.test(read) || domainToASCII(read) !== ascii) return null;
+  if (read.startsWith("-") || read.endsWith("-")) return null;
+  // And it must be the label as written, so the conversion dropped nothing
+  // (a fullwidth "?" or "/" would become a delimiter, a soft hyphen nothing).
+  if (lower === null && read !== label.normalize("NFKC").toLowerCase()) return null;
+  return ascii;
+}
+
+/** A domain of an email address in ASCII, label by label, or null when it is not one DNS can hold. */
+function asciiDomain(written: string): string | null {
+  if (!DOMAIN_WRITTEN.test(written)) return null;
+  const labels: string[] = [];
+  for (const label of written.split(DOMAIN_DOTS)) {
+    const ascii = asciiLabel(label);
+    if (ascii === null || !DOMAIN_LABEL.test(ascii)) return null;
+    labels.push(ascii);
+  }
+  const domain = labels.join(".");
+  return domain.length > EMAIL_DOMAIN ? null : domain;
+}
+
+/**
+ * An email address of a contact, trimmed and in lowercase, with its domain
+ * in ASCII; or null when it is not one single mailbox of plain characters at
+ * a domain DNS can hold (see EMAIL_LOCAL_PART and asciiDomain).
  */
 export function normalizeContactEmail(value: unknown): string | null {
-  const email = typeof value === "string" ? value.trim().toLowerCase() : "";
-  if (email === "" || email.length > CONTACT_LIMITS.email || !EMAIL.test(email)) return null;
-  if (email.indexOf("@") > EMAIL_LOCAL) return null;
-  return email;
+  if (typeof value !== "string") return null;
+  const written = value.trim();
+  const at = written.indexOf("@");
+  if (at < 1 || at !== written.lastIndexOf("@")) return null;
+  const local = written.slice(0, at);
+  if (local.length > EMAIL_LOCAL || !EMAIL_LOCAL_PART.test(local)) return null;
+  const domain = asciiDomain(written.slice(at + 1));
+  if (domain === null) return null;
+  const email = `${local.toLowerCase()}@${domain}`;
+  return email.length > CONTACT_LIMITS.email ? null : email;
 }
 
 /**
@@ -581,8 +639,10 @@ function writtenFields(input: ContactInput): ContactField[] {
  * `actor` creates `contact`, assigned to them; returns its id. Before the call
  * the database says what would stop it: a site where the actor may not place
  * a contact (ContactInputError "site") or fields no single bundle of theirs
- * creates together ("fields"). Nothing is recorded for those. The id derives
- * from a random seed (contactIdFromSeed()): it names no contact that exists.
+ * creates together ("fields"). Nothing is recorded for those. A session the
+ * database no longer takes as a full one of the actor is an ActionDeniedError
+ * ("database"), as for any call. The id derives from a random seed
+ * (contactIdFromSeed()): it names no contact that exists.
  */
 export async function createContact(
   pool: pg.Pool,
@@ -591,13 +651,24 @@ export async function createContact(
   contact: NewContact,
 ): Promise<string> {
   const input = contactInput(contact);
-  const problem = await asViewer(pool, companyId, actor, async (client) => {
-    const found = await client.query<{ problem: ContactProblem | null }>(
-      "select weft.contact_create_problem($1, $2) as problem",
-      [input.siteId, writtenFields(input)],
-    );
-    return found.rows[0]?.problem ?? null;
-  });
+  let problem: ContactProblem | null;
+  try {
+    problem = await asViewer(pool, companyId, actor, async (client) => {
+      const found = await client.query<{ problem: ContactProblem | null }>(
+        "select weft.contact_create_problem($1, $2) as problem",
+        [input.siteId, writtenFields(input)],
+      );
+      return found.rows[0]?.problem ?? null;
+    });
+  } catch (error) {
+    // A session that stopped being a full one of the actor since the caller
+    // checked it (signed out, reset, deactivated) is refused here as the
+    // registry refuses it (audit.ts, admit): a denial, not a failure.
+    if ((error as { code?: unknown } | null)?.code === "42501") {
+      throw new ActionDeniedError(CONTACT_CREATED_REF, "database");
+    }
+    throw error;
+  }
   if (problem !== null) throw new ContactInputError(problem);
   const seed = randomUUID();
   const id = contactIdFromSeed(seed);

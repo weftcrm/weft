@@ -207,3 +207,4 @@ The runtime pool checks every new connection. It refuses an unexpected or switch
 - A contact cannot be changed, reassigned, shared or deleted yet, and neither action has an inverse (S19 brings undo for the actions that declare one). A note is never edited: a later note corrects it.
 - The search reads every contact of the company the person may see, with no text index, for each page. A page goes on by name and id, so a contact added or renamed between two pages can be met twice or not at all, as in any list that goes on by key.
 - Moving a person to another site does not close their sessions: the next read or change answers with the sites they have then.
+- An email address is kept in ASCII: a domain written with accents is stored and shown in its IDNA form (`xn--...`), converted by Node's `domainToASCII()` label by label. Local parts beyond ASCII (SMTPUTF8) and quoted local parts are refused; they can come when a mail path that sends to them does.
