@@ -17,6 +17,7 @@ import {
 const MILANO = "6f1c1d8e-3b5a-4c2e-9d7f-0a1b2c3d4e5f";
 const CONTACT = "0c9d8e7f-6a5b-4c3d-8e2f-1a0b9c8d7e6f";
 const ME = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
+const IN_CONTACT = "2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e";
 
 function form(entries: Record<string, string>): FormData {
   const data = new FormData();
@@ -100,7 +101,14 @@ describe("note form", () => {
 describe("contact list filters", () => {
   it("reads every filter from the address of the page", () => {
     const { filters, values } = readContactFilters(
-      { q: "  anna ", kind: "person", source: "website", site: MILANO, mine: "1" },
+      {
+        q: "  anna ",
+        kind: "person",
+        source: "website",
+        site: MILANO,
+        status: IN_CONTACT.toUpperCase(),
+        mine: "1",
+      },
       ME,
     );
     expect(filters).toEqual({
@@ -108,6 +116,7 @@ describe("contact list filters", () => {
       kind: "person",
       source: "website",
       siteId: MILANO,
+      statusId: IN_CONTACT,
       assigneeId: ME,
     });
     expect(values).toEqual({
@@ -115,6 +124,7 @@ describe("contact list filters", () => {
       kind: "person",
       source: "website",
       site: MILANO,
+      status: IN_CONTACT,
       mine: true,
     });
     expect(filtered(values)).toBe(true);
@@ -122,7 +132,14 @@ describe("contact list filters", () => {
 
   it("leaves out a value that is not one of the list, or that is repeated", () => {
     const { filters, values } = readContactFilters(
-      { q: ["a", "b"], kind: "supplier", source: "billboard", site: "milano", mine: "yes" },
+      {
+        q: ["a", "b"],
+        kind: "supplier",
+        source: "billboard",
+        site: "milano",
+        status: "In contatto",
+        mine: "yes",
+      },
       ME,
     );
     expect(filters).toEqual({});
@@ -145,11 +162,14 @@ describe("contact list filters", () => {
   });
 
   it("links the next page with the same filters, and the first page without the place", () => {
-    const { values } = readContactFilters({ q: "anna rossi", kind: "person", mine: "1" }, ME);
-    expect(listPath(values, CONTACT)).toBe(
-      `/contacts?q=anna+rossi&kind=person&mine=1&after=${CONTACT}`,
+    const { values } = readContactFilters(
+      { q: "anna rossi", kind: "person", status: IN_CONTACT, mine: "1" },
+      ME,
     );
-    expect(listPath(values)).toBe("/contacts?q=anna+rossi&kind=person&mine=1");
+    expect(listPath(values, CONTACT)).toBe(
+      `/contacts?q=anna+rossi&kind=person&status=${IN_CONTACT}&mine=1&after=${CONTACT}`,
+    );
+    expect(listPath(values)).toBe(`/contacts?q=anna+rossi&kind=person&status=${IN_CONTACT}&mine=1`);
     expect(listPath(readContactFilters({}, ME).values)).toBe("/contacts");
   });
 });

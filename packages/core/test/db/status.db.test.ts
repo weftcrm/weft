@@ -26,10 +26,10 @@ describe("database status", () => {
       Math.floor(Number(version.rows[0]?.server_version_num) / 10000),
     );
     if (process.env.PG_MAJOR) expect(status.postgresMajor).toBe(Number(process.env.PG_MAJOR));
-    expect(status.migrations).toEqual({ applied: 15, total: 15, upToDate: true });
+    expect(status.migrations).toEqual({ applied: 16, total: 16, upToDate: true });
     expect(status.rowLevelSecurity).toEqual({
-      tables: 21,
-      protectedTables: 21,
+      tables: 23,
+      protectedTables: 23,
       roleCanBypass: false,
       active: true,
     });
@@ -40,7 +40,7 @@ describe("database status", () => {
 
     const status = await readDatabaseStatus(runtime);
 
-    expect(status.migrations).toEqual({ applied: 0, total: 15, upToDate: false });
+    expect(status.migrations).toEqual({ applied: 0, total: 16, upToDate: false });
     expect(status.rowLevelSecurity.active).toBe(false);
   });
 
@@ -52,7 +52,7 @@ describe("database status", () => {
 
     const status = await readDatabaseStatus(runtime, changed);
 
-    expect(status.migrations).toEqual({ applied: 14, total: 15, upToDate: false });
+    expect(status.migrations).toEqual({ applied: 15, total: 16, upToDate: false });
   });
 
   it("reports protection off for a connection that can bypass it or owns the tables", async () => {

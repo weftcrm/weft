@@ -21,6 +21,7 @@ const SHIPPED = [
   "0013_required_second_factor",
   "0014_disk_budget",
   "0015_contacts",
+  "0016_contact_statuses",
 ];
 
 const databases: TestDatabase[] = [];

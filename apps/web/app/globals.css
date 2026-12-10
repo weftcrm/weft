@@ -482,3 +482,151 @@ body {
   margin: 0;
   color: var(--color-muted);
 }
+
+/*
+ * Contact status (S15): a badge in the colour the owner chose for the status,
+ * from a fixed palette, readable in light and dark. The name is always written
+ * in it, so the colour is never the only sign.
+ */
+
+.badge {
+  display: inline-block;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--badge-edge);
+  border-radius: 999px;
+  background: var(--badge-bg);
+  color: var(--badge-fg);
+  font-size: 0.875rem;
+  line-height: 1.6;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+  vertical-align: middle;
+}
+
+.badge--grey {
+  --badge-bg: #ecebe7;
+  --badge-fg: #3f3d38;
+  --badge-edge: #c9c6bd;
+}
+.badge--blue {
+  --badge-bg: #e3edfb;
+  --badge-fg: #1b4686;
+  --badge-edge: #a9c3ec;
+}
+.badge--teal {
+  --badge-bg: #dff1ef;
+  --badge-fg: #14544f;
+  --badge-edge: #9fd0ca;
+}
+.badge--green {
+  --badge-bg: #e3f1e2;
+  --badge-fg: #245326;
+  --badge-edge: #a8d1a5;
+}
+.badge--amber {
+  --badge-bg: #faf0d4;
+  --badge-fg: #6b4b00;
+  --badge-edge: #e3cb83;
+}
+.badge--orange {
+  --badge-bg: #fbe8da;
+  --badge-fg: #823a0c;
+  --badge-edge: #eab793;
+}
+.badge--red {
+  --badge-bg: #f9e2e0;
+  --badge-fg: #8a211a;
+  --badge-edge: #e7aaa4;
+}
+.badge--violet {
+  --badge-bg: #eee6f8;
+  --badge-fg: #523180;
+  --badge-edge: #c8b2e6;
+}
+
+@media (prefers-color-scheme: dark) {
+  .badge--grey {
+    --badge-bg: #2e2d2a;
+    --badge-fg: #dcdad3;
+    --badge-edge: #4d4b45;
+  }
+  .badge--blue {
+    --badge-bg: #1c2a40;
+    --badge-fg: #b8d0f5;
+    --badge-edge: #34507a;
+  }
+  .badge--teal {
+    --badge-bg: #16302d;
+    --badge-fg: #a6e0d8;
+    --badge-edge: #2c5a54;
+  }
+  .badge--green {
+    --badge-bg: #1b2f1c;
+    --badge-fg: #b5dcb2;
+    --badge-edge: #355a36;
+  }
+  .badge--amber {
+    --badge-bg: #33290f;
+    --badge-fg: #f0d58e;
+    --badge-edge: #60501f;
+  }
+  .badge--orange {
+    --badge-bg: #36220f;
+    --badge-fg: #f3c29d;
+    --badge-edge: #66411f;
+  }
+  .badge--red {
+    --badge-bg: #391b19;
+    --badge-fg: #f2b8b2;
+    --badge-edge: #6a332e;
+  }
+  .badge--violet {
+    --badge-bg: #2b2139;
+    --badge-fg: #d6c3f1;
+    --badge-edge: #51406e;
+  }
+}
+
+.status__history {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.875rem;
+  color: var(--color-muted);
+}
+
+.statuses {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0 0 var(--space-4);
+  padding: 0;
+  list-style: none;
+}
+
+.statuses__item {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+}
+
+.statuses__item--sub {
+  margin-left: var(--space-6);
+}
+
+.statuses__meta {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--color-muted);
+}
+
+.statuses__moves {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}

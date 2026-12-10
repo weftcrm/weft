@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 "use server";
-// The forms of the contacts (slice S14): add a contact, add a note to one.
+// The forms of the contacts (slices S14, S15): add a contact, add a note to
+// one, change its status.
 //
 // Every form checks on the server who sends it, whatever the page offered:
 // only the person of a full session may send one (requirePerson; a restricted
@@ -16,13 +17,16 @@ import {
   ActionFailedError,
   addContactNote,
   ContactInputError,
+  ContactStatusInputError,
   createContact,
   type PersonActor,
+  setContactStatus,
 } from "@weft/core";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import type pg from "pg";
 import { instanceCompanyId } from "../../lib/company";
+import { readStatusForm } from "../../lib/contact-statuses";
 import {
   CONTACTS_PATH,
   type ContactDone,
@@ -67,7 +71,17 @@ function refusal(caught: unknown): ContactError {
   if (caught instanceof ContactInputError) {
     return caught.problem === "contact" ? "failed" : caught.problem;
   }
+  if (caught instanceof ContactStatusInputError) {
+    return caught.problem === "status" ? "status" : "failed";
+  }
   if (caught instanceof ActionFailedError) {
+    // Admitted, then refused by the database under the team lock: the session
+    // ended, or the person lost the contact, while the call ran. Nothing was
+    // kept, and the answer is the one of a refusal.
+    if ((caught.cause as { code?: unknown } | undefined)?.code === "42501") {
+      logEvent("contacts.failed", caught);
+      return "denied";
+    }
     // For example a site that is no longer the person's: nothing was kept.
     logEvent("contacts.failed", caught);
     return "failed";
@@ -78,14 +92,20 @@ function refusal(caught: unknown): ContactError {
 const newContactRefused = (error: ContactError): never =>
   redirect(`${NEW_CONTACT_PATH}?error=${error}`);
 
+/**
+ * Back to the page of `contact`, at the section of the form: the notes answer
+ * a refusal with "error", the status with "status", so each section shows only
+ * its own.
+ */
 const backToContact = (
   contact: string,
   answer: { done: ContactDone } | { error: ContactError },
+  section: "notes" | "status" = "notes",
 ): never =>
   redirect(
     "done" in answer
-      ? `${contactPath(contact)}?done=${answer.done}#notes`
-      : `${contactPath(contact)}?error=${answer.error}#notes`,
+      ? `${contactPath(contact)}?done=${answer.done}#${section}`
+      : `${contactPath(contact)}?${section === "notes" ? "error" : "status"}=${answer.error}#${section}`,
   );
 
 /** Adds a contact, assigned to the person who sends the form; then opens its page. */
@@ -121,4 +141,26 @@ export async function addNoteAction(form: FormData): Promise<void> {
     error = refusal(caught);
   }
   return backToContact(contact, error === undefined ? { done: "noted" } : { error });
+}
+
+/**
+ * Changes the status of a contact, in the name of the person who sends the
+ * form. The database decides whether that person may change it: a contact out
+ * of their reach is refused as one that does not exist.
+ */
+export async function setStatusAction(form: FormData): Promise<void> {
+  const who = await caller();
+  const contact = readNoteContact(form);
+  // A form that names no contact has no page to go back to.
+  if (contact === undefined) return redirect(CONTACTS_PATH);
+  const read = readStatusForm(form);
+  if (who === undefined) return backToContact(contact, { error: "unavailable" }, "status");
+  if (!read.ok) return backToContact(contact, { error: read.error }, "status");
+  let error: ContactError | undefined;
+  try {
+    await setContactStatus(who.pool, who.companyId, who.actor, contact, read.value.status);
+  } catch (caught) {
+    error = refusal(caught);
+  }
+  return backToContact(contact, error === undefined ? { done: "status" } : { error }, "status");
 }

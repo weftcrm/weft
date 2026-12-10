@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// What the pages of the contacts read (slice S14), for the person of a full
+// What the pages of the contacts read (slices S14, S15), for the person of a full
 // session and as that person may see it: the database answers each read with
 // what the person's bundles cover and nothing else (@weft/core contacts.ts).
 //
@@ -12,11 +12,15 @@ import {
   type ContactField,
   type ContactFilters,
   type ContactRow,
+  type ContactStatus,
+  type ContactStatusView,
   type PersonActor,
   readBundles,
   readContact,
   readContactPage,
   readContactSites,
+  readContactStatus,
+  readContactStatuses,
   readSites,
   type Site,
 } from "@weft/core";
@@ -63,6 +67,8 @@ export interface ContactList {
   readonly sites: readonly Site[];
   /** Whether the person may add a contact at some site. */
   readonly canAdd: boolean;
+  /** The statuses of the company, in their order, to name and filter by. */
+  readonly statuses: readonly ContactStatus[];
 }
 
 export function readListFor(
@@ -70,12 +76,13 @@ export function readListFor(
   filters: ContactFilters,
 ): Promise<ContactList | undefined> {
   return asPerson(async (pool, companyId) => {
-    const [page, sites, places] = await Promise.all([
+    const [page, sites, places, statuses] = await Promise.all([
       readContactPage(pool, companyId, person, filters),
       readSites(pool, companyId, person),
       readContactSites(pool, companyId, person),
+      readContactStatuses(pool, companyId, person),
     ]);
-    return { rows: page.rows, next: page.next, sites, canAdd: places.length > 0 };
+    return { rows: page.rows, next: page.next, sites, canAdd: places.length > 0, statuses };
   });
 }
 
@@ -103,4 +110,28 @@ export async function readContactFor(
   id: string,
 ): Promise<ContactDetail | null> {
   return (await asPerson((pool, companyId) => readContact(pool, companyId, person, id))) ?? null;
+}
+
+/** The status of a contact's page: the contact's own, its history, and the statuses to choose from. */
+export interface ContactStatusPart {
+  readonly view: ContactStatusView;
+  readonly statuses: readonly ContactStatus[];
+}
+
+/**
+ * The status of contact `id` as the person may see it, or null when they may
+ * not read it (the warehouse, say) or it cannot be read now.
+ */
+export async function readContactStatusFor(
+  person: PersonActor,
+  id: string,
+): Promise<ContactStatusPart | null> {
+  const part = await asPerson(async (pool, companyId) => {
+    const [view, statuses] = await Promise.all([
+      readContactStatus(pool, companyId, person, id),
+      readContactStatuses(pool, companyId, person),
+    ]);
+    return view === null ? null : { view, statuses };
+  });
+  return part ?? null;
 }

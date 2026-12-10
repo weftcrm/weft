@@ -217,6 +217,8 @@ describe("row-level security", () => {
       "audit_facts",
       "companies",
       "contact_channels",
+      "contact_status_changes",
+      "contact_statuses",
       "contacts",
       "external_effects",
       "install_codes",

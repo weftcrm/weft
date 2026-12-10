@@ -299,6 +299,7 @@ describe("contacts demo", () => {
         assigneeName: "Giulia",
         email: "anna@example.test",
         phone: "+39 02 0000 0001",
+        statusId: expect.any(String),
         createdAt: expect.any(Date),
         hidden: [],
       } satisfies ContactRow,
@@ -384,7 +385,9 @@ describe("contacts tables", () => {
       `select role_key as key, operation, array(select unnest(fields) order by 1) as fields
          from weft_meta.ready_role_grants where resource = 'contact' order by role_key, operation`,
     );
-    const all = ["address", "email", "name", "notes", "phone", "source"];
+    // The status arrives with S15 (migration 0016) on the bundles that read
+    // and update the notes.
+    const all = ["address", "email", "name", "notes", "phone", "source", "status"];
     expect(ready.rows).toEqual([
       {
         key: "owner",
@@ -461,7 +464,7 @@ describe("contact list", () => {
         phone: null,
         siteName: "Torino",
         assigneeName: "Marco",
-        hidden: ["email", "notes", "phone", "source"],
+        hidden: ["email", "notes", "phone", "source", "status"],
       },
       {
         name: "Paolo Bianchi",
@@ -470,7 +473,7 @@ describe("contact list", () => {
         phone: null,
         siteName: "Torino",
         assigneeName: "Luca",
-        hidden: ["email", "notes", "phone", "source"],
+        hidden: ["email", "notes", "phone", "source", "status"],
       },
     ]);
     const paolo = await readContact(business, COMPANY, people.bruno, contacts.paolo);
@@ -481,7 +484,7 @@ describe("contact list", () => {
       channels: [],
       notes: [],
       canNote: false,
-      hidden: ["email", "notes", "phone", "source"],
+      hidden: ["email", "notes", "phone", "source", "status"],
     });
   });
 
@@ -518,13 +521,16 @@ describe("contact list", () => {
       RangeError,
     );
     const tooLong = await provedAs(people.marco, (client) =>
-      client.query("select * from weft.contacts_for($1, null, null, null, null, null, null, 10)", [
-        "x".repeat(201),
-      ]),
+      client.query(
+        "select * from weft.contacts_for($1, null, null, null, null, null, null, null, 10)",
+        ["x".repeat(201)],
+      ),
     ).catch((caught: unknown) => caught);
     expect(errorCode(tooLong)).toBe("22023");
     const noLimit = await provedAs(people.marco, (client) =>
-      client.query("select * from weft.contacts_for(null, null, null, null, null, null, null, 0)"),
+      client.query(
+        "select * from weft.contacts_for(null, null, null, null, null, null, null, null, 0)",
+      ),
     ).catch((caught: unknown) => caught);
     expect(errorCode(noLimit)).toBe("22023");
   });
@@ -734,7 +740,11 @@ describe("a new contact", () => {
     });
     const seen = await readContacts(business, COMPANY, elisa, { search: "solo" });
     expect(seen.map(({ id, name, hidden }) => ({ id, name, hidden }))).toEqual([
-      { id: plain, name: "Solo nome", hidden: ["address", "email", "notes", "phone", "source"] },
+      {
+        id: plain,
+        name: "Solo nome",
+        hidden: ["address", "email", "notes", "phone", "source", "status"],
+      },
     ]);
     expect(await factsOf(CONTACT_CREATED_REF, plain)).toEqual([
       { outcome: "succeeded", actor_kind: "user", actor_name: elisaId, body: null },
@@ -954,7 +964,7 @@ describe("notes", () => {
     ).toEqual([people.giulia.id, people.sara.id]);
   });
 
-  it("are denied before anything runs, with no fact, to who may not update that contact's notes", async () => {
+  it("are denied before anything runs, with no fact, to who may not update that contact's notes, and to everyone on a contact that does not exist", async () => {
     for (const who of [people.luca, people.carla, people.bruno, people.nessuno]) {
       const before = await factCount(who);
       const denied = await addContactNote(
@@ -967,6 +977,9 @@ describe("notes", () => {
       expect(denied).toBeInstanceOf(ActionDeniedError);
       expect(await factCount(who)).toBe(before);
     }
+    // A contact that does not exist is refused as one out of reach, even to
+    // the owner, who reaches every contact: before anything runs, no fact.
+    const marcoBefore = await factCount(people.marco);
     const missing = await addContactNote(
       business,
       COMPANY,
@@ -974,8 +987,8 @@ describe("notes", () => {
       randomUUID(),
       "Nessuno.",
     ).catch((caught: unknown) => caught);
-    expect(missing).toBeInstanceOf(ActionFailedError);
-    expect(causeCode(missing)).toBe("P0002");
+    expect(missing).toBeInstanceOf(ActionDeniedError);
+    expect(await factCount(people.marco)).toBe(marcoBefore);
     const notes = await admin.query<{ n: number }>("select count(*)::integer as n from weft.notes");
     expect(notes.rows[0]?.n).toBe(2);
   });

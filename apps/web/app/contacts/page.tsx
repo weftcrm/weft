@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// The contacts section (slice S14): for the person of a full session, the
-// contacts their roles let them see, sorted by name, a page at a time, with
-// filters by a text, the kind, the source, the site, and those assigned to
-// them; and the way to add one, when their roles allow it at some site. Each
+// The contacts section (slices S14, S15): for the person of a full session, the
+// contacts their roles let them see, sorted by name, a page at a time, each
+// with its status, with filters by a text, the kind, the source, the site, the
+// status (a status takes in its sub-statuses), and those assigned to them; and
+// the way to add one, when their roles allow it at some site. Each
 // page links the next one, which goes on after its last contact, while there
 // is more.
 //
@@ -14,6 +15,7 @@ import { CONTACT_KINDS, CONTACT_LIMITS, CONTACT_SOURCES, type ContactFilters } f
 import type { Metadata } from "next";
 import { requestTranslator } from "../../i18n/request";
 import type { Translate } from "../../i18n/translate";
+import { badgeClass, statusName, statusOptions } from "../../lib/contact-statuses";
 import {
   CONTACTS_PATH,
   contactPath,
@@ -41,10 +43,12 @@ function Filters({
   t,
   values,
   sites,
+  statuses,
 }: {
   t: Translate;
   values: FilterValues;
   sites: ContactList["sites"];
+  statuses: ContactList["statuses"];
 }) {
   return (
     <search aria-label={t("contacts.filter.heading")}>
@@ -94,6 +98,18 @@ function Filters({
             ]}
           />
         )}
+        {statuses.length === 0 ? null : (
+          <Select
+            name="status"
+            label={t("contacts.field.status")}
+            required={false}
+            defaultValue={values.status}
+            options={[
+              { value: "", label: t("contacts.filter.status.any") },
+              ...statusOptions(t, statuses),
+            ]}
+          />
+        )}
         <label className="choices__option">
           <input type="checkbox" name="mine" value="1" defaultChecked={values.mine} />
           {t("contacts.filter.mine")}
@@ -122,6 +138,7 @@ function ContactsList({
 }) {
   const hidden = t("contacts.hidden");
   const { rows, next } = list;
+  const statuses = new Map(list.statuses.map((status) => [status.id, status]));
   return (
     <>
       <p className="room__text contacts__count" role="status">
@@ -139,12 +156,23 @@ function ContactsList({
               row.siteName,
               row.email ?? row.phone,
             ].filter((part) => part !== null && part !== "");
+            // A status the person may not read (the warehouse) is not shown.
+            const status = row.statusId === null ? undefined : statuses.get(row.statusId);
             return (
               <li key={row.id} className="list__item">
                 <a className="list__title" href={contactPath(row.id)}>
                   {row.name ?? hidden}
                 </a>
-                <span className="list__detail">{detail.join(" · ")}</span>
+                <span className="list__detail">
+                  {status === undefined ? null : (
+                    <>
+                      <span className={badgeClass(status.colour)}>
+                        {statusName(t, status)}
+                      </span>{" "}
+                    </>
+                  )}
+                  {detail.join(" · ")}
+                </span>
               </li>
             );
           })}
@@ -194,7 +222,7 @@ export default async function ContactsPage({
               </a>
             </p>
           ) : null}
-          <Filters t={t} values={values} sites={list.sites} />
+          <Filters t={t} values={values} sites={list.sites} statuses={list.statuses} />
           <ContactsList t={t} list={list} values={values} filters={filters} />
         </>
       )}

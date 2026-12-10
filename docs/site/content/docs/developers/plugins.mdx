@@ -19,6 +19,12 @@ This version has the card format, the command that checks a card, and the kits a
 
 Today the three packages, `@weft/plugin-manifest`, `@weft/plugin-sdk` and `@weft/plugin-ui`, are workspace packages of the Weft repository, not yet published to npm, used from a checkout of it. The official Sales plugin has no code yet: its card exists, as a fixture of `@weft/plugin-manifest`.
 
+## Actions that change a contact
+
+The core admits an action that changes a contact only for a person who sees that contact, on a contact that exists. A contact the person cannot see is refused exactly as one that does not exist. By default, the person must also be allowed to read every field the action writes, because the action's effect or answer may depend on the old value. For example, a change of status answers whether the status changed.
+
+An action is exempt only when it adds something and never reveals what was there. Today the only such action is adding a note (`core.contact.note_added@1`): a person who sees a contact and may add notes adds one without reading the notes others wrote. The exemption is a flag on the action's registration in the database (`append_only`), off unless the action's author turns it on, and checked in review. A contact action that a plugin will register gets the strict rule unless it is marked append-only.
+
 ## The card, format 2
 
 A card is a JSON file. It says:
