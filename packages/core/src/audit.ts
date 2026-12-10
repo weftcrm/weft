@@ -156,6 +156,8 @@ export interface ActionRequest {
   readonly action: string;
   readonly target: Target;
   readonly input?: unknown;
+  /** A record-scoped source fact. The database supplies the inverse input in the write transaction. */
+  readonly undo?: { readonly kind: string; readonly id: string; readonly fact: string };
 }
 
 /** A set of checked definitions that can describe, decide on and carry out its own actions. */
@@ -470,12 +472,26 @@ export function createActionRegistry(definitions: readonly ActionDef[]): ActionR
 
   async function perform<Output = unknown>(pool: pg.Pool, request: ActionRequest): Promise<Output> {
     // Read once, so what is decided on is what runs and what the fact says.
-    const { companyId, actor: givenActor, via, action, target: givenTarget, input } = request;
+    const {
+      companyId,
+      actor: givenActor,
+      via,
+      action,
+      target: givenTarget,
+      input,
+      undo: givenUndo,
+    } = request;
     if (!(VIAS as readonly unknown[]).includes(via)) {
       throw new TypeError(`via must be one of ${VIAS.join(", ")}`);
     }
     const actor = copyActor(givenActor);
     const target = snapshot<Target>(givenTarget, ["kind", "id"]);
+    const undo =
+      givenUndo === undefined
+        ? undefined
+        : snapshot<NonNullable<ActionRequest["undo"]>>(givenUndo, ["kind", "id", "fact"]);
+    if (undo !== undefined && actor.kind !== "user")
+      throw new ActionDeniedError(action, "database");
     const state: { call?: Call; output?: Output } = {};
 
     try {
@@ -543,12 +559,21 @@ export function createActionRegistry(definitions: readonly ActionDef[]): ActionR
         if (held.rows[0]?.held !== true) {
           throw new Error(`${call.action.ref} was already reconciled`);
         }
+        const prepared =
+          undo === undefined
+            ? input
+            : (
+                await client.query<{ input: unknown }>(
+                  "select weft.prepare_history_undo($1, $2, $3, $4) as input",
+                  [call.id, undo.kind, undo.id, undo.fact],
+                )
+              ).rows[0]?.input;
         const scope = openData(client, checked);
         let outcome: ActionOutcome | undefined;
         try {
           outcome = await checked.run(
             scope.data,
-            Object.freeze({ callId: call.id, actor, via, target, input }),
+            Object.freeze({ callId: call.id, actor, via, target, input: prepared }),
           );
         } finally {
           scope.close();

@@ -183,3 +183,11 @@ The date and time on the form use the contact's site time zone, or the company t
 Assignment does not share a contact. If the assignee cannot read the contact's activities, their agenda shows no entry for the task. Merging contacts moves their activities and tasks to the surviving contact. Reading a moved item requires access to activities on both contacts. Merge and merge undo both require permission to read and update activities on both contacts. You can undo the merge while its moved items still match what it moved. If you undo a task edit and restore its previous values, the merge can be undone again.
 
 On the contact, open **Manage task** to mark it complete, change its title or due time, reassign it, or delete it. Use the same assignee search for new tasks and reassignment. **Undo task change** reverses the latest change within 365 days if you still have permission. Completed tasks stay visible with a **Completed** label. Deleted tasks disappear from the contact and the agenda.
+
+## Record history and undo
+
+Open **Record history** on a contact to see its recorded changes. An entry shows the action, its outcome, the actor's visible name and the time in the company time zone. **Older entries** opens the next page. In Settings, each status has its own **Record history** link.
+
+To try undo, open a contact with a phone number. Choose **Edit phone**, change the number and save. In **Record history**, find **Phone number changed** and choose **Undo**. The previous number returns. The new history entry can reverse that undo. An undo requires current read and write access and matching saved contents. Changes that no longer match receive the same refusal as a missing change. Restoring those contents can make the original undo available again.
+
+In **Settings → Team**, owners can open **Search audit by person** beside a team member. Enter a written security reason and search. Results contain fact metadata and each search records an audit fact of its own. Enter a reason again to request the next page. The jobs worker removes audit facts and their content after twelve calendar months in daily bounded passes.

@@ -258,6 +258,7 @@ export function TeamSection({
   t,
   me,
   team,
+  audit = false,
   done,
   error,
 }: {
@@ -265,6 +266,7 @@ export function TeamSection({
   /** The id of the person who reads the page. */
   me: string;
   team: Team;
+  audit?: boolean;
   done: TeamDone | undefined;
   error: TeamError | undefined;
 }) {
@@ -344,6 +346,11 @@ export function TeamSection({
                       t("settings.team.person.sites.none")
                 }`}
               </p>
+              {audit ? (
+                <p>
+                  <a href={`/settings/audit?actor=${member.id}`}>{t("history.audit.heading")}</a>
+                </p>
+              ) : null}
               <PersonAccessPart
                 t={t}
                 access={accessOf.get(member.id)}

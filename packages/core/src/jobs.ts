@@ -301,6 +301,9 @@ export async function runOnce(
   await withCompany(pool, companyId, (client) =>
     client.query("select weft.sweep_task_snapshots()"),
   );
+  await withCompany(pool, companyId, (client) =>
+    client.query("select weft.sweep_audit_retention()"),
+  );
 
   const pass = await withCompany(pool, companyId, async (client) => {
     const reconciled = await count(client, "select weft.reconcile_expired_attempts() as n");

@@ -255,11 +255,13 @@ describe("action registry", () => {
     expect(CORE_ACTIONS.map(({ ref }) => ref)).toEqual([
       "core.account.unlocked@1",
       "core.account.unlocked@2",
+      "core.audit.actor_searched@1",
       "core.contact.activity_added@1",
       "core.contact.became_customer@1",
       "core.contact.created@1",
       "core.contact.merged@1",
       "core.contact.note_added@1",
+      "core.contact.phone_changed@1",
       "core.contact.relation_changed@1",
       "core.contact.status_changed@1",
       "core.contact.task_changed@1",

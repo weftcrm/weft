@@ -169,3 +169,5 @@ Each pass runs at most one job that is due, then sends at most 20 pending mails.
 `work` refuses to start when a mail setting is missing or malformed: it names the setting and never prints its value.
 
 When sending fails before Weft started to hand over the message itself, the mail is marked as not sent. When the answer is lost after Weft started to hand over the message, Weft cannot know whether the server accepted it: it marks that mail as unknown and never sends it again. The mail may or may not have arrived.
+
+For the S18 to S19 upgrade, stop the app and jobs worker while PostgreSQL stays up. Apply `0020_record_history`, then start both at S19. Keep the jobs worker running for daily audit retention.
