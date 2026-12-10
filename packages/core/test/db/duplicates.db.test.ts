@@ -48,6 +48,7 @@ import {
   readContactStatuses,
   readContacts,
   readRoles,
+  runOnce,
   setContactStatus,
   setPersonRoles,
   setPersonSites,
@@ -720,6 +721,36 @@ describe("the budget of duplicate checks", () => {
     expect((await checkContactDuplicates(business, COMPANY, dora, { name: "Anna" })).state).toBe(
       "limited",
     );
+  });
+
+  it("evicts every person's checks once out of the window: on anyone's check, and on the jobs pass with none", async () => {
+    const ina = await newPerson("Ina", "ina@example.test", ["sales"], [sites.milano]);
+    const otto = await newPerson("Otto", "otto@example.test", ["sales"], [sites.milano]);
+    const rowsOf = async (who: PersonActor) =>
+      (
+        await admin.query<{ n: number }>(
+          "select count(*)::integer as n from weft.duplicate_checks where person = $1",
+          [who.id],
+        )
+      ).rows[0]?.n ?? -1;
+    const age = (who: PersonActor) =>
+      admin.query(
+        "update weft.duplicate_checks set checked_at = now() - make_interval(mins => $2) where person = $1",
+        [who.id, DUPLICATE_CHECK_BUDGET.minutes + 1],
+      );
+    await freshBudget(ina);
+    await freshBudget(otto);
+    await checkContactDuplicates(business, COMPANY, ina, { name: "Prova Ina" });
+    await age(ina);
+    // Otto's check clears Ina's rows that left the window; his own stays.
+    await checkContactDuplicates(business, COMPANY, otto, { name: "Prova Otto" });
+    expect(await rowsOf(ina)).toBe(0);
+    expect(await rowsOf(otto)).toBe(1);
+    // With no check at all, the jobs pass of the company clears them too.
+    await age(otto);
+    expect(await rowsOf(otto)).toBe(1);
+    await runOnce(jobs, COMPANY);
+    expect(await rowsOf(otto)).toBe(0);
   });
 
   it("answers denied, never a raw error, to a session that ended", async () => {
@@ -1565,6 +1596,8 @@ describe("what a merge moves and who learns of it", () => {
   });
 
   it("keeps no copy of a moved email or phone number: a digest only while the merge may be undone, and nothing once undone", async () => {
+    const statuses = await readContactStatuses(business, COMPANY, people.marco);
+    const inContact = statuses.find((status) => status.readyKey === "in_contact")?.id as string;
     const stays = await make("Merceria Esempio");
     const absorbed = await createContact(business, COMPANY, people.marco, {
       kind: "company",
@@ -1573,6 +1606,8 @@ describe("what a merge moves and who learns of it", () => {
       phone: "+39 02 7777 0001",
       siteId: sites.milano,
     });
+    await addContactNote(business, COMPANY, people.marco, absorbed, "Nota della merceria");
+    await setContactStatus(business, COMPANY, people.marco, absorbed, inContact);
     await mergeContacts(business, COMPANY, people.marco, stays, absorbed);
     const merge = await admin.query<{ id: string }>(
       "select id from weft.contact_merges where absorbed_id = $1 and undone_at is null",
@@ -1587,16 +1622,23 @@ describe("what a merge moves and who learns of it", () => {
           [id],
         )
       ).rows.map((found) => found.row);
-    const held = await rows();
-    expect(held).toHaveLength(2);
-    const text = JSON.stringify(held);
-    for (const value of ["merceria@example.test", "7777", "0001"]) {
-      expect(text.includes(value), value).toBe(false);
-    }
-    expect(held.every((row) => typeof row.digest === "string")).toBe(true);
+    // Two channels, a note and a change of status: each row holds a SHA-256
+    // in hex and nothing else, and the table has no column for a value.
+    const digest = { digest: expect.stringMatching(/^[0-9a-f]{64}$/) };
+    expect(await rows()).toEqual([digest, digest, digest, digest]);
+    const columns = await admin.query<{ column_name: string }>(
+      `select column_name from information_schema.columns
+        where table_schema = 'weft' and table_name = 'contact_merge_moves'`,
+    );
+    expect(columns.rows.map((row) => row.column_name)).not.toContain("value");
 
     await unmergeContacts(business, COMPANY, people.marco, stays, absorbed);
-    expect(await rows()).toEqual([{ digest: null }, { digest: null }]);
+    expect(await rows()).toEqual([
+      { digest: null },
+      { digest: null },
+      { digest: null },
+      { digest: null },
+    ]);
   });
 
   it("keeps the history read of 0016 as it was: six columns, newest first, on a contact with history merged in", async () => {
@@ -1763,6 +1805,57 @@ describe("what a merge moves and who learns of it", () => {
     expect(await mergedInto(hers)).toBeNull();
     expect(await mergedInto(contacts.anna)).toBeNull();
   });
+
+  it("refuses at once an undo by a person who lost the absorbed contact while a moved note is held, as it refuses a merge that does not exist", async () => {
+    const stays = await make("Corniceria Esempio");
+    const absorbed = await make("Corniceria Esempio Due");
+    const never = await make("Corniceria Esempio Tre");
+    await addContactNote(business, COMPANY, people.marco, absorbed, "Nota della corniceria");
+    await mergeContacts(business, COMPANY, people.sara, stays, absorbed);
+    const moved = await movedBy(absorbed);
+    // The absorbed contact moves to Torino, out of Sara's reach.
+    await asMigrator("update weft.contacts set site_id = $2 where id = $1", [
+      absorbed,
+      sites.torino,
+    ]);
+    const undo = (absorbedId: string) =>
+      performAction(business, {
+        companyId: COMPANY,
+        actor: people.sara,
+        via: "web",
+        action: CONTACT_UNMERGED_REF,
+        target: { kind: "contact", id: stays },
+        input: { absorbedId },
+      }).then(
+        () => "undone",
+        (caught: unknown) => caught,
+      );
+    const within = (work: Promise<unknown>) =>
+      Promise.race([
+        work,
+        new Promise((resolve) => setTimeout(() => resolve("still waiting"), 2000)),
+      ]);
+
+    const writer = await database.connect("admin");
+    const calls: Promise<unknown>[] = [];
+    try {
+      await writer.query("begin");
+      await writer.query("select id from weft.notes where id = $1 for update", [moved.note]);
+      for (const absorbedId of [absorbed, never]) {
+        const call = undo(absorbedId);
+        calls.push(call);
+        const outcome = await within(call);
+        expect(outcome, absorbedId).toBeInstanceOf(ActionFailedError);
+        expect(causeCode(outcome), absorbedId).toBe("42501");
+      }
+    } finally {
+      await writer.query("rollback");
+      await writer.end();
+      await Promise.all(calls);
+    }
+    expect(await mergedInto(absorbed)).toBe(stays);
+    expect((await holdings(stays)).notes).toEqual([moved.note]);
+  }, 15000);
 
   it("keeps a merge whole when the person who made it no longer reads the absorbed contact and undoes it straight through the registry", async () => {
     const stays = await make("Enoteca Esempio");
