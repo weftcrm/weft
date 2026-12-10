@@ -251,12 +251,17 @@ describe("action registry", () => {
     expect(installed?.content).toBeUndefined();
   });
 
-  it("holds exactly the install event, the two steps of the first owner, the four of the second factor, the three of password reset (two versions of the request), the eight of lockout (two versions of the owner's two), the four of the team, the four of the required second factor and deactivation, the owner's authorisation of a larger disk cap, and the two of contacts, sorted", () => {
+  it("holds exactly the install event, the two steps of the first owner, the four of the second factor, the three of password reset (two versions of the request), the eight of lockout (two versions of the owner's two), the four of the team, the four of the required second factor and deactivation, the owner's authorisation of a larger disk cap, the two of contacts, and the five of contact status, sorted", () => {
     expect(CORE_ACTIONS.map(({ ref }) => ref)).toEqual([
       "core.account.unlocked@1",
       "core.account.unlocked@2",
+      "core.contact.became_customer@1",
       "core.contact.created@1",
       "core.contact.note_added@1",
+      "core.contact.status_changed@1",
+      "core.contact_status.changed@1",
+      "core.contact_status.created@1",
+      "core.contact_status.moved@1",
       "core.disk.cap_authorised@1",
       "core.install_code.issued@1",
       "core.lockout.settings_changed@1",

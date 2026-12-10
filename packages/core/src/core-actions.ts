@@ -24,6 +24,11 @@
 // - contacts (S14, contacts.ts): a person creates a contact, assigned to them
 //   at one of their sites, and adds notes to a contact, in their own name,
 //   when one bundle of their roles covers it.
+// - contact status (S15, contact-statuses.ts): a person changes the status of
+//   a contact, or moves it to the first status of type "customer" (the action
+//   a plugin calls when a deal is won); the owner adds, renames, recolours and
+//   reorders the statuses. Each in the person's own name, when one bundle of
+//   their roles covers it.
 //
 // authorize() and performAction() are bound to this registry: there is no way to
 // hand them another one, and the definitions, handlers included, stay in this
@@ -32,6 +37,15 @@
 import type pg from "pg";
 import type { ActionData, ActionDef, ActionInfo } from "./actions.ts";
 import { createActionRegistry } from "./audit.ts";
+import type {
+  BecameCustomerOutput,
+  StatusChangeInput,
+  StatusChangeOutput,
+  StatusCreation,
+  StatusEditInput,
+  StatusMoveInput,
+  StatusMoveOutput,
+} from "./contact-statuses.ts";
 import type { ContactCreation, NoteInput } from "./contacts.ts";
 import type {
   FailureInput,
@@ -1232,6 +1246,185 @@ const CONTACT_NOTE_ADDED: ActionDef<NoteInput> = {
   },
 };
 
+// The status of a contact (S15, contact-statuses.ts), written in the database
+// inside the admitted call and under the lock of the team (migration 0016),
+// with the history of every change. The admission of a change of status is the
+// one of any change of a contact: its scope, and its site for "own".
+
+/**
+ * A person sets the status of a contact: one bundle of their roles must update
+ * its field "status" and read it (migration 0016). The history row of the call
+ * keeps the status it replaced, so the inverse is this same action back to
+ * that status; a call that changed nothing has no history row, and leaves
+ * nothing to undo.
+ */
+const CONTACT_STATUS_CHANGED: ActionDef<StatusChangeInput, StatusChangeOutput> = {
+  id: "core.contact.status_changed",
+  version: 1,
+  target: "contact",
+  allow: { system: [], grant: { resource: "contact", operation: "update", fields: ["status"] } },
+  undo: { kind: "inverse", action: "core.contact.status_changed@1" },
+  statements: {
+    set_status: "select weft.contact_set_status($1, $2, $3) as changed",
+  },
+  async run(data, call) {
+    const set = await data.run<{ changed: boolean }>("set_status", [
+      call.callId,
+      call.target.id,
+      call.input.statusId,
+    ]);
+    return { output: { changed: set.rows[0]?.changed === true } };
+  },
+};
+
+/**
+ * A contact becomes a customer: it moves to the first status of type
+ * "customer", unless its status is of that type already. The core action a
+ * plugin calls when a deal is won (S34, D7); admitted on the same bundles as a
+ * change of status. The history row of the call keeps the status it replaced;
+ * a call that changed nothing has none, and leaves nothing to undo.
+ */
+const CONTACT_BECAME_CUSTOMER: ActionDef<NoInput, BecameCustomerOutput> = {
+  id: "core.contact.became_customer",
+  version: 1,
+  target: "contact",
+  allow: { system: [], grant: { resource: "contact", operation: "update", fields: ["status"] } },
+  undo: { kind: "inverse", action: "core.contact.status_changed@1" },
+  statements: {
+    become_customer: "select weft.contact_become_customer($1, $2) as status",
+  },
+  async run(data, call) {
+    const moved = await data.run<{ status: string | null }>("become_customer", [
+      call.callId,
+      call.target.id,
+    ]);
+    return { output: { statusId: moved.rows[0]?.status ?? null } };
+  },
+};
+
+/**
+ * A label as a statement can bind it: PostgreSQL holds no NUL in a text, so
+ * each one becomes a space, as statusLabel() makes of every control character;
+ * the database applies the rest of that rule (weft.contact_status_label()).
+ * A label written straight through the registry is kept as the form keeps it.
+ */
+function boundLabel(label: string | null): string | null {
+  return typeof label === "string" ? label.replaceAll("\u0000", " ") : label;
+}
+
+/**
+ * A person adds a status, or a sub-status, to the company: one bundle of their
+ * roles must create its label and its colour (the owner). The target is the id
+ * the seed of the input gives (contactStatusIdFromSeed()).
+ */
+const CONTACT_STATUS_CREATED: ActionDef<StatusCreation> = {
+  id: "core.contact_status.created",
+  version: 1,
+  target: "contact_status",
+  allow: {
+    system: [],
+    grant: { resource: "contact_status", operation: "create", fields: ["label", "colour"] },
+  },
+  undo: {
+    kind: "none",
+    reason:
+      "Once it exists, contacts and their history may name a status; removing one is a decision of a later slice, not a step back.",
+  },
+  statements: {
+    add_status: "select weft.contact_status_create($1, $2, $3, $4, $5, $6, $7)",
+  },
+  async run(data, call) {
+    const { seed, type, parentId, label, colour } = call.input;
+    await data.run("add_status", [
+      call.callId,
+      call.target.id,
+      seed,
+      type,
+      parentId,
+      boundLabel(label),
+      colour,
+    ]);
+    return {};
+  },
+};
+
+/** The body kept with the fact of a renamed or recoloured status: what it replaced. */
+export interface ReplacedStatus {
+  /** [label, colour]; "" for a ready status that had no label of its own. */
+  readonly previous: readonly string[];
+}
+
+/**
+ * A person renames a status, or changes its colour: one bundle of their roles
+ * must update both (the owner). The type never changes. The fact keeps the
+ * label and colour it replaced, so the inverse is this same action.
+ */
+const CONTACT_STATUS_EDITED: ActionDef<StatusEditInput> = {
+  id: "core.contact_status.changed",
+  version: 1,
+  target: "contact_status",
+  allow: {
+    system: [],
+    grant: { resource: "contact_status", operation: "update", fields: ["label", "colour"] },
+  },
+  undo: { kind: "inverse", action: "core.contact_status.changed@1" },
+  content: { keepDays: 365 },
+  statements: {
+    edit_status: "select weft.contact_status_change($1, $2, $3, $4) as previous",
+  },
+  async run(data, call) {
+    const edited = await data.run<{ previous: string[] }>("edit_status", [
+      call.callId,
+      call.target.id,
+      boundLabel(call.input.label),
+      call.input.colour,
+    ]);
+    const replaced: ReplacedStatus = { previous: edited.rows[0]?.previous ?? [] };
+    return { content: replaced };
+  },
+};
+
+/**
+ * The body kept with the fact of a move that moved a status: [direction,
+ * sibling it swapped with, position it left, position it took]. A move that
+ * changed nothing keeps no body, and leaves nothing to undo.
+ */
+export interface MovedStatus {
+  readonly previous: readonly string[];
+}
+
+/**
+ * A person moves a status one place up or down among its siblings: one bundle
+ * of their roles must update the position of every status (the owner), since
+ * the sibling moves too. The fact keeps what the move did, so the inverse is
+ * the move the other way, while the same sibling is still next to it.
+ */
+const CONTACT_STATUS_MOVED: ActionDef<StatusMoveInput, StatusMoveOutput> = {
+  id: "core.contact_status.moved",
+  version: 1,
+  target: "contact_status",
+  allow: {
+    system: [],
+    grant: { resource: "contact_status", operation: "update", fields: ["position"] },
+  },
+  undo: { kind: "inverse", action: "core.contact_status.moved@1" },
+  content: { keepDays: 365 },
+  statements: {
+    move_status: "select weft.contact_status_move($1, $2, $3) as swapped",
+  },
+  async run(data, call) {
+    const moved = await data.run<{ swapped: string[] | null }>("move_status", [
+      call.callId,
+      call.target.id,
+      call.input.direction,
+    ]);
+    const swapped = moved.rows[0]?.swapped ?? null;
+    if (swapped === null) return { output: { moved: false } };
+    const kept: MovedStatus = { previous: swapped };
+    return { output: { moved: true }, content: kept };
+  },
+};
+
 const CORE = createActionRegistry([
   INSTALLED,
   INSTALL_CODE_ISSUED,
@@ -1262,6 +1455,11 @@ const CORE = createActionRegistry([
   DISK_CAP_AUTHORISED,
   CONTACT_CREATED,
   CONTACT_NOTE_ADDED,
+  CONTACT_STATUS_CHANGED,
+  CONTACT_BECAME_CUSTOMER,
+  CONTACT_STATUS_CREATED,
+  CONTACT_STATUS_EDITED,
+  CONTACT_STATUS_MOVED,
 ]);
 
 /** A wrong password at sign-in, counted against the account (lockout.ts). */
@@ -1304,6 +1502,19 @@ export const DISK_CAP_AUTHORISED_REF = "core.disk.cap_authorised@1";
 export const CONTACT_CREATED_REF = "core.contact.created@1";
 /** A person adds a note to a contact (contacts.ts). */
 export const CONTACT_NOTE_ADDED_REF = "core.contact.note_added@1";
+/** A person sets the status of a contact (contact-statuses.ts). */
+export const CONTACT_STATUS_CHANGED_REF = "core.contact.status_changed@1";
+/**
+ * A contact moves to the first status of type "customer", unless it has one
+ * already: the core action a plugin calls when a deal is won (S34, D7).
+ */
+export const CONTACT_BECAME_CUSTOMER_REF = "core.contact.became_customer@1";
+/** A person adds a status or a sub-status (contact-statuses.ts). */
+export const CONTACT_STATUS_CREATED_REF = "core.contact_status.created@1";
+/** A person renames a status or changes its colour; the fact keeps what it replaced. */
+export const CONTACT_STATUS_EDITED_REF = "core.contact_status.changed@1";
+/** A person moves a status up or down among its siblings. */
+export const CONTACT_STATUS_MOVED_REF = "core.contact_status.moved@1";
 
 /** Enrolling the code of an authenticator app (two-factor.ts). */
 export const TWO_FACTOR_ENROLLED_REF = "core.two_factor.enrolled@1";

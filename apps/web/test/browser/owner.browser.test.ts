@@ -22,6 +22,10 @@
 // Luca Torino. (The composition of two roles, bundle by bundle, is shown on
 // contacts by packages/core/test/db/grants.db.test.ts: contacts arrive with S14.)
 //
+// Then the demo of S15: Giulia opens Anna's page and moves her to "In
+// contatto"; the badge, the history (with Giulia's name), the list and its
+// filter by status follow.
+//
 // Credentials stay out of the artefact CI keeps, pass or fail:
 // - This file is a sealed browser test (scripts/test-classes.mjs: only
 //   *.public.browser.test.ts files publish anything). run-tests.mjs runs it on
@@ -1067,6 +1071,52 @@ test.describe("contacts in a real browser", () => {
     } finally {
       await owner.close();
     }
+  });
+
+  test("moves Anna to In contatto on her page: the badge, the history with Giulia, the list and its filter follow", async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    const errors = pageErrors(page);
+    await signInGiulia(page);
+
+    // Anna, added by the test before, starts as "Nuovo".
+    await page.goto("/contacts");
+    await page.getByRole("link", { name: "Anna", exact: true }).click();
+    await expectAt(page, new RegExp(`${CONTACT_PAGE.source}$`));
+    const status = page.locator("#status");
+    await expect(status.getByRole("heading", { name: "Stato" })).toBeVisible();
+    await expect(status.locator('[data-testid="contact-status"] .badge')).toHaveText("Nuovo");
+    await expect(
+      status.getByText("Lo stato non è cambiato da quando il contatto è stato aggiunto."),
+    ).toBeVisible();
+
+    // The demo: Anna moves to "In contatto".
+    await status.getByLabel("Nuovo stato").selectOption({ label: "In contatto" });
+    await status.getByRole("button", { name: "Cambia lo stato" }).click();
+    await expectAt(page, new RegExp(`${CONTACT_PAGE.source}\\?done=status(#status)?$`));
+    await expect(page.getByText("Lo stato è stato cambiato.")).toBeVisible();
+    await expect(status.locator('[data-testid="contact-status"] .badge')).toHaveText("In contatto");
+    await expect(status.locator('[data-testid="status-history"] li')).toHaveCount(1);
+    await expect(status.locator('[data-testid="status-history"] li')).toContainText(
+      "Da Nuovo a In contatto, Giulia,",
+    );
+
+    // The list shows her status, and the filter by status finds her.
+    await page.goto("/contacts");
+    const row = page.locator(".list__item", {
+      has: page.getByRole("link", { name: "Anna", exact: true }),
+    });
+    await expect(row.locator(".badge")).toHaveText("In contatto");
+    const filters = page.locator("form.contacts__filters");
+    await filters.getByLabel("Stato", { exact: true }).selectOption({ label: "In contatto" });
+    await filters.getByRole("button", { name: "Filtra" }).click();
+    await expectAt(page, /\/contacts\?.*status=/);
+    await expect(page.getByRole("link", { name: "Anna", exact: true })).toBeVisible();
+    await filters.getByLabel("Stato", { exact: true }).selectOption({ label: "Perso" });
+    await filters.getByRole("button", { name: "Filtra" }).click();
+    await expect(page.getByRole("link", { name: "Anna", exact: true })).toHaveCount(0);
+    expectNoPageErrors(errors);
   });
 
   test("keeps a note as long as the form says, counted in characters, and an address at an accented domain in its ASCII form", async ({

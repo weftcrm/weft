@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// The contacts on the web, against a real database (slice S14): Marco, the
+// The contacts on the web, against a real database (slices S14, S15): Marco, the
 // owner, sets up the sites Milano and Torino and the team from the settings;
 // then Giulia (sales, Milano), signed in with her own session, adds Anna from
 // the form, opens her page and writes a note; Luca (sales, Torino) sees no
 // Anna in his list, finds no page at her address, and the server refuses the
 // note he sends anyway. Marco sees every contact and filters the list. Carla
 // (read only, Milano) sees the contacts of Milano and is offered no form.
+// Then (S15) Giulia moves Anna to "In contatto" from her page, and the history
+// names her; Luca's and Carla's changes are refused; the list shows each
+// contact's status and filters by it; Marco renames, recolours, moves and adds
+// statuses in Settings, and the type of a status never changes.
 //
 // People sign in for real, with the runtime role (sign-in); the contacts are
 // read and changed with the business role, which proves each session again.
@@ -32,16 +36,20 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST as authPost } from "../../app/api/auth/[...all]/route";
 import ContactPage from "../../app/contacts/[id]/page";
-import { addNoteAction, createContactAction } from "../../app/contacts/actions";
+import { addNoteAction, createContactAction, setStatusAction } from "../../app/contacts/actions";
 import NewContactPage from "../../app/contacts/new/page";
 import ContactsPage from "../../app/contacts/page";
 import {
   addPerson,
   addSite,
+  createStatusAction,
   deactivateAction,
+  editStatusAction,
+  moveStatusAction,
   setRoles,
   setSites,
 } from "../../app/settings/actions";
+import SettingsPage from "../../app/settings/page";
 import { POST as enrolForm } from "../../app/two-factor/enrol/route";
 import TwoFactorPage from "../../app/two-factor/page";
 import { closeBusinessPool, closeRuntimePool } from "../../lib/database";
@@ -217,6 +225,24 @@ async function contactNamed(name: string): Promise<string> {
     [company, name],
   );
   return found.rows[0]?.id as string;
+}
+
+/** The id of the ready status `key` of the company, read by the admin. */
+async function readyStatus(key: string): Promise<string> {
+  const found = await admin.query<{ id: string }>(
+    "select id::text from weft.contact_statuses where company_id = $1 and ready_key = $2",
+    [company, key],
+  );
+  return found.rows[0]?.id as string;
+}
+
+/** Settings as the browser holding `cookie` sees it. */
+async function settings(
+  cookie: string | undefined,
+  query: Record<string, string> = {},
+): Promise<string> {
+  as(cookie);
+  return renderToStaticMarkup(await SettingsPage({ searchParams: Promise.resolve(query) }));
 }
 
 /** Counts rows as the migration owner, past row-level security. */
@@ -637,6 +663,215 @@ describe("contacts on the web", () => {
   });
 });
 
+// The tests run in order, after those above: Anna is at Milano, Giulia's.
+describe("contact status on the web", () => {
+  it("demo: Giulia moves Anna to In contatto from her page, and the history names her; Luca cannot", async () => {
+    const fresh = await page(full.giulia, anna);
+    expectHolds(fresh, '<h2 class="room__heading" id="contact-status">Status</h2>');
+    expectHolds(fresh, '<span class="badge badge--blue">New</span>');
+    expectHolds(fresh, "The status has not changed since the contact was added.");
+    expectHolds(fresh, "Change the status");
+    const inContact = await readyStatus("in_contact");
+
+    as(full.giulia);
+    await expectEnds(setStatusAction(form({ contact: anna, status: inContact })), {
+      redirect: `/contacts/${anna}?done=status#status`,
+    });
+    const moved = await page(full.giulia, anna, { done: "status" });
+    expectHolds(moved, "The status was changed.");
+    expectHolds(moved, '<span class="badge badge--teal">In contact</span>');
+    expectHolds(moved, "From New to In contact, Giulia, ");
+    // The note form says nothing about a change of status.
+    expectLacks(moved, "The note was added.");
+
+    // In Italian: "In contatto".
+    as(full.giulia);
+    fakeRequest.headers.set("accept-language", "it");
+    const italian = renderToStaticMarkup(
+      await ContactPage({
+        params: Promise.resolve({ id: anna }),
+        searchParams: Promise.resolve({}),
+      }),
+    );
+    expectHolds(italian, '<span class="badge badge--teal">In contatto</span>');
+    expectHolds(italian, "Da Nuovo a In contatto, Giulia, ");
+
+    // Luca, at Torino: refused as for a contact that does not exist, nothing recorded.
+    const changes = "select count(*)::integer as n from weft.contact_status_changes";
+    const before = await count(changes);
+    for (const target of [anna, randomUUID()]) {
+      as(full.luca);
+      await expectEnds(setStatusAction(form({ contact: target, status: inContact })), {
+        redirect: `/contacts/${target}?status=denied#status`,
+      });
+    }
+    expect(await count(changes)).toBe(before);
+    expectHolds(await list(full.luca), "Contacts shown: 0");
+
+    const facts = await admin.query<{ action: string; n: number }>(
+      `select action_id || '@' || action_version as action, count(*)::integer as n
+         from weft.audit_facts
+        where actor_name = $1 and via = 'web' and outcome = 'succeeded'
+          and action_id = 'core.contact.status_changed'
+        group by 1`,
+      [await idOf(GIULIA.email)],
+    );
+    expect(facts.rows).toEqual([{ action: "core.contact.status_changed@1", n: 1 }]);
+  });
+
+  it("show Carla the status and its history, read only, and refuse the change she sends anyway", async () => {
+    const hers = await page(full.carla, anna);
+    expectHolds(hers, '<span class="badge badge--teal">In contact</span>');
+    expectHolds(hers, "From New to In contact, Giulia, ");
+    expectLacks(hers, "Change the status");
+    const before = await count("select count(*)::integer as n from weft.contact_status_changes");
+    as(full.carla);
+    await expectEnds(setStatusAction(form({ contact: anna, status: await readyStatus("lost") })), {
+      redirect: `/contacts/${anna}?status=denied#status`,
+    });
+    expect(await count("select count(*)::integer as n from weft.contact_status_changes")).toBe(
+      before,
+    );
+    expectHolds(
+      await page(full.carla, anna, { status: "denied" }),
+      "Your roles do not allow this. Nothing changed.",
+    );
+  });
+
+  it("refuse a status that is not one of the company's, and a form without a full session", async () => {
+    as(full.giulia);
+    await expectEnds(setStatusAction(form({ contact: anna, status: "In contatto" })), {
+      redirect: `/contacts/${anna}?status=status#status`,
+    });
+    as(full.giulia);
+    await expectEnds(setStatusAction(form({ contact: anna, status: randomUUID() })), {
+      redirect: `/contacts/${anna}?status=status#status`,
+    });
+    as(full.giulia);
+    await expectEnds(setStatusAction(form({ contact: "Anna", status: randomUUID() })), {
+      redirect: "/contacts",
+    });
+    expectHolds(
+      await page(full.giulia, anna, { status: "status" }),
+      "Choose a status from the list.",
+    );
+    const restricted = await signIn(MARCO);
+    for (const cookie of [undefined, restricted]) {
+      as(cookie);
+      const error = await setStatusAction(
+        form({ contact: anna, status: await readyStatus("lost") }),
+      ).catch((caught: unknown) => caught);
+      expect(error instanceof ForbiddenError, "refused with 403").toBe(true);
+    }
+  });
+
+  it("show each contact's status in the list and filter by it, sub-statuses included", async () => {
+    const marcoList = await list(full.marco);
+    expectHolds(marcoList, '<span class="badge badge--teal">In contact</span>');
+    expectHolds(marcoList, '<span class="badge badge--blue">New</span>');
+    const inContact = await list(full.marco, { status: await readyStatus("in_contact") });
+    expectHolds(inContact, "Contacts shown: 1");
+    expectHolds(inContact, ">Anna</a>");
+    expectHolds(inContact, "Clear the filters");
+    const fresh = await list(full.marco, { status: await readyStatus("new") });
+    expectHolds(fresh, ">Mobili Esempio</a>");
+    expectLacks(fresh, ">Anna</a>");
+    expectHolds(fresh, ">Any status</option>");
+  });
+
+  it("let Marco rename, recolour, move and add statuses in Settings, the type staying; others see no such part", async () => {
+    const inContact = await readyStatus("in_contact");
+    const offered = await settings(full.marco);
+    expectHolds(offered, '<h2 class="room__heading" id="settings-statuses">Contact statuses</h2>');
+    expectHolds(offered, "Type: Customer");
+    for (const cookie of [full.giulia, full.carla]) {
+      expectLacks(await settings(cookie), "Contact statuses");
+    }
+
+    as(full.marco);
+    await expectEnds(
+      editStatusAction(form({ status: inContact, label: "  Contattato ", colour: "amber" })),
+      { redirect: "/settings?statuses=changed#statuses" },
+    );
+    const renamed = await page(full.giulia, anna);
+    expectHolds(renamed, '<span class="badge badge--amber">Contattato</span>');
+    const type = await admin.query<{ type: string }>(
+      "select type from weft.contact_statuses where id = $1",
+      [inContact],
+    );
+    expect(type.rows).toEqual([{ type: "open" }]);
+    // An empty name gives a ready status its translated name back.
+    as(full.marco);
+    await expectEnds(editStatusAction(form({ status: inContact, label: "", colour: "teal" })), {
+      redirect: "/settings?statuses=changed#statuses",
+    });
+    expectHolds(await page(full.giulia, anna), '<span class="badge badge--teal">In contact</span>');
+
+    as(full.marco);
+    await expectEnds(
+      createStatusAction(
+        form({
+          parent: await readyStatus("lost"),
+          type: "open",
+          label: "Troppo caro",
+          colour: "red",
+        }),
+      ),
+      { redirect: "/settings?statuses=created#statuses" },
+    );
+    const added = await admin.query<{ type: string; parent: string }>(
+      "select type, parent_id::text as parent from weft.contact_statuses where label = 'Troppo caro'",
+    );
+    expect(added.rows).toEqual([{ type: "lost", parent: await readyStatus("lost") }]);
+    as(full.marco);
+    await expectEnds(
+      createStatusAction(form({ parent: "", type: "won", label: "X", colour: "red" })),
+      {
+        redirect: "/settings?statuses=type#statuses",
+      },
+    );
+
+    as(full.marco);
+    await expectEnds(moveStatusAction(form({ status: inContact, direction: "up" })), {
+      redirect: "/settings?statuses=moved#statuses",
+    });
+    const order = await admin.query<{ key: string }>(
+      `select ready_key as key from weft.contact_statuses
+        where company_id = $1 and parent_id is null order by position`,
+      [company],
+    );
+    expect(order.rows.map((row) => row.key)).toEqual(["in_contact", "new", "customer", "lost"]);
+    as(full.marco);
+    await expectEnds(moveStatusAction(form({ status: inContact, direction: "down" })), {
+      redirect: "/settings?statuses=moved#statuses",
+    });
+
+    // Giulia sends the owner's forms anyway: refused, nothing changed, no fact of hers.
+    for (const run of [
+      () => editStatusAction(form({ status: inContact, label: "Mio", colour: "red" })),
+      () => moveStatusAction(form({ status: inContact, direction: "down" })),
+      () => createStatusAction(form({ parent: "", type: "open", label: "Mio", colour: "red" })),
+    ]) {
+      as(full.giulia);
+      await expectEnds(run(), { redirect: "/settings?statuses=denied#statuses" });
+    }
+    expect(
+      await count(
+        `select count(*)::integer as n from weft.audit_facts
+          where actor_name = $1 and action_id like 'core.contact_status.%'`,
+        [await idOf(GIULIA.email)],
+      ),
+    ).toBe(0);
+    expect(
+      await count("select count(*)::integer as n from weft.contact_statuses where label = 'Mio'"),
+    ).toBe(0);
+    expectHolds(
+      await settings(full.marco, { statuses: "label" }),
+      "Write a name of at most 60 characters, on one line.",
+    );
+  });
+});
+
 /**
  * Runs `work`; once, right before a statement whose text holds `marker` goes
  * to the database, runs `run` first: something another person does between
@@ -673,3 +908,57 @@ async function beforeStatement<T>(
     spy.mockRestore();
   }
 }
+
+describe("notes on the web, for a role that adds them without reading them", () => {
+  it("shows Iva the note form on Anna's page and takes her note; a contact out of her reading and one that does not exist are refused alike", async () => {
+    const IVA = { name: "Iva", email: "iva@example.test", password: "una password per Iva" };
+    const role = await admin.query<{ id: string }>(
+      "insert into weft.roles (company_id, name) values ($1, 'Accoglienza') returning id::text",
+      [company],
+    );
+    const roleId = role.rows[0]?.id as string;
+    for (const [operation, fields] of [
+      ["read", "{name}"],
+      ["update", "{notes}"],
+    ] as const) {
+      await admin.query(
+        `insert into weft.role_grants (company_id, role_id, resource, operation, fields, scope)
+         values ($1, $2, 'contact', $3, $4, 'site')`,
+        [company, roleId, operation, fields],
+      );
+    }
+    as(full.marco);
+    await expectEnds(addPerson(form({ ...IVA, confirm: IVA.password })), {
+      redirect: "/settings?done=person#team",
+    });
+    const id = await idOf(IVA.email);
+    as(full.marco);
+    await expectEnds(setRoles(form({ person: id, role: roleId })), {
+      redirect: "/settings?done=roles#team",
+    });
+    as(full.marco);
+    await expectEnds(setSites(form({ person: id, site: sites.Milano as string })), {
+      redirect: "/settings?done=sites#team",
+    });
+    full.iva = await signIn(IVA);
+
+    const annaForIva = await page(full.iva, anna);
+    expectHolds(annaForIva, "Add the note");
+    expectLacks(annaForIva, "Asked for a quote.");
+    const before = await count("select count(*)::integer as n from weft.notes");
+    as(full.iva);
+    await expectEnds(addNoteAction(form({ contact: anna, body: "Richiamare lunedì." })), {
+      redirect: `/contacts/${anna}?done=noted#notes`,
+    });
+    expect(await count("select count(*)::integer as n from weft.notes")).toBe(before + 1);
+
+    const mobili = await contactNamed("Mobili Esempio");
+    for (const target of [mobili, randomUUID()]) {
+      as(full.iva);
+      await expectEnds(addNoteAction(form({ contact: target, body: "Negata." })), {
+        redirect: `/contacts/${target}?error=denied#notes`,
+      });
+    }
+    expect(await count("select count(*)::integer as n from weft.notes")).toBe(before + 1);
+  });
+});

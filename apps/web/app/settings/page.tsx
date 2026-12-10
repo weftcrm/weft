@@ -5,8 +5,10 @@
 // password (S09), which needs it (a full session without one, S11, gets a link
 // to turn it on instead); and for the owner, the thresholds of the lock and the
 // accounts locked now, each with an unlock button (S09); and, to whom reads the
-// disk cap (the owner), the disk space of the instance (disk.tsx, S13). The forms are in actions.ts; the page shows a refused
-// form again with a fixed reason, never with a value typed.
+// disk cap (the owner), the disk space of the instance (disk.tsx, S13); and, to
+// whom manages them (the owner), the statuses of the contacts (statuses.tsx,
+// S15). The forms are in actions.ts; the page shows a refused form again with a
+// fixed reason, never with a value typed.
 import {
   LOCKOUT_BOUNDS,
   type LockedAccount,
@@ -37,6 +39,7 @@ import { FormError, Input } from "../../ui/input";
 import { Room } from "../../ui/room";
 import { changeOwnPasswordAction, changeThresholdsAction, unlockAction } from "./actions";
 import { DiskSection, readDiskFor } from "./disk";
+import { readStatusesFor, StatusesSection } from "./statuses";
 import { readTeamFor, TeamSection } from "./team";
 
 export const dynamic = "force-dynamic";
@@ -227,6 +230,7 @@ export default async function SettingsPage({
   const { full, secondFactor, person, overview } = await signedIn();
   const team = person === undefined ? undefined : await readTeamFor(person);
   const disk = person === undefined ? undefined : await readDiskFor(person);
+  const statuses = person === undefined ? undefined : await readStatusesFor(person);
   const language: readonly Block<MessageKey>[] = [
     {
       component: "field",
@@ -267,6 +271,9 @@ export default async function SettingsPage({
       )}
       {disk === undefined ? null : (
         <DiskSection t={t} view={disk} answer={query.disk} locale={locale} />
+      )}
+      {statuses === undefined ? null : (
+        <StatusesSection t={t} statuses={statuses} answer={query.statuses} />
       )}
       {team === undefined ? null : (
         <TeamSection
