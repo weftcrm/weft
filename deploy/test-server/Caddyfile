@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# The edge proxy of the test server (S13): it terminates TLS and passes every
+# request to the app with the client's address and the edge's secret, both
+# set here, replacing anything the client sent (S12). WEFT_EDGE_TLS is an
+# email address for certificates from Let's Encrypt, or "internal" for
+# Caddy's own local authority (CI only).
+{
+	admin off
+}
+
+{$WEFT_SITE_ADDRESS} {
+	tls {$WEFT_EDGE_TLS}
+	encode zstd gzip
+	reverse_proxy app:3000 {
+		header_up X-Weft-Client-Ip {remote_host}
+		header_up X-Weft-Edge-Secret {$WEFT_EDGE_SECRET}
+	}
+}

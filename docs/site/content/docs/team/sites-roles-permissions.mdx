@@ -22,6 +22,8 @@ Depending on your roles, the same part offers the forms to:
 
 A new person has no role and no site, so they see no company data until someone gives them some. They can still sign in with the first password, use their own settings, such as the language, and set up two-step sign-in.
 
+When Weft has reached its disk cap, it refuses every change of the team and says so, except deactivating a person and resetting their two-step sign-in, so the owner can still shut an account out; the owner can authorise a larger cap (see [Disk space](/docs/self-hosting/docker-compose#disk-space)).
+
 Weft refuses a change of the team that would leave the company without an active owner who has set up two-step sign-in. The first owner sets it up at the first sign-in after setup, since the role **Owner** requires it.
 
 Every change is an action, done in the name of the person who made it, and recorded in the action log.

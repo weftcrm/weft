@@ -370,3 +370,72 @@ jobs:
             exit 1
           fi
           echo "The trusted probe passed: every approved public browser test passed."
+
+  # S13: a fresh install of the test server from deploy/test-server/install.sh
+  # (PostgreSQL 19, the app and its Caddy edge, with Docker Compose), then the
+  # check of the installed instance (apps/web/test/install/check-installed.ts):
+  # the S12 refusal on that topology and the disk cap. install.sh makes the
+  # secrets of this run itself, in a root-only file, and never prints them.
+  # First, with the disk filled to less free space than the cap, the install
+  # must refuse before it starts or changes anything.
+  install:
+    name: Test server install
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      WEFT_SITE_ADDRESS: weft.test
+      WEFT_EDGE_TLS: internal
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Name the test site on this runner
+        run: echo "127.0.0.1 $WEFT_SITE_ADDRESS" | sudo tee -a /etc/hosts
+      - name: The install refuses a disk with less free space than the cap
+        run: |
+          set -euo pipefail
+          root="$(docker info --format '{{.DockerRootDir}}')"
+          avail="$(df -B1 --output=avail "$root" | tail -n 1 | tr -d ' ')"
+          sudo fallocate -l "$((avail - 3000000000))" "$root/../weft-ballast"
+          code=0
+          sudo WEFT_SITE_ADDRESS="$WEFT_SITE_ADDRESS" WEFT_EDGE_TLS="$WEFT_EDGE_TLS" \
+            deploy/test-server/install.sh 2>"$RUNNER_TEMP/refused.txt" || code=$?
+          sudo rm -f "$root/../weft-ballast"
+          cat "$RUNNER_TEMP/refused.txt"
+          test "$code" -ne 0
+          grep -q "refused: the disk that holds" "$RUNNER_TEMP/refused.txt"
+          sudo test ! -e /opt/weft
+          test -z "$(docker ps --all --quiet --filter label=com.docker.compose.project=weft)"
+      - name: Install from the script
+        run: |
+          sudo WEFT_SITE_ADDRESS="$WEFT_SITE_ADDRESS" WEFT_EDGE_TLS="$WEFT_EDGE_TLS" \
+            WEFT_COMPOSE_EXTRA="$GITHUB_WORKSPACE/deploy/test-server/compose.ci.yaml" \
+            deploy/test-server/install.sh
+      # Caddy's local authority signs the edge's certificate in CI; the check
+      # trusts it, so every request it sends verifies the certificate.
+      - name: Trust the edge's local authority
+        run: |
+          for attempt in $(seq 1 30); do
+            if sudo docker cp weft-edge-1:/data/caddy/pki/authorities/local/root.crt "$RUNNER_TEMP/weft-edge-root.crt" 2>/dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "the edge has no local authority"
+          exit 1
+      - name: Check the installed instance
+        working-directory: apps/web
+        run: sudo NODE_EXTRA_CA_CERTS="$RUNNER_TEMP/weft-edge-root.crt" "$(command -v node)" test/install/check-installed.ts
+      - name: The instance after the check
+        if: ${{ !cancelled() }}
+        run: |
+          sudo docker compose --project-name weft --env-file /opt/weft/weft.env -f /opt/weft/compose.yaml ps --all || true
+          sudo docker system df || true
+          systemctl list-timers weft-disk.timer --no-pager || true
+          sudo docker compose --project-name weft --env-file /opt/weft/weft.env -f /opt/weft/compose.yaml logs --no-color --tail 50 app edge || true

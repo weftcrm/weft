@@ -1,0 +1,364 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// The check of an instance installed by deploy/test-server/install.sh (S13),
+// run by CI on a Linux runner right after a fresh install, as root, from
+// apps/web:
+//
+//   sudo NODE_EXTRA_CA_CERTS=<the edge's root certificate> node test/install/check-installed.ts
+//
+// It reads the settings of WEFT_HOME/weft.env (/opt/weft by default) and
+// never prints a value of them. It reaches the database on the runner's
+// loopback (deploy/test-server/compose.ci.yaml) and the app only through the
+// edge, over HTTPS, as people do. It checks, in order:
+//
+// 1. the fixture loads again without a second company or installation;
+// 2. the S12 refusal on the installed topology: the app's port is not
+//    published, a request that bypasses the edge gets 403 with no secret and
+//    with a wrong one, while the edge answers, replacing a secret the client
+//    sends, and sends plain HTTP to HTTPS;
+// 3. the disk cap: the instance, filled to its 5 GB cap with a file in its
+//    files volume, refuses new records and uploads with a clear message,
+//    while reads and sign-in go on; filled beyond its reserved margin, it
+//    refuses sign-in too and still reads; no measurement raises the cap; the
+//    logs are bounded; once the owner authorises a larger cap, growth resumes.
+//
+// It is not a test file of any class (scripts/test-classes.mjs): it needs the
+// installed instance, which only the CI job "install" has.
+import { execFileSync, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { readFileSync, rmSync } from "node:fs";
+import { connect } from "node:net";
+import {
+  ActionDeniedError,
+  assertDiskAdmits,
+  authoriseDiskCap,
+  BUSINESS_ROLE,
+  createOwner,
+  createPool,
+  createSite,
+  DISK_DEFAULTS,
+  DiskCapReachedError,
+  issueInstallCode,
+  type PersonActor,
+  readDiskBudget,
+} from "@weft/core";
+import { openFullSession, type TestDatabase } from "@weft/core/testing";
+import { hashPassword } from "better-auth/crypto";
+import pg from "pg";
+
+const HOME = process.env.WEFT_HOME ?? "/opt/weft";
+const ENV_FILE = `${HOME}/weft.env`;
+const DB_PORT = 55432;
+const OWNER = { name: "Marco", email: "marco@bottega-esempio.example" };
+
+function settings(): Record<string, string> {
+  const values: Record<string, string> = {};
+  for (const line of readFileSync(ENV_FILE, "utf8").split("\n")) {
+    const at = line.indexOf("=");
+    if (at > 0) values[line.slice(0, at)] = line.slice(at + 1);
+  }
+  return values;
+}
+
+const env = settings();
+function need(key: string): string {
+  const value = env[key];
+  if (value === undefined || value === "") throw new Error(`${ENV_FILE} has no ${key}`);
+  return value;
+}
+
+const SITE = need("WEFT_SITE_ADDRESS");
+const BASE = `https://${SITE}`;
+const COMPANY = need("WEFT_COMPANY_ID");
+const url = (role: string, password: string) =>
+  `postgres://${role}:${password}@127.0.0.1:${DB_PORT}/weft`;
+const ADMIN_URL = url("postgres", need("POSTGRES_PASSWORD"));
+
+let step = 0;
+function ok(what: string): void {
+  step += 1;
+  console.log(`ok ${step}: ${what}`);
+}
+
+function check(condition: boolean, what: string): void {
+  if (!condition) throw new Error(`not ok: ${what}`);
+}
+
+function compose(...args: string[]): string {
+  return execFileSync(
+    "docker",
+    [
+      "compose",
+      "--project-name",
+      "weft",
+      "--env-file",
+      ENV_FILE,
+      "-f",
+      `${HOME}/compose.yaml`,
+      "-f",
+      `${HOME}/compose.override.yaml`,
+      ...args,
+    ],
+    { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+  );
+}
+
+/** The status of a request from inside the edge's container straight to the app. */
+function direct(headers: string[] = []): string {
+  try {
+    compose(
+      "exec",
+      "-T",
+      "edge",
+      "wget",
+      "-S",
+      "-q",
+      "-O",
+      "/dev/null",
+      ...headers.flatMap((header) => ["--header", header]),
+      "http://app:3000/stato",
+    );
+    return "200";
+  } catch (error) {
+    const output = String((error as { stderr?: unknown }).stderr ?? "");
+    return /HTTP\/1\.[01] (\d{3})/.exec(output)?.[1] ?? "no answer";
+  }
+}
+
+/** Whether something listens on the runner's loopback at `port`. */
+function listens(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = connect({ host: "127.0.0.1", port });
+    socket.once("connect", () => {
+      socket.destroy();
+      resolve(true);
+    });
+    socket.once("error", () => resolve(false));
+  });
+}
+
+/** A sign-in over HTTPS through the edge, as the browser sends it; its status. */
+async function signIn(password: string): Promise<number> {
+  const response = await fetch(`${BASE}/api/auth/sign-in/email`, {
+    method: "POST",
+    headers: { origin: BASE, "content-type": "application/json" },
+    body: JSON.stringify({ email: OWNER.email, password }),
+  });
+  await response.body?.cancel();
+  return response.status;
+}
+
+async function status(path: string, init?: RequestInit): Promise<number> {
+  const response = await fetch(`${BASE}${path}`, init);
+  await response.body?.cancel();
+  return response.status;
+}
+
+/** Runs the server's measurement; its exit status (0 ok, 10 alert, 11 full, 12 beyond). */
+function measure(): number {
+  const run = spawnSync(`${HOME}/weft-disk.sh`, ["measure"], { encoding: "utf8" });
+  process.stdout.write(run.stdout);
+  if (run.status === 1 || run.status === null) {
+    throw new Error(`the measurement failed: ${run.stderr}`);
+  }
+  return run.status;
+}
+
+interface Budget {
+  status: string;
+  cap: number;
+  used: number;
+}
+
+async function budget(admin: pg.Client): Promise<Budget> {
+  const result = await admin.query<{ status: string; cap: string; used: string }>(
+    `select weft.disk_status(b) as status, b.cap_bytes::text as cap, b.used_bytes::text as used
+       from weft_meta.disk_budget b`,
+  );
+  const row = result.rows[0];
+  if (row === undefined) throw new Error("no disk budget");
+  return { status: row.status, cap: Number(row.cap), used: Number(row.used) };
+}
+
+const filesDir = execFileSync(
+  "docker",
+  ["volume", "inspect", "weft_files", "--format", "{{.Mountpoint}}"],
+  { encoding: "utf8" },
+).trim();
+const fills: string[] = [];
+
+/** Adds `bytes` to the files volume, as uploads would. */
+function fill(bytes: number): void {
+  const file = `${filesDir}/check-fill-${fills.length}`;
+  execFileSync("fallocate", ["-l", String(bytes), file]);
+  fills.push(file);
+}
+
+async function refusal(work: () => Promise<unknown>): Promise<unknown> {
+  try {
+    await work();
+  } catch (error) {
+    return error;
+  }
+  return undefined;
+}
+
+async function main(): Promise<void> {
+  const admin = new pg.Client({ connectionString: ADMIN_URL });
+  await admin.connect();
+  const runtime = createPool(url("weft_runtime", need("WEFT_RUNTIME_PASSWORD")));
+  const business = createPool(url("weft_business", need("WEFT_BUSINESS_PASSWORD")), {
+    role: BUSINESS_ROLE,
+  });
+  try {
+    // 1. The fixture, loaded again.
+    const again = compose(
+      "run",
+      "--rm",
+      "--no-deps",
+      "-T",
+      "--workdir",
+      "/srv/weft/packages/core",
+      "app",
+      "node",
+      "src/cli.ts",
+      "load-fixture",
+    );
+    check(again.includes("company kept, installation kept"), "the fixture keeps what it loaded");
+    const counts = await admin.query<{ companies: number; installed: number }>(
+      `select (select count(*)::int from weft.companies) as companies,
+              (select count(*)::int from weft.audit_facts where action_id = 'core.system.installed') as installed`,
+    );
+    check(
+      counts.rows[0]?.companies === 1 && counts.rows[0]?.installed === 1,
+      "one company and one installation after two loads",
+    );
+    ok("the fixture loads again and keeps the one company and the one installation");
+
+    // 2. The topology: only the edge answers (S12).
+    check(!(await listens(3000)), "nothing listens on the app's port on the host");
+    check(direct() === "403", "a request to the app without the edge's secret gets 403");
+    check(
+      direct(["x-weft-edge-secret: not-the-secret-of-this-instance-0000"]) === "403",
+      "a request to the app with a wrong secret gets 403",
+    );
+    ok("the app refuses every request that bypasses the edge (403), and its port is closed");
+    check((await status("/stato")) === 200, "the status page answers through the edge");
+    check(
+      (await status("/stato", {
+        headers: { "x-weft-edge-secret": "sent-by-the-client", "x-weft-client-ip": "192.0.2.1" },
+      })) === 200,
+      "the edge replaces the secret a client sends",
+    );
+    const plain = await fetch(`http://${SITE}/stato`, { redirect: "manual" });
+    await plain.body?.cancel();
+    check(
+      plain.status >= 300 &&
+        plain.status < 400 &&
+        plain.headers.get("location")?.startsWith(BASE) === true,
+      "plain HTTP goes to HTTPS",
+    );
+    ok("the edge answers over HTTPS, sends HTTP there, and replaces the secret a client sends");
+
+    // The owner, created with an install code as on the setup page.
+    const password = `check-${randomUUID()}`;
+    const code = await issueInstallCode(runtime, COMPANY);
+    const ownerId = await createOwner(runtime, COMPANY, { code, ...OWNER }, () =>
+      hashPassword(password),
+    );
+    check((await signIn(password)) === 200, "the owner signs in through the edge");
+    const session = await openFullSession({ adminUrl: ADMIN_URL } as TestDatabase, ownerId);
+    const owner: PersonActor = { kind: "user", id: ownerId, session };
+    await createSite(business, COMPANY, owner, "Milano");
+    ok("the owner signs in over HTTPS and adds a site");
+
+    // 3. The disk cap.
+    check([0, 10].includes(measure()), "the fresh instance is below its cap");
+    let now = await budget(admin);
+    check(now.cap === DISK_DEFAULTS.capBytes, "the cap starts at 5 GB");
+    check(now.used < now.cap, "the fresh instance uses less than its cap");
+    ok(`the fresh instance uses ${now.used} bytes of its cap of ${now.cap}`);
+
+    fill(now.cap - now.used + 20_000_000);
+    check(measure() === 11, "the measurement says the cap is reached");
+    now = await budget(admin);
+    check(now.status === "full" && now.used >= now.cap, "the instance is at its 5 GB cap");
+    const record = await refusal(() => createSite(business, COMPANY, owner, "Torino"));
+    check(
+      record instanceof ActionDeniedError && record.reason === "disk",
+      "a new record is refused for the disk",
+    );
+    console.log(`   new record: ${(record as Error).message}`);
+    const upload = await refusal(() => assertDiskAdmits(runtime, "upload"));
+    check(
+      upload instanceof DiskCapReachedError && /the disk cap is reached/.test(upload.message),
+      "an upload is refused with a clear message",
+    );
+    console.log(`   upload: ${(upload as Error).message}`);
+    check((await status("/stato")) === 200, "pages still read through the edge");
+    check(
+      (await readDiskBudget(business, COMPANY, owner)).status === "full",
+      "the owner still reads",
+    );
+    check((await signIn(password)) === 200, "sign-in goes on at the cap");
+    ok("at 5 GB new records and uploads are refused with a clear message; reads and sign-in go on");
+
+    fill(DISK_DEFAULTS.reserveBytes + 20_000_000);
+    check(measure() === 12, "the measurement says the reserved margin is used up");
+    now = await budget(admin);
+    check(now.status === "beyond_reserve", "the instance is beyond its reserved margin");
+    const growth = await refusal(() => assertDiskAdmits(runtime, "sign_in"));
+    check(
+      growth instanceof DiskCapReachedError && /reserved margin are used up/.test(growth.message),
+      "growth of sign-in is refused with a clear message",
+    );
+    console.log(`   sign-in growth: ${(growth as Error).message}`);
+    check((await signIn(password)) !== 200, "a sign-in that would add a session is refused");
+    check((await status("/stato")) === 200, "pages still read beyond the margin");
+    check(
+      (await readDiskBudget(business, COMPANY, owner)).status === "beyond_reserve",
+      "the owner still reads beyond the margin",
+    );
+    ok("beyond the reserved margin every growth is refused, sign-in included; reads go on");
+
+    check((await budget(admin)).cap === DISK_DEFAULTS.capBytes, "no measurement raised the cap");
+    ok("the cap is still 5 GB: no measurement raised it");
+
+    for (const container of compose("ps", "--all", "--quiet").split("\n").filter(Boolean)) {
+      const config = JSON.parse(
+        execFileSync(
+          "docker",
+          ["inspect", "--format", "{{json .HostConfig.LogConfig}}", container],
+          { encoding: "utf8" },
+        ),
+      ) as { Type: string; Config: Record<string, string> };
+      check(
+        config.Type === "json-file" &&
+          config.Config["max-size"] === "10m" &&
+          config.Config["max-file"] === "3",
+        "every container keeps at most 3 log files of 10 MB",
+      );
+    }
+    ok("the logs of every container are bounded to 3 files of 10 MB");
+
+    const larger = 8_000_000_000;
+    check(
+      (await authoriseDiskCap(business, COMPANY, owner, larger)).ok,
+      "the owner authorises a larger cap",
+    );
+    check((await budget(admin)).cap === larger, "the cap is the one the owner authorised");
+    check([0, 10].includes(measure()), "the measurement admits growth again");
+    await createSite(business, COMPANY, owner, "Torino");
+    await assertDiskAdmits(runtime, "upload");
+    check((await signIn(password)) === 200, "sign-in adds a session again");
+    ok("after the owner's authorisation of a larger cap, growth resumes");
+  } finally {
+    for (const file of fills) rmSync(file, { force: true });
+    await runtime.end();
+    await business.end();
+    await admin.end();
+  }
+  measure();
+  console.log(`The installed instance passed ${step} checks.`);
+}
+
+await main();

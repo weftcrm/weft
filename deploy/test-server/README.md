@@ -1,0 +1,139 @@
+# Test server: install with Docker Compose
+
+This folder installs Weft on one Linux server with Docker Compose: PostgreSQL 19, the Weft app, the Caddy edge proxy in front of it, and the `work` command once mail is set up. It is the setup of the test server (slice S13). CI runs the same install on a fresh Linux runner in every pull request (job "Test server install" in `.github/workflows/ci.yml`).
+
+The public page [Install with Docker Compose](../../docs/site/content/docs/self-hosting/docker-compose.mdx) describes the same setup for any administrator.
+
+| File                                   | What it is                                                      |
+| -------------------------------------- | --------------------------------------------------------------- |
+| `install.sh`                           | The install, and every upgrade. Run as root.                    |
+| `compose.yaml`                         | The services: `db`, `app`, `edge`, and `work` (profile `mail`). |
+| `Caddyfile`                            | The edge: TLS, and the two headers the app trusts (S12).        |
+| `Dockerfile`                           | The app's image, built from the checkout.                       |
+| `weft-disk.sh`                         | Measures what Weft uses on the disk and records it.             |
+| `weft-disk.service`, `weft-disk.timer` | Run the measurement every 5 minutes.                            |
+| `compose.ci.yaml`                      | CI only. Never on a server.                                     |
+
+## Before you start
+
+Check each point. Stop and ask the owner when one fails.
+
+1. **The server.** Ubuntu 24.04 or Debian 12, with root access (sudo). One server for one Weft instance.
+2. **The tools.** Docker Engine with the Compose plugin (`docker compose version` answers), plus `git`, `curl`, `python3` and `openssl`. Install them from the distribution or from Docker's own repository.
+3. **Free disk.** At least 5 GB free on the disk that holds Docker's data (`docker info --format '{{.DockerRootDir}}'`, usually `/var/lib/docker`). Check with `df -h /var/lib/docker`. The install refuses to start with less, and changes nothing.
+4. **Ports.** Ports 80 and 443 are free on the server (`ss -ltn 'sport = :80 or sport = :443'` prints no listener) and open in the firewall, for TCP.
+5. **The host name.** A DNS record (A, and AAAA if the server has IPv6) points the host name at the server's address. If the domain is on Cloudflare, the record must be **DNS only**, not proxied (grey cloud). The edge needs the client's real address and must obtain its own certificate from Let's Encrypt.
+6. **An email address for Let's Encrypt.** The owner chooses it. Let's Encrypt sends notices about the certificate there.
+
+## Install
+
+Run as root, from a checkout of the repository at the commit to install (`main` unless the owner says otherwise):
+
+```sh
+git clone https://github.com/weftcrm/weft.git /opt/weft-src
+cd /opt/weft-src
+sudo WEFT_SITE_ADDRESS=<host name> WEFT_EDGE_TLS=<email for Let's Encrypt> deploy/test-server/install.sh
+```
+
+The install:
+
+1. checks the tools and the free disk, and refuses before it starts anything when the disk has less free space than the cap of 5 GB;
+2. writes the settings to `/opt/weft/weft.env`, readable by root only, with new random database passwords, `WEFT_AUTH_SECRET`, `WEFT_EDGE_SECRET` and a new `WEFT_COMPANY_ID`. A later run keeps every value already there. No value is printed;
+3. builds the app's image, then removes the build cache and the image it replaces, which would count in the disk cap;
+4. starts PostgreSQL, creates the four roles and the database (`provision`), sets the roles' passwords, applies the migrations (`migrate`) and loads the test fixture, the example company "Bottega Esempio" (`load-fixture`). Loading it again keeps the company and its installation;
+5. starts the app and the edge, and checks that the app answers 403 to a request that bypasses the edge;
+6. installs the systemd timer `weft-disk.timer` and records a first disk measurement.
+
+It ends with `install: Weft runs at https://<host name>`. Any other end is a failure: read the line before it.
+
+Check from any computer:
+
+```sh
+curl -sS -o /dev/null -w '%{http_code}\n' https://<host name>/stato
+```
+
+It prints `200`. The first request can take a few seconds while the edge obtains its certificate.
+
+## The first owner
+
+Create an install code and give it to the owner only. It shows once, in a terminal, and the command refuses to run when its output goes to a file or a pipe:
+
+```sh
+sudo docker compose --project-name weft --env-file /opt/weft/weft.env -f /opt/weft/compose.yaml \
+  exec --workdir /srv/weft/packages/core app node src/cli.ts install-code
+```
+
+The owner opens `https://<host name>/setup`, types the code, and creates their account and their two-step sign-in. Clear the terminal afterwards. The code is valid 24 hours; a new one cancels the previous one.
+
+## Mail
+
+Without mail settings the `work` command does not run, and Weft sends no mail: no password reset links, no notices of blocked accounts. To turn mail on, **the owner** edits `/opt/weft/weft.env` (`sudoedit /opt/weft/weft.env`) and adds:
+
+```sh
+WEFT_SMTP_HOST=
+WEFT_SMTP_PORT=
+WEFT_SMTP_USER=
+WEFT_SMTP_PASSWORD=
+WEFT_SMTP_FROM=
+WEFT_MAIL_ALLOWLIST=
+```
+
+Take the host, port, user and password from the mail provider's SMTP settings; for a provider that authenticates with an API key, `WEFT_SMTP_PASSWORD` holds that key. `WEFT_SMTP_FROM` is an address of a domain the provider has verified. `WEFT_MAIL_ALLOWLIST` lists, separated by commas, the only addresses Weft may write to. The owner types the password; never copy it into a chat, a ticket or a log. Then run the install again (it keeps everything else): it starts `work`.
+
+## Disk space
+
+Weft may use at most **5 GB** of the disk: its cap. What counts is the images and the containers' own layers, Docker's build cache, the database volume, the files volume (with the edge's certificates) and the container logs. The timer measures them every 5 minutes and records them in the database, which enforces the cap:
+
+- from the **alert** (the setting `WEFT_DISK_ALERT_BYTES` in `weft.env`, 4 GB unless changed), the owner sees a warning in Settings, under Disk space;
+- at the **cap**, Weft refuses new records and uploads with a clear message. Reading and signing in go on, and so do the owner's deactivation of a person and reset of their two-step sign-in;
+- beyond the cap and a **reserved margin** of 250 MB kept for signing in, Weft refuses every growth, signing in included. Reading goes on.
+
+The cap never grows by itself. Only the owner raises it, in Settings, under Disk space, and only to what the disk holds by the latest measurement. Every container keeps at most 3 log files of 10 MB.
+
+Each measurement ends with a status: 0 below the alert, 10 past the alert, 11 at the cap, 12 beyond the margin. A non-zero status shows in `systemctl --failed`, and in the journal:
+
+```sh
+sudo systemctl status weft-disk.service
+sudo journalctl -t weft-disk -u weft-disk.service --since today
+```
+
+To measure now: `sudo /opt/weft/weft-disk.sh measure`.
+
+## Upgrade
+
+```sh
+cd /opt/weft-src && git pull
+sudo deploy/test-server/install.sh
+```
+
+The install keeps the settings and the data, rebuilds the app, and applies the new migrations. It refuses to start when the disk has less than 5 GB free, also on an upgrade.
+
+## Stop, start, remove
+
+The compose command, the same every time:
+
+```sh
+alias weft-compose='sudo docker compose --project-name weft --env-file /opt/weft/weft.env -f /opt/weft/compose.yaml'
+weft-compose ps          # what runs
+weft-compose logs app    # the app's log
+weft-compose stop        # stop, keeping everything
+weft-compose start       # start again
+```
+
+`weft-compose down` removes the containers and keeps the data. **`weft-compose down --volumes` deletes the database and the files for good:** run it only when the owner asks, in writing.
+
+## Settings in `/opt/weft/weft.env`
+
+Never print this file, and never copy a value out of it. The names:
+
+| Name                                                                                              | What it is                                      | Written by                    |
+| ------------------------------------------------------------------------------------------------- | ----------------------------------------------- | ----------------------------- |
+| `POSTGRES_PASSWORD`                                                                               | the database superuser's password               | the install                   |
+| `WEFT_MIGRATOR_PASSWORD`, `WEFT_RUNTIME_PASSWORD`, `WEFT_BUSINESS_PASSWORD`, `WEFT_JOBS_PASSWORD` | the passwords of Weft's four roles              | the install                   |
+| `WEFT_AUTH_SECRET`                                                                                | signs sessions; changing it signs everyone out  | the install                   |
+| `WEFT_EDGE_SECRET`                                                                                | the secret the edge adds to every request (S12) | the install                   |
+| `WEFT_COMPANY_ID`                                                                                 | the company of this instance; not a secret      | the install                   |
+| `WEFT_SITE_ADDRESS`                                                                               | the host name                                   | the install, from the command |
+| `WEFT_EDGE_TLS`                                                                                   | the email for Let's Encrypt                     | the install, from the command |
+| `WEFT_DISK_ALERT_BYTES`                                                                           | the disk alert, in bytes; below the cap         | the install (4000000000)      |
+| `WEFT_SMTP_*`, `WEFT_MAIL_ALLOWLIST`                                                              | mail                                            | the owner                     |

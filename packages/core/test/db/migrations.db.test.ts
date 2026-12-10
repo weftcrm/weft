@@ -19,6 +19,7 @@ const SHIPPED = [
   "0011_grants",
   "0012_grants_followup",
   "0013_required_second_factor",
+  "0014_disk_budget",
 ];
 
 const databases: TestDatabase[] = [];

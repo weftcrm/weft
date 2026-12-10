@@ -78,4 +78,9 @@ export const MIGRATIONS: readonly MigrationEntry[] = Object.freeze([
     name: "0013_required_second_factor",
     checksum: "f667b0153b87e527d0b6cde26a2d8f00e1dcf8e07131cf961b2362c02daa052e",
   },
+  {
+    version: 14,
+    name: "0014_disk_budget",
+    checksum: "d187979f317e0f47cc2c0b14940208fb49f25f99d70a820265898fa6e972e473",
+  },
 ]);

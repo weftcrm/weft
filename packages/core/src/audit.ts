@@ -98,6 +98,7 @@ export class ActionDeniedError extends Error {
       target: "the target is not a record of the kind the action applies to",
       actor: "the action does not allow this actor",
       database: "the registry of the database does not admit the call",
+      disk: "the disk cap of the instance is reached, and only the owner can authorise a larger one",
     };
     const name = parseActionRef(action) === undefined ? "an action" : `action ${action}`;
     super(`denied ${name}: ${why[reason]}`);
@@ -287,7 +288,9 @@ async function record(
 /**
  * Refuses a call the registry of the database does not admit, before its
  * handler runs. A person's session is proved first, in the same transaction:
- * the database admits a person's call only for the person it proved.
+ * the database admits a person's call only for the person it proved. An
+ * admitted call is then refused when it would grow an instance at its disk
+ * cap (admitGrowth).
  */
 async function admit(client: pg.ClientBase, actor: Actor, action: ActionInfo, target: Target) {
   try {
@@ -299,25 +302,59 @@ async function admit(client: pg.ClientBase, actor: Actor, action: ActionInfo, ta
         target.kind,
         target.id,
       ]);
-      return;
+    } else {
+      await client.query("select weft.admit_action($1, $2, $3, $4, $5, $6)", [
+        actor.kind,
+        actorName(actor),
+        action.id,
+        action.version,
+        target.kind,
+        target.id,
+      ]);
     }
-    await client.query("select weft.admit_action($1, $2, $3, $4, $5, $6)", [
-      actor.kind,
-      actorName(actor),
-      action.id,
-      action.version,
-      target.kind,
-      target.id,
-    ]);
   } catch (error) {
     if ((error as { code?: unknown }).code === "42501") {
       throw new ActionDeniedError(action.ref, "database");
     }
     throw error;
   }
+  await admitGrowth(client, action);
 }
 
-/** Runs `work`, and turns a refusal of the database (42501) into a denial of `action`. */
+/** The SQLSTATEs of a refusal of the disk cap (migration 0014): full, and beyond the reserved margin. */
+export const DISK_REFUSALS: readonly string[] = Object.freeze(["WFD01", "WFD02"]);
+
+/** Whether `error` is the database refusing growth at the disk cap. */
+export function isDiskRefusal(error: unknown): boolean {
+  const code = (error as { code?: unknown } | undefined)?.code;
+  return typeof code === "string" && DISK_REFUSALS.includes(code);
+}
+
+/**
+ * After the registry admitted a call: refuses it (denied, "disk") when it would
+ * grow an instance that has reached its disk cap (S13). The database applies
+ * the same check again when the call opens its attempt.
+ */
+async function admitGrowth(client: pg.ClientBase, action: ActionInfo): Promise<void> {
+  // A database before migration 0014 keeps no disk budget, so it has no cap
+  // to apply (the tests of earlier migrations run calls on one). Asked
+  // without an error, which would end the transaction of the call.
+  const budget = await client.query<{ present: boolean }>(
+    "select pg_catalog.to_regprocedure('weft.disk_admits_action(text)') is not null as present",
+  );
+  if (budget.rows[0]?.present !== true) return;
+  try {
+    await client.query("select weft.disk_admits_action($1)", [action.id]);
+  } catch (error) {
+    if (isDiskRefusal(error)) throw new ActionDeniedError(action.ref, "disk");
+    throw error;
+  }
+}
+
+/**
+ * Runs `work`, and turns a refusal of the database (42501) into a denial of
+ * `action`, and a refusal of the disk cap into a denial for that reason.
+ */
 async function deniedOnRefusal(action: ActionInfo, work: () => Promise<unknown>): Promise<void> {
   try {
     await work();
@@ -325,6 +362,7 @@ async function deniedOnRefusal(action: ActionInfo, work: () => Promise<unknown>)
     if ((error as { code?: unknown }).code === "42501") {
       throw new ActionDeniedError(action.ref, "database");
     }
+    if (isDiskRefusal(error)) throw new ActionDeniedError(action.ref, "disk");
     throw error;
   }
 }

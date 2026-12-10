@@ -48,6 +48,13 @@ export type ChangePasswordError = (typeof CHANGE_PASSWORD_ERRORS)[number];
 export const LOCKOUT_ERRORS = ["bounds", "refused", "unavailable"] as const;
 export type LockoutError = (typeof LOCKOUT_ERRORS)[number];
 
+// The owner's part of Settings: the disk cap of the instance (S13).
+export const DISK_ERRORS = ["bounds", "denied", "not_larger", "no_room", "unavailable"] as const;
+export type DiskError = (typeof DISK_ERRORS)[number];
+
+/** The largest cap the form takes, in GB (1 GB = 1 000 000 000 bytes). */
+export const DISK_CAP_FORM_MAX_GB = 1000;
+
 /** A known error key from a query value, or undefined. */
 export function errorKey<K extends string>(known: readonly K[], value: unknown): K | undefined {
   return typeof value === "string" && (known as readonly string[]).includes(value)
@@ -138,6 +145,7 @@ export const TEAM_ERRORS = [
   "confirm",
   "choice",
   "failed",
+  "disk_full",
   "unavailable",
 ] as const;
 export type TeamError = (typeof TEAM_ERRORS)[number];
@@ -265,4 +273,10 @@ export function readLockoutForm(form: FormData): LockoutSettings | undefined {
 export function readUnlockForm(form: FormData): string | undefined {
   const user = text(form, "user").toLowerCase();
   return UUID.test(user) ? user : undefined;
+}
+
+/** The cap the owner authorises, from a whole number of GB, in bytes; or undefined. */
+export function readDiskCapForm(form: FormData): number | undefined {
+  const gb = wholeNumber(text(form, "capGb"));
+  return gb === undefined || gb < 1 || gb > DISK_CAP_FORM_MAX_GB ? undefined : gb * 1_000_000_000;
 }

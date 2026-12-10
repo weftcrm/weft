@@ -1011,6 +1011,45 @@ const PERSON_ROLES_SET: ActionDef<SetInput> = {
   },
 };
 
+/** The cap of the disk the owner authorises (S13), in bytes. */
+export interface DiskCapInput {
+  readonly capBytes: number;
+}
+
+/**
+ * A person raises the disk cap of the instance, in their own name: one bundle
+ * of their roles must update the field "disk_cap" of the company (the ready
+ * role "owner" has it). It only raises the cap, never past what the disk holds
+ * by the latest measurement (migration 0014); its fact keeps the cap it
+ * replaced. Nothing else changes the cap: the measurement never does.
+ */
+const DISK_CAP_AUTHORISED: ActionDef<DiskCapInput> = {
+  id: "core.disk.cap_authorised",
+  version: 1,
+  target: "company",
+  allow: {
+    system: [],
+    grant: { resource: "company", operation: "update", fields: ["disk_cap"] },
+  },
+  undo: {
+    kind: "none",
+    reason:
+      "The owner only raises the cap: a smaller one could refuse data Weft already keeps, so it is not offered.",
+  },
+  content: { keepDays: 365 },
+  statements: {
+    authorise: "select weft.authorise_disk_cap($1, $2::bigint) as previous",
+  },
+  async run(data, call) {
+    const set = await data.run<{ previous: string[] }>("authorise", [
+      call.callId,
+      String(call.input.capBytes),
+    ]);
+    const replaced: ReplacedSet = { previous: set.rows[0]?.previous ?? [] };
+    return { content: replaced };
+  },
+};
+
 const PERSON_SITES_SET: ActionDef<SetInput> = {
   id: "core.person.sites_set",
   version: 1,
@@ -1153,6 +1192,7 @@ const CORE = createActionRegistry([
   PERSON_DEACTIVATED,
   PERSON_REACTIVATED,
   ROLE_SECOND_FACTOR_SET,
+  DISK_CAP_AUTHORISED,
 ]);
 
 /** A wrong password at sign-in, counted against the account (lockout.ts). */
@@ -1189,6 +1229,8 @@ export const PERSON_DEACTIVATED_REF = "core.person.deactivated@1";
 export const PERSON_REACTIVATED_REF = "core.person.reactivated@1";
 /** A person turns the second factor of a role on or off; the fact keeps the value it replaced. */
 export const ROLE_SECOND_FACTOR_SET_REF = "core.role.second_factor_set@1";
+/** A person with the grant (the owner) raises the disk cap; the fact keeps the cap it replaced (disk.ts). */
+export const DISK_CAP_AUTHORISED_REF = "core.disk.cap_authorised@1";
 
 /** Enrolling the code of an authenticator app (two-factor.ts). */
 export const TWO_FACTOR_ENROLLED_REF = "core.two_factor.enrolled@1";

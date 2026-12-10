@@ -23,9 +23,16 @@
 // or off. They go the same way; the database refuses a change a person makes
 // to themselves, and one that would leave the company without an active owner
 // who has the second factor.
+//
+// The disk cap (S13): the owner authorises a larger cap. It goes the same way,
+// in the owner's name through the action registry; the database refuses a cap
+// that is not larger, or larger than the disk holds by the latest measurement.
+// When the instance has reached its cap, a team form that would add records is
+// refused with its own reason ("disk_full").
 import {
   ActionDeniedError,
   ActionFailedError,
+  authoriseDiskCap,
   createPerson,
   createSite,
   deactivatePerson,
@@ -47,9 +54,11 @@ import { instanceCompanyId } from "../../lib/company";
 import { businessPool } from "../../lib/database";
 import {
   type ChangePasswordError,
+  type DiskError,
   type LockoutError,
   readAssignmentForm,
   readChangePasswordForm,
+  readDiskCapForm,
   readLockoutForm,
   readPersonChoice,
   readPersonForm,
@@ -62,7 +71,7 @@ import {
 import { logEvent } from "../../lib/log";
 import { personOf, readSession, refuseRestricted, requirePerson } from "../../lib/visitor";
 
-const back = (field: "password" | "lockout", value: string): never =>
+const back = (field: "password" | "lockout" | "disk", value: string): never =>
   redirect(`${SETTINGS_PATH}?${field}=${value}`);
 
 /** The full session of the request, or undefined (anonymous, restricted, or not readable). */
@@ -164,7 +173,8 @@ async function answer(done: TeamDone, work: () => Promise<unknown>): Promise<nev
   try {
     await work();
   } catch (caught) {
-    if (caught instanceof ActionDeniedError) error = "denied";
+    if (caught instanceof ActionDeniedError)
+      error = caught.reason === "disk" ? "disk_full" : "denied";
     else if (caught instanceof EmailTakenError) error = "taken";
     else if (caught instanceof ActionFailedError) {
       // For example the last owner giving up the role: nothing was kept.
@@ -237,4 +247,29 @@ export async function setRequirementAction(form: FormData): Promise<void> {
   if (!read.ok) return backToTeam({ error: read.error });
   const { role, required } = read.value;
   return answer("requirement", () => setRoleSecondFactor(pool, companyId, actor, role, required));
+}
+
+// The disk cap (S13).
+
+/** The owner authorises a larger disk cap; the database never raises it by itself. */
+export async function authoriseDiskCapAction(form: FormData): Promise<void> {
+  const capBytes = readDiskCapForm(form);
+  if (capBytes === undefined) return back("disk", "bounds");
+  let outcome: DiskError | "authorised";
+  try {
+    const session = await fullSession();
+    const person = session === undefined ? undefined : personOf(session);
+    const pool = businessPool();
+    const companyId = instanceCompanyId();
+    if (person === undefined) outcome = "denied";
+    else if (pool === undefined || companyId === undefined) outcome = "unavailable";
+    else {
+      const result = await authoriseDiskCap(pool, companyId, person, capBytes);
+      outcome = result.ok ? "authorised" : result.reason;
+    }
+  } catch (error) {
+    logEvent("settings.disk-unavailable", error);
+    outcome = "unavailable";
+  }
+  return back("disk", outcome);
 }

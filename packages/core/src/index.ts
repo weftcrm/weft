@@ -34,6 +34,8 @@ export {
   ActionDeniedError,
   ActionFailedError,
   type ActionRequest,
+  DISK_REFUSALS,
+  isDiskRefusal,
   readInstallation,
 } from "./audit.ts";
 export type { AuthorizationContext, Decision, DenialReason } from "./authorize.ts";
@@ -43,6 +45,8 @@ export {
   authorize,
   CORE_ACTIONS,
   type CountedCheck,
+  DISK_CAP_AUTHORISED_REF,
+  type DiskCapInput,
   INSTALL_CODE_ISSUED_REF,
   INSTALLED_REF,
   INSTALLER,
@@ -73,6 +77,22 @@ export {
   TWO_FACTOR_RECOVERY_USED_REF,
   TWO_FACTOR_VERIFIED_REF,
 } from "./core-actions.ts";
+export {
+  assertDiskAdmits,
+  authoriseDiskCap,
+  DISK_ALERT_VARIABLE,
+  DISK_DEFAULTS,
+  type DiskBudget,
+  DiskCapReachedError,
+  type DiskCapRefusal,
+  type DiskCapResult,
+  type DiskStatus,
+  type GrowthKind,
+  MAX_DISK_CAP_BYTES,
+  managesDiskCap,
+  readDiskBudget,
+} from "./disk.ts";
+export { FIXTURE_COMPANY_NAME, loadFixture } from "./fixture.ts";
 export { INTENDED_GRANTS } from "./grants.ts";
 export {
   type ClaimedEffect,

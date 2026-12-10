@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Measures what Weft uses on the disk and records it in the database (S13).
+# install.sh writes @WEFT_HOME@. A run past the alert, at the cap or beyond it
+# ends with a non-zero status, so "systemctl --failed" shows it.
+[Unit]
+Description=Weft disk measurement
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+Environment=WEFT_HOME=@WEFT_HOME@
+ExecStart=@WEFT_HOME@/weft-disk.sh measure

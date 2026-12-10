@@ -1,0 +1,423 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// The disk budget against a real database (slice S13, migration 0014). The
+// server's measurement is written as the server writes it, by the admin
+// (weft.record_disk_measurement(), which no Weft role may call); the parts
+// add up to the use the cap is compared with. The tests walk an instance from
+// unmeasured to its alert, to its 5 GB cap, beyond its reserved margin, and
+// back to growth once Marco, the owner, authorises a larger cap. Sessions are
+// opened by the admin (openFullSession), as in the other database tests, and
+// pass the same check in the database as a sign-in does. Only fictional people
+// of "Bottega Esempio" appear.
+import { randomUUID } from "node:crypto";
+import pg from "pg";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { migrate } from "../../src/admin.ts";
+import {
+  ActionDeniedError,
+  assertDiskAdmits,
+  authoriseDiskCap,
+  BUSINESS_ROLE,
+  createOwner,
+  createPerson,
+  createSite,
+  DISK_CAP_AUTHORISED_REF,
+  DISK_DEFAULTS,
+  DiskCapReachedError,
+  deactivatePerson,
+  issueInstallCode,
+  JOBS_ROLE,
+  loadFixture,
+  MIGRATOR_ROLE,
+  managesDiskCap,
+  type PersonActor,
+  RUNTIME_ROLE,
+  readDiskBudget,
+  readInstallation,
+  readSites,
+  SITE_CREATED_REF,
+  withCompany,
+} from "../../src/index.ts";
+import { loadShippedMigrations } from "../../src/migration-files.ts";
+import { createTestDatabase, openFullSession, type TestDatabase } from "../../src/testing.ts";
+
+let database: TestDatabase;
+let runtime: pg.Pool;
+let business: pg.Pool;
+let jobs: pg.Pool;
+let admin: pg.Client;
+
+const COMPANY = randomUUID();
+let marco: PersonActor;
+let giulia: PersonActor;
+let luca: string;
+
+const GB = 1_000_000_000;
+
+function errorCode(error: unknown): string | undefined {
+  return (error as { code?: string }).code;
+}
+
+/** Person `id` with a full session of their own. */
+async function signedIn(id: string): Promise<PersonActor> {
+  return { kind: "user", id, session: await openFullSession(database, id) };
+}
+
+/** Hashing is not under test: a fixed stand-in hash. */
+const fixtureHash = async () => "hash-of-a-fixture-password";
+
+/** The parts the server measures, in bytes. */
+interface Parts {
+  images: number;
+  buildCache: number;
+  database: number;
+  files: number;
+  logs: number;
+  free: number;
+  alert?: number;
+}
+
+/** A measurement of `used` bytes in all (the files make up the rest), as the server writes it. */
+function partsOf(used: number, free = 20 * GB): Parts {
+  const images = 900_000_000;
+  const buildCache = 300_000_000;
+  const db = 60_000_000;
+  const logs = 5_000_000;
+  return {
+    images,
+    buildCache,
+    database: db,
+    logs,
+    files: used - images - buildCache - db - logs,
+    free,
+  };
+}
+
+/** Writes a measurement as the server's script does; returns where the instance stands. */
+async function measure(parts: Parts): Promise<string> {
+  const result = await admin.query<{ status: string }>(
+    "select weft.record_disk_measurement($1, $2, $3, $4, $5, $6, $7) as status",
+    [
+      parts.images,
+      parts.buildCache,
+      parts.database,
+      parts.files,
+      parts.logs,
+      parts.free,
+      parts.alert ?? DISK_DEFAULTS.alertBytes,
+    ],
+  );
+  return result.rows[0]?.status as string;
+}
+
+/** The cap in force, read by the admin. */
+async function cap(): Promise<number> {
+  const result = await admin.query<{ cap: string }>(
+    "select cap_bytes as cap from weft_meta.disk_budget",
+  );
+  return Number(result.rows[0]?.cap);
+}
+
+/** How many facts and attempts name `action`, read by the admin. */
+async function traces(action: string): Promise<{ facts: number; attempts: number }> {
+  const [id, version] = action.split("@");
+  const facts = await admin.query<{ n: number }>(
+    "select count(*)::integer as n from weft.audit_facts where action_id = $1 and action_version = $2",
+    [id, Number(version)],
+  );
+  const attempts = await admin.query<{ n: number }>(
+    "select count(*)::integer as n from weft.action_attempts where action_id = $1 and action_version = $2",
+    [id, Number(version)],
+  );
+  return { facts: facts.rows[0]?.n ?? -1, attempts: attempts.rows[0]?.n ?? -1 };
+}
+
+/** The error `work` throws, or undefined. */
+async function caught(work: () => Promise<unknown>): Promise<unknown> {
+  try {
+    await work();
+  } catch (error) {
+    return error;
+  }
+  return undefined;
+}
+
+beforeAll(async () => {
+  database = await createTestDatabase();
+  runtime = new pg.Pool({ connectionString: database.urlFor(RUNTIME_ROLE), max: 4 });
+  business = new pg.Pool({ connectionString: database.urlFor(BUSINESS_ROLE), max: 4 });
+  jobs = new pg.Pool({ connectionString: database.urlFor(JOBS_ROLE), max: 1 });
+  admin = await database.connect("admin");
+
+  await loadFixture(runtime, COMPANY);
+  const code = await issueInstallCode(runtime, COMPANY);
+  marco = await signedIn(
+    await createOwner(
+      runtime,
+      COMPANY,
+      { code, name: "Marco", email: "marco@bottega-esempio.example" },
+      fixtureHash,
+    ),
+  );
+  giulia = await signedIn(
+    await createPerson(
+      business,
+      COMPANY,
+      marco,
+      { name: "Giulia", email: "giulia@bottega-esempio.example" },
+      fixtureHash,
+    ),
+  );
+  luca = await createPerson(
+    business,
+    COMPANY,
+    marco,
+    { name: "Luca", email: "luca@bottega-esempio.example" },
+    fixtureHash,
+  );
+});
+
+afterAll(async () => {
+  await Promise.all([runtime?.end(), business?.end(), jobs?.end()]);
+  await database?.drop();
+});
+
+describe("fixture of a test server", () => {
+  it("loads idempotently: a second load keeps the one company and the one installation", async () => {
+    expect(await loadFixture(runtime, COMPANY)).toEqual({ company: "kept", installation: "kept" });
+    const companies = await admin.query<{ n: number }>(
+      "select count(*)::integer as n from weft.companies",
+    );
+    expect(companies.rows[0]?.n).toBe(1);
+    const installed = await admin.query<{ n: number }>(
+      "select count(*)::integer as n from weft.audit_facts where action_id = 'core.system.installed' and outcome = 'succeeded'",
+    );
+    expect(installed.rows[0]?.n).toBe(1);
+    expect(await readInstallation(runtime, COMPANY)).toBeInstanceOf(Date);
+    // A database holds one company: the fixture of another one is refused.
+    expect(await caught(() => loadFixture(runtime, randomUUID()))).toBeInstanceOf(Error);
+  });
+});
+
+describe("disk budget", () => {
+  it("starts unmeasured with a cap of 5 GB, an alert at 4 GB and a margin of 250 MB, and admits every kind of growth", async () => {
+    const budget = await readDiskBudget(business, COMPANY, marco);
+    expect(budget.status).toBe("unmeasured");
+    expect(budget.capBytes).toBe(5 * GB);
+    expect(budget.alertBytes).toBe(4 * GB);
+    expect(budget.reserveBytes).toBe(250_000_000);
+    expect(budget.measurement).toBeUndefined();
+    expect(DISK_DEFAULTS).toEqual({
+      capBytes: 5 * GB,
+      reserveBytes: 250_000_000,
+      alertBytes: 4 * GB,
+    });
+    for (const kind of ["record", "upload", "sign_in"] as const) {
+      await withCompany(business, COMPANY, (client) => assertDiskAdmits(client, kind));
+    }
+  });
+
+  it("counts the images, the build cache, the database, the files and the logs, and says ok below the alert and alert from it", async () => {
+    expect(await measure(partsOf(2 * GB))).toBe("ok");
+    const ok = await readDiskBudget(business, COMPANY, marco);
+    expect(ok.status).toBe("ok");
+    expect(ok.measurement?.usedBytes).toBe(2 * GB);
+    const parts = ok.measurement;
+    expect(
+      (parts?.imagesBytes ?? 0) +
+        (parts?.buildCacheBytes ?? 0) +
+        (parts?.databaseBytes ?? 0) +
+        (parts?.filesBytes ?? 0) +
+        (parts?.logsBytes ?? 0),
+    ).toBe(2 * GB);
+    expect(parts?.freeBytes).toBe(20 * GB);
+
+    expect(await measure(partsOf(4 * GB - 1))).toBe("ok");
+    expect(await measure(partsOf(4 * GB))).toBe("alert");
+    // The alert warns; it refuses nothing.
+    const site = await createSite(business, COMPANY, marco, "Milano");
+    expect((await readSites(business, COMPANY, marco)).map((s) => s.id)).toContain(site);
+  });
+
+  it("takes the alert threshold from the server's setting, only below the cap", async () => {
+    expect(await measure({ ...partsOf(3 * GB), alert: 3 * GB })).toBe("alert");
+    const refused = await caught(() => measure({ ...partsOf(3 * GB), alert: 5 * GB }));
+    expect(errorCode(refused)).toBe("22023");
+    expect(String((refused as Error).message)).toContain("below the cap of 5.00 GB");
+    expect(errorCode(await caught(() => measure({ ...partsOf(3 * GB), free: -1 })))).toBe("22023");
+    expect(await measure(partsOf(3 * GB))).toBe("ok");
+  });
+
+  it("refuses new records and uploads with a clear message once the instance reaches its 5 GB cap, while reads and sign-in go on", async () => {
+    expect(await measure(partsOf(5 * GB))).toBe("full");
+    const before = await traces(SITE_CREATED_REF);
+
+    // A new record: denied before an attempt opens, so it leaves nothing.
+    const denied = await caught(() => createSite(business, COMPANY, marco, "Torino"));
+    expect(denied).toBeInstanceOf(ActionDeniedError);
+    expect((denied as ActionDeniedError).reason).toBe("disk");
+    expect((denied as Error).message).toContain("disk cap");
+    expect(await traces(SITE_CREATED_REF)).toEqual(before);
+
+    // The database refuses it on any path: an attempt opened directly is refused too.
+    const direct = await caught(() =>
+      withCompany(business, COMPANY, async (client) => {
+        await client.query("select weft.prove_session($1)", [marco.session]);
+        await client.query(
+          "select weft.open_person_attempt($1, 'web', 'core.site.created', 1, 'site', $2, 'disk-test', 60)",
+          [randomUUID(), randomUUID()],
+        );
+      }),
+    );
+    expect(errorCode(direct)).toBe("WFD01");
+
+    // An upload, through the check a file store calls first.
+    const upload = await caught(() =>
+      withCompany(business, COMPANY, (client) => assertDiskAdmits(client, "upload")),
+    );
+    expect(upload).toBeInstanceOf(DiskCapReachedError);
+    expect((upload as DiskCapReachedError).status).toBe("full");
+    expect((upload as Error).message).toBe(
+      "the disk cap is reached: Weft uses 5.00 GB of its cap of 5.00 GB",
+    );
+
+    // Reads go on.
+    expect((await readSites(business, COMPANY, marco)).map((s) => s.name)).toEqual(["Milano"]);
+    expect((await readDiskBudget(business, COMPANY, marco)).status).toBe("full");
+    // Sign-in goes on: a new session, and the check sign-in passes.
+    const again = await signedIn(marco.id);
+    expect((await readSites(business, COMPANY, again)).length).toBe(1);
+    await withCompany(runtime, COMPANY, (client) => assertDiskAdmits(client, "sign_in"));
+    // The owner can still shut a person out: deactivation goes in within the margin.
+    await deactivatePerson(business, COMPANY, marco, luca);
+  });
+
+  it("refuses sign-in and every other growth beyond the reserved margin, and still reads", async () => {
+    expect(await measure(partsOf(5 * GB + 250_000_000 - 1))).toBe("full");
+    expect(await measure(partsOf(5 * GB + 250_000_000))).toBe("beyond_reserve");
+
+    const session = await caught(() => openFullSession(database, marco.id));
+    expect(errorCode(session)).toBe("WFD02");
+    expect((session as Error).message).toBe(
+      "the disk cap and its reserved margin are used up: Weft uses 5.25 GB, its cap is 5.00 GB and the margin 0.25 GB",
+    );
+    const signIn = await caught(() =>
+      withCompany(runtime, COMPANY, (client) => assertDiskAdmits(client, "sign_in")),
+    );
+    expect((signIn as DiskCapReachedError).status).toBe("beyond_reserve");
+    const record = await caught(() => createSite(business, COMPANY, marco, "Torino"));
+    expect((record as ActionDeniedError).reason).toBe("disk");
+
+    // Reads, with a session opened before.
+    expect((await readSites(business, COMPANY, marco)).length).toBe(1);
+    expect((await readDiskBudget(business, COMPANY, marco)).status).toBe("beyond_reserve");
+  });
+
+  it("never raises the cap by itself: no measurement, however much the disk holds, changes it", async () => {
+    for (const free of [GB, 50 * GB, 500 * GB]) {
+      await measure(partsOf(5 * GB + 250_000_000, free));
+      expect(await cap()).toBe(5 * GB);
+    }
+    // No Weft role may write a measurement: that is the server's.
+    for (const pool of [runtime, business, jobs]) {
+      const refused = await caught(() =>
+        pool.query("select weft.record_disk_measurement(0, 0, 0, 0, 0, 0, 1)"),
+      );
+      expect(errorCode(refused)).toBe("42501");
+    }
+    // Nor change the budget directly.
+    for (const pool of [runtime, business, jobs]) {
+      const refused = await caught(() =>
+        pool.query("update weft_meta.disk_budget set cap_bytes = 9000000000"),
+      );
+      expect(errorCode(refused)).toBe("42501");
+    }
+    expect(await cap()).toBe(5 * GB);
+  });
+
+  it("lets only a person whose bundle updates disk_cap authorise a cap, only a larger one, and only what the disk holds", async () => {
+    // Measured: 5.25 GB used, 3 GB free.
+    await measure(partsOf(5 * GB + 250_000_000, 3 * GB));
+
+    // Giulia's roles do not cover the budget: she neither reads it nor raises it.
+    expect(errorCode(await caught(() => readDiskBudget(business, COMPANY, giulia)))).toBe("42501");
+    expect(await managesDiskCap(business, COMPANY, giulia)).toBe(false);
+    expect(await authoriseDiskCap(business, COMPANY, giulia, 8 * GB)).toEqual({
+      ok: false,
+      reason: "denied",
+    });
+    expect(await managesDiskCap(business, COMPANY, marco)).toBe(true);
+    expect(await authoriseDiskCap(business, COMPANY, marco, 5 * GB)).toEqual({
+      ok: false,
+      reason: "not_larger",
+    });
+    expect(await authoriseDiskCap(business, COMPANY, marco, 9 * GB)).toEqual({
+      ok: false,
+      reason: "no_room",
+    });
+    expect(await cap()).toBe(5 * GB);
+    expect(await caught(() => authoriseDiskCap(business, COMPANY, marco, 1.5))).toBeInstanceOf(
+      TypeError,
+    );
+
+    // The owner records the authorisation: it is admitted beyond the margin too.
+    expect(await authoriseDiskCap(business, COMPANY, marco, 8 * GB)).toEqual({ ok: true });
+    expect(await cap()).toBe(8 * GB);
+    const facts = await admin.query<{ outcome: string; actor: string; body: unknown }>(
+      `select f.outcome, f.actor_name as actor, c.body
+         from weft.audit_facts f left join weft.audit_content c on c.fact_id = f.id
+        where f.action_id || '@' || f.action_version = $1 and f.outcome = 'succeeded'`,
+      [DISK_CAP_AUTHORISED_REF],
+    );
+    expect(facts.rows).toEqual([
+      { outcome: "succeeded", actor: marco.id, body: { previous: ["5000000000"] } },
+    ]);
+
+    // Growth resumes at once, on the same measurement.
+    const budget = await readDiskBudget(business, COMPANY, marco);
+    expect(budget.status).toBe("alert");
+    expect(budget.capChangedAt).toBeInstanceOf(Date);
+    const torino = await createSite(business, COMPANY, marco, "Torino");
+    expect((await readSites(business, COMPANY, marco)).map((s) => s.id)).toContain(torino);
+    await withCompany(business, COMPANY, (client) => assertDiskAdmits(client, "upload"));
+    await signedIn(marco.id);
+  });
+});
+
+describe("disk budget on a database installed before it", () => {
+  it("gives the owner of a company that existed before migration 0014 the field disk_cap", async () => {
+    const before = await createTestDatabase({ migrate: false });
+    try {
+      const shipped = await loadShippedMigrations();
+      const at = shipped.findIndex((migration) => migration.name === "0014_disk_budget");
+      expect(at).toBeGreaterThan(0);
+      const owner = await before.connect(MIGRATOR_ROLE);
+      await migrate(owner, shipped.slice(0, at));
+      const pool = new pg.Pool({ connectionString: before.urlFor(RUNTIME_ROLE), max: 2 });
+      const company = randomUUID();
+      try {
+        await loadFixture(pool, company);
+      } finally {
+        await pool.end();
+      }
+      await migrate(owner, shipped);
+      const observer = await before.connect("admin");
+      const fields = await observer.query<{ operation: string; fields: string[] }>(
+        `select g.operation, g.fields from weft.role_grants g join weft.roles r on r.id = g.role_id
+          where r.company_id = $1 and r.ready_key = 'owner' and g.resource = 'company'
+          order by g.operation`,
+        [company],
+      );
+      expect(fields.rows.map((row) => [row.operation, [...row.fields].sort()])).toEqual([
+        ["read", ["disk_cap", "lockout"]],
+        ["update", ["disk_cap", "lockout"]],
+      ]);
+      const others = await observer.query<{ n: number }>(
+        `select count(*)::integer as n from weft.role_grants g join weft.roles r on r.id = g.role_id
+          where r.ready_key <> 'owner' and 'disk_cap' = any (g.fields)`,
+      );
+      expect(others.rows[0]?.n).toBe(0);
+    } finally {
+      await before.drop();
+    }
+  });
+});

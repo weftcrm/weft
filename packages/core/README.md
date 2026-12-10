@@ -166,6 +166,13 @@ Too many failed checks of a person's secret in a short time lock the account for
 - **Upgrading from S08.** The budget begins when migration 0009 runs (`lockout_settings.budget_since`). A request S08 queued before it has no verdict and is admitted; a request queued after it without a verdict issues no link. Stop the app before migrating, so no S08 process queues requests after the budget begins.
 - **The S07 budget stays separate.** Five wrong codes of the app in a row lock the code of the app until a recovery code is used (S07); those codes do not count here, and a locked account can still pass the second factor of a session opened before the lock. Wrong enrolment codes count here, since enrolment has no S07 budget.
 
+## Disk cap (S13)
+
+`migrations/0014_disk_budget.sql` keeps one row, `weft_meta.disk_budget`: the cap (5 GB), the alert (4 GB), a reserved margin (250 MB), and the latest measurement of the server, in five parts (images, build cache, database, files, logs) and the space free. Only the server records a measurement, with `weft.record_disk_measurement()`, which no Weft role may call (`deploy/test-server/weft-disk.sh` calls it as the database's superuser); it never changes the cap.
+
+- **Where it is checked.** `performAction()` asks `weft.disk_admits_action()` before it opens an attempt: at the cap, every action but sign-in and what it needs, the owner's deactivation and second-factor reset, and the authorisation is denied (`ActionDeniedError`, reason `disk`), and leaves nothing. A trigger on `weft.action_attempts` refuses an attempt opened any other way (`WFD01`), and one on `weft_auth.sessions` refuses a new session beyond the margin (`WFD02`). `assertDiskAdmits(client, "upload")` is the check a file store calls before it writes a byte. Reads are never refused. A database never measured admits everything.
+- **Raising the cap.** `authoriseDiskCap()` runs `core.disk.cap_authorised@1`, which needs one bundle covering `update` of `company.disk_cap` (the ready role `owner`, existing companies included). It refuses a cap that is not larger, or larger than the use plus the free space of the latest measurement. `readDiskBudget()` reads it with `read` of the same field.
+
 ## Commands
 
 From the repository root:
@@ -177,9 +184,11 @@ WEFT_ADMIN_DATABASE_URL=postgres://postgres@localhost:5432/postgres WEFT_DATABAS
 WEFT_MIGRATOR_DATABASE_URL=postgres://weft_migrator@localhost:5432/weft pnpm db:migrate
 # Issues the install code of the company, shown once in this terminal (see "The first owner").
 WEFT_DATABASE_URL=postgres://weft_runtime@localhost:5432/weft WEFT_COMPANY_ID=<uuid> pnpm install:code
+# A test instance only: creates the example company "Bottega Esempio" and records the installation (S13).
+WEFT_DATABASE_URL=postgres://weft_runtime@localhost:5432/weft WEFT_COMPANY_ID=<uuid> node packages/core/src/cli.ts load-fixture
 ```
 
-The first two are idempotent. Connection strings come only from the environment and are never printed.
+The first two are idempotent, and so is `load-fixture`: it keeps the company and the installation when they exist. Connection strings come only from the environment and are never printed.
 
 **Upgrading an existing install.** Run the same two commands, in that order: provisioning first, then the migrations. Provisioning creates a role a newer version needs (from S10, `weft_business`) and resets the attributes of the existing ones, refusing any it should not repair (see Roles). The order fails safe: a migration that needs a role that does not exist yet fails as a whole, rolled back, and the database stays at the version before it, so run `db:provision` and then `db:migrate` again. Then give the app its new settings (from S10, `WEFT_BUSINESS_DATABASE_URL` as `weft_business`, see `apps/web/README.md`) and deploy it together with the migrations: an older app refuses connections to a database whose migrations grant more than it knows. `install:code` needs the company's row in `weft.companies`; it refuses once the company has its owner.
 
