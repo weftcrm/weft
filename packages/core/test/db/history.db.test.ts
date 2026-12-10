@@ -211,9 +211,16 @@ it("restores status labels and ordering and refuses a status hidden from a sales
   });
   const changed = (await get())?.rows[0];
   if (!changed) throw new Error("missing status edit fact");
+  expect(changed.canUndo).toBe(true);
   expect(
     await readRecordHistory(business, company, giulia, "contact_status", status.id),
   ).toBeNull();
+  for (const label of ["Da richiamare", "Da sentire"]) {
+    await editContactStatus(business, company, owner, status.id, { label, colour: status.colour });
+    const restored = label === "Da sentire";
+    expect((await get())?.rows.find(({ id }) => id === changed.id)?.canUndo).toBe(restored);
+    if (!restored) await expect(undo(changed.id)).rejects.toMatchObject({ reason: "database" });
+  }
   await undo(changed.id);
   expect(
     (await readContactStatuses(business, company, owner)).find(({ id }) => id === status.id)?.label,
@@ -292,6 +299,20 @@ it("runs merge, unmerge and task inverses through record history", async () => {
     { id: task.id, title: task.title },
   ]);
   const unmerged = await fact(paolo, "core.contact.unmerged");
+  expect(unmerged.canUndo).toBe(true);
+  const prior = (await readContactStatus(business, company, owner, paolo))?.statusId;
+  const other = (await readContactStatuses(business, company, owner)).find(
+    ({ id, type }) => id !== prior && type === "open",
+  );
+  if (!prior || !other) throw new Error("missing status fixtures");
+  await setContactStatus(business, company, owner, paolo, other.id);
+  await expect(undoContact(owner, paolo, unmerged.id)).rejects.toMatchObject({
+    reason: "database",
+  });
+  expect((await readContactStatus(business, company, owner, paolo))?.statusId).toBe(other.id);
+  await undoContact(owner, paolo, (await fact(paolo, "core.contact.status_changed")).id);
+  expect((await readContactStatus(business, company, owner, paolo))?.statusId).toBe(prior);
+  expect((await fact(paolo, "core.contact.unmerged")).canUndo).toBe(true);
   await undoContact(owner, paolo, unmerged.id);
   expect(await history(owner, absorbed)).toBeNull();
   await undoContact(owner, paolo, (await fact(paolo, "core.contact.merged")).id);
@@ -323,6 +344,83 @@ it("audits an owner actor search with a written reason and returns fact metadata
   ]);
 });
 
+it("filters actor search by current visibility and excludes unregistered record kinds", async () => {
+  const unknown = randomUUID();
+  const known = await admin.query<{ id: string }>(
+    "select id from weft.audit_facts where target_kind = 'site' and target_id = $1",
+    [milano],
+  );
+  const siteFact = known.rows[0]?.id;
+  if (!siteFact) throw new Error("missing site fact");
+  await admin.query(
+    `insert into weft.audit_facts
+      (company_id,id,action_id,action_version,actor_kind,actor_name,via,target_kind,target_id,outcome)
+      values ($1,$2,'test.future.created',1,'user',$3,'web','future_record',$4,'succeeded')`,
+    [company, unknown, owner.id, randomUUID()],
+  );
+  const ownerFacts = await searchAuditActor(business, company, owner, owner.id, "Verifica");
+  expect(
+    ownerFacts.rows.filter(({ id }) => id === siteFact || id === unknown).map(({ id }) => id),
+  ).toEqual([siteFact]);
+
+  const roleGrants = await admin.query<{ id: string }>(
+    `update weft.role_grants g set scope = 'site' from weft.roles r
+       where g.role_id = r.id and r.ready_key = 'owner' and g.resource = 'contact'
+         and g.operation = 'read' and g.scope = 'all' returning g.id`,
+  );
+  expect(roleGrants.rows.length).toBeGreaterThan(0);
+  try {
+    const target = await searchAuditActor(business, company, owner, giulia.id, "Verifica");
+    expect(target.rows.filter(({ kind }) => kind === "contact")).toEqual([]);
+    expect(await history(owner, anna)).toBeNull();
+  } finally {
+    await admin.query("update weft.role_grants set scope = 'all' where id = any($1)", [
+      roleGrants.rows.map(({ id }) => id),
+    ]);
+  }
+});
+
+it("shows absorbed contacts and failed task, merge and status-move facts in actor search", async () => {
+  const absorbed = await createContact(business, company, owner, {
+    kind: "person",
+    name: "Anna Ricerca",
+    siteId: milano,
+  });
+  const created = (await fact(absorbed, "core.contact.created")).id;
+  await mergeContacts(business, company, owner, anna, absorbed);
+  const status = (await readContactStatuses(business, company, owner))[0]?.id;
+  if (!status) throw new Error("missing status");
+  const failed = await admin.query<{ id: string }>(
+    `insert into weft.audit_facts
+      (company_id,id,action_id,action_version,actor_kind,actor_name,via,target_kind,target_id,outcome)
+      select $1,gen_random_uuid(),f.action_id,1,'user',$2,'web',f.kind,f.target::uuid,'failed'
+        from (values ('core.contact.task_changed','contact',$3::text),
+                     ('core.contact.merged','contact',$3::text),
+                     ('core.contact_status.moved','contact_status',$4::text)) f(action_id,kind,target)
+      returning id`,
+    [company, owner.id, absorbed, status],
+  );
+  const search = await searchAuditActor(business, company, owner, owner.id, "Verifica");
+  expect(search.rows.find(({ id }) => id === created)).toMatchObject({
+    action: "core.contact.created",
+    kind: "contact",
+    target: absorbed,
+    outcome: "succeeded",
+  });
+  expect(
+    Object.fromEntries(
+      search.rows
+        .filter(({ id }) => failed.rows.some((row) => row.id === id))
+        .map(({ action, kind, target, outcome }) => [action, { kind, target, outcome }]),
+    ),
+  ).toEqual({
+    "core.contact.merged": { kind: "contact", target: absorbed, outcome: "failed" },
+    "core.contact.task_changed": { kind: "contact", target: absorbed, outcome: "failed" },
+    "core.contact_status.moved": { kind: "contact_status", target: status, outcome: "failed" },
+  });
+  expect(await history(owner, absorbed)).toBeNull();
+});
+
 it("runs daily retention in bounded passes and keeps the full twelve months", async () => {
   const active = randomUUID();
   await admin.query(
@@ -336,7 +434,12 @@ it("runs daily retention in bounded passes and keeps the full twelve months", as
       insert into weft.audit_facts
       (company_id,id,action_id,action_version,actor_kind,actor_name,via,target_kind,target_id,outcome,occurred_at)
       select $1,gen_random_uuid(),'core.contact.created',1,'user',$2,'web','contact',$3,'succeeded','2000-01-01Z'
-      from generate_series(1,101) returning id
+      from generate_series(1,101) returning *
+    ), attempts as (
+      insert into weft.action_attempts
+      (company_id,id,actor_kind,actor_name,via,action_id,action_version,target_kind,target_id,state,created_at)
+      select company_id,id,actor_kind,actor_name,via,action_id,action_version,target_kind,target_id,'reconciled',occurred_at
+      from expired
     )
     insert into weft.audit_content(company_id,fact_id,body,created_at,expires_at)
     select $1,id,'{}','2000-01-01Z','2000-12-30Z' from expired`,
@@ -347,22 +450,144 @@ it("runs daily retention in bounded passes and keeps the full twelve months", as
       await admin.query(
         `select (select count(*)::int from weft.audit_facts where occurred_at = '2000-01-01Z') as expired,
             (select count(*)::int from weft.audit_content where created_at = '2000-01-01Z') as bodies,
+            (select count(*)::int from weft.action_attempts where created_at = '2000-01-01Z') as attempts,
             exists (select from weft.audit_facts where id = $1) as active`,
         [active],
       )
     ).rows;
   const jobs = new pg.Pool({ connectionString: database.urlFor(JOBS_ROLE) });
   try {
-    expect(await count()).toEqual([{ expired: 101, bodies: 101, active: true }]);
+    expect(await count()).toEqual([{ expired: 101, bodies: 101, attempts: 101, active: true }]);
     await runOnce(jobs, company, { stopAfterClaim: true });
-    expect(await count()).toEqual([{ expired: 1, bodies: 1, active: true }]);
+    expect(await count()).toEqual([{ expired: 1, bodies: 1, attempts: 1, active: true }]);
     await runOnce(jobs, company);
-    expect(await count()).toEqual([{ expired: 0, bodies: 0, active: true }]);
+    expect(await count()).toEqual([{ expired: 0, bodies: 0, attempts: 0, active: true }]);
+    await admin.query("update weft.companies set time_zone = 'Pacific/Kiritimati' where id = $1", [
+      company,
+    ]);
+    await admin.query("update weft.audit_retention set next_pass = statement_timestamp()");
     await runOnce(jobs, company);
-    expect(await count()).toEqual([{ expired: 0, bodies: 0, active: true }]);
+    const schedule = await admin.query(
+      `select r.next_pass = (((statement_timestamp() at time zone c.time_zone)::date + 1)
+              ::timestamp at time zone c.time_zone) as next_local_midnight
+       from weft.audit_retention r join weft.companies c on c.id = r.company_id`,
+    );
+    expect(schedule.rows).toEqual([{ next_local_midnight: true }]);
+    await admin.query("update weft.audit_facts set occurred_at = '2001-01-02Z' where id = $1", [
+      active,
+    ]);
+    await runOnce(jobs, company);
+    expect(await count()).toEqual([{ expired: 0, bodies: 0, attempts: 0, active: true }]);
+    // Make the next local midnight due without waiting for the clock.
+    await admin.query("update weft.audit_retention set next_pass = statement_timestamp()");
+    await runOnce(jobs, company);
+    expect(await count()).toEqual([{ expired: 0, bodies: 0, attempts: 0, active: false }]);
+  } finally {
+    await admin.query("update weft.companies set time_zone = 'Europe/Rome' where id = $1", [
+      company,
+    ]);
+    await jobs.end();
+  }
+});
+
+it("clears expired attempts and their effect metadata while preserving live and pending calls", async () => {
+  const phone = (await readContact(business, company, giulia, anna))?.channels[0];
+  if (!phone) throw new Error("missing phone fixture");
+  await changeContactPhone(business, company, giulia, anna, phone.id, "+39 02 0000 0104");
+  const expiredCall = (await fact(anna, "core.contact.phone_changed")).id;
+  const liveCall = (await fact(anna, "core.contact.created")).id;
+  const expiredStatus = (await fact(anna, "core.contact.status_changed")).id;
+  await admin.query("update weft.audit_facts set occurred_at = '2001-01-01Z' where id = any($1)", [
+    [expiredCall, expiredStatus],
+  ]);
+  const pending = randomUUID();
+  await admin.query(
+    `insert into weft.action_attempts
+      (company_id,id,actor_kind,actor_name,via,action_id,action_version,target_kind,target_id,state,lease_owner,lease_expires_at,created_at)
+      select company_id,$2,actor_kind,actor_name,via,action_id,action_version,target_kind,target_id,
+         'pending','fixture',statement_timestamp() + interval '1 day','2001-01-01Z'
+      from weft.audit_facts where id = $1`,
+    [expiredCall, pending],
+  );
+  await admin.query(
+    `insert into weft.audit_facts
+      (company_id,id,action_id,action_version,actor_kind,actor_name,via,target_kind,target_id,outcome,occurred_at)
+      select company_id,$2,action_id,action_version,actor_kind,actor_name,via,target_kind,target_id,'failed',occurred_at
+      from weft.audit_facts where id = $1`,
+    [expiredCall, pending],
+  );
+  const receipts = async (id: string) =>
+    (
+      await admin.query(
+        `select exists (select from weft.audit_facts where id = $1) as fact,
+                exists (select from weft.audit_content where fact_id = $1) as body,
+                (select state from weft.action_attempts where id = $1) as attempt,
+                (select to_jsonb(e) - array['company_id','id','recorded'] from weft.team_effects e where id = $1) as effect`,
+        [id],
+      )
+    ).rows[0];
+  const jobs = new pg.Pool({ connectionString: database.urlFor(JOBS_ROLE) });
+  try {
+    expect(await receipts(expiredCall)).toEqual({
+      fact: true,
+      body: true,
+      attempt: "reconciled",
+      effect: {
+        actor_kind: "user",
+        actor_name: giulia.id,
+        via: "web",
+        action_id: "core.contact.phone_changed",
+        action_version: 1,
+        target_kind: "contact",
+        target_id: anna,
+        previous: null,
+      },
+    });
+    await admin.query("update weft.audit_retention set next_pass = statement_timestamp()");
+    await runOnce(jobs, company, { stopAfterClaim: true });
+    expect(await receipts(expiredCall)).toEqual({
+      fact: false,
+      body: false,
+      attempt: null,
+      effect: null,
+    });
+    expect(await receipts(expiredStatus)).toEqual({
+      fact: false,
+      body: false,
+      attempt: null,
+      effect: {
+        actor_kind: null,
+        actor_name: null,
+        via: null,
+        action_id: null,
+        action_version: null,
+        target_kind: null,
+        target_id: null,
+        previous: null,
+      },
+    });
+    expect(await receipts(liveCall)).toMatchObject({ fact: true, attempt: "reconciled" });
+    expect(await receipts(pending)).toEqual({
+      fact: true,
+      body: false,
+      attempt: "pending",
+      effect: null,
+    });
+    await expect(undoContact(giulia, anna, expiredCall)).rejects.toMatchObject({
+      reason: "database",
+    });
   } finally {
     await jobs.end();
   }
+});
+
+it("keeps one ordered record history index after upgrading from S18", async () => {
+  const indexes = await admin.query(
+    `select indexname from pg_indexes where schemaname = 'weft' and tablename = 'audit_facts'
+       and indexdef like '%(company_id, target_kind, target_id, occurred_at%'
+       order by indexname`,
+  );
+  expect(indexes.rows).toEqual([{ indexname: "audit_facts_record_history" }]);
 });
 
 it("pages record facts by timestamp and id and treats a foreign cursor like a missing one", async () => {
@@ -433,4 +658,32 @@ it("refuses an inverse when the session is revoked while the action waits for th
   expect((await readContact(business, company, giulia, contact))?.channels).toEqual([
     { ...channel, value: "+39 02 0000 0102" },
   ]);
+});
+
+it("refuses an inverse when the viewer changes sites after reading an enabled Undo", async () => {
+  const contact = await createContact(business, company, giulia, {
+    kind: "person",
+    name: "Anna Sede",
+    siteId: milano,
+    phone: "+39 02 0000 0110",
+  });
+  const channel = (await readContact(business, company, giulia, contact))?.channels[0];
+  if (!channel) throw new Error("missing phone fixture");
+  await changeContactPhone(business, company, giulia, contact, channel.id, "+39 02 0000 0111");
+  const source = await fact(contact, "core.contact.phone_changed", giulia);
+  expect(source.canUndo).toBe(true);
+  await setPersonSites(business, company, owner, giulia.id, [torino]);
+  try {
+    expect(await history(giulia, contact)).toBeNull();
+    for (const id of [source.id, randomUUID()]) {
+      await expect(undoContact(giulia, contact, id)).rejects.toMatchObject({ reason: "database" });
+    }
+    expect((await readContact(business, company, owner, contact))?.channels).toEqual([
+      { ...channel, value: "+39 02 0000 0111" },
+    ]);
+  } finally {
+    await setPersonSites(business, company, owner, giulia.id, [milano]);
+  }
+  await undoContact(giulia, contact, source.id);
+  expect((await readContact(business, company, giulia, contact))?.channels).toEqual([channel]);
 });

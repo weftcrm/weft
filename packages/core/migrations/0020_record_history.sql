@@ -3,9 +3,22 @@
 
 create index audit_facts_record_history on weft.audit_facts
   (company_id, target_kind, target_id, occurred_at desc, id desc);
+drop index weft.audit_facts_target;
 create index audit_facts_actor_history on weft.audit_facts
   (company_id, actor_kind, actor_name, occurred_at desc, id desc);
 create index audit_facts_retention on weft.audit_facts (company_id, retain_until, id);
+
+-- Domain records can keep their foreign key after the audit data expires.
+alter table weft.team_effects
+  alter column actor_kind drop not null,
+  alter column actor_name drop not null,
+  alter column via drop not null,
+  alter column action_id drop not null,
+  alter column action_version drop not null,
+  alter column target_kind drop not null,
+  alter column target_id drop not null;
+create index contact_merges_undo_call on weft.contact_merges (company_id, undo_call)
+  where undo_call is not null;
 
 -- The expiry predicate belongs to RLS as well as the bounded jobs function.
 -- Deleting a fact cascades to its body, including a body already hidden by RLS.
@@ -33,23 +46,48 @@ create function weft.sweep_audit_retention() returns integer
   declare
     company uuid := weft.require_company();
     cutoff timestamptz := statement_timestamp();
-    removed integer;
+    expired uuid[];
+    linked uuid[];
   begin
     insert into weft.audit_retention (company_id) values (company) on conflict (company_id) do nothing;
     perform from weft.audit_retention r
      where r.company_id = company and r.next_pass <= cutoff for update skip locked;
     if not found then return 0; end if;
-    delete from weft.audit_facts a where a.company_id = company and a.id in (
-      select f.id from weft.audit_facts f where f.company_id = company and f.retain_until <= cutoff
+    expired := array(
+      select f.id from weft.audit_facts f
+      where f.company_id = company and f.retain_until <= cutoff
+        and not exists (
+          select from weft.action_attempts a
+          where a.company_id = company and a.id = f.id and a.state = 'pending'
+        )
       order by f.retain_until, f.id limit 100
     );
-    get diagnostics removed = row_count;
-    if removed < 100 then
+    -- A terminal fact is the deadline shared by its attempt, body and receipts.
+    -- Merge and status domain rows only need the receipt's company and call ID.
+    with kept as (
+      update weft.team_effects e
+         set actor_kind = null, actor_name = null, via = null, action_id = null,
+             action_version = null, target_kind = null, target_id = null, previous = null
+       where e.company_id = company and e.id = any(expired) and e.recorded
+         and (exists (select from weft.contact_status_changes s
+                      where s.company_id = company and s.call_id = e.id)
+           or exists (select from weft.contact_merges m
+                      where m.company_id = company and (m.id = e.id or m.undo_call = e.id)))
+      returning e.id
+    )
+    select coalesce(array_agg(id), '{}') into linked from kept;
+    delete from weft.team_effects e where e.company_id = company and e.id = any(expired)
+      and e.recorded and not (e.id = any(linked));
+    delete from weft_auth.audited_writes w where w.company_id = company and w.call_id = any(expired);
+    delete from weft.action_attempts a where a.company_id = company and a.id = any(expired)
+      and a.state = 'reconciled';
+    delete from weft.audit_facts f where f.company_id = company and f.id = any(expired);
+    if cardinality(expired) < 100 then
       update weft.audit_retention r set next_pass =
         (((cutoff at time zone c.time_zone)::date + 1)::timestamp at time zone c.time_zone)
         from weft.companies c where r.company_id = company and c.id = company;
     end if;
-    return removed;
+    return cardinality(expired);
   end
   $$;
 revoke all on function weft.sweep_audit_retention() from public;
@@ -148,6 +186,7 @@ create function weft.audit_search_actor(p_call uuid, p_actor uuid, p_reason text
   as $$
   declare
     company uuid := weft.require_company();
+    viewer uuid := weft.require_full_person();
     -- The whitespace trimmed by JavaScript after control characters are stripped.
     reason text := btrim(regexp_replace(p_reason, U&'[\0001-\001F\007F-\009F]', '', 'g'),
       U&' \00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\2028\2029\202F\205F\3000\FEFF');
@@ -168,10 +207,8 @@ create function weft.audit_search_actor(p_call uuid, p_actor uuid, p_reason text
                a.target_id as target, a.outcome, a.occurred_at as "occurredAt"
         from weft.audit_facts a where a.company_id = company and a.actor_kind = 'user'
          and a.actor_name = p_actor::text and a.retain_until > statement_timestamp()
-         and case when a.target_kind in ('contact', 'contact_status')
-             then weft.history_fact_visible(weft.require_full_person(), a.target_kind, a.target_id,
-               weft.history_record_fields(weft.require_full_person(), a.target_kind, a.target_id, false), a)
-             else true end
+         and weft.history_fact_visible(viewer, a.target_kind, a.target_id,
+               weft.history_search_fields(viewer, a.target_kind, a.target_id), a, true)
          and (cutoff is null or (a.occurred_at, a.id) < (cutoff, p_after))
         order by a.occurred_at desc, a.id desc limit 51
       ), shown as (select * from page order by "occurredAt" desc, id desc limit 50)
@@ -209,6 +246,8 @@ revoke all on function weft.history_task_state(uuid, uuid) from public;
 
 -- A redo asks to merge exactly these two versions of the records. The query
 -- touches their indexed child ranges only and runs for the inverse of an undo.
+-- The current status is on the contact. Its transition log records how it got
+-- there and must not stop redo after an edit and its inverse.
 create function weft.history_merge_state(p_company uuid, p_survivor uuid, p_absorbed uuid) returns text
   language sql stable set search_path = '' set timezone to 'UTC'
   as $$
@@ -219,8 +258,6 @@ create function weft.history_merge_state(p_company uuid, p_survivor uuid, p_abso
         where c.company_id = p_company and c.contact_id in (p_survivor, p_absorbed)),
       (select jsonb_agg(to_jsonb(n) order by n.id) from weft.notes n
         where n.company_id = p_company and n.contact_id in (p_survivor, p_absorbed)),
-      (select jsonb_agg(to_jsonb(s) order by s.id) from weft.contact_status_changes s
-        where s.company_id = p_company and s.contact_id in (p_survivor, p_absorbed)),
       (select jsonb_agg(to_jsonb(a) - 'revision' order by a.id) from weft.activities a
         where a.company_id = p_company and a.contact_id in (p_survivor, p_absorbed))
     ))
@@ -286,21 +323,36 @@ create function weft.history_record_fields(p_person uuid, p_kind text, p_id uuid
   $$;
 revoke all on function weft.history_record_fields(uuid, text, uuid, boolean) from public;
 
+-- New kinds are private until their record visibility is defined here.
+create function weft.history_search_fields(p_person uuid, p_kind text, p_id uuid)
+  returns text[] language sql stable set search_path = ''
+  as $$
+    select case
+      when p_kind in ('contact', 'contact_status')
+        then weft.history_record_fields(p_person, p_kind, p_id, true)
+      when p_kind in ('user', 'site', 'role', 'company', 'audit_search')
+        then (select weft.visible_fields(p_person, p_kind, p_id, s.sites, s.assignee)
+              from weft.record_scope(p_kind, p_id) s)
+      else '{}'
+    end
+  $$;
+revoke all on function weft.history_search_fields(uuid, text, uuid) from public;
+
 -- Both history paths use the same permission to show a relation event. Its
 -- original target and the other endpoint must both be currently readable.
-create function weft.history_relation_visible(p_person uuid, p_company uuid, p_fact uuid, p_anchor uuid)
+create function weft.history_relation_visible(
+  p_person uuid, p_company uuid, p_fact uuid, p_anchor uuid, p_merged boolean default false
+)
   returns boolean language sql stable set search_path = ''
   as $$
     select exists (
       select from weft.contact_relation_facts r
-        join weft.contacts a on a.company_id = r.company_id and a.id = r.target_id
-        join weft.contacts b on b.company_id = r.company_id and b.id = r.related_id
        where r.company_id = p_company and r.id = p_fact and p_anchor in (r.target_id, r.related_id)
-         and cardinality(weft.contact_relation_fields(p_person, a)) > 0
-         and cardinality(weft.contact_relation_fields(p_person, b)) > 0
+         and cardinality(weft.history_record_fields(p_person, 'contact', r.target_id, p_merged)) > 0
+         and cardinality(weft.history_record_fields(p_person, 'contact', r.related_id, p_merged)) > 0
     )
   $$;
-revoke all on function weft.history_relation_visible(uuid, uuid, uuid, uuid) from public;
+revoke all on function weft.history_relation_visible(uuid, uuid, uuid, uuid, boolean) from public;
 
 -- Preserve the older function and its column order while sharing the S19 gate.
 create or replace function weft.contact_relation_history_for(p_contact uuid)
@@ -325,7 +377,8 @@ create or replace function weft.contact_relation_history_for(p_contact uuid)
   $$;
 
 create function weft.history_fact_visible(
-  p_person uuid, p_kind text, p_anchor uuid, p_fields text[], f weft.audit_facts
+  p_person uuid, p_kind text, p_anchor uuid, p_fields text[], f weft.audit_facts,
+  p_actor_search boolean default false
 ) returns boolean
   language plpgsql stable set search_path = ''
   as $$
@@ -336,8 +389,8 @@ create function weft.history_fact_visible(
   begin
     if f.id is null or f.target_kind <> p_kind or f.retain_until <= statement_timestamp()
        or cardinality(p_fields) = 0 then return false; end if;
-    if f.action_id = 'core.contact.relation_changed' then
-      return weft.history_relation_visible(p_person, f.company_id, f.id, p_anchor);
+    if f.action_id = 'core.contact.relation_changed' and f.outcome = 'succeeded' then
+      return weft.history_relation_visible(p_person, f.company_id, f.id, p_anchor, p_actor_search);
     end if;
     if f.target_id <> p_anchor then return false; end if;
     select coalesce(array_agg(requested.field), '{}') into needed
@@ -345,7 +398,11 @@ create function weft.history_fact_visible(
       join weft_meta.resource_fields rf on rf.resource = a.grant_resource and rf.field = requested.field
      where a.action_id = f.action_id and a.action_version = f.action_version and not rf.write_only;
     if not (p_fields @> needed) then return false; end if;
+    -- Failure may have no effect row. Search returns only the target's fact,
+    -- after its own visibility check, without revealing any secondary record.
+    if p_actor_search and f.outcome = 'failed' then return true; end if;
     case f.action_id
+      when 'core.contact.relation_changed' then return false;
       when 'core.contact.merged', 'core.contact.unmerged' then
         select m.absorbed_id into other from weft.contact_merges m
          where m.company_id = f.company_id and m.survivor_id = p_anchor
@@ -364,7 +421,7 @@ create function weft.history_fact_visible(
     end case;
   end
   $$;
-revoke all on function weft.history_fact_visible(uuid, text, uuid, text[], weft.audit_facts) from public;
+revoke all on function weft.history_fact_visible(uuid, text, uuid, text[], weft.audit_facts, boolean) from public;
 
 -- Inverse inputs never form part of a history projection. Both the button
 -- and its submitted request use this selector with current grants and values.

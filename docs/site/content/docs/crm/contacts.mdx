@@ -190,4 +190,8 @@ Open **Record history** on a contact to see its recorded changes. An entry shows
 
 To try undo, open a contact with a phone number. Choose **Edit phone**, change the number and save. In **Record history**, find **Phone number changed** and choose **Undo**. The previous number returns. The new history entry can reverse that undo. An undo requires current read and write access and matching saved contents. Changes that no longer match receive the same refusal as a missing change. Restoring those contents can make the original undo available again.
 
-In **Settings → Team**, owners can open **Search audit by person** beside a team member. Enter a written security reason and search. Results contain fact metadata and each search records an audit fact of its own. Enter a reason again to request the next page. The jobs worker removes audit facts and their content after twelve calendar months in daily bounded passes.
+After undoing a merge, changing either contact's current status prevents reapplying that merge from history. Restoring the status makes that undo available again if the other saved contents still match.
+
+In **Settings → Team**, owners can open **Search audit by person** beside a team member. Enter a written security reason and search. Results contain fact metadata for records you can read, including readable absorbed contacts and failed actions. Each search records an audit fact of its own. Enter a reason again to request the next page.
+
+The jobs worker removes audit facts, their bodies, and closed action attempts after twelve calendar months in daily bounded passes. It clears the audit fields from any receipt still linked to a status change or merge. The contact's status timeline and merge relationships remain part of the contact record.
