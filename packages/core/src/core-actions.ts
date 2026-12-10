@@ -1303,6 +1303,16 @@ const CONTACT_BECAME_CUSTOMER: ActionDef<NoInput, BecameCustomerOutput> = {
 };
 
 /**
+ * A label as a statement can bind it: PostgreSQL holds no NUL in a text, so
+ * each one becomes a space, as statusLabel() makes of every control character;
+ * the database applies the rest of that rule (weft.contact_status_label()).
+ * A label written straight through the registry is kept as the form keeps it.
+ */
+function boundLabel(label: string | null): string | null {
+  return typeof label === "string" ? label.replaceAll("\u0000", " ") : label;
+}
+
+/**
  * A person adds a status, or a sub-status, to the company: one bundle of their
  * roles must create its label and its colour (the owner). The target is the id
  * the seed of the input gives (contactStatusIdFromSeed()).
@@ -1331,7 +1341,7 @@ const CONTACT_STATUS_CREATED: ActionDef<StatusCreation> = {
       seed,
       type,
       parentId,
-      label,
+      boundLabel(label),
       colour,
     ]);
     return {};
@@ -1366,7 +1376,7 @@ const CONTACT_STATUS_EDITED: ActionDef<StatusEditInput> = {
     const edited = await data.run<{ previous: string[] }>("edit_status", [
       call.callId,
       call.target.id,
-      call.input.label,
+      boundLabel(call.input.label),
       call.input.colour,
     ]);
     const replaced: ReplacedStatus = { previous: edited.rows[0]?.previous ?? [] };

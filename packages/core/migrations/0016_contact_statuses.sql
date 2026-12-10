@@ -378,18 +378,29 @@ begin
 end
 $$;
 
--- The admission of 0015, with one more rule for the contacts: a person changes
--- a contact only when one bundle of theirs reads every field the action
--- writes on it, and only a contact that exists. A bundle that updates the
--- status of every contact but reads none of them, or reads fewer than it
--- updates, changes no contact it does not read, and learns nothing of one: a
--- contact out of reading, and one that does not exist, are refused alike, with
--- the same answer (42501), before any attempt is opened. The ready roles read
--- what they update, so their answers do not change; the owner, who reaches
--- every contact, is refused a contact that does not exist before the attempt
--- now, not by the change. The rule runs where every admission of a person's
--- call runs: before the attempt, again in the transaction of the change, and
--- once more under the lock of the team (weft.team_effect()).
+-- An action whose effect or answer depends on the value its fields had
+-- before (a change of status answers whether it changed, and becoming a
+-- customer whether the status was of that type already) is admitted only to
+-- who reads those fields. An action that only adds, such as a note, is not:
+-- who adds notes to a contact they see need not read the notes others wrote.
+alter table weft_meta.actions add column reads_written boolean not null default false;
+
+-- The admission of 0015, with more rules for the contacts. A person changes
+-- only a contact that exists and that they see (one bundle of theirs reads
+-- some field of it); for an action that reads what it writes
+-- (weft_meta.actions.reads_written), they must also read every field it
+-- writes, each named by a read bundle that matches that contact, as the reads
+-- mask fields. A contact out of their reading, and one that does not exist,
+-- are refused alike, with the same answer (42501), before any attempt is
+-- opened. The ready roles see the contacts they change and read what they
+-- update, so their answers do not change; the owner, who reaches every
+-- contact, is refused a contact that does not exist before the attempt now,
+-- not by the change. The pages offer a form by the same rule: the detail of a
+-- contact (weft.contact_for(), weft.contact_status_for()) answers only for a
+-- contact the person sees, and for the status only when they read it. The
+-- rules run where every admission of a person's call runs: before the attempt,
+-- again in the transaction of the change, and once more under the lock of the
+-- team (weft.team_effect()).
 create or replace function weft.audit_admitted(
   p_actor_kind text,
   p_actor_name text,
@@ -407,6 +418,7 @@ create or replace function weft.audit_admitted(
     person pg_catalog.uuid;
     target_sites pg_catalog.uuid[];
     target_assignee pg_catalog.uuid;
+    seen pg_catalog.text[];
   begin
     registered := weft.audit_registered(
       p_actor_kind, p_actor_name, p_action_id, p_action_version, p_target_kind, p_target_id
@@ -434,16 +446,20 @@ create or replace function weft.audit_admitted(
         raise exception 'no single bundle of the person''s roles covers the call'
           using errcode = '42501';
       end if;
-      if p_target_kind = 'contact' and registered.grant_operation <> 'create' and (
-        not exists (select from weft.contacts c where c.id = p_target_id)
-        or not (
-          registered.grant_fields operator(pg_catalog.<@) weft.visible_fields(
-            person, registered.grant_resource, p_target_id, target_sites, target_assignee
-          )
-        )
-      ) then
-        raise exception 'no single bundle of the person''s roles covers the call'
-          using errcode = '42501';
+      if p_target_kind = 'contact' and registered.grant_operation <> 'create' then
+        seen := case
+          when exists (select from weft.contacts c where c.id = p_target_id) then
+            weft.visible_fields(
+              person, registered.grant_resource, p_target_id, target_sites, target_assignee
+            )
+          else '{}'
+        end;
+        if pg_catalog.cardinality(seen) = 0
+           or (registered.reads_written
+               and not (registered.grant_fields operator(pg_catalog.<@) seen)) then
+          raise exception 'no single bundle of the person''s roles covers the call'
+            using errcode = '42501';
+        end if;
       end if;
     end if;
     return registered;
@@ -780,16 +796,18 @@ revoke all on function weft.contact_status_move(uuid, uuid, text) from public;
 
 insert into weft_meta.actions
   (action_id, action_version, target_kind, allow_system, keep_days, grant_resource, grant_operation,
-   grant_fields, changes_team)
+   grant_fields, changes_team, reads_written)
 values
-  ('core.contact.status_changed', 1, 'contact', '{}', null, 'contact', 'update', '{status}', true),
-  ('core.contact.became_customer', 1, 'contact', '{}', null, 'contact', 'update', '{status}', true),
+  ('core.contact.status_changed', 1, 'contact', '{}', null, 'contact', 'update', '{status}', true,
+   true),
+  ('core.contact.became_customer', 1, 'contact', '{}', null, 'contact', 'update', '{status}', true,
+   true),
   ('core.contact_status.created', 1, 'contact_status', '{}', null, 'contact_status', 'create',
-   '{label,colour}', true),
+   '{label,colour}', true, false),
   ('core.contact_status.changed', 1, 'contact_status', '{}', 365, 'contact_status', 'update',
-   '{label,colour}', true),
+   '{label,colour}', true, false),
   ('core.contact_status.moved', 1, 'contact_status', '{}', 365, 'contact_status', 'update',
-   '{position}', true);
+   '{position}', true, false);
 
 -- 7. The reads, as the proven person may see them. Each one checks the
 -- person's session again in the read itself (weft.require_full_person()).
