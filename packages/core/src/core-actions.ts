@@ -1314,10 +1314,11 @@ const CONTACT_BECAME_CUSTOMER: ActionDef<NoInput, BecameCustomerOutput> = {
 /**
  * A person merges a contact into another (the target): they read every field
  * of both, and one single bundle of their roles updates every field of both.
- * What the target lacks of the absorbed contact moves to it, with its notes,
- * the history of its status and its shares; the absorbed contact reads as
- * missing from then on. The fact keeps the absorbed contact; the inverse gives
- * back exactly what this merge moved.
+ * What the target lacks of the absorbed contact moves to it, with its notes
+ * and the history of its status; its shares stay with the absorbed contact,
+ * which reads as missing from then on, so no one reads the target through
+ * them. The fact keeps the absorbed contact; the inverse gives back exactly
+ * what this merge moved, while every moved row is as the merge left it.
  */
 const CONTACT_MERGED: ActionDef<MergeInput> = {
   id: "core.contact.merged",

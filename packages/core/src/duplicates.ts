@@ -26,15 +26,15 @@
 //   the other contacts that share a key of the fields the person reads there.
 //   A person may add a contact with values of their choice and open its page,
 //   so the line about a contact they do not see spends the same budget, once
-//   per contact and its keys; past it the page reads without that line
-//   (limited);
+//   per contact and the very set of keys the page compares for that person;
+//   past it the page reads without that line (limited);
 // - a person merges one contact into another (core.contact.merged@1) when
 //   they read every field of both and one single bundle of theirs updates
 //   every field of both. The shares of the absorbed contact stay with it, so a
 //   merge never lets anyone read more than before. The inverse
 //   (core.contact.unmerged@1) gives back exactly what the merge moved, for the
 //   latest merge into a contact first, and only while every moved row is
-//   still as the merge left it.
+//   still as the merge left it, every column of it.
 import type pg from "pg";
 import type { PersonActor } from "./actions.ts";
 import { ActionDeniedError } from "./audit.ts";

@@ -336,11 +336,11 @@ export async function readContactStatus(
       merged: boolean;
     }>(
       `select s.status_id, s.can_set, h.id as change_id, h.from_status, h.to_status,
-              h.changed_by, h.changed_by_name, h.changed_at, h.merged
+              h.changed_by, h.changed_by_name, h.changed_at, coalesce(o.merged, false) as merged
          from weft.contact_status_for($1) s
          left join lateral weft.contact_status_changes_for($1) with ordinality
-           as h (id, from_status, to_status, changed_by, changed_by_name, changed_at, merged, n)
-           on true
+           as h (id, from_status, to_status, changed_by, changed_by_name, changed_at, n) on true
+         left join weft.contact_status_origins_for($1) o on o.id = h.id
         order by h.n`,
       [id],
     );

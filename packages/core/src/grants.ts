@@ -219,5 +219,6 @@ export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Obje
     "function weft.contact_merge_problem(p_survivor uuid, p_absorbed uuid, p_undo boolean): EXECUTE",
     "function weft.contact_merge(p_call uuid, p_survivor uuid, p_absorbed uuid): EXECUTE",
     "function weft.contact_unmerge(p_call uuid, p_survivor uuid, p_absorbed uuid): EXECUTE",
+    "function weft.contact_status_origins_for(p_contact uuid): EXECUTE",
   ]),
 });

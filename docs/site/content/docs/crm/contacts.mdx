@@ -114,7 +114,7 @@ For example, at Bottega Esempio, Luca (sales, Torino) adds Anna with her email a
 
 A contact's page shows its possible duplicates in the same way: the ones you can see, as links, and for one you cannot see, at most one line with its site and its assignee. The page compares only the values you can read on this contact.
 
-Since anyone who adds contacts could add one with values of their choice and open its page, that one line spends the same budget as the form: one check the first time you open the page, and again after the contact's name, email addresses or phone numbers change. Opening the page again with the same values costs nothing within the 10 minutes. Past the budget, the page still shows the contact and the duplicates you can see, and says that contacts you cannot see are not compared for now. A role that reads every field of every contact, such as the owner, spends nothing here: there is no contact it cannot see.
+Since anyone who adds contacts could add one with values of their choice and open its page, that one line spends the same budget as the form: one check the first time you open the page, and one more whenever the values it compares change. It compares only the values you can read on the contact, so a new or changed name, email address or phone number that you can read costs a check, and so does one you can now read and could not before. A change to a value you cannot read costs nothing, and opening the page again with the same values costs nothing within the 10 minutes. Past the budget, the page still shows the contact and the duplicates you can see, and says that contacts you cannot see are not compared for now. A role that reads every field of every contact, such as the owner, spends nothing here: there is no contact it cannot see.
 
 ### Merging two contacts
 
@@ -128,7 +128,9 @@ You can merge two contacts only when your roles let you read every field of both
 
 A merge can be undone. **Merged contacts**, on the page of the contact that stayed, lists the contacts merged into it, with who merged them and when, and **Undo the merge** on the latest one. Only a person who may undo a merge sees which contact it absorbed; anyone else who reads both contacts reads "A contact, merged by Marco", with the date. The undo moves back exactly what the merge moved, each change of status with its mark as it was, gives the absorbed contact back its shares, and makes it what it was, with the same rules as the merge. When several contacts were merged into one, undo the latest first.
 
-Weft undoes a merge only while everything it moved is still on the contact that stayed as the merge left it. When a moved email address or phone number was changed or removed since, or a moved note was removed or moved to another contact, the merge can no longer be undone: **Undo the merge** is not offered, Weft refuses it with "These two contacts cannot be merged", and the contact that stayed keeps everything.
+Weft undoes a merge only while everything it moved is still on the contact that stayed exactly as the merge left it. When a moved email address, phone number, note or change of status was changed in any way, removed or moved to another contact since, the merge can no longer be undone: **Undo the merge** is not offered, Weft refuses it with "These two contacts cannot be merged", and the contact that stayed keeps everything. A change that is being saved while you undo is waited for, and counts.
+
+To tell whether something moved has changed, Weft keeps a fingerprint of each moved row (a SHA-256 digest), never a copy of a moved email address or phone number, and deletes the fingerprints when the merge is undone.
 
 Weft records a merge and its undo in the action log, in your name (`core.contact.merged`, `core.contact.unmerged`). Each keeps, for a year, which contact was absorbed. At the disk cap, Weft refuses a merge and its undo.
 

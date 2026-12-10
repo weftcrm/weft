@@ -1820,6 +1820,8 @@ describe("duplicate tables", () => {
         "select weft.contact_undoable_merge(null, null, null)",
         "select weft.contact_all_fields()",
         "select weft.spend_duplicate_check(null, null, null, null)",
+        "select weft.duplicate_keys_digest(null, null)",
+        "select weft.merge_move_digest(null, null)",
         "select weft.grant_covers_both(null, null, null, null, null, null, null, null, null, null)",
       ]) {
         const refused = await withCompany(pool, COMPANY, (client) => client.query(sql)).catch(
