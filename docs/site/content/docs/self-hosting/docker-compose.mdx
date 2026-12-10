@@ -12,18 +12,22 @@ To install from the source instead, see [Install Weft](/docs/self-hosting/instal
 ## Requirements
 
 - Linux with Docker Engine and its Compose plugin, `curl`, `python3`, `openssl` and systemd, with root access.
-- At least **5 GB free** on the disk that holds Docker's data. The install refuses to start with less, before it starts or changes anything.
+- At least **5 GB free** on the disk that holds Docker's data, or the larger cap the owner authorised when the install runs again. The install refuses to start with less, before it starts or changes anything.
 - Ports 80 and 443 free and open.
 - A host name whose DNS record points at the server directly. A proxy in front of it, such as a proxied record on Cloudflare, hides the client's address from Weft and stops the edge from obtaining its certificate.
 - An email address for Let's Encrypt, which issues the edge's certificate.
 
 ## Install
 
-From a checkout of the repository, as root:
+From a checkout of the repository, as root, with the host name and the email address for Let's Encrypt in two shell variables:
 
 ```sh
-sudo WEFT_SITE_ADDRESS=weft.example.com WEFT_EDGE_TLS=admin@example.com deploy/test-server/install.sh
+read -r -p 'Host name: ' site
+read -r -p 'Email for Let'"'"'s Encrypt: ' email
+sudo WEFT_SITE_ADDRESS="$site" WEFT_EDGE_TLS="$email" deploy/test-server/install.sh
 ```
+
+The settings folder must be a directory that root owns and only root may write, reached through no symbolic link; the install refuses anything else. On later runs the host name and the email come from `weft.env`, and Docker Compose takes every setting from that file alone.
 
 The script:
 
@@ -49,11 +53,11 @@ The owner uses it on the setup page (see [Sign in](/docs/accounts/sign-in)).
 
 ## Mail
 
-Add the mail settings to `/opt/weft/weft.env`: `WEFT_SMTP_HOST`, `WEFT_SMTP_PORT`, `WEFT_SMTP_USER`, `WEFT_SMTP_PASSWORD`, `WEFT_SMTP_FROM` and `WEFT_MAIL_ALLOWLIST` (see [The work command](/docs/self-hosting/install#the-work-command)). Then run the install again: it starts `work`. Until `WEFT_SMTP_PASSWORD` is there, `work` does not run and Weft sends no mail.
+Add the mail settings to `/opt/weft/weft.env`: `WEFT_SMTP_HOST`, `WEFT_SMTP_PORT`, `WEFT_SMTP_USER`, `WEFT_SMTP_PASSWORD`, `WEFT_SMTP_FROM` and `WEFT_MAIL_ALLOWLIST` (see [The work command](/docs/self-hosting/install#the-work-command)). Then run the install again: it starts `work`. Until `WEFT_SMTP_PASSWORD` is there, `work` does not run and Weft sends no mail; when it is removed, the next install stops and removes `work`.
 
 ## Upgrade
 
-Update the checkout and run the install again. It keeps the settings and the data, rebuilds the app, runs `provision` and then `migrate`. The check of the free disk applies on every run.
+Update the checkout and run the install again. It keeps the settings and the data, rebuilds the app, runs `provision` and then `migrate`. The check of the free disk applies on every run, against the cap in force. The images of PostgreSQL, Caddy and Node.js are pinned by version and digest; moving a pin is a change to `compose.yaml` or the `Dockerfile`.
 
 ## Disk space
 
@@ -65,14 +69,18 @@ Weft may use at most part of the server's disk: its **disk cap**, **5 GB** on a 
 - the files, in the files volume, with the edge's certificates;
 - the logs of the containers. Each container keeps at most 3 log files of 10 MB.
 
-The measurement goes into the database, which applies the cap on every change:
+The measurement goes into the database, which admits or refuses each change from the latest measurement:
 
 - From the **alert**, 4 GB unless the setting `WEFT_DISK_ALERT_BYTES` (in bytes, below the cap) says otherwise, the owner sees a warning in Settings.
 - At the **cap**, Weft refuses new records and uploads, with a message that says how much it uses of its cap. Reading and signing in go on, and so do the owner's deactivation of a person and reset of their two-step sign-in.
 - Beyond the cap and a **reserved margin** of 250 MB, kept for signing in, Weft refuses every growth, signing in included. Reading goes on.
+- Once the cap is reached, the refusal **holds** until the owner authorises a larger cap. Freeing space alone does not end it.
+- When the latest measurement is **older than 15 minutes**, because the timer stopped or the measurement fails, Weft refuses new records and uploads until the server measures again. Reading and signing in go on.
 
-**The cap never grows by itself.** Only the owner raises it: in **Settings**, under **Disk space**, they see what Weft uses, part by part, when the server last measured, and how much the disk has free, and they authorise a larger cap, in whole GB. Weft refuses a cap that is not larger than the current one, or larger than what Weft uses plus the free space by the latest measurement. Every change of the cap goes into the action log. Freeing space (for example, deleting old images with `docker image prune`) lowers the use at the next measurement.
+The cap is an admission policy on measurements taken every 5 minutes, not a limit the disk enforces byte by byte: what grows between two measurements is seen at the next one, and the reserved margin absorbs it.
+
+**The cap never grows by itself.** Only the owner raises it, that is, a person whose role may change the disk cap: the ready role "owner" may, and so does everyone who holds it. In **Settings**, under **Disk space**, they see what Weft uses, part by part, when the server last measured, and how much the disk has free, and they authorise a larger cap, in whole GB. Weft refuses a cap that is not larger than the current one, or larger than what Weft uses plus the free space by the latest measurement, less the reserved margin, which stays free on the disk. Every change of the cap goes into the action log. Freeing space (for example, deleting old images with `docker image prune`) lowers the use at the next measurement, but does not end a refusal at the cap.
 
 Each measurement ends with a status the server can watch: 0 below the alert, 10 past the alert, 11 at the cap, 12 beyond the margin. On the server, `systemctl status weft-disk.service` shows the last one, and `sudo /opt/weft/weft-disk.sh measure` measures now.
 
-The cap applies to every Weft database, however it is installed. A database that the server never measured admits everything, and Settings says it has not been measured yet.
+The cap applies to every Weft database, however it is installed. A database that the server never measured admits everything, and Settings says it has not been measured yet; once measured, it needs a measurement at least every 15 minutes to admit new records.

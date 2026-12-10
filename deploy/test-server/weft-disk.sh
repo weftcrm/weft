@@ -112,7 +112,7 @@ print(images, cache, database, files)
       exit 10
       ;;
     full)
-      logger --priority user.err --tag weft-disk "Weft reached its disk cap: $used bytes used" || true
+      logger --priority user.err --tag weft-disk "Weft is held at its disk cap until the owner authorises a larger one: $used bytes used" || true
       exit 11
       ;;
     beyond_reserve)

@@ -412,11 +412,38 @@ jobs:
           grep -q "refused: the disk that holds" "$RUNNER_TEMP/refused.txt"
           sudo test ! -e /opt/weft
           test -z "$(docker ps --all --quiet --filter label=com.docker.compose.project=weft)"
+      # A checkout may hold settings files that git ignores: none may reach
+      # the image. Two of them, with a value made for this run, go in first.
+      - name: Put settings files with a sentinel into the checkout
+        run: |
+          openssl rand -hex 24 >"$RUNNER_TEMP/sentinel.txt"
+          for file in apps/web/.env.local packages/core/.env.production; do
+            echo "WEFT_CHECKOUT_SENTINEL=$(cat "$RUNNER_TEMP/sentinel.txt")" >"$file"
+          done
       - name: Install from the script
         run: |
           sudo WEFT_SITE_ADDRESS="$WEFT_SITE_ADDRESS" WEFT_EDGE_TLS="$WEFT_EDGE_TLS" \
             WEFT_COMPOSE_EXTRA="$GITHUB_WORKSPACE/deploy/test-server/compose.ci.yaml" \
             deploy/test-server/install.sh
+      # A second guard behind the edge's log filter: GitHub hides these values
+      # wherever a later step would print them.
+      - name: Mask the instance's passwords and secrets
+        if: ${{ !cancelled() }}
+        run: |
+          if sudo test -f /opt/weft/weft.env; then
+            sudo sed -nE 's/^[A-Z_]+_(PASSWORD|SECRET)=(.+)$/\2/p' /opt/weft/weft.env |
+              while IFS= read -r value; do echo "::add-mask::$value"; done
+          fi
+      - name: The image holds no settings file of the checkout
+        run: |
+          set -euo pipefail
+          found="$(sudo docker run --rm --user root --entrypoint find weft-app:local /srv/weft -name '.env*' -not -path '*/node_modules/*')"
+          test -z "$found" || { echo "settings files in the image: $found"; exit 1; }
+          code=0
+          sudo docker run --rm --user root --entrypoint grep weft-app:local \
+            -rqF "$(cat "$RUNNER_TEMP/sentinel.txt")" /srv/weft || code=$?
+          test "$code" -eq 1 || { echo "the image holds the sentinel, or the search failed ($code)"; exit 1; }
+          rm -f apps/web/.env.local packages/core/.env.production "$RUNNER_TEMP/sentinel.txt"
       # Caddy's local authority signs the edge's certificate in CI; the check
       # trusts it, so every request it sends verifies the certificate.
       - name: Trust the edge's local authority
@@ -432,10 +459,27 @@ jobs:
       - name: Check the installed instance
         working-directory: apps/web
         run: sudo NODE_EXTRA_CA_CERTS="$RUNNER_TEMP/weft-edge-root.crt" "$(command -v node)" test/install/check-installed.ts
+      # The logs of the app and the edge are printed only when they hold no
+      # value of weft.env's passwords and secrets.
       - name: The instance after the check
         if: ${{ !cancelled() }}
         run: |
-          sudo docker compose --project-name weft --env-file /opt/weft/weft.env -f /opt/weft/compose.yaml ps --all || true
+          compose() { sudo docker compose --project-name weft --env-file /opt/weft/weft.env -f /opt/weft/compose.yaml "$@"; }
+          compose ps --all || true
           sudo docker system df || true
           systemctl list-timers weft-disk.timer --no-pager || true
-          sudo docker compose --project-name weft --env-file /opt/weft/weft.env -f /opt/weft/compose.yaml logs --no-color --tail 50 app edge || true
+          logs="$RUNNER_TEMP/weft-logs.txt"
+          values="$RUNNER_TEMP/weft-values.txt"
+          compose logs --no-color --tail 50 app edge >"$logs" 2>&1 || true
+          sudo sed -nE 's/^[A-Z_]+_(PASSWORD|SECRET)=(.+)$/\2/p' /opt/weft/weft.env >"$values" 2>/dev/null || true
+          status=0
+          if [ ! -s "$values" ]; then
+            echo "the settings cannot be read, so the logs are not printed"
+          elif grep -qFf "$values" "$logs"; then
+            echo "the logs hold a password or a secret of weft.env: they are not printed"
+            status=1
+          else
+            cat "$logs"
+          fi
+          rm -f "$logs" "$values"
+          exit "$status"

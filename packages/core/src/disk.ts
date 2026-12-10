@@ -9,17 +9,28 @@
 //   ok              below the alert threshold
 //   alert           at or above the alert threshold (WEFT_DISK_ALERT_BYTES of
 //                   the server, 4 GB unless set: a proposal for the owner)
-//   full            at or above the cap (5 GB when installed): new records and
-//                   uploads are refused; reads and sign-in go on
+//   full            at or above the cap (5 GB when installed), or once it was:
+//                   new records and uploads are refused; reads and sign-in go
+//                   on. The refusal is held until the owner authorises a
+//                   larger cap: a later, smaller measurement does not end it.
 //   beyond_reserve  at or above the cap plus the reserved margin (250 MB):
 //                   nothing that grows is accepted, sign-in included
+//   stale           the latest measurement is older than 15 minutes: new
+//                   records and uploads are refused until the server measures
+//                   again; reads and sign-in go on
+//
+// This is an admission policy on measurements taken every 5 minutes, not a
+// byte limit on the disk: growth between two measurements is seen at the next
+// one, and the reserved margin absorbs it.
 //
 // Every action is checked before it is admitted (audit.ts): a refused call is
 // denied with reason "disk" and leaves no fact. Uploads have no route yet (S22
 // adds files): whatever stores a file must call assertDiskAdmits(client,
 // "upload") first. The cap is raised only by the owner's action
 // core.disk.cap_authorised@1 (authoriseDiskCap below), never by the
-// measurement and never automatically.
+// measurement and never automatically. "The owner" is whoever holds a role
+// whose one bundle updates the field "disk_cap" of the company: the ready role
+// "owner" has it, and no other ready role.
 import type pg from "pg";
 import type { PersonActor } from "./actions.ts";
 import { ActionDeniedError, ActionFailedError, isDiskRefusal } from "./audit.ts";
@@ -39,17 +50,20 @@ export const DISK_ALERT_VARIABLE = "WEFT_DISK_ALERT_BYTES";
 /** Largest cap an authorisation accepts: 1000 GB. */
 export const MAX_DISK_CAP_BYTES = 1_000_000_000_000;
 
-export type DiskStatus = "unmeasured" | "ok" | "alert" | "full" | "beyond_reserve";
+export type DiskStatus = "unmeasured" | "ok" | "alert" | "full" | "beyond_reserve" | "stale";
 
 /** What may grow: a new record, an uploaded file, or sign-in and what it needs. */
 export type GrowthKind = "record" | "upload" | "sign_in";
 
 /** The database refused growth at the disk cap. The message says how much is used, never a secret. */
 export class DiskCapReachedError extends Error {
-  /** "full": the cap is reached; "beyond_reserve": the reserved margin above it is used up too. */
-  readonly status: "full" | "beyond_reserve";
+  /**
+   * "full": the cap is reached; "beyond_reserve": the reserved margin above it
+   * is used up too; "stale": the server has not measured for too long.
+   */
+  readonly status: "full" | "beyond_reserve" | "stale";
 
-  constructor(status: "full" | "beyond_reserve", detail: string) {
+  constructor(status: "full" | "beyond_reserve" | "stale", detail: string) {
     super(detail);
     this.name = "DiskCapReachedError";
     this.status = status;
@@ -70,7 +84,8 @@ export async function assertDiskAdmits(
   } catch (error) {
     if (!isDiskRefusal(error)) throw error;
     const { code, message } = error as { code: string; message: string };
-    throw new DiskCapReachedError(code === "WFD02" ? "beyond_reserve" : "full", message);
+    const status = code === "WFD02" ? "beyond_reserve" : code === "WFD03" ? "stale" : "full";
+    throw new DiskCapReachedError(status, message);
   }
 }
 
@@ -166,7 +181,10 @@ export async function managesDiskCap(
   return rows[0]?.manages === true;
 }
 
-/** Why an authorisation was refused: not covered, not larger than the cap, or more than the disk holds. */
+/**
+ * Why an authorisation was refused: not covered, not larger than the cap, or
+ * more than the disk holds less the reserved margin.
+ */
 export type DiskCapRefusal = "denied" | "not_larger" | "no_room";
 
 export type DiskCapResult = { ok: true } | { ok: false; reason: DiskCapRefusal };

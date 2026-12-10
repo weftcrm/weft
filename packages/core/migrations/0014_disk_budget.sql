@@ -11,10 +11,21 @@
 --   the server's script calls it as the superuser of the database container.
 -- - From the latest measurement, weft.disk_status() says where the instance
 --   stands: "unmeasured", "ok", "alert" (at or above the alert threshold),
---   "full" (at or above the cap) or "beyond_reserve" (at or above the cap
---   plus the reserved margin).
--- - weft.disk_admits() refuses growth: when the instance is full, new records
---   and uploads ("record", "upload") are refused with SQLSTATE WFD01; sign-in
+--   "full" (at or above the cap, or once it was: see below), "beyond_reserve"
+--   (at or above the cap plus the reserved margin), or "stale" (the latest
+--   measurement is older than 15 minutes, three rounds of the server's timer:
+--   a measurement that fails, or stops, is not taken as room to grow).
+-- - The refusal is held: the first measurement at or above the cap records
+--   when the cap was reached (cap_reached_at), and the instance stays "full"
+--   from then on, whatever a later measurement says, until the owner
+--   authorises a larger cap. Freeing space alone does not end it.
+-- - This is an admission policy on sampled measurements, not a byte limit on
+--   the disk: what grows between two measurements (every 5 minutes) is seen
+--   at the next one. The reserved margin and the free space kept by an
+--   authorisation (below) absorb that growth.
+-- - weft.disk_admits() refuses growth: when the instance is full or its
+--   measurement is stale, new records and uploads ("record", "upload") are
+--   refused with SQLSTATE WFD01 (full) or WFD03 (stale); sign-in
 --   and what it needs ("sign_in": sessions, the second factor, password
 --   resets, the install code and the first owner) go on inside the reserved
 --   margin, and beyond it are refused too, with WFD02. Reads are never
@@ -27,9 +38,10 @@
 -- - The cap changes only by core.disk.cap_authorised@1: a person in their own
 --   name, whose one bundle updates the field "disk_cap" of the company (the
 --   ready role "owner" has it). It only raises the cap, never past what the
---   disk holds (the used bytes plus the free bytes of the latest
---   measurement), and its fact keeps the cap it replaced. Nothing else, and
---   no measurement, changes the cap.
+--   disk holds less the reserved margin (the used bytes plus the free bytes
+--   of the latest measurement, minus the margin, so the margin stays free on
+--   the disk), and its fact keeps the cap it replaced. It ends the held
+--   refusal. Nothing else, and no measurement, changes the cap.
 
 -- 1. The budget and the latest measurement: one row for the instance.
 create table weft_meta.disk_budget (
@@ -46,6 +58,7 @@ create table weft_meta.disk_budget (
   logs_bytes bigint,
   free_bytes bigint,
   cap_changed_at timestamptz,
+  cap_reached_at timestamptz,
   constraint disk_budget_one_row check (id),
   constraint disk_budget_cap check (cap_bytes > 0),
   constraint disk_budget_reserve check (reserve_bytes >= 0),
@@ -73,16 +86,28 @@ create function weft.disk_gb(p_bytes bigint) returns text
 
 revoke all on function weft.disk_gb(bigint) from public;
 
--- Where the instance stands, from the latest measurement.
-create function weft.disk_status(b weft_meta.disk_budget) returns text
+-- How old the latest measurement may be before it no longer admits growth:
+-- three rounds of the server's timer (weft-disk.timer, every 5 minutes).
+create function weft.disk_stale_after() returns interval
   language sql
   immutable
+  set search_path = ''
+  as $$ select interval '15 minutes' $$;
+
+revoke all on function weft.disk_stale_after() from public;
+
+-- Where the instance stands, from the latest measurement, the held refusal
+-- and the age of the measurement.
+create function weft.disk_status(b weft_meta.disk_budget) returns text
+  language sql
+  stable
   set search_path = ''
   as $$
     select case
       when b.used_bytes is null then 'unmeasured'
       when b.used_bytes >= b.cap_bytes + b.reserve_bytes then 'beyond_reserve'
-      when b.used_bytes >= b.cap_bytes then 'full'
+      when b.used_bytes >= b.cap_bytes or b.cap_reached_at is not null then 'full'
+      when b.measured_at < pg_catalog.now() - weft.disk_stale_after() then 'stale'
       when b.used_bytes >= b.alert_bytes then 'alert'
       else 'ok'
     end
@@ -91,7 +116,8 @@ create function weft.disk_status(b weft_meta.disk_budget) returns text
 revoke all on function weft.disk_status(weft_meta.disk_budget) from public;
 
 -- Refuses growth of kind p_kind that the latest measurement does not allow:
--- "record" and "upload" once the instance is full (WFD01), "sign_in" beyond
+-- "record" and "upload" once the instance is full (WFD01) or while its
+-- measurement is stale (WFD03), "sign_in" beyond
 -- the reserved margin (WFD02). "authorise" is always admitted. Reads never
 -- come here.
 create function weft.disk_admits(p_kind text) returns void
@@ -115,7 +141,7 @@ create function weft.disk_admits(p_kind text) returns void
         message = pg_catalog.format(
           'the disk cap and its reserved margin are used up: Weft uses %s, its cap is %s and the margin %s',
           weft.disk_gb(b.used_bytes), weft.disk_gb(b.cap_bytes), weft.disk_gb(b.reserve_bytes)),
-        hint = 'Nothing that grows is accepted, sign-in included, until the owner authorises a larger cap or space is freed. Reads still work.';
+        hint = 'Nothing that grows is accepted, sign-in included, until the owner authorises a larger cap. Reads still work.';
     end if;
     if status = 'full' and p_kind in ('record', 'upload') then
       raise exception using
@@ -123,7 +149,15 @@ create function weft.disk_admits(p_kind text) returns void
         message = pg_catalog.format(
           'the disk cap is reached: Weft uses %s of its cap of %s',
           weft.disk_gb(b.used_bytes), weft.disk_gb(b.cap_bytes)),
-        hint = 'New records and uploads are refused until the owner authorises a larger cap. Reads and sign-in still work.';
+        hint = 'New records and uploads are refused until the owner authorises a larger cap, even once space is freed. Reads and sign-in still work.';
+    end if;
+    if status = 'stale' and p_kind in ('record', 'upload') then
+      raise exception using
+        errcode = 'WFD03',
+        message = pg_catalog.format(
+          'the disk measurement is stale: the latest one is older than %s minutes',
+          (pg_catalog.date_part('epoch', weft.disk_stale_after()) / 60)::pg_catalog.int4),
+        hint = 'New records and uploads are refused until the server measures the disk again. Reads and sign-in still work.';
     end if;
   end
   $$;
@@ -215,8 +249,9 @@ create trigger sessions_disk
 
 -- 3. The measurement, from the server's script only (as the superuser of the
 -- database container): no Weft role may call it. p_alert is the server's
--- alert threshold; the cap is never taken from the server. Returns where the
--- instance stands after it.
+-- alert threshold; the cap is never taken from the server. A measurement at or
+-- above the cap holds the refusal (cap_reached_at) until an authorisation.
+-- Returns where the instance stands after it.
 create function weft.record_disk_measurement(
   p_images bigint,
   p_build_cache bigint,
@@ -253,7 +288,13 @@ create function weft.record_disk_measurement(
            logs_bytes = p_logs,
            free_bytes = p_free,
            used_bytes = p_images + p_build_cache + p_database + p_files + p_logs,
-           alert_bytes = p_alert
+           alert_bytes = p_alert,
+           cap_reached_at = case
+             when d.cap_reached_at is null
+                  and p_images + p_build_cache + p_database + p_files + p_logs >= d.cap_bytes
+               then pg_catalog.clock_timestamp()
+             else d.cap_reached_at
+           end
      returning d.* into b;
     return weft.disk_status(b);
   end
@@ -371,8 +412,8 @@ revoke all on function weft.disk_budget_for() from public;
 -- (weft.team_effect(): the team's lock, the call checked again, and a change
 -- that commits only with the call's fact). Refuses a cap that is not larger
 -- (23514), larger than 1000 GB (22023), or larger than the disk holds by the
--- latest measurement (23514). Returns the cap it replaced, which the fact
--- keeps.
+-- latest measurement less the reserved margin (23514). It ends the held
+-- refusal. Returns the cap it replaced, which the fact keeps.
 create function weft.authorise_disk_cap(p_call uuid, p_cap bigint) returns text[]
   language plpgsql
   volatile
@@ -395,16 +436,17 @@ create function weft.authorise_disk_cap(p_call uuid, p_cap bigint) returns text[
     if p_cap > 1000000000000 then
       raise exception 'a cap is at most 1000 GB' using errcode = '22023';
     end if;
-    if b.used_bytes is not null and p_cap > b.used_bytes + b.free_bytes then
+    if b.used_bytes is not null and p_cap > b.used_bytes + b.free_bytes - b.reserve_bytes then
       raise exception using
         errcode = '23514',
         message = pg_catalog.format(
-          'the disk has no room for a cap of %s: Weft uses %s and %s are free',
-          weft.disk_gb(p_cap), weft.disk_gb(b.used_bytes), weft.disk_gb(b.free_bytes));
+          'the disk has no room for a cap of %s: Weft uses %s, %s are free and the margin of %s stays free',
+          weft.disk_gb(p_cap), weft.disk_gb(b.used_bytes), weft.disk_gb(b.free_bytes),
+          weft.disk_gb(b.reserve_bytes));
     end if;
     replaced := array[b.cap_bytes::pg_catalog.text];
     update weft_meta.disk_budget d
-       set cap_bytes = p_cap, cap_changed_at = pg_catalog.clock_timestamp();
+       set cap_bytes = p_cap, cap_changed_at = pg_catalog.clock_timestamp(), cap_reached_at = null;
     update weft.team_effects e set previous = replaced where e.id = p_call;
     return replaced;
   end

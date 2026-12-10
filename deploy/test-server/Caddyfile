@@ -4,8 +4,24 @@
 # set here, replacing anything the client sent (S12). WEFT_EDGE_TLS is an
 # email address for certificates from Let's Encrypt, or "internal" for
 # Caddy's own local authority (CI only).
+#
+# Caddy's own log never holds a header: a warning of the proxy (a client that
+# leaves before the answer is complete, for one) logs the request it sent to
+# the app, and that request carries the edge's secret. The filter drops every
+# header of every logged request and answer.
 {
 	admin off
+	log default {
+		output stderr
+		format filter {
+			wrap json
+			fields {
+				request>headers delete
+				resp_headers delete
+				headers delete
+			}
+		}
+	}
 }
 
 {$WEFT_SITE_ADDRESS} {

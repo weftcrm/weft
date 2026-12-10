@@ -19,7 +19,9 @@
 //    files volume, refuses new records and uploads with a clear message,
 //    while reads and sign-in go on; filled beyond its reserved margin, it
 //    refuses sign-in too and still reads; no measurement raises the cap; the
-//    logs are bounded; once the owner authorises a larger cap, growth resumes.
+//    logs are bounded; with the space freed again, the refusal holds; once the
+//    owner authorises a larger cap, growth and sign-in resume;
+// 4. no container's log holds a value of weft.env's passwords and secrets.
 //
 // It is not a test file of any class (scripts/test-classes.mjs): it needs the
 // installed instance, which only the CI job "install" has.
@@ -98,7 +100,7 @@ function compose(...args: string[]): string {
       `${HOME}/compose.override.yaml`,
       ...args,
     ],
-    { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+    { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 512 * 1024 * 1024 },
   );
 }
 
@@ -136,15 +138,25 @@ function listens(port: number): Promise<boolean> {
   });
 }
 
-/** A sign-in over HTTPS through the edge, as the browser sends it; its status. */
+/**
+ * A sign-in over HTTPS through the edge, as the browser sends it; its status.
+ * Better Auth admits 3 sign-in calls per address within 10 seconds of each
+ * other and answers 429 beyond that. The check signs in more often than that,
+ * so it waits out a 429 and asks again: each status it returns is the answer
+ * to the sign-in itself, never the rate limit's.
+ */
 async function signIn(password: string): Promise<number> {
-  const response = await fetch(`${BASE}/api/auth/sign-in/email`, {
-    method: "POST",
-    headers: { origin: BASE, "content-type": "application/json" },
-    body: JSON.stringify({ email: OWNER.email, password }),
-  });
-  await response.body?.cancel();
-  return response.status;
+  for (let attempt = 1; ; attempt += 1) {
+    const response = await fetch(`${BASE}/api/auth/sign-in/email`, {
+      method: "POST",
+      headers: { origin: BASE, "content-type": "application/json" },
+      body: JSON.stringify({ email: OWNER.email, password }),
+    });
+    await response.body?.cancel();
+    if (response.status !== 429 || attempt === 3) return response.status;
+    const seconds = Number(response.headers.get("x-retry-after") ?? "10");
+    await new Promise((resolve) => setTimeout(resolve, (Math.max(seconds, 1) + 1) * 1000));
+  }
 }
 
 async function status(path: string, init?: RequestInit): Promise<number> {
@@ -261,11 +273,13 @@ async function main(): Promise<void> {
 
     // The owner, created with an install code as on the setup page.
     const password = `check-${randomUUID()}`;
+    let answer = 0;
     const code = await issueInstallCode(runtime, COMPANY);
     const ownerId = await createOwner(runtime, COMPANY, { code, ...OWNER }, () =>
       hashPassword(password),
     );
-    check((await signIn(password)) === 200, "the owner signs in through the edge");
+    answer = await signIn(password);
+    check(answer === 200, `the owner signs in through the edge (answer ${answer})`);
     const session = await openFullSession({ adminUrl: ADMIN_URL } as TestDatabase, ownerId);
     const owner: PersonActor = { kind: "user", id: ownerId, session };
     await createSite(business, COMPANY, owner, "Milano");
@@ -299,7 +313,8 @@ async function main(): Promise<void> {
       (await readDiskBudget(business, COMPANY, owner)).status === "full",
       "the owner still reads",
     );
-    check((await signIn(password)) === 200, "sign-in goes on at the cap");
+    answer = await signIn(password);
+    check(answer === 200, `sign-in goes on at the cap (answer ${answer})`);
     ok("at 5 GB new records and uploads are refused with a clear message; reads and sign-in go on");
 
     fill(DISK_DEFAULTS.reserveBytes + 20_000_000);
@@ -312,7 +327,11 @@ async function main(): Promise<void> {
       "growth of sign-in is refused with a clear message",
     );
     console.log(`   sign-in growth: ${(growth as Error).message}`);
-    check((await signIn(password)) !== 200, "a sign-in that would add a session is refused");
+    answer = await signIn(password);
+    check(
+      answer !== 200 && answer !== 429,
+      `a sign-in that would add a session is refused (answer ${answer})`,
+    );
     check((await status("/stato")) === 200, "pages still read beyond the margin");
     check(
       (await readDiskBudget(business, COMPANY, owner)).status === "beyond_reserve",
@@ -340,6 +359,18 @@ async function main(): Promise<void> {
     }
     ok("the logs of every container are bounded to 3 files of 10 MB");
 
+    // Space freed: the next measurement is below the cap, and the refusal holds.
+    for (const file of fills.splice(0)) rmSync(file, { force: true });
+    check(measure() === 11, "the measurement after the space is freed still says full");
+    now = await budget(admin);
+    check(now.status === "full" && now.used < now.cap, "the refusal holds below the cap");
+    const held = await refusal(() => createSite(business, COMPANY, owner, "Torino"));
+    check(
+      held instanceof ActionDeniedError && held.reason === "disk",
+      "a new record is still refused once the space is freed",
+    );
+    ok("with the space freed the refusal holds: only an authorisation ends it");
+
     const larger = 8_000_000_000;
     check(
       (await authoriseDiskCap(business, COMPANY, owner, larger)).ok,
@@ -349,8 +380,31 @@ async function main(): Promise<void> {
     check([0, 10].includes(measure()), "the measurement admits growth again");
     await createSite(business, COMPANY, owner, "Torino");
     await assertDiskAdmits(runtime, "upload");
-    check((await signIn(password)) === 200, "sign-in adds a session again");
-    ok("after the owner's authorisation of a larger cap, growth resumes");
+    answer = await signIn(password);
+    check(answer === 200, `sign-in adds a session again (answer ${answer})`);
+    ok("after the owner's authorisation of a larger cap, growth and sign-in resume");
+
+    // 4. The logs. Requests the client leaves before the answer is complete
+    // make the edge log a warning with the request it sent to the app, which
+    // carries the edge's secret: the edge's log filter must drop it.
+    for (let request = 0; request < 3; request += 1) {
+      const response = await fetch(`${BASE}/stato`);
+      await response.body?.cancel();
+    }
+    const secrets = Object.entries(env)
+      .filter(([key]) => /_(PASSWORD|SECRET)$/.test(key))
+      .map(([, value]) => value);
+    check(
+      secrets.length >= 7 && secrets.every((value) => value.length >= 32),
+      "weft.env holds the generated passwords and secrets",
+    );
+    const logs = compose("logs", "--no-color", "--no-log-prefix");
+    check(logs.length > 0, "the containers have logs");
+    check(
+      secrets.every((value) => !logs.includes(value)),
+      "no container's log holds a password or a secret of weft.env",
+    );
+    ok("no container's log holds a password or a secret of weft.env");
   } finally {
     for (const file of fills) rmSync(file, { force: true });
     await runtime.end();

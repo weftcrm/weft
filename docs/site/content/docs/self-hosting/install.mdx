@@ -132,7 +132,7 @@ Until a person signs in, Weft opens only the home page, `/sign-in`, `/forgot-pas
 
 ## Disk space
 
-Every Weft database holds a disk cap, 5 GB on a new instance, which Weft applies to every change once the server measures what Weft uses: at the cap, new records and uploads are refused, while reading and signing in go on, and only the owner can raise it, in Settings. Until the server measures, nothing is refused. The install with Docker Compose measures every 5 minutes: see [Disk space](/docs/self-hosting/docker-compose#disk-space).
+Every Weft database holds a disk cap, 5 GB on a new instance, which Weft applies to every change once the server measures what Weft uses: at the cap, new records and uploads are refused, while reading and signing in go on, and the refusal holds until the owner raises the cap, in Settings. Until the server measures, nothing is refused; once it has, a measurement older than 15 minutes refuses new records and uploads. The install with Docker Compose measures every 5 minutes: see [Disk space](/docs/self-hosting/docker-compose#disk-space).
 
 ## Behind the edge proxy
 

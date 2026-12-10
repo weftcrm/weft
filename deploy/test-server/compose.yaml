@@ -7,7 +7,11 @@
 # Only the edge is reachable from outside (ports 80 and 443). The database and
 # the app sit on a network with no way out and no published port: the app
 # answers only requests that carry the edge's secret (S12). Every container
-# keeps at most 3 log files of 10 MB, so the logs cannot fill the disk.
+# keeps at most 3 log files of 10 MB; the logs count in the disk cap.
+#
+# The images are pinned by version and digest. To move a pin, take the new
+# tag's digest from the registry, change it here (or in the Dockerfile), and
+# run install.sh again: the disk cap counts the images, so check their size.
 name: weft
 
 x-logging: &logging
@@ -18,7 +22,7 @@ x-logging: &logging
 
 services:
   db:
-    image: postgres:19
+    image: postgres:19.0-bookworm@sha256:f8b826440669ad283328d2ac8326682539eddd91867904ad5abf4ec19269d241
     restart: unless-stopped
     logging: *logging
     environment:
@@ -52,7 +56,7 @@ services:
     networks: [internal]
 
   edge:
-    image: caddy:2
+    image: caddy:2.11.9@sha256:05d7be1eb161002c57802c6e55758fb833decec4de0ad085a91306d42c7dba41
     restart: unless-stopped
     logging: *logging
     depends_on: [app]

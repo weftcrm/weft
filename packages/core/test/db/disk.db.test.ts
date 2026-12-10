@@ -3,8 +3,9 @@
 // server's measurement is written as the server writes it, by the admin
 // (weft.record_disk_measurement(), which no Weft role may call); the parts
 // add up to the use the cap is compared with. The tests walk an instance from
-// unmeasured to its alert, to its 5 GB cap, beyond its reserved margin, and
-// back to growth once Marco, the owner, authorises a larger cap. Sessions are
+// unmeasured to its alert, to its 5 GB cap, beyond its reserved margin, below
+// the cap again with the refusal held, and back to growth once Marco, the
+// owner, authorises a larger cap; then to a stale measurement. Sessions are
 // opened by the admin (openFullSession), as in the other database tests, and
 // pass the same check in the database as a sign-in does. Only fictional people
 // of "Bottega Esempio" appear.
@@ -312,6 +313,21 @@ describe("disk budget", () => {
     expect((await readDiskBudget(business, COMPANY, marco)).status).toBe("beyond_reserve");
   });
 
+  it("holds the refusal once the cap is reached: a smaller measurement does not end it", async () => {
+    // Space freed on the server: the next measurement is well below the cap.
+    expect(await measure(partsOf(3 * GB))).toBe("full");
+    expect((await readDiskBudget(business, COMPANY, marco)).status).toBe("full");
+    const denied = await caught(() => createSite(business, COMPANY, marco, "Torino"));
+    expect((denied as ActionDeniedError).reason).toBe("disk");
+    const upload = await caught(() =>
+      withCompany(business, COMPANY, (client) => assertDiskAdmits(client, "upload")),
+    );
+    expect((upload as DiskCapReachedError).status).toBe("full");
+    // Sign-in goes on, as at the cap.
+    await withCompany(runtime, COMPANY, (client) => assertDiskAdmits(client, "sign_in"));
+    await signedIn(marco.id);
+  });
+
   it("never raises the cap by itself: no measurement, however much the disk holds, changes it", async () => {
     for (const free of [GB, 50 * GB, 500 * GB]) {
       await measure(partsOf(5 * GB + 250_000_000, free));
@@ -380,6 +396,44 @@ describe("disk budget", () => {
     expect((await readSites(business, COMPANY, marco)).map((s) => s.id)).toContain(torino);
     await withCompany(business, COMPANY, (client) => assertDiskAdmits(client, "upload"));
     await signedIn(marco.id);
+  });
+
+  it("keeps room for the reserved margin on the disk: a cap takes at most the use and the free space less the margin", async () => {
+    // Measured: 5.25 GB used, 3 GB free, cap 8 GB: the disk holds 8.25 GB.
+    await measure(partsOf(5 * GB + 250_000_000, 3 * GB));
+    expect(await authoriseDiskCap(business, COMPANY, marco, 8 * GB + 1)).toEqual({
+      ok: false,
+      reason: "no_room",
+    });
+    expect(await cap()).toBe(8 * GB);
+  });
+
+  it("admits no new record or upload on a stale measurement until the server measures again, while sign-in goes on", async () => {
+    expect(await measure(partsOf(3 * GB))).toBe("ok");
+    // The server stopped measuring: the latest measurement is 16 minutes old.
+    await admin.query(
+      "update weft_meta.disk_budget set measured_at = now() - interval '16 minutes'",
+    );
+    expect((await readDiskBudget(business, COMPANY, marco)).status).toBe("stale");
+    const before = await traces(SITE_CREATED_REF);
+    const denied = await caught(() => createSite(business, COMPANY, marco, "Bologna"));
+    expect((denied as ActionDeniedError).reason).toBe("disk");
+    expect(await traces(SITE_CREATED_REF)).toEqual(before);
+    const upload = await caught(() =>
+      withCompany(business, COMPANY, (client) => assertDiskAdmits(client, "upload")),
+    );
+    expect(upload).toBeInstanceOf(DiskCapReachedError);
+    expect((upload as DiskCapReachedError).status).toBe("stale");
+    expect((upload as Error).message).toBe(
+      "the disk measurement is stale: the latest one is older than 15 minutes",
+    );
+    await withCompany(runtime, COMPANY, (client) => assertDiskAdmits(client, "sign_in"));
+    await signedIn(marco.id);
+
+    // A new measurement admits growth again.
+    expect(await measure(partsOf(3 * GB))).toBe("ok");
+    const bologna = await createSite(business, COMPANY, marco, "Bologna");
+    expect((await readSites(business, COMPANY, marco)).map((s) => s.id)).toContain(bologna);
   });
 });
 

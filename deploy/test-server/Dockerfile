@@ -5,7 +5,10 @@
 # TypeScript directly with Node.js 24. Built from the root of the repository
 # by install.sh; nothing secret goes into the image: every setting comes from
 # the environment when a container starts.
-FROM node:24-bookworm-slim
+#
+# The base image is pinned by version and digest, like the images of
+# compose.yaml; README.md says how to move a pin.
+FROM node:24.22.3-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530
 
 ENV CI=true \
     NEXT_TELEMETRY_DISABLED=1

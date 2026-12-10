@@ -27,29 +27,33 @@ Check each point. Stop and ask the owner when one fails.
 
 ## Install
 
-Run as root, from a checkout of the repository at the commit to install (`main` unless the owner says otherwise):
+Run as root, from a checkout of the repository at the commit to install (`main` unless the owner says otherwise). The two `read` lines ask for the host name and the email address for Let's Encrypt, so no value is written into a command:
 
 ```sh
 git clone https://github.com/weftcrm/weft.git /opt/weft-src
 cd /opt/weft-src
-sudo WEFT_SITE_ADDRESS=<host name> WEFT_EDGE_TLS=<email for Let's Encrypt> deploy/test-server/install.sh
+read -r -p 'Host name: ' site
+read -r -p 'Email for Let'"'"'s Encrypt: ' email
+sudo WEFT_SITE_ADDRESS="$site" WEFT_EDGE_TLS="$email" deploy/test-server/install.sh
 ```
+
+The install refuses a `/opt/weft` that is a symbolic link, or that someone other than root owns or may write. On a later run it takes the host name and the email from `/opt/weft/weft.env`; to change them, edit that file.
 
 The install:
 
-1. checks the tools and the free disk, and refuses before it starts anything when the disk has less free space than the cap of 5 GB;
+1. checks the tools and the free disk, and refuses before it starts anything when the disk has less free space than the cap: 5 GB on a new install, or the larger cap the owner authorised on a later run;
 2. writes the settings to `/opt/weft/weft.env`, readable by root only, with new random database passwords, `WEFT_AUTH_SECRET`, `WEFT_EDGE_SECRET` and a new `WEFT_COMPANY_ID`. A later run keeps every value already there. No value is printed;
 3. builds the app's image, then removes the build cache and the image it replaces, which would count in the disk cap;
 4. starts PostgreSQL, creates the four roles and the database (`provision`), sets the roles' passwords, applies the migrations (`migrate`) and loads the test fixture, the example company "Bottega Esempio" (`load-fixture`). Loading it again keeps the company and its installation;
 5. starts the app and the edge, and checks that the app answers 403 to a request that bypasses the edge;
 6. installs the systemd timer `weft-disk.timer` and records a first disk measurement.
 
-It ends with `install: Weft runs at https://<host name>`. Any other end is a failure: read the line before it.
+It ends with `install: Weft runs at https://` and the host name. Any other end is a failure: read the line before it.
 
-Check from any computer:
+Check from any computer, with the host name in `site` as above:
 
 ```sh
-curl -sS -o /dev/null -w '%{http_code}\n' https://<host name>/stato
+curl -sS -o /dev/null -w '%{http_code}\n' "https://$site/stato"
 ```
 
 It prints `200`. The first request can take a few seconds while the edge obtains its certificate.
@@ -63,7 +67,7 @@ sudo docker compose --project-name weft --env-file /opt/weft/weft.env -f /opt/we
   exec --workdir /srv/weft/packages/core app node src/cli.ts install-code
 ```
 
-The owner opens `https://<host name>/setup`, types the code, and creates their account and their two-step sign-in. Clear the terminal afterwards. The code is valid 24 hours; a new one cancels the previous one.
+The owner opens `/setup` on the host name (`https://` followed by the host name and `/setup`), types the code, and creates their account and their two-step sign-in. Clear the terminal afterwards. The code is valid 24 hours; a new one cancels the previous one.
 
 ## Mail
 
@@ -78,17 +82,21 @@ WEFT_SMTP_FROM=
 WEFT_MAIL_ALLOWLIST=
 ```
 
-Take the host, port, user and password from the mail provider's SMTP settings; for a provider that authenticates with an API key, `WEFT_SMTP_PASSWORD` holds that key. `WEFT_SMTP_FROM` is an address of a domain the provider has verified. `WEFT_MAIL_ALLOWLIST` lists, separated by commas, the only addresses Weft may write to. The owner types the password; never copy it into a chat, a ticket or a log. Then run the install again (it keeps everything else): it starts `work`.
+Take the host, port, user and password from the mail provider's SMTP settings; for a provider that authenticates with an API key, `WEFT_SMTP_PASSWORD` holds that key. `WEFT_SMTP_FROM` is an address of a domain the provider has verified. `WEFT_MAIL_ALLOWLIST` lists, separated by commas, the only addresses Weft may write to. The owner types the password; never copy it into a chat, a ticket or a log. Then run the install again (it keeps everything else): it starts `work`. To turn mail off, remove `WEFT_SMTP_PASSWORD` and run the install again: it stops and removes `work`.
 
 ## Disk space
 
-Weft may use at most **5 GB** of the disk: its cap. What counts is the images and the containers' own layers, Docker's build cache, the database volume, the files volume (with the edge's certificates) and the container logs. The timer measures them every 5 minutes and records them in the database, which enforces the cap:
+Weft may use at most **5 GB** of the disk: its cap. What counts is the images and the containers' own layers, Docker's build cache, the database volume, the files volume (with the edge's certificates) and the container logs. The timer measures them every 5 minutes and records them in the database, which admits or refuses growth from the latest measurement:
 
 - from the **alert** (the setting `WEFT_DISK_ALERT_BYTES` in `weft.env`, 4 GB unless changed), the owner sees a warning in Settings, under Disk space;
 - at the **cap**, Weft refuses new records and uploads with a clear message. Reading and signing in go on, and so do the owner's deactivation of a person and reset of their two-step sign-in;
-- beyond the cap and a **reserved margin** of 250 MB kept for signing in, Weft refuses every growth, signing in included. Reading goes on.
+- beyond the cap and a **reserved margin** of 250 MB kept for signing in, Weft refuses every growth, signing in included. Reading goes on;
+- once the cap is reached, the refusal **holds** until the owner authorises a larger cap. Freeing space alone does not end it;
+- when the latest measurement is **older than 15 minutes** (the timer stopped, or the measurement fails), Weft refuses new records and uploads until a measurement succeeds again. Reading and signing in go on.
 
-The cap never grows by itself. Only the owner raises it, in Settings, under Disk space, and only to what the disk holds by the latest measurement. Every container keeps at most 3 log files of 10 MB.
+This is an admission policy on measurements, not a limit the disk enforces byte by byte: what grows between two measurements is seen at the next one, and the reserved margin absorbs it.
+
+The cap never grows by itself. Only a person whose role may change the disk cap raises it, in Settings, under Disk space: the ready role "owner" may, and every person who holds it. The new cap is at most what the disk holds by the latest measurement, less the reserved margin, which stays free. Every container keeps at most 3 log files of 10 MB.
 
 Each measurement ends with a status: 0 below the alert, 10 past the alert, 11 at the cap, 12 beyond the margin. A non-zero status shows in `systemctl --failed`, and in the journal:
 
@@ -106,7 +114,9 @@ cd /opt/weft-src && git pull
 sudo deploy/test-server/install.sh
 ```
 
-The install keeps the settings and the data, rebuilds the app, and applies the new migrations. It refuses to start when the disk has less than 5 GB free, also on an upgrade.
+The install keeps the settings and the data, rebuilds the app, and applies the new migrations. It refuses to start when the disk has less free space than the cap in force: 5 GB, or the larger cap the owner authorised.
+
+The images of PostgreSQL, Caddy and Node.js are pinned by version and digest in `compose.yaml` and `Dockerfile`. To move a pin, take the new tag's digest from Docker Hub, change it in the file, and run the install again. The images count in the disk cap: check their size (`sudo docker system df`).
 
 ## Stop, start, remove
 

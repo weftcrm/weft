@@ -321,8 +321,11 @@ async function admit(client: pg.ClientBase, actor: Actor, action: ActionInfo, ta
   await admitGrowth(client, action);
 }
 
-/** The SQLSTATEs of a refusal of the disk cap (migration 0014): full, and beyond the reserved margin. */
-export const DISK_REFUSALS: readonly string[] = Object.freeze(["WFD01", "WFD02"]);
+/**
+ * The SQLSTATEs of a refusal of the disk cap (migration 0014): full, beyond
+ * the reserved margin, and a stale measurement.
+ */
+export const DISK_REFUSALS: readonly string[] = Object.freeze(["WFD01", "WFD02", "WFD03"]);
 
 /** Whether `error` is the database refusing growth at the disk cap. */
 export function isDiskRefusal(error: unknown): boolean {
