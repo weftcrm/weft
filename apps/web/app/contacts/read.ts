@@ -13,6 +13,7 @@ import {
   type ContactField,
   type ContactFilters,
   type ContactMerge,
+  type ContactRelations,
   type ContactRow,
   type ContactStatus,
   type ContactStatusView,
@@ -22,6 +23,7 @@ import {
   readContactDuplicates,
   readContactMerges,
   readContactPage,
+  readContactRelations,
   readContactSites,
   readContactStatus,
   readContactStatuses,
@@ -114,6 +116,20 @@ export async function readContactFor(
   id: string,
 ): Promise<ContactDetail | null> {
   return (await asPerson((pool, companyId) => readContact(pool, companyId, person, id))) ?? null;
+}
+
+/** The links and candidate contacts the viewer may see from this contact. */
+export async function readContactRelationsFor(
+  person: PersonActor,
+  id: string,
+  search: string,
+  after: string | null,
+): Promise<ContactRelations | null> {
+  return (
+    (await asPerson((pool, companyId) =>
+      readContactRelations(pool, companyId, person, id, search, after),
+    )) ?? null
+  );
 }
 
 /** The status of a contact's page: the contact's own, its history, and the statuses to choose from. */

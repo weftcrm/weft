@@ -24,6 +24,7 @@ import {
   mergeContacts,
   type PersonActor,
   readContactSites,
+  setContactRelation,
   setContactStatus,
   unmergeContacts,
 } from "@weft/core";
@@ -46,6 +47,7 @@ import {
   readMergeForm,
   readNoteContact,
   readNoteForm,
+  readRelationForm,
 } from "../../lib/contacts";
 import { businessPool } from "../../lib/database";
 import { logEvent } from "../../lib/log";
@@ -103,7 +105,12 @@ const newContactRefused = (error: ContactError): never =>
   redirect(`${NEW_CONTACT_PATH}?error=${error}`);
 
 /** The parameter each section of the page of a contact answers a refusal with. */
-const REFUSAL_PARAMETER = { notes: "error", status: "status", duplicates: "merge" } as const;
+const REFUSAL_PARAMETER = {
+  notes: "error",
+  status: "status",
+  duplicates: "merge",
+  relations: "relation",
+} as const;
 
 /**
  * Back to the page of `contact`, at the section of the form: the notes answer
@@ -246,5 +253,26 @@ export async function unmergeAction(form: FormData): Promise<void> {
     contact,
     error === undefined ? { done: "unmerged" } : { error },
     "duplicates",
+  );
+}
+
+/** Creates, changes or removes a relation under the caller's grants on both contacts. */
+export async function setRelationAction(form: FormData): Promise<void> {
+  const who = await caller();
+  const contact = readNoteContact(form);
+  if (contact === undefined) return redirect(CONTACTS_PATH);
+  if (who === undefined) return backToContact(contact, { error: "unavailable" }, "relations");
+  const read = readRelationForm(contact, form);
+  if (!read.ok) return backToContact(contact, { error: read.error }, "relations");
+  let error: ContactError | undefined;
+  try {
+    await setContactRelation(who.pool, who.companyId, who.actor, contact, read.value);
+  } catch (caught) {
+    error = refusal(caught);
+  }
+  return backToContact(
+    contact,
+    error === undefined ? { done: "relation" } : { error },
+    "relations",
   );
 }

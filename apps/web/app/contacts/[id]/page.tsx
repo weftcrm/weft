@@ -20,7 +20,14 @@
 // not visible; a status the person may not read is not shown at all. A
 // refused form comes back here with the reason only, never with what was
 // typed.
-import { CONTACT_LIMITS, CONTACT_SLOTS, type ContactDetail, type ContactStatus } from "@weft/core";
+import {
+  CONTACT_LIMITS,
+  CONTACT_SLOTS,
+  type ContactDetail,
+  type ContactStatus,
+  contactRelationCursor,
+  contactRelationSearch,
+} from "@weft/core";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { requestLocale } from "../../../i18n/request";
@@ -45,9 +52,11 @@ import {
   type ContactStatusPart,
   readContactDuplicatesFor,
   readContactFor,
+  readContactRelationsFor,
   readContactStatusFor,
   viewer,
 } from "../read";
+import { Relations } from "./relations";
 
 export const dynamic = "force-dynamic";
 
@@ -392,9 +401,12 @@ export default async function ContactPage({
   if (person === undefined) notFound();
   const contact = await readContactFor(person, id);
   if (contact === null) notFound();
-  const [status, duplicates] = await Promise.all([
+  const relatedSearch = contactRelationSearch(query.relatedSearch);
+  const relationAfter = contactRelationCursor(query.relationAfter);
+  const [status, duplicates, relations] = await Promise.all([
     readContactStatusFor(person, contact.id),
     readContactDuplicatesFor(person, contact.id),
+    readContactRelationsFor(person, contact.id, relatedSearch, relationAfter),
   ]);
   // With the time zone of the server beside it, as elsewhere in the app.
   const time = new Intl.DateTimeFormat(locale, {
@@ -425,6 +437,17 @@ export default async function ContactPage({
         )}
         <Channels t={t} contact={contact} />
         <Notes t={t} contact={contact} time={time} query={query} />
+        {relations === null ? null : (
+          <Relations
+            t={t}
+            contactId={contact.id}
+            view={relations}
+            search={relatedSearch}
+            after={relationAfter}
+            done={query.done}
+            error={query.relation}
+          />
+        )}
         {duplicates === null ? null : (
           <Duplicates t={t} contactId={contact.id} part={duplicates} time={time} query={query} />
         )}

@@ -273,7 +273,8 @@ export type ContactProblem =
   | "phone"
   | "note"
   | "contact"
-  | "merge";
+  | "merge"
+  | "relation";
 
 /** A value the database would refuse, found before the call. */
 export class ContactInputError extends TypeError {

@@ -40,6 +40,17 @@ export {
 } from "./audit.ts";
 export type { AuthorizationContext, Decision, DenialReason } from "./authorize.ts";
 export {
+  type ContactRelationChange,
+  type ContactRelations,
+  contactRelationChange,
+  contactRelationCursor,
+  contactRelationSearch,
+  type RelationDirection,
+  type RelationType,
+  readContactRelations,
+  setContactRelation,
+} from "./contact-relations.ts";
+export {
   type BecameCustomerOutput,
   CONTACT_STATUS_COLOURS,
   CONTACT_STATUS_DIRECTIONS,
