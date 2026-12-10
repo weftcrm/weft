@@ -1068,4 +1068,44 @@ test.describe("contacts in a real browser", () => {
       await owner.close();
     }
   });
+
+  test("keeps a note as long as the form says, counted in characters, and an address at an accented domain in its ASCII form", async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    const errors = pageErrors(page);
+    await signInGiulia(page);
+
+    await page.goto("/contacts/new");
+    await page.getByLabel("Tipo").selectOption({ label: "Azienda" });
+    await page.getByLabel("Nome", { exact: true }).fill("Caffè Esempio");
+    await expect(page.getByLabel("Sede")).toHaveText("Milano");
+    await page.getByLabel("Email").fill("Info@Caffè.example");
+    await page.getByRole("button", { name: "Aggiungi il contatto" }).click();
+    await expectAt(page, new RegExp(`${CONTACT_PAGE.source}\\?done=created$`));
+    await expect(page.getByRole("link", { name: "info@xn--caff-8oa.example" })).toHaveAttribute(
+      "href",
+      "mailto:info@xn--caff-8oa.example",
+    );
+
+    // 5,001 faces are 5,001 characters, within the 10,000 the hint promises,
+    // but 10,002 UTF-16 units: typed as a person types them, every one stays.
+    const note = page.getByLabel("Nuova nota");
+    await note.click();
+    await page.keyboard.insertText("\u{1f600}".repeat(5_001));
+    expect(
+      await note.evaluate((field) => Array.from((field as HTMLTextAreaElement).value).length),
+      "characters in the note field",
+    ).toBe(5_001);
+    await page.getByRole("button", { name: "Aggiungi la nota" }).click();
+    await expectAt(page, new RegExp(`${CONTACT_PAGE.source}\\?done=noted(#notes)?$`));
+    await expect(page.getByText("La nota è stata aggiunta.")).toBeVisible();
+    expect(
+      await page
+        .locator(".notes__body")
+        .evaluate((body) => Array.from(body.textContent ?? "").length),
+      "characters of the note kept",
+    ).toBe(5_001);
+    expectNoPageErrors(errors);
+  });
 });

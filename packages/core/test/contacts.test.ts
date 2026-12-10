@@ -145,6 +145,43 @@ describe("contact values", () => {
     }
   });
 
+  it("keep an address at an internationalized domain in its ASCII form, and refuse a label or a domain DNS cannot hold", () => {
+    // The domain in Unicode becomes its ASCII (IDNA) form, label by label; an ASCII domain stays as it is.
+    expect(normalizeContactEmail("info@caffè.example")).toBe("info@xn--caff-8oa.example");
+    expect(normalizeContactEmail(" Info@CAFFÈ.Example ")).toBe("info@xn--caff-8oa.example");
+    expect(normalizeContactEmail("info@xn--caff-8oa.example")).toBe("info@xn--caff-8oa.example");
+    expect(normalizeContactEmail("info@posta.caffè。example")).toBe(
+      "info@posta.xn--caff-8oa.example",
+    );
+    const label63 = "a".repeat(63);
+    expect(normalizeContactEmail(`info@${label63}.example`)).toBe(`info@${label63}.example`);
+    // An ASCII domain is kept as written, never read as the address of a host.
+    expect(normalizeContactEmail("info@0x7f.1")).toBe("info@0x7f.1");
+    for (const wrong of [
+      // A label of 64 characters, in ASCII or once in its ASCII form.
+      `info@${"a".repeat(64)}.example`,
+      `info@${"è".repeat(60)}.example`,
+      // A label that is not one, or a delimiter next to a Unicode label.
+      "info@-caffè.example",
+      "info@caffè-.example",
+      "info@xn--zz.example",
+      "info@caffè..example",
+      "info@caffè.example?subject=ciao",
+      "info@caffè.example#x",
+      "info@caffè.example/x",
+      "info@caffè.example:25",
+      "info@caffè example",
+      "info@caffè.example,paolo@example.test",
+      "info@[caffè.example]",
+      "info@caffè\u0085.example",
+      // SMTPUTF8 local parts and quoted local parts are not taken.
+      "caffè@example.test",
+      '"info caffè"@example.test',
+    ]) {
+      expect(normalizeContactEmail(wrong), wrong).toBeNull();
+    }
+  });
+
   it("take a phone number of digits, spaces and ( ) . / -, with an optional + first, starting and ending with a digit", () => {
     expect(normalizeContactPhone("+39 02 0000 0000")).toBe("+39 02 0000 0000");
     expect(normalizeContactPhone("02 (0000) 000")).toBe("02 (0000) 000");

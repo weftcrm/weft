@@ -32,6 +32,7 @@ import {
   createOwner,
   createPerson,
   createSite,
+  deactivatePerson,
   issueInstallCode,
   JOBS_ROLE,
   MIGRATOR_ROLE,
@@ -846,6 +847,56 @@ describe("a new contact", () => {
     ).catch((caught: unknown) => caught);
     expect(errorCode(direct)).toBe("42501");
     expect(await contactNames()).not.toContain("Diretto");
+  });
+
+  it("is denied as any other call to a session that ends before the database is asked, not failed with the database's error: no contact, no fact", async () => {
+    const dora = await newPerson("Dora", "dora@example.test", ["sales"], [sites.milano]);
+    // The web has checked her session; the owner deactivates her before createContact() asks the database.
+    await deactivatePerson(business, COMPANY, people.marco, dora.id);
+    const ended = await createContact(business, COMPANY, dora, {
+      kind: "person",
+      name: "Dopo la fine",
+      siteId: sites.milano,
+    }).catch((caught: unknown) => caught);
+    expect(ended).toBeInstanceOf(ActionDeniedError);
+    expect((ended as ActionDeniedError).reason).toBe("database");
+    expect(errorCode(ended)).toBeUndefined();
+    expect(await contactNames()).not.toContain("Dopo la fine");
+    expect(await factCount(dora)).toBe(0);
+  });
+});
+
+describe("contact email addresses", () => {
+  it("keep an address at an internationalized domain in its ASCII form, and the database refuses a Unicode domain or a label DNS cannot hold", async () => {
+    const id = await createContact(business, COMPANY, people.giulia, {
+      kind: "company",
+      name: "Caffè Esempio",
+      siteId: sites.milano,
+      email: "Info@Caffè.example",
+    });
+    try {
+      const shown = await readContact(business, COMPANY, people.giulia, id);
+      expect(shown?.channels.map((channel) => channel.value)).toEqual([
+        "info@xn--caff-8oa.example",
+      ]);
+      const insert = (value: string) =>
+        admin
+          .query(
+            `insert into weft.contact_channels (company_id, contact_id, kind, value)
+             values ($1, $2, 'email', $3)`,
+            [COMPANY, id, value],
+          )
+          .then(
+            () => "kept",
+            (caught: unknown) => errorCode(caught),
+          );
+      expect(await insert("info@caffè.example")).toBe("23514");
+      expect(await insert(`info@${"a".repeat(64)}.example`)).toBe("23514");
+      expect(await insert(`info@${"a".repeat(63)}.example`)).toBe("kept");
+      expect(await insert("info@posta.xn--caff-8oa.example")).toBe("kept");
+    } finally {
+      await admin.query("delete from weft.contacts where id = $1", [id]);
+    }
   });
 });
 

@@ -182,6 +182,19 @@ describe("contact channels", () => {
     }
     expect(CONTACT_ERRORS).toContain("fields");
   });
+
+  it("take an address at an internationalized domain from a form in its ASCII form, and refuse a label DNS cannot hold", () => {
+    const read = readContactForm(form({ ...anna, email: " Info@Caffè.example " }));
+    expect(read.ok ? read.value.email : read.error).toBe("info@xn--caff-8oa.example");
+    for (const email of [
+      `info@${"a".repeat(64)}.example`,
+      "info@caffè.example?subject=ciao",
+      "caffè@example.test",
+    ]) {
+      const refused = readContactForm(form({ ...anna, email }));
+      expect(refused.ok ? undefined : refused.error, email).toBe("email");
+    }
+  });
 });
 
 describe("fields of a new contact", () => {

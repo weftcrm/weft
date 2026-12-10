@@ -27,7 +27,7 @@ import {
 import { createTestDatabase, type TestDatabase } from "@weft/core/testing";
 import { hashPassword } from "better-auth/crypto";
 import { NextRequest } from "next/server";
-import type pg from "pg";
+import pg from "pg";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST as authPost } from "../../app/api/auth/[...all]/route";
@@ -35,7 +35,13 @@ import ContactPage from "../../app/contacts/[id]/page";
 import { addNoteAction, createContactAction } from "../../app/contacts/actions";
 import NewContactPage from "../../app/contacts/new/page";
 import ContactsPage from "../../app/contacts/page";
-import { addPerson, addSite, setRoles, setSites } from "../../app/settings/actions";
+import {
+  addPerson,
+  addSite,
+  deactivateAction,
+  setRoles,
+  setSites,
+} from "../../app/settings/actions";
 import { POST as enrolForm } from "../../app/two-factor/enrol/route";
 import TwoFactorPage from "../../app/two-factor/page";
 import { closeBusinessPool, closeRuntimePool } from "../../lib/database";
@@ -553,4 +559,117 @@ describe("contacts on the web", () => {
       await admin.query("delete from weft.contacts where name = 'Omonimo'");
     }
   });
+
+  it("keep an address at an internationalized domain in its ASCII form, with fields that count as the server counts", async () => {
+    // The browser holds what the server decides: no native limit in UTF-16 units, no email check of its own.
+    const offer = await newForm(full.giulia);
+    const email = /<input[^>]*name="email"[^>]*>/.exec(offer)?.[0] ?? "";
+    expect(email.includes('type="text"'), "the email field is plain text").toBe(true);
+    expect(email.includes('inputMode="email"'), "with the keyboard of an email").toBe(true);
+    expect(email.includes("maxLength"), "and no native limit").toBe(false);
+    const notes = await page(full.giulia, anna);
+    const body = /<textarea[^>]*name="body"[^>]*>/.exec(notes)?.[0] ?? "";
+    expect(body === "", "the note field is there").toBe(false);
+    expect(body.includes("maxLength"), "the note field has no native limit").toBe(false);
+
+    as(full.giulia);
+    const adding = createContactAction(
+      form({
+        ...ANNA,
+        kind: "company",
+        name: "Caffè Esempio",
+        email: "Info@Caffè.example",
+        phone: "",
+        site: sites.Milano as string,
+      }),
+    );
+    await adding.catch(() => undefined);
+    const caffe = await contactNamed("Caffè Esempio");
+    try {
+      await expectEnds(adding, { redirect: `/contacts/${caffe}?done=created` });
+      expectHolds(
+        await page(full.giulia, caffe),
+        '<a href="mailto:info@xn--caff-8oa.example">info@xn--caff-8oa.example</a>',
+      );
+    } finally {
+      await admin.query("delete from weft.contacts where name = 'Caffè Esempio'");
+    }
+  });
+
+  it("refuse a new contact as denied, not with the database's error, when the session ends between the check of the caller and the database", async () => {
+    const dora = { name: "Dora", email: "dora@example.test", password: "una password per Dora" };
+    as(full.marco);
+    await expectEnds(addPerson(form({ ...dora, confirm: dora.password })), {
+      redirect: "/settings?done=person#team",
+    });
+    const doraId = await idOf(dora.email);
+    as(full.marco);
+    await expectEnds(setRoles(form({ person: doraId, role: await readyRole("sales") })), {
+      redirect: "/settings?done=roles#team",
+    });
+    as(full.marco);
+    await expectEnds(setSites(form({ person: doraId, site: sites.Milano as string })), {
+      redirect: "/settings?done=sites#team",
+    });
+    full.dora = await signIn(dora);
+
+    // Dora's form passes the check of the caller; Marco deactivates her before
+    // the database is first asked about her new contact.
+    as(full.dora);
+    const adding = beforeStatement(
+      "weft.prove_session($1) as person",
+      async () => {
+        as(full.marco);
+        await deactivateAction(form({ person: doraId })).catch(() => undefined);
+      },
+      () =>
+        createContactAction(
+          form({ kind: "person", name: "Dopo la fine", site: sites.Milano as string }),
+        ),
+    );
+    await expectEnds(adding, { redirect: "/contacts/new?error=denied" });
+    expect(await contactNamed("Dopo la fine")).toBeUndefined();
+    expect(
+      await count("select count(*)::integer as n from weft.audit_facts where actor_name = $1", [
+        doraId,
+      ]),
+    ).toBe(0);
+  });
 });
+
+/**
+ * Runs `work`; once, right before a statement whose text holds `marker` goes
+ * to the database, runs `run` first: something another person does between
+ * two steps of the app.
+ */
+async function beforeStatement<T>(
+  marker: string,
+  run: () => Promise<void>,
+  work: () => Promise<T>,
+): Promise<T> {
+  const original = pg.Client.prototype.query;
+  let pending = true;
+  const spy = vi.spyOn(pg.Client.prototype, "query").mockImplementation(function (
+    this: pg.Client,
+    ...args: unknown[]
+  ) {
+    const first = args[0];
+    const text = typeof first === "string" ? first : String((first as { text?: unknown }).text);
+    if (pending && text.includes(marker)) {
+      pending = false;
+      const apply = () => (original as (...given: unknown[]) => unknown).apply(this, args);
+      const last = args.at(-1);
+      if (typeof last === "function") {
+        run().then(apply, (failure: unknown) => (last as (error: unknown) => void)(failure));
+        return undefined;
+      }
+      return run().then(apply);
+    }
+    return (original as (...given: unknown[]) => unknown).apply(this, args);
+  } as never);
+  try {
+    return await work();
+  } finally {
+    spy.mockRestore();
+  }
+}
