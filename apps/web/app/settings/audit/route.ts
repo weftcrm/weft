@@ -55,6 +55,8 @@ function searchPage(request: NextRequest, actor: string, view?: ActorHistory, in
     status: invalid ? 400 : 200,
     headers: {
       ...PRIVATE,
+      // Form navigations retain Origin for the POST check without sending a referrer off-site.
+      "referrer-policy": "same-origin",
       "content-type": "text/html; charset=utf-8",
       "content-security-policy":
         "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
