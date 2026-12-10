@@ -988,6 +988,56 @@ describe("notes beside the rule of reading what is written", () => {
   });
 });
 
+describe("a contact change registered without saying how it reads", () => {
+  it("needs a read of every field it writes, by default; only an append-only action is exempt, and still needs the contact seen", async () => {
+    // A later action that sets the source of a contact, registered with no
+    // flag at all: by default it reads what it writes.
+    await admin.query(
+      `insert into weft_meta.actions
+         (action_id, action_version, target_kind, allow_system, keep_days, grant_resource,
+          grant_operation, grant_fields, changes_team)
+       values ('test.contact.source_set', 1, 'contact', '{}', null, 'contact', 'update',
+               '{source}', true)`,
+    );
+    const admits = (who: PersonActor, action: string, contact: string) =>
+      asViewerQuery(who, "select weft.admit_person_action($1, 1, 'contact', $2)", [
+        action,
+        contact,
+      ]).then(
+        () => "admitted",
+        (caught: unknown) => errorCode(caught),
+      );
+    try {
+      // Olivia reads the names of her site's contacts and updates their source.
+      const olivia = await personWithRole("Olivia", [
+        { resource: "contact", operation: "read", fields: ["name"], scope: "site" },
+        { resource: "contact", operation: "update", fields: ["source"], scope: "site" },
+      ]);
+      // Pia reads their source too.
+      const pia = await personWithRole("Pia", [
+        { resource: "contact", operation: "read", fields: ["name", "source"], scope: "site" },
+        { resource: "contact", operation: "update", fields: ["source"], scope: "site" },
+      ]);
+      expect(await admits(olivia, "test.contact.source_set", contacts.anna)).toBe("42501");
+      expect(await admits(pia, "test.contact.source_set", contacts.anna)).toBe("admitted");
+      expect(await admits(pia, "test.contact.source_set", randomUUID())).toBe("42501");
+    } finally {
+      await admin.query(
+        "delete from weft_meta.actions where action_id = 'test.contact.source_set'",
+      );
+    }
+    // Adding a note is append-only: Rita adds notes to every contact, but sees
+    // only those of her site, so she adds one only to a contact she sees.
+    const rita = await personWithRole("Rita", [
+      { resource: "contact", operation: "read", fields: ["name"], scope: "site" },
+      { resource: "contact", operation: "update", fields: ["notes"], scope: "all" },
+    ]);
+    expect(await admits(rita, "core.contact.note_added", contacts.anna)).toBe("admitted");
+    expect(await admits(rita, "core.contact.note_added", contacts.paolo)).toBe("42501");
+    expect(await admits(rita, "core.contact.note_added", randomUUID())).toBe("42501");
+  });
+});
+
 describe("the status of a contact shared with a person", () => {
   it("is read and changed through the share, both ways, only while the share exists", async () => {
     await setContactStatus(business, COMPANY, people.marco, contacts.anna, ready.new);
