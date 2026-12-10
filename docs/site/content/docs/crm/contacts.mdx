@@ -140,6 +140,8 @@ Weft records a merge and its undo in the action log, in your name (`core.contact
 
 Open Anna's contact page and find **Relations**. Enter at least two characters from the start of Paolo's name, then select **Find contacts**. Choose **Paolo Bianchi · Family** (the picker can also show his site) and select **Add relation**. Anna's page links to Paolo's, and Paolo's page links back to Anna's. Use the same section to change the type or remove the link. The picker shows up to 50 matches. The relation list shows up to 50 links per page.
 
+The picker uses an index for matches at the start of the full name. To find **Anna Bianchi** in the picker, enter **Anna**. The Contacts list also finds her by **Bianchi**.
+
 **Family** connects two people. **Related** also works with company contacts. Each pair can have one relation. Creating, changing or removing it requires permission to read both contacts and a single grant to edit relations that covers the pair.
 
 A relation follows your existing contact permissions. If you can read Paolo and your grants exclude Anna, Paolo's page omits the link to Anna. If your grants let you read Anna with her name hidden, the link uses the hidden label. Successful changes are audited in your name.

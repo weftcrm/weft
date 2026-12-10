@@ -3,7 +3,38 @@
 
 -- Relation editing is a dedicated update field. It does not participate in
 -- record visibility, the detail mask, or S16's all-fields merge contract.
-insert into weft_meta.resource_fields (resource, field) values ('contact', 'relations');
+alter table weft_meta.resource_fields add column write_only boolean not null default false;
+insert into weft_meta.resource_fields (resource, field, write_only)
+values ('contact', 'relations', true);
+
+-- A write-only field may be requested by an admitted update without adding
+-- it to read visibility. Existing grants predate these declarations.
+create or replace function weft_meta.require_grant_fields() returns trigger
+  language plpgsql
+  security definer
+  set search_path = ''
+  as $$
+  begin
+    if new.fields is null
+       or pg_catalog.cardinality(new.fields) = 0
+       or pg_catalog.array_position(new.fields, null) is not null
+       or (select pg_catalog.count(distinct f) from pg_catalog.unnest(new.fields) as f)
+          <> pg_catalog.cardinality(new.fields)
+       or exists (
+         select from pg_catalog.unnest(new.fields) as f
+          where not exists (
+            select from weft_meta.resource_fields rf
+             where rf.resource = new.resource and rf.field = f
+               and (new.operation <> 'read' or not rf.write_only)
+          )
+       ) then
+      raise exception 'a bundle names one or more fields of its resource, each once'
+        using errcode = '23514';
+    end if;
+    return new;
+  end
+  $$;
+
 alter table weft_meta.ready_role_grants add constraint ready_grants_relations_only_updates
   check (resource <> 'contact' or operation = 'update' or not ('relations' = any (fields)));
 alter table weft.role_grants add constraint role_grants_relations_only_updates
@@ -109,8 +140,15 @@ create or replace function weft.audit_admitted(
           else '{}'
         end;
         if pg_catalog.cardinality(seen) = 0
-           or (registered.action_id <> 'core.contact.relation_changed' and not registered.append_only
-               and not (registered.grant_fields operator(pg_catalog.<@) seen)) then
+           or (not registered.append_only and exists (
+             select from pg_catalog.unnest(registered.grant_fields) as requested(field)
+              where not (requested.field = any (seen))
+                and not exists (
+                  select from weft_meta.resource_fields rf
+                   where rf.resource = registered.grant_resource and rf.field = requested.field
+                     and rf.write_only
+                )
+           )) then
           raise exception 'no single bundle of the person''s roles covers the call'
             using errcode = '42501';
         end if;
@@ -315,9 +353,8 @@ create function weft.contact_relation_set(
 revoke all on function weft.contact_relation_set(uuid, uuid, uuid, uuid, text, text) from public;
 grant execute on function weft.contact_relation_set(uuid, uuid, uuid, uuid, text, text) to weft_business;
 
--- Materialize only eligible contacts from the prefix range, with one extra row
--- for "more". Site and own conditions use the same site, assignee and share
--- rule as scope_matches(). Each write scope here already covers the anchor.
+-- Limit after applying the contact read mask and the link write admission.
+-- Only eligible prefix matches can contribute to the picker or "more".
 create function weft.contact_relation_candidates(
   p_person uuid, p_target weft.contacts, p_wanted text
 ) returns table (id uuid, name text, "siteName" text, types jsonb)
@@ -328,37 +365,17 @@ create function weft.contact_relation_candidates(
   as $$
   declare
     prefix pg_catalog.text;
-    writable pg_catalog.text[];
-    readable pg_catalog.text[];
-    sites pg_catalog.uuid[];
   begin
     if pg_catalog.length(p_wanted) < 2 then return; end if;
     prefix := pg_catalog.replace(pg_catalog.replace(pg_catalog.replace(p_wanted, '!', '!!'), '%', '!%'), '_', '!_') || '%';
-    select pg_catalog.array_agg(b.scope) filter (where b.resource = 'contact'
-             and b.operation = 'update' and 'relations' = any (b.fields)
-             and weft.scope_matches(p_person, b.scope, 'contact',
-               p_target.id, array[p_target.site_id], p_target.assignee)),
-           pg_catalog.array_agg(b.scope) filter (where b.resource = 'contact'
-             and b.operation = 'read' and 'name' = any (b.fields))
-      into writable, readable from weft.person_bundles(p_person) b;
-    if writable is null or readable is null then return; end if;
-    sites := weft.person_sites(p_person);
     return query
       with eligible as materialized (
         select c.*, pg_catalog.lower(c.name) collate pg_catalog."C" as search_name
           from weft.contacts c
-          cross join lateral (
-            select c.assignee = p_person or exists (
-              select from weft.record_shares s where s.company_id = c.company_id
-               and s.resource = 'contact' and s.user_id = p_person and s.record_id = c.id
-            ) as own
-          ) scope
          where c.company_id = p_target.company_id and c.merged_into is null and c.id <> p_target.id
            and pg_catalog.lower(c.name) collate pg_catalog."C" like prefix escape '!'
-           and ('all' = any (writable) or ('site' = any (writable) and c.site_id = any (sites))
-                or ('own' = any (writable) and scope.own))
-           and ('all' = any (readable) or ('site' = any (readable) and c.site_id = any (sites))
-                or ('own' = any (readable) and scope.own))
+           and 'name' = any (weft.contact_relation_fields(p_person, c))
+           and weft.contact_relation_allowed(p_person, p_target, c)
            and not exists (
              select from weft.contact_relations r where r.company_id = c.company_id
                 and r.first_id = least(p_target.id, c.id) and r.second_id = greatest(p_target.id, c.id)

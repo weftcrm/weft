@@ -253,9 +253,11 @@ Review round 4 made the sweep stick and bounded it: past the budget, the check a
 
 ## Relations follow contact visibility and stay on their original contacts
 
-**2026-12-10.** Slice S17. A contact pair has one slot. The type can be symmetric or directed and may require two people. A trusted migration declares these rules in `weft_meta.contact_relation_types` for later plugin installation. Type rules only constrain pairs the caller may already link.
+**2026-12-10.** Slice S17. A contact pair has one slot. The type can be symmetric or directed and may require two people. Trusted migrations declare these rules in `weft_meta.contact_relation_types`. Registration through the plugin host is future work. Type rules only constrain pairs the caller may already link.
 
-Both contacts must be readable, and one update bundle must cover the `relations` field on both. The action is strict. The database rejects `relations` in read grants so the new field cannot make a contact visible. Search runs only on a prefix of at least two characters. The picker and relation pages return up to 50 eligible rows.
+Both contacts must be readable, and one update bundle must cover the `relations` field on both. The field registry marks `relations` as `write_only`. The database rejects it in read grants. Audit admission for a contact write requires a readable target and a matching write grant. For a strict action, it checks visibility for each requested field unless the field registry marks it as write-only.
+
+The picker uses the same visibility and pair-write rules as the contact detail and relation write. The picker and relation pages return up to 50 eligible rows. Search requires at least two characters from the start of the full name so it can use the name index. The Contacts list supports matches within names.
 
 Merge eligibility follows S16 contact grants and locks both rows only after authorization. Links stay attached to the absorbed contact, dormant while it is merged. Undo restores their previous visibility. Stop the S16 app before migrating and start S17 afterward because S16 rejects new connection grants.
 

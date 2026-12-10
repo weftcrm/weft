@@ -175,6 +175,94 @@ async function attempt(client: pg.PoolClient, id: string, action: string, target
   );
 }
 
+it("keeps a salesperson's old-site contacts out of the picker after a move", async () => {
+  const old = await createContact(business, company, giulia, {
+    kind: "person",
+    name: "Anna Vecchia",
+    siteId: milano,
+  });
+  await setPersonSites(business, company, owner, giulia.id, [torino]);
+  try {
+    const anchor = await createContact(business, company, giulia, {
+      kind: "person",
+      name: "Paolo Esempio",
+      siteId: torino,
+    });
+    expect(await readContact(business, company, giulia, old)).toBeNull();
+    expect((await view(giulia, anchor, "Anna"))?.candidates).toEqual([]);
+  } finally {
+    await setPersonSites(business, company, owner, giulia.id, [milano]);
+  }
+});
+
+it("only offers readable contacts that the caller can link", async () => {
+  const local = await createContact(business, company, giulia, {
+    kind: "person",
+    name: "Paolo Locale",
+    siteId: milano,
+  });
+  const shared = await createContact(business, company, luca, {
+    kind: "person",
+    name: "Paolo Condiviso",
+    siteId: torino,
+  });
+  await admin.query(
+    `insert into weft.record_shares (company_id, resource, record_id, user_id)
+     values ($1, 'contact', $2, $3)`,
+    [company, shared, giulia.id],
+  );
+  const candidates = (await view(giulia, anna, "Paolo"))?.candidates ?? [];
+  expect(candidates.map(({ id }) => id)).toEqual([shared, local]);
+  for (const candidate of candidates) {
+    expect((await readContact(business, company, giulia, candidate.id))?.id).toBe(candidate.id);
+    await change(giulia, anna, candidate.id, null, "family");
+    await remove(anna, candidate.id);
+  }
+});
+
+it("admits a new action version only when its unreadable update field is declared write-only", async () => {
+  const action = "core.contact.relation_changed";
+  await admin.query(
+    `insert into weft_meta.actions
+       (action_id, action_version, target_kind, allow_system, keep_days, grant_resource,
+        grant_operation, grant_fields, changes_team)
+     values ('core.contact.relation_changed', 2, 'contact', '{}', 365, 'contact',
+             'update', '{relations}', true),
+            ('core.contact.relation_probe', 1, 'contact', '{}', 365, 'contact',
+             'update', '{relations}', true)`,
+  );
+  try {
+    const admit = (id: string, version: number) =>
+      asPerson(giulia, (client) =>
+        client.query("select weft.admit_person_action($1, $2, 'contact', $3)", [id, version, anna]),
+      );
+    await expect(admit(action, 2)).resolves.toMatchObject({ rowCount: 1 });
+    await expect(admit("core.contact.relation_probe", 1)).resolves.toMatchObject({ rowCount: 1 });
+    await admin.query(
+      "update weft_meta.resource_fields set write_only = false where resource = 'contact' and field = 'relations'",
+    );
+    try {
+      for (const [id, version] of [
+        [action, 1],
+        [action, 2],
+        ["core.contact.relation_probe", 1],
+      ] as const) {
+        await expect(admit(id, version)).rejects.toMatchObject({ code: "42501" });
+      }
+    } finally {
+      await admin.query(
+        "update weft_meta.resource_fields set write_only = true where resource = 'contact' and field = 'relations'",
+      );
+    }
+    await expect(admit(action, 2)).resolves.toMatchObject({ rowCount: 1 });
+  } finally {
+    await admin.query(
+      `delete from weft_meta.actions where (action_id, action_version)
+        in (('core.contact.relation_changed', 2), ('core.contact.relation_probe', 1))`,
+    );
+  }
+});
+
 it("keeps a hidden relation through merge and undo without changing merge eligibility", async () => {
   const duplicate = await createContact(business, company, giulia, {
     kind: "person",
@@ -386,7 +474,7 @@ it("denies merge, unmerge and a self-link at the DB boundary before endpoint loc
 });
 
 it("a relation across two sites never widens access", async () => {
-  const beforeAnna = await view(giulia, anna, "Paolo");
+  const beforeAnna = await view(giulia, anna, "Paolo Bianchi");
   const beforePaolo = await view(luca, paolo, "Anna");
   const hidden = { canAdd: true, relations: [], candidates: [], moreCandidates: false, next: null };
   expect(beforeAnna).toEqual(hidden);
@@ -398,7 +486,7 @@ it("a relation across two sites never widens access", async () => {
   expect(
     (await view(owner, paolo))?.relations.map(({ id, name, type }) => [id, name, type]),
   ).toEqual([[anna, "Anna Bianchi", "family"]]);
-  expect(await view(giulia, anna, "Paolo")).toEqual(beforeAnna);
+  expect(await view(giulia, anna, "Paolo Bianchi")).toEqual(beforeAnna);
   expect(await view(luca, paolo, "Anna")).toEqual(beforePaolo);
   expect(await view(giulia, paolo)).toBeNull();
   expect(await readContact(business, company, giulia, paolo)).toBeNull();
