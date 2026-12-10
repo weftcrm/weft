@@ -1,0 +1,357 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Installs Weft on a test server with Docker Compose (S13): PostgreSQL 19, the
+# app, its edge proxy (Caddy) and, once the mail settings exist, the work
+# command; then the disk measurement every 5 minutes. Run as root from a
+# checkout of the repository, with the host name and the email address for
+# certificates in two shell variables:
+#
+#   sudo WEFT_SITE_ADDRESS="$site" WEFT_EDGE_TLS="$email" deploy/test-server/install.sh
+#
+# Settings it reads from the environment:
+#   WEFT_SITE_ADDRESS   the host name people use (required on the first run)
+#   WEFT_EDGE_TLS       an email address for Let's Encrypt, or "internal" for
+#                       Caddy's local authority (CI only; required on the
+#                       first run)
+#   WEFT_HOME           where the settings and the compose files live
+#                       (/opt/weft by default): an absolute path of plain
+#                       characters, owned by root along its whole length, with
+#                       no symbolic link
+#   WEFT_COMPOSE_EXTRA  CI only: one more compose file to use
+# Once read, every WEFT_* and POSTGRES_* variable of the environment is
+# dropped: Docker Compose takes the settings from weft.env alone, the same
+# values the script provisions with.
+#
+# It checks every input, and weft.env when it exists, before it writes
+# anything. Before it starts anything, it refuses to go on when the disk that holds
+# Docker's data has less free space than the disk cap: 5 GB on a new install,
+# the cap in force (a larger one the owner authorised) on a re-run.
+#
+# Secrets: on the first run it writes WEFT_HOME/weft.env (root only, mode 600)
+# with new random values for the database passwords, WEFT_AUTH_SECRET and
+# WEFT_EDGE_SECRET, and a new WEFT_COMPANY_ID. A later run keeps every value
+# already there and adds only what is missing. It never prints a value.
+#
+# It can run again safely: on an upgrade it rebuilds the app, provisions the
+# roles, applies the new migrations and loads the fixture, which keeps the
+# company and its installation when they exist.
+set -euo pipefail
+umask 077
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+repo="$(cd "$here/../.." && pwd)"
+IMAGE="weft-app:local"
+
+# The settings this run takes from the environment, read once.
+WEFT_HOME_DIR="${WEFT_HOME:-/opt/weft}"
+SITE_INPUT="${WEFT_SITE_ADDRESS:-}"
+TLS_INPUT="${WEFT_EDGE_TLS:-}"
+COMPOSE_EXTRA="${WEFT_COMPOSE_EXTRA:-}"
+# Then none of them, nor any other WEFT_* or POSTGRES_* variable, stays in the
+# environment: Compose would let it override weft.env.
+while IFS= read -r name; do
+  unset "$name"
+done < <(compgen -e | grep -E '^(WEFT_|POSTGRES_)' || true)
+WEFT_HOME="$WEFT_HOME_DIR"
+ENV_FILE="$WEFT_HOME/weft.env"
+
+# The disk cap a new instance starts with: the default of migration 0014.
+readonly DISK_CAP_BYTES=5000000000
+
+say() { echo "install: $*"; }
+fail() {
+  echo "install: $*" >&2
+  exit 1
+}
+
+gigabytes() { awk -v b="$1" 'BEGIN { printf "%.2f", b / 1000000000 }'; }
+
+setting() {
+  local line
+  line="$(grep -E "^$1=" "$ENV_FILE" | tail -n 1 || true)"
+  printf '%s' "${line#*=}"
+}
+
+# True when a value fits weft.env's format (below): no space, quote, #, $,
+# backslash, backquote or square bracket.
+plain_value() {
+  case "$1" in
+    *[[:space:]]* | *[\"\'\#\$\\\`\[\]]*) return 1 ;;
+  esac
+  return 0
+}
+
+# Adds `key=value` to weft.env unless the key is there already. A value that
+# does not fit the format is refused by its key's name, never printed.
+ensure() {
+  [[ "$1" =~ ^[A-Z][A-Z0-9_]*$ ]] && plain_value "$2" ||
+    fail "refused: the value for $1 does not fit the format of weft.env; nothing of it was written"
+  if ! grep -qE "^$1=" "$ENV_FILE"; then
+    printf '%s=%s\n' "$1" "$2" >>"$ENV_FILE"
+  fi
+}
+
+compose() {
+  local files=(-f "$WEFT_HOME/compose.yaml")
+  if [ -f "$WEFT_HOME/compose.override.yaml" ]; then
+    files+=(-f "$WEFT_HOME/compose.override.yaml")
+  fi
+  docker compose --project-name weft --env-file "$ENV_FILE" "${files[@]}" "$@"
+}
+
+# Runs a command of @weft/core in a one-off container of the app's image.
+core() {
+  compose run --rm --no-deps -T --workdir /srv/weft/packages/core "$@"
+}
+
+# 1. What the server needs.
+[ "$(id -u)" = 0 ] || fail "run as root (sudo): it writes $WEFT_HOME and the systemd units"
+for tool in docker curl python3 openssl awk df systemctl; do
+  command -v "$tool" >/dev/null || fail "$tool is missing; install it first"
+done
+docker info >/dev/null 2>&1 || fail "the Docker daemon does not answer"
+docker compose version >/dev/null 2>&1 || fail "the Docker Compose plugin is missing"
+
+# WEFT_HOME holds root's secrets and the command systemd runs as root: a plain
+# absolute path, and every part of it that exists a real directory (no
+# symbolic link) owned by root that nobody else may write.
+[[ "$WEFT_HOME" =~ ^/[A-Za-z0-9._/-]+$ && ! "$WEFT_HOME" =~ (^|/)\.\.?(/|$) ]] ||
+  fail "WEFT_HOME must be an absolute path of letters, digits, '.', '_', '-' and '/'"
+part=""
+IFS=/ read -r -a parts <<<"${WEFT_HOME#/}"
+for name in "" "${parts[@]}"; do
+  [ -n "$name" ] && part="$part/$name"
+  path="${part:-/}"
+  [ -e "$path" ] || [ -L "$path" ] || break
+  [ ! -L "$path" ] || fail "refused: $path is a symbolic link"
+  [ -d "$path" ] || fail "refused: $path is not a directory"
+  [ "$(stat -c %u "$path")" = 0 ] || fail "refused: $path is not owned by root"
+  [ $((0$(stat -c %a "$path") & 022)) = 0 ] || fail "refused: others than root may write $path"
+done
+# Every file of WEFT_HOME that root reads or runs: a plain file owned by root
+# that nobody else may write.
+for file in "$ENV_FILE" "$WEFT_HOME/compose.yaml" "$WEFT_HOME/compose.override.yaml" \
+  "$WEFT_HOME/Caddyfile" "$WEFT_HOME/weft-disk.sh"; do
+  if [ -e "$file" ] || [ -L "$file" ]; then
+    [ ! -L "$file" ] && [ -f "$file" ] && [ "$(stat -c %u "$file")" = 0 ] &&
+      [ $((0$(stat -c %a "$file") & 022)) = 0 ] ||
+      fail "refused: $file must be a plain file owned by root that nobody else may write"
+  fi
+done
+# weft.env has one format, which this script, weft-disk.sh and Docker Compose
+# all read the same way: lines KEY=value, comments starting with #, and empty
+# lines. A value has no space, quote, #, $, backslash, backquote or square
+# bracket, which Compose would read differently. The check names lines, never
+# their content, and a file it cannot read is refused like a wrong one.
+check_env_file() {
+  local found code=0
+  found="$(grep -nvE '^(#.*|[A-Z][A-Z0-9_]*=[^][:space:]"'"'"'#$\\`[]*)?$' "$ENV_FILE")" || code=$?
+  case "$code" in
+    1) ;;
+    0)
+      found="$(cut -d: -f1 <<<"$found" | head -n 3 | tr '\n' ' ')"
+      fail "refused: $ENV_FILE has lines that are not KEY=value with a plain value (line ${found% }). Fix them and run the install again."
+      ;;
+    *) fail "refused: $ENV_FILE cannot be read (grep status $code)" ;;
+  esac
+}
+# The database passwords: lowercase hex of at least 32 characters, when set.
+check_passwords() {
+  local key value
+  for key in POSTGRES_PASSWORD WEFT_MIGRATOR_PASSWORD WEFT_RUNTIME_PASSWORD \
+    WEFT_BUSINESS_PASSWORD WEFT_JOBS_PASSWORD; do
+    value="$(setting "$key")"
+    [ -z "$value" ] && [ "$1" = some ] && continue
+    [[ "$value" =~ ^[0-9a-f]{32,}$ ]] ||
+      fail "$key in $ENV_FILE must be at least 32 lowercase hex characters"
+  done
+}
+if [ -f "$ENV_FILE" ]; then
+  check_env_file
+  check_passwords some
+  SITE_SET="$(setting WEFT_SITE_ADDRESS)"
+  TLS_SET="$(setting WEFT_EDGE_TLS)"
+else
+  SITE_SET=""
+  TLS_SET=""
+fi
+# Every input of this run, checked before anything is written: a value that
+# goes into weft.env must fit its format, and the error names the setting,
+# never the value.
+if [ -z "$SITE_SET" ]; then
+  [ -n "$SITE_INPUT" ] || fail "set WEFT_SITE_ADDRESS to the host name people use"
+  [[ "$SITE_INPUT" =~ ^[A-Za-z0-9.-]+$ ]] || fail "WEFT_SITE_ADDRESS must be a bare host name"
+elif [ -n "$SITE_INPUT" ] && [ "$SITE_INPUT" != "$SITE_SET" ]; then
+  fail "WEFT_SITE_ADDRESS differs from the one in $ENV_FILE: change it there, not in the environment"
+fi
+if [ -z "$TLS_SET" ]; then
+  [ -n "$TLS_INPUT" ] || fail "set WEFT_EDGE_TLS to an email address for Let's Encrypt"
+  [[ "$TLS_INPUT" =~ ^(internal|[^[:space:]@]+@[^[:space:]@]+)$ ]] && plain_value "$TLS_INPUT" ||
+    fail "WEFT_EDGE_TLS must be an email address with no space, quote, #, \$, backslash, backquote or square bracket, or internal"
+elif [ -n "$TLS_INPUT" ] && [ "$TLS_INPUT" != "$TLS_SET" ]; then
+  fail "WEFT_EDGE_TLS differs from the one in $ENV_FILE: change it there, not in the environment"
+fi
+if [ -n "$COMPOSE_EXTRA" ]; then
+  [ -f "$COMPOSE_EXTRA" ] && [ ! -L "$COMPOSE_EXTRA" ] ||
+    fail "WEFT_COMPOSE_EXTRA must name a plain file"
+fi
+
+# 2. The disk, before anything starts: free space at least the disk cap in
+# force. Without a database volume there is no database, and the cap is the
+# one of a new instance, even when an earlier run stopped after writing
+# weft.env. With a volume, the database says its cap, which the owner may
+# have raised: when it cannot, the install refuses rather than assume 5 GB.
+# The only other answers it takes are those of a database an earlier run left
+# before migration 0014: not provisioned yet, or without the disk budget.
+cap="$DISK_CAP_BYTES"
+volumes="$(docker volume ls --quiet --filter name='^weft_db$')" ||
+  fail "could not list Docker's volumes"
+if [ -n "$volumes" ]; then
+  unreadable="refused: this server has a Weft database, and the disk cap in force cannot be read from it. Start the database (docker compose --project-name weft --env-file $ENV_FILE -f $WEFT_HOME/compose.yaml up --detach --wait db) and run the install again. Nothing was started or changed."
+  [ -f "$ENV_FILE" ] && [ -f "$WEFT_HOME/compose.yaml" ] ||
+    fail "refused: this server has a Weft database volume (weft_db), but $WEFT_HOME has no weft.env or compose.yaml to reach it with. Restore them, or remove the volume if its data is not needed, and run the install again. Nothing was started or changed."
+  [ -n "$(compose ps --status running --quiet db 2>/dev/null)" ] || fail "$unreadable"
+  ask() { compose exec -T db psql -U postgres -d "$1" -v ON_ERROR_STOP=1 -Atqc "$2" 2>/dev/null; }
+  # Each question in its own query: PostgreSQL resolves every table a query
+  # names before it runs, so the budget is named only once it is known to exist.
+  databases="$(ask postgres "select count(*) from pg_catalog.pg_database where datname = 'weft'")" ||
+    fail "$unreadable"
+  if [ "$databases" = 0 ]; then
+    say "the database was started but not provisioned by an earlier run: the cap is $(gigabytes "$cap") GB"
+  elif [ "$databases" = 1 ]; then
+    budget="$(ask weft "select to_regclass('weft_meta.disk_budget') is not null")" || fail "$unreadable"
+    if [ "$budget" = f ]; then
+      say "the database has no disk budget yet (before migration 0014): the cap is $(gigabytes "$cap") GB"
+    elif [ "$budget" = t ]; then
+      current="$(ask weft "select cap_bytes from weft_meta.disk_budget")" || fail "$unreadable"
+      [[ "$current" =~ ^[0-9]+$ ]] || fail "$unreadable"
+      [ "$current" -le "$cap" ] || cap="$current"
+    else
+      fail "$unreadable"
+    fi
+  else
+    fail "$unreadable"
+  fi
+fi
+docker_root="$(docker info --format '{{.DockerRootDir}}')"
+free="$(df -B1 --output=avail "$docker_root" | tail -n 1 | tr -d ' ')"
+[[ "$free" =~ ^[0-9]+$ ]] || fail "could not read the free space of $docker_root"
+if [ "$free" -lt "$cap" ]; then
+  fail "refused: the disk that holds $docker_root has $(gigabytes "$free") GB free, less than the disk cap of $(gigabytes "$cap") GB. Free some space and run the install again. Nothing was started or changed."
+fi
+say "the disk has $(gigabytes "$free") GB free, at least the disk cap of $(gigabytes "$cap") GB"
+
+# 3. The settings, generated once and kept.
+mkdir -p "$WEFT_HOME"
+chmod 700 "$WEFT_HOME"
+touch "$ENV_FILE"
+chmod 600 "$ENV_FILE"
+check_env_file
+for key in POSTGRES_PASSWORD WEFT_MIGRATOR_PASSWORD WEFT_RUNTIME_PASSWORD \
+  WEFT_BUSINESS_PASSWORD WEFT_JOBS_PASSWORD WEFT_AUTH_SECRET WEFT_EDGE_SECRET; do
+  ensure "$key" "$(openssl rand -hex 32)"
+done
+ensure WEFT_COMPANY_ID "$(cat /proc/sys/kernel/random/uuid)"
+# The host name and the TLS address were checked in step 1.
+[ -n "$SITE_SET" ] || ensure WEFT_SITE_ADDRESS "$SITE_INPUT"
+[ -n "$TLS_SET" ] || ensure WEFT_EDGE_TLS "$TLS_INPUT"
+# The alert comes before the cap: a named setting, 4 GB unless changed here.
+ensure WEFT_DISK_ALERT_BYTES 4000000000
+check_env_file
+check_passwords all
+say "settings in $ENV_FILE (root only)"
+
+# 4. The compose files and the measurement, next to the settings.
+install -m 600 "$here/compose.yaml" "$WEFT_HOME/compose.yaml"
+install -m 644 "$here/Caddyfile" "$WEFT_HOME/Caddyfile"
+install -m 700 "$here/weft-disk.sh" "$WEFT_HOME/weft-disk.sh"
+if [ -n "$COMPOSE_EXTRA" ]; then
+  install -m 600 "$COMPOSE_EXTRA" "$WEFT_HOME/compose.override.yaml"
+else
+  rm -f "$WEFT_HOME/compose.override.yaml"
+fi
+
+# 5. The app's image, built from this checkout.
+say "building $IMAGE"
+docker build --file "$here/Dockerfile" --tag "$IMAGE" "$repo"
+# The build cache and the image an upgrade replaces count in the disk cap:
+# drop them once the new image is there.
+docker builder prune --all --force >/dev/null
+docker image prune --force >/dev/null
+
+# 6. The database, its roles and their passwords, the migrations, the fixture.
+compose up --detach --wait db
+admin_url="postgres://postgres:$(setting POSTGRES_PASSWORD)@db:5432/postgres"
+WEFT_ADMIN_DATABASE_URL="$admin_url" WEFT_DATABASE_NAME=weft \
+  core -e WEFT_ADMIN_DATABASE_URL -e WEFT_DATABASE_NAME app node src/cli.ts provision
+{
+  for role in migrator runtime business jobs; do
+    key="WEFT_$(echo "$role" | tr '[:lower:]' '[:upper:]')_PASSWORD"
+    printf "alter role weft_%s password '%s';\n" "$role" "$(setting "$key")"
+  done
+} | compose exec -T db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -q
+WEFT_MIGRATOR_DATABASE_URL="postgres://weft_migrator:$(setting WEFT_MIGRATOR_PASSWORD)@db:5432/weft" \
+  core -e WEFT_MIGRATOR_DATABASE_URL app node src/cli.ts migrate
+core app node src/cli.ts load-fixture
+
+# 7. The disk budget is managed from now on: without a recent measurement,
+# nothing grows. The images and the volumes of every service exist before the
+# first measurement, so it counts them; nothing new starts until it succeeds,
+# and a failed one stops the install. On an upgrade, the containers that run
+# keep running until step 8.
+compose exec -T db psql -U postgres -d weft -v ON_ERROR_STOP=1 -q -c 'select weft.manage_disk_budget()' >/dev/null
+services=(app edge)
+profile=()
+if [ -n "$(setting WEFT_SMTP_PASSWORD)" ]; then
+  services+=(work)
+  profile=(--profile mail)
+fi
+# The app and the work command use the image built in step 5; the edge's comes
+# from its registry.
+compose pull --quiet edge
+compose "${profile[@]}" up --no-start --no-recreate "${services[@]}"
+sed "s|@WEFT_HOME@|$WEFT_HOME|g" "$here/weft-disk.service" >/etc/systemd/system/weft-disk.service
+install -m 644 "$here/weft-disk.timer" /etc/systemd/system/weft-disk.timer
+systemctl daemon-reload
+systemctl enable --now weft-disk.timer >/dev/null
+# Measures now. A failure stops the install with one line that names the step
+# and what was not started; past the alert or the cap only warns, since the
+# database itself refuses the growth then.
+measure_disk() {
+  local status=0
+  # The script reads WEFT_HOME as the unit gives it; this run removed it from
+  # the environment above, so it is passed again here.
+  WEFT_HOME="$WEFT_HOME" "$WEFT_HOME/weft-disk.sh" measure || status=$?
+  case "$status" in
+    0) ;;
+    10) say "warning: Weft is past its disk alert already" ;;
+    11 | 12) say "warning: Weft is at its disk cap already: only the owner can authorise a larger one" ;;
+    *) fail "$1 failed: the disk measurement ($WEFT_HOME/weft-disk.sh measure) ended with status $status, so $2; its reason is on the line before this one" ;;
+  esac
+}
+measure_disk "step 7" "nothing new was started"
+
+# 8. The app first, measured again once it is ready, then the edge; the work
+# command once the mail settings exist.
+compose up --detach --wait app
+measure_disk "step 8" "the edge was not started or restarted"
+if [ "${#profile[@]}" -gt 0 ]; then
+  compose --profile mail up --detach --wait --remove-orphans "${services[@]}"
+else
+  compose up --detach --wait --remove-orphans "${services[@]}"
+  # A work command started while the mail settings existed keeps their old
+  # values: stop and remove it, so no mail goes out.
+  if [ -n "$(compose --profile mail ps --all --quiet work)" ]; then
+    compose --profile mail rm --stop --force work >/dev/null
+  fi
+  say "the work command does not run: weft.env has no WEFT_SMTP_PASSWORD, so no mail goes out"
+fi
+
+# 9. The app refuses a request that bypasses the edge (S12).
+direct="$(compose exec -T edge wget -S -q -O /dev/null http://app:3000/stato 2>&1 || true)"
+grep -q " 403 " <<<"$direct" || fail "the app answered a request that bypassed the edge without 403"
+say "the app refuses a request that bypasses the edge (403)"
+
+say "Weft runs at https://$(setting WEFT_SITE_ADDRESS)"
+say "next: create the first owner with an install code (see deploy/test-server/README.md)"

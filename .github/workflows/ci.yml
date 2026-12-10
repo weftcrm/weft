@@ -370,3 +370,204 @@ jobs:
             exit 1
           fi
           echo "The trusted probe passed: every approved public browser test passed."
+
+  # S13: a fresh install of the test server from deploy/test-server/install.sh
+  # (PostgreSQL 19, the app and its Caddy edge, with Docker Compose), then the
+  # check of the installed instance (apps/web/test/install/check-installed.ts):
+  # the S12 refusal on that topology and the disk cap. install.sh makes the
+  # secrets of this run itself, in a root-only file, and never prints them.
+  # First, with the disk filled to less free space than the cap, the install
+  # must refuse before it starts or changes anything.
+  # It runs twice, each on its own runner: a clean install of this revision on
+  # an empty instance, and the same install over an earlier install that
+  # stopped on a database before migration 0014. Both then pass the same
+  # checks of the installed instance.
+  install:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Test server install
+            over_earlier: false
+          - name: Test server install, over an earlier install
+            over_earlier: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      WEFT_SITE_ADDRESS: weft.test
+      WEFT_EDGE_TLS: internal
+      # install.sh refuses a WEFT_HOME that anyone but root may change, or
+      # whose parents anyone but root may write: the runner's /opt is group
+      # writable, so this run's instance lives under a root-only directory.
+      WEFT_HOME: /weft-ci/weft
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Name the test site on this runner
+        run: echo "127.0.0.1 $WEFT_SITE_ADDRESS" | sudo tee -a /etc/hosts
+      - name: Make a root-only parent for the instance
+        run: sudo install -d -o root -g root -m 0755 "$(dirname "$WEFT_HOME")"
+      - name: The install refuses a disk with less free space than the cap
+        run: |
+          set -euo pipefail
+          root="$(docker info --format '{{.DockerRootDir}}')"
+          avail="$(df -B1 --output=avail "$root" | tail -n 1 | tr -d ' ')"
+          sudo fallocate -l "$((avail - 3000000000))" "$root/../weft-ballast"
+          code=0
+          sudo WEFT_HOME="$WEFT_HOME" WEFT_SITE_ADDRESS="$WEFT_SITE_ADDRESS" WEFT_EDGE_TLS="$WEFT_EDGE_TLS" \
+            deploy/test-server/install.sh 2>"$RUNNER_TEMP/refused.txt" || code=$?
+          sudo rm -f "$root/../weft-ballast"
+          cat "$RUNNER_TEMP/refused.txt"
+          test "$code" -ne 0
+          # The refusal must be the one for the disk space, not any other.
+          grep -q "refused: the disk that holds" "$RUNNER_TEMP/refused.txt"
+          sudo test ! -e "$WEFT_HOME"
+          test -z "$(docker ps --all --quiet --filter label=com.docker.compose.project=weft)"
+      # A first-run value that weft.env could not hold plainly is refused by its
+      # name, never printed, before the install writes anything.
+      - name: The install refuses a first-run value that does not fit weft.env
+        run: |
+          set -euo pipefail
+          code=0
+          sudo WEFT_HOME="$WEFT_HOME" WEFT_SITE_ADDRESS="$WEFT_SITE_ADDRESS" WEFT_EDGE_TLS='ops#ci@example.test' \
+            deploy/test-server/install.sh 2>"$RUNNER_TEMP/refused-input.txt" || code=$?
+          cat "$RUNNER_TEMP/refused-input.txt"
+          test "$code" -ne 0
+          grep -q "WEFT_EDGE_TLS must be an email address" "$RUNNER_TEMP/refused-input.txt"
+          if grep -qF 'ops#ci' "$RUNNER_TEMP/refused-input.txt"; then
+            echo "the refusal printed the value"
+            exit 1
+          fi
+          sudo test ! -e "$WEFT_HOME"
+      # An earlier install that stopped part way, on a database before migration
+      # 0014: the install of the first public release's code (which has no
+      # fixture command) provisions and migrates to 0013, then fails. The next
+      # step must install over it.
+      - name: An earlier install stopped on a database before migration 0014
+        if: ${{ matrix.over_earlier }}
+        run: |
+          set -euo pipefail
+          base=8bd3ee5d0d40c0143a893cbda1d012feee81f88c
+          before="$RUNNER_TEMP/weft-before"
+          git fetch --no-tags --depth=1 origin "$base"
+          git worktree add --detach "$before" "$base"
+          mkdir -p "$before/deploy"
+          cp -R deploy/test-server "$before/deploy/"
+          code=0
+          sudo WEFT_HOME="$WEFT_HOME" WEFT_SITE_ADDRESS="$WEFT_SITE_ADDRESS" WEFT_EDGE_TLS="$WEFT_EDGE_TLS" \
+            WEFT_COMPOSE_EXTRA="$GITHUB_WORKSPACE/deploy/test-server/compose.ci.yaml" \
+            "$before/deploy/test-server/install.sh" >"$RUNNER_TEMP/before.txt" 2>&1 || code=$?
+          tail -n 15 "$RUNNER_TEMP/before.txt"
+          test "$code" -ne 0
+          state="$(sudo docker compose --project-name weft --env-file "$WEFT_HOME/weft.env" -f "$WEFT_HOME/compose.yaml" \
+            exec -T db psql -U postgres -d weft -v ON_ERROR_STOP=1 -Atqc \
+            "select to_regclass('weft.companies') is not null and to_regclass('weft_meta.disk_budget') is null")"
+          test "$state" = t
+          test -z "$(docker ps --quiet --filter label=com.docker.compose.project=weft --filter label=com.docker.compose.service=edge)"
+          git worktree remove --force "$before"
+      # A checkout may hold settings files that git ignores: none may reach
+      # the image. Two of them, with a value made for this run, go in first.
+      - name: Put settings files with a sentinel into the checkout
+        run: |
+          openssl rand -hex 24 >"$RUNNER_TEMP/sentinel.txt"
+          for file in apps/web/.env.local packages/core/.env.production; do
+            echo "WEFT_CHECKOUT_SENTINEL=$(cat "$RUNNER_TEMP/sentinel.txt")" >"$file"
+          done
+      - name: Install from the script
+        env:
+          OVER_EARLIER: ${{ matrix.over_earlier }}
+        run: |
+          set -euo pipefail
+          sudo WEFT_HOME="$WEFT_HOME" WEFT_SITE_ADDRESS="$WEFT_SITE_ADDRESS" WEFT_EDGE_TLS="$WEFT_EDGE_TLS" \
+            WEFT_COMPOSE_EXTRA="$GITHUB_WORKSPACE/deploy/test-server/compose.ci.yaml" \
+            deploy/test-server/install.sh 2>&1 | tee "$RUNNER_TEMP/install.txt"
+          if [ "$OVER_EARLIER" = true ]; then
+            # It installed over the earlier run's database, from migration 0014 on.
+            grep -q "before migration 0014" "$RUNNER_TEMP/install.txt"
+          else
+            # A clean install on an empty instance: no earlier database.
+            if grep -qE "before migration 0014|not provisioned by an earlier run" "$RUNNER_TEMP/install.txt"; then
+              echo "the clean install found an earlier database"
+              exit 1
+            fi
+          fi
+      # A second guard behind the edge's log filter: GitHub hides these values
+      # wherever a later step would print them.
+      - name: Mask the instance's passwords and secrets
+        if: ${{ !cancelled() }}
+        run: |
+          if sudo test -f "$WEFT_HOME/weft.env"; then
+            sudo sed -nE 's/^[A-Z_]+_(PASSWORD|SECRET)=(.+)$/\2/p' "$WEFT_HOME/weft.env" |
+              while IFS= read -r value; do echo "::add-mask::$value"; done
+          fi
+      - name: The image holds no settings file of the checkout
+        run: |
+          set -euo pipefail
+          found="$(sudo docker run --rm --user root --entrypoint find weft-app:local /srv/weft -name '.env*' -not -path '*/node_modules/*')"
+          test -z "$found" || { echo "settings files in the image: $found"; exit 1; }
+          code=0
+          sudo docker run --rm --user root --entrypoint grep weft-app:local \
+            -rqF "$(cat "$RUNNER_TEMP/sentinel.txt")" /srv/weft || code=$?
+          test "$code" -eq 1 || { echo "the image holds the sentinel, or the search failed ($code)"; exit 1; }
+          rm -f apps/web/.env.local packages/core/.env.production "$RUNNER_TEMP/sentinel.txt"
+      # Caddy's local authority signs the edge's certificate in CI; the check
+      # trusts it, so every request it sends verifies the certificate.
+      - name: Trust the edge's local authority
+        run: |
+          for attempt in $(seq 1 30); do
+            if sudo docker cp weft-edge-1:/data/caddy/pki/authorities/local/root.crt "$RUNNER_TEMP/weft-edge-root.crt" 2>/dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "the edge has no local authority"
+          exit 1
+      - name: Check the installed instance
+        working-directory: apps/web
+        run: sudo WEFT_HOME="$WEFT_HOME" NODE_EXTRA_CA_CERTS="$RUNNER_TEMP/weft-edge-root.crt" "$(command -v node)" test/install/check-installed.ts
+      # The logs of the app, the edge and the disk measurement are printed only when they were read
+      # whole, the values of weft.env's passwords and secrets were read, and a
+      # search for those values ran and found none. Any other outcome fails
+      # the step and prints nothing of the logs.
+      - name: The instance after the check
+        if: ${{ !cancelled() }}
+        run: |
+          set -uo pipefail
+          compose() { sudo docker compose --project-name weft --env-file "$WEFT_HOME/weft.env" -f "$WEFT_HOME/compose.yaml" "$@"; }
+          compose ps --all || true
+          sudo docker system df || true
+          systemctl list-timers weft-disk.timer --no-pager || true
+          logs="$RUNNER_TEMP/weft-logs.txt"
+          values="$RUNNER_TEMP/weft-values.txt"
+          trap 'rm -f "$logs" "$values"' EXIT
+          if ! compose logs --no-color --tail 50 app edge >"$logs" 2>&1; then
+            echo "the logs cannot be read: they are not printed"
+            exit 1
+          fi
+          if ! sudo journalctl -u weft-disk.service --no-pager >>"$logs" 2>&1; then
+            echo "the journal of weft-disk.service cannot be read: the logs are not printed"
+            exit 1
+          fi
+          if ! sudo sed -nE 's/^[A-Z_]+_(PASSWORD|SECRET)=(.+)$/\2/p' "$WEFT_HOME/weft.env" >"$values"; then
+            echo "the settings cannot be read: the logs are not printed"
+            exit 1
+          fi
+          if [ "$(wc -l <"$values")" -lt 7 ]; then
+            echo "fewer than 7 passwords and secrets in the settings: the logs are not printed"
+            exit 1
+          fi
+          code=0
+          grep -qFf "$values" "$logs" || code=$?
+          if [ "$code" -ne 1 ]; then
+            echo "the logs hold a password or a secret of weft.env, or the search failed ($code): they are not printed"
+            exit 1
+          fi
+          cat "$logs"

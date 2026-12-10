@@ -51,7 +51,21 @@ export type DenialReason =
    * their roles covers the call. Checked by the registry (audit.ts) before the
    * handler runs.
    */
-  | "database";
+  | "database"
+  /**
+   * The instance has reached its disk cap (S13, migration 0014): the call
+   * would grow it, and the database refuses that growth until the owner
+   * authorises a larger cap. Sign-in and what it needs go on inside the
+   * reserved margin above the cap; reads are never refused.
+   */
+  | "disk"
+  /**
+   * The server has no recent measurement of the disk (S13, migration 0014:
+   * none in the last 15 minutes, or none yet on a managed server). The call
+   * would grow the instance, which waits for a measurement; the cap is not
+   * the cause. Sign-in goes on; reads are never refused.
+   */
+  | "disk_stale";
 
 export type Decision =
   | { readonly allowed: true; readonly action: ActionInfo }

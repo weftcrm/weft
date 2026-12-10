@@ -1,0 +1,14 @@
+**/node_modules
+**/.next
+**/.turbo
+**/dist
+**/*.log
+.git
+.github
+# Settings files hold secrets: none enters the image, at any depth
+# (apps/web/.env.local, .env.production and the like included).
+**/.env*
+**/*.env
+deploy
+docs
+wiki

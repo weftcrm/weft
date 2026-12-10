@@ -1,0 +1,86 @@
+---
+title: Install with Docker Compose
+description: The install script for one Linux server with Docker Compose (PostgreSQL 19, the app, the Caddy edge proxy), what it needs, what it does, the first owner, mail, upgrades, and the disk cap of 5 GB with its alert.
+---
+
+# Install with Docker Compose
+
+Weft's repository holds an install for one Linux server with Docker Compose, in `deploy/test-server/`. It runs PostgreSQL 19, the Weft app, and the Caddy edge proxy in front of it, and, once mail is set up, the `work` command. It is meant for a test server: it loads the example company "Bottega Esempio". Weft's CI installs it on a fresh Linux machine in every pull request.
+
+To install from the source instead, see [Install Weft](/docs/self-hosting/install).
+
+## Requirements
+
+- Linux with Docker Engine and its Compose plugin, `curl`, `python3`, `openssl` and systemd, with root access.
+- At least **5 GB free** on the disk that holds Docker's data, or the larger cap the owner authorised when the install runs again. The install refuses to start with less, before it starts or changes anything.
+- Ports 80 and 443 free and open.
+- A host name whose DNS record points at the server directly. A proxy in front of it, such as a proxied record on Cloudflare, hides the client's address from Weft and stops the edge from obtaining its certificate.
+- An email address for Let's Encrypt, which issues the edge's certificate.
+
+## Install
+
+From a checkout of the repository, as root, with the host name and the email address for Let's Encrypt in two shell variables:
+
+```sh
+read -r -p 'Host name: ' site
+read -r -p 'Email for Let'"'"'s Encrypt: ' email
+sudo WEFT_SITE_ADDRESS="$site" WEFT_EDGE_TLS="$email" deploy/test-server/install.sh
+```
+
+The settings folder must be a directory that root owns and only root may write, reached through no symbolic link, in folders that only root may write; the install refuses anything else, and refuses settings or compose files in it that are not plain files that only root may write. `weft.env` has one format: each line is empty, a comment starting with `#`, or `NAME=value` with a value that has no space, quote, `#`, `$`, backslash or backquote. On later runs the host name and the email come from `weft.env`, and Docker Compose takes every setting from that file alone.
+
+The script:
+
+1. checks the tools and the free disk;
+2. writes the settings to `/opt/weft/weft.env` (a different folder with `WEFT_HOME`), readable by root only. It generates the database passwords, `WEFT_AUTH_SECRET`, `WEFT_EDGE_SECRET` and `WEFT_COMPANY_ID` as new random values, and never prints them. When it runs again, it keeps every value already there;
+3. builds the app's image from the checkout, then removes Docker's build cache and the image it replaces;
+4. starts PostgreSQL, runs `provision`, sets the roles' passwords, runs `migrate`, and loads the example company with `load-fixture`. Loading it again changes nothing: it keeps the company and its installation;
+5. starts the app and the edge, and checks that the app answers 403 to a request that does not come through the edge (see [Behind the edge proxy](/docs/self-hosting/install#behind-the-edge-proxy));
+6. installs a systemd timer that measures the disk every 5 minutes, and measures it once.
+
+Only the edge has open ports. The database and the app are on a network of their own, with no published port and no way out.
+
+## The first owner
+
+The install code is shown in a terminal only:
+
+```sh
+sudo docker compose --project-name weft --env-file /opt/weft/weft.env -f /opt/weft/compose.yaml \
+  exec --workdir /srv/weft/packages/core app node src/cli.ts install-code
+```
+
+The owner uses it on the setup page (see [Sign in](/docs/accounts/sign-in)).
+
+## Mail
+
+Add the mail settings to `/opt/weft/weft.env`: `WEFT_SMTP_HOST`, `WEFT_SMTP_PORT`, `WEFT_SMTP_USER`, `WEFT_SMTP_PASSWORD`, `WEFT_SMTP_FROM` and `WEFT_MAIL_ALLOWLIST` (see [The work command](/docs/self-hosting/install#the-work-command)). Then run the install again: it starts `work`. Until `WEFT_SMTP_PASSWORD` is there, `work` does not run and Weft sends no mail; when it is removed, the next install stops and removes `work`.
+
+## Upgrade
+
+Update the checkout and run the install again. It keeps the settings and the data, rebuilds the app, runs `provision` and then `migrate`. The check of the free disk applies on every run, against the cap in force, which the install reads from the running database: if the server has an instance whose database does not run or does not answer, the install refuses and asks to start the database first. The images of PostgreSQL, Caddy and Node.js are pinned by version and digest; moving a pin is a change to `compose.yaml` or the `Dockerfile`.
+
+## Disk space
+
+Weft may use at most part of the server's disk: its **disk cap**, **5 GB** on a new instance. What Weft uses is the sum of five parts, measured by the server:
+
+- the images, and the containers' own layers;
+- Docker's build cache;
+- the database;
+- the files, in the files volume, with the edge's certificates;
+- the logs of the containers. Each container keeps at most 3 log files of 10 MB.
+
+The measurement goes into the database, which admits or refuses each change from the latest measurement:
+
+- From the **alert**, 4 GB unless the setting `WEFT_DISK_ALERT_BYTES` (in bytes, below the cap) says otherwise, the owner sees a warning in Settings.
+- At the **cap**, Weft refuses new records and uploads, with a message that says how much it uses of its cap. Reading and signing in go on, and so do the owner's deactivation of a person and reset of their two-step sign-in.
+- Beyond the cap and a **reserved margin** of 250 MB, kept for signing in, Weft refuses every growth, signing in included. Reading goes on.
+- Once the cap is reached, the refusal **holds** until the owner authorises a larger cap. Freeing space alone does not end it.
+- When the latest measurement is **older than 15 minutes**, because the timer stopped or the measurement fails, Weft refuses new records and uploads until the server measures again. Reading and signing in go on.
+
+The cap is an admission policy on measurements taken every 5 minutes, not a limit the disk enforces byte by byte. Weft refuses new records, uploads and sessions from the latest measurement. It does not bound the bytes that the database (its write-ahead log included) or the logs write between two measurements, and the reserved margin does not either: it is the room past the cap in which sign-in is still admitted. The logs are bounded only per container, by Docker's rotation (3 files of 10 MB each).
+
+**The cap never grows by itself.** Only the owner raises it, that is, a person whose role may change the disk cap: the ready role "owner" may, and so does everyone who holds it. In **Settings**, under **Disk space**, they see what Weft uses, part by part, when the server last measured, and how much the disk has free, and they authorise a larger cap, in whole GB. Weft refuses a cap that is not larger than the current one, or larger than what Weft uses plus the free space by the latest measurement, less the reserved margin, which stays free on the disk. Every change of the cap goes into the action log. Freeing space (for example, deleting old images with `docker image prune`) lowers the use at the next measurement, but does not end a refusal at the cap.
+
+Each measurement ends with a status the server can watch: 0 below the alert, 10 past the alert, 11 at the cap, 12 beyond the margin. On the server, `systemctl status weft-disk.service` shows the last one, and `sudo /opt/weft/weft-disk.sh measure` measures now.
+
+The cap applies to every Weft database, however it is installed. The install script marks its database as measured by the server and takes a first measurement before the app and the edge start, with the edge's image and the volumes already there, and a second one with the app ready before the edge starts: such a database admits no new record or upload without a measurement from the last 15 minutes, and an authorisation of a larger cap needs one too. A database installed another way and never measured admits everything, and Settings says it has not been measured yet; once measured, it needs a measurement at least every 15 minutes to admit new records.

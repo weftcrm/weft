@@ -334,10 +334,29 @@ export function lockAwarePool(pool: pg.Pool): pg.Pool {
         };
       },
     });
+  // While Better Auth holds a connection the pool listens to it no more: a
+  // connection the server ends then (a restart, a terminated backend) would
+  // throw its error as an uncaught exception and stop the process. The error
+  // is kept here instead, the query in flight fails with it, and the release
+  // hands it to the pool, which discards the connection.
+  const held = async (target: pg.Pool): Promise<pg.PoolClient> => {
+    const client = await target.connect();
+    let failed: Error | undefined;
+    const onError = (error: Error) => {
+      failed ??= error;
+    };
+    client.on("error", onError);
+    const release = client.release.bind(client);
+    client.release = (error?: Error | boolean) => {
+      client.removeListener("error", onError);
+      return release(error ?? failed);
+    };
+    return client;
+  };
   return new Proxy(pool, {
     get(target, property) {
       if (property !== "connect") return passThrough(target, property);
-      return async () => lockAware(await target.connect());
+      return async () => lockAware(await held(target));
     },
   });
 }

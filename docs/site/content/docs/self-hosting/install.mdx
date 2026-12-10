@@ -1,11 +1,11 @@
 ---
 title: Install Weft
-description: Requirements, the four database roles, the settings, and the commands that set up the database, the company and its first owner, the app behind its edge proxy, and the work command.
+description: Requirements, the four database roles, the settings, and the commands that set up the database, the company and its first owner, the disk cap, the app behind its edge proxy, and the work command.
 ---
 
 # Install Weft
 
-Weft runs from its source code for now: there is no packaged release and no install script yet. This page describes what a server needs and the commands that exist today.
+Weft has no packaged release yet. This page describes what a server needs to run Weft from its source code, and the commands that exist today. For a test server, an install script runs everything with Docker Compose: see [Install with Docker Compose](/docs/self-hosting/docker-compose).
 
 ## Requirements
 
@@ -80,7 +80,7 @@ Deploy the app together with its migrations. An older app refuses to connect to 
 
 ## Create the company
 
-A newly migrated database holds no company yet, and the next steps need it. **There is no command for this step yet.** The supported way today is a short script that uses `@weft/core`, the same way Weft's own tests do. It inserts the company with the uuid of `WEFT_COMPANY_ID`, inside that company's context (row-level security admits nothing else), then records the installation in the action log.
+A newly migrated database holds no company yet, and the next steps need it. **There is no command for this step yet**, except for a test instance: `node src/cli.ts load-fixture`, from `packages/core` with `WEFT_DATABASE_URL` and `WEFT_COMPANY_ID` set, creates the example company "Bottega Esempio" and records the installation, and running it again keeps both. The supported way today is a short script that uses `@weft/core`, the same way Weft's own tests do. It inserts the company with the uuid of `WEFT_COMPANY_ID`, inside that company's context (row-level security admits nothing else), then records the installation in the action log.
 
 1. Choose a new uuid for the company and set it as `WEFT_COMPANY_ID`. Set `WEFT_DATABASE_URL` too, as `weft_runtime`.
 2. Save this file as `create-company.ts` in `packages/core`, and change the name of the company:
@@ -129,6 +129,10 @@ Build the app with `pnpm --filter @weft/web build` and start it with `pnpm --fil
 The status page, `/stato`, shows the PostgreSQL version, how many migrations the database has applied, whether row-level security is on, and when Weft was installed.
 
 Until a person signs in, Weft opens only the home page, `/sign-in`, `/forgot-password`, `/reset-password`, `/setup` and `/stato`. Any other page sends them to `/sign-in`, and any other form is refused (403).
+
+## Disk space
+
+Every Weft database holds a disk cap, 5 GB on a new instance, which Weft applies to every change once the server measures what Weft uses: at the cap, new records and uploads are refused, while reading and signing in go on, and the refusal holds until the owner raises the cap, in Settings. On a database the install script did not set up, nothing is refused until the server measures; once it has, or on one the install script set up, a measurement older than 15 minutes refuses new records and uploads. The install with Docker Compose measures every 5 minutes: see [Disk space](/docs/self-hosting/docker-compose#disk-space).
 
 ## Behind the edge proxy
 

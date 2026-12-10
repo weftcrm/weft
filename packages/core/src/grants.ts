@@ -103,6 +103,10 @@ export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Obje
     // carries one. Nothing on whether a person is active: only the team
     // functions of the business role change it.
     "function weft.session_standing(p_token text): EXECUTE",
+    // 0014_disk_budget: every call asks whether it may grow the instance at
+    // its disk cap before it is admitted.
+    "function weft.disk_admits(p_kind text): EXECUTE",
+    "function weft.disk_admits_action(p_action_id text): EXECUTE",
   ]),
   [JOBS_ROLE]: Object.freeze([
     ...READ_MIGRATIONS,
@@ -127,6 +131,10 @@ export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Obje
     // 0008_password_reset: the job of a reset request issues the link and
     // writes its mail, only through this function.
     "function weft.issue_password_reset(p_job_id uuid, p_owner text, p_attempt integer, p_reset_id uuid, p_token_hash bytea, p_valid_minutes integer, p_max_age_minutes integer): EXECUTE",
+    // 0014_disk_budget: every call asks whether it may grow the instance at
+    // its disk cap before it is admitted.
+    "function weft.disk_admits(p_kind text): EXECUTE",
+    "function weft.disk_admits_action(p_action_id text): EXECUTE",
   ]),
   // 0011_grants: what the app reads and changes for a person. No table: the
   // role proves the person's session, reads only through the functions that
@@ -163,5 +171,14 @@ export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Obje
     "function weft.team_deactivate_person(p_call uuid, p_person uuid): EXECUTE",
     "function weft.team_reactivate_person(p_call uuid, p_person uuid): EXECUTE",
     "function weft.team_set_role_second_factor(p_call uuid, p_role uuid, p_required boolean): EXECUTE",
+    // 0014_disk_budget: every call asks whether it may grow the instance at
+    // its disk cap before it is admitted.
+    "function weft.disk_admits(p_kind text): EXECUTE",
+    "function weft.disk_admits_action(p_action_id text): EXECUTE",
+    // and the owner reads the budget and authorises a larger cap, in their
+    // own name, through the admitted call of core.disk.cap_authorised@1.
+    "function weft.manages_disk_cap(): EXECUTE",
+    "function weft.disk_budget_for(): EXECUTE",
+    "function weft.authorise_disk_cap(p_call uuid, p_cap bigint): EXECUTE",
   ]),
 });

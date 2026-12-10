@@ -20,6 +20,7 @@ export const LOG_EVENTS = [
   "password-reset.unavailable",
   "proxy.edge-unconfigured",
   "proxy.session-unchecked",
+  "settings.disk-unavailable",
   "settings.lockout-unavailable",
   "settings.password-unavailable",
   "setup.sign-in-failed",
