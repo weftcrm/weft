@@ -4,7 +4,8 @@
 // it; with a session that passed the second factor, the change of one's own
 // password (S09), which needs it (a full session without one, S11, gets a link
 // to turn it on instead); and for the owner, the thresholds of the lock and the
-// accounts locked now, each with an unlock button (S09). The forms are in actions.ts; the page shows a refused
+// accounts locked now, each with an unlock button (S09); and, to whom reads the
+// disk cap (the owner), the disk space of the instance (disk.tsx, S13). The forms are in actions.ts; the page shows a refused
 // form again with a fixed reason, never with a value typed.
 import {
   LOCKOUT_BOUNDS,
@@ -35,6 +36,7 @@ import { Blocks } from "../../ui/blocks";
 import { FormError, Input } from "../../ui/input";
 import { Room } from "../../ui/room";
 import { changeOwnPasswordAction, changeThresholdsAction, unlockAction } from "./actions";
+import { DiskSection, readDiskFor } from "./disk";
 import { readTeamFor, TeamSection } from "./team";
 
 export const dynamic = "force-dynamic";
@@ -224,6 +226,7 @@ export default async function SettingsPage({
   const query = (await searchParams) ?? {};
   const { full, secondFactor, person, overview } = await signedIn();
   const team = person === undefined ? undefined : await readTeamFor(person);
+  const disk = person === undefined ? undefined : await readDiskFor(person);
   const language: readonly Block<MessageKey>[] = [
     {
       component: "field",
@@ -261,6 +264,9 @@ export default async function SettingsPage({
           locked={overview.locked}
           locale={locale}
         />
+      )}
+      {disk === undefined ? null : (
+        <DiskSection t={t} view={disk} answer={query.disk} locale={locale} />
       )}
       {team === undefined ? null : (
         <TeamSection

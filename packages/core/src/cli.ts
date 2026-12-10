@@ -16,6 +16,15 @@
 //              code revokes the one before.
 //              WEFT_DATABASE_URL: weft_runtime on that database
 //              WEFT_COMPANY_ID: the company, which must exist
+//   load-fixture
+//              loads the fixture of a test server (S13), and is safe to run
+//              again: the fictitious company Bottega Esempio with the uuid of
+//              WEFT_COMPANY_ID, and the fact that Weft was installed. Each step
+//              runs only when it is still missing; a database that already
+//              holds another company is refused. It never creates a person:
+//              the first owner uses an install code (install-code).
+//              WEFT_DATABASE_URL: weft_runtime on that database
+//              WEFT_COMPANY_ID: the company to create or keep
 //   enqueue-ping  writes one core.ping event.
 //              WEFT_DATABASE_URL: weft_runtime
 //              WEFT_COMPANY_ID: the company
@@ -35,6 +44,7 @@
 //              WEFT_MAIL_ALLOWLIST: the exact addresses mail may go to
 //              WEFT_AUTH_SECRET: the sign-in secret, for the reset links
 import pg from "pg";
+import { loadFixture } from "./fixture.ts";
 import { createPool } from "./index.ts";
 import { deliverPendingEffects, enqueuePing, runOnce, runWorker } from "./jobs.ts";
 import { mailFromEnvironment } from "./mail/worker.ts";
@@ -106,6 +116,19 @@ async function main(command: string | undefined): Promise<void> {
       }
       return;
     }
+    case "load-fixture": {
+      const pool = createPool(requireEnv("WEFT_DATABASE_URL"));
+      const companyId = requireEnv("WEFT_COMPANY_ID");
+      try {
+        const result = await loadFixture(pool, companyId);
+        console.log(
+          `Fixture loaded: company ${result.company}, installation ${result.installation}.`,
+        );
+      } finally {
+        await pool.end();
+      }
+      return;
+    }
     case "enqueue-ping": {
       const pool = createPool(requireEnv("WEFT_DATABASE_URL"));
       try {
@@ -166,7 +189,7 @@ async function main(command: string | undefined): Promise<void> {
     }
     default:
       console.error(
-        "Usage: node src/cli.ts provision|migrate|install-code|enqueue-ping|work (see the comment at the top)",
+        "Usage: node src/cli.ts provision|migrate|install-code|load-fixture|enqueue-ping|work (see the comment at the top)",
       );
       process.exit(2);
   }

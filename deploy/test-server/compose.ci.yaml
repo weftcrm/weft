@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# CI only: publishes the database on the runner's loopback, so the check of
+# the installed instance (apps/web/test/install/check-installed.ts) can act as
+# the owner through @weft/core. Never on a server: install.sh copies it only
+# when WEFT_COMPOSE_EXTRA names it.
+services:
+  db:
+    ports:
+      - "127.0.0.1:55432:5432"
+    networks: [internal, public]
