@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// What the pages of the contacts read (slices S14, S15), for the person of a full
+// What the pages of the contacts read (slices S14 to S16), for the person of a full
 // session and as that person may see it: the database answers each read with
 // what the person's bundles cover and nothing else (@weft/core contacts.ts).
 //
@@ -9,14 +9,18 @@
 // that is not configured; any other failure is an error of the page.
 import {
   type ContactDetail,
+  type ContactDuplicates,
   type ContactField,
   type ContactFilters,
+  type ContactMerge,
   type ContactRow,
   type ContactStatus,
   type ContactStatusView,
   type PersonActor,
   readBundles,
   readContact,
+  readContactDuplicates,
+  readContactMerges,
   readContactPage,
   readContactSites,
   readContactStatus,
@@ -132,6 +136,33 @@ export async function readContactStatusFor(
       readContactStatuses(pool, companyId, person),
     ]);
     return view === null ? null : { view, statuses };
+  });
+  return part ?? null;
+}
+
+/** The possible duplicates of a contact's page and the merges into it. */
+export interface ContactDuplicatesPart {
+  readonly duplicates: ContactDuplicates;
+  readonly merges: readonly ContactMerge[];
+  /** The names of the sites where the person works with contacts, to say "at your site". */
+  readonly ownSites: readonly string[];
+}
+
+/**
+ * The possible duplicates of contact `id` and the merges into it, as the
+ * person may learn of them, or null when they cannot be read now.
+ */
+export async function readContactDuplicatesFor(
+  person: PersonActor,
+  id: string,
+): Promise<ContactDuplicatesPart | null> {
+  const part = await asPerson(async (pool, companyId) => {
+    const [duplicates, merges, places] = await Promise.all([
+      readContactDuplicates(pool, companyId, person, id),
+      readContactMerges(pool, companyId, person, id),
+      readContactSites(pool, companyId, person),
+    ]);
+    return { duplicates, merges, ownSites: places.map((place) => place.name) };
   });
   return part ?? null;
 }

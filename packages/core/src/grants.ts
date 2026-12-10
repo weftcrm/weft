@@ -128,6 +128,9 @@ export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Obje
     "function weft.lock_effect(p_id uuid): EXECUTE",
     "function weft.set_schedule_state(p_id uuid, p_state text): EXECUTE",
     "function weft.fire_schedules(p_grace interval): EXECUTE",
+    // 0017_duplicates: the pass clears the duplicate checks of the company
+    // that left their window.
+    "function weft.sweep_duplicate_checks(): EXECUTE",
     // 0008_password_reset: the job of a reset request issues the link and
     // writes its mail, only through this function.
     "function weft.issue_password_reset(p_job_id uuid, p_owner text, p_attempt integer, p_reset_id uuid, p_token_hash bytea, p_valid_minutes integer, p_max_age_minutes integer): EXECUTE",
@@ -209,5 +212,16 @@ export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Obje
     "function weft.contact_status_create(p_call uuid, p_status uuid, p_seed uuid, p_type text, p_parent uuid, p_label text, p_colour text): EXECUTE",
     "function weft.contact_status_change(p_call uuid, p_status uuid, p_label text, p_colour text): EXECUTE",
     "function weft.contact_status_move(p_call uuid, p_status uuid, p_direction text): EXECUTE",
+    // 0017_duplicates: the duplicate check before adding a contact, the
+    // possible duplicates and the merges of a contact, read as the person may
+    // see them; what would stop a merge or its undo; and the admitted calls of
+    // core.contact.merged@1 and core.contact.unmerged@1.
+    "function weft.contact_duplicate_check(p_name text, p_email text, p_phone text): EXECUTE",
+    "function weft.contact_duplicates_for(p_contact uuid): EXECUTE",
+    "function weft.contact_merges_for(p_contact uuid): EXECUTE",
+    "function weft.contact_merge_problem(p_survivor uuid, p_absorbed uuid, p_undo boolean): EXECUTE",
+    "function weft.contact_merge(p_call uuid, p_survivor uuid, p_absorbed uuid): EXECUTE",
+    "function weft.contact_unmerge(p_call uuid, p_survivor uuid, p_absorbed uuid): EXECUTE",
+    "function weft.contact_status_origins_for(p_contact uuid): EXECUTE",
   ]),
 });

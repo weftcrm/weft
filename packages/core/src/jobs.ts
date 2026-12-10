@@ -302,6 +302,8 @@ export async function runOnce(
     const sweptEffects = await count(client, "select weft.sweep_effects() as n");
     const sweptJobs = await count(client, "select weft.sweep_jobs($1::interval) as n", [backoff]);
     const fired = await count(client, "select weft.fire_schedules($1::interval) as n", [grace]);
+    // The duplicate checks of the company out of their window (S16).
+    await client.query("select weft.sweep_duplicate_checks()");
     const dispatched = await count(client, "select weft.dispatch_outbox($1) as n", [LIMIT]);
     const claimed = await client.query<JobRow>(
       "select id, kind, attempts, payload from weft.claim_job($1, $2)",

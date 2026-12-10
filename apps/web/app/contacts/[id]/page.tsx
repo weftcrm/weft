@@ -1,9 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// The page of one contact (slices S14, S15): its details, its status with the
-// form to change it and the history of its changes (who, when), its email
+// The page of one contact (slices S14 to S16): its details, its status with
+// the form to change it and the history of its changes (who, when), its email
 // addresses and phone numbers, its notes, newest first, with the form to add
-// one when the person's roles allow it, and the place where plugins will add
-// their tabs (CONTACT_SLOTS of @weft/core, filled from slice S27 on).
+// one when the person's roles allow it, its possible duplicates with the form
+// to merge one into it and the merges into it with the form to undo one, and
+// the place where plugins will add their tabs (CONTACT_SLOTS of @weft/core,
+// filled from slice S27 on).
+//
+// A possible duplicate the person does not see shows only as its site and
+// its assignee, as their roles let them learn; never its name or its values.
+// That line spends the person's budget of duplicate checks; past it the page
+// says the line waits. A merge the person may not undo shows who made it and
+// when, never which contact it absorbed; a change of status that came with a
+// merged contact says so in the history.
 //
 // The contact comes from the database as the person of the session may see
 // it (read.ts). A contact out of their reach and one that does not exist read
@@ -17,13 +26,28 @@ import { notFound } from "next/navigation";
 import { requestLocale } from "../../../i18n/request";
 import { type Translate, translator } from "../../../i18n/translate";
 import { badgeClass, statusName, statusOptions } from "../../../lib/contact-statuses";
-import { CONTACT_DONE, CONTACT_ERRORS, CONTACTS_PATH, channelHref } from "../../../lib/contacts";
+import {
+  CONTACT_DONE,
+  CONTACT_ERRORS,
+  CONTACTS_PATH,
+  channelHref,
+  contactPath,
+  hiddenDuplicateLine,
+  seenDuplicateLabel,
+} from "../../../lib/contacts";
 import { errorKey } from "../../../lib/forms";
 import { FormError, Select, TextArea } from "../../../ui/input";
 import { Room } from "../../../ui/room";
 import { Slot } from "../../../ui/slot";
-import { addNoteAction, setStatusAction } from "../actions";
-import { type ContactStatusPart, readContactFor, readContactStatusFor, viewer } from "../read";
+import { addNoteAction, mergeAction, setStatusAction, unmergeAction } from "../actions";
+import {
+  type ContactDuplicatesPart,
+  type ContactStatusPart,
+  readContactDuplicatesFor,
+  readContactFor,
+  readContactStatusFor,
+  viewer,
+} from "../read";
 
 export const dynamic = "force-dynamic";
 
@@ -144,12 +168,15 @@ function Status({
         <ul className="status__history" data-testid="status-history">
           {view.history.map((change) => (
             <li key={change.id}>
-              {t("contacts.status.history.item", {
-                from: name(change.fromStatusId),
-                to: name(change.toStatusId),
-                author: change.changedByName ?? t("contacts.hidden"),
-                date: time.format(change.changedAt),
-              })}
+              {t(
+                change.merged ? "contacts.status.history.merged" : "contacts.status.history.item",
+                {
+                  from: name(change.fromStatusId),
+                  to: name(change.toStatusId),
+                  author: change.changedByName ?? t("contacts.hidden"),
+                  date: time.format(change.changedAt),
+                },
+              )}
             </li>
           ))}
         </ul>
@@ -247,6 +274,109 @@ function Notes({
   );
 }
 
+function Duplicates({
+  t,
+  contactId,
+  part,
+  time,
+  query,
+}: {
+  t: Translate;
+  contactId: string;
+  part: ContactDuplicatesPart;
+  time: Intl.DateTimeFormat;
+  query: Query;
+}) {
+  const { duplicates, merges, ownSites } = part;
+  const done = errorKey(CONTACT_DONE, query.done);
+  const error = errorKey(CONTACT_ERRORS, query.merge);
+  const notice = done === "merged" || done === "unmerged" ? done : undefined;
+  const empty =
+    duplicates.seen.length === 0 && duplicates.elsewhere === null && !duplicates.limited;
+  if (empty && merges.length === 0 && notice === undefined && error === undefined) return null;
+  return (
+    <section className="room__section" id="duplicates" aria-labelledby="contact-duplicates">
+      <h2 className="room__heading" id="contact-duplicates">
+        {t("contacts.duplicates")}
+      </h2>
+      {notice === undefined ? null : (
+        <p className="form__notice" role="status">
+          {t(`contacts.done.${notice}`)}
+        </p>
+      )}
+      <FormError
+        text={error === undefined ? undefined : t(`contacts.error.${error}`, CONTACT_LIMITS)}
+      />
+      {duplicates.seen.length === 0 ? null : (
+        <ul className="duplicates__list" data-testid="contact-duplicates">
+          {duplicates.seen.map((seen) => (
+            <li key={seen.id} className="duplicates__item">
+              <a href={contactPath(seen.id)}>{seenDuplicateLabel(t, seen)}</a>
+              {seen.canMerge ? (
+                <form className="form form--inline" action={mergeAction}>
+                  <input type="hidden" name="contact" value={contactId} />
+                  <input type="hidden" name="absorbed" value={seen.id} />
+                  <button type="submit" className="button">
+                    {t("contacts.duplicates.merge")}
+                  </button>
+                </form>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      )}
+      {duplicates.seen.some((seen) => seen.canMerge) ? (
+        <p className="room__text">{t("contacts.duplicates.merge.hint")}</p>
+      ) : null}
+      {duplicates.elsewhere === null ? null : (
+        <p className="room__text" data-testid="contact-duplicate-hidden">
+          {hiddenDuplicateLine(t, duplicates.elsewhere, ownSites)}
+        </p>
+      )}
+      {duplicates.limited ? (
+        <p className="room__text" data-testid="contact-duplicate-limited">
+          {t("contacts.duplicates.page.limited")}
+        </p>
+      ) : null}
+      {merges.length === 0 ? null : (
+        <>
+          <h3 className="room__heading" id="merges">
+            {t("contacts.merges")}
+          </h3>
+          <ul className="duplicates__list" data-testid="contact-merges">
+            {merges.map((merge) => (
+              <li
+                key={merge.absorbedId ?? merge.mergedAt.toISOString()}
+                className="duplicates__item"
+              >
+                {merge.absorbedId === null
+                  ? t("contacts.merges.item.hidden", {
+                      author: merge.mergedByName ?? t("contacts.hidden"),
+                      date: time.format(merge.mergedAt),
+                    })
+                  : t("contacts.merges.item", {
+                      name: merge.absorbedName ?? t("contacts.hidden"),
+                      author: merge.mergedByName ?? t("contacts.hidden"),
+                      date: time.format(merge.mergedAt),
+                    })}
+                {merge.canUndo && merge.absorbedId !== null ? (
+                  <form className="form form--inline" action={unmergeAction}>
+                    <input type="hidden" name="contact" value={contactId} />
+                    <input type="hidden" name="absorbed" value={merge.absorbedId} />
+                    <button type="submit" className="button">
+                      {t("contacts.merges.undo")}
+                    </button>
+                  </form>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
+  );
+}
+
 export default async function ContactPage({
   params,
   searchParams,
@@ -262,7 +392,10 @@ export default async function ContactPage({
   if (person === undefined) notFound();
   const contact = await readContactFor(person, id);
   if (contact === null) notFound();
-  const status = await readContactStatusFor(person, contact.id);
+  const [status, duplicates] = await Promise.all([
+    readContactStatusFor(person, contact.id),
+    readContactDuplicatesFor(person, contact.id),
+  ]);
   // With the time zone of the server beside it, as elsewhere in the app.
   const time = new Intl.DateTimeFormat(locale, {
     year: "numeric",
@@ -292,6 +425,9 @@ export default async function ContactPage({
         )}
         <Channels t={t} contact={contact} />
         <Notes t={t} contact={contact} time={time} query={query} />
+        {duplicates === null ? null : (
+          <Duplicates t={t} contactId={contact.id} part={duplicates} time={time} query={query} />
+        )}
         {CONTACT_SLOTS.map((slot) => (
           <Slot
             key={slot}

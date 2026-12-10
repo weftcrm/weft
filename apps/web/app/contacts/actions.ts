@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 "use server";
-// The forms of the contacts (slices S14, S15): add a contact, add a note to
-// one, change its status.
+// The forms of the contacts (slices S14 to S16): add a contact, add a note to
+// one, change its status; check for duplicates before adding one, merge two
+// contacts and undo a merge.
 //
 // Every form checks on the server who sends it, whatever the page offered:
 // only the person of a full session may send one (requirePerson; a restricted
@@ -18,13 +19,18 @@ import {
   addContactNote,
   ContactInputError,
   ContactStatusInputError,
+  checkContactDuplicates,
   createContact,
+  mergeContacts,
   type PersonActor,
+  readContactSites,
   setContactStatus,
+  unmergeContacts,
 } from "@weft/core";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import type pg from "pg";
+import { requestTranslator } from "../../i18n/request";
 import { instanceCompanyId } from "../../lib/company";
 import { readStatusForm } from "../../lib/contact-statuses";
 import {
@@ -32,8 +38,12 @@ import {
   type ContactDone,
   type ContactError,
   contactPath,
+  type DuplicateWarning,
+  duplicateWarning,
   NEW_CONTACT_PATH,
   readContactForm,
+  readDuplicateProbe,
+  readMergeForm,
   readNoteContact,
   readNoteForm,
 } from "../../lib/contacts";
@@ -92,20 +102,23 @@ function refusal(caught: unknown): ContactError {
 const newContactRefused = (error: ContactError): never =>
   redirect(`${NEW_CONTACT_PATH}?error=${error}`);
 
+/** The parameter each section of the page of a contact answers a refusal with. */
+const REFUSAL_PARAMETER = { notes: "error", status: "status", duplicates: "merge" } as const;
+
 /**
  * Back to the page of `contact`, at the section of the form: the notes answer
- * a refusal with "error", the status with "status", so each section shows only
- * its own.
+ * a refusal with "error", the status with "status", a merge or its undo with
+ * "merge", so each section shows only its own.
  */
 const backToContact = (
   contact: string,
   answer: { done: ContactDone } | { error: ContactError },
-  section: "notes" | "status" = "notes",
+  section: keyof typeof REFUSAL_PARAMETER = "notes",
 ): never =>
   redirect(
     "done" in answer
       ? `${contactPath(contact)}?done=${answer.done}#${section}`
-      : `${contactPath(contact)}?${section === "notes" ? "error" : "status"}=${answer.error}#${section}`,
+      : `${contactPath(contact)}?${REFUSAL_PARAMETER[section]}=${answer.error}#${section}`,
   );
 
 /** Adds a contact, assigned to the person who sends the form; then opens its page. */
@@ -163,4 +176,75 @@ export async function setStatusAction(form: FormData): Promise<void> {
     error = refusal(caught);
   }
   return backToContact(contact, error === undefined ? { done: "status" } : { error }, "status");
+}
+
+/**
+ * What the form of a new contact shows before adding it: the contacts with
+ * the same name, email address or phone number that the person sees, and of
+ * one they do not see only what their roles let them learn (its site and its
+ * assignee). Null when there is nothing to show; the form then adds the
+ * contact. The check never stops the creation: the person may add it anyway,
+ * and the server decides as for any other contact. Each check costs one unit
+ * of the person's budget of checks (@weft/core duplicates.ts).
+ */
+export async function checkDuplicatesAction(form: FormData): Promise<DuplicateWarning | null> {
+  const who = await caller();
+  if (who === undefined) return null;
+  const t = await requestTranslator();
+  const [check, places] = await Promise.all([
+    checkContactDuplicates(who.pool, who.companyId, who.actor, readDuplicateProbe(form)),
+    // Only to say "at another site" or "at your site"; nothing to say without it.
+    readContactSites(who.pool, who.companyId, who.actor).catch(() => []),
+  ]);
+  return duplicateWarning(
+    t,
+    check,
+    places.map((place) => place.name),
+  );
+}
+
+/**
+ * Merges the contact the form names as absorbed into the contact of the page,
+ * in the name of the person who sends it. The database decides: they must read
+ * every field of both and one single bundle of theirs must update every field
+ * of both; any other case is refused alike, as a contact that does not exist.
+ */
+export async function mergeAction(form: FormData): Promise<void> {
+  const who = await caller();
+  const contact = readNoteContact(form);
+  if (contact === undefined) return redirect(CONTACTS_PATH);
+  if (who === undefined) return backToContact(contact, { error: "unavailable" }, "duplicates");
+  const read = readMergeForm(form);
+  if (!read.ok) return backToContact(contact, { error: "merge" }, "duplicates");
+  let error: ContactError | undefined;
+  try {
+    await mergeContacts(who.pool, who.companyId, who.actor, contact, read.value.absorbed);
+  } catch (caught) {
+    error = refusal(caught);
+  }
+  return backToContact(contact, error === undefined ? { done: "merged" } : { error }, "duplicates");
+}
+
+/**
+ * Undoes the latest merge into the contact of the page, of the contact the
+ * form names as absorbed, under the rules of the merge.
+ */
+export async function unmergeAction(form: FormData): Promise<void> {
+  const who = await caller();
+  const contact = readNoteContact(form);
+  if (contact === undefined) return redirect(CONTACTS_PATH);
+  if (who === undefined) return backToContact(contact, { error: "unavailable" }, "duplicates");
+  const read = readMergeForm(form);
+  if (!read.ok) return backToContact(contact, { error: "merge" }, "duplicates");
+  let error: ContactError | undefined;
+  try {
+    await unmergeContacts(who.pool, who.companyId, who.actor, contact, read.value.absorbed);
+  } catch (caught) {
+    error = refusal(caught);
+  }
+  return backToContact(
+    contact,
+    error === undefined ? { done: "unmerged" } : { error },
+    "duplicates",
+  );
 }
