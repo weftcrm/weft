@@ -753,6 +753,56 @@ describe("the budget of duplicate checks", () => {
     expect(await rowsOf(otto)).toBe(0);
   });
 
+  it("keeps the sweep of a check that answers limited, a bounded batch at a time, on an index of the company and the time", async () => {
+    const pina = await newPerson("Pina", "pina@example.test", ["sales"], [sites.milano]);
+    const ugo = await newPerson("Ugolino", "ugolino@example.test", ["sales"], [sites.milano]);
+    await admin.query("delete from weft.duplicate_checks where company_id = $1", [COMPANY]);
+    // Pina has spent her budget; Ugolino left 150 checks out of the window.
+    await admin.query(
+      `insert into weft.duplicate_checks (company_id, person)
+       select $1, $2 from generate_series(1, $3)`,
+      [COMPANY, pina.id, DUPLICATE_CHECK_BUDGET.checks],
+    );
+    await admin.query(
+      `insert into weft.duplicate_checks (company_id, person, checked_at)
+       select $1, $2, now() - make_interval(mins => $3) from generate_series(1, 150)`,
+      [COMPANY, ugo.id, DUPLICATE_CHECK_BUDGET.minutes + 1],
+    );
+    const left = async () =>
+      (
+        await admin.query<{ n: number }>(
+          "select count(*)::integer as n from weft.duplicate_checks where person = $1",
+          [ugo.id],
+        )
+      ).rows[0]?.n ?? -1;
+    // Each limited answer commits one batch of the sweep, and no more.
+    expect(await checkContactDuplicates(business, COMPANY, pina, { name: "Anna" })).toEqual({
+      state: "limited",
+    });
+    expect(await left()).toBe(50);
+    expect(await rawCheck(pina, "Anna", null, null)).toEqual([
+      {
+        seen: false,
+        contact_id: null,
+        name: null,
+        site_label: null,
+        assignee_display_name: null,
+        limited: true,
+      },
+    ]);
+    expect(await left()).toBe(0);
+    const pinaRows = await admin.query<{ n: number }>(
+      "select count(*)::integer as n from weft.duplicate_checks where person = $1",
+      [pina.id],
+    );
+    expect(pinaRows.rows[0]?.n).toBe(DUPLICATE_CHECK_BUDGET.checks);
+    // The expiry scan of a company reads an index that starts with it and the time.
+    const indexes = await admin.query<{ def: string }>(
+      "select indexdef as def from pg_indexes where schemaname = 'weft' and tablename = 'duplicate_checks'",
+    );
+    expect(indexes.rows.map((row) => row.def).join("\n")).toContain("(company_id, checked_at)");
+  });
+
   it("answers denied, never a raw error, to a session that ended", async () => {
     const enzo = await newPerson("Enzo", "enzo@example.test", ["owner"], [sites.milano]);
     const before = await factCount(enzo);
