@@ -157,6 +157,10 @@ describe("contact values", () => {
     expect(normalizeContactEmail(`info@${label63}.example`)).toBe(`info@${label63}.example`);
     // An ASCII domain is kept as written, never read as the address of a host.
     expect(normalizeContactEmail("info@0x7f.1")).toBe("info@0x7f.1");
+    // IDNA maps a capital sigma to σ, not to the final ς that lowercasing
+    // gives: both spellings are the same A-label.
+    expect(normalizeContactEmail("info@ΔΟΚΙΜΉΣ.example")).toBe("info@xn--jxalpdlp6a.example");
+    expect(normalizeContactEmail("info@δοκιμήσ.example")).toBe("info@xn--jxalpdlp6a.example");
     for (const wrong of [
       // A label of 64 characters, in ASCII or once in its ASCII form.
       `info@${"a".repeat(64)}.example`,
@@ -177,6 +181,13 @@ describe("contact values", () => {
       // A fullwidth delimiter, which the conversion would turn into an ASCII one.
       "info@caffè？subject=ciao.example",
       "info@caffè／x.example",
+      // A character that maps to a dot (one dot leader).
+      "info@caffè\u2024x.example",
+      // A character IDNA ignores, which the ASCII form would drop: a soft
+      // hyphen, a zero width space, a variation selector.
+      "info@caffè\u00ad.example",
+      "info@caffè\u200b.example",
+      "info@caffè\ufe0f.example",
       // SMTPUTF8 local parts and quoted local parts are not taken.
       "caffè@example.test",
       '"info caffè"@example.test',

@@ -37,6 +37,7 @@ import {
   JOBS_ROLE,
   MIGRATOR_ROLE,
   type NewContact,
+  normalizeContactEmail,
   noteBody,
   type PersonActor,
   performAction,
@@ -894,6 +895,37 @@ describe("contact email addresses", () => {
       expect(await insert(`info@${"a".repeat(64)}.example`)).toBe("23514");
       expect(await insert(`info@${"a".repeat(63)}.example`)).toBe("kept");
       expect(await insert("info@posta.xn--caff-8oa.example")).toBe("kept");
+      // The check is of shape only: it does not decode an A-label. Core, the
+      // one path that writes an address, refuses one that does not decode.
+      expect(normalizeContactEmail("info@xn--zz.example")).toBeNull();
+      expect(await insert("info@xn--zz.example")).toBe("kept");
+    } finally {
+      await admin.query("delete from weft.contacts where id = $1", [id]);
+    }
+  });
+
+  it("are found by the address as it was written, in either form, by who may read them and by nobody else", async () => {
+    const id = await createContact(business, COMPANY, people.marco, {
+      kind: "company",
+      name: "Caffè Torinese",
+      siteId: sites.torino,
+      email: "Info@Caffè.example",
+    });
+    try {
+      for (const search of [
+        "info@caffè.example",
+        " INFO@CAFFÈ.EXAMPLE ",
+        "info@xn--caff-8oa.example",
+        "xn--caff",
+      ]) {
+        expect(await namesFor(people.marco, { search }), search).toEqual(["Caffè Torinese"]);
+      }
+      // Bruno (warehouse, Torino) reads the name of the contact, not its address.
+      expect(await namesFor(people.bruno, { search: "caffè torinese" })).toEqual([
+        "Caffè Torinese",
+      ]);
+      expect(await namesFor(people.bruno, { search: "info@caffè.example" })).toEqual([]);
+      expect(await namesFor(people.bruno, { search: "info@xn--caff-8oa.example" })).toEqual([]);
     } finally {
       await admin.query("delete from weft.contacts where id = $1", [id]);
     }
