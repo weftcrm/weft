@@ -267,8 +267,10 @@ create index duplicate_keys_contact on weft.duplicate_keys (company_id, contact_
 -- for the page of a contact names that contact (contact_id), one the person
 -- sees, and the keys it compared, as a digest of them salted with the id of
 -- the check (keys_digest), so reading the page again with the very same keys
--- costs nothing; a check of the form names neither. A row leaves at the
--- person's next check once it is out of the window.
+-- costs nothing; a check of the form names neither. A row leaves once it is
+-- out of the window, at the company's next check or jobs pass
+-- (weft.sweep_duplicate_checks()). The digest is unkeyed: a copy of this
+-- table can confirm a guessed key, so it is as sensitive as the contacts.
 create table weft.duplicate_checks (
   company_id uuid not null references weft.companies (id),
   id uuid not null default gen_random_uuid() primary key,
@@ -536,14 +538,14 @@ create function weft.contact_merge_allowed(p_person uuid, p_survivor uuid, p_abs
 
 revoke all on function weft.contact_merge_allowed(uuid, uuid, uuid) from public;
 
--- Whether p_person may undo the merge of contact p_absorbed into contact
--- p_survivor now: it is the latest merge into p_survivor that is not undone,
--- p_survivor is not merged into another, every row the merge moved is still
--- on p_survivor as the merge left it, and the person would be allowed to
--- merge the two if p_absorbed were a contact of its own again (they read
--- every field of both, and one single bundle updates every field of both).
--- The answer is that merge, or null.
-create function weft.contact_undoable_merge(p_person uuid, p_survivor uuid, p_absorbed uuid)
+-- Whether p_person has the authority to undo the merge of contact p_absorbed
+-- into contact p_survivor now, whatever became of the rows it moved: it is
+-- the latest merge into p_survivor that is not undone, p_survivor is not
+-- merged into another, and the person would be allowed to merge the two if
+-- p_absorbed were a contact of its own again (they read every field of both,
+-- and one single bundle updates every field of both). It reads no moved row,
+-- so the undo asks it before it locks any. The answer is that merge, or null.
+create function weft.contact_undo_permitted(p_person uuid, p_survivor uuid, p_absorbed uuid)
   returns weft.contact_merges
   language plpgsql
   stable
@@ -575,20 +577,6 @@ create function weft.contact_undoable_merge(p_person uuid, p_survivor uuid, p_ab
     if latest.id is null or latest.absorbed_id <> p_absorbed then
       return null;
     end if;
-    -- Every row the merge moved is still as the merge left it, every column
-    -- of it, on p_survivor (its digest, which holds the contact too). One
-    -- changed in any way, removed or moved away since, and the merge stays as
-    -- it is.
-    if exists (
-      select from weft.contact_merge_moves v
-       where v.merge_id = latest.id
-         and (
-           v.digest is null
-           or v.digest is distinct from weft.merge_move_digest(v.kind, v.row_id)
-         )
-    ) then
-      return null;
-    end if;
     if weft.visible_fields(
          p_person, 'contact', survivor.id, array[survivor.site_id], survivor.assignee
        ) operator(pg_catalog.@>) fields
@@ -603,6 +591,42 @@ create function weft.contact_undoable_merge(p_person uuid, p_survivor uuid, p_ab
       return latest;
     end if;
     return null;
+  end
+  $$;
+
+revoke all on function weft.contact_undo_permitted(uuid, uuid, uuid) from public;
+
+-- Whether p_person may undo the merge of contact p_absorbed into contact
+-- p_survivor now: weft.contact_undo_permitted() answers that merge, and every
+-- row it moved is still as the merge left it, every column of it, on
+-- p_survivor (its digest, which holds the contact too). One changed in any
+-- way, removed or moved away since, and the merge stays as it is. The answer
+-- is that merge, or null.
+create function weft.contact_undoable_merge(p_person uuid, p_survivor uuid, p_absorbed uuid)
+  returns weft.contact_merges
+  language plpgsql
+  stable
+  security definer
+  set search_path = ''
+  as $$
+  declare
+    latest weft.contact_merges%rowtype;
+  begin
+    latest := weft.contact_undo_permitted(p_person, p_survivor, p_absorbed);
+    if latest.id is null then
+      return null;
+    end if;
+    if exists (
+      select from weft.contact_merge_moves v
+       where v.merge_id = latest.id
+         and (
+           v.digest is null
+           or v.digest is distinct from weft.merge_move_digest(v.kind, v.row_id)
+         )
+    ) then
+      return null;
+    end if;
+    return latest;
   end
   $$;
 
@@ -755,9 +779,12 @@ revoke all on function weft.contact_merge(uuid, uuid, uuid) from public;
 -- Undoes the merge of contact p_absorbed into contact p_survivor, for the
 -- proven person: weft.contact_undoable_merge() must answer that merge, else
 -- the call is refused alike for every reason (42501), among them a row the
--- merge moved that changed, went or moved away since. The rows it moved are
--- locked before they are compared, so a write to one under way is waited for
--- and seen. What the merge moved goes back to p_absorbed, each change of
+-- merge moved that changed, went or moved away since. Under the lock of the
+-- team and of both contacts, weft.contact_undo_permitted() comes first: a
+-- person without the authority, or a merge that is not the latest or does
+-- not exist, is refused before any moved row is locked, so it never waits on
+-- one. Then the merge and the rows it moved are locked, and only then
+-- compared, so a write to one under way is waited for and seen. What the merge moved goes back to p_absorbed, each change of
 -- status with the origin it had before, and p_absorbed is a contact of its
 -- own again, with the shares it always kept; what was added to p_survivor
 -- since (a note, a change of status) stays with it. The digests of the merge
@@ -772,46 +799,41 @@ create function weft.contact_unmerge(p_call uuid, p_survivor uuid, p_absorbed uu
   declare
     company pg_catalog.uuid := weft.team_effect(p_call, 'core.contact.unmerged', 'contact', p_survivor);
     person pg_catalog.uuid := weft.require_person();
+    permitted weft.contact_merges%rowtype;
     undone weft.contact_merges%rowtype;
   begin
     perform from weft.contacts c where c.id in (p_survivor, p_absorbed) order by c.id for update;
-    -- The merge of p_absorbed into p_survivor that stands, and every row it
-    -- moved, locked before weft.contact_undoable_merge() compares them.
-    perform from weft.contact_merges m
-     where m.survivor_id = p_survivor and m.absorbed_id = p_absorbed and m.undone_at is null
-       for update;
+    permitted := weft.contact_undo_permitted(person, p_survivor, p_absorbed);
+    if permitted.id is null then
+      raise exception 'no merge of these two contacts that the person may undo now'
+        using errcode = '42501';
+    end if;
+    -- That merge, and every row it moved, locked before
+    -- weft.contact_undoable_merge() compares them.
+    perform from weft.contact_merges m where m.id = permitted.id for update;
     perform from weft.contact_channels ch
      where ch.id in (
-       select v.row_id
-         from weft.contact_merge_moves v
-         join weft.contact_merges m on m.id = v.merge_id
-        where m.survivor_id = p_survivor and m.absorbed_id = p_absorbed and m.undone_at is null
-          and v.kind = 'channel'
+       select v.row_id from weft.contact_merge_moves v
+        where v.merge_id = permitted.id and v.kind = 'channel'
      )
      order by ch.id
        for update;
     perform from weft.notes n
      where n.id in (
-       select v.row_id
-         from weft.contact_merge_moves v
-         join weft.contact_merges m on m.id = v.merge_id
-        where m.survivor_id = p_survivor and m.absorbed_id = p_absorbed and m.undone_at is null
-          and v.kind = 'note'
+       select v.row_id from weft.contact_merge_moves v
+        where v.merge_id = permitted.id and v.kind = 'note'
      )
      order by n.id
        for update;
     perform from weft.contact_status_changes h
      where h.id in (
-       select v.row_id
-         from weft.contact_merge_moves v
-         join weft.contact_merges m on m.id = v.merge_id
-        where m.survivor_id = p_survivor and m.absorbed_id = p_absorbed and m.undone_at is null
-          and v.kind = 'status_change'
+       select v.row_id from weft.contact_merge_moves v
+        where v.merge_id = permitted.id and v.kind = 'status_change'
      )
      order by h.id
        for update;
     undone := weft.contact_undoable_merge(person, p_survivor, p_absorbed);
-    if undone.id is null then
+    if undone.id is distinct from permitted.id then
       raise exception 'no merge of these two contacts that the person may undo now'
         using errcode = '42501';
     end if;
@@ -873,9 +895,43 @@ create function weft.duplicate_keys_digest(p_check uuid, p_keys text) returns te
 
 revoke all on function weft.duplicate_keys_digest(uuid, text) from public;
 
+-- Removes the checks of every person of the current company that left the
+-- window of 10 minutes, skipping a row another call holds now (it goes on a
+-- later pass); the number removed. Every check and the pass of the jobs
+-- worker run it, so a row outlives its window only until the company's next
+-- check or jobs pass, whoever made it.
+create function weft.sweep_duplicate_checks() returns integer
+  language plpgsql
+  volatile
+  security definer
+  set search_path = ''
+  as $$
+  declare
+    company pg_catalog.uuid := weft.require_company();
+    swept pg_catalog.int4;
+  begin
+    with gone as (
+      delete from weft.duplicate_checks d
+       where d.id in (
+         select o.id from weft.duplicate_checks o
+          where o.company_id = company
+            and o.checked_at <= pg_catalog.clock_timestamp() - pg_catalog.make_interval(mins => 10)
+            for update skip locked
+       )
+      returning d.id
+    )
+    select pg_catalog.count(*)::pg_catalog.int4 into swept from gone;
+    return swept;
+  end
+  $$;
+
+revoke all on function weft.sweep_duplicate_checks() from public;
+grant execute on function weft.sweep_duplicate_checks() to weft_jobs;
+
 -- Spends one unit of the budget of person p_person of company p_company: 30
 -- checks in 10 minutes, the same for every session of theirs and for the form
--- and the pages alike, counted one at a time under a lock of the person. True
+-- and the pages alike, counted one at a time under a lock of the person,
+-- after the checks of the company out of the window are swept. True
 -- when it was spent, false when the budget is spent already (nothing is
 -- recorded then). For the page of contact p_contact, p_keys is the very set of
 -- keys the page compares (its text, which the caller makes the same way for
@@ -904,6 +960,8 @@ create function weft.spend_duplicate_check(
     delete from weft.duplicate_checks d
      where d.person = p_person
        and d.checked_at <= pg_catalog.clock_timestamp() - pg_catalog.make_interval(mins => 10);
+    -- And those of everyone else of the company out of the window.
+    perform weft.sweep_duplicate_checks();
     if p_contact is not null and p_keys is not null and exists (
       select from weft.duplicate_checks d
        where d.person = p_person and d.contact_id = p_contact

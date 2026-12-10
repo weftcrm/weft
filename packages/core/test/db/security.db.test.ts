@@ -352,6 +352,7 @@ describe("database roles", () => {
       "the role holds function weft.reconcile_expired_attempts(): EXECUTE, which no migration grants",
       "the role holds function weft.record_ping(p_job_id uuid): EXECUTE, which no migration grants",
       "the role holds function weft.set_schedule_state(p_id uuid, p_state text): EXECUTE, which no migration grants",
+      "the role holds function weft.sweep_duplicate_checks(): EXECUTE, which no migration grants",
       "the role holds function weft.sweep_effects(): EXECUTE, which no migration grants",
       "the role holds function weft.sweep_jobs(p_backoff interval): EXECUTE, which no migration grants",
       "the role holds function weft.unlock_effect(p_id uuid): EXECUTE, which no migration grants",
