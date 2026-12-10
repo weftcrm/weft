@@ -23,38 +23,42 @@
 //   never stops the creation: whether a contact is added is the admission's
 //   alone, which says nothing of what the person cannot see;
 // - on the page of a contact (readContactDuplicates()), the same answer about
-//   the other contacts that share a key of the fields the person reads there;
+//   the other contacts that share a key of the fields the person reads there.
+//   A person may add a contact with values of their choice and open its page,
+//   so the line about a contact they do not see spends the same budget, once
+//   per contact and its keys; past it the page reads without that line
+//   (limited);
 // - a person merges one contact into another (core.contact.merged@1) when
 //   they read every field of both and one single bundle of theirs updates
-//   every field of both; the inverse (core.contact.unmerged@1) gives back
-//   exactly what the merge moved, for the latest merge into a contact first.
+//   every field of both. The shares of the absorbed contact stay with it, so a
+//   merge never lets anyone read more than before. The inverse
+//   (core.contact.unmerged@1) gives back exactly what the merge moved, for the
+//   latest merge into a contact first, and only while every moved row is
+//   still as the merge left it.
 import type pg from "pg";
 import type { PersonActor } from "./actions.ts";
 import { ActionDeniedError } from "./audit.ts";
 import {
   asViewer,
-  CONTACT_LIMITS,
   ContactInputError,
   normalizeContactEmail,
+  normalizeContactName,
   normalizeContactPhone,
 } from "./contacts.ts";
 import { CONTACT_MERGED_REF, CONTACT_UNMERGED_REF, performAction } from "./core-actions.ts";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-// Control characters: a value of the check is one line of plain text, and
-// loses them, as a contact's name never holds one.
-// biome-ignore lint/suspicious/noControlCharactersInRegex: the point is to remove them.
-const CONTROLS = /[\u0000-\u001f\u007f-\u009f]/g;
 // The combining accents a name key drops once decomposed (NFKD).
 const ACCENTS = /[\u0300-\u036f]/g;
 // The characters that separate the words of a name key: the ASCII characters
 // that are not letters or digits, the Latin-1 signs, the multiplication and
-// division signs, the general punctuation and spaces of U+2000 to U+206F, the
-// ideographic space and punctuation of U+3000 to U+3003, and U+FEFF. The same
-// class as weft.duplicate_name_key() (migration 0017).
+// division signs, the Ogham space mark U+1680, the general punctuation and
+// spaces of U+2000 to U+206F, the ideographic space and punctuation of U+3000
+// to U+3003, and U+FEFF: every space that \s matches. The same class as
+// weft.duplicate_name_key() (migration 0017).
 const SEPARATORS =
   // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters separate words too.
-  /[\u0001-\u002f\u003a-\u0040\u005b-\u0060\u007b-\u00bf\u00d7\u00f7\u2000-\u206f\u3000-\u3003\ufeff]+/;
+  /[\u0001-\u002f\u003a-\u0040\u005b-\u0060\u007b-\u00bf\u00d7\u00f7\u1680\u2000-\u206f\u3000-\u3003\ufeff]+/;
 const NOT_DIGITS = /[^0-9]/g;
 
 /**
@@ -143,15 +147,24 @@ export type DuplicateCheck =
   | { readonly state: "limited" }
   | { readonly state: "denied" };
 
-/** The possible duplicates of a contact, as its page shows them. */
+/**
+ * The possible duplicates of a contact, as its page shows them. `limited` when
+ * the line about a contact the viewer does not see waits for their budget of
+ * checks: `elsewhere` is null then, whatever the company holds.
+ */
 export interface ContactDuplicates {
   readonly seen: readonly SeenContactDuplicate[];
   readonly elsewhere: HiddenDuplicate | null;
+  readonly limited: boolean;
 }
 
-/** A merge into a contact that is not undone, as its page shows it. */
+/**
+ * A merge into a contact that is not undone, as its page shows it. The id and
+ * the name of the absorbed contact come only with a merge the viewer may undo
+ * (canUndo); for any other they are null.
+ */
 export interface ContactMerge {
-  readonly absorbedId: string;
+  readonly absorbedId: string | null;
   readonly absorbedName: string | null;
   readonly mergedByName: string | null;
   readonly mergedAt: Date;
@@ -169,35 +182,28 @@ export interface MergedContact {
 }
 
 /** The values of a probe the database compares, or null for one it does not. */
-interface ProbeValues {
+export interface DuplicateProbeValues {
   readonly name: string | null;
   readonly email: string | null;
   readonly phone: string | null;
 }
 
-/** One line of text without control characters, trimmed. */
-function plain(value: unknown): string {
-  return typeof value === "string" ? value.replace(CONTROLS, "").trim() : "";
-}
-
 /**
- * The values of `probe` the database compares: a name of at most
- * CONTACT_LIMITS.name characters (code points, as the database counts them),
- * an email address as normalizeContactEmail() writes one, and a phone number
- * as normalizeContactPhone() accepts one. A value that is none of those is not
- * compared, as the form would refuse it anyway.
+ * The values of `probe` the database compares, each written by the very rule
+ * that writes it when the contact is added (contactInput()): the name as
+ * normalizeContactName() keeps it, when it has a key; the email address as
+ * normalizeContactEmail() writes it; the phone number as
+ * normalizeContactPhone() writes it. So a value typed with a tab or another
+ * space between its words finds the contact added with that same value. A
+ * value the form would refuse is not compared.
  */
-function probeValues(probe: DuplicateProbe): ProbeValues {
-  const name = plain(probe.name);
-  const email = plain(probe.email);
-  const phone = plain(probe.phone);
+export function duplicateProbeValues(probe: DuplicateProbe): DuplicateProbeValues {
+  const name = normalizeContactName(probe.name);
+  const present = (value: unknown) => typeof value === "string" && value.trim() !== "";
   return {
-    name:
-      name !== "" && Array.from(name).length <= CONTACT_LIMITS.name && duplicateNameKey(name)
-        ? name
-        : null,
-    email: email === "" ? null : normalizeContactEmail(email),
-    phone: phone === "" ? null : normalizeContactPhone(phone),
+    name: name !== null && duplicateNameKey(name) !== null ? name : null,
+    email: present(probe.email) ? normalizeContactEmail(probe.email) : null,
+    phone: present(probe.phone) ? normalizeContactPhone(probe.phone) : null,
   };
 }
 
@@ -217,7 +223,7 @@ export async function checkContactDuplicates(
   viewer: PersonActor,
   probe: DuplicateProbe,
 ): Promise<DuplicateCheck> {
-  const values = probeValues(probe);
+  const values = duplicateProbeValues(probe);
   if (
     values.name === null &&
     values.email === null &&
@@ -276,7 +282,9 @@ export async function readContactDuplicates(
   viewer: PersonActor,
   contactId: string,
 ): Promise<ContactDuplicates> {
-  if (typeof contactId !== "string" || !UUID.test(contactId)) return { seen: [], elsewhere: null };
+  if (typeof contactId !== "string" || !UUID.test(contactId)) {
+    return { seen: [], elsewhere: null, limited: false };
+  }
   const rows = await asViewer(pool, companyId, viewer, async (client) => {
     const found = await client.query<{
       seen: boolean;
@@ -285,8 +293,9 @@ export async function readContactDuplicates(
       site_label: string | null;
       assignee_display_name: string | null;
       can_merge: boolean;
+      limited: boolean;
     }>(
-      `select seen, contact_id, name, site_label, assignee_display_name, can_merge
+      `select seen, contact_id, name, site_label, assignee_display_name, can_merge, limited
          from weft.contact_duplicates_for($1)`,
       [contactId.toLowerCase()],
     );
@@ -294,8 +303,11 @@ export async function readContactDuplicates(
   });
   const seen: SeenContactDuplicate[] = [];
   let elsewhere: HiddenDuplicate | null = null;
+  let limited = false;
   for (const row of rows) {
-    if (row.seen && row.contact_id !== null) {
+    if (row.limited) {
+      limited = true;
+    } else if (row.seen && row.contact_id !== null) {
       seen.push({
         id: row.contact_id,
         name: row.name,
@@ -307,13 +319,14 @@ export async function readContactDuplicates(
       elsewhere = { siteName: row.site_label, assigneeName: row.assignee_display_name };
     }
   }
-  return { seen, elsewhere };
+  return { seen, elsewhere: limited ? null : elsewhere, limited };
 }
 
 /**
  * The merges into contact `contactId` that are not undone, latest first, as
- * `viewer` may see them: only those of a contact they see. Empty for a contact
- * they do not see.
+ * `viewer` may see them: only those of a contact they see, and with its id and
+ * name only when they may undo that merge. Empty for a contact they do not
+ * see.
  */
 export async function readContactMerges(
   pool: pg.Pool,
@@ -324,7 +337,7 @@ export async function readContactMerges(
   if (typeof contactId !== "string" || !UUID.test(contactId)) return [];
   return asViewer(pool, companyId, viewer, async (client) => {
     const found = await client.query<{
-      absorbed_id: string;
+      absorbed_id: string | null;
       absorbed_name: string | null;
       merged_by_name: string | null;
       merged_at: Date;
@@ -384,8 +397,9 @@ async function mergeProblem(
 /**
  * `actor` merges contact `absorbedId` into contact `survivorId`: what the
  * survivor lacks of the absorbed contact (email addresses and phone numbers),
- * its notes, the history of its status and its shares move to the survivor,
- * and the absorbed contact reads as missing from then on. Refused before the
+ * its notes and the history of its status move to the survivor (each change
+ * of status marked as merged), its shares stay with it, and the absorbed
+ * contact reads as missing from then on. Refused before the
  * call (ContactInputError "merge") unless the actor reads every field of both
  * and one single bundle of theirs updates every field of both; the database
  * checks it again inside the call.
@@ -415,8 +429,9 @@ export async function mergeContacts(
 /**
  * `actor` undoes the merge of contact `absorbedId` into contact `survivorId`:
  * what that merge moved goes back, and the absorbed contact is one of its own
- * again. Only the latest merge into the survivor that is not undone, under
- * the same rules as the merge (ContactInputError "merge" before the call).
+ * again. Only the latest merge into the survivor that is not undone, while
+ * every row it moved is still as the merge left it, under the same rules as
+ * the merge (ContactInputError "merge" before the call).
  */
 export async function unmergeContacts(
   pool: pg.Pool,

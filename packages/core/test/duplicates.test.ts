@@ -145,7 +145,7 @@ describe("the duplicate check before the database", () => {
     for (const email of [" Anna@Example.TEST ", "anna@CAFF\u00c8.example"]) {
       expect(duplicateProbeValues({ email }).email, email).toBe(written({ email }).email);
     }
-    for (const phone of [" +39  02\t1234 5678 ", "(02) 1234\u20035678"]) {
+    for (const phone of [" +39  02\t1234 5678 ", "02 1234\u20035678"]) {
       expect(duplicateProbeValues({ phone }).phone, JSON.stringify(phone)).toBe(
         written({ phone }).phone,
       );

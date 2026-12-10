@@ -420,6 +420,8 @@ describe("the keys", () => {
       "\ufb01ore \u216b",
       "Anna\u00a0Bianchi\u3000Srl",
       "\ufeffAnna",
+      "Anna\u1680Bianchi",
+      "Anna\tBianchi",
       "e\u0301cole",
       "\u4e2d\u6587 \u540d\u5b57",
       "\u0416\u0401\u043b\u0442\u044b\u0439",
@@ -431,7 +433,7 @@ describe("the keys", () => {
     ];
     const pool = [
       ..."abcXYZ019 .,;-_'/()&@%*+\u00e0\u00e8\u00e9\u00ec\u00f2\u00f9\u00c0\u00c8\u00df\u0130\u0131\u017f",
-      ..."\u01c5\u01c8\u03a3\u03c3\u03c2\uff21\uff41\ufb01\u00a0\u2019\u2013\u3000\u3001\ufeff\u0301",
+      ..."\u01c5\u01c8\u03a3\u03c3\u03c2\uff21\uff41\ufb01\u00a0\u2019\u2013\u3000\u3001\ufeff\u1680\u0301",
       ..."\u0308\u4e2d\u216b\u0416\u0451\u00d7\u00f7\u00bf\u00a1\u02bc\u1e9e\u2160",
     ];
     const next = randomFrom(16);
@@ -1075,7 +1077,7 @@ describe("the budget on the page of a contact", () => {
       siteId: sites.torino,
     });
     expect(await readContactDuplicates(business, COMPANY, fede, probe)).toEqual({
-      seen: [],
+      seen: [expect.objectContaining({ id: mine, name: "Anna" })],
       elsewhere: null,
       limited: true,
     });
@@ -1085,14 +1087,13 @@ describe("the budget on the page of a contact", () => {
     expect(read?.channels.map((channel) => channel.value)).toEqual([ANNA_PHONE]);
     // A page she read with these values already says what it said.
     expect(await readContactDuplicates(business, COMPANY, fede, mine)).toEqual({
-      seen: [],
+      seen: [expect.objectContaining({ id: probe })],
       elsewhere: hint,
       limited: false,
     });
     // Once the window opens again, the new page names the other Anna.
     await freshBudget(fede);
-    expect(await readContactDuplicates(business, COMPANY, fede, probe)).toEqual({
-      seen: [],
+    expect(await readContactDuplicates(business, COMPANY, fede, probe)).toMatchObject({
       elsewhere: hint,
       limited: false,
     });
@@ -1440,8 +1441,15 @@ describe("what a merge moves and who learns of it", () => {
       { resource: "contact", operation: "update", fields: ALL_FIELDS, scope: "site" },
       { resource: "contact", operation: "update", fields: ALL_FIELDS, scope: "own" },
     ]);
+    // Her site bundle covers Anna, at Milano; her own bundle covers a contact
+    // at Torino shared with her, which her site bundle does not.
     const hers = await make("Vivaio Esempio", { site: sites.torino });
-    await asMigrator("update weft.contacts set assignee = $2 where id = $1", [hers, nadia.id]);
+    await asMigrator(
+      `insert into weft.record_shares (company_id, resource, record_id, user_id, shared_by)
+       values ($1, 'contact', $2, $3, $4)`,
+      [COMPANY, hers, nadia.id, people.marco.id],
+    );
+    expect((await readContact(business, COMPANY, nadia, hers))?.name).toBe("Vivaio Esempio");
     for (const [survivor, absorbed] of [
       [contacts.anna, hers],
       [hers, contacts.anna],
@@ -1511,6 +1519,7 @@ describe("duplicate tables", () => {
         "select weft.contact_merge_allowed(null, null, null)",
         "select weft.contact_undoable_merge(null, null, null)",
         "select weft.contact_all_fields()",
+        "select weft.spend_duplicate_check(null, null, null)",
         "select weft.grant_covers_both(null, null, null, null, null, null, null, null, null, null)",
       ]) {
         const refused = await withCompany(pool, COMPANY, (client) => client.query(sql)).catch(

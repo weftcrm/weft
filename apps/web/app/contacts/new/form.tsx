@@ -5,12 +5,25 @@
 // person may learn of that: the contacts they see, as links, and of one they
 // do not see only its site and its assignee, as their roles allow. The second
 // press of the button adds the contact anyway; changing a field asks again.
+// An answer counts only for the values it was asked about: when a field
+// changed while the check ran, the answer is dropped, nothing is sent, and the
+// next press checks the values in the form.
 //
 // The check never stops the creation. Without JavaScript, or when the check
 // fails, the form is sent as it is, and the server decides as for any other
 // contact (actions.ts).
 import { type ReactNode, useRef, useState, useTransition } from "react";
 import type { DuplicateWarning } from "../../../lib/contacts";
+
+/** The values of a form, in order, as one string to compare. */
+function valuesOf(data: FormData): string {
+  return JSON.stringify(
+    Array.from(data.entries(), ([name, value]) => [
+      name,
+      typeof value === "string" ? value : value.name,
+    ]),
+  );
+}
 
 export interface NewContactFormTexts {
   readonly submit: string;
@@ -55,6 +68,7 @@ export function NewContactForm({
         if (checked.current) return;
         event.preventDefault();
         const data = new FormData(event.currentTarget);
+        const asked = valuesOf(data);
         startTransition(async () => {
           let found: DuplicateWarning | null = null;
           try {
@@ -62,6 +76,9 @@ export function NewContactForm({
           } catch {
             found = null;
           }
+          // The answer is for the values asked about only.
+          const now = form.current;
+          if (now === null || valuesOf(new FormData(now)) !== asked) return;
           if (found === null) {
             send();
             return;

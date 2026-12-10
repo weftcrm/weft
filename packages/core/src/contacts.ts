@@ -371,13 +371,23 @@ export function normalizeContactPhone(value: unknown): string | null {
   return phone;
 }
 
+/**
+ * The name of a contact as it is kept: trimmed, every run of spaces (a tab,
+ * a no-break space, any space \s matches) one plain space; or null when it is
+ * empty, longer than CONTACT_LIMITS.name or holds a control character. The
+ * duplicate check compares a name written by this same rule.
+ */
+export function normalizeContactName(value: unknown): string | null {
+  const name = line(value);
+  if (name === "" || name.length > CONTACT_LIMITS.name || CONTROL.test(name)) return null;
+  return name;
+}
+
 /** The input of core.contact.created@1 for `contact`, or a ContactInputError. */
 export function contactInput(contact: NewContact): ContactInput {
   if (!isContactKind(contact.kind)) throw new ContactInputError("kind");
-  const name = line(contact.name);
-  if (name === "" || name.length > CONTACT_LIMITS.name || CONTROL.test(name)) {
-    throw new ContactInputError("name");
-  }
+  const name = normalizeContactName(contact.name);
+  if (name === null) throw new ContactInputError("name");
   const siteId = requireUuid(contact.siteId, "site");
   let source: ContactSource | null = null;
   if (contact.source !== undefined && contact.source !== null && String(contact.source) !== "") {

@@ -9,6 +9,10 @@
 //
 // A possible duplicate the person does not see shows only as its site and
 // its assignee, as their roles let them learn; never its name or its values.
+// That line spends the person's budget of duplicate checks; past it the page
+// says the line waits. A merge the person may not undo shows who made it and
+// when, never which contact it absorbed; a change of status that came with a
+// merged contact says so in the history.
 //
 // The contact comes from the database as the person of the session may see
 // it (read.ts). A contact out of their reach and one that does not exist read
@@ -164,12 +168,15 @@ function Status({
         <ul className="status__history" data-testid="status-history">
           {view.history.map((change) => (
             <li key={change.id}>
-              {t("contacts.status.history.item", {
-                from: name(change.fromStatusId),
-                to: name(change.toStatusId),
-                author: change.changedByName ?? t("contacts.hidden"),
-                date: time.format(change.changedAt),
-              })}
+              {t(
+                change.merged ? "contacts.status.history.merged" : "contacts.status.history.item",
+                {
+                  from: name(change.fromStatusId),
+                  to: name(change.toStatusId),
+                  author: change.changedByName ?? t("contacts.hidden"),
+                  date: time.format(change.changedAt),
+                },
+              )}
             </li>
           ))}
         </ul>
@@ -284,7 +291,8 @@ function Duplicates({
   const done = errorKey(CONTACT_DONE, query.done);
   const error = errorKey(CONTACT_ERRORS, query.merge);
   const notice = done === "merged" || done === "unmerged" ? done : undefined;
-  const empty = duplicates.seen.length === 0 && duplicates.elsewhere === null;
+  const empty =
+    duplicates.seen.length === 0 && duplicates.elsewhere === null && !duplicates.limited;
   if (empty && merges.length === 0 && notice === undefined && error === undefined) return null;
   return (
     <section className="room__section" id="duplicates" aria-labelledby="contact-duplicates">
@@ -325,6 +333,11 @@ function Duplicates({
           {hiddenDuplicateLine(t, duplicates.elsewhere, ownSites)}
         </p>
       )}
+      {duplicates.limited ? (
+        <p className="room__text" data-testid="contact-duplicate-limited">
+          {t("contacts.duplicates.page.limited")}
+        </p>
+      ) : null}
       {merges.length === 0 ? null : (
         <>
           <h3 className="room__heading" id="merges">
@@ -332,13 +345,21 @@ function Duplicates({
           </h3>
           <ul className="duplicates__list" data-testid="contact-merges">
             {merges.map((merge) => (
-              <li key={merge.absorbedId} className="duplicates__item">
-                {t("contacts.merges.item", {
-                  name: merge.absorbedName ?? t("contacts.hidden"),
-                  author: merge.mergedByName ?? t("contacts.hidden"),
-                  date: time.format(merge.mergedAt),
-                })}
-                {merge.canUndo ? (
+              <li
+                key={merge.absorbedId ?? merge.mergedAt.toISOString()}
+                className="duplicates__item"
+              >
+                {merge.absorbedId === null
+                  ? t("contacts.merges.item.hidden", {
+                      author: merge.mergedByName ?? t("contacts.hidden"),
+                      date: time.format(merge.mergedAt),
+                    })
+                  : t("contacts.merges.item", {
+                      name: merge.absorbedName ?? t("contacts.hidden"),
+                      author: merge.mergedByName ?? t("contacts.hidden"),
+                      date: time.format(merge.mergedAt),
+                    })}
+                {merge.canUndo && merge.absorbedId !== null ? (
                   <form className="form form--inline" action={unmergeAction}>
                     <input type="hidden" name="contact" value={contactId} />
                     <input type="hidden" name="absorbed" value={merge.absorbedId} />

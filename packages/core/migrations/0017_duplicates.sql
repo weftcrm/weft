@@ -26,19 +26,26 @@
 --   one leaves the window.
 -- - On the page of a contact, weft.contact_duplicates_for() answers the same
 --   about the other contacts that share a key of the fields the person reads
---   on it: no key of a field hidden from them is compared.
+--   on it: no key of a field hidden from them is compared. Since a person may
+--   add a contact with values of their choice and open its page, the line
+--   about a contact they cannot see spends the same budget as the check, once
+--   per contact and its keys; past it the page still reads, says that line
+--   waits, and names no such contact.
 -- - A person merges one contact (the absorbed one) into another (the one that
 --   stays), core.contact.merged@1, only when they read every field of both and
 --   one single bundle of their roles updates every field of both. The email
 --   addresses and phone numbers the one that stays lacks, the notes and the
 --   history of the status of the absorbed contact move to the one that stays;
---   the people it was shared with get the one that stays shared with them
---   too. The absorbed contact is kept, marked as merged (merged_into), and
---   reads as missing everywhere: lists, pages, admissions and keys.
---   weft.contact_merges and weft.contact_merge_moves record every move, so the
---   inverse, core.contact.unmerged@1, moves back exactly what the merge moved
---   and makes the absorbed contact what it was, under the same rules of
---   reading and of the bundle, for the latest merge into a contact first.
+--   each moved change of status keeps the contact it came from (merged_from).
+--   The shares of the absorbed contact stay with it: a merge never lets anyone
+--   read a contact they could not read before. The absorbed contact is kept,
+--   marked as merged (merged_into), and reads as missing everywhere: lists,
+--   pages, admissions and keys. weft.contact_merges and
+--   weft.contact_merge_moves record every move, so the inverse,
+--   core.contact.unmerged@1, moves back exactly what the merge moved and makes
+--   the absorbed contact what it was, under the same rules of reading and of
+--   the bundle, for the latest merge into a contact first, and only while
+--   every moved row is still on the contact that stays as the merge left it.
 --   Both run under the lock of the team and commit only with their fact,
 --   which keeps the id of the absorbed contact for a year.
 
@@ -90,8 +97,9 @@ $$;
 -- simple mapping of Unicode (the builtin collation pg_c_utf8, the same on
 -- every server), cut into words at every separator (ASCII characters that
 -- are not letters or digits, the Latin-1 signs, the multiplication and
--- division signs, the general punctuation and spaces of U+2000 to U+206F, the
--- ideographic space and punctuation of U+3000 to U+3003, and U+FEFF), and its
+-- division signs, the Ogham space mark U+1680, the general punctuation and
+-- spaces of U+2000 to U+206F, the ideographic space and punctuation of U+3000
+-- to U+3003, and U+FEFF: every space a JavaScript \s matches), and its
 -- words sorted by their bytes and joined with one space. "Bianchi, Anna" and
 -- "anna  BIANCHI" give "anna bianchi"; "Caffè" and "CAFFE" give "caffe". Null
 -- when no word is left. duplicateNameKey() of @weft/core makes the same.
@@ -108,7 +116,7 @@ create function weft.duplicate_name_key(p_name text) returns text
             pg_catalog.normalize(p_name, 'NFKD'), '[\u0300-\u036f]', '', 'g'
           ) collate pg_catalog.pg_c_utf8
         ),
-        '[\u0001-\u002f\u003a-\u0040\u005b-\u0060\u007b-\u00bf\u00d7\u00f7\u2000-\u206f\u3000-\u3003\ufeff]+'
+        '[\u0001-\u002f\u003a-\u0040\u005b-\u0060\u007b-\u00bf\u00d7\u00f7\u1680\u2000-\u206f\u3000-\u3003\ufeff]+'
       ) as w (word)
      where w.word <> ''
   $$;
@@ -202,28 +210,45 @@ create unique index contact_merges_active on weft.contact_merges (company_id, ab
   where undone_at is null;
 create index contact_merges_survivor on weft.contact_merges (company_id, survivor_id, seq);
 
+-- A change of status moved by a merge keeps the contact it came from, so its
+-- history says which changes were the contact's own; null for its own ones.
+alter table weft.contact_status_changes add column merged_from uuid;
+
+alter table weft.contact_status_changes
+  add constraint contact_status_changes_merged_from foreign key (company_id, merged_from)
+    references weft.contacts (company_id, id);
+
 -- What a merge moved: each channel, note and change of status it moved to the
--- contact that stays, and each share it added to it, by id.
+-- contact that stays, by id. For a channel, its kind and value as it moved
+-- (value), so an undo sees whether it changed since; for a change of status,
+-- the contact it came from before this merge (merged_from), which the undo
+-- gives back.
 create table weft.contact_merge_moves (
   company_id uuid not null,
   id uuid not null default gen_random_uuid() primary key,
   merge_id uuid not null,
   kind text not null,
   row_id uuid not null,
+  value text,
+  merged_from uuid,
   constraint contact_merge_moves_company_id_id_key unique (company_id, id),
   constraint contact_merge_moves_merge foreign key (company_id, merge_id)
     references weft.contact_merges (company_id, id),
-  constraint contact_merge_moves_kind check (kind in ('channel', 'note', 'status_change', 'share')),
+  constraint contact_merge_moves_kind check (kind in ('channel', 'note', 'status_change')),
+  constraint contact_merge_moves_value check ((kind = 'channel') = (value is not null)),
+  constraint contact_merge_moves_merged_from check (kind = 'status_change' or merged_from is null),
   constraint contact_merge_moves_once unique (company_id, merge_id, kind, row_id)
 );
 
--- The keys of the contacts, kept by the triggers below.
+-- The keys of the contacts, kept by the triggers below; made_at is when they
+-- were last made, so a page read again with the same keys costs nothing.
 create table weft.duplicate_keys (
   company_id uuid not null,
   id uuid not null default gen_random_uuid() primary key,
   contact_id uuid not null,
   kind text not null,
   key text not null,
+  made_at timestamptz not null default clock_timestamp(),
   constraint duplicate_keys_company_id_id_key unique (company_id, id),
   constraint duplicate_keys_contact foreign key (company_id, contact_id)
     references weft.contacts (company_id, id) on delete cascade,
@@ -233,13 +258,19 @@ create table weft.duplicate_keys (
 
 create index duplicate_keys_contact on weft.duplicate_keys (company_id, contact_id);
 
--- The checks of each person, for the budget: when, never what.
+-- The checks of each person, for the budget: when, never what. A check made
+-- for the page of a contact names that contact (contact_id), one the person
+-- sees, so reading the page again with the same keys costs nothing; a check of
+-- the form names none.
 create table weft.duplicate_checks (
   company_id uuid not null references weft.companies (id),
   id uuid not null default gen_random_uuid() primary key,
   person uuid not null references weft_auth.users (id) on delete cascade,
   checked_at timestamptz not null default clock_timestamp(),
-  constraint duplicate_checks_company_id_id_key unique (company_id, id)
+  contact_id uuid,
+  constraint duplicate_checks_company_id_id_key unique (company_id, id),
+  constraint duplicate_checks_contact foreign key (company_id, contact_id)
+    references weft.contacts (company_id, id) on delete cascade
 );
 
 create index duplicate_checks_person on weft.duplicate_checks (company_id, person, checked_at);
@@ -463,7 +494,8 @@ revoke all on function weft.contact_merge_allowed(uuid, uuid, uuid) from public;
 
 -- Whether p_person may undo the merge of contact p_absorbed into contact
 -- p_survivor now: it is the latest merge into p_survivor that is not undone,
--- p_survivor is not merged into another, and the person would be allowed to
+-- p_survivor is not merged into another, every row the merge moved is still
+-- on p_survivor as the merge left it, and the person would be allowed to
 -- merge the two if p_absorbed were a contact of its own again (they read
 -- every field of both, and one single bundle updates every field of both).
 -- The answer is that merge, or null.
@@ -497,6 +529,29 @@ create function weft.contact_undoable_merge(p_person uuid, p_survivor uuid, p_ab
      order by m.seq desc
      limit 1;
     if latest.id is null or latest.absorbed_id <> p_absorbed then
+      return null;
+    end if;
+    -- Every row the merge moved is still on p_survivor as the merge left it:
+    -- a channel with the same kind and value, a note, a change of status. One
+    -- changed, removed or moved away since, and the merge stays as it is.
+    if exists (
+      select from weft.contact_merge_moves v
+       where v.merge_id = latest.id
+         and case v.kind
+           when 'channel' then not exists (
+             select from weft.contact_channels ch
+              where ch.id = v.row_id and ch.contact_id = p_survivor
+                and ch.kind || ':' || ch.value = v.value
+           )
+           when 'note' then not exists (
+             select from weft.notes n where n.id = v.row_id and n.contact_id = p_survivor
+           )
+           else not exists (
+             select from weft.contact_status_changes h
+              where h.id = v.row_id and h.contact_id = p_survivor
+           )
+         end
+    ) then
       return null;
     end if;
     if weft.visible_fields(
@@ -597,10 +652,11 @@ create or replace function weft.audit_admitted(
 -- person's reading or writing, one that does not exist, one merged already
 -- and the same contact twice are refused alike (42501). The channels
 -- p_survivor lacks, the notes and the history of the status of p_absorbed
--- move to p_survivor, which also gets shared with the people p_absorbed was
--- shared with; p_absorbed is marked as merged into it. Each move is recorded
--- for the inverse, and the fact keeps the id of p_absorbed, which is also the
--- answer.
+-- move to p_survivor; each moved change of status keeps the contact it came
+-- from (merged_from, the first one when it moved before). The shares of
+-- p_absorbed stay with it: no one reads p_survivor through them. p_absorbed is
+-- marked as merged into p_survivor. Each move is recorded for the inverse,
+-- and the fact keeps the id of p_absorbed, which is also the answer.
 create function weft.contact_merge(p_call uuid, p_survivor uuid, p_absorbed uuid) returns text[]
   language plpgsql
   volatile
@@ -627,36 +683,25 @@ create function weft.contact_merge(p_call uuid, p_survivor uuid, p_absorbed uuid
            select from weft.contact_channels o
             where o.contact_id = p_survivor and o.kind = ch.kind and o.value = ch.value
          )
-      returning ch.id
+      returning ch.id, ch.kind || ':' || ch.value as value
     )
-    insert into weft.contact_merge_moves (company_id, merge_id, kind, row_id)
-    select company, p_call, 'channel', m.id from moved m;
+    insert into weft.contact_merge_moves (company_id, merge_id, kind, row_id, value)
+    select company, p_call, 'channel', m.id, m.value from moved m;
     with moved as (
       update weft.notes n set contact_id = p_survivor where n.contact_id = p_absorbed returning n.id
     )
     insert into weft.contact_merge_moves (company_id, merge_id, kind, row_id)
     select company, p_call, 'note', m.id from moved m;
+    -- The join reads each row as it was before this update: its origin then.
     with moved as (
       update weft.contact_status_changes h
-         set contact_id = p_survivor
-       where h.contact_id = p_absorbed
-      returning h.id
+         set contact_id = p_survivor, merged_from = coalesce(o.merged_from, p_absorbed)
+        from weft.contact_status_changes o
+       where o.id = h.id and h.contact_id = p_absorbed
+      returning h.id, o.merged_from
     )
-    insert into weft.contact_merge_moves (company_id, merge_id, kind, row_id)
-    select company, p_call, 'status_change', m.id from moved m;
-    with added as (
-      insert into weft.record_shares (company_id, resource, record_id, user_id, shared_by)
-      select company, 'contact', p_survivor, s.user_id, s.shared_by
-        from weft.record_shares s
-       where s.resource = 'contact' and s.record_id = p_absorbed
-         and not exists (
-           select from weft.record_shares o
-            where o.resource = 'contact' and o.record_id = p_survivor and o.user_id = s.user_id
-         )
-      returning id
-    )
-    insert into weft.contact_merge_moves (company_id, merge_id, kind, row_id)
-    select company, p_call, 'share', a.id from added a;
+    insert into weft.contact_merge_moves (company_id, merge_id, kind, row_id, merged_from)
+    select company, p_call, 'status_change', m.id, m.merged_from from moved m;
     update weft.contacts c set merged_into = p_survivor where c.id = p_absorbed;
     -- The fact of the call keeps the contact it absorbed (its body).
     update weft.team_effects e set previous = array[p_absorbed::pg_catalog.text] where e.id = p_call;
@@ -668,11 +713,13 @@ revoke all on function weft.contact_merge(uuid, uuid, uuid) from public;
 
 -- Undoes the merge of contact p_absorbed into contact p_survivor, for the
 -- proven person: weft.contact_undoable_merge() must answer that merge, else
--- the call is refused alike for every reason (42501). What the merge moved
--- goes back to p_absorbed, the shares it added are removed, and p_absorbed is
--- a contact of its own again; what was added to p_survivor since (a note, a
--- change of status) stays with it. The fact keeps the id of p_absorbed, which
--- is also the answer.
+-- the call is refused alike for every reason (42501), among them a row the
+-- merge moved that changed, went or moved away since. What the merge moved
+-- goes back to p_absorbed, each change of status with the origin it had
+-- before, and p_absorbed is a contact of its own again, with the shares it
+-- always kept; what was added to p_survivor since (a note, a change of
+-- status) stays with it. The fact keeps the id of p_absorbed, which is also
+-- the answer.
 create function weft.contact_unmerge(p_call uuid, p_survivor uuid, p_absorbed uuid) returns text[]
   language plpgsql
   volatile
@@ -704,17 +751,10 @@ create function weft.contact_unmerge(p_call uuid, p_survivor uuid, p_absorbed uu
          select v.row_id from weft.contact_merge_moves v where v.merge_id = undone.id and v.kind = 'note'
        );
     update weft.contact_status_changes h
-       set contact_id = p_absorbed
-     where h.contact_id = p_survivor
-       and h.id in (
-         select v.row_id from weft.contact_merge_moves v
-          where v.merge_id = undone.id and v.kind = 'status_change'
-       );
-    delete from weft.record_shares s
-     where s.resource = 'contact' and s.record_id = p_survivor
-       and s.id in (
-         select v.row_id from weft.contact_merge_moves v where v.merge_id = undone.id and v.kind = 'share'
-       );
+       set contact_id = p_absorbed, merged_from = v.merged_from
+      from weft.contact_merge_moves v
+     where v.merge_id = undone.id and v.kind = 'status_change' and v.row_id = h.id
+       and h.contact_id = p_survivor;
     update weft.contacts c set merged_into = null where c.id = p_absorbed;
     update weft.contact_merges m
        set undone_at = pg_catalog.clock_timestamp(), undone_by = person, undo_call = p_call
@@ -739,6 +779,55 @@ values
 
 -- 7. The reads, as the proven person may see them. Each one checks the
 -- person's session again in the read itself (weft.require_full_person()).
+
+-- Spends one unit of the budget of person p_person of company p_company: 30
+-- checks in 10 minutes, the same for every session of theirs and for the form
+-- and the pages alike, counted one at a time under a lock of the person. True
+-- when it was spent, false when the budget is spent already (nothing is
+-- recorded then). For the page of contact p_contact, true without spending
+-- when the person had that page answered within the window since its keys
+-- were last made: the same answer to the same values, which they learnt
+-- already.
+create function weft.spend_duplicate_check(p_company uuid, p_person uuid, p_contact uuid)
+  returns boolean
+  language plpgsql
+  volatile
+  security definer
+  set search_path = ''
+  as $$
+  declare
+    spent pg_catalog.int4;
+  begin
+    perform pg_catalog.pg_advisory_xact_lock(
+      pg_catalog.hashtextextended('weft.duplicate_check:' || p_person::pg_catalog.text, 0)
+    );
+    delete from weft.duplicate_checks d
+     where d.person = p_person
+       and d.checked_at <= pg_catalog.clock_timestamp() - pg_catalog.make_interval(mins => 10);
+    if p_contact is not null and exists (
+      select from weft.duplicate_checks d
+       where d.person = p_person and d.contact_id = p_contact
+         and d.checked_at >= (
+           select coalesce(pg_catalog.max(k.made_at), '-infinity')
+             from weft.duplicate_keys k
+            where k.contact_id = p_contact
+         )
+    ) then
+      return true;
+    end if;
+    select pg_catalog.count(*)::pg_catalog.int4 into spent
+      from weft.duplicate_checks d
+     where d.person = p_person;
+    if spent >= 30 then
+      return false;
+    end if;
+    insert into weft.duplicate_checks (company_id, person, contact_id)
+    values (p_company, p_person, p_contact);
+    return true;
+  end
+  $$;
+
+revoke all on function weft.spend_duplicate_check(uuid, uuid, uuid) from public;
 
 -- What the proven person learns of the contacts that hold a key of name
 -- p_name, email address p_email or phone number p_phone, which they are about
@@ -775,7 +864,6 @@ create function weft.contact_duplicate_check(p_name text, p_email text, p_phone 
     name_key pg_catalog.text;
     email_key pg_catalog.text;
     phone_key pg_catalog.text;
-    spent pg_catalog.int4;
     hints pg_catalog.text[];
   begin
     company := weft.require_company();
@@ -791,21 +879,10 @@ create function weft.contact_duplicate_check(p_name text, p_email text, p_phone 
     if name_key is null and email_key is null and phone_key is null then
       return;
     end if;
-    -- The budget of the person, counted one check at a time.
-    perform pg_catalog.pg_advisory_xact_lock(
-      pg_catalog.hashtextextended('weft.duplicate_check:' || viewer::pg_catalog.text, 0)
-    );
-    delete from weft.duplicate_checks d
-     where d.person = viewer
-       and d.checked_at <= pg_catalog.clock_timestamp() - pg_catalog.make_interval(mins => 10);
-    select pg_catalog.count(*)::pg_catalog.int4 into spent
-      from weft.duplicate_checks d
-     where d.person = viewer;
-    if spent >= 30 then
+    if not weft.spend_duplicate_check(company, viewer, null) then
       raise exception 'the person has made as many duplicate checks as the window allows'
         using errcode = 'WFD01';
     end if;
-    insert into weft.duplicate_checks (company_id, person) values (company, viewer);
     hints := weft.visible_fields(viewer, 'contact_duplicate', null, null, null);
     return query
       with probe (kind, key) as (
@@ -853,10 +930,17 @@ revoke all on function weft.contact_duplicate_check(text, text, text) from publi
 -- compared, and another contact counts as seen only when it matches on a
 -- field they read on it too, so a field hidden from them reveals nothing. The
 -- rows are those of weft.contact_duplicate_check(), the seen ones up to 20,
--- each with
--- whether the person may merge it into p_contact; none when they do not see
--- p_contact, or it does not exist. A read: it costs no budget, since the
--- person chooses no value it compares.
+-- each with whether the person may merge it into p_contact; none when they do
+-- not see p_contact, or it does not exist. The person may have chosen the
+-- values of p_contact (they may add a contact and open its page), so the line
+-- about a contact they do not see spends a unit of their budget, as a check
+-- does (weft.spend_duplicate_check(), free when they read this page with
+-- these keys already within the window). It is not asked, and nothing is
+-- spent, when that line cannot be: they hold no bundle of
+-- "contact_duplicate" that names "exists", p_contact has no key of a field
+-- they read, or one bundle of theirs reads every field of every contact. Past
+-- the budget, the seen rows come as always and one last row says only that
+-- the line waits (limited, every other column null or false).
 create function weft.contact_duplicates_for(p_contact uuid)
   returns table (
     seen boolean,
@@ -864,20 +948,24 @@ create function weft.contact_duplicates_for(p_contact uuid)
     name text,
     site_label text,
     assignee_display_name text,
-    can_merge boolean
+    can_merge boolean,
+    limited boolean
   )
   language plpgsql
-  stable
+  volatile
   security definer
   set search_path = ''
   as $$
   declare
+    company pg_catalog.uuid;
     viewer pg_catalog.uuid;
     found_contact weft.contacts%rowtype;
     visible pg_catalog.text[];
     hints pg_catalog.text[];
+    hidden boolean := false;
+    waits boolean := false;
   begin
-    perform weft.require_company();
+    company := weft.require_company();
     viewer := weft.require_full_person();
     select c.* into found_contact from weft.contacts c where c.id = p_contact and c.merged_into is null;
     if not found then
@@ -890,6 +978,18 @@ create function weft.contact_duplicates_for(p_contact uuid)
       return;
     end if;
     hints := weft.visible_fields(viewer, 'contact_duplicate', null, null, null);
+    if 'exists' = any (hints)
+       and exists (
+         select from weft.duplicate_keys k where k.contact_id = p_contact and k.kind = any (visible)
+       )
+       and not exists (
+         select from weft.person_bundles(viewer) b
+          where b.resource = 'contact' and b.operation = 'read' and b.scope = 'all'
+            and b.fields operator(pg_catalog.@>) weft.contact_all_fields()
+       ) then
+      hidden := weft.spend_duplicate_check(company, viewer, p_contact);
+      waits := not hidden;
+    end if;
     return query
       with mine as (
         select k.kind, k.key
@@ -913,7 +1013,8 @@ create function weft.contact_duplicates_for(p_contact uuid)
               case when 'name' = any (j.seen_fields) then j.found_name end,
               weft.site_name_for(viewer, j.found_site),
               weft.person_name_for(viewer, j.found_assignee),
-              weft.contact_merge_allowed(viewer, p_contact, j.found_id)
+              weft.contact_merge_allowed(viewer, p_contact, j.found_id),
+              false
          from judged j
         where j.seen_fields operator(pg_catalog.&&) j.kinds
         order by j.found_created, j.found_id
@@ -924,21 +1025,27 @@ create function weft.contact_duplicates_for(p_contact uuid)
                 (select s.name from weft.sites s where s.id = j.found_site) end,
               case when 'assignee' = any (hints) then
                 (select u.name from weft_auth.users u where u.id = j.found_assignee) end,
+              false,
               false
          from judged j
-        where not (j.seen_fields operator(pg_catalog.&&) j.kinds) and 'exists' = any (hints)
+        where not (j.seen_fields operator(pg_catalog.&&) j.kinds) and hidden
         order by j.found_created, j.found_id
-        limit 1);
+        limit 1)
+      union all
+      select false, null::pg_catalog.uuid, null::pg_catalog.text, null::pg_catalog.text,
+             null::pg_catalog.text, false, true
+       where waits;
   end
   $$;
 
 revoke all on function weft.contact_duplicates_for(uuid) from public;
 
 -- The merges into contact p_contact that are not undone, latest first, as the
--- proven person may see them: only those of an absorbed contact they see
--- (with its name when they read it), with who merged it, when, and whether
--- they may undo it now (the latest merge only). None when they do not see
--- p_contact.
+-- proven person may see them: only those of an absorbed contact they see,
+-- with who merged it, when, and whether they may undo it now (the latest
+-- merge only). The id and the name of the absorbed contact come only with a
+-- merge the person may undo, the one thing they could do with them; for any
+-- other merge both are null. None when they do not see p_contact.
 create function weft.contact_merges_for(p_contact uuid)
   returns table (
     absorbed_id uuid,
@@ -965,16 +1072,20 @@ create function weft.contact_merges_for(p_contact uuid)
       return;
     end if;
     return query
-      select m.absorbed_id,
-             case when 'name' = any (v.fields) then a.name end,
+      select case when u.can_undo then m.absorbed_id end,
+             case when u.can_undo and 'name' = any (v.fields) then a.name end,
              weft.person_name_for(viewer, m.merged_by),
              m.merged_at,
-             (weft.contact_undoable_merge(viewer, p_contact, m.absorbed_id)).id is not null
+             u.can_undo
         from weft.contact_merges m
         join weft.contacts a on a.company_id = m.company_id and a.id = m.absorbed_id
         cross join lateral (
           select weft.visible_fields(viewer, 'contact', a.id, array[a.site_id], a.assignee) as fields
         ) v
+        cross join lateral (
+          select (weft.contact_undoable_merge(viewer, p_contact, m.absorbed_id)).id is not null
+                   as can_undo
+        ) u
        where m.survivor_id = p_contact and m.undone_at is null
          and pg_catalog.cardinality(v.fields) > 0
        order by m.seq desc;
@@ -1136,14 +1247,20 @@ create or replace function weft.contact_notes_for(p_contact uuid)
   end
   $$;
 
-create or replace function weft.contact_status_changes_for(p_contact uuid)
+-- The history of the status also says, for each change, whether it came with
+-- a contact merged into this one (merged): a new column, so the function of
+-- 0016 is made again, with its grant.
+drop function weft.contact_status_changes_for(uuid);
+
+create function weft.contact_status_changes_for(p_contact uuid)
   returns table (
     id uuid,
     from_status uuid,
     to_status uuid,
     changed_by uuid,
     changed_by_name text,
-    changed_at timestamptz
+    changed_at timestamptz,
+    merged boolean
   )
   language plpgsql
   stable
@@ -1165,12 +1282,15 @@ create or replace function weft.contact_status_changes_for(p_contact uuid)
     end if;
     return query
       select h.id, h.from_status, h.to_status, h.changed_by,
-             weft.person_name_for(viewer, h.changed_by), h.changed_at
+             weft.person_name_for(viewer, h.changed_by), h.changed_at,
+             h.merged_from is not null
         from weft.contact_status_changes h
        where h.contact_id = p_contact
        order by h.seq desc;
   end
   $$;
+
+revoke all on function weft.contact_status_changes_for(uuid) from public;
 
 create or replace function weft.contact_status_for(p_contact uuid)
   returns table (status_id uuid, can_set boolean)
@@ -1355,3 +1475,5 @@ grant execute on function weft.contact_merges_for(uuid) to weft_business;
 grant execute on function weft.contact_merge_problem(uuid, uuid, boolean) to weft_business;
 grant execute on function weft.contact_merge(uuid, uuid, uuid) to weft_business;
 grant execute on function weft.contact_unmerge(uuid, uuid, uuid) to weft_business;
+-- The history of the status, made again above with its new column.
+grant execute on function weft.contact_status_changes_for(uuid) to weft_business;

@@ -93,7 +93,7 @@ When Weft has reached its disk cap, it refuses a change of status and a change o
 
 Two contacts are **possible duplicates** when they have the same name, the same email address or the same phone number. Weft compares whole values only, in a fixed way:
 
-- a **name** ignores upper and lower case, accents, punctuation, extra spaces and the order of the words: "Anna Bianchi", "BIANCHI, Anna" and "Anna  Bianchì" are the same name; "Anna" and "Anna Bianchi" are not;
+- a **name** ignores upper and lower case, accents, punctuation, extra spaces and the order of the words: "Anna Bianchi", "BIANCHI, Anna" and "Anna  Bianchì" are the same name; "Anna" and "Anna Bianchi" are not. A tab or any other space between two words counts as one space, as it does when Weft keeps the name;
 - an **email address** is compared as Weft keeps it: in lowercase, with a domain with accents in its ASCII form;
 - a **phone number** is compared by its digits, with a leading `00` read as `+`, and only when it has at least six digits: "+39 02 0000 0000", "0039 02 0000 0000" and "39-02-0000-0000" are the same number.
 
@@ -114,17 +114,21 @@ For example, at Bottega Esempio, Luca (sales, Torino) adds Anna with her email a
 
 A contact's page shows its possible duplicates in the same way: the ones you can see, as links, and for one you cannot see, at most one line with its site and its assignee. The page compares only the values you can read on this contact.
 
+Since anyone who adds contacts could add one with values of their choice and open its page, that one line spends the same budget as the form: one check the first time you open the page, and again after the contact's name, email addresses or phone numbers change. Opening the page again with the same values costs nothing within the 10 minutes. Past the budget, the page still shows the contact and the duplicates you can see, and says that contacts you cannot see are not compared for now. A role that reads every field of every contact, such as the owner, spends nothing here: there is no contact it cannot see.
+
 ### Merging two contacts
 
 When you can see both contacts, **Merge into this contact** on a contact's page merges the other one into it. The contact whose page you are on stays; the other one is **absorbed**:
 
-- its email addresses and phone numbers that the one that stays does not have, its notes and the history of its status move to the one that stays;
-- the people it was shared with get the one that stays shared with them;
+- its email addresses and phone numbers that the one that stays does not have, its notes and the history of its status move to the one that stays. In the history, each change that came with the absorbed contact is marked "(from a merged contact)";
+- its shares stay with it: a person who could see the absorbed contact only because it was shared with them does not get the one that stays. A merge never lets anyone see a contact they could not see before;
 - the absorbed contact disappears: it is no longer listed, its page answers as for a contact that does not exist, and it is no longer a possible duplicate.
 
 You can merge two contacts only when your roles let you read every field of both, and one single role of yours lets you change every field of both. Otherwise Weft refuses the merge, says "These two contacts cannot be merged", and changes nothing. Weft refuses a merge of a contact you cannot see exactly as one of a contact that does not exist.
 
-A merge can be undone. **Merged contacts**, on the page of the contact that stayed, lists the contacts merged into it, with who merged them and when, and **Undo the merge** on the latest one. The undo moves back exactly what the merge moved and makes the absorbed contact what it was, with the same rules as the merge. When several contacts were merged into one, undo the latest first.
+A merge can be undone. **Merged contacts**, on the page of the contact that stayed, lists the contacts merged into it, with who merged them and when, and **Undo the merge** on the latest one. Only a person who may undo a merge sees which contact it absorbed; anyone else who reads both contacts reads "A contact, merged by Marco", with the date. The undo moves back exactly what the merge moved, each change of status with its mark as it was, gives the absorbed contact back its shares, and makes it what it was, with the same rules as the merge. When several contacts were merged into one, undo the latest first.
+
+Weft undoes a merge only while everything it moved is still on the contact that stayed as the merge left it. When a moved email address or phone number was changed or removed since, or a moved note was removed or moved to another contact, the merge can no longer be undone: **Undo the merge** is not offered, Weft refuses it with "These two contacts cannot be merged", and the contact that stayed keeps everything.
 
 Weft records a merge and its undo in the action log, in your name (`core.contact.merged`, `core.contact.unmerged`). Each keeps, for a year, which contact was absorbed. At the disk cap, Weft refuses a merge and its undo.
 

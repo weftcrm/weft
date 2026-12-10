@@ -110,6 +110,8 @@ export interface ContactStatusChange {
   /** Null when the viewer may not read the name of that person. */
   readonly changedByName: string | null;
   readonly changedAt: Date;
+  /** True when it came with a contact merged into this one. */
+  readonly merged: boolean;
 }
 
 /** The status of a contact as the viewer may see it. */
@@ -331,12 +333,14 @@ export async function readContactStatus(
       changed_by: string;
       changed_by_name: string | null;
       changed_at: Date;
+      merged: boolean;
     }>(
       `select s.status_id, s.can_set, h.id as change_id, h.from_status, h.to_status,
-              h.changed_by, h.changed_by_name, h.changed_at
+              h.changed_by, h.changed_by_name, h.changed_at, h.merged
          from weft.contact_status_for($1) s
          left join lateral weft.contact_status_changes_for($1) with ordinality
-           as h (id, from_status, to_status, changed_by, changed_by_name, changed_at, n) on true
+           as h (id, from_status, to_status, changed_by, changed_by_name, changed_at, merged, n)
+           on true
         order by h.n`,
       [id],
     );
@@ -354,6 +358,7 @@ export async function readContactStatus(
           changedById: change.changed_by,
           changedByName: change.changed_by_name,
           changedAt: change.changed_at,
+          merged: change.merged,
         })),
     };
   });
