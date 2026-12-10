@@ -1072,6 +1072,8 @@ describe("two roles", () => {
     ]);
     const paola = await newPerson("Paola", "paola@bottega-esempio.example");
     await setPersonRoles(business, COMPANY, marco, paola.id, [phoneOfOwn, addressOfAll]);
+    // A contact is its assignee's own while they work at its site (0015): Anna's is Milano.
+    await setPersonSites(business, COMPANY, marco, paola.id, [sites.milano]);
     await asMigrator("update weft_fixture.contacts set assignee = $1 where id = $2", [
       paola.id,
       contacts.anna,

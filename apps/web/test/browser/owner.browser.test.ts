@@ -77,6 +77,9 @@ const marco: { secret: Buffer; lastStep: number } = { secret: Buffer.alloc(0), l
 /** The first passwords Marco gives Giulia and Luca (made for this run, kept only in memory). */
 const people = { Giulia: "", Luca: "" };
 
+/** What the gate test of S12 leaves for the contacts (S14): the secret of Giulia's app, and its last step. */
+const giuliaApp: { secret: Buffer; lastStep: number } = { secret: Buffer.alloc(0), lastStep: 0 };
+
 /** Types `value` into `field` without the value showing in the report's step title. */
 async function typeQuietly(field: Locator, value: string): Promise<void> {
   await field.evaluate((input, typed) => {
@@ -748,10 +751,10 @@ test.describe("auth acceptance gate in a real browser", () => {
       expect(await secretsInBrowser(page, masked), "secrets in the browser").toBe(0);
       // She enrols the new key: the old one no longer counts.
       const renewed = secretOfKey(masked.keys.at(-1) ?? "");
-      await typeQuietly(
-        page.getByLabel("Codice dell'app"),
-        totpCode(renewed, totpStep(Date.now())),
-      );
+      const renewedStep = totpStep(Date.now());
+      await typeQuietly(page.getByLabel("Codice dell'app"), totpCode(renewed, renewedStep));
+      giuliaApp.secret = renewed;
+      giuliaApp.lastStep = renewedStep;
       await page.getByRole("button", { name: "Attiva l'accesso in due passaggi" }).click();
       await expect(page.getByRole("heading", { level: 1 })).toHaveText("I tuoi codici di riserva");
       expect(masked.codes.length, "new recovery codes masked").toBe(20);
@@ -932,5 +935,177 @@ test.describe("auth acceptance gate in a real browser", () => {
     } finally {
       await stopApp(app);
     }
+  });
+});
+
+// The contacts of S14 in a real browser, after the demos above: Giulia (sales,
+// Milano) now signs in with her password and the code of her app; Luca (sales,
+// Torino) with his password alone.
+// - Giulia adds Anna from the list, lands on her page, writes a note there and
+//   sees the place the plugins will fill; she finds her with the filters.
+// - Luca sees no Anna in his list, and her address is not found for him.
+// - Marco, the owner, sees her, assigned to Giulia.
+
+const CONTACT_PAGE = /\/contacts\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/;
+
+/** Signs Giulia in with the password and the next code of her app. */
+async function signInGiulia(page: Page): Promise<void> {
+  await signInAs(page, GIULIA, people.Giulia);
+  await expectAt(page, /\/two-factor$/);
+  const step = giuliaApp.lastStep + 1;
+  while (totpStep(Date.now()) + 1 < step) await page.waitForTimeout(1_000);
+  giuliaApp.lastStep = step;
+  await typeQuietly(page.getByLabel("Codice dell'app"), totpCode(giuliaApp.secret, step));
+  await page.getByRole("button", { name: "Continua" }).click();
+  await expectAt(page, /\/$/);
+}
+
+test.describe("contacts in a real browser", () => {
+  test.use({ locale: "it-IT" });
+
+  test("lets Giulia add Anna and note her on her page, find her with the filters, and hides her from Luca", async ({
+    page,
+    browser,
+    baseURL,
+  }) => {
+    test.setTimeout(120_000);
+    const errors = pageErrors(page);
+    await signInGiulia(page);
+
+    // The list, then the form of a new contact.
+    await page.goto("/contacts");
+    await expect(page.getByText("Contatti mostrati: 0")).toBeVisible();
+    await page.getByRole("link", { name: "Aggiungi un contatto" }).click();
+    await expectAt(page, /\/contacts\/new$/);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Aggiungi un contatto");
+    await page.getByLabel("Tipo").selectOption({ label: "Persona" });
+    await page.getByLabel("Nome", { exact: true }).fill("Anna");
+    await expect(page.getByLabel("Sede")).toHaveText("Milano");
+    await page.getByLabel("Provenienza").selectOption({ label: "Sito web" });
+    await page.getByLabel("Email").fill("anna@example.test");
+    await page.getByLabel("Telefono").fill("+39 02 0000 0000");
+    await page.getByRole("button", { name: "Aggiungi il contatto" }).click();
+
+    // Her page: the details, the channels, the notes and the place of the plugins.
+    await expectAt(page, new RegExp(`${CONTACT_PAGE.source}\\?done=created$`));
+    const anna = new URL(page.url()).pathname;
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Anna");
+    await expect(page.getByText("Il contatto è stato aggiunto e assegnato a te.")).toBeVisible();
+    const details = page.locator("dl.contact__details");
+    await expect(details.locator("div", { hasText: "Provenienza" })).toContainText("Sito web");
+    await expect(details.locator("div", { hasText: "Sede" })).toContainText("Milano");
+    await expect(details.locator("div", { hasText: "Assegnato a" })).toContainText("Giulia");
+    await expect(page.getByRole("link", { name: "anna@example.test" })).toHaveAttribute(
+      "href",
+      "mailto:anna@example.test",
+    );
+    await expect(page.getByText("Ancora nessuna nota.")).toBeVisible();
+    const slot = page.locator('[data-slot="contact.detail.tab"]');
+    await expect(slot.getByRole("heading", { name: "Dai plugin" })).toBeVisible();
+
+    await page.getByLabel("Nuova nota").fill("Ha chiesto un preventivo.\nRichiamare lunedì.");
+    await page.getByRole("button", { name: "Aggiungi la nota" }).click();
+    await expectAt(page, new RegExp(`${CONTACT_PAGE.source}\\?done=noted(#notes)?$`));
+    await expect(page.getByText("La nota è stata aggiunta.")).toBeVisible();
+    await expect(page.locator(".notes__body")).toHaveText(
+      "Ha chiesto un preventivo.\nRichiamare lunedì.",
+    );
+    await expect(page.locator(".notes__meta")).toContainText("Giulia");
+
+    // The list finds her, and the filters narrow it.
+    await page.getByRole("link", { name: "Torna ai contatti" }).click();
+    await expectAt(page, /\/contacts$/);
+    await expect(page.getByText("Contatti mostrati: 1")).toBeVisible();
+    await expect(page.getByRole("link", { name: "Anna", exact: true })).toHaveAttribute(
+      "href",
+      anna,
+    );
+    const filters = page.locator("form.contacts__filters");
+    await filters.getByLabel("Cerca").fill("nessuno");
+    await filters.getByRole("button", { name: "Filtra" }).click();
+    await expectAt(page, /\/contacts\?q=nessuno/);
+    await expect(page.getByText("Nessun contatto corrisponde a questi filtri.")).toBeVisible();
+    await page.getByRole("link", { name: "Togli i filtri" }).click();
+    await expectAt(page, /\/contacts$/);
+    await filters.getByLabel("Provenienza").selectOption({ label: "Sito web" });
+    await filters.getByLabel("Solo i contatti assegnati a me").check();
+    await filters.getByRole("button", { name: "Filtra" }).click();
+    await expectAt(page, /\/contacts\?.*source=website.*mine=1/);
+    await expect(page.getByText("Contatti mostrati: 1")).toBeVisible();
+    await page.getByRole("link", { name: "Anna", exact: true }).click();
+    await expectAt(page, new RegExp(`${CONTACT_PAGE.source}$`));
+    await expect(page.locator(".notes__body")).toHaveCount(1);
+    expectNoPageErrors(errors);
+
+    // Luca, at Torino: no Anna in his list, and her page is not found.
+    const luca = await browser.newContext({ baseURL: baseURL ?? ORIGIN, locale: "it-IT" });
+    try {
+      const lucaPage = await luca.newPage();
+      const lucaErrors = pageErrors(lucaPage);
+      await signInAs(lucaPage, LUCA, people.Luca);
+      await expectAt(lucaPage, /\/$/);
+      await lucaPage.goto("/contacts");
+      await expect(lucaPage.getByText("Contatti mostrati: 0")).toBeVisible();
+      await expect(lucaPage.getByRole("link", { name: "Anna", exact: true })).toHaveCount(0);
+      expect((await lucaPage.goto(anna))?.status()).toBe(404);
+      expectNoPageErrors(lucaErrors);
+    } finally {
+      await luca.close();
+    }
+
+    // Marco, the owner, sees her, assigned to Giulia.
+    const owner = await ownerContext(browser, baseURL);
+    try {
+      const ownerPage = await owner.newPage();
+      const ownerErrors = pageErrors(ownerPage);
+      await ownerPage.goto("/contacts");
+      await ownerPage.getByRole("link", { name: "Anna", exact: true }).click();
+      await expectAt(ownerPage, new RegExp(`${CONTACT_PAGE.source}$`));
+      const ownerDetails = ownerPage.locator("dl.contact__details");
+      await expect(ownerDetails.locator("div", { hasText: "Assegnato a" })).toContainText("Giulia");
+      expectNoPageErrors(ownerErrors);
+    } finally {
+      await owner.close();
+    }
+  });
+
+  test("keeps a note as long as the form says, counted in characters, and an address at an accented domain in its ASCII form", async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    const errors = pageErrors(page);
+    await signInGiulia(page);
+
+    await page.goto("/contacts/new");
+    await page.getByLabel("Tipo").selectOption({ label: "Azienda" });
+    await page.getByLabel("Nome", { exact: true }).fill("Caffè Esempio");
+    await expect(page.getByLabel("Sede")).toHaveText("Milano");
+    await page.getByLabel("Email").fill("Info@Caffè.example");
+    await page.getByRole("button", { name: "Aggiungi il contatto" }).click();
+    await expectAt(page, new RegExp(`${CONTACT_PAGE.source}\\?done=created$`));
+    await expect(page.getByRole("link", { name: "info@xn--caff-8oa.example" })).toHaveAttribute(
+      "href",
+      "mailto:info@xn--caff-8oa.example",
+    );
+
+    // 5,001 faces are 5,001 characters, within the 10,000 the hint promises,
+    // but 10,002 UTF-16 units: typed as a person types them, every one stays.
+    const note = page.getByLabel("Nuova nota");
+    await note.click();
+    await page.keyboard.insertText("\u{1f600}".repeat(5_001));
+    expect(
+      await note.evaluate((field) => Array.from((field as HTMLTextAreaElement).value).length),
+      "characters in the note field",
+    ).toBe(5_001);
+    await page.getByRole("button", { name: "Aggiungi la nota" }).click();
+    await expectAt(page, new RegExp(`${CONTACT_PAGE.source}\\?done=noted(#notes)?$`));
+    await expect(page.getByText("La nota è stata aggiunta.")).toBeVisible();
+    expect(
+      await page
+        .locator(".notes__body")
+        .evaluate((body) => Array.from(body.textContent ?? "").length),
+      "characters of the note kept",
+    ).toBe(5_001);
+    expectNoPageErrors(errors);
   });
 });
