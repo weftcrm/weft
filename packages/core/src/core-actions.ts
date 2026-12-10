@@ -21,6 +21,9 @@
 //   sets someone's roles and sites, in their own name, with their session; the
 //   database admits each call only for the person of that session, when one
 //   bundle of their roles covers it.
+// - contacts (S14, contacts.ts): a person creates a contact, assigned to them
+//   at one of their sites, and adds notes to a contact, in their own name,
+//   when one bundle of their roles covers it.
 //
 // authorize() and performAction() are bound to this registry: there is no way to
 // hand them another one, and the definitions, handlers included, stay in this
@@ -29,6 +32,7 @@
 import type pg from "pg";
 import type { ActionData, ActionDef, ActionInfo } from "./actions.ts";
 import { createActionRegistry } from "./audit.ts";
+import type { ContactInput, NoteInput } from "./contacts.ts";
 import type {
   FailureInput,
   FailureOutput,
@@ -1165,6 +1169,67 @@ const ROLE_SECOND_FACTOR_SET: ActionDef<RequirementInput> = {
   },
 };
 
+// The contacts of S14 (contacts.ts) are written in the database too, inside
+// the admitted call and under the lock of the team (migration 0015): the
+// database places a new contact at one of the person's sites, assigns it to
+// them, and checks again that one single bundle covers every field written.
+
+/**
+ * A person creates a contact, in their own name: one bundle of their roles
+ * must create its name (with the scope the new contact will have: one of the
+ * person's sites, the person as assignee), and the same bundle every other
+ * field written.
+ */
+const CONTACT_CREATED: ActionDef<ContactInput> = {
+  id: "core.contact.created",
+  version: 1,
+  target: "contact",
+  allow: { system: [], grant: { resource: "contact", operation: "create", fields: ["name"] } },
+  undo: {
+    kind: "none",
+    reason:
+      "Once it exists, a contact is worked on, noted and linked; removing one is a decision of a later slice, not a step back.",
+  },
+  statements: {
+    add_contact: "select weft.contact_create($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+  },
+  async run(data, call) {
+    const { kind, name, source, address, siteId, email, phone } = call.input;
+    await data.run("add_contact", [
+      call.callId,
+      call.target.id,
+      kind,
+      name,
+      source,
+      address,
+      siteId,
+      email,
+      phone,
+    ]);
+    return {};
+  },
+};
+
+/** A person adds a note to a contact: one bundle of their roles must update its notes. */
+const CONTACT_NOTE_ADDED: ActionDef<NoteInput> = {
+  id: "core.contact.note_added",
+  version: 1,
+  target: "contact",
+  allow: { system: [], grant: { resource: "contact", operation: "update", fields: ["notes"] } },
+  undo: {
+    kind: "none",
+    reason:
+      "A note says what someone wrote at that moment and stays with the contact; a later note corrects it.",
+  },
+  statements: {
+    add_note: "select weft.contact_add_note($1, $2, $3)",
+  },
+  async run(data, call) {
+    await data.run("add_note", [call.callId, call.target.id, call.input.body]);
+    return {};
+  },
+};
+
 const CORE = createActionRegistry([
   INSTALLED,
   INSTALL_CODE_ISSUED,
@@ -1193,6 +1258,8 @@ const CORE = createActionRegistry([
   PERSON_REACTIVATED,
   ROLE_SECOND_FACTOR_SET,
   DISK_CAP_AUTHORISED,
+  CONTACT_CREATED,
+  CONTACT_NOTE_ADDED,
 ]);
 
 /** A wrong password at sign-in, counted against the account (lockout.ts). */
@@ -1231,6 +1298,10 @@ export const PERSON_REACTIVATED_REF = "core.person.reactivated@1";
 export const ROLE_SECOND_FACTOR_SET_REF = "core.role.second_factor_set@1";
 /** A person with the grant (the owner) raises the disk cap; the fact keeps the cap it replaced (disk.ts). */
 export const DISK_CAP_AUTHORISED_REF = "core.disk.cap_authorised@1";
+/** A person creates a contact assigned to them, at one of their sites (contacts.ts). */
+export const CONTACT_CREATED_REF = "core.contact.created@1";
+/** A person adds a note to a contact (contacts.ts). */
+export const CONTACT_NOTE_ADDED_REF = "core.contact.note_added@1";
 
 /** Enrolling the code of an authenticator app (two-factor.ts). */
 export const TWO_FACTOR_ENROLLED_REF = "core.two_factor.enrolled@1";

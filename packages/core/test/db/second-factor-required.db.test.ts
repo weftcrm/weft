@@ -806,7 +806,15 @@ describe("the owner's changes against the steps of the person", () => {
       const late = await openPasswordSession(database, id);
       await step.query("begin");
       await step.query("select id from weft_auth.sessions where token = $1 for update", [late]);
+      let over = false;
+      void changed.then(() => {
+        over = true;
+      });
       await holder.query("commit");
+      // The step goes for the person's row only once the change has it, or is
+      // over: a step that took the row first would commit before the change
+      // closes the sessions, and leave the late one free for it to close.
+      await until(async () => over || (await rowHeld(id)));
       const took = await step
         .query("update weft_auth.users set updated_at = now() where id = $1", [id])
         .then(
@@ -819,6 +827,20 @@ describe("the owner's changes against the steps of the person", () => {
       await holder.end().catch(() => undefined);
       await step.end().catch(() => undefined);
     }
+  }
+
+  /**
+   * Whether another transaction holds the row of person `id`: the admin asks
+   * for it without waiting, and lets it go at once when it gets it.
+   */
+  async function rowHeld(id: string): Promise<boolean> {
+    return admin.query("select 1 from weft_auth.users where id = $1 for update nowait", [id]).then(
+      () => false,
+      (error: unknown) => {
+        if (errorCode(error) === "55P03") return true;
+        throw error;
+      },
+    );
   }
 
   /** Whether the session with `token` is still a row, read by the admin. */

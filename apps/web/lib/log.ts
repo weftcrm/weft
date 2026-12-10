@@ -16,6 +16,9 @@ import { BASE_ERROR_CODES } from "better-auth";
 
 /** Every event sign-in code logs. */
 export const LOG_EVENTS = [
+  "contacts.failed",
+  "contacts.session-unavailable",
+  "contacts.unavailable",
   "password-reset.request-unavailable",
   "password-reset.unavailable",
   "proxy.edge-unconfigured",

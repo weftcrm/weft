@@ -13,6 +13,7 @@ docs/site/
       self-hosting/   installing and running Weft
       accounts/       signing in, password reset, two-step sign-in, blocked sign-ins
       team/           sites, roles and permissions
+      crm/            contacts
       developers/     plugins: the card, the check command, the SDK
       agents/         reserved: tools for AI agents, once the MCP server exists
 ```

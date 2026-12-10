@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// What the pages of the contacts read (slice S14), for the person of a full
+// session and as that person may see it: the database answers each read with
+// what the person's bundles cover and nothing else (@weft/core contacts.ts).
+//
+// A read the database refuses to the session (42501: the session stopped
+// being a full one while the page renders, a role that starts to require
+// two-step sign-in, a deactivation) reads as nothing to show, like a database
+// that is not configured; any other failure is an error of the page.
+import {
+  type ContactDetail,
+  type ContactField,
+  type ContactFilters,
+  type ContactRow,
+  type PersonActor,
+  readBundles,
+  readContact,
+  readContactSites,
+  readContacts,
+  readSites,
+  type Site,
+} from "@weft/core";
+import { headers } from "next/headers";
+import { instanceCompanyId } from "../../lib/company";
+import { creatableFields } from "../../lib/contacts";
+import { businessPool } from "../../lib/database";
+import { logEvent } from "../../lib/log";
+import { personOf, readSession } from "../../lib/visitor";
+
+/** The person of the request's full session, or undefined. */
+export async function viewer(): Promise<PersonActor | undefined> {
+  try {
+    return personOf(await readSession(await headers()));
+  } catch (error) {
+    logEvent("contacts.session-unavailable", error);
+    return undefined;
+  }
+}
+
+const refused = (error: unknown) => (error as { code?: unknown } | null)?.code === "42501";
+
+/** Runs `read` on the business pool, or answers undefined (no database, or a refused session). */
+async function asPerson<T>(
+  read: (pool: NonNullable<ReturnType<typeof businessPool>>, companyId: string) => Promise<T>,
+): Promise<T | undefined> {
+  const pool = businessPool();
+  const companyId = instanceCompanyId();
+  if (pool === undefined || companyId === undefined) return undefined;
+  try {
+    return await read(pool, companyId);
+  } catch (error) {
+    if (refused(error)) return undefined;
+    throw error;
+  }
+}
+
+/** The list of the contacts page. */
+export interface ContactList {
+  readonly rows: readonly ContactRow[];
+  /** The sites the person may read the name of, to filter by. */
+  readonly sites: readonly Site[];
+  /** Whether the person may add a contact at some site. */
+  readonly canAdd: boolean;
+}
+
+export function readListFor(
+  person: PersonActor,
+  filters: ContactFilters,
+): Promise<ContactList | undefined> {
+  return asPerson(async (pool, companyId) => {
+    const [rows, sites, places] = await Promise.all([
+      readContacts(pool, companyId, person, filters),
+      readSites(pool, companyId, person),
+      readContactSites(pool, companyId, person),
+    ]);
+    return { rows, sites, canAdd: places.length > 0 };
+  });
+}
+
+/** What the form of a new contact offers. */
+export interface NewContactOffer {
+  /** The sites where the person may place a new contact. */
+  readonly sites: readonly Site[];
+  /** The fields one bundle of the person's lets them write besides the name. */
+  readonly fields: ReadonlySet<ContactField>;
+}
+
+export function readNewContactFor(person: PersonActor): Promise<NewContactOffer | undefined> {
+  return asPerson(async (pool, companyId) => {
+    const [sites, bundles] = await Promise.all([
+      readContactSites(pool, companyId, person),
+      readBundles(pool, companyId, person),
+    ]);
+    return { sites, fields: creatableFields(bundles) };
+  });
+}
+
+/** Contact `id` as the person may see it, or null when they may not (or it does not exist). */
+export async function readContactFor(
+  person: PersonActor,
+  id: string,
+): Promise<ContactDetail | null> {
+  return (await asPerson((pool, companyId) => readContact(pool, companyId, person, id))) ?? null;
+}

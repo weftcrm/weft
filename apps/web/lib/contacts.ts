@@ -1,0 +1,193 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Reading the forms and the filters of the contacts (slice S14). Pure checks,
+// so they have unit tests. The checks of a value are those of @weft/core
+// (contactInput, noteBody), which the database makes again; the pages show a
+// refused form again with the reason only, never with the values typed.
+import {
+  type Bundle,
+  CONTACT_FIELDS,
+  CONTACT_LIMITS,
+  type ContactField,
+  type ContactFilters,
+  ContactInputError,
+  type ContactKind,
+  type ContactProblem,
+  type ContactSource,
+  contactInput,
+  isContactKind,
+  isContactSource,
+  type NewContact,
+  noteBody,
+} from "@weft/core";
+
+/** Where the contacts live in the app. */
+export const CONTACTS_PATH = "/contacts";
+/** The page that adds a contact. */
+export const NEW_CONTACT_PATH = `${CONTACTS_PATH}/new`;
+
+/** The page of contact `id`. */
+export function contactPath(id: string): string {
+  return `${CONTACTS_PATH}/${id}`;
+}
+
+/** What a form of the contacts says when it worked. */
+export const CONTACT_DONE = ["created", "noted"] as const;
+export type ContactDone = (typeof CONTACT_DONE)[number];
+
+/** Why a form of the contacts was refused. */
+export const CONTACT_ERRORS = [
+  "denied",
+  "kind",
+  "name",
+  "source",
+  "address",
+  "site",
+  "email",
+  "phone",
+  "note",
+  "failed",
+  "disk_full",
+  "disk_stale",
+  "unavailable",
+] as const;
+export type ContactError = (typeof CONTACT_ERRORS)[number];
+
+type Read<T> = { ok: true; value: T } | { ok: false; error: ContactError };
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const text = (form: FormData, name: string) => {
+  const value = form.get(name);
+  return typeof value === "string" ? value : "";
+};
+
+/** The error key of a value core refused. */
+function errorOf(problem: ContactProblem): ContactError {
+  return problem === "contact" ? "failed" : problem;
+}
+
+/** A new contact from its form, checked as the database checks it; or the first problem. */
+export function readContactForm(form: FormData): Read<NewContact> {
+  const kind = text(form, "kind");
+  const source = text(form, "source");
+  const contact: NewContact = {
+    kind: kind as ContactKind,
+    name: text(form, "name"),
+    siteId: text(form, "site"),
+    ...(source === "" ? {} : { source: source as ContactSource }),
+    address: text(form, "address"),
+    email: text(form, "email"),
+    phone: text(form, "phone"),
+  };
+  try {
+    const checked = contactInput(contact);
+    return {
+      ok: true,
+      value: {
+        kind: checked.kind,
+        name: checked.name,
+        siteId: checked.siteId,
+        ...(checked.source === null ? {} : { source: checked.source }),
+        ...(checked.address === null ? {} : { address: checked.address }),
+        ...(checked.email === null ? {} : { email: checked.email }),
+        ...(checked.phone === null ? {} : { phone: checked.phone }),
+      },
+    };
+  } catch (error) {
+    if (error instanceof ContactInputError) return { ok: false, error: errorOf(error.problem) };
+    throw error;
+  }
+}
+
+/** The contact a note form names, or undefined when it names none. */
+export function readNoteContact(form: FormData): string | undefined {
+  const contact = text(form, "contact");
+  return UUID.test(contact) ? contact.toLowerCase() : undefined;
+}
+
+/** A note for a contact from its form; or the problem. */
+export function readNoteForm(form: FormData): Read<{ contact: string; body: string }> {
+  const contact = readNoteContact(form);
+  if (contact === undefined) return { ok: false, error: "failed" };
+  try {
+    return { ok: true, value: { contact, body: noteBody(text(form, "body")) } };
+  } catch (error) {
+    if (error instanceof ContactInputError) return { ok: false, error: "note" };
+    throw error;
+  }
+}
+
+type Query = Readonly<Record<string, string | string[] | undefined>>;
+
+/** What the filter form of the list shows, as it was sent. */
+export interface FilterValues {
+  readonly search: string;
+  readonly kind: ContactKind | "";
+  readonly source: ContactSource | "";
+  readonly site: string;
+  readonly mine: boolean;
+}
+
+/** One value of the address of the list, or "" when it is missing or repeated. */
+function one(query: Query, name: string): string {
+  const value = query[name];
+  return typeof value === "string" ? value : "";
+}
+
+/**
+ * The filters of the list from the address of the page. A value that is not
+ * one of the list (a kind, a source, a site id) is left out, as if it was not
+ * sent; "mine" narrows to the contacts assigned to `me`. The database applies
+ * each filter only to what the person sees.
+ */
+export function readContactFilters(
+  query: Query,
+  me: string,
+): { filters: ContactFilters; values: FilterValues } {
+  const search = one(query, "q").trim().slice(0, CONTACT_LIMITS.search);
+  const kind = one(query, "kind");
+  const source = one(query, "source");
+  const site = one(query, "site");
+  const mine = one(query, "mine") === "1";
+  const values: FilterValues = {
+    search,
+    kind: isContactKind(kind) ? kind : "",
+    source: isContactSource(source) ? source : "",
+    site: UUID.test(site) ? site.toLowerCase() : "",
+    mine: mine && UUID.test(me),
+  };
+  const filters: ContactFilters = {
+    ...(values.search === "" ? {} : { search: values.search }),
+    ...(values.kind === "" ? {} : { kind: values.kind }),
+    ...(values.source === "" ? {} : { source: values.source }),
+    ...(values.site === "" ? {} : { siteId: values.site }),
+    ...(values.mine ? { assigneeId: me.toLowerCase() } : {}),
+  };
+  return { filters, values };
+}
+
+/** Whether the list is narrowed by any filter. */
+export function filtered(values: FilterValues): boolean {
+  return (
+    values.search !== "" ||
+    values.kind !== "" ||
+    values.source !== "" ||
+    values.site !== "" ||
+    values.mine
+  );
+}
+
+/**
+ * The fields that a bundle creating contacts with a name also names, so the
+ * form of a new contact offers them. Only a hint for the form: the database
+ * admits the call only when one single bundle covers every field written.
+ */
+export function creatableFields(bundles: readonly Bundle[]): ReadonlySet<ContactField> {
+  const fields = new Set<ContactField>();
+  for (const bundle of bundles) {
+    if (bundle.resource !== "contact" || bundle.operation !== "create") continue;
+    if (!bundle.fields.includes("name")) continue;
+    for (const field of CONTACT_FIELDS) if (bundle.fields.includes(field)) fields.add(field);
+  }
+  return fields;
+}

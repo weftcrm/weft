@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// A labelled input of the core's own forms (setup, sign-in, second factor), drawn like the
-// field building block. Not a plugin block: plugins get no password field.
+// The labelled inputs of the core's own forms (setup, sign-in, second factor, settings,
+// contacts), drawn like the field building block. Not a plugin block: plugins get no
+// password field.
 import { useId } from "react";
 
 export function Input({
@@ -12,18 +13,23 @@ export function Input({
   inputMode,
   min,
   max,
+  maxLength,
   defaultValue,
+  required = true,
 }: {
   name: string;
   label: string;
   hint?: string;
-  type?: "text" | "email" | "password" | "number";
+  type?: "text" | "email" | "password" | "number" | "tel" | "search";
   autoComplete: string;
   inputMode?: "numeric";
   min?: number;
   max?: number;
+  maxLength?: number;
   /** Never a secret: shown again in the page. */
   defaultValue?: string;
+  /** Whether the form needs a value; the server checks again either way. */
+  required?: boolean;
 }) {
   const id = useId();
   const hintId = `${id}hint`;
@@ -41,7 +47,91 @@ export function Input({
         inputMode={inputMode}
         min={min}
         max={max}
+        maxLength={maxLength}
         defaultValue={defaultValue}
+        required={required}
+        aria-describedby={hint === undefined ? undefined : hintId}
+      />
+      {hint === undefined ? null : (
+        <p className="field__hint" id={hintId}>
+          {hint}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** A labelled choice of one value among `options`, drawn like Input. */
+export function Select({
+  name,
+  label,
+  hint,
+  options,
+  defaultValue,
+  required = true,
+}: {
+  name: string;
+  label: string;
+  hint?: string;
+  options: readonly { value: string; label: string }[];
+  defaultValue?: string;
+  required?: boolean;
+}) {
+  const id = useId();
+  const hintId = `${id}hint`;
+  return (
+    <div className="field">
+      <label className="field__label" htmlFor={id}>
+        {label}
+      </label>
+      <select
+        id={id}
+        name={name}
+        className="field__input"
+        defaultValue={defaultValue}
+        required={required}
+        aria-describedby={hint === undefined ? undefined : hintId}
+      >
+        {options.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </select>
+      {hint === undefined ? null : (
+        <p className="field__hint" id={hintId}>
+          {hint}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** A labelled text of several lines, drawn like Input. */
+export function TextArea({
+  name,
+  label,
+  hint,
+  maxLength,
+}: {
+  name: string;
+  label: string;
+  hint?: string;
+  maxLength?: number;
+}) {
+  const id = useId();
+  const hintId = `${id}hint`;
+  return (
+    <div className="field field--wide">
+      <label className="field__label" htmlFor={id}>
+        {label}
+      </label>
+      <textarea
+        id={id}
+        name={name}
+        className="field__input"
+        rows={4}
+        maxLength={maxLength}
         required
         aria-describedby={hint === undefined ? undefined : hintId}
       />

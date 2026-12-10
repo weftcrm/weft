@@ -1,0 +1,508 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// The contacts of a company (slice S14): the people and companies it works
+// with, their email addresses and phone numbers, and the notes people write
+// about them.
+//
+// Everything here runs on a pool of weft_business (createPool with
+// BUSINESS_ROLE), which holds no privilege on any table: it reaches the
+// contacts only through functions of the database that answer for a person
+// (migration 0015).
+//
+// Every read proves the session of the person who reads (the viewer) in its
+// transaction, and the database answers with what that person's bundles cover
+// and nothing else: a contact no bundle reaches is not listed (and reads as
+// missing on its own), a field no matching bundle names comes back empty with
+// its name in `hidden`, and the filters apply only to what the viewer sees.
+// The viewer is the person of the session, never a parameter. Nothing here
+// filters or hides on its own.
+//
+// Every change is an action the person runs in their own name, through the
+// action registry: core.contact.created@1 creates a contact assigned to that
+// person at one of their sites, and core.contact.note_added@1 adds their note
+// to a contact. The database admits each call only when one single bundle of
+// the person's roles covers it, and admits it again where the change is made.
+import { randomUUID } from "node:crypto";
+import type pg from "pg";
+import type { PersonActor } from "./actions.ts";
+import { withCompany } from "./context.ts";
+import { CONTACT_CREATED_REF, CONTACT_NOTE_ADDED_REF, performAction } from "./core-actions.ts";
+import type { Site } from "./team.ts";
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// Control characters: a name or an address is one line of plain text.
+// biome-ignore lint/suspicious/noControlCharactersInRegex: the point is to find them.
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+// The same shapes as the checks of weft.contact_channels (migration 0015).
+const EMAIL = /^[^@\s]+@[^@\s]+$/;
+const PHONE = /^\+?[0-9][0-9 ()./-]*[0-9]$/;
+
+/** A contact is a person or a company. */
+export const CONTACT_KINDS = Object.freeze(["person", "company"] as const);
+export type ContactKind = (typeof CONTACT_KINDS)[number];
+
+/**
+ * Where a contact came from: the keys of weft_meta.contact_sources (migration
+ * 0015), in their order. The interface translates them.
+ */
+export const CONTACT_SOURCES = Object.freeze([
+  "website",
+  "walk_in",
+  "phone_call",
+  "referral",
+  "event",
+  "advertising",
+  "other",
+] as const);
+export type ContactSource = (typeof CONTACT_SOURCES)[number];
+
+/** The fields of the resource "contact" the grants name, sorted (weft_meta.resource_fields). */
+export const CONTACT_FIELDS = Object.freeze([
+  "address",
+  "email",
+  "name",
+  "notes",
+  "phone",
+  "source",
+] as const);
+export type ContactField = (typeof CONTACT_FIELDS)[number];
+
+/** The longest values the database keeps (migration 0015). */
+export const CONTACT_LIMITS = Object.freeze({
+  name: 200,
+  address: 500,
+  email: 254,
+  phone: 40,
+  note: 10_000,
+  search: 200,
+  /** The most rows one list returns. */
+  list: 500,
+});
+
+/** How many contacts a list returns when it is not told. */
+export const CONTACT_LIST_SIZE = 200;
+
+/**
+ * The slots of the detail page of a contact, where plugins add their views
+ * (S27 renders them; the manifest of a plugin names them).
+ */
+export const CONTACT_SLOTS = Object.freeze(["contact.detail.tab"] as const);
+export type ContactSlot = (typeof CONTACT_SLOTS)[number];
+
+export function isContactKind(value: unknown): value is ContactKind {
+  return typeof value === "string" && (CONTACT_KINDS as readonly string[]).includes(value);
+}
+
+export function isContactSource(value: unknown): value is ContactSource {
+  return typeof value === "string" && (CONTACT_SOURCES as readonly string[]).includes(value);
+}
+
+/** A contact as the viewer may see it in a list. */
+export interface ContactRow {
+  readonly id: string;
+  readonly kind: ContactKind;
+  /** Empty (null) when no bundle that reaches this contact names the field. */
+  readonly name: string | null;
+  readonly source: ContactSource | null;
+  readonly siteId: string;
+  /** Null when the viewer may not read the name of the site. */
+  readonly siteName: string | null;
+  readonly assigneeId: string;
+  /** Null when the viewer may not read the name of that person. */
+  readonly assigneeName: string | null;
+  /** The first email address, when the viewer may read the field. */
+  readonly email: string | null;
+  /** The first phone number, when the viewer may read the field. */
+  readonly phone: string | null;
+  readonly createdAt: Date;
+  /** The fields withheld from this row. */
+  readonly hidden: readonly string[];
+}
+
+/** An email address or a phone number of a contact. */
+export interface ContactChannel {
+  readonly id: string;
+  readonly kind: "email" | "phone";
+  readonly value: string;
+}
+
+/** A note about a contact. */
+export interface ContactNote {
+  readonly id: string;
+  readonly body: string;
+  readonly authorId: string;
+  /** Null when the viewer may not read the name of the author. */
+  readonly authorName: string | null;
+  readonly createdAt: Date;
+}
+
+/** A contact as the viewer may see it on its own page. */
+export interface ContactDetail {
+  readonly id: string;
+  readonly kind: ContactKind;
+  readonly name: string | null;
+  readonly source: ContactSource | null;
+  readonly address: string | null;
+  readonly siteId: string;
+  readonly siteName: string | null;
+  readonly assigneeId: string;
+  readonly assigneeName: string | null;
+  readonly createdById: string;
+  readonly createdByName: string | null;
+  readonly createdAt: Date;
+  readonly hidden: readonly string[];
+  /** Whether one bundle of the viewer adds notes to this contact. A hint: the database decides. */
+  readonly canNote: boolean;
+  /** Only the kinds whose field the viewer may read. */
+  readonly channels: readonly ContactChannel[];
+  /** Newest first; empty when the viewer may not read the notes. */
+  readonly notes: readonly ContactNote[];
+}
+
+/** What narrows a list of contacts. Each one applies only to what the viewer sees. */
+export interface ContactFilters {
+  /** Part of the name, of an email address or of a phone number (its digits). */
+  readonly search?: string;
+  readonly kind?: ContactKind;
+  readonly source?: ContactSource;
+  readonly siteId?: string;
+  /** Only the contacts assigned to this person. */
+  readonly assigneeId?: string;
+  /** 1 to CONTACT_LIMITS.list; CONTACT_LIST_SIZE when not given. */
+  readonly limit?: number;
+}
+
+/** What creating a contact needs. Empty optional values are left out. */
+export interface NewContact {
+  readonly kind: ContactKind;
+  readonly name: string;
+  readonly siteId: string;
+  readonly source?: ContactSource;
+  readonly address?: string;
+  readonly email?: string;
+  readonly phone?: string;
+}
+
+/** The input of core.contact.created@1, normalized: absent values are null. */
+export interface ContactInput {
+  readonly kind: ContactKind;
+  readonly name: string;
+  readonly source: ContactSource | null;
+  readonly address: string | null;
+  readonly siteId: string;
+  readonly email: string | null;
+  readonly phone: string | null;
+}
+
+/** The input of core.contact.note_added@1. */
+export interface NoteInput {
+  readonly body: string;
+}
+
+/** Which part of a new contact or note is not acceptable. */
+export type ContactProblem =
+  | "kind"
+  | "name"
+  | "source"
+  | "address"
+  | "site"
+  | "email"
+  | "phone"
+  | "note"
+  | "contact";
+
+/** A value the database would refuse, found before the call. */
+export class ContactInputError extends TypeError {
+  readonly problem: ContactProblem;
+  constructor(problem: ContactProblem) {
+    super(`the ${problem} of the contact is not acceptable`);
+    this.name = "ContactInputError";
+    this.problem = problem;
+  }
+}
+
+function requireUuid(value: unknown, problem: ContactProblem): string {
+  if (typeof value !== "string" || !UUID.test(value)) throw new ContactInputError(problem);
+  return value.toLowerCase();
+}
+
+/** One line of text, trimmed, with its inner runs of spaces kept as one. */
+function line(value: unknown): string {
+  return typeof value === "string" ? value.trim().replace(/\s+/g, " ") : "";
+}
+
+/** An email address of a contact, trimmed and in lowercase, or null when it is not one. */
+export function normalizeContactEmail(value: unknown): string | null {
+  const email = typeof value === "string" ? value.trim().toLowerCase() : "";
+  if (email === "" || email.length > CONTACT_LIMITS.email || !EMAIL.test(email)) return null;
+  return email;
+}
+
+/**
+ * A phone number of a contact, trimmed with its inner spaces kept as one, or
+ * null when it is not one: digits, spaces and ( ) . / -, with an optional +
+ * first, starting and ending with a digit.
+ */
+export function normalizeContactPhone(value: unknown): string | null {
+  const phone = line(value);
+  if (phone.length < 2 || phone.length > CONTACT_LIMITS.phone || !PHONE.test(phone)) return null;
+  return phone;
+}
+
+/** The input of core.contact.created@1 for `contact`, or a ContactInputError. */
+export function contactInput(contact: NewContact): ContactInput {
+  if (!isContactKind(contact.kind)) throw new ContactInputError("kind");
+  const name = line(contact.name);
+  if (name === "" || name.length > CONTACT_LIMITS.name || CONTROL.test(name)) {
+    throw new ContactInputError("name");
+  }
+  const siteId = requireUuid(contact.siteId, "site");
+  let source: ContactSource | null = null;
+  if (contact.source !== undefined && contact.source !== null && String(contact.source) !== "") {
+    if (!isContactSource(contact.source)) throw new ContactInputError("source");
+    source = contact.source;
+  }
+  const address = line(contact.address);
+  if (address.length > CONTACT_LIMITS.address || CONTROL.test(address)) {
+    throw new ContactInputError("address");
+  }
+  let email: string | null = null;
+  if (line(contact.email) !== "") {
+    email = normalizeContactEmail(contact.email);
+    if (email === null) throw new ContactInputError("email");
+  }
+  let phone: string | null = null;
+  if (line(contact.phone) !== "") {
+    phone = normalizeContactPhone(contact.phone);
+    if (phone === null) throw new ContactInputError("phone");
+  }
+  return { kind: contact.kind, name, source, address: address || null, siteId, email, phone };
+}
+
+/** The body of a note, trimmed, or a ContactInputError. Lines are kept. */
+export function noteBody(value: unknown): string {
+  const body = typeof value === "string" ? value.replace(/\r\n?/g, "\n").trim() : "";
+  if (body === "" || body.length > CONTACT_LIMITS.note) throw new ContactInputError("note");
+  return body;
+}
+
+/**
+ * Runs `work` in a transaction that first proves `viewer`'s session; a session
+ * that is not a full one of that person is refused (42501). The database
+ * checks the session again in each read.
+ */
+async function asViewer<T>(
+  pool: pg.Pool,
+  companyId: string,
+  viewer: PersonActor,
+  work: (client: pg.PoolClient) => Promise<T>,
+): Promise<T> {
+  return withCompany(pool, companyId, async (client) => {
+    const proved = await client.query<{ person: string }>(
+      "select weft.prove_session($1) as person",
+      [viewer.session],
+    );
+    if (proved.rows[0]?.person !== String(viewer.id).toLowerCase()) {
+      throw new Error("the session is not the viewer's");
+    }
+    return work(client);
+  });
+}
+
+function listSize(limit: number | undefined): number {
+  if (limit === undefined) return CONTACT_LIST_SIZE;
+  if (!Number.isInteger(limit) || limit < 1 || limit > CONTACT_LIMITS.list) {
+    throw new RangeError(`a list of contacts holds 1 to ${CONTACT_LIMITS.list} rows`);
+  }
+  return limit;
+}
+
+/** The contacts `viewer` may see, sorted by the name they see, narrowed by `filters`. */
+export async function readContacts(
+  pool: pg.Pool,
+  companyId: string,
+  viewer: PersonActor,
+  filters: ContactFilters = {},
+): Promise<ContactRow[]> {
+  const search = typeof filters.search === "string" ? filters.search.trim() : "";
+  if (search.length > CONTACT_LIMITS.search) {
+    throw new RangeError(`a search holds at most ${CONTACT_LIMITS.search} characters`);
+  }
+  if (filters.kind !== undefined && !isContactKind(filters.kind)) {
+    throw new TypeError("unknown kind of contact");
+  }
+  if (filters.source !== undefined && !isContactSource(filters.source)) {
+    throw new TypeError("unknown source of contact");
+  }
+  const siteId = filters.siteId === undefined ? null : requireUuid(filters.siteId, "site");
+  const assigneeId =
+    filters.assigneeId === undefined ? null : requireUuid(filters.assigneeId, "contact");
+  const limit = listSize(filters.limit);
+  const rows = await asViewer(pool, companyId, viewer, async (client) => {
+    const result = await client.query<{
+      id: string;
+      kind: ContactKind;
+      name: string | null;
+      source: ContactSource | null;
+      site_id: string;
+      site_name: string | null;
+      assignee: string;
+      assignee_name: string | null;
+      email: string | null;
+      phone: string | null;
+      created_at: Date;
+      hidden: string[];
+    }>(
+      `select id, kind, name, source, site_id, site_name, assignee, assignee_name, email, phone,
+              created_at, hidden
+         from weft.contacts_for($1, $2, $3, $4, $5, $6)`,
+      [
+        search === "" ? null : search,
+        filters.kind ?? null,
+        filters.source ?? null,
+        siteId,
+        assigneeId,
+        limit,
+      ],
+    );
+    return result.rows;
+  });
+  return rows.map((row) => ({
+    id: row.id,
+    kind: row.kind,
+    name: row.name,
+    source: row.source,
+    siteId: row.site_id,
+    siteName: row.site_name,
+    assigneeId: row.assignee,
+    assigneeName: row.assignee_name,
+    email: row.email,
+    phone: row.phone,
+    createdAt: row.created_at,
+    hidden: row.hidden,
+  }));
+}
+
+/**
+ * Contact `contactId` as `viewer` may see it, with its channels and notes, or
+ * null when they may not see it: a contact out of their reach and one that
+ * does not exist read the same.
+ */
+export async function readContact(
+  pool: pg.Pool,
+  companyId: string,
+  viewer: PersonActor,
+  contactId: string,
+): Promise<ContactDetail | null> {
+  if (typeof contactId !== "string" || !UUID.test(contactId)) return null;
+  const id = contactId.toLowerCase();
+  return asViewer(pool, companyId, viewer, async (client) => {
+    const found = await client.query<{
+      id: string;
+      kind: ContactKind;
+      name: string | null;
+      source: ContactSource | null;
+      address: string | null;
+      site_id: string;
+      site_name: string | null;
+      assignee: string;
+      assignee_name: string | null;
+      created_by: string;
+      created_by_name: string | null;
+      created_at: Date;
+      hidden: string[];
+      can_note: boolean;
+    }>(
+      `select id, kind, name, source, address, site_id, site_name, assignee, assignee_name,
+              created_by, created_by_name, created_at, hidden, can_note
+         from weft.contact_for($1)`,
+      [id],
+    );
+    const row = found.rows[0];
+    if (row === undefined) return null;
+    const channels = await client.query<ContactChannel>(
+      "select id, kind, value from weft.contact_channels_for($1)",
+      [id],
+    );
+    const notes = await client.query<{
+      id: string;
+      body: string;
+      author: string;
+      author_name: string | null;
+      created_at: Date;
+    }>("select id, body, author, author_name, created_at from weft.contact_notes_for($1)", [id]);
+    return {
+      id: row.id,
+      kind: row.kind,
+      name: row.name,
+      source: row.source,
+      address: row.address,
+      siteId: row.site_id,
+      siteName: row.site_name,
+      assigneeId: row.assignee,
+      assigneeName: row.assignee_name,
+      createdById: row.created_by,
+      createdByName: row.created_by_name,
+      createdAt: row.created_at,
+      hidden: row.hidden,
+      canNote: row.can_note,
+      channels: channels.rows,
+      notes: notes.rows.map((note) => ({
+        id: note.id,
+        body: note.body,
+        authorId: note.author,
+        authorName: note.author_name,
+        createdAt: note.created_at,
+      })),
+    };
+  });
+}
+
+/** The sites where `viewer` may place a new contact; empty when they may create none. */
+export async function readContactSites(
+  pool: pg.Pool,
+  companyId: string,
+  viewer: PersonActor,
+): Promise<Site[]> {
+  return asViewer(pool, companyId, viewer, async (client) => {
+    return (await client.query<Site>("select id, name from weft.contact_sites_for()")).rows;
+  });
+}
+
+/** `actor` creates `contact`, assigned to them; returns its id. */
+export async function createContact(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  contact: NewContact,
+): Promise<string> {
+  const input = contactInput(contact);
+  const id = randomUUID();
+  await performAction(pool, {
+    companyId,
+    actor,
+    via: "web",
+    action: CONTACT_CREATED_REF,
+    target: { kind: "contact", id },
+    input,
+  });
+  return id;
+}
+
+/** `actor` adds a note with `body` to contact `contactId`. */
+export async function addContactNote(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  contactId: string,
+  body: string,
+): Promise<void> {
+  const note: NoteInput = { body: noteBody(body) };
+  await performAction(pool, {
+    companyId,
+    actor,
+    via: "web",
+    action: CONTACT_NOTE_ADDED_REF,
+    target: { kind: "contact", id: requireUuid(contactId, "contact") },
+    input: note,
+  });
+}

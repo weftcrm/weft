@@ -1,0 +1,465 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// The contacts on the web, against a real database (slice S14): Marco, the
+// owner, sets up the sites Milano and Torino and the team from the settings;
+// then Giulia (sales, Milano), signed in with her own session, adds Anna from
+// the form, opens her page and writes a note; Luca (sales, Torino) sees no
+// Anna in his list, finds no page at her address, and the server refuses the
+// note he sends anyway. Marco sees every contact and filters the list. Carla
+// (read only, Milano) sees the contacts of Milano and is offered no form.
+//
+// People sign in for real, with the runtime role (sign-in); the contacts are
+// read and changed with the business role, which proves each session again.
+//
+// The people and the company are fictional; addresses use example.test. The
+// assertions hand the matcher booleans, counts and fixed labels, never a page,
+// a cookie or a session (test/secret-matchers.ts).
+import { randomBytes, randomUUID } from "node:crypto";
+import {
+  BUSINESS_ROLE,
+  createOwner,
+  createPool,
+  issueInstallCode,
+  RUNTIME_ROLE,
+  recordInstallation,
+  totpCode,
+  withCompany,
+} from "@weft/core";
+import { createTestDatabase, type TestDatabase } from "@weft/core/testing";
+import { hashPassword } from "better-auth/crypto";
+import { NextRequest } from "next/server";
+import type pg from "pg";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { POST as authPost } from "../../app/api/auth/[...all]/route";
+import ContactPage from "../../app/contacts/[id]/page";
+import { addNoteAction, createContactAction } from "../../app/contacts/actions";
+import NewContactPage from "../../app/contacts/new/page";
+import ContactsPage from "../../app/contacts/page";
+import { addPerson, addSite, setRoles, setSites } from "../../app/settings/actions";
+import { POST as enrolForm } from "../../app/two-factor/enrol/route";
+import TwoFactorPage from "../../app/two-factor/page";
+import { closeBusinessPool, closeRuntimePool } from "../../lib/database";
+import { ForbiddenError } from "../../lib/visitor";
+import { fakeRequest, resetFakeRequest } from "../fake-request";
+import { expectEnds, expectHolds, expectLacks } from "../secret-matchers";
+
+vi.mock("next/headers", () => import("../fake-request"));
+
+const BASE = "http://127.0.0.1:3100";
+const MARCO = { email: "marco@example.test", password: "una password lunga per Marco" };
+const GIULIA = {
+  name: "Giulia",
+  email: "giulia@example.test",
+  password: "una password per Giulia",
+};
+const LUCA = { name: "Luca", email: "luca@example.test", password: "una password per Luca" };
+const CARLA = { name: "Carla", email: "carla@example.test", password: "una password per Carla" };
+const ANNA = {
+  kind: "person",
+  name: "Anna",
+  source: "website",
+  email: "anna@example.test",
+  phone: "+39 02 0000 0000",
+  address: "",
+};
+
+let database: TestDatabase;
+let admin: pg.Client;
+let runtime: pg.Pool;
+let company: string;
+let sites: Record<string, string> = {};
+/** Anna's id, once Giulia adds her. */
+let anna = "";
+/** Cookie headers of full sessions, by person. */
+const full: Record<string, string> = {};
+const saved = {
+  url: process.env.WEFT_DATABASE_URL,
+  business: process.env.WEFT_BUSINESS_DATABASE_URL,
+  company: process.env.WEFT_COMPANY_ID,
+  secret: process.env.WEFT_AUTH_SECRET,
+  base: process.env.WEFT_BASE_URL,
+};
+
+function form(entries: Record<string, string | string[]>): FormData {
+  const data = new FormData();
+  for (const [name, value] of Object.entries(entries)) {
+    for (const each of Array.isArray(value) ? value : [value]) data.append(name, each);
+  }
+  return data;
+}
+
+/** The session cookie a response sets, as the browser sends it back. */
+function cookieOf(response: Response): string | undefined {
+  for (const cookie of response.headers.getSetCookie()) {
+    const pair = cookie.split(";")[0] ?? "";
+    if (pair.startsWith("weft.session_token=") && pair !== "weft.session_token=") return pair;
+  }
+  return undefined;
+}
+
+/** Signs in with a password: the cookie of the session it opens. */
+async function signIn(person: { email: string; password: string }): Promise<string> {
+  const response = await authPost(
+    new Request(`${BASE}/api/auth/sign-in/email`, {
+      method: "POST",
+      headers: { origin: BASE, "content-type": "application/json" },
+      body: JSON.stringify({ email: person.email, password: person.password }),
+    }),
+  );
+  expect(response.status).toBe(200);
+  return cookieOf(response) as string;
+}
+
+/** The secret behind the key the enrolment page shows, read as an authenticator app reads it. */
+function secretOfKey(key: string): Buffer {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  let bits = 0;
+  let value = 0;
+  const out: number[] = [];
+  for (const letter of key.replaceAll(" ", "")) {
+    value = (value << 5) | alphabet.indexOf(letter);
+    bits += 5;
+    if (bits >= 8) {
+      out.push((value >>> (bits - 8)) & 0xff);
+      bits -= 8;
+    }
+  }
+  return Buffer.from(out);
+}
+
+/** Signs `person` in and enrols the second factor: the cookie of the full session it opens. */
+async function fullSession(person: { email: string; password: string }): Promise<string> {
+  const restricted = await signIn(person);
+  resetFakeRequest();
+  fakeRequest.headers.set("cookie", restricted);
+  const html = renderToStaticMarkup(await TwoFactorPage({ searchParams: Promise.resolve({}) }));
+  const key = /data-secret="key">([A-Z2-7 ]+)</.exec(html)?.[1] ?? "";
+  const ticket = /name="ticket" value="([A-Za-z0-9_-]+)"/.exec(html)?.[1] ?? "";
+  const code = totpCode(secretOfKey(key), Math.floor(Date.now() / 30_000));
+  const enrolled = await enrolForm(
+    new NextRequest(`${BASE}/two-factor/enrol`, {
+      method: "POST",
+      headers: { cookie: restricted, origin: BASE },
+      body: new URLSearchParams({ ticket, code }),
+    }),
+  );
+  expect(enrolled.status).toBe(200);
+  const cookie = cookieOf(enrolled);
+  expect(cookie !== undefined, "a new session after enrolment").toBe(true);
+  return cookie as string;
+}
+
+/** Acts as the browser holding `cookie`, or as one without a session. */
+function as(cookie: string | undefined): void {
+  resetFakeRequest();
+  if (cookie !== undefined) fakeRequest.headers.set("cookie", cookie);
+}
+
+/** The contacts list as the browser holding `cookie` sees it. */
+async function list(
+  cookie: string | undefined,
+  query: Record<string, string> = {},
+): Promise<string> {
+  as(cookie);
+  return renderToStaticMarkup(await ContactsPage({ searchParams: Promise.resolve(query) }));
+}
+
+/** The page of contact `id` as the browser holding `cookie` sees it. */
+function page(
+  cookie: string | undefined,
+  id: string,
+  query: Record<string, string> = {},
+): Promise<string> {
+  as(cookie);
+  return ContactPage({
+    params: Promise.resolve({ id }),
+    searchParams: Promise.resolve(query),
+  }).then((element) => renderToStaticMarkup(element));
+}
+
+/** The form of a new contact as the browser holding `cookie` sees it. */
+async function newForm(
+  cookie: string | undefined,
+  query: Record<string, string> = {},
+): Promise<string> {
+  as(cookie);
+  return renderToStaticMarkup(await NewContactPage({ searchParams: Promise.resolve(query) }));
+}
+
+/** The id of the person signing in with `email`. */
+async function idOf(email: string): Promise<string> {
+  const found = await admin.query<{ id: string }>(
+    "select id::text from weft_auth.users where email = $1",
+    [email],
+  );
+  return found.rows[0]?.id as string;
+}
+
+/** The id of the ready role `key` of the company, read by the admin. */
+async function readyRole(key: string): Promise<string> {
+  const found = await admin.query<{ id: string }>(
+    "select id::text from weft.roles where company_id = $1 and ready_key = $2",
+    [company, key],
+  );
+  return found.rows[0]?.id as string;
+}
+
+/** The id of the contact named `name`, read by the admin past row-level security. */
+async function contactNamed(name: string): Promise<string> {
+  const found = await admin.query<{ id: string }>(
+    "select id::text from weft.contacts where company_id = $1 and name = $2",
+    [company, name],
+  );
+  return found.rows[0]?.id as string;
+}
+
+/** Counts rows as the migration owner, past row-level security. */
+async function count(sql: string, values: unknown[] = []): Promise<number> {
+  const result = await admin.query<{ n: number }>(sql, values);
+  return result.rows[0]?.n ?? -1;
+}
+
+beforeAll(async () => {
+  database = await createTestDatabase();
+  admin = await database.connect("admin");
+  await closeRuntimePool();
+  await closeBusinessPool();
+  process.env.WEFT_DATABASE_URL = database.urlFor(RUNTIME_ROLE);
+  process.env.WEFT_BUSINESS_DATABASE_URL = database.urlFor(BUSINESS_ROLE);
+  process.env.WEFT_AUTH_SECRET = randomBytes(32).toString("hex");
+  process.env.WEFT_BASE_URL = BASE;
+  company = randomUUID();
+  process.env.WEFT_COMPANY_ID = company;
+  runtime = createPool(database.urlFor(RUNTIME_ROLE));
+  await withCompany(runtime, company, (client) =>
+    client.query("insert into weft.companies (id, name) values ($1, 'Bottega Esempio')", [company]),
+  );
+  await recordInstallation(runtime, company);
+  const code = await issueInstallCode(runtime, company);
+  await createOwner(runtime, company, { code, name: "Marco", email: MARCO.email }, () =>
+    hashPassword(MARCO.password),
+  );
+  full.marco = await fullSession(MARCO);
+
+  // The team, set up by Marco from the settings (S10).
+  for (const name of ["Milano", "Torino"]) {
+    as(full.marco);
+    await expectEnds(addSite(form({ name })), { redirect: "/settings?done=site#team" });
+  }
+  const found = await admin.query<{ name: string; id: string }>(
+    "select name, id::text from weft.sites where company_id = $1",
+    [company],
+  );
+  sites = Object.fromEntries(found.rows.map((row) => [row.name, row.id]));
+  for (const [person, role, site] of [
+    [GIULIA, "sales", "Milano"],
+    [LUCA, "sales", "Torino"],
+    [CARLA, "read_only", "Milano"],
+  ] as const) {
+    as(full.marco);
+    await expectEnds(addPerson(form({ ...person, confirm: person.password })), {
+      redirect: "/settings?done=person#team",
+    });
+    const id = await idOf(person.email);
+    as(full.marco);
+    await expectEnds(setRoles(form({ person: id, role: await readyRole(role) })), {
+      redirect: "/settings?done=roles#team",
+    });
+    as(full.marco);
+    await expectEnds(setSites(form({ person: id, site: sites[site] as string })), {
+      redirect: "/settings?done=sites#team",
+    });
+  }
+  // No role of theirs requires two-step sign-in (S11): a password opens a full session.
+  full.giulia = await signIn(GIULIA);
+  full.luca = await signIn(LUCA);
+  full.carla = await signIn(CARLA);
+}, 60_000);
+
+afterAll(async () => {
+  await runtime?.end();
+  await closeRuntimePool();
+  await closeBusinessPool();
+  for (const [name, value] of [
+    ["WEFT_DATABASE_URL", saved.url],
+    ["WEFT_BUSINESS_DATABASE_URL", saved.business],
+    ["WEFT_COMPANY_ID", saved.company],
+    ["WEFT_AUTH_SECRET", saved.secret],
+    ["WEFT_BASE_URL", saved.base],
+  ] as const) {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
+  await database?.drop();
+});
+
+beforeEach(() => resetFakeRequest());
+
+// The tests run in order: the first adds Anna, whom the others use.
+describe("contacts on the web", () => {
+  it("let Giulia add Anna at Milano and write a note on her page; Luca cannot see her, nor note her", async () => {
+    const offer = await newForm(full.giulia);
+    expectHolds(offer, "Add the contact");
+    expectHolds(offer, `<option value="${sites.Milano}">Milano</option>`);
+    expectLacks(offer, "Torino");
+    expectHolds(offer, '<option value="website">Website</option>');
+
+    as(full.giulia);
+    const adding = createContactAction(form({ ...ANNA, site: sites.Milano as string }));
+    await adding.catch(() => undefined);
+    anna = await contactNamed("Anna");
+    await expectEnds(adding, { redirect: `/contacts/${anna}?done=created` });
+
+    const added = await page(full.giulia, anna, { done: "created" });
+    expectHolds(added, '<h1 class="room__title">Anna</h1>');
+    expectHolds(added, "The contact was added and assigned to you.");
+    expectHolds(added, "<dt>Source</dt><dd>Website</dd>");
+    expectHolds(added, "<dt>Site</dt><dd>Milano</dd>");
+    expectHolds(added, "<dt>Assigned to</dt><dd>Giulia</dd>");
+    expectHolds(added, "<dt>Added by</dt><dd>Giulia</dd>");
+    expectHolds(added, '<a href="mailto:anna@example.test">anna@example.test</a>');
+    expectHolds(added, '<a href="tel:+390200000000">+39 02 0000 0000</a>');
+    expectHolds(added, "No notes yet.");
+    expectHolds(added, 'data-slot="contact.detail.tab"');
+    expectHolds(added, "From plugins");
+
+    as(full.giulia);
+    await expectEnds(
+      addNoteAction(form({ contact: anna, body: "Asked for a quote.\nCall back on Monday." })),
+      { redirect: `/contacts/${anna}?done=noted#notes` },
+    );
+    as(full.giulia);
+    await expectEnds(addNoteAction(form({ contact: anna, body: "   " })), {
+      redirect: `/contacts/${anna}?error=note#notes`,
+    });
+    const noted = await page(full.giulia, anna, { done: "noted" });
+    expectHolds(noted, "The note was added.");
+    expectHolds(noted, '<p class="notes__body">Asked for a quote.\nCall back on Monday.</p>');
+    expectHolds(noted, '<p class="notes__meta">Giulia, ');
+
+    const mine = await list(full.giulia);
+    expectHolds(mine, "Contacts shown: 1");
+    expectHolds(mine, `<a class="list__title" href="/contacts/${anna}">Anna</a>`);
+    expectHolds(mine, "Add a contact");
+
+    // Luca, at Torino: no Anna in his list, no page at her address, no note.
+    const his = await list(full.luca);
+    expectHolds(his, "Contacts shown: 0");
+    expectLacks(his, "Anna");
+    await expectEnds(page(full.luca, anna), { notFound: true });
+    const before = await count("select count(*)::integer as n from weft.notes");
+    as(full.luca);
+    await expectEnds(addNoteAction(form({ contact: anna, body: "Not mine." })), {
+      redirect: `/contacts/${anna}?error=denied#notes`,
+    });
+    expect(await count("select count(*)::integer as n from weft.notes")).toBe(before);
+
+    // Marco, the owner, sees her; each change is a fact of Giulia, through the web.
+    expectHolds(await list(full.marco), `href="/contacts/${anna}">Anna</a>`);
+    const facts = await admin.query<{ action: string; n: number }>(
+      `select action_id || '@' || action_version as action, count(*)::integer as n
+         from weft.audit_facts
+        where actor_kind = 'user' and actor_name = $1 and via = 'web' and outcome = 'succeeded'
+        group by 1 order by 1`,
+      [await idOf(GIULIA.email)],
+    );
+    expect(facts.rows).toEqual([
+      { action: "core.contact.created@1", n: 1 },
+      { action: "core.contact.note_added@1", n: 1 },
+    ]);
+  });
+
+  it("filter the list by text, kind, source, site and the contacts assigned to the person", async () => {
+    as(full.marco);
+    const adding = createContactAction(
+      form({
+        kind: "company",
+        name: "Mobili Esempio",
+        site: sites.Torino as string,
+        source: "event",
+      }),
+    );
+    await adding.catch(() => undefined);
+    const mobili = await contactNamed("Mobili Esempio");
+    await expectEnds(adding, { redirect: `/contacts/${mobili}?done=created` });
+
+    const everything = await list(full.marco);
+    expectHolds(everything, "Contacts shown: 2");
+    expectLacks(everything, "Clear the filters");
+    for (const [query, shown, hidden] of [
+      [{ q: "ANNA" }, "Anna", "Mobili Esempio"],
+      [{ q: "0000" }, "Anna", "Mobili Esempio"],
+      [{ kind: "company" }, "Mobili Esempio", "Anna"],
+      [{ source: "website" }, "Anna", "Mobili Esempio"],
+      [{ site: sites.Torino as string }, "Mobili Esempio", "Anna"],
+      [{ mine: "1" }, "Mobili Esempio", "Anna"],
+    ] as const) {
+      const narrowed = await list(full.marco, query);
+      const label = Object.keys(query).join(",");
+      expect(narrowed.includes("Contacts shown: 1"), `one contact for ${label}`).toBe(true);
+      expect(narrowed.includes(`>${shown}</a>`), `${shown} for ${label}`).toBe(true);
+      expect(narrowed.includes(`>${hidden}</a>`), `no ${hidden} for ${label}`).toBe(false);
+      expectHolds(narrowed, "Clear the filters");
+    }
+    const none = await list(full.marco, { q: "nobody", kind: "supplier" });
+    expectHolds(none, "Contacts shown: 0");
+    expectHolds(none, "No contact matches these filters.");
+    // A value that is not one of the list is left out, as if it was not sent.
+    expectHolds(none, '<option value="" selected="">Any kind</option>');
+
+    // Carla, read only at Milano: Anna but not Mobili Esempio, and no form.
+    const hers = await list(full.carla);
+    expectHolds(hers, "Contacts shown: 1");
+    expectHolds(hers, ">Anna</a>");
+    expectLacks(hers, "Add a contact");
+    const annaForCarla = await page(full.carla, anna);
+    expectHolds(annaForCarla, "Asked for a quote.");
+    expectLacks(annaForCarla, "Add the note");
+    expectHolds(await newForm(full.carla), "Your roles do not allow you to add contacts.");
+    await expectEnds(page(full.carla, mobili), { notFound: true });
+  });
+
+  it("refuse a form that is not acceptable, or that a person without a full session sends", async () => {
+    const before = await count("select count(*)::integer as n from weft.contacts");
+    for (const [entries, error] of [
+      [{ name: "  " }, "name"],
+      [{ email: "anna-at-example.test" }, "email"],
+      [{ phone: "call me" }, "phone"],
+      [{ source: "billboard" }, "source"],
+      [{ site: "milano" }, "site"],
+      // Torino is not Giulia's site: the database places a contact only at one of hers.
+      [{ site: sites.Torino as string }, "failed"],
+    ] as const) {
+      as(full.giulia);
+      await expectEnds(
+        createContactAction(form({ ...ANNA, site: sites.Milano as string, ...entries })),
+        { redirect: `/contacts/new?error=${error}` },
+        error,
+      );
+    }
+    expect(await count("select count(*)::integer as n from weft.contacts")).toBe(before);
+    expectHolds(
+      await newForm(full.giulia, { error: "name" }),
+      "Write a name of at most 200 characters, on one line.",
+    );
+
+    // Marco enrolled the second factor: a password alone opens a restricted session for him.
+    const restricted = await signIn(MARCO);
+    for (const cookie of [undefined, restricted]) {
+      for (const run of [
+        () => createContactAction(form({ ...ANNA, site: sites.Milano as string })),
+        () => addNoteAction(form({ contact: anna, body: "Not signed in." })),
+      ]) {
+        as(cookie);
+        const error = await run().catch((caught: unknown) => caught);
+        expect(error instanceof ForbiddenError, "refused with 403").toBe(true);
+      }
+      // Nor do they see a contact: the list stays the empty room, the page is not found.
+      const room = await list(cookie);
+      expectHolds(room, '<p class="list list--empty">No contacts yet.</p>');
+      expectLacks(room, "Anna");
+      await expectEnds(page(cookie, anna), { notFound: true });
+    }
+    expect(await count("select count(*)::integer as n from weft.contacts")).toBe(before);
+  });
+});
