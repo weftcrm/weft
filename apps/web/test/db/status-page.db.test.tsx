@@ -74,7 +74,7 @@ describe("status page", () => {
 
     const major = process.env.PG_MAJOR;
     expect(html).toMatch(major ? `<dd>PostgreSQL ${major}</dd>` : /<dd>PostgreSQL \d+<\/dd>/);
-    expect(html).toContain("<dd>18 of 18 applied</dd>");
+    expect(html).toContain("<dd>19 of 19 applied</dd>");
     expect(html).toContain("<dt>Row-level security</dt><dd>On</dd>");
     // Printed so the CI log of each PostgreSQL job shows what the page says.
     console.log(`status page: ${asText(html)}`);
@@ -106,7 +106,7 @@ describe("status page", () => {
 
     const italian = await render();
     expect(italian).toContain("<h1>Stato</h1>");
-    expect(italian).toContain("<dt>Aggiornamenti del database</dt><dd>18 su 18 applicati</dd>");
+    expect(italian).toContain("<dt>Aggiornamenti del database</dt><dd>19 su 19 applicati</dd>");
     expect(italian).toContain("<dt>Protezione delle righe</dt><dd>Attiva</dd>");
     const line =
       /<dt>Registro delle azioni<\/dt><dd>Weft installato · <time dateTime="([^"]+)">([^<]+)<\/time><\/dd>/.exec(
