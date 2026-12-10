@@ -964,7 +964,7 @@ describe("notes", () => {
     ).toEqual([people.giulia.id, people.sara.id]);
   });
 
-  it("are denied before anything runs, with no fact, to who may not update that contact's notes", async () => {
+  it("are denied before anything runs, with no fact, to who may not update that contact's notes, and to everyone on a contact that does not exist", async () => {
     for (const who of [people.luca, people.carla, people.bruno, people.nessuno]) {
       const before = await factCount(who);
       const denied = await addContactNote(
@@ -977,6 +977,9 @@ describe("notes", () => {
       expect(denied).toBeInstanceOf(ActionDeniedError);
       expect(await factCount(who)).toBe(before);
     }
+    // A contact that does not exist is refused as one out of reach, even to
+    // the owner, who reaches every contact: before anything runs, no fact.
+    const marcoBefore = await factCount(people.marco);
     const missing = await addContactNote(
       business,
       COMPANY,
@@ -984,8 +987,8 @@ describe("notes", () => {
       randomUUID(),
       "Nessuno.",
     ).catch((caught: unknown) => caught);
-    expect(missing).toBeInstanceOf(ActionFailedError);
-    expect(causeCode(missing)).toBe("P0002");
+    expect(missing).toBeInstanceOf(ActionDeniedError);
+    expect(await factCount(people.marco)).toBe(marcoBefore);
     const notes = await admin.query<{ n: number }>("select count(*)::integer as n from weft.notes");
     expect(notes.rows[0]?.n).toBe(2);
   });
