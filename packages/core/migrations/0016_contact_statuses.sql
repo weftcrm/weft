@@ -378,17 +378,24 @@ begin
 end
 $$;
 
--- An action whose effect or answer depends on the value its fields had
--- before (a change of status answers whether it changed, and becoming a
--- customer whether the status was of that type already) is admitted only to
--- who reads those fields. An action that only adds, such as a note, is not:
--- who adds notes to a contact they see need not read the notes others wrote.
-alter table weft_meta.actions add column reads_written boolean not null default false;
+-- An action that changes a contact is admitted only to who reads every field
+-- it writes, since its effect or its answer may depend on the value those
+-- fields had (a change of status answers whether it changed, and becoming a
+-- customer whether the status was of that type already). That is the default:
+-- an action registered without saying otherwise, by the core or by a plugin,
+-- reads what it writes. Only an action that adds and never reveals what was
+-- there is append-only (append_only), such as a note: who adds notes to a
+-- contact they see need not read the notes others wrote. Marking an action
+-- append-only is a decision its author states and a review checks.
+alter table weft_meta.actions add column append_only boolean not null default false;
+
+update weft_meta.actions set append_only = true
+ where action_id = 'core.contact.note_added' and action_version = 1;
 
 -- The admission of 0015, with more rules for the contacts. A person changes
 -- only a contact that exists and that they see (one bundle of theirs reads
--- some field of it); for an action that reads what it writes
--- (weft_meta.actions.reads_written), they must also read every field it
+-- some field of it); unless the action is append-only
+-- (weft_meta.actions.append_only), they must also read every field it
 -- writes, each named by a read bundle that matches that contact, as the reads
 -- mask fields. A contact out of their reading, and one that does not exist,
 -- are refused alike, with the same answer (42501), before any attempt is
@@ -455,7 +462,7 @@ create or replace function weft.audit_admitted(
           else '{}'
         end;
         if pg_catalog.cardinality(seen) = 0
-           or (registered.reads_written
+           or (not registered.append_only
                and not (registered.grant_fields operator(pg_catalog.<@) seen)) then
           raise exception 'no single bundle of the person''s roles covers the call'
             using errcode = '42501';
@@ -796,18 +803,16 @@ revoke all on function weft.contact_status_move(uuid, uuid, text) from public;
 
 insert into weft_meta.actions
   (action_id, action_version, target_kind, allow_system, keep_days, grant_resource, grant_operation,
-   grant_fields, changes_team, reads_written)
+   grant_fields, changes_team)
 values
-  ('core.contact.status_changed', 1, 'contact', '{}', null, 'contact', 'update', '{status}', true,
-   true),
-  ('core.contact.became_customer', 1, 'contact', '{}', null, 'contact', 'update', '{status}', true,
-   true),
+  ('core.contact.status_changed', 1, 'contact', '{}', null, 'contact', 'update', '{status}', true),
+  ('core.contact.became_customer', 1, 'contact', '{}', null, 'contact', 'update', '{status}', true),
   ('core.contact_status.created', 1, 'contact_status', '{}', null, 'contact_status', 'create',
-   '{label,colour}', true, false),
+   '{label,colour}', true),
   ('core.contact_status.changed', 1, 'contact_status', '{}', 365, 'contact_status', 'update',
-   '{label,colour}', true, false),
+   '{label,colour}', true),
   ('core.contact_status.moved', 1, 'contact_status', '{}', 365, 'contact_status', 'update',
-   '{position}', true, false);
+   '{position}', true);
 
 -- 7. The reads, as the proven person may see them. Each one checks the
 -- person's session again in the read itself (weft.require_full_person()).
