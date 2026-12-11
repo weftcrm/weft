@@ -219,6 +219,8 @@ describe("row-level security", () => {
       "audit_retention",
       "companies",
       "contact_channels",
+      "contact_custom_fields",
+      "contact_custom_values",
       "contact_merge_moves",
       "contact_merges",
       "contact_relation_facts",

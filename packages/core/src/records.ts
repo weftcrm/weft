@@ -149,15 +149,19 @@ export async function writeRecordContract(
     });
     return target;
   } catch (error) {
-    const cause = error instanceof ActionFailedError ? error.cause : error;
-    if ((cause as { code?: string } | null)?.code === "42501") {
-      throw new ActionDeniedError(action, "database");
-    }
-    if (cause instanceof RecordInputError) throw cause;
-    const problem = recordProblemFromDatabase(cause);
-    if (problem !== undefined) throw new RecordInputError(problem);
-    throw error;
+    recordWriteRefusal(error, action);
   }
+}
+
+export function recordWriteRefusal(error: unknown, action: string): never {
+  const cause = error instanceof ActionFailedError ? error.cause : error;
+  if ((cause as { code?: string } | null)?.code === "42501") {
+    throw new ActionDeniedError(action, "database");
+  }
+  if (cause instanceof RecordInputError) throw cause;
+  const problem = recordProblemFromDatabase(cause);
+  if (problem !== undefined) throw new RecordInputError(problem);
+  throw error;
 }
 
 async function readView<T>(

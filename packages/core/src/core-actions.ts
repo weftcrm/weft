@@ -41,6 +41,7 @@ import type pg from "pg";
 import type { ActionData, ActionDef, ActionInfo } from "./actions.ts";
 import { type ActivityInput, type TaskChange, taskChangeInput } from "./activities.ts";
 import { createActionRegistry } from "./audit.ts";
+import { CONTACT_CUSTOM_ACTIONS } from "./contact-custom-actions.ts";
 import { type ContactRelationChange, contactRelationChange } from "./contact-relations.ts";
 import type {
   BecameCustomerOutput,
@@ -1678,6 +1679,7 @@ const CORE = createActionRegistry([
   CONTACT_PHONE_CHANGED,
   AUDIT_SEARCH,
   ...RECORD_ACTIONS,
+  ...CONTACT_CUSTOM_ACTIONS,
 ]);
 
 /** A wrong password at sign-in, counted against the account (lockout.ts). */

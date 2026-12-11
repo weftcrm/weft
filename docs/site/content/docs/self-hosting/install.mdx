@@ -173,3 +173,5 @@ When sending fails before Weft started to hand over the message itself, the mail
 For the S18 to S19 upgrade, stop the app and jobs worker while PostgreSQL stays up. Apply `0020_record_history`, then start both at S19. Keep the jobs worker running for daily audit retention.
 
 For the S19 to S20 upgrade, apply `0021_record_type_contract` before starting the S20 app. It adds the record contract and grants to existing companies. The existing history functions keep their signatures.
+
+For the S20 to S21 upgrade, apply `0022_custom_fields` before starting the S21 app. Existing contacts need no value backfill.
