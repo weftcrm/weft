@@ -327,6 +327,7 @@ export {
 export {
   AUTH_SCHEMA,
   BUSINESS_ROLE,
+  INDEXER_ROLE,
   JOBS_ROLE,
   MIGRATOR_ROLE,
   ROLES,
@@ -403,7 +404,7 @@ export {
 } from "./two-factor.ts";
 
 export interface PoolOptions {
-  /** The role every connection must be: weft_runtime (the default), weft_jobs or weft_business. */
+  /** The role every connection must be: weft_runtime (default), weft_jobs, weft_business or weft_indexer. */
   role?: string;
   /** Longest wait for a connection, new or from a full pool. */
   connectionTimeoutMillis?: number;
@@ -476,12 +477,17 @@ export {
 export {
   type ContactCustomSettings,
   type ContactCustomView,
+  type ContactIndexField,
+  type ContactIndexMatch,
+  type ContactIndexMode,
   type CustomField,
   type CustomFieldAccess,
   customFieldAccess,
   publishContactFields,
   readContactCustomFields,
   readContactCustomSettings,
+  requestContactIndex,
+  searchContactIndex,
   setContactCustomValue,
 } from "./contact-custom.ts";
 export {

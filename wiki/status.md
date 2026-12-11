@@ -1,6 +1,6 @@
 # Status
 
-As of 2026-12-11, through S21. The work is split into slices, numbered S01 onwards. The current goal is the core plus a minimal Sales plugin.
+As of 2026-12-11, through S22. The work is split into slices, numbered S01 onwards. The current goal is the core plus a minimal Sales plugin.
 
 ## On `main`
 
@@ -29,6 +29,7 @@ As of 2026-12-11, through S21. The work is split into slices, numbered S01 onwar
 - **S19, Record history, undo, retention:** [`0020_record_history.sql`](../packages/core/migrations/0020_record_history.sql) adds record-scoped history, guarded inverse actions, owner-only audited actor search and bounded daily retention of facts, closed calls and receipts. Giulia can change Anna’s phone and undo it from her history.
 - **S20, Record-type contract:** [`0021_record_type_contract.sql`](../packages/core/migrations/0021_record_type_contract.sql) adds pinned, site-scoped records, additive schema versions and links. The owner can try the [Visita demo](../docs/site/content/docs/crm/record-types.mdx).
 - **S21, Custom fields:** [`0022_custom_fields.sql`](../packages/core/migrations/0022_custom_fields.sql) adds pinned contact values, an owner schema editor and history undo. Try the [Compleanno demo](../docs/site/content/docs/crm/contacts.mdx#custom-fields).
+- **S22, Async index builds:** Settings queues builds for text custom contact fields. The S04 worker builds searchable and unique indexes concurrently, keeps the previous active index on failure, and cleans up interrupted builds. Contacts offers exact search under company-wide field and name reads. The demo builds **Codice cliente**, searches duplicates, then resolves them and enables uniqueness. See [Decisions](./decisions.md#s22-builds-indexes-in-isolated-generations).
 
 ## Next
 

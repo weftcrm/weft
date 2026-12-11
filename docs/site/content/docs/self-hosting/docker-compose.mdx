@@ -94,3 +94,5 @@ For the S18 to S19 upgrade, stop the app and jobs worker while PostgreSQL stays 
 For the S19 to S20 upgrade, apply `0021_record_type_contract` before starting the S20 app. It adds the record contract and grants to existing companies. The existing history functions keep their signatures.
 
 For the S20 to S21 upgrade, apply `0022_custom_fields` before starting the S21 app. Existing contacts need no value backfill.
+
+For S22, the installer provisions the isolated index role and stores a separate password for the worker. Rerun the installer on an S21 database to apply migration 0023 and start the S22 worker with that role.

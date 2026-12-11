@@ -28,6 +28,8 @@ import {
 import { Blocks } from "../../ui/blocks";
 import { Input, Select } from "../../ui/input";
 import { Room } from "../../ui/room";
+import { contactCustomSettingsFor } from "./custom/read";
+import { ContactIndexSearchForm } from "./custom/search-form";
 import { type ContactList, readListFor, viewer } from "./read";
 
 export const dynamic = "force-dynamic";
@@ -203,7 +205,11 @@ export default async function ContactsPage({
   const query = (await searchParams) ?? {};
   const person = await viewer();
   const { filters, values } = readContactFilters(query, person?.id ?? "");
-  const list = person === undefined ? undefined : await readListFor(person, filters);
+  const [list, custom] = await Promise.all([
+    person === undefined ? undefined : readListFor(person, filters),
+    person === undefined ? null : contactCustomSettingsFor(person),
+  ]);
+  const indexedFields = custom?.indexes.filter((field) => field.active !== null) ?? [];
   return (
     <Room title={t("contacts.title")} intro={t("contacts.intro")}>
       {list === undefined ? (
@@ -222,6 +228,25 @@ export default async function ContactsPage({
               </a>
             </p>
           ) : null}
+          {custom === null || indexedFields.length === 0 ? null : (
+            <ContactIndexSearchForm
+              fields={indexedFields.map(({ id, label }) => ({ id, label }))}
+              limits={custom.limits}
+              labels={{
+                heading: t("custom.index.search.heading"),
+                hint: t("custom.index.search.hint", { max: custom.indexLimits.results }),
+                field: t("custom.index.search.field"),
+                value: t("custom.index.search.value"),
+                button: t("custom.index.search.button"),
+                size: t("records.byteCount", { max: custom.limits.dataBytes }),
+                unavailable: t("records.byteCountUnavailable", { max: custom.limits.dataBytes }),
+                empty: t("custom.index.search.empty"),
+                invalid: t("custom.answer.json"),
+                limit: t("custom.answer.limit"),
+                denied: t("custom.answer.denied"),
+              }}
+            />
+          )}
           <Filters t={t} values={values} sites={list.sites} statuses={list.statuses} />
           <ContactsList t={t} list={list} values={values} filters={filters} />
         </>

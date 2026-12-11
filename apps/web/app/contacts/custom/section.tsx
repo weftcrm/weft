@@ -3,11 +3,15 @@ import type { ContactCustomSettings, ContactCustomView } from "@weft/core";
 import type { Translate } from "../../../i18n/translate";
 import { errorKey } from "../../../lib/forms";
 import { JsonEditor } from "../../records/json-editor";
-import { publishContactFieldsAction, setCustomValueAction } from "./actions";
+import {
+  publishContactFieldsAction,
+  requestContactIndexAction,
+  setCustomValueAction,
+} from "./actions";
 
 function Answer({ t, value }: { t: Translate; value: unknown }) {
   const answer = errorKey(
-    ["saved", "denied", "json", "schema", "data", "limit", "non_additive"],
+    ["saved", "denied", "json", "schema", "data", "limit", "non_additive", "duplicate"],
     value,
   );
   return answer === undefined ? null : (
@@ -59,6 +63,70 @@ export function CustomFieldSettings({
           {t("custom.publish")}
         </button>
       </form>
+    </section>
+  );
+}
+
+export function ContactIndexSettings({
+  t,
+  view,
+  answer,
+}: {
+  t: Translate;
+  view: ContactCustomSettings;
+  answer: unknown;
+}) {
+  if (view.indexes.length === 0) return null;
+  const message = errorKey(["requested", "limit", "denied"], answer);
+  return (
+    <section
+      className="room__section"
+      id="contact-index-settings"
+      aria-labelledby="contact-index-heading"
+    >
+      <h2 className="room__heading" id="contact-index-heading">
+        {t("custom.index.heading")}
+      </h2>
+      <p>{t("custom.index.hint", view.indexLimits)}</p>
+      {message === undefined ? null : (
+        <p role={message === "requested" ? "status" : "alert"}>
+          {t(`custom.index.answer.${message}`)}
+        </p>
+      )}
+      <p>
+        <a href="/settings#contact-index-settings">{t("custom.index.refresh")}</a>
+      </p>
+      <ul className="list">
+        {view.indexes.map((field) => (
+          <li key={field.id}>
+            <strong>{field.label}</strong>
+            <p>{t(`custom.index.active.${field.active ?? "none"}`)}</p>
+            {field.state === null ? null : (
+              <p>
+                {t(`custom.index.state.${field.state}`, {
+                  mode: t(`custom.index.mode.${field.pending ?? field.active ?? "search"}`),
+                })}
+              </p>
+            )}
+            {field.reason === null ? null : <p>{t(`custom.index.reason.${field.reason}`)}</p>}
+            {field.state === "queued" || field.state === "building" ? null : (
+              <form className="form" action={requestContactIndexAction}>
+                <input type="hidden" name="field" value={field.id} />
+                <label>
+                  {t("custom.index.modeLabel", { field: field.label })}
+                  <select name="mode" defaultValue={field.active ?? "search"}>
+                    <option value="search">{t("custom.index.mode.search")}</option>
+                    <option value="unique">{t("custom.index.mode.unique")}</option>
+                  </select>
+                </label>
+                <button className="button" type="submit">
+                  {t("custom.index.request", { field: field.label })}
+                </button>
+              </form>
+            )}
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }

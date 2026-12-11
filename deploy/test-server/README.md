@@ -45,7 +45,7 @@ The install:
 2. checks the free disk, and refuses before it starts anything when the disk has less free space than the cap: 5 GB on a new install, or the cap read from the database on a later run (the larger cap the owner authorised). An earlier run that stopped part way is taken up again: with no database yet, or a database before migration 0014, the cap is 5 GB;
 3. writes the settings to `/opt/weft/weft.env`, readable by root only, with new random database passwords, `WEFT_AUTH_SECRET`, `WEFT_EDGE_SECRET` and a new `WEFT_COMPANY_ID`. A later run keeps every value already there. No value is printed;
 4. builds the app's image, then removes the build cache and the image it replaces, which would count in the disk cap;
-5. starts PostgreSQL, creates the four roles and the database (`provision`), sets the roles' passwords, applies the migrations (`migrate`) and loads the test fixture, the example company "Bottega Esempio" (`load-fixture`). Loading it again keeps the company and its installation;
+5. starts PostgreSQL, creates the five roles and the database (`provision`), sets the roles' passwords, applies the migrations (`migrate`) and loads the test fixture, the example company "Bottega Esempio" (`load-fixture`). Loading it again keeps the company and its installation;
 6. marks the disk budget as managed, pulls the edge's image and creates the containers and volumes of the app and the edge without starting them, installs the systemd timer `weft-disk.timer`, and records a first disk measurement. If it fails, the install stops: on a new install nothing else starts; on an upgrade, the app and the edge that ran before keep running as they were;
 7. starts the app, measures again once it is ready, and only then starts the edge. If that measurement fails, the install stops before it starts or restarts the edge;
 8. checks that the app answers 403 to a request that bypasses the edge.
@@ -142,7 +142,8 @@ Never print this file, and never copy a value out of it. It has one format, whic
 | Name                                                                                              | What it is                                      | Written by                    |
 | ------------------------------------------------------------------------------------------------- | ----------------------------------------------- | ----------------------------- |
 | `POSTGRES_PASSWORD`                                                                               | the database superuser's password               | the install                   |
-| `WEFT_MIGRATOR_PASSWORD`, `WEFT_RUNTIME_PASSWORD`, `WEFT_BUSINESS_PASSWORD`, `WEFT_JOBS_PASSWORD` | the passwords of Weft's four roles              | the install                   |
+| `WEFT_MIGRATOR_PASSWORD`, `WEFT_RUNTIME_PASSWORD`, `WEFT_BUSINESS_PASSWORD`, `WEFT_JOBS_PASSWORD` | the ordinary role passwords                     | the install                   |
+| `WEFT_INDEXER_PASSWORD`                                                                           | the indexer role password                       | the install                   |
 | `WEFT_AUTH_SECRET`                                                                                | signs sessions; changing it signs everyone out  | the install                   |
 | `WEFT_EDGE_SECRET`                                                                                | the secret the edge adds to every request (S12) | the install                   |
 | `WEFT_COMPANY_ID`                                                                                 | the company of this instance; not a secret      | the install                   |

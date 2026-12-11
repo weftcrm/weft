@@ -18,6 +18,7 @@
 import type pg from "pg";
 import { COMPANY_SETTING } from "./context.ts";
 import { INTENDED_GRANTS } from "./grants.ts";
+import { INDEXER_ROLE } from "./roles.ts";
 
 type Queryable = Pick<pg.ClientBase, "query">;
 
@@ -61,7 +62,19 @@ const SESSION_FACTS = `
                 where m.member = r.oid order by 1) as member_of,
          (select count(*)::int from pg_catalog.pg_shdepend d
            where d.refclassid = 'pg_catalog.pg_authid'::pg_catalog.regclass
-             and d.refobjid = r.oid and d.deptype = 'o') as owned,
+             and d.refobjid = r.oid and d.deptype = 'o'
+             and not ($1 and d.classid = 'pg_catalog.pg_class'::regclass and (
+               (d.dbid <> 0 and d.dbid <> (select oid from pg_catalog.pg_database
+                    where datname = current_database()) and exists (
+                 select from pg_catalog.pg_database db join pg_catalog.pg_roles a on a.oid = db.datdba
+                   where db.oid = d.dbid and a.rolname = 'weft_migrator'
+               ) and (select count(*) from pg_catalog.pg_shdepend owned
+                 where owned.refclassid = d.refclassid and owned.refobjid = d.refobjid
+                   and owned.dbid = d.dbid and owned.deptype = 'o') = 1) or (d.dbid = (select oid from pg_catalog.pg_database where datname = current_database())
+                 and d.objid = coalesce((select c.oid from pg_catalog.pg_class c
+                   join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+                   where c.relname = 'keys' and c.relkind = 'r' and n.nspname = 'weft_index'),0::oid))
+             ))) as owned,
          pg_catalog.has_database_privilege(pg_catalog.current_database(), 'CREATE') as create_schema,
          pg_catalog.has_database_privilege(pg_catalog.current_database(), 'TEMPORARY') as create_temp,
          array(select n.nspname::text from pg_catalog.pg_namespace n
@@ -160,7 +173,7 @@ export async function sessionGrants(db: Queryable): Promise<SessionGrant[]> {
 
 /** What makes this connection unsafe for `role`, or nothing. */
 export async function runtimeConnectionProblems(db: Queryable, role: string): Promise<string[]> {
-  const result = await db.query<SessionFacts>(SESSION_FACTS);
+  const result = await db.query<SessionFacts>(SESSION_FACTS, [role === INDEXER_ROLE]);
   const facts = result.rows[0];
   if (facts === undefined) return ["the session could not be inspected"];
   const problems: string[] = [];
@@ -188,13 +201,17 @@ export async function runtimeConnectionProblems(db: Queryable, role: string): Pr
   }
   if (facts.create_schema) problems.push("the role can create schemas in the database");
   if (facts.create_temp) problems.push("the role can create temporary tables");
-  if (facts.create_in.length > 0) {
-    problems.push(`the role can create objects in schema ${facts.create_in.join(", ")}`);
+  const createIn = facts.create_in.filter(
+    (schema) => schema !== "weft_index" || role !== INDEXER_ROLE,
+  );
+  if (createIn.length > 0) {
+    problems.push(`the role can create objects in schema ${createIn.join(", ")}`);
   }
 
   const intended = new Set(INTENDED_GRANTS[role] ?? []);
   for (const held of await sessionGrants(db)) {
     if (held.public) problems.push(`PUBLIC holds ${held.grant}, which no migration grants`);
+    else if (role === INDEXER_ROLE && held.grant.startsWith("table weft_index.keys: ")) continue;
     else if (held.grantable) problems.push(`the role holds ${held.grant} with grant option`);
     else if (!intended.has(held.grant)) {
       problems.push(`the role holds ${held.grant}, which no migration grants`);

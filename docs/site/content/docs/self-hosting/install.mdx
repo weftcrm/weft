@@ -1,6 +1,6 @@
 ---
 title: Install Weft
-description: Requirements, the four database roles, the settings, and the commands that set up the database, the company and its first owner, the disk cap, the app behind its edge proxy, and the work command.
+description: Requirements, the database roles, the settings, and the commands that set up the database, the company and its first owner, the disk cap, the app behind its edge proxy, and the work command.
 ---
 
 # Install Weft
@@ -17,14 +17,15 @@ The `work` command, which sends mail, also needs an SMTP server (see [The work c
 
 ## Database roles
 
-Weft creates four PostgreSQL roles. None is a superuser, and none can bypass row-level security, create databases or create roles.
+Weft creates five PostgreSQL roles. None is a superuser, and none can bypass row-level security, create databases or create roles.
 
 | Role            | Used by                                       | What it may do                                                    |
 | --------------- | --------------------------------------------- | ----------------------------------------------------------------- |
-| `weft_migrator` | `pnpm db:migrate`                             | owns the database and everything in it; applies the migrations    |
+| `weft_migrator` | `pnpm db:migrate`                             | owns the database and business objects; applies migrations    |
 | `weft_runtime`  | the app, for sign-in and setup                | only what the migrations grant it, row by row                     |
 | `weft_jobs`     | the `work` command                            | only what the migrations grant it, row by row                     |
-| `weft_business` | the app, for the data of the signed-in person | no table at all: only functions that answer for that one person   |
+| `weft_business` | the app, for the data of the signed-in person | functions that answer for that one person |
+| `weft_indexer` | the `work` command, for index builds | owns the disposable build table and its indexes |
 
 The roles are created without passwords. On a server that does not trust local connections, set their passwords yourself before you connect as them.
 
@@ -60,6 +61,7 @@ Without `WEFT_AUTH_SECRET` and `WEFT_BASE_URL`, nobody can sign in.
 **For the `work` command:**
 
 - `WEFT_JOBS_DATABASE_URL`: a connection as `weft_jobs`.
+- `WEFT_INDEXER_DATABASE_URL`: a separate connection to the same database as `weft_indexer`.
 - `WEFT_COMPANY_ID`: the same company.
 - `WEFT_AUTH_SECRET`: the same secret as the app, to write the password reset links.
 - `WEFT_SMTP_HOST`, `WEFT_SMTP_PORT`, `WEFT_SMTP_USER`, `WEFT_SMTP_PASSWORD`: the mail server. Ports 465 and 2465 use TLS from the start. Any other port must offer STARTTLS, except a server on the same machine (`localhost`, `127.0.0.1` or `::1`), which is reached without TLS.
@@ -71,7 +73,7 @@ Without `WEFT_AUTH_SECRET` and `WEFT_BASE_URL`, nobody can sign in.
 From the repository:
 
 1. Install the dependencies with `pnpm install`.
-2. Run `pnpm db:provision`. It creates the four roles and the database, or checks the ones that exist. On roles that exist, it sets their attributes back to the ones above. It refuses, before changing anything, a role it should not reuse: for example one that is a member of another role, or a runtime role that owns something. It never repairs such a role: look at it yourself. On success it prints the names of the roles and of the database.
+2. Run `pnpm db:provision`. It creates the roles and the database, or checks the ones that exist. On roles that exist, it sets their attributes back to the ones above. It refuses, before changing anything, a role it should not reuse: for example one that is a member of another role, or a runtime role that owns something. It never repairs such a role: look at it yourself. On success it prints the names of the roles and of the database.
 3. Run `pnpm db:migrate`. It applies the migrations in order, each in its own transaction, and refuses a database with migrations it does not know. It prints how many migrations are applied.
 
 Always run `pnpm db:provision` **before** `pnpm db:migrate`, on a new install and on every upgrade: a newer version may need a role that does not exist yet. Both commands can run again safely.
@@ -155,7 +157,7 @@ On a developer machine (`WEFT_BASE_URL` is `http://localhost` or `http://127.0.0
 
 ## The work command
 
-`work` runs the background jobs and sends the mail: password reset links and notices of blocked accounts. Without it, none of that mail is sent. Run it next to the app, from `packages/core`:
+`work` runs background jobs, including custom field index builds, and sends password reset links and lockout notices. Without it, none of that mail is sent. Run it next to the app, from `packages/core`:
 
 ```sh
 node src/cli.ts work
@@ -175,3 +177,5 @@ For the S18 to S19 upgrade, stop the app and jobs worker while PostgreSQL stays 
 For the S19 to S20 upgrade, apply `0021_record_type_contract` before starting the S20 app. It adds the record contract and grants to existing companies. The existing history functions keep their signatures.
 
 For the S20 to S21 upgrade, apply `0022_custom_fields` before starting the S21 app. Existing contacts need no value backfill.
+
+For the S21 to S22 upgrade, run provisioning again before applying `0023_async_index_builds`. Set the new indexer password and give its connection URL to the S22 worker. Migration 0023 keeps the S21 app's business role grants and query signatures. Start the S22 worker before requesting indexes from the S22 app.
