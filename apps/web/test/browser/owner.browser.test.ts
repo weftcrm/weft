@@ -45,6 +45,7 @@
 //   what a failing matcher prints.
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { request as httpRequest } from "node:http";
 import { fileURLToPath } from "node:url";
 import {
   type Browser,
@@ -462,6 +463,74 @@ async function signInAs(page: Page, email: string, password: string): Promise<vo
   await page.getByLabel("Email").fill(email);
   await typeQuietly(page.getByLabel("Password", { exact: true }), password);
   await page.getByRole("button", { name: "Accedi" }).click();
+}
+
+/**
+ * Sends 8,454,145 bytes, one past the upload cap plus its overhead, and does
+ * not end the body. The server must answer before any further byte is written.
+ */
+function pausedOversizedUpload(
+  contactId: string,
+  cookie: string,
+): Promise<{ status: number; location: string }> {
+  const target = new URL(ORIGIN);
+  const cap = 8_454_145;
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const req = httpRequest(
+      {
+        protocol: target.protocol,
+        hostname: target.hostname,
+        port: target.port,
+        path: `/contacts/${contactId}/files`,
+        method: "POST",
+        headers: {
+          host: target.host,
+          origin: ORIGIN,
+          cookie,
+          "content-type": "multipart/form-data; boundary=weftS23bound",
+        },
+      },
+      (response) => {
+        response.resume();
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve({
+          status: response.statusCode ?? 0,
+          location: String(response.headers.location ?? ""),
+        });
+        req.destroy();
+      },
+    );
+    timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      req.destroy();
+      reject(new Error("the upload was not refused before the rest of the body"));
+    }, 20_000);
+    req.on("error", (error: NodeJS.ErrnoException) => {
+      if (settled || error.code === "ECONNRESET") return;
+      settled = true;
+      clearTimeout(timer);
+      reject(error);
+    });
+    const chunk = Buffer.alloc(64 * 1024);
+    let sent = 0;
+    const pump = () => {
+      while (sent < cap) {
+        const size = Math.min(chunk.length, cap - sent);
+        sent += size;
+        const more = req.write(size === chunk.length ? chunk : chunk.subarray(0, size));
+        if (!more) {
+          req.once("drain", pump);
+          return;
+        }
+      }
+    };
+    pump();
+  });
 }
 
 /** Whether anything answers HTTP on `port`. */
@@ -1728,7 +1797,7 @@ test.describe("contacts in a real browser", () => {
   test("demo: Giulia attaches a PDF to Anna, downloads it, and an oversized upload is refused", async ({
     page,
   }) => {
-    test.setTimeout(120_000);
+    test.setTimeout(180_000);
     if (giuliaState === undefined) throw new Error("Missing salesperson session fixture");
     await page.context().addCookies(giuliaState.cookies);
     await page.goto("/contacts");
@@ -1749,41 +1818,45 @@ test.describe("contacts in a real browser", () => {
     ).toBeVisible();
     await expect(files.getByRole("link", { name: "Link di download", exact: true })).toBeVisible();
 
-    const downloaded = await page.evaluate(async () => {
-      const link = document.querySelector("#files a");
-      if (!(link instanceof HTMLAnchorElement)) {
-        return { status: 0, head: "", type: "", disposition: "", sniff: "" };
-      }
-      const url = new URL(link.href);
-      sessionStorage.setItem("weft-file-href", link.href);
-      const body = new URLSearchParams({
-        contact: url.searchParams.get("contact") ?? "",
-        file: url.searchParams.get("file") ?? "",
-        token: url.hash.slice(1),
-      });
-      const response = await fetch("/files/c/download", {
-        method: "POST",
-        headers: { "content-type": "application/x-www-form-urlencoded" },
-        body,
-      });
-      const bytes = new Uint8Array(await response.arrayBuffer());
-      let head = "";
-      for (const byte of bytes.slice(0, 4)) head += String.fromCharCode(byte);
-      return {
-        status: response.status,
-        head,
-        type: response.headers.get("content-type") ?? "",
-        disposition: response.headers.get("content-disposition") ?? "",
-        sniff: response.headers.get("x-content-type-options") ?? "",
-      };
-    });
-    expect(downloaded.status).toBe(200);
-    expect(downloaded.head).toBe("%PDF");
-    expect(downloaded.type).toContain("application/pdf");
-    expect(downloaded.disposition.startsWith("attachment")).toBe(true);
-    expect(downloaded.sniff).toBe("nosniff");
-
     const contactUrl = page.url();
+    const contactId = new URL(contactUrl).pathname.split("/").at(-1) ?? "";
+    if (!/^[0-9a-f-]{36}$/.test(contactId)) throw new Error("the contact page has no id");
+    const saved = await page.evaluate(() => {
+      const link = document.querySelector("#files a");
+      if (!(link instanceof HTMLAnchorElement) || link.href === "") return false;
+      sessionStorage.setItem("weft-file-href", link.href);
+      return true;
+    });
+    expect(saved).toBe(true);
+    const readyForm = async () => {
+      try {
+        await page.waitForFunction(() => location.pathname === "/files/c");
+        await expect(page.getByRole("button", { name: "Scarica", exact: true })).toBeEnabled();
+      } catch {
+        throw new Error("the download form did not become ready");
+      }
+    };
+    const postedDownload = () =>
+      page.waitForResponse(
+        (response) =>
+          new URL(response.url()).pathname === "/files/c/download" &&
+          response.request().method() === "POST",
+      );
+    await page.getByRole("link", { name: "Link di download", exact: true }).click();
+    await readyForm();
+    const pendingDownload = postedDownload();
+    await page.getByRole("button", { name: "Scarica", exact: true }).click();
+    const downloaded = await pendingDownload;
+    expect(downloaded.status()).toBe(200);
+    expect(
+      Buffer.from(await downloaded.body())
+        .subarray(0, 4)
+        .toString("utf8"),
+    ).toBe("%PDF");
+    expect(downloaded.headers()["content-type"] ?? "").toContain("application/pdf");
+    expect((downloaded.headers()["content-disposition"] ?? "").startsWith("attachment")).toBe(true);
+    expect(downloaded.headers()["x-content-type-options"]).toBe("nosniff");
+
     if (marcoState === undefined) throw new Error("Missing owner session fixture");
     await page.context().clearCookies();
     await page.context().addCookies(marcoState.cookies);
@@ -1793,26 +1866,35 @@ test.describe("contacts in a real browser", () => {
     await expect(
       ownerFiles.getByText("Il link di download è stato revocato.", { exact: true }),
     ).toBeVisible();
-    const refused = await page.evaluate(async () => {
+    const opened = await page.evaluate(() => {
       const stored = sessionStorage.getItem("weft-file-href");
-      if (stored === null) return { status: 0, body: "" };
-      const url = new URL(stored);
-      const body = new URLSearchParams({
-        contact: url.searchParams.get("contact") ?? "",
-        file: url.searchParams.get("file") ?? "",
-        token: url.hash.slice(1),
-      });
-      const response = await fetch("/files/c/download", {
-        method: "POST",
-        headers: { "content-type": "application/x-www-form-urlencoded" },
-        body,
-      });
-      return { status: response.status, body: await response.text() };
+      if (stored === null || stored === "") return false;
+      window.location.assign(stored);
+      return true;
     });
-    expect(refused.status).toBe(404);
-    expect(refused.body).toBe("Not found.");
+    if (!opened) throw new Error("the download form did not become ready");
+    await readyForm();
+    const pendingRevoked = postedDownload();
+    await page.getByRole("button", { name: "Scarica", exact: true }).click();
+    const refused = await pendingRevoked;
+    expect(refused.status()).toBe(404);
+    expect(await refused.text()).toBe("Not found.");
 
+    const openedAgain = await page.evaluate(() => {
+      const stored = sessionStorage.getItem("weft-file-href");
+      if (stored === null || stored === "") return false;
+      window.location.assign(stored);
+      return true;
+    });
+    if (!openedAgain) throw new Error("the download form did not become ready");
+    await readyForm();
     await page.context().clearCookies();
+    const pendingSignedOut = postedDownload();
+    await page.getByRole("button", { name: "Scarica", exact: true }).click();
+    const signedOut = await pendingSignedOut;
+    expect(signedOut.status()).toBe(404);
+    expect(await signedOut.text()).toBe("Not found.");
+
     await page.context().addCookies(giuliaState.cookies);
     await page.goto(contactUrl);
     const again = page.getByRole("region", { name: "File" });
@@ -1827,5 +1909,11 @@ test.describe("contacts in a real browser", () => {
     await expect(
       again.getByText("Questo file è più grande di 8 MB.", { exact: true }),
     ).toBeVisible();
+
+    const jar = await page.context().cookies();
+    const cookie = jar.map((item) => `${item.name}=${item.value}`).join("; ");
+    const paused = await pausedOversizedUpload(contactId, cookie);
+    expect(paused.status).toBe(303);
+    expect(paused.location.includes("fileError=file_big")).toBe(true);
   });
 });

@@ -16,7 +16,8 @@ import { sameOrigin } from "../../../../lib/access";
 import { AuthConfigError, authSettings } from "../../../../lib/auth";
 import { instanceCompanyId } from "../../../../lib/company";
 import { contactPath } from "../../../../lib/contacts";
-import { businessPool } from "../../../../lib/database";
+import { businessPool, runtimePool } from "../../../../lib/database";
+import { edgeRefusal, edgeSecret, throughEdge } from "../../../../lib/edge";
 import { contactFileError, fileId, streamOf } from "../../../../lib/files";
 import { logEvent } from "../../../../lib/log";
 import { ForbiddenError, requirePerson } from "../../../../lib/visitor";
@@ -52,6 +53,14 @@ export async function POST(
   if (!sameOrigin(request.headers, origin)) {
     return new Response(null, { status: 403, headers: NOT_STORE });
   }
+  let secret: string | undefined;
+  try {
+    secret = edgeSecret();
+  } catch (error) {
+    logEvent("proxy.edge-unconfigured", error);
+    return new Response(null, { status: 503, headers: NOT_STORE });
+  }
+  if (!throughEdge(request.headers, secret)) return edgeRefusal();
   const { id } = await context.params;
   const contact = fileId(id);
   if (contact === undefined) return redirectTo(origin, "/contacts");
@@ -70,11 +79,12 @@ export async function POST(
     throw error;
   }
 
+  const runtime = runtimePool();
   const pool = businessPool();
   const companyId = instanceCompanyId();
   const refused = (error: string) =>
     redirectTo(origin, `${contactPath(contact)}?fileError=${error}#files`);
-  if (pool === undefined || companyId === undefined) {
+  if (runtime === undefined || pool === undefined || companyId === undefined) {
     logEvent("contacts.unavailable");
     return refused("unavailable");
   }
@@ -91,7 +101,7 @@ export async function POST(
         contentLength: contentLengthOf(request.headers),
       },
     );
-    await attachContactFile(pool, companyId, actor, contact, stored);
+    await attachContactFile(runtime, pool, companyId, actor, contact, stored);
   } catch (caught) {
     return refused(contactFileError(caught));
   }

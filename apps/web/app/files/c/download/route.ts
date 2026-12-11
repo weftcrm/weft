@@ -9,6 +9,7 @@ import { sameOrigin } from "../../../../lib/access";
 import { AuthConfigError, authSettings } from "../../../../lib/auth";
 import { instanceCompanyId } from "../../../../lib/company";
 import { businessPool } from "../../../../lib/database";
+import { edgeRefusal, edgeSecret, throughEdge } from "../../../../lib/edge";
 import { logEvent } from "../../../../lib/log";
 import { ForbiddenError, requirePerson } from "../../../../lib/visitor";
 
@@ -29,6 +30,33 @@ function missing(): Response {
   });
 }
 
+async function readUrlForm(request: NextRequest): Promise<URLSearchParams | undefined> {
+  const body = request.body;
+  if (body === null) return undefined;
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const step = await reader.read();
+      if (step.done) break;
+      const value = step.value;
+      if (value === undefined || value.byteLength === 0) continue;
+      if (!Number.isSafeInteger(value.byteLength) || value.byteLength > FORM_CAP - total) {
+        return undefined;
+      }
+      total += value.byteLength;
+      chunks.push(value);
+    }
+  } catch {
+    return undefined;
+  } finally {
+    reader.releaseLock();
+  }
+  if (total > FORM_CAP) return undefined;
+  return new URLSearchParams(Buffer.concat(chunks).toString("utf8"));
+}
+
 function contentLengthOf(headers: Headers): number | null {
   const raw = headers.get("content-length");
   if (raw === null || !/^\d+$/.test(raw)) return null;
@@ -47,23 +75,24 @@ export async function POST(request: NextRequest): Promise<Response> {
   if (!sameOrigin(request.headers, origin)) {
     return new Response(null, { status: 403, headers: NOT_STORE });
   }
+  let secret: string | undefined;
+  try {
+    secret = edgeSecret();
+  } catch (error) {
+    logEvent("proxy.edge-unconfigured", error);
+    return new Response(null, { status: 503, headers: NOT_STORE });
+  }
+  if (!throughEdge(request.headers, secret)) return edgeRefusal();
   const length = contentLengthOf(request.headers);
   if (length !== null && length > FORM_CAP) return missing();
-  const contentType = request.headers.get("content-type") ?? "";
-  if (
-    !contentType.includes("application/x-www-form-urlencoded") &&
-    !contentType.includes("multipart/form-data")
-  ) {
-    return missing();
-  }
+  const contentType = (request.headers.get("content-type") ?? "").toLowerCase();
+  if (!contentType.startsWith("application/x-www-form-urlencoded")) return missing();
 
   let actor: Awaited<ReturnType<typeof requirePerson>>;
   try {
     actor = await requirePerson(request.headers);
   } catch (error) {
-    if (error instanceof ForbiddenError) {
-      return new Response(null, { status: 403, headers: NOT_STORE });
-    }
+    if (error instanceof ForbiddenError) return missing();
     if (error instanceof AuthConfigError) {
       logEvent("contacts.unavailable", error);
       return new Response(null, { status: 503, headers: NOT_STORE });
@@ -75,19 +104,11 @@ export async function POST(request: NextRequest): Promise<Response> {
   const companyId = instanceCompanyId();
   if (pool === undefined || companyId === undefined) return missing();
 
-  let form: FormData;
-  try {
-    form = await request.formData();
-  } catch (error) {
-    logEvent("contacts.failed", error);
-    return missing();
-  }
-  const contactValue = form.get("contact");
-  const fileValue = form.get("file");
-  const tokenValue = form.get("token");
-  const contact = typeof contactValue === "string" ? contactValue : "";
-  const file = typeof fileValue === "string" ? fileValue : "";
-  const token = typeof tokenValue === "string" ? tokenValue : "";
+  const form = await readUrlForm(request);
+  if (form === undefined) return missing();
+  const contact = form.get("contact") ?? "";
+  const file = form.get("file") ?? "";
+  const token = form.get("token") ?? "";
 
   try {
     const opened = await openContactFileDownload(

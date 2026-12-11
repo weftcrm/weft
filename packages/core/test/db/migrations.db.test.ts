@@ -30,6 +30,7 @@ const SHIPPED = [
   "0022_custom_fields",
   "0023_async_index_builds",
   "0024_files",
+  "0025_file_grants",
 ];
 
 const databases: TestDatabase[] = [];

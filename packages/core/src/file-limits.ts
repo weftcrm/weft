@@ -23,6 +23,8 @@ export const FILE_LIMITS = Object.freeze({
   uploadOverhead: 65_536,
   /** Bytes of preamble or part headers before the body is refused. */
   headerCap: 8_192,
+  /** Live download links on one file. The list shows this many, newest first. */
+  maxActiveLinks: 20,
 });
 
 export const FILE_MEDIA_TYPES = Object.freeze([
@@ -40,7 +42,8 @@ export type FileProblem =
   | "type"
   | "name"
   | "empty"
-  | "malformed";
+  | "malformed"
+  | "links";
 
 /** The upload is not one Weft stores. The message is a fixed label, never the bytes. */
 export class FileInputError extends Error {

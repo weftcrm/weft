@@ -38,9 +38,7 @@ function sha256Bytes(value: unknown): Buffer {
 
 const FILE_ADDED_ACTION: ActionDef<{
   file: string;
-  sha256: string;
-  byteSize: number;
-  mediaType: string;
+  upload: string;
   displayName: string;
 }> = {
   id: FILE_ADDED,
@@ -50,7 +48,7 @@ const FILE_ADDED_ACTION: ActionDef<{
   undo: { kind: "inverse", action: FILE_REMOVED_REF },
   content: { keepDays: 365 },
   statements: {
-    add: "select weft.contact_file_add($1, $2, $3, $4, $5, $6, $7) as previous",
+    add: "select weft.contact_file_add($1, $2, $3, $4, $5) as previous",
   },
   async run(data, call) {
     const input = call.input;
@@ -58,9 +56,7 @@ const FILE_ADDED_ACTION: ActionDef<{
       call.callId,
       call.target.id,
       input.file,
-      sha256Bytes(input.sha256),
-      input.byteSize,
-      input.mediaType,
+      input.upload,
       input.displayName,
     ]);
     const previous = result.rows[0]?.previous;

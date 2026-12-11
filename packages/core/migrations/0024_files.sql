@@ -14,7 +14,10 @@ create table weft.files (
   added_at timestamptz not null default clock_timestamp(),
   removed_at timestamptz,
   retain_until timestamptz,
+  published_at timestamptz,
+  revision bigint not null default 1,
   constraint files_company_id_id_key unique (company_id, id),
+  constraint files_revision check (revision >= 1),
   constraint files_contact foreign key (company_id, contact_id)
     references weft.contacts (company_id, id),
   constraint files_sha256 check (octet_length(sha256) = 32),
@@ -33,7 +36,7 @@ create table weft.files (
 );
 
 create index files_live_contact on weft.files (company_id, contact_id, added_at desc, id desc)
-  where removed_at is null;
+  where removed_at is null and published_at is not null;
 create index files_sha256 on weft.files (company_id, sha256);
 create index files_retention on weft.files (company_id, retain_until, id)
   where removed_at is not null;
@@ -55,6 +58,9 @@ create table weft.file_capabilities (
 );
 
 create index file_capabilities_file on weft.file_capabilities (company_id, file_id);
+create index file_capabilities_active on weft.file_capabilities
+  (company_id, file_id, created_at desc, id desc)
+  where revoked_at is null;
 
 create table weft.file_byte_drops (
   company_id uuid not null,
@@ -74,6 +80,25 @@ create policy files_tenant on weft.files
 alter table weft.file_capabilities enable row level security;
 alter table weft.file_capabilities force row level security;
 create policy file_capabilities_tenant on weft.file_capabilities
+  using (company_id = weft.current_company_id())
+  with check (company_id = weft.current_company_id());
+
+create table weft.file_uploads (
+  company_id uuid not null,
+  id uuid not null default gen_random_uuid() primary key,
+  sha256 bytea not null,
+  byte_size bigint not null,
+  media_type text not null,
+  created_at timestamptz not null default clock_timestamp(),
+  constraint file_uploads_company_id_id_key unique (company_id, id),
+  constraint file_uploads_sha256 check (octet_length(sha256) = 32),
+  constraint file_uploads_byte_size check (byte_size > 0 and byte_size <= 8388608),
+  constraint file_uploads_media_type check (media_type in ('application/pdf', 'image/jpeg', 'image/png'))
+);
+
+alter table weft.file_uploads enable row level security;
+alter table weft.file_uploads force row level security;
+create policy file_uploads_tenant on weft.file_uploads
   using (company_id = weft.current_company_id())
   with check (company_id = weft.current_company_id());
 
@@ -190,11 +215,12 @@ create function weft.file_limits()
     capability_days integer,
     name_max integer,
     retention_days integer,
-    sweep_batch integer
+    sweep_batch integer,
+    max_active_links integer
   )
   language sql stable security definer set search_path = ''
   as $$
-    select 8388608::bigint, 10, 50, 7, 120, 365, 100
+    select 8388608::bigint, 10, 50, 7, 120, 365, 100, 20
   $$;
 
 create function weft.file_clean_name(p_name text) returns text
@@ -232,15 +258,29 @@ create function weft.files_limit_upload() returns trigger
     if new.media_type not in ('application/pdf', 'image/jpeg', 'image/png') then
       raise exception 'this file type is not allowed' using errcode = 'WFF04';
     end if;
+    if new.published_at is null then
+      return new;
+    end if;
     if (
       select count(*)
         from weft.files f
        where f.contact_id = new.contact_id
          and f.removed_at is null
+         and f.published_at is not null
     ) >= 10 then
       raise exception 'too many files on this record' using errcode = 'WFF02';
     end if;
-    if (select count(*) from weft.files f where f.removed_at is null) >= 50 then
+    if (
+      select count(*)
+        from weft.files f
+        join weft.contacts c on c.company_id = f.company_id and c.id = f.contact_id
+       where f.removed_at is null
+         and f.published_at is not null
+         and c.merged_into is null
+         and 'files' = any (
+           weft.visible_fields(new.added_by, 'contact', c.id, array[c.site_id], c.assignee)
+         )
+    ) >= 50 then
       raise exception 'too many files in this company' using errcode = 'WFF03';
     end if;
     return new;
@@ -250,6 +290,69 @@ create function weft.files_limit_upload() returns trigger
 create trigger files_limit_upload
   before insert on weft.files
   for each row execute function weft.files_limit_upload();
+
+-- A missing contact and a hidden contact both call visible_fields, then both
+-- raise the same absence. Scope "all" must not treat a missing row as readable.
+create function weft.file_contact_readable(p_person uuid, p_contact uuid) returns void
+  language plpgsql stable security definer set search_path = ''
+  as $$
+  declare
+    row_site uuid;
+    row_assignee uuid;
+    row_merged uuid;
+    present boolean;
+    allowed boolean;
+  begin
+    select c.site_id, c.assignee, c.merged_into
+      into row_site, row_assignee, row_merged
+      from weft.contacts c
+     where c.id = p_contact;
+    present := found and row_merged is null;
+    allowed := 'files' = any (
+      weft.visible_fields(
+        p_person,
+        'contact',
+        p_contact,
+        case when present then array[row_site] else null::uuid[] end,
+        case when present then row_assignee else null end
+      )
+    );
+    if not present or not allowed then
+      raise exception 'the contact does not exist' using errcode = 'P0002';
+    end if;
+  end
+  $$;
+
+-- Published files the person can read. Unpublished rows are outside the cap.
+create function weft.file_quota_block(p_person uuid, p_contact uuid) returns void
+  language plpgsql stable security definer set search_path = ''
+  as $$
+  declare
+    contact_count integer;
+    company_count integer;
+  begin
+    select count(*)::integer into contact_count
+      from weft.files f
+     where f.contact_id = p_contact
+       and f.removed_at is null
+       and f.published_at is not null;
+    if contact_count >= 10 then
+      raise exception 'too many files on this record' using errcode = 'WFF02';
+    end if;
+    select count(*)::integer into company_count
+      from weft.files f
+      join weft.contacts c on c.company_id = f.company_id and c.id = f.contact_id
+     where f.removed_at is null
+       and f.published_at is not null
+       and c.merged_into is null
+       and 'files' = any (
+         weft.visible_fields(p_person, 'contact', c.id, array[c.site_id], c.assignee)
+       );
+    if company_count >= 50 then
+      raise exception 'too many files in this company' using errcode = 'WFF03';
+    end if;
+  end
+  $$;
 
 create function weft.contact_files_for(p_contact uuid)
   returns table (
@@ -261,25 +364,20 @@ create function weft.contact_files_for(p_contact uuid)
   )
   language plpgsql stable security definer set search_path = ''
   as $$
-  declare
-    viewer uuid;
-    visible text[];
   begin
     perform weft.require_company();
-    viewer := weft.require_full_person();
-    select weft.visible_fields(viewer, 'contact', c.id, array[c.site_id], c.assignee)
-      into visible
-      from weft.contacts c
-     where c.id = p_contact
-       and c.merged_into is null;
-    if not ('files' = any (coalesce(visible, '{}'))) then
-      return;
-    end if;
+    begin
+      perform weft.file_contact_readable(weft.require_full_person(), p_contact);
+    exception
+      when sqlstate 'P0002' then
+        return;
+    end;
     return query
       select f.id, f.byte_size, f.media_type, f.display_name, f.added_at
         from weft.files f
        where f.contact_id = p_contact
          and f.removed_at is null
+         and f.published_at is not null
        order by f.added_at desc, f.id desc
        limit 10;
   end
@@ -289,50 +387,41 @@ create function weft.contact_file_capabilities_for(p_contact uuid)
   returns table (id uuid, file_id uuid, expires_at timestamptz)
   language plpgsql stable security definer set search_path = ''
   as $$
-  declare
-    viewer uuid;
-    visible text[];
   begin
     perform weft.require_company();
-    viewer := weft.require_full_person();
-    select weft.visible_fields(viewer, 'contact', c.id, array[c.site_id], c.assignee)
-      into visible
-      from weft.contacts c
-     where c.id = p_contact
-       and c.merged_into is null;
-    if not ('files' = any (coalesce(visible, '{}'))) then
-      return;
-    end if;
+    begin
+      perform weft.file_contact_readable(weft.require_full_person(), p_contact);
+    exception
+      when sqlstate 'P0002' then
+        return;
+    end;
     return query
       select cap.id, cap.file_id, cap.expires_at
         from weft.file_capabilities cap
         join weft.files f on f.id = cap.file_id
        where f.contact_id = p_contact
          and f.removed_at is null
+         and f.published_at is not null
          and cap.revoked_at is null
          and cap.expires_at > pg_catalog.clock_timestamp()
-       order by cap.expires_at, cap.id
-       limit 50;
+       order by cap.created_at desc, cap.id desc
+       limit 20;
   end
   $$;
 
-create function weft.contact_file_add(
-  p_call uuid,
-  p_contact uuid,
-  p_file uuid,
+-- The row copies a receipt this upload stored. The caller cannot name a hash.
+create function weft.file_upload_store(
+  p_upload uuid,
   p_sha256 bytea,
   p_byte_size bigint,
-  p_media_type text,
-  p_display_name text
-) returns text[]
+  p_media_type text
+) returns void
   language plpgsql volatile security definer set search_path = ''
   as $$
   declare
-    company uuid := weft.team_effect(p_call, 'core.contact.file_added', 'contact', p_contact);
-    person uuid := weft.require_person();
-    cleaned text;
+    company uuid := weft.require_company();
   begin
-    if p_file is null
+    if p_upload is null
       or p_sha256 is null
       or pg_catalog.octet_length(p_sha256) <> 32 then
       raise exception 'file' using errcode = '22023';
@@ -346,28 +435,144 @@ create function weft.contact_file_add(
     if p_media_type not in ('application/pdf', 'image/jpeg', 'image/png') then
       raise exception 'this file type is not allowed' using errcode = 'WFF04';
     end if;
+    insert into weft.file_uploads (company_id, id, sha256, byte_size, media_type)
+    values (company, p_upload, p_sha256, p_byte_size, p_media_type);
+  end
+  $$;
+
+create function weft.file_upload_drop(p_upload uuid) returns void
+  language plpgsql volatile security definer set search_path = ''
+  as $$
+  declare
+    company uuid := weft.require_company();
+  begin
+    if p_upload is null then
+      return;
+    end if;
+    delete from weft.file_uploads u
+     where u.company_id = company
+       and u.id = p_upload;
+  end
+  $$;
+
+create function weft.contact_file_add(
+  p_call uuid,
+  p_contact uuid,
+  p_file uuid,
+  p_upload uuid,
+  p_display_name text
+) returns text[]
+  language plpgsql volatile security definer set search_path = ''
+  as $$
+  declare
+    person uuid;
+    company uuid;
+    cleaned text;
+    stored_sha bytea;
+    stored_size bigint;
+    stored_type text;
+  begin
+    if p_file is null or p_upload is null then
+      raise exception 'file' using errcode = '22023';
+    end if;
     cleaned := weft.file_clean_name(p_display_name);
-    if not exists (
-      select from weft.contacts c
-       where c.id = p_contact
-         and c.merged_into is null
-    ) then
-      raise exception 'the contact does not exist' using errcode = 'P0002';
+    person := weft.require_full_person();
+    perform weft.file_contact_readable(person, p_contact);
+    company := weft.team_effect(p_call, 'core.contact.file_added', 'contact', p_contact);
+    delete from weft.file_uploads u
+     where u.company_id = company
+       and u.id = p_upload
+    returning u.sha256, u.byte_size, u.media_type
+      into stored_sha, stored_size, stored_type;
+    if stored_sha is null then
+      raise exception 'file' using errcode = '22023';
     end if;
     perform pg_catalog.pg_advisory_xact_lock(
-      pg_catalog.hashtext(company::text || pg_catalog.encode(p_sha256, 'hex'))::bigint
+      pg_catalog.hashtext(company::text || pg_catalog.encode(stored_sha, 'hex'))::bigint
     );
     insert into weft.files (
       company_id, id, contact_id, sha256, byte_size, media_type, display_name, added_by
     ) values (
-      company, p_file, p_contact, p_sha256, p_byte_size, p_media_type, cleaned, person
+      company, p_file, p_contact, stored_sha, stored_size, stored_type, cleaned, person
     );
-    -- The fact keeps the file this call attached. A team change commits only
-    -- when that set is the body.
     update weft.team_effects e
        set previous = array[p_file::text]
      where e.id = p_call;
     return array[p_file::text];
+  end
+  $$;
+
+create function weft.file_publish(p_file uuid) returns void
+  language plpgsql volatile security definer set search_path = ''
+  as $$
+  declare
+    company uuid := weft.require_company();
+    item weft.files%rowtype;
+  begin
+    if p_file is null then
+      raise exception 'file' using errcode = '22023';
+    end if;
+    perform pg_catalog.pg_advisory_xact_lock(
+      pg_catalog.hashtext('weft.files.quota:' || company::text)
+    );
+    select f.* into item
+      from weft.files f
+     where f.company_id = company
+       and f.id = p_file
+     for update;
+    if not found or item.published_at is not null or item.removed_at is not null then
+      return;
+    end if;
+    perform weft.file_quota_block(item.added_by, item.contact_id);
+    update weft.files f
+       set published_at = pg_catalog.clock_timestamp()
+     where f.company_id = company
+       and f.id = p_file
+       and f.published_at is null
+       and f.removed_at is null;
+  end
+  $$;
+
+create function weft.file_abandon(p_file uuid) returns void
+  language plpgsql volatile security definer set search_path = ''
+  as $$
+  declare
+    company uuid := weft.require_company();
+  begin
+    if p_file is null then
+      return;
+    end if;
+    delete from weft.file_capabilities cap
+     using weft.files f
+     where f.company_id = company
+       and f.id = p_file
+       and f.published_at is null
+       and f.removed_at is null
+       and cap.company_id = f.company_id
+       and cap.file_id = f.id;
+    delete from weft.files f
+     where f.company_id = company
+       and f.id = p_file
+       and f.published_at is null
+       and f.removed_at is null;
+  end
+  $$;
+
+create function weft.file_unpublished(p_limit integer)
+  returns table (id uuid, sha256 bytea, byte_size bigint, added_at timestamptz)
+  language plpgsql stable security definer set search_path = ''
+  as $$
+  declare
+    batch integer := least(greatest(coalesce(p_limit, 100), 1), 100);
+  begin
+    perform weft.require_company();
+    return query
+      select f.id, f.sha256, f.byte_size, f.added_at
+        from weft.files f
+       where f.published_at is null
+         and f.removed_at is null
+       order by f.added_at, f.id
+       limit batch;
   end
   $$;
 
@@ -376,20 +581,24 @@ create function weft.contact_file_remove(p_call uuid, p_contact uuid, p_file uui
   language plpgsql volatile security definer set search_path = ''
   as $$
   declare
-    company uuid := weft.team_effect(p_call, 'core.contact.file_removed', 'contact', p_contact);
+    person uuid;
+    company uuid;
   begin
+    if p_file is null then
+      raise exception 'file' using errcode = '22023';
+    end if;
+    person := weft.require_full_person();
+    perform weft.file_contact_readable(person, p_contact);
+    company := weft.team_effect(p_call, 'core.contact.file_removed', 'contact', p_contact);
     update weft.files f
        set removed_at = pg_catalog.clock_timestamp(),
-           retain_until = pg_catalog.clock_timestamp() + interval '365 days'
+           retain_until = pg_catalog.clock_timestamp() + interval '365 days',
+           revision = f.revision + 1
      where f.company_id = company
        and f.id = p_file
        and f.contact_id = p_contact
        and f.removed_at is null
-       and exists (
-         select from weft.contacts c
-          where c.id = p_contact
-            and c.merged_into is null
-       );
+       and f.published_at is not null;
     if not found then
       raise exception 'the contact does not exist' using errcode = 'P0002';
     end if;
@@ -405,34 +614,31 @@ create function weft.contact_file_restore(p_call uuid, p_contact uuid, p_file uu
   language plpgsql volatile security definer set search_path = ''
   as $$
   declare
-    company uuid := weft.team_effect(p_call, 'core.contact.file_restored', 'contact', p_contact);
+    person uuid;
+    company uuid;
   begin
+    if p_file is null then
+      raise exception 'file' using errcode = '22023';
+    end if;
+    person := weft.require_full_person();
+    perform weft.file_contact_readable(person, p_contact);
+    company := weft.team_effect(p_call, 'core.contact.file_restored', 'contact', p_contact);
     if not exists (
       select from weft.files f
-      join weft.contacts c on c.company_id = f.company_id and c.id = f.contact_id
        where f.company_id = company
          and f.id = p_file
          and f.contact_id = p_contact
-         and c.merged_into is null
          and f.removed_at is not null
+         and f.published_at is not null
          and f.retain_until > pg_catalog.clock_timestamp()
     ) then
       raise exception 'the contact does not exist' using errcode = 'P0002';
     end if;
-    if (
-      select count(*)
-        from weft.files f
-       where f.contact_id = p_contact
-         and f.removed_at is null
-    ) >= 10 then
-      raise exception 'too many files on this record' using errcode = 'WFF02';
-    end if;
-    if (select count(*) from weft.files f where f.removed_at is null) >= 50 then
-      raise exception 'too many files in this company' using errcode = 'WFF03';
-    end if;
+    perform weft.file_quota_block(person, p_contact);
     update weft.files f
        set removed_at = null,
-           retain_until = null
+           retain_until = null,
+           revision = f.revision + 1
      where f.company_id = company
        and f.id = p_file
        and f.contact_id = p_contact
@@ -441,6 +647,11 @@ create function weft.contact_file_restore(p_call uuid, p_contact uuid, p_file uu
     if not found then
       raise exception 'the contact does not exist' using errcode = 'P0002';
     end if;
+    update weft.file_capabilities cap
+       set revoked_at = pg_catalog.clock_timestamp()
+     where cap.company_id = company
+       and cap.file_id = p_file
+       and cap.revoked_at is null;
     update weft.team_effects e
        set previous = array[p_file::text]
      where e.id = p_call;
@@ -458,26 +669,49 @@ create function weft.contact_file_capability_create(
   language plpgsql volatile security definer set search_path = ''
   as $$
   declare
-    company uuid := weft.team_effect(
-      p_call, 'core.contact.file_capability_created', 'contact', p_contact
-    );
-    person uuid := weft.require_person();
+    person uuid;
+    company uuid;
+    active integer;
   begin
-    if p_capability is null
+    if p_file is null
+      or p_capability is null
       or p_token_hash is null
       or pg_catalog.octet_length(p_token_hash) <> 32 then
       raise exception 'file' using errcode = '22023';
     end if;
+    person := weft.require_full_person();
+    perform weft.file_contact_readable(person, p_contact);
+    company := weft.team_effect(
+      p_call, 'core.contact.file_capability_created', 'contact', p_contact
+    );
     if not exists (
       select from weft.files f
-      join weft.contacts c on c.company_id = f.company_id and c.id = f.contact_id
        where f.company_id = company
          and f.id = p_file
          and f.contact_id = p_contact
          and f.removed_at is null
-         and c.merged_into is null
+         and f.published_at is not null
     ) then
       raise exception 'the contact does not exist' using errcode = 'P0002';
+    end if;
+    delete from weft.file_capabilities cap
+     where cap.id in (
+       select old.id
+         from weft.file_capabilities old
+        where old.company_id = company
+          and old.file_id = p_file
+          and (old.revoked_at is not null or old.expires_at <= pg_catalog.clock_timestamp())
+        order by old.id
+        limit 100
+     );
+    select count(*)::integer into active
+      from weft.file_capabilities cap
+     where cap.company_id = company
+       and cap.file_id = p_file
+       and cap.revoked_at is null
+       and cap.expires_at > pg_catalog.clock_timestamp();
+    if active >= 20 then
+      raise exception 'too many links for this file' using errcode = 'WFF05';
     end if;
     insert into weft.file_capabilities (
       company_id, id, file_id, token_hash, expires_at, created_by
@@ -505,14 +739,20 @@ create function weft.contact_file_capability_revoke(
   language plpgsql volatile security definer set search_path = ''
   as $$
   declare
-    company uuid := weft.team_effect(
+    person uuid;
+    company uuid;
+  begin
+    if p_file is null or p_capability is null then
+      raise exception 'file' using errcode = '22023';
+    end if;
+    person := weft.require_full_person();
+    perform weft.file_contact_readable(person, p_contact);
+    company := weft.team_effect(
       p_call, 'core.contact.file_capability_revoked', 'contact', p_contact
     );
-  begin
     update weft.file_capabilities cap
        set revoked_at = pg_catalog.clock_timestamp()
       from weft.files f
-      join weft.contacts c on c.company_id = f.company_id and c.id = f.contact_id
      where cap.company_id = company
        and cap.id = p_capability
        and cap.file_id = p_file
@@ -520,7 +760,7 @@ create function weft.contact_file_capability_revoke(
        and f.company_id = company
        and f.id = p_file
        and f.contact_id = p_contact
-       and c.merged_into is null;
+       and f.published_at is not null;
     if not found then
       raise exception 'the contact does not exist' using errcode = 'P0002';
     end if;
@@ -531,87 +771,167 @@ create function weft.contact_file_capability_revoke(
   end
   $$;
 
--- One lookup. A missing file, a hidden contact, a wrong hash, an expired link
--- and a revoked link all return no row.
-create function weft.contact_file_download(
-  p_contact uuid,
-  p_file uuid,
-  p_token_hash bytea
-) returns table (
-  sha256 bytea,
-  byte_size bigint,
-  media_type text,
-  display_name text,
-  token_hash bytea
-)
+-- Twenty hashes, looked up by file id. The presented digest is not a predicate.
+-- A hidden contact, a missing contact and a file with no live link all pad
+-- with the same dummy, so the result width does not change.
+create function weft.contact_file_download(p_contact uuid, p_file uuid)
+  returns table (
+    sha256 bytea,
+    byte_size bigint,
+    media_type text,
+    display_name text,
+    token_hash bytea
+  )
   language plpgsql stable security definer set search_path = ''
   as $$
   declare
     viewer uuid;
+    row_site uuid;
+    row_assignee uuid;
+    row_merged uuid;
+    present boolean;
+    allowed boolean;
+    dummy bytea := pg_catalog.decode(
+      '9edb2911e0c60a3770a7848670a1ff8a0a211078739c9898b6c1e09f40c12cd9',
+      'hex'
+    );
   begin
     perform weft.require_company();
     viewer := weft.require_full_person();
-    if p_token_hash is null or pg_catalog.octet_length(p_token_hash) <> 32 then
-      return;
+    select c.site_id, c.assignee, c.merged_into
+      into row_site, row_assignee, row_merged
+      from weft.contacts c
+     where c.id = p_contact;
+    present := found and row_merged is null;
+    allowed := 'files' = any (
+      weft.visible_fields(
+        viewer,
+        'contact',
+        p_contact,
+        case when present then array[row_site] else null::uuid[] end,
+        case when present then row_assignee else null end
+      )
+    );
+    if not present then
+      allowed := false;
     end if;
     return query
-      select f.sha256, f.byte_size, f.media_type, f.display_name, cap.token_hash
-        from weft.contacts c
-        join weft.files f
-          on f.company_id = c.company_id
-         and f.contact_id = c.id
-         and f.id = p_file
-         and f.removed_at is null
-        join weft.file_capabilities cap
-          on cap.company_id = f.company_id
-         and cap.file_id = f.id
-         and cap.token_hash = p_token_hash
-         and cap.revoked_at is null
-         and cap.expires_at > pg_catalog.clock_timestamp()
-       where c.id = p_contact
-         and c.merged_into is null
-         and 'files' = any (
-           weft.visible_fields(viewer, 'contact', c.id, array[c.site_id], c.assignee)
-         );
+      with live as (
+        select cap.token_hash as live_hash,
+               f.sha256 as live_sha,
+               f.byte_size as live_size,
+               f.media_type as live_type,
+               f.display_name as live_name,
+               row_number() over (order by cap.created_at desc, cap.id desc) as n
+          from weft.files f
+          join weft.file_capabilities cap
+            on cap.company_id = f.company_id
+           and cap.file_id = f.id
+         where allowed
+           and f.id = p_file
+           and f.contact_id = p_contact
+           and f.removed_at is null
+           and f.published_at is not null
+           and cap.revoked_at is null
+           and cap.expires_at > pg_catalog.clock_timestamp()
+      )
+      select live.live_sha, live.live_size, live.live_type, live.live_name,
+             coalesce(live.live_hash, dummy)
+        from pg_catalog.generate_series(1, 20) as slot(n)
+        left join live on live.n = slot.n;
   end
   $$;
 
+-- One foreign-key failure rolls back that row only. The batch continues, and
+-- the byte queue is a later statement so it sees the deletes.
 create function weft.file_reap(p_limit integer) returns setof bytea
   language plpgsql volatile security definer set search_path = ''
   as $$
   declare
     batch integer := least(greatest(coalesce(p_limit, 100), 1), 100);
-    hashes bytea[];
+    company uuid := weft.require_company();
+    doomed uuid;
+    hash bytea;
+    hashes bytea[] := '{}';
   begin
-    perform weft.require_company();
-    with doomed as (
+    for doomed in
       select f.id
         from weft.files f
        where f.removed_at is not null
          and f.retain_until <= pg_catalog.clock_timestamp()
        order by f.retain_until, f.id
        limit batch
-       for update
-    ),
-    gone as (
-      delete from weft.files f
-       using doomed d
-       where f.id = d.id
-      returning f.sha256
-    )
-    select pg_catalog.array_agg(distinct gone.sha256) into hashes from gone;
-    -- A later statement sees the delete. One statement cannot: its parts
-    -- share a snapshot, so the hash would still look held and no byte would
-    -- be queued.
+       for update of f
+    loop
+      begin
+        delete from weft.file_capabilities cap
+         where cap.company_id = company
+           and cap.file_id = doomed;
+        delete from weft.files f
+         where f.company_id = company
+           and f.id = doomed
+        returning f.sha256 into hash;
+        if hash is not null then
+          hashes := hashes || hash;
+        end if;
+      exception
+        when foreign_key_violation then
+          null;
+      end;
+    end loop;
     return query
       insert into weft.file_byte_drops (company_id, sha256)
-      select weft.current_company_id(), h.sha256
+      select company, h.sha256
         from pg_catalog.unnest(hashes) as h(sha256)
-       where not exists (
-         select from weft.files f where f.sha256 = h.sha256
-       )
+       where h.sha256 is not null
+         and not exists (
+           select from weft.files f where f.sha256 = h.sha256
+         )
       on conflict (company_id, sha256) do nothing
       returning sha256;
+  end
+  $$;
+
+create function weft.file_prune_capabilities(p_limit integer) returns integer
+  language plpgsql volatile security definer set search_path = ''
+  as $$
+  declare
+    batch integer := least(greatest(coalesce(p_limit, 100), 1), 100);
+    removed integer;
+  begin
+    perform weft.require_company();
+    delete from weft.file_capabilities cap
+     where cap.id in (
+       select old.id
+         from weft.file_capabilities old
+        where old.revoked_at is not null
+           or old.expires_at <= pg_catalog.clock_timestamp()
+        order by old.id
+        limit batch
+     );
+    get diagnostics removed = row_count;
+    return removed;
+  end
+  $$;
+
+create function weft.file_prune_uploads(p_limit integer) returns integer
+  language plpgsql volatile security definer set search_path = ''
+  as $$
+  declare
+    batch integer := least(greatest(coalesce(p_limit, 100), 1), 100);
+    removed integer;
+  begin
+    perform weft.require_company();
+    delete from weft.file_uploads u
+     where u.id in (
+       select old.id
+         from weft.file_uploads old
+        where old.created_at <= pg_catalog.clock_timestamp() - interval '1 hour'
+        order by old.created_at, old.id
+        limit batch
+     );
+    get diagnostics removed = row_count;
+    return removed;
   end
   $$;
 
@@ -669,6 +989,7 @@ create function weft.history_file_state(p_company uuid, p_file uuid) returns tex
       'byte_size', f.byte_size,
       'display_name', f.display_name,
       'media_type', f.media_type,
+      'revision', f.revision,
       'sha256', pg_catalog.encode(f.sha256, 'hex')
     ))
       from weft.files f
@@ -805,7 +1126,7 @@ create function weft.history_inverse(p_person uuid, f weft.audit_facts) returns 
        where file_row.company_id = f.company_id
          and file_row.id = chosen_file
          and file_row.contact_id = f.target_id;
-      if stored is null or stored <> ac.undo_digest or item.id is null then
+      if stored is null or stored <> ac.undo_digest or item.id is null or item.published_at is null then
         return null;
       end if;
       if f.action_id in ('core.contact.file_added', 'core.contact.file_restored') then
@@ -815,6 +1136,36 @@ create function weft.history_inverse(p_person uuid, f weft.audit_facts) returns 
         action := 'core.contact.file_removed@1';
       else
         if item.removed_at is null or item.retain_until <= pg_catalog.clock_timestamp() then
+          return null;
+        end if;
+        if (
+          select count(*)
+            from weft.files live
+           where live.contact_id = item.contact_id
+             and live.removed_at is null
+             and live.published_at is not null
+        ) >= 10 then
+          return null;
+        end if;
+        if (
+          select count(*)
+            from weft.files live
+            join weft.contacts person_contact
+              on person_contact.company_id = live.company_id
+             and person_contact.id = live.contact_id
+           where live.removed_at is null
+             and live.published_at is not null
+             and person_contact.merged_into is null
+             and 'files' = any (
+               weft.visible_fields(
+                 p_person,
+                 'contact',
+                 person_contact.id,
+                 array[person_contact.site_id],
+                 person_contact.assignee
+               )
+             )
+        ) >= 50 then
           return null;
         end if;
         action := 'core.contact.file_restored@1';
@@ -836,13 +1187,22 @@ revoke all on function weft.file_clean_name(text) from public;
 revoke all on function weft.files_limit_upload() from public;
 revoke all on function weft.contact_files_for(uuid) from public;
 revoke all on function weft.contact_file_capabilities_for(uuid) from public;
-revoke all on function weft.contact_file_add(uuid, uuid, uuid, bytea, bigint, text, text) from public;
+revoke all on function weft.file_contact_readable(uuid, uuid) from public;
+revoke all on function weft.file_quota_block(uuid, uuid) from public;
+revoke all on function weft.file_upload_store(uuid, bytea, bigint, text) from public;
+revoke all on function weft.file_upload_drop(uuid) from public;
+revoke all on function weft.contact_file_add(uuid, uuid, uuid, uuid, text) from public;
+revoke all on function weft.file_publish(uuid) from public;
+revoke all on function weft.file_abandon(uuid) from public;
+revoke all on function weft.file_unpublished(integer) from public;
 revoke all on function weft.contact_file_remove(uuid, uuid, uuid) from public;
 revoke all on function weft.contact_file_restore(uuid, uuid, uuid) from public;
 revoke all on function weft.contact_file_capability_create(uuid, uuid, uuid, uuid, bytea) from public;
 revoke all on function weft.contact_file_capability_revoke(uuid, uuid, uuid, uuid) from public;
-revoke all on function weft.contact_file_download(uuid, uuid, bytea) from public;
+revoke all on function weft.contact_file_download(uuid, uuid) from public;
 revoke all on function weft.file_reap(integer) from public;
+revoke all on function weft.file_prune_capabilities(integer) from public;
+revoke all on function weft.file_prune_uploads(integer) from public;
 revoke all on function weft.file_drop_hold(bytea) from public;
 revoke all on function weft.file_drop_done(bytea) from public;
 revoke all on function weft.file_pending_drops(integer) from public;
@@ -850,16 +1210,6 @@ revoke all on function weft.history_file_state(uuid, uuid) from public;
 revoke all on function weft.history_capability_state(uuid, uuid) from public;
 revoke all on function weft.history_inverse(uuid, weft.audit_facts) from public;
 
-grant execute on function weft.file_limits() to weft_business;
-grant execute on function weft.contact_files_for(uuid) to weft_business;
-grant execute on function weft.contact_file_capabilities_for(uuid) to weft_business;
-grant execute on function weft.contact_file_add(uuid, uuid, uuid, bytea, bigint, text, text) to weft_business;
-grant execute on function weft.contact_file_remove(uuid, uuid, uuid) to weft_business;
-grant execute on function weft.contact_file_restore(uuid, uuid, uuid) to weft_business;
-grant execute on function weft.contact_file_capability_create(uuid, uuid, uuid, uuid, bytea) to weft_business;
-grant execute on function weft.contact_file_capability_revoke(uuid, uuid, uuid, uuid) to weft_business;
-grant execute on function weft.contact_file_download(uuid, uuid, bytea) to weft_business;
-grant execute on function weft.file_reap(integer) to weft_jobs;
-grant execute on function weft.file_drop_hold(bytea) to weft_jobs;
-grant execute on function weft.file_drop_done(bytea) to weft_jobs;
-grant execute on function weft.file_pending_drops(integer) to weft_jobs;
+-- Grants wait for 0025_file_grants. A live S22 process checks the grants it
+-- already holds. 0024 must not add any, including on a connection opened
+-- after this migration commits.

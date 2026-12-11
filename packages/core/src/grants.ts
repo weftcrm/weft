@@ -116,6 +116,13 @@ export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Obje
     // its disk cap before it is admitted.
     "function weft.disk_admits(p_kind text): EXECUTE",
     "function weft.disk_admits_action(p_action_id text): EXECUTE",
+    // 0024_files, granted by 0025: the app registers an upload receipt, then
+    // publishes or abandons the file after the bytes are linked. The business
+    // role never holds these.
+    "function weft.file_upload_store(p_upload uuid, p_sha256 bytea, p_byte_size bigint, p_media_type text): EXECUTE",
+    "function weft.file_upload_drop(p_upload uuid): EXECUTE",
+    "function weft.file_publish(p_file uuid): EXECUTE",
+    "function weft.file_abandon(p_file uuid): EXECUTE",
   ]),
   [JOBS_ROLE]: Object.freeze([
     ...READ_MIGRATIONS,
@@ -142,11 +149,18 @@ export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Obje
     "function weft.sweep_duplicate_checks(): EXECUTE",
     "function weft.sweep_task_snapshots(): EXECUTE",
     "function weft.sweep_audit_retention(): EXECUTE",
-    // 0024_files: the worker deletes bytes whose retention window has ended.
-    "function weft.file_reap(p_limit integer): EXECUTE",
-    "function weft.file_drop_hold(p_sha256 bytea): EXECUTE",
+    // 0024_files, granted by 0025: the worker deletes bytes whose retention
+    // window has ended, finishes a publish the app did not, and prunes closed
+    // links and unused upload receipts.
+    "function weft.file_abandon(p_file uuid): EXECUTE",
     "function weft.file_drop_done(p_sha256 bytea): EXECUTE",
+    "function weft.file_drop_hold(p_sha256 bytea): EXECUTE",
     "function weft.file_pending_drops(p_limit integer): EXECUTE",
+    "function weft.file_prune_capabilities(p_limit integer): EXECUTE",
+    "function weft.file_prune_uploads(p_limit integer): EXECUTE",
+    "function weft.file_publish(p_file uuid): EXECUTE",
+    "function weft.file_reap(p_limit integer): EXECUTE",
+    "function weft.file_unpublished(p_limit integer): EXECUTE",
     // 0008_password_reset: the job of a reset request issues the link and
     // writes its mail, only through this function.
     "function weft.issue_password_reset(p_job_id uuid, p_owner text, p_attempt integer, p_reset_id uuid, p_token_hash bytea, p_valid_minutes integer, p_max_age_minutes integer): EXECUTE",
@@ -267,11 +281,11 @@ export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Obje
     "function weft.file_limits(): EXECUTE",
     "function weft.contact_files_for(p_contact uuid): EXECUTE",
     "function weft.contact_file_capabilities_for(p_contact uuid): EXECUTE",
-    "function weft.contact_file_add(p_call uuid, p_contact uuid, p_file uuid, p_sha256 bytea, p_byte_size bigint, p_media_type text, p_display_name text): EXECUTE",
+    "function weft.contact_file_add(p_call uuid, p_contact uuid, p_file uuid, p_upload uuid, p_display_name text): EXECUTE",
     "function weft.contact_file_remove(p_call uuid, p_contact uuid, p_file uuid): EXECUTE",
     "function weft.contact_file_restore(p_call uuid, p_contact uuid, p_file uuid): EXECUTE",
     "function weft.contact_file_capability_create(p_call uuid, p_contact uuid, p_file uuid, p_capability uuid, p_token_hash bytea): EXECUTE",
     "function weft.contact_file_capability_revoke(p_call uuid, p_contact uuid, p_file uuid, p_capability uuid): EXECUTE",
-    "function weft.contact_file_download(p_contact uuid, p_file uuid, p_token_hash bytea): EXECUTE",
+    "function weft.contact_file_download(p_contact uuid, p_file uuid): EXECUTE",
   ]),
 });

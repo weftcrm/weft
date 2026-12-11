@@ -3,7 +3,7 @@
 // headers, the upload cap and capability tokens. The root is a temporary
 // directory this file creates. Nothing here sets WEFT_FILE_ROOT.
 import { createHash } from "node:crypto";
-import { mkdtemp, readdir, rm, stat } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
@@ -191,4 +191,97 @@ it("a capability token is 32 bytes, and only its hash is kept", () => {
   expect(capabilityTokenHash("a".repeat(10_000))).toEqual(dummy);
   expect(dummy).toHaveLength(32);
   expect(capabilityTokenHash(issued.token)).toEqual(issued.hash);
+});
+
+it("an upload that ends before the closing delimiter is refused", async () => {
+  const boundary = "weftS23bound";
+  const head = `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="a.pdf"\r\n`;
+  const body = Buffer.from("%PDF-1.4\n");
+  async function* once(bytes: Buffer) {
+    yield bytes;
+  }
+  const cases = [
+    Buffer.alloc(0),
+    Buffer.from(head),
+    Buffer.from(`${head}\r\n${body.toString("utf8")}`),
+    Buffer.from(`${head}\r\n${body.toString("utf8")}\r\n--${boundary}`),
+  ];
+  for (const bytes of cases) {
+    await expect(
+      receiveContactUpload(once(bytes), `multipart/form-data; boundary=${boundary}`, { root }),
+    ).rejects.toMatchObject({ problem: "malformed" });
+  }
+  const complete = Buffer.from(`${head}\r\n${body.toString("utf8")}\r\n--${boundary}--\r\n`);
+  async function* split() {
+    for (const byte of complete) yield Buffer.from([byte]);
+  }
+  const stored = await receiveContactUpload(split(), `multipart/form-data; boundary=${boundary}`, {
+    root,
+  });
+  expect(stored.byteSize).toBe(body.length);
+  expect(stored.mediaType).toBe("application/pdf");
+  await rm(stored.tempPath, { force: true });
+});
+
+it("the file proxy skips the upload and the download", async () => {
+  const proxy = await readFile(new URL("../../../apps/web/proxy.ts", import.meta.url), "utf8");
+  const matched = proxy.match(/matcher:\s*\["([^"]+)"\]/);
+  const pattern = matched?.[1];
+  if (pattern === undefined || !pattern.startsWith("/")) {
+    throw new Error("the file proxy matcher is missing");
+  }
+  // Next compiles this source as one full path. An unanchored search matches a
+  // later slash and hides whether the exclusion is real.
+  const re = new RegExp(`^${pattern}$`);
+  const id = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+  expect(re.test(`/contacts/${id}/files`)).toBe(false);
+  expect(re.test("/files/c/download")).toBe(false);
+  expect(re.test("/api/auth/session")).toBe(false);
+  expect(re.test("/contacts")).toBe(true);
+});
+
+it("the app mounts temporary uploads and retention mounts only stored bytes", async () => {
+  const compose = await readFile(
+    new URL("../../../deploy/test-server/compose.yaml", import.meta.url),
+    "utf8",
+  );
+  const slice = (start: string, end: string) => {
+    const at = compose.indexOf(start);
+    const to = compose.indexOf(end, at + start.length);
+    if (at < 0 || to < 0) throw new Error(`compose has no ${start}`);
+    return compose.slice(at, to);
+  };
+  const app = slice("\n  app:\n", "\n  edge:\n");
+  const retain = slice("\n  retain:\n", "\n  work:\n");
+  const work = slice("\n  work:\n", "\nvolumes:\n");
+  expect(app).toContain("file_objects:/var/lib/weft/files\n");
+  expect(app).toContain("file_tmp:/var/lib/weft/files/tmp\n");
+  expect(retain).toContain("file_objects:/var/lib/weft/files\n");
+  expect(retain.includes("file_tmp")).toBe(false);
+  expect(work).toContain("file_objects:/var/lib/weft/files\n");
+  expect(work.includes("file_tmp")).toBe(false);
+});
+
+it("file retention starts without mail settings", async () => {
+  const cli = await readFile(new URL("../src/cli.ts", import.meta.url), "utf8");
+  const at = cli.indexOf('case "retain"');
+  const retain = cli.slice(at, cli.indexOf("default:", at));
+  expect(retain.includes("mailFromEnvironment")).toBe(false);
+  expect(retain.includes("sweepStoredFiles")).toBe(true);
+  const install = await readFile(
+    new URL("../../../deploy/test-server/install.sh", import.meta.url),
+    "utf8",
+  );
+  expect(install.includes("migrate --through=24")).toBe(true);
+  expect(install.includes("services=(app edge retain)")).toBe(true);
+});
+
+it("migration 0024 grants nothing and 0025 grants file retention", async () => {
+  const created = await readFile(new URL("../migrations/0024_files.sql", import.meta.url), "utf8");
+  const granted = await readFile(
+    new URL("../migrations/0025_file_grants.sql", import.meta.url),
+    "utf8",
+  );
+  expect(created.split("\n").some((line) => /^\s*grant\b/i.test(line))).toBe(false);
+  expect(granted).toContain("grant execute on function weft.file_reap(integer) to weft_jobs;");
 });

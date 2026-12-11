@@ -78,6 +78,7 @@ export const CONTACT_ERRORS = [
   "file_type",
   "file_name",
   "file_empty",
+  "file_links",
 ] as const;
 export type ContactError = (typeof CONTACT_ERRORS)[number];
 

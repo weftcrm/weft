@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
 # Installs Weft on a test server with Docker Compose (S13): PostgreSQL 19, the
-# app, its edge proxy (Caddy) and, once the mail settings exist, the work
-# command; then the disk measurement every 5 minutes. Run as root from a
+# app, its edge proxy (Caddy), the retain command (file bytes, no mail) and,
+# once the mail settings exist, the work command; then the disk measurement
+# every 5 minutes. Run as root from a
 # checkout of the repository, with the host name and the email address for
 # certificates in two shell variables:
 #
@@ -296,7 +297,7 @@ WEFT_ADMIN_DATABASE_URL="$admin_url" WEFT_DATABASE_NAME=weft \
     "$(setting WEFT_INDEXER_PASSWORD)" '\gexec'
 } | compose exec -T db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -q
 WEFT_MIGRATOR_DATABASE_URL="postgres://weft_migrator:$(setting WEFT_MIGRATOR_PASSWORD)@db:5432/weft" \
-  core -e WEFT_MIGRATOR_DATABASE_URL app node src/cli.ts migrate
+  core -e WEFT_MIGRATOR_DATABASE_URL app node src/cli.ts migrate --through=24
 core app node src/cli.ts load-fixture
 
 # 7. The disk budget is managed from now on: without a recent measurement,
@@ -305,7 +306,7 @@ core app node src/cli.ts load-fixture
 # and a failed one stops the install. On an upgrade, the containers that run
 # keep running until step 8.
 compose exec -T db psql -U postgres -d weft -v ON_ERROR_STOP=1 -q -c 'select weft.manage_disk_budget()' >/dev/null
-services=(app edge)
+services=(app edge retain)
 profile=()
 if [ -n "$(setting WEFT_SMTP_PASSWORD)" ]; then
   services+=(work)
@@ -336,10 +337,12 @@ measure_disk() {
 }
 measure_disk "step 7" "nothing new was started"
 
-# 8. The app first, measured again once it is ready, then the edge; the work
-# command once the mail settings exist.
+# 8. The app first, measured again once it is ready. The grants of 0025 land
+# only after this app is up, and retain starts after those grants.
 compose up --detach --wait app
 measure_disk "step 8" "the edge was not started or restarted"
+WEFT_MIGRATOR_DATABASE_URL="postgres://weft_migrator:$(setting WEFT_MIGRATOR_PASSWORD)@db:5432/weft" \
+  core -e WEFT_MIGRATOR_DATABASE_URL app node src/cli.ts migrate
 if [ "${#profile[@]}" -gt 0 ]; then
   compose --profile mail up --detach --wait --remove-orphans "${services[@]}"
 else

@@ -315,8 +315,14 @@ export async function runOnce(
     client.query("select weft.sweep_audit_retention()"),
   );
   // File bytes past their retention window (S23). Its own transaction, and a
-  // no-op until migration 0024 is applied.
-  await sweepStoredFiles(pool, companyId);
+  // no-op until migration 0024 is applied. One file that cannot be deleted
+  // must not stop the jobs of this pass.
+  try {
+    await sweepStoredFiles(pool, companyId);
+  } catch (error) {
+    if (transientWorkerError(error)) throw error;
+    console.error("weft worker: file retention could not finish");
+  }
 
   const pass = await withCompany(pool, companyId, async (client) => {
     const reconciled = await count(client, "select weft.reconcile_expired_attempts() as n");

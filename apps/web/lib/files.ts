@@ -28,6 +28,7 @@ const FILE_PROBLEM: Record<FileProblem, ContactError> = {
   name: "file_name",
   empty: "file_empty",
   malformed: "failed",
+  links: "file_links",
 };
 
 /**
