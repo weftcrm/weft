@@ -142,7 +142,8 @@ Never print this file, and never copy a value out of it. It has one format, whic
 | Name                                                                                              | What it is                                      | Written by                    |
 | ------------------------------------------------------------------------------------------------- | ----------------------------------------------- | ----------------------------- |
 | `POSTGRES_PASSWORD`                                                                               | the database superuser's password               | the install                   |
-| `WEFT_MIGRATOR_PASSWORD`, `WEFT_RUNTIME_PASSWORD`, `WEFT_BUSINESS_PASSWORD`, `WEFT_JOBS_PASSWORD`, `WEFT_INDEXER_PASSWORD` | the passwords of Weft's five roles              | the install                   |
+| `WEFT_MIGRATOR_PASSWORD`, `WEFT_RUNTIME_PASSWORD`, `WEFT_BUSINESS_PASSWORD`, `WEFT_JOBS_PASSWORD` | the ordinary role passwords                     | the install                   |
+| `WEFT_INDEXER_PASSWORD`                                                                           | the indexer role password                       | the install                   |
 | `WEFT_AUTH_SECRET`                                                                                | signs sessions; changing it signs everyone out  | the install                   |
 | `WEFT_EDGE_SECRET`                                                                                | the secret the edge adds to every request (S12) | the install                   |
 | `WEFT_COMPANY_ID`                                                                                 | the company of this instance; not a secret      | the install                   |

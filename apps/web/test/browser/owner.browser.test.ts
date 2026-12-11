@@ -1670,7 +1670,7 @@ test.describe("contacts in a real browser", () => {
       const contacts = await marco.newPage();
       await contacts.goto("/contacts");
       const paoloPath = await contacts
-        .getByRole("link", { name: "Paolo", exact: true })
+        .getByRole("link", { name: "Paolo Bianchi", exact: true })
         .getAttribute("href");
       if (paoloPath === null) throw new Error("Missing contact path");
 
@@ -1711,11 +1711,11 @@ test.describe("contacts in a real browser", () => {
         await expect(names).toHaveCount(expected.length);
         expect((await names.allTextContents()).sort()).toEqual(expected);
       };
-      await matches("C-01", ["Anna", "Paolo"]);
+      await matches("C-01", ["Anna", "Paolo Bianchi"]);
       await setCode(paoloPath, "C-02");
       await build("unique", "Indice univoco attivo.");
       await setCode(paoloPath, "C-01", "Questo valore è già riservato da un altro contatto.");
-      await matches("C-02", ["Paolo"]);
+      await matches("C-02", ["Paolo Bianchi"]);
       await page.goto("/contacts");
       await expect(page.getByRole("region", { name: "Cerca in un campo indicizzato" })).toHaveCount(
         0,
