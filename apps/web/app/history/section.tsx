@@ -3,6 +3,7 @@ import type { HistoryKind, RecordHistory } from "@weft/core";
 import type { MessageKey, Translate } from "../../i18n/translate";
 import { errorKey } from "../../lib/forms";
 import { undoHistoryAction } from "./actions";
+import { historyPath } from "./path";
 
 const LABELS = {
   "core.contact.created": "history.action.created",
@@ -18,6 +19,13 @@ const LABELS = {
   "core.contact_status.created": "history.action.statusCreated",
   "core.contact_status.changed": "history.action.statusEdited",
   "core.contact_status.moved": "history.action.statusMoved",
+  "core.record_type.defined": "records.history.defined",
+  "core.record_type.versioned": "records.history.versioned",
+  "core.record.created": "records.history.created",
+  "core.record.changed": "records.history.changed",
+  "core.record.deleted": "records.history.deleted",
+  "core.record.link_added": "records.history.linked",
+  "core.record.link_removed": "records.history.unlinked",
 } as const satisfies Record<string, MessageKey>;
 
 export function HistorySection({
@@ -41,7 +49,7 @@ export function HistorySection({
     timeStyle: "short",
     timeZone: history.timeZone,
   });
-  const base = kind === "contact" ? `/contacts/${id}?` : `/settings?historyStatus=${id}&`;
+  const base = historyPath(kind, id);
   return (
     <section className="room__section" id="record-history" aria-labelledby="history-heading">
       <h2 className="room__heading" id="history-heading">

@@ -262,6 +262,11 @@ export default async function SettingsPage({
           <Blocks t={t} blocks={language} />
         </form>
       </section>
+      {person === undefined ? null : (
+        <p>
+          <a href="/records">{t("records.title")}</a>
+        </p>
+      )}
       {full ? (
         secondFactor ? (
           <PasswordSection t={t} query={query} />

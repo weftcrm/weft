@@ -1,6 +1,6 @@
 # Status
 
-As of 2026-12-11, through S19. The work is split into slices, numbered S01 onwards. The current goal is the core plus a minimal Sales plugin.
+As of 2026-12-11, through S20. The work is split into slices, numbered S01 onwards. The current goal is the core plus a minimal Sales plugin.
 
 ## On `main`
 
@@ -27,12 +27,13 @@ As of 2026-12-11, through S19. The work is split into slices, numbered S01 onwar
 - **S18, activities and agenda:** [`0019_activities.sql`](../packages/core/migrations/0019_activities.sql) adds audited contact calls, meetings and tasks. A task has an assignee and due time and supports completion, edits, reassignment, deletion and revision-checked undo within 365 days. The jobs pass clears expired snapshots in batches. Giulia can schedule a call with Anna from the contact and open it from her personal agenda. Luca sees no assigned task on Anna while he cannot read her. Bookings use the contact site's IANA zone with the company zone as default. The migration moves bookings through the S16 merge and exact undo. Both operations require activities permission for every pair. The migration also narrows S17's relation picker by the caller's scope. See [Decisions](./decisions.md#activities-inherit-contact-grants-and-keep-their-booking-clock).
 
 - **S19, Record history, undo, retention:** [`0020_record_history.sql`](../packages/core/migrations/0020_record_history.sql) adds record-scoped history, guarded inverse actions, owner-only audited actor search and bounded daily retention of facts, closed calls and receipts. Giulia can change Anna’s phone and undo it from her history.
+- **S20, Record-type contract:** [`0021_record_type_contract.sql`](../packages/core/migrations/0021_record_type_contract.sql) adds pinned, site-scoped records, additive schema versions and links. The owner can try the [Visita demo](../docs/site/content/docs/crm/record-types.mdx).
 
 ## Next
 
 Planned, not on `main`, roughly in this order:
 
-- **S20 to S24:** custom record types and fields, files and notifications.
+- **S21 to S24:** custom fields, asynchronous indexes, files and notifications.
 - **S26 to S31:** plugin lifecycle, UI slots, enforcing grants, an isolated code runner and integrity checks.
 - **S32 to S42:** the Sales plugin (price lists, deals, quotes, orders) and an end-to-end acceptance test.
 

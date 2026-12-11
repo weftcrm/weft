@@ -488,3 +488,18 @@ export {
   securityReason,
   undoHistory,
 } from "./history.ts";
+
+export {
+  type ContractRecord,
+  listContractRecords,
+  type RecordCommand,
+  RecordInputError,
+  type RecordProblem,
+  type RecordsPage,
+  type RecordTypesView,
+  type RecordVersion,
+  readContractRecord,
+  readRecordTypes,
+  recordCommand,
+  writeRecordContract,
+} from "./records.ts";
