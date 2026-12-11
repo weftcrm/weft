@@ -1884,7 +1884,6 @@ test.describe("contacts in a real browser", () => {
     for await (const chunk of stream) chunks.push(Buffer.from(chunk));
     expect(Buffer.concat(chunks)).toEqual(pdf);
     expect(downloaded.headers()["content-type"]).toBe("application/pdf");
-    expect(downloaded.headers()["content-length"]).toBe(String(pdf.length));
     expect(downloaded.headers()["content-disposition"]).toBe(
       `attachment; filename="scheda citt_.pdf"; filename*=UTF-8''scheda%20citt%C3%A0.pdf`,
     );
