@@ -13,6 +13,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { historyContext } from "../../lib/history";
 import { requirePerson } from "../../lib/visitor";
+import { historyPath } from "./path";
 
 export async function undoHistoryAction(form: FormData): Promise<void> {
   const person = await requirePerson(await headers());
@@ -20,7 +21,7 @@ export async function undoHistoryAction(form: FormData): Promise<void> {
   const id = contactRelationCursor(form.get("record"));
   const fact = contactRelationCursor(form.get("fact"));
   if (kind === null || id === null) return redirect("/contacts");
-  const base = kind === "contact" ? `/contacts/${id}?` : `/settings?historyStatus=${id}&`;
+  const base = historyPath(kind, id);
   const context = historyContext();
   let answer = "denied";
   if (context !== undefined && fact !== null) {

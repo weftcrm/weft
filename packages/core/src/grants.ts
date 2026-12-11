@@ -191,6 +191,10 @@ export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Obje
     "function weft.history_undo_target(p_kind text, p_anchor uuid, p_fact uuid): EXECUTE",
     "function weft.prepare_history_undo(p_call uuid, p_kind text, p_anchor uuid, p_fact uuid): EXECUTE",
     "function weft.record_history_for(p_kind text, p_record uuid, p_after uuid): EXECUTE",
+    "function weft.record_types_for(p_type uuid): EXECUTE",
+    "function weft.record_for(p_record uuid): EXECUTE",
+    "function weft.records_for(p_version uuid, p_after uuid): EXECUTE",
+    "function weft.record_contract_write(p_call uuid, p_action text, p_target uuid, p_input jsonb): EXECUTE",
     "function weft.authorise_disk_cap(p_call uuid, p_cap bigint): EXECUTE",
     // 0015_contacts: a person's contacts, read as that person may see them,
     // a page at a time, and created or noted in their own name through the
