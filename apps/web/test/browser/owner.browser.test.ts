@@ -1538,7 +1538,8 @@ test.describe("contacts in a real browser", () => {
       schema.required.push("duration");
       await form.fill(JSON.stringify(schema));
       await page.getByRole("button", { name: "Pubblica nuova versione" }).click();
-      await expect(page.getByRole("alert")).toHaveText(
+      await expectAt(page, /[?&]answer=non_additive$/);
+      await expect(page.getByRole("main").getByRole("alert")).toHaveText(
         "Aggiungi un campo facoltativo e mantieni invariato lo schema esistente.",
       );
       await expect(page.getByRole("link", { name: "Versione 3", exact: true })).toHaveCount(0);
