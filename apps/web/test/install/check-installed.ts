@@ -21,29 +21,35 @@
 //    while reads and sign-in go on; filled beyond its reserved margin, it
 //    refuses sign-in too and still reads; no measurement raises the cap; the
 //    logs are bounded; with the space freed again, the refusal holds; once the
-//    owner authorises a larger cap, growth and sign-in resume;
+//    owner authorises a larger cap, growth and sign-in resume. Retention then
+//    deletes a removed file that once had a link, and it runs without mail;
 // 4. no container's log holds a value of weft.env's passwords and secrets,
 //    and the edge logs its requests without their headers.
 //
 // It is not a test file of any class (scripts/test-classes.mjs): it needs the
 // installed instance, which only the CI job "install" has.
 import { execFileSync, spawnSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { readFileSync, rmSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import {
   ActionDeniedError,
   assertDiskAdmits,
+  attachContactFile,
   authoriseDiskCap,
   BUSINESS_ROLE,
+  createContact,
+  createContactFileCapability,
   createOwner,
   createPool,
   createSite,
   DISK_DEFAULTS,
   DiskCapReachedError,
+  fileObjectPath,
   issueInstallCode,
   type PersonActor,
   readDiskBudget,
+  removeContactFile,
 } from "@weft/core";
 import { openFullSession, type TestDatabase } from "@weft/core/testing";
 import { hashPassword } from "better-auth/crypto";
@@ -195,7 +201,7 @@ async function budget(admin: pg.Client): Promise<Budget> {
 
 const filesDir = execFileSync(
   "docker",
-  ["volume", "inspect", "weft_files", "--format", "{{.Mountpoint}}"],
+  ["volume", "inspect", "weft_file_objects", "--format", "{{.Mountpoint}}"],
   { encoding: "utf8" },
 ).trim();
 const fills: string[] = [];
@@ -394,6 +400,122 @@ async function main(): Promise<void> {
     answer = await signIn(password);
     check(answer === 200, `sign-in adds a session again (answer ${answer})`);
     ok("after the owner's authorisation of a larger cap, growth and sign-in resume");
+
+    // Distinct Docker mounts force the real EXDEV path even when both
+    // named volumes use the same underlying disk.
+    const scratch = compose(
+      "exec",
+      "-T",
+      "app",
+      "node",
+      "--input-type=module",
+      "-e",
+      `
+      import assert from "node:assert/strict";
+      import { createHash, randomUUID } from "node:crypto";
+      import { link, readFile, unlink, utimes, writeFile } from "node:fs/promises";
+      import { fileObjectPath, publishStoredFile } from "@weft/core";
+      const root = process.env.WEFT_FILE_ROOT;
+      const company = process.env.WEFT_COMPANY_ID;
+      const bytes = Buffer.from("%PDF-1.4 ticker");
+      const sha = createHash("sha256").update(bytes).digest();
+      const temp = root + "/tmp/" + randomUUID();
+      const dest = fileObjectPath(root, company, sha);
+      const partial = dest + ".partial";
+      await assert.rejects(writeFile(root + "/outside-company", bytes), { code: "EACCES" });
+      await writeFile(temp, bytes);
+      await assert.rejects(link(temp, dest), { code: "EXDEV" });
+      assert.equal(await publishStoredFile(root, company, sha, temp), true);
+      assert.deepEqual(await readFile(dest), bytes);
+      await unlink(dest);
+      await writeFile(partial, bytes);
+      const old = new Date(Date.now() - 7_200_000);
+      await utimes(temp, old, old);
+      await utimes(partial, old, old);
+      console.log(JSON.stringify([temp, partial]));
+    `,
+    ).trim();
+    const [oldTemp, oldPartial] = JSON.parse(scratch) as [string, string];
+    compose("run", "--rm", "--no-deps", "-T", "retain", "node", "src/cli.ts", "retain", "--once");
+    compose(
+      "exec",
+      "-T",
+      "app",
+      "sh",
+      "-ec",
+      'test ! -e "$1" && test ! -e "$2"',
+      "sh",
+      oldTemp,
+      oldPartial,
+    );
+    ok("cross-volume publish and periodic cleanup work with scoped app storage");
+
+    const archive = await createSite(business, COMPANY, owner, "Archivio");
+    const contact = await createContact(business, COMPANY, owner, {
+      kind: "person",
+      name: "Cliente",
+      siteId: archive,
+    });
+    const bytes = Buffer.from("%PDF-1.4\n% weft install\n");
+    const sha = createHash("sha256").update(bytes).digest();
+    const tempPath = `${filesDir}/check-upload-${randomUUID()}`;
+    writeFileSync(tempPath, bytes);
+    const fileId = await attachContactFile(
+      runtime,
+      business,
+      COMPANY,
+      owner,
+      contact,
+      {
+        tempPath,
+        sha256: sha,
+        byteSize: bytes.length,
+        mediaType: "application/pdf",
+        displayName: "scheda.pdf",
+      },
+      filesDir,
+    );
+    const link = await createContactFileCapability(business, COMPANY, owner, contact, fileId);
+    await admin.query(
+      `update weft.file_capabilities
+          set expires_at = clock_timestamp() - interval '1 second'
+        where company_id = $1 and id = $2`,
+      [COMPANY, link.capabilityId],
+    );
+    await removeContactFile(business, COMPANY, owner, contact, fileId);
+    await admin.query(
+      `update weft.files
+          set retain_until = removed_at + interval '1 microsecond'
+        where company_id = $1 and id = $2`,
+      [COMPANY, fileId],
+    );
+    const objectPath = fileObjectPath(filesDir, COMPANY, sha);
+    check(existsSync(objectPath), "the stored bytes are on the files volume");
+    // This process is root, so the planted object is root-owned. retain runs
+    // as the image user and unlinks inside the delete transaction: a directory
+    // it cannot write rolls that delete back and the row stays.
+    const planted = objectPath.slice(0, objectPath.lastIndexOf("/"));
+    const uid = compose("exec", "-T", "retain", "id", "-u").trim();
+    const gid = compose("exec", "-T", "retain", "id", "-g").trim();
+    check(/^\d+$/.test(uid) && /^\d+$/.test(gid), "the retain process has a numeric user");
+    execFileSync("chown", ["-R", `${uid}:${gid}`, planted]);
+    compose("run", "--rm", "--no-deps", "-T", "retain", "node", "src/cli.ts", "retain", "--once");
+    const left = await admin.query("select id from weft.files where company_id = $1 and id = $2", [
+      COMPANY,
+      fileId,
+    ]);
+    check(left.rowCount === 0, "retention removed the file that had an expired link");
+    const caps = await admin.query(
+      "select id from weft.file_capabilities where company_id = $1 and id = $2",
+      [COMPANY, link.capabilityId],
+    );
+    check(caps.rowCount === 0, "retention removed the expired link");
+    check(!existsSync(objectPath), "retention deleted the stored bytes");
+    check(
+      compose("ps", "--status", "running", "--services").split("\n").includes("retain"),
+      "file retention is running without mail",
+    );
+    ok("file retention deletes a removed file that had an expired link, without mail");
 
     // 4. The logs. Requests the client leaves before the answer is complete
     // make the edge log a warning with the request it sent to the app, which

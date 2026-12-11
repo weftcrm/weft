@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# The test server (S13): PostgreSQL 19, the Weft app and its edge proxy, and,
-# once the mail settings exist, the work command (profile "mail"). install.sh
+# The test server (S13): PostgreSQL 19, the Weft app and its edge proxy, the
+# retain command (file bytes, no mail), and, once the mail settings exist, the
+# work command (profile "mail"). install.sh
 # copies this file to WEFT_HOME and runs it with the settings of
 # WEFT_HOME/weft.env; the file names the settings, never their values.
 #
@@ -50,9 +51,15 @@ services:
       WEFT_AUTH_SECRET: ${WEFT_AUTH_SECRET:?set in weft.env}
       WEFT_BASE_URL: https://${WEFT_SITE_ADDRESS:?set in weft.env}
       WEFT_EDGE_SECRET: ${WEFT_EDGE_SECRET:?set in weft.env}
+      WEFT_FILE_ROOT: /var/lib/weft/files
     volumes:
-      # The files of the instance: counted in the disk cap.
-      - files:/var/lib/weft/files
+      # The web process can write only this company's objects and uploads.
+      - type: volume
+        source: file_objects
+        target: /var/lib/weft/files/${WEFT_COMPANY_ID:?set in weft.env}
+        volume:
+          subpath: ${WEFT_COMPANY_ID:?set in weft.env}
+      - file_tmp:/var/lib/weft/files/tmp
     networks: [internal]
 
   edge:
@@ -72,6 +79,38 @@ services:
       - edge_data:/data
       - edge_config:/config
     networks: [internal, public]
+
+  retain:
+    image: weft-app:local
+    restart: unless-stopped
+    logging: *logging
+    depends_on:
+      db:
+        condition: service_healthy
+    working_dir: /srv/weft/packages/core
+    command: ["node", "src/cli.ts", "retain"]
+    environment:
+      WEFT_JOBS_DATABASE_URL: postgres://weft_jobs:${WEFT_JOBS_PASSWORD:?set in weft.env}@db:5432/weft
+      WEFT_COMPANY_ID: ${WEFT_COMPANY_ID:?set in weft.env}
+      WEFT_FILE_ROOT: /var/lib/weft/files
+    volumes:
+      # Retention removes expired objects and stale uploads on both volumes.
+      - file_objects:/var/lib/weft/files
+      - file_tmp:/var/lib/weft/files/tmp
+    # The image health check fetches :3000. retain does not listen there.
+    # compose up --wait still needs a check, so this only proves the process.
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "const c=require('fs').readFileSync('/proc/1/cmdline').toString(); if(!c.includes('retain')) process.exit(1)",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks: [internal]
 
   work:
     image: weft-app:local
@@ -94,6 +133,10 @@ services:
       WEFT_SMTP_PASSWORD: ${WEFT_SMTP_PASSWORD:-}
       WEFT_SMTP_FROM: ${WEFT_SMTP_FROM:-}
       WEFT_MAIL_ALLOWLIST: ${WEFT_MAIL_ALLOWLIST:-}
+      WEFT_FILE_ROOT: /var/lib/weft/files
+    volumes:
+      # Stored bytes only, the same objects retain deletes (S23).
+      - file_objects:/var/lib/weft/files
     # The work command has no port to check.
     healthcheck:
       disable: true
@@ -101,7 +144,8 @@ services:
 
 volumes:
   db:
-  files:
+  file_objects:
+  file_tmp:
   edge_data:
   edge_config:
 

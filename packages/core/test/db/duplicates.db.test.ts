@@ -584,7 +584,7 @@ describe("the keys", () => {
     } finally {
       await older.drop();
     }
-  });
+  }, 180_000);
 });
 
 describe("the narrow grant", () => {

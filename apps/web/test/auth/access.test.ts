@@ -251,6 +251,20 @@ describe("sign-in checks", () => {
     expect(sameOrigin(new Headers({ origin }), origin)).toBe(true);
     expect(sameOrigin(new Headers({ origin: "https://evil.example" }), origin)).toBe(false);
     expect(sameOrigin(new Headers({ origin: "null" }), origin)).toBe(false);
+    // A no-referrer page posts Origin: null. Same-origin Fetch Metadata still
+    // admits it; a foreign origin does not, even beside that metadata.
+    expect(
+      sameOrigin(new Headers({ origin: "null", "sec-fetch-site": "same-origin" }), origin),
+    ).toBe(true);
+    expect(
+      sameOrigin(new Headers({ origin: "null", "sec-fetch-site": "cross-site" }), origin),
+    ).toBe(false);
+    expect(
+      sameOrigin(
+        new Headers({ origin: "https://evil.example", "sec-fetch-site": "same-origin" }),
+        origin,
+      ),
+    ).toBe(false);
     expect(sameOrigin(new Headers({ "sec-fetch-site": "same-origin" }), origin)).toBe(true);
     expect(sameOrigin(new Headers({ "sec-fetch-site": "cross-site" }), origin)).toBe(false);
     expect(sameOrigin(new Headers(), origin)).toBe(false);

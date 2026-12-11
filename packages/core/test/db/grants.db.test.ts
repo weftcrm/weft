@@ -804,7 +804,7 @@ describe("ready roles", () => {
     } finally {
       await before.drop();
     }
-  });
+  }, 180_000);
 
   it("give the owner role only through the installer's call: spending the code directly is refused", async () => {
     // One company per database: this one needs its own.

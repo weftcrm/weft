@@ -23,10 +23,10 @@ COPY . .
 RUN pnpm install --frozen-lockfile --store-dir /tmp/pnpm-store \
     && pnpm --filter @weft/web build \
     && rm -rf /tmp/pnpm-store /root/.cache \
-    && mkdir -p /var/lib/weft/files \
-    && chown -R node:node /srv/weft/apps/web/.next /var/lib/weft/files
+    && mkdir -p /var/lib/weft/files/tmp \
+    && chown -R node:node /srv/weft/apps/web/.next /var/lib/weft/files/tmp
 
-ENV NODE_ENV=production
+ENV NODE_ENV=production WEFT_LISTEN_HOST=0.0.0.0
 USER node
 WORKDIR /srv/weft/apps/web
 EXPOSE 3000
@@ -36,4 +36,4 @@ EXPOSE 3000
 HEALTHCHECK --interval=10s --timeout=5s --start-period=30s --retries=12 \
     CMD ["node", "-e", "fetch('http://127.0.0.1:3000/stato').then((r) => process.exit(r.status === 403 ? 0 : 1), () => process.exit(1))"]
 
-CMD ["node", "node_modules/next/dist/bin/next", "start", "--hostname", "0.0.0.0", "--port", "3000"]
+CMD ["node", "server.ts"]

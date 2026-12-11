@@ -2,7 +2,8 @@
 // The page of one contact (slices S14 to S16): its details, its status with
 // the form to change it and the history of its changes (who, when), its email
 // addresses and phone numbers, its notes, newest first, with the form to add
-// one when the person's roles allow it, its possible duplicates with the form
+// one when the person's roles allow it, its files with the form to attach one
+// and the link to download it, its possible duplicates with the form
 // to merge one into it and the merges into it with the form to undo one, and
 // the place where plugins will add their tabs (CONTACT_SLOTS of @weft/core,
 // filled from slice S27 on).
@@ -49,20 +50,31 @@ import { Room } from "../../../ui/room";
 import { Slot } from "../../../ui/slot";
 import { changePhoneAction } from "../../history/actions";
 import { HistorySection } from "../../history/section";
-import { addNoteAction, mergeAction, setStatusAction, unmergeAction } from "../actions";
+import {
+  addNoteAction,
+  createFileLinkAction,
+  mergeAction,
+  removeFileAction,
+  revokeFileCapabilityAction,
+  setStatusAction,
+  unmergeAction,
+} from "../actions";
 import { contactCustomFieldsFor } from "../custom/read";
 import { ContactCustomFields } from "../custom/section";
 import {
   type ContactDuplicatesPart,
+  type ContactFilesPart,
   type ContactStatusPart,
   readContactActivitiesFor,
   readContactDuplicatesFor,
+  readContactFilesFor,
   readContactFor,
   readContactRelationsFor,
   readContactStatusFor,
   viewer,
 } from "../read";
 import { Activities } from "./activities";
+import { FileLinkOnce } from "./files/link";
 import { Relations } from "./relations";
 
 export const dynamic = "force-dynamic";
@@ -324,6 +336,138 @@ function Notes({
   );
 }
 
+function Files({
+  t,
+  contactId,
+  part,
+  time,
+  query,
+}: {
+  t: Translate;
+  contactId: string;
+  part: ContactFilesPart;
+  time: Intl.DateTimeFormat;
+  query: Query;
+}) {
+  if (!part.available) {
+    return (
+      <section className="room__section" id="files" aria-labelledby="contact-files">
+        <h2 className="room__heading" id="contact-files">
+          {t("contacts.files")}
+        </h2>
+        <p className="room__text">{t("contacts.files.unavailable")}</p>
+      </section>
+    );
+  }
+  const done = errorKey(CONTACT_DONE, query.done);
+  const error = errorKey(CONTACT_ERRORS, query.fileError);
+  const notice =
+    done === "attached" || done === "linked" || done === "removed" || done === "revoked"
+      ? done
+      : undefined;
+  const linked = typeof query.linked === "string" ? query.linked : undefined;
+  return (
+    <section className="room__section" id="files" aria-labelledby="contact-files">
+      <h2 className="room__heading" id="contact-files">
+        {t("contacts.files")}
+      </h2>
+      {notice === undefined ? null : (
+        <p className="form__notice" role="status">
+          {t(`contacts.done.${notice}`)}
+        </p>
+      )}
+      <FormError text={error === undefined ? undefined : t(`contacts.error.${error}`)} />
+      {part.rows.length === 0 ? (
+        <p className="room__text">{t("contacts.files.empty")}</p>
+      ) : (
+        <ul className="notes">
+          {part.rows.map((file) => (
+            <li key={file.id} className="notes__item">
+              <p className="notes__body">{file.displayName}</p>
+              <p className="notes__meta">{time.format(file.addedAt)}</p>
+              {done === "linked" && linked === file.id ? (
+                <FileLinkOnce
+                  contactId={contactId}
+                  fileId={file.id}
+                  label={t("contacts.files.once")}
+                />
+              ) : null}
+              {part.canAttach ? (
+                <form className="form form--inline" action={createFileLinkAction}>
+                  <input type="hidden" name="contact" value={contactId} />
+                  <input type="hidden" name="file" value={file.id} />
+                  <button type="submit" className="button">
+                    {t("contacts.files.link")}
+                  </button>
+                </form>
+              ) : null}
+              {part.links
+                .filter((link) => link.fileId === file.id)
+                .map((link) => (
+                  <form
+                    key={link.id}
+                    className="form form--inline"
+                    action={revokeFileCapabilityAction}
+                  >
+                    <input type="hidden" name="contact" value={contactId} />
+                    <input type="hidden" name="file" value={file.id} />
+                    <input type="hidden" name="capability" value={link.id} />
+                    <p className="notes__meta">
+                      {t("contacts.files.expires", { date: time.format(link.expiresAt) })}
+                    </p>
+                    {part.canAttach ? (
+                      <button type="submit" className="button">
+                        {t("contacts.files.revoke")}
+                      </button>
+                    ) : null}
+                  </form>
+                ))}
+              {part.canAttach ? (
+                <form className="form form--inline" action={removeFileAction}>
+                  <input type="hidden" name="contact" value={contactId} />
+                  <input type="hidden" name="file" value={file.id} />
+                  <button type="submit" className="button">
+                    {t("contacts.files.remove")}
+                  </button>
+                </form>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      )}
+      {part.canAttach ? (
+        <form
+          className="form"
+          method="post"
+          action={`${contactPath(contactId)}/files`}
+          encType="multipart/form-data"
+        >
+          <div className="field">
+            <label className="field__label" htmlFor="contact-file">
+              {t("contacts.files.choose")}
+            </label>
+            <input
+              id="contact-file"
+              className="field__input"
+              type="file"
+              name="file"
+              accept=".pdf,.png,.jpg,.jpeg"
+              required
+              aria-describedby="contact-file-hint"
+            />
+            <p className="field__hint" id="contact-file-hint">
+              {t("contacts.files.hint")}
+            </p>
+          </div>
+          <button type="submit" className="button button--primary">
+            {t("contacts.files.submit")}
+          </button>
+        </form>
+      ) : null}
+    </section>
+  );
+}
+
 function Duplicates({
   t,
   contactId,
@@ -445,19 +589,21 @@ export default async function ContactPage({
   const relatedSearch = contactRelationSearch(query.relatedSearch);
   const relationAfter = contactRelationCursor(query.relationAfter);
   const peoplePrefix = contactRelationSearch(query.assigneePrefix);
-  const [status, duplicates, relations, activities, history, customFields] = await Promise.all([
-    readContactStatusFor(person, contact.id),
-    readContactDuplicatesFor(person, contact.id),
-    readContactRelationsFor(person, contact.id, relatedSearch, relationAfter),
-    readContactActivitiesFor(
-      person,
-      contact.id,
-      contactRelationCursor(query.activityAfter),
-      peoplePrefix,
-    ),
-    historyFor(person, "contact", contact.id, query.historyAfter),
-    contactCustomFieldsFor(person, contact.id),
-  ]);
+  const [status, duplicates, relations, activities, history, customFields, files] =
+    await Promise.all([
+      readContactStatusFor(person, contact.id),
+      readContactDuplicatesFor(person, contact.id),
+      readContactRelationsFor(person, contact.id, relatedSearch, relationAfter),
+      readContactActivitiesFor(
+        person,
+        contact.id,
+        contactRelationCursor(query.activityAfter),
+        peoplePrefix,
+      ),
+      historyFor(person, "contact", contact.id, query.historyAfter),
+      contactCustomFieldsFor(person, contact.id),
+      readContactFilesFor(person, contact.id),
+    ]);
   // With the time zone of the server beside it, as elsewhere in the app.
   const time = new Intl.DateTimeFormat(locale, {
     year: "numeric",
@@ -500,6 +646,13 @@ export default async function ContactPage({
           />
         )}
         <Notes t={t} contact={contact} time={time} query={query} />
+        <Files
+          t={t}
+          contactId={contact.id}
+          part={files ?? { available: false, rows: [], links: [], canAttach: false }}
+          time={time}
+          query={query}
+        />
         {activities ? (
           <Activities
             t={t}

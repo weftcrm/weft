@@ -68,8 +68,9 @@ beforeEach(async () => {
   const migrator = await db.connect(MIGRATOR_ROLE);
   const shipped = await loadShippedMigrations();
   await migrate(migrator, shipped.slice(0, 22));
+  // S22 is 0023. Later migrations, including files, stay out of this grant snapshot.
   migrateS22 = async () => {
-    await migrate(migrator, shipped);
+    await migrate(migrator, shipped.slice(0, 23));
   };
   admin = await db.connect("admin");
   oldBusiness = await db.connect(BUSINESS_ROLE);

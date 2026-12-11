@@ -25,9 +25,12 @@ import {
   changeContactTask,
   checkContactDuplicates,
   createContact,
+  createContactFileCapability,
   mergeContacts,
   type PersonActor,
   readContactSites,
+  removeContactFile,
+  revokeContactFileCapability,
   setContactRelation,
   setContactStatus,
   taskChangeInput,
@@ -55,6 +58,7 @@ import {
   readRelationForm,
 } from "../../lib/contacts";
 import { businessPool } from "../../lib/database";
+import { contactFileError, fileId } from "../../lib/files";
 import { logEvent } from "../../lib/log";
 import { refuseRestricted, requirePerson } from "../../lib/visitor";
 
@@ -115,6 +119,7 @@ const REFUSAL_PARAMETER = {
   status: "status",
   duplicates: "merge",
   relations: "relation",
+  files: "fileError",
 } as const;
 
 /**
@@ -326,4 +331,69 @@ export async function changeTaskAction(form: FormData): Promise<void> {
     return back(`activity=${error instanceof ActivityInputError ? error.problem : refusal(error)}`);
   }
   return back(`done=task&taskUndo=${revision}`);
+}
+
+/**
+ * Creates a download link for a file on a contact. The token is returned once,
+ * in the fragment of the address, and is not written into the page.
+ */
+export async function createFileLinkAction(form: FormData): Promise<void> {
+  const contact = fileId(form.get("contact"));
+  const file = fileId(form.get("file"));
+  if (contact === undefined || file === undefined) return redirect(CONTACTS_PATH);
+  const who = await caller();
+  if (who === undefined) return backToContact(contact, { error: "unavailable" }, "files");
+  let issued: { fileId: string; capabilityId: string; token: string } | undefined;
+  let error: ContactError = "failed";
+  try {
+    issued = await createContactFileCapability(who.pool, who.companyId, who.actor, contact, file);
+  } catch (caught) {
+    error = contactFileError(caught);
+  }
+  if (issued === undefined) return backToContact(contact, { error }, "files");
+  redirect(
+    `${contactPath(contact)}?done=linked&linked=${issued.fileId}&capability=${issued.capabilityId}#${issued.token}`,
+  );
+}
+
+/** Removes a file from a contact. The bytes stay until the retention window ends. */
+export async function removeFileAction(form: FormData): Promise<void> {
+  const contact = fileId(form.get("contact"));
+  const file = fileId(form.get("file"));
+  if (contact === undefined || file === undefined) return redirect(CONTACTS_PATH);
+  const who = await caller();
+  if (who === undefined) return backToContact(contact, { error: "unavailable" }, "files");
+  let error: ContactError | undefined;
+  try {
+    await removeContactFile(who.pool, who.companyId, who.actor, contact, file);
+  } catch (caught) {
+    error = contactFileError(caught);
+  }
+  return backToContact(contact, error === undefined ? { done: "removed" } : { error }, "files");
+}
+
+/** Revokes one download link. A revoked link stays revoked. */
+export async function revokeFileCapabilityAction(form: FormData): Promise<void> {
+  const contact = fileId(form.get("contact"));
+  const file = fileId(form.get("file"));
+  const capability = fileId(form.get("capability"));
+  if (contact === undefined || file === undefined || capability === undefined) {
+    return redirect(CONTACTS_PATH);
+  }
+  const who = await caller();
+  if (who === undefined) return backToContact(contact, { error: "unavailable" }, "files");
+  let error: ContactError | undefined;
+  try {
+    await revokeContactFileCapability(
+      who.pool,
+      who.companyId,
+      who.actor,
+      contact,
+      file,
+      capability,
+    );
+  } catch (caught) {
+    error = contactFileError(caught);
+  }
+  return backToContact(contact, error === undefined ? { done: "revoked" } : { error }, "files");
 }
