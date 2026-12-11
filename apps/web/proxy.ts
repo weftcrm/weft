@@ -75,6 +75,8 @@ export async function proxy(request: NextRequest): Promise<Response | undefined>
 }
 
 export const config = {
-  // Everything but Better Auth's routes, which check the edge themselves (lib/auth.ts).
-  matcher: ["/((?!api/auth/).*)"],
+  // Better Auth checks the edge itself (lib/auth.ts). The file upload and the
+  // download form are excluded too: the proxy copies a request body before
+  // this function runs, and those routes check the edge themselves.
+  matcher: ["/((?!api/auth/|contacts/[^/]+/files$|files/c/download$).*)"],
 };

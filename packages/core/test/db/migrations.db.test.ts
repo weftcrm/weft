@@ -29,6 +29,9 @@ const SHIPPED = [
   "0021_record_type_contract",
   "0022_custom_fields",
   "0023_async_index_builds",
+  "0024_files",
+  "0025_file_grants",
+  "0026_file_lifecycle",
 ];
 
 const databases: TestDatabase[] = [];
@@ -103,6 +106,23 @@ describe("migration runner", () => {
     expect(second).toEqual({ applied: [], alreadyApplied: SHIPPED.length });
     expect(await recorded(migrator)).toEqual(rowsBefore);
     expect(await schemaFingerprint(migrator)).toEqual(schemaBefore);
+  });
+
+  it("caps pending migrations while validating every installed checksum", async () => {
+    const database = await emptyDatabase();
+    const migrator = await database.connect(MIGRATOR_ROLE);
+    const shipped = await loadShippedMigrations();
+    const staged = await migrate(migrator, shipped, 24);
+    expect(staged.applied).toEqual(SHIPPED.slice(0, 24));
+    await migrate(migrator, shipped);
+    expect(await migrate(migrator, shipped, 24)).toEqual({
+      applied: [],
+      alreadyApplied: SHIPPED.length,
+    });
+    const changed = shipped.map((item) =>
+      item.version === 25 ? { ...item, sql: `${item.sql}\n-- changed` } : item,
+    );
+    await expect(migrate(migrator, changed, 24)).rejects.toThrow("0025_file_grants differs");
   });
 
   it("lets one of two concurrent runs apply the migrations and the other none", async () => {

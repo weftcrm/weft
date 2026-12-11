@@ -27,9 +27,9 @@
 // measurements. The logs are bounded per container by Docker's rotation.
 //
 // Every action is checked before it is admitted (audit.ts): a refused call is
-// denied with reason "disk" and leaves no fact. Uploads have no route yet (S22
-// adds files): whatever stores a file must call assertDiskAdmits(client,
-// "upload") first. The cap is raised only by the owner's action
+// denied with reason "disk" and leaves no fact. An upload (S23) calls
+// assertDiskAdmits(client, "upload") before it writes a byte. The cap is raised
+// only by the owner's action
 // core.disk.cap_authorised@1 (authoriseDiskCap below), never by the
 // measurement and never automatically. "The owner" is whoever holds a role
 // whose one bundle updates the field "disk_cap" of the company: the ready role
@@ -76,7 +76,7 @@ export class DiskCapReachedError extends Error {
 /**
  * Refuses growth of `kind` that the latest measurement does not allow
  * (DiskCapReachedError). Run it in the transaction that would grow: a file
- * store (S22) calls it with "upload" before it writes a byte.
+ * store (S23) calls it with "upload" before it writes a byte.
  */
 export async function assertDiskAdmits(
   client: Pick<pg.ClientBase, "query">,

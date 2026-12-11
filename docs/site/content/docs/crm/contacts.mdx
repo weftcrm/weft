@@ -213,3 +213,11 @@ In **Settings → Custom field indexes**, choose **Searchable** or **Unique and 
 If a unique build finds duplicate values, its status reports the problem and the earlier active index stays available. Correct the duplicate values and request a new build. Once uniqueness is active, each saved value is reserved within the company, including while its contact is absorbed by a merge. Clearing the value releases it. A search returns live contacts only.
 
 Settings managers need company-wide read access to contact names and the field to build, see status and search. Editing a unique value also requires those company-wide reads and the ordinary contact write grant. If a value or a publication changes while a build is running, the worker can supersede the build. Its status tells you when to request it again.
+
+## Files
+
+On a contact you can read, open **Files**. When you can change that contact, choose a PDF, JPEG or PNG of at most 8 MB and choose **Attach the file**. The contact lists the name. It does not show the file in the page. A contact holds at most 10 published files. Uploads also follow the instance disk budget.
+
+Choose **Create a download link**. The link appears once. Copy it then: it is not shown again, and it works for 7 days. Opening it downloads the file. The link does not let anyone skip sign-in or read a contact they cannot already read. **Revoke the link** makes that download answer as if the file were missing. An expired link does the same.
+
+**Remove the file** hides it. **Undo** in record history puts it back while the saved contents still match and 365 days have not passed since the removal. After that, the jobs worker deletes the bytes. A file larger than 8 MB or an 11th file on the contact is refused.

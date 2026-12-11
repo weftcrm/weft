@@ -187,11 +187,13 @@ export function visitorOf(session: { standing: Standing } | null | undefined): V
 }
 
 /**
- * Whether a form POST came from Weft's own origin: the Origin header when the
- * browser sends one, else Fetch Metadata. Neither present means refused.
+ * Whether a form POST came from Weft's own origin. A concrete Origin must be
+ * Weft's. An absent Origin, or the opaque origin a no-referrer page posts
+ * (`null`), is accepted only when Fetch Metadata says the request is
+ * same-origin: a page cannot set that header. Neither signal means refused.
  */
 export function sameOrigin(headers: Headers, origin: string): boolean {
   const from = headers.get("origin");
-  if (from !== null) return from === origin;
+  if (from !== null && from !== "null") return from === origin;
   return headers.get("sec-fetch-site") === "same-origin";
 }

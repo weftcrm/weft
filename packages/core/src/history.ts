@@ -10,6 +10,7 @@ import {
   CORE_ACTIONS,
   performAction,
 } from "./core-actions.ts";
+import { FileInputError } from "./file-limits.ts";
 
 export type HistoryKind = "contact" | "contact_status" | "record" | "record_type";
 
@@ -77,7 +78,9 @@ function denied(action: string): never {
 
 function historyRefusal(action: string, error: unknown): never {
   const cause = error instanceof ActionFailedError ? error.cause : error;
-  if ((cause as { code?: string } | null)?.code === "42501") denied(action);
+  if (cause instanceof FileInputError || error instanceof FileInputError) denied(action);
+  const code = (cause as { code?: string } | null)?.code;
+  if (typeof code === "string") denied(action);
   throw error;
 }
 

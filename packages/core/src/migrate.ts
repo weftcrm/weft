@@ -60,6 +60,7 @@ export function assertSequence(migrations: readonly Pick<Migration, "version" | 
 export async function migrate(
   client: pg.ClientBase,
   migrations: readonly Migration[],
+  through = migrations.length,
 ): Promise<MigrateResult> {
   assertSequence(migrations);
   const role = await client.query<{ name: string; superuser: boolean; bypassrls: boolean }>(
@@ -98,7 +99,7 @@ export async function migrate(
     });
 
     const applied: string[] = [];
-    for (const migration of migrations.slice(recorded.rows.length)) {
+    for (const migration of migrations.slice(recorded.rows.length, through)) {
       await client.query("begin");
       try {
         await client.query(migration.sql);

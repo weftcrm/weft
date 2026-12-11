@@ -385,6 +385,7 @@ describe("contacts tables", () => {
         ...CONTACT_FIELDS,
         "activities",
         "custom_fields",
+        "files",
         "private_custom_fields",
         "relations",
       ].sort(),
@@ -396,7 +397,7 @@ describe("contacts tables", () => {
     // The status arrives with S15 (migration 0016) on the bundles that read
     // and update the notes.
     const all = ["address", "email", "name", "notes", "phone", "source", "status"];
-    const reads = [...all, "activities", "custom_fields"].sort();
+    const reads = [...all, "activities", "custom_fields", "files"].sort();
     const updates = [...reads, "relations"].sort();
     expect(ready.rows).toEqual([
       {

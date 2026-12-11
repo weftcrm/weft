@@ -44,7 +44,21 @@
 //              WEFT_SMTP_FROM: the mail server (src/mail/settings.ts)
 //              WEFT_MAIL_ALLOWLIST: the exact addresses mail may go to
 //              WEFT_AUTH_SECRET: the sign-in secret, for the reset links
+//   retain [--once] [--interval-ms=N]
+//              deletes stored files whose retention window has ended. It does
+//              not send mail and does not run the job queue. --once is a
+//              single pass and exits non-zero when that pass fails. The repeat
+//              waits 60000 ms unless --interval-ms sets another pause from 50
+//              to 600000, and a failed pass does not stop it.
+//              WEFT_JOBS_DATABASE_URL: weft_jobs
+//              WEFT_COMPANY_ID: the company
+//              WEFT_FILE_ROOT: the object directory
+//   migrate --through=N
+//              applies shipped migrations whose version is at most N. N must
+//              be the version of a shipped file. Used while a process built
+//              for an earlier slice is still running.
 import pg from "pg";
+import { sweepStoredFiles } from "./files.ts";
 import { loadFixture } from "./fixture.ts";
 import { createPool } from "./index.ts";
 import { deliverPendingEffects, enqueuePing, runOnce, runWorker } from "./jobs.ts";
@@ -85,7 +99,18 @@ async function main(command: string | undefined): Promise<void> {
     case "migrate": {
       const url = requireEnv("WEFT_MIGRATOR_DATABASE_URL");
       const migrations = await loadShippedMigrations();
-      const result = await withClient(url, (client) => migrate(client, migrations));
+      let through: number | undefined;
+      const throughArg = process.argv.slice(3).find((arg) => arg.startsWith("--through="));
+      if (throughArg !== undefined) {
+        const version = throughArg.slice("--through=".length);
+        through = /^[0-9]{1,9}$/.test(version) ? Number(version) : Number.NaN;
+        if (!Number.isSafeInteger(through) || through < 1) {
+          throw new Error("--through must be a migration version");
+        }
+        const known = migrations.some((item) => item.version === through);
+        if (!known) throw new Error("--through must name a shipped migration");
+      }
+      const result = await withClient(url, (client) => migrate(client, migrations, through));
       const total = result.alreadyApplied + result.applied.length;
       console.log(
         result.applied.length === 0
@@ -191,9 +216,61 @@ async function main(command: string | undefined): Promise<void> {
       }
       return;
     }
+    case "retain": {
+      const args = process.argv.slice(3);
+      const intervalArg = args.find((arg) => arg.startsWith("--interval-ms="));
+      const intervalMs =
+        intervalArg === undefined ? 60_000 : Number(intervalArg.slice("--interval-ms=".length));
+      if (!Number.isSafeInteger(intervalMs) || intervalMs < 50 || intervalMs > 600_000) {
+        throw new Error("--interval-ms must be from 50 to 600000");
+      }
+      const once = args.includes("--once");
+      const companyId = requireEnv("WEFT_COMPANY_ID");
+      const pool = createPool(requireEnv("WEFT_JOBS_DATABASE_URL"), { role: JOBS_ROLE });
+      const sweep = async () => {
+        try {
+          await sweepStoredFiles(pool, companyId);
+        } catch (error) {
+          // The code only: a message can carry a path, and a connection
+          // failure can carry the database URL.
+          const code = (error as { code?: unknown }).code;
+          const detail = typeof code === "string" && /^[A-Z0-9]+$/.test(code) ? ` (${code})` : "";
+          console.error(`weft worker: file retention could not finish${detail}`);
+          if (once) throw new Error("file retention could not finish");
+        }
+      };
+      try {
+        if (once) {
+          await sweep();
+          return;
+        }
+        const controller = new AbortController();
+        const stop = () => controller.abort();
+        process.on("SIGINT", stop);
+        process.on("SIGTERM", stop);
+        while (!controller.signal.aborted) {
+          await sweep();
+          if (controller.signal.aborted) return;
+          await new Promise<void>((resolve) => {
+            const timer = setTimeout(resolve, intervalMs);
+            controller.signal.addEventListener(
+              "abort",
+              () => {
+                clearTimeout(timer);
+                resolve();
+              },
+              { once: true },
+            );
+          });
+        }
+      } finally {
+        await pool.end();
+      }
+      return;
+    }
     default:
       console.error(
-        "Usage: node src/cli.ts provision|migrate|install-code|load-fixture|enqueue-ping|work (see the comment at the top)",
+        "Usage: node src/cli.ts provision|migrate|install-code|load-fixture|enqueue-ping|work|retain (see the comment at the top)",
       );
       process.exit(2);
   }
