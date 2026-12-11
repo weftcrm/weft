@@ -506,6 +506,8 @@
   "records.more": "Altri record",
   "records.site": "Sede",
   "records.data": "Dati JSON del record",
+  "records.byteCount": "{count} di {max} byte di JSON compatto",
+  "records.byteCountUnavailable": "Conteggio non disponibile. Limite di {max} byte di JSON compatto.",
   "records.create": "Crea record",
   "records.change": "Salva record",
   "records.delete": "Elimina record",

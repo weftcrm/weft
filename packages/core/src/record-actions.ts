@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { ActionDef, GrantOperation } from "./actions.ts";
+import { RecordInputError, type RecordJsonLimits, recordJsonBytes } from "./record-json.ts";
 
 type RecordTarget = "record_type" | "record";
 type RecordField = "schema" | "data" | "links";
@@ -21,9 +22,20 @@ function recordAction(
     content: { keepDays: 365 },
     undo: { kind: "inverse", action: `core.${target}.${inverse}@1` },
     statements: {
+      limits: "select weft.record_contract_limits() as limits",
       write: "select weft.record_contract_write($1, $2, $3, $4) as previous",
     },
     async run(data, call) {
+      if ((field === "schema" || field === "data") && call.input?.[field] !== undefined) {
+        const input = call.input[field];
+        if (typeof input !== "string") throw new RecordInputError("json");
+        const result = await data.run<{ limits: RecordJsonLimits }>("limits");
+        const limits = result.rows[0]?.limits;
+        if (limits === undefined) throw new Error("Missing record contract limits");
+        const kind = field === "schema" ? "schemaBytes" : "dataBytes";
+        if (recordJsonBytes(input, limits, kind) > limits[kind])
+          throw new RecordInputError("limit");
+      }
       const row = await data.run<{ previous: (string | null)[] | null }>("write", [
         call.callId,
         id,

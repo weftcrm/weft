@@ -21,6 +21,6 @@ Use the [JSON Schema 2020-12 dialect](https://json-schema.org/draft/2020-12/sche
 
 A new version adds at least one optional top-level property. It keeps existing definitions, keywords and the required array unchanged. A record keeps its selected version when edited.
 
-The contract allows 32 types per company, 16 versions per type, 32 properties per version including nested properties, 8 schema levels, and 32 links at each record. Schema and record data each allow 16,384 bytes of PostgreSQL JSON text. Type names allow 80 characters. Removed definitions and versions retain their assigned slots so their IDs remain available to history.
+The contract allows 32 types per company, 16 versions per type, 32 properties per version including nested properties, 8 schema levels, and 32 links at each record. The form shows the size of the schema or record in compact UTF-8 JSON, with a limit of 16,384 bytes. Formatting spaces outside strings do not count. Numbers must be smaller than 10¹⁵ in absolute value, with at most 15 decimal places and an exponent between −15 and 15. Type names allow 80 characters. Removed definitions and versions retain their assigned slots so their IDs remain available to history.
 
 Links join two records. A link appears only when the viewer can read both endpoints. Adding or removing links requires company-wide read access and write access at both ends.

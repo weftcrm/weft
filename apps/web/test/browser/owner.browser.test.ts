@@ -1521,7 +1521,10 @@ test.describe("contacts in a real browser", () => {
       const type = typeUrl.searchParams.get("type");
       if (type === null) throw new Error("Missing record type");
       await page.getByLabel("Sede").selectOption({ label: "Milano" });
-      await page.getByLabel("Dati JSON del record").fill('{"subject":"Verifica"}');
+      await page.getByLabel("Dati JSON del record").fill('{\n  "subject": "Verifica"\n}');
+      await expect(page.getByTestId("record-data-size")).toHaveText(
+        "22 di 16384 byte di JSON compatto",
+      );
       await page.getByRole("button", { name: "Crea record" }).click();
       await expect(page.getByText("Fissato alla versione 1")).toBeVisible();
       const firstUrl = new URL(page.url());

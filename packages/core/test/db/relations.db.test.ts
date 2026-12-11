@@ -363,6 +363,7 @@ it("keeps the S16 SQL contract and undoes a populated merge after upgrading from
     "function weft.contact_relations_for(p_contact uuid, p_search text, p_after uuid): EXECUTE",
     "function weft.history_undo_target(p_kind text, p_anchor uuid, p_fact uuid): EXECUTE",
     "function weft.prepare_history_undo(p_call uuid, p_kind text, p_anchor uuid, p_fact uuid): EXECUTE",
+    "function weft.record_contract_limits(): EXECUTE",
     "function weft.record_contract_write(p_call uuid, p_action text, p_target uuid, p_input jsonb): EXECUTE",
     "function weft.record_for(p_record uuid): EXECUTE",
     "function weft.record_history_for(p_kind text, p_record uuid, p_after uuid): EXECUTE",

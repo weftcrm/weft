@@ -9,7 +9,7 @@ import {
 } from "@weft/core";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { type ReactNode, useId } from "react";
+import type { ReactNode } from "react";
 import { requestLocale } from "../../i18n/request";
 import { type Translate, translator } from "../../i18n/translate";
 import { errorKey } from "../../lib/forms";
@@ -19,6 +19,7 @@ import { Room } from "../../ui/room";
 import { viewer } from "../contacts/read";
 import { HistorySection } from "../history/section";
 import { saveRecordAction } from "./actions";
+import { JsonEditor } from "./json-editor";
 
 export const dynamic = "force-dynamic";
 
@@ -34,21 +35,30 @@ const DEMO_SCHEMA = JSON.stringify(
   2,
 );
 
-function JsonInput({ name, label, initial }: { name: string; label: string; initial: string }) {
-  const id = useId();
+function JsonInput({
+  name,
+  label,
+  initial,
+  limits,
+  t,
+}: {
+  name: "schema" | "data";
+  label: string;
+  initial: string;
+  limits: RecordTypesView["limits"];
+  t: Translate;
+}) {
+  const max = name === "schema" ? limits.schemaBytes : limits.dataBytes;
   return (
-    <div className="form__field">
-      <label htmlFor={id}>{label}</label>
-      <textarea
-        id={id}
-        name={name}
-        defaultValue={initial}
-        rows={8}
-        cols={42}
-        required
-        spellCheck={false}
-      />
-    </div>
+    <JsonEditor
+      key={initial}
+      name={name}
+      label={label}
+      initial={initial}
+      limits={limits}
+      sizeText={t("records.byteCount", { max })}
+      unavailableText={t("records.byteCountUnavailable", { max })}
+    />
   );
 }
 
@@ -93,7 +103,13 @@ function TypeForms({ t, catalog }: { t: Translate; catalog: RecordTypesView }) {
         <h2>{t("records.define")}</h2>
         <Command operation="define">
           <Input name="name" label={t("records.name")} required autoComplete="off" />
-          <JsonInput name="schema" label={t("records.schema")} initial={DEMO_SCHEMA} />
+          <JsonInput
+            name="schema"
+            label={t("records.schema")}
+            initial={DEMO_SCHEMA}
+            limits={catalog.limits}
+            t={t}
+          />
           <Submit>{t("records.define")}</Submit>
         </Command>
       </section>
@@ -104,14 +120,28 @@ function TypeForms({ t, catalog }: { t: Translate; catalog: RecordTypesView }) {
     <section className="room__section">
       <h2>{t("records.publish")}</h2>
       <Command operation="publish" target={selected.id} type={selected.id}>
-        <JsonInput name="schema" label={t("records.nextSchema")} initial={latest.schema} />
+        <JsonInput
+          name="schema"
+          label={t("records.nextSchema")}
+          initial={latest.schema}
+          limits={catalog.limits}
+          t={t}
+        />
         <Submit>{t("records.publish")}</Submit>
       </Command>
     </section>
   );
 }
 
-function RecordPanel({ t, item }: { t: Translate; item: ContractRecord }) {
+function RecordPanel({
+  t,
+  item,
+  limits,
+}: {
+  t: Translate;
+  item: ContractRecord;
+  limits: RecordTypesView["limits"];
+}) {
   return (
     <section className="room__section">
       <Link href={`/records?type=${item.typeId}&version=${item.versionId}`}>
@@ -124,7 +154,13 @@ function RecordPanel({ t, item }: { t: Translate; item: ContractRecord }) {
       )}
       {item.edit && item.data !== null ? (
         <Command operation="change" target={item.id} record={item.id}>
-          <JsonInput name="data" label={t("records.data")} initial={item.data} />
+          <JsonInput
+            name="data"
+            label={t("records.data")}
+            initial={item.data}
+            limits={limits}
+            t={t}
+          />
           <Submit>{t("records.change")}</Submit>
         </Command>
       ) : null}
@@ -223,7 +259,7 @@ export default async function RecordsRoom({ searchParams }: { searchParams: Prom
         <p role={answer === "saved" ? "status" : "alert"}>{t(`records.answer.${answer}`)}</p>
       )}
       {item !== null ? (
-        <RecordPanel t={t} item={item} />
+        <RecordPanel t={t} item={item} limits={catalog.limits} />
       ) : (
         <>
           {chosen === null ? (
@@ -290,7 +326,13 @@ export default async function RecordsRoom({ searchParams }: { searchParams: Prom
                               ))}
                             </select>
                           </label>
-                          <JsonInput name="data" label={t("records.data")} initial="{}" />
+                          <JsonInput
+                            name="data"
+                            label={t("records.data")}
+                            initial="{}"
+                            limits={catalog.limits}
+                            t={t}
+                          />
                           <Submit>{t("records.create")}</Submit>
                         </Command>
                       )}

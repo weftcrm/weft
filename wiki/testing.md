@@ -37,7 +37,7 @@ The S18 database suite migrates a populated S17 database and checks exact contac
 
 S19 database tests cover two-site history isolation, the phone correction and its inverse, session revocation and a site move after the Undo button was shown. They exercise the S15–S18 inverses, merge redo after a restored status, and a label inverse after the saved label returns. Actor search tests cover unknown kinds, masked contacts, absorbed contacts and failed actions. Retention tests check attempt and receipt cleanup across bounded passes, preservation of open calls, and scheduling at company-local midnight. The sealed demo has Giulia undo a wrong phone number from Anna’s history and Marco search the facts with a written security reason.
 
-S20 database tests cover the supported schema profile, pinned data, additive and breaking changes, exact limits, the declared inverses, retention cleanup, session revocation during a write, and scoped reads and writes across two sites. The sealed Visita demo exercises definition, creation, publication, refusal and record undo.
+S20 database tests cover the supported schema profile, decimal limits and matching browser and database byte counts, ready-role refusals, pinned data, additive and breaking changes, exact limits, the declared inverses, retention cleanup, session revocation during a write, and scoped reads and writes across two sites. The sealed Visita demo exercises definition, creation, publication, refusal and record undo.
 
 ## Browser tests
 

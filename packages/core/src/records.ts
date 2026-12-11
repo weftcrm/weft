@@ -6,6 +6,13 @@ import { ActionDeniedError, ActionFailedError } from "./audit.ts";
 import { contactRelationCursor } from "./contact-relations.ts";
 import { asViewer } from "./contacts.ts";
 import { performAction } from "./core-actions.ts";
+import {
+  RecordInputError,
+  type RecordJsonLimits,
+  recordProblemFromDatabase,
+} from "./record-json.ts";
+
+export { RecordInputError, type RecordProblem } from "./record-json.ts";
 
 export interface RecordTypeSummary {
   readonly id: string;
@@ -28,12 +35,8 @@ export interface RecordTypesView {
       })
     | null;
   readonly manage: boolean;
-  readonly limits: Readonly<
-    Record<
-      "types" | "versions" | "fields" | "schemaBytes" | "dataBytes" | "depth" | "links" | "name",
-      number
-    >
-  >;
+  readonly limits: RecordJsonLimits &
+    Readonly<Record<"types" | "versions" | "fields" | "depth" | "links" | "name", number>>;
 }
 
 export interface RecordsPage {
@@ -51,18 +54,6 @@ export interface ContractRecord {
   readonly edit: boolean;
   readonly delete: boolean;
   readonly link: boolean;
-}
-
-export type RecordProblem = "json" | "schema" | "data" | "limit" | "name" | "non_additive";
-
-export class RecordInputError extends Error {
-  readonly problem: RecordProblem;
-
-  constructor(problem: RecordProblem) {
-    super(`record_${problem}`);
-    this.name = "RecordInputError";
-    this.problem = problem;
-  }
 }
 
 const ACTIONS = {
@@ -158,16 +149,13 @@ export async function writeRecordContract(
     });
     return target;
   } catch (error) {
-    const cause = (error instanceof ActionFailedError ? error.cause : error) as {
-      code?: string;
-      message?: string;
-    } | null;
-    if (cause?.code === "42501") throw new ActionDeniedError(action, "database");
-    if (cause?.code === "22023") {
-      for (const problem of ["json", "schema", "data", "limit", "name", "non_additive"] as const) {
-        if (cause.message === `record_${problem}`) throw new RecordInputError(problem);
-      }
+    const cause = error instanceof ActionFailedError ? error.cause : error;
+    if ((cause as { code?: string } | null)?.code === "42501") {
+      throw new ActionDeniedError(action, "database");
     }
+    if (cause instanceof RecordInputError) throw cause;
+    const problem = recordProblemFromDatabase(cause);
+    if (problem !== undefined) throw new RecordInputError(problem);
     throw error;
   }
 }

@@ -28,6 +28,7 @@ import {
   withCompany,
   writeRecordContract,
 } from "../../src/index.ts";
+import { recordJsonBytes } from "../../src/record-json.ts";
 import { createTestDatabase, openFullSession, type TestDatabase } from "../../src/testing.ts";
 
 const company = randomUUID();
@@ -45,6 +46,7 @@ let admin: pg.Client;
 let owner: PersonActor;
 let giulia: PersonActor;
 let luca: PersonActor;
+let siteManager: PersonActor;
 let milano: string;
 let torino: string;
 let scopeType: string;
@@ -82,27 +84,24 @@ beforeAll(async () => {
     );
     milano = await createSite(pool, company, owner, "Milano");
     torino = await createSite(pool, company, owner, "Torino");
-    const role = (await readRoles(pool, company, owner)).find(
-      ({ readyKey }) => readyKey === "sales",
-    );
-    if (!role) throw new Error("Missing sales role");
-    const salesperson = async (name: string, site: string) => {
+    const roles = await readRoles(pool, company, owner);
+    const personAt = async (name: string, site: string, key: "sales" | "site_manager") => {
+      const role = roles.find(({ readyKey }) => readyKey === key);
+      if (!role) throw new Error("Missing fixture role");
       const id = await createPerson(
         pool,
         company,
         owner,
-        {
-          name,
-          email: `${name.toLowerCase()}@example.test`,
-        },
+        { name, email: `${name.toLowerCase()}@example.test` },
         hash,
       );
       await setPersonRoles(pool, company, owner, id, [role.id]);
       await setPersonSites(pool, company, owner, id, [site]);
       return actor(id);
     };
-    giulia = await salesperson("Giulia", milano);
-    luca = await salesperson("Luca", torino);
+    giulia = await personAt("Giulia", milano, "sales");
+    luca = await personAt("Luca", torino, "sales");
+    siteManager = await personAt("Paolo", milano, "site_manager");
     await migrate(migrator, migrations);
     scopeType = await define("Visite di sede");
   } finally {
@@ -338,6 +337,89 @@ it("runs the declared inverses for definitions, versions, records and links", as
   expect((await read(second))?.links).toEqual([first]);
 });
 
+it("refuses type management and linking for sales and site managers", async () => {
+  const version = await latest(scopeType);
+  const first = await create(version.id, { subject: "Verifica" }, giulia);
+  const second = await create(version.id, { subject: "Controllo" }, giulia);
+  const before = (await catalog())?.types;
+  for (const person of [giulia, siteManager]) {
+    expect((await readRecordTypes(pool, company, person, scopeType))?.manage).toBe(false);
+    expect((await read(first, person))?.link).toBe(false);
+    expect((await read(second, person))?.data).toEqual('{"subject": "Controllo"}');
+    await expect(
+      write({ operation: "define", name: "Visita", schema: JSON.stringify(SCHEMA) }, person),
+    ).rejects.toMatchObject({ reason: "database" });
+    await expect(
+      write(
+        {
+          operation: "publish",
+          target: scopeType,
+          schema: JSON.stringify({
+            ...SCHEMA,
+            properties: { ...SCHEMA.properties, duration: { type: "integer" } },
+          }),
+        },
+        person,
+      ),
+    ).rejects.toMatchObject({ reason: "database" });
+    await expect(
+      write({ operation: "link", target: first, otherId: second }, person),
+    ).rejects.toMatchObject({ reason: "database" });
+  }
+  expect((await catalog())?.types).toEqual(before);
+  expect((await catalog(scopeType))?.selected?.versions).toEqual([version]);
+  expect((await read(first))?.links).toEqual([]);
+  expect((await read(second))?.links).toEqual([]);
+});
+
+it("bounds JSON numbers before rendering and counts the same compact bytes at the database boundary", async () => {
+  const limits = (await catalog())?.limits;
+  if (!limits) throw new Error("Missing contract limits");
+  const checkDb = (source: string) =>
+    admin.query<{ parsed: string }>(
+      "select weft.record_contract_json(jsonb_build_object('data',$1::text),'data','dataBytes')::text as parsed",
+      [source],
+    );
+  const measureDb = async (source: string) =>
+    (
+      await admin.query<{ bytes: number }>(
+        "select weft.record_json_measure($1::json,weft.record_contract_limits(),1) as bytes",
+        [source],
+      )
+    ).rows[0]?.bytes;
+  for (const source of [
+    '{\r\n  "subject": "\\u00e8😀", "amount": 1.2300e1, "other": [false, null, -0.0] }',
+    `[${"9".repeat(limits.numericIntegerDigits)}.${"9".repeat(limits.numericScale)}, 1e-${limits.numericScale}]`,
+    String.raw`{"escaped":"\t\n\\/","duplicate":1,"duplicate":2}`,
+  ]) {
+    expect(await measureDb(source)).toBe(recordJsonBytes(source, limits, "dataBytes"));
+    expect((await checkDb(source)).rows).toHaveLength(1);
+  }
+
+  const version = await latest(scopeType);
+  for (const source of [
+    '{"subject":"Visita","amount":1e131000}',
+    `[1${"0".repeat(limits.numericIntegerDigits)}]`,
+    `[0.${"0".repeat(limits.numericScale)}1]`,
+  ]) {
+    const started = performance.now();
+    await expect(checkDb(source)).rejects.toMatchObject({ code: "22023", message: "record_json" });
+    await expect(
+      write({ operation: "create", versionId: version.id, siteId: milano, data: source }, giulia),
+    ).rejects.toEqual(new RecordInputError("json"));
+    expect(performance.now() - started).toBeLessThan(1500);
+  }
+  const exact = `[ "${"a".repeat(limits.dataBytes - 4)}" ]`;
+  expect(recordJsonBytes(exact, limits, "dataBytes")).toBe(limits.dataBytes);
+  expect((await checkDb(exact)).rows).toHaveLength(1);
+  await expect(checkDb(exact.replace("a", "aa"))).rejects.toMatchObject({
+    code: "22023",
+    message: "record_limit",
+  });
+  const deep = "[".repeat(4000) + "]".repeat(4000);
+  await expect(checkDb(deep)).rejects.toMatchObject({ code: "22023", message: "record_limit" });
+});
+
 it("enforces every contract limit at the boundary and one past it", async () => {
   const limits = (await catalog())?.limits;
   if (!limits) throw new Error("Missing contract limits");
@@ -350,16 +432,13 @@ it("enforces every contract limit at the boundary and one past it", async () => 
     define("Troppi campi", { ...exact, properties: { ...properties, extra: { type: "string" } } }),
   ).rejects.toEqual(new RecordInputError("limit"));
   const v = await latest(type);
-  const bytes = limits.dataBytes - Buffer.byteLength('{"f0": ""}');
+  const bytes = limits.dataBytes - Buffer.byteLength('{"f0":""}');
   expect(await create(v.id, { f0: "a".repeat(bytes) })).toMatch(/^[a-f0-9-]+$/);
   await expect(create(v.id, { f0: "a".repeat(bytes + 1) })).rejects.toEqual(
     new RecordInputError("limit"),
   );
-  const jsonLen = await admin.query<{ bytes: number }>(
-    "select octet_length($1::jsonb::text) as bytes",
-    [JSON.stringify({ ...SCHEMA, description: "" })],
-  );
-  const schemaBytes = limits.schemaBytes - (jsonLen.rows[0]?.bytes ?? 0);
+  const schemaBytes =
+    limits.schemaBytes - Buffer.byteLength(JSON.stringify({ ...SCHEMA, description: "" }));
   await define("Schema esteso", { ...SCHEMA, description: "a".repeat(schemaBytes) });
   await expect(
     define("Schema oltre limite", { ...SCHEMA, description: "a".repeat(schemaBytes + 1) }),

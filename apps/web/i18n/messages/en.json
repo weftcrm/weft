@@ -506,6 +506,8 @@
   "records.more": "More records",
   "records.site": "Site",
   "records.data": "Record JSON",
+  "records.byteCount": "{count} of {max} compact JSON bytes",
+  "records.byteCountUnavailable": "Byte count unavailable. Limit {max} compact JSON bytes.",
   "records.create": "Create record",
   "records.change": "Save record",
   "records.delete": "Delete record",

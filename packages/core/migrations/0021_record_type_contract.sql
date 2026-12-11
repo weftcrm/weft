@@ -4,7 +4,8 @@
 create function weft.record_contract_limits() returns jsonb
   language sql immutable set search_path = ''
   as $$
-    select '{"types":32,"versions":16,"fields":32,"schemaBytes":16384,"dataBytes":16384,"depth":8,"links":32,"name":80}'::jsonb
+    select '{"types":32,"versions":16,"fields":32,"schemaBytes":16384,"dataBytes":16384,"depth":8,"links":32,"name":80,
+             "jsonDepth":24,"jsonInputFactor":8,"numericIntegerDigits":15,"numericScale":15}'::jsonb
   $$;
 
 -- A deliberately restricted 2020-12 vocabulary. Reject unsupported
@@ -91,9 +92,6 @@ create function weft.require_record_schema(s jsonb) returns void
   as $$
   declare limits jsonb := weft.record_contract_limits();
   begin
-    if octet_length(s::text) > (limits->>'schemaBytes')::integer then
-      raise exception using errcode = '22023', message = 'record_limit';
-    end if;
     if s->>'$schema' is distinct from 'https://json-schema.org/draft/2020-12/schema'
        or s->>'type' is distinct from 'object' then
       raise exception using errcode = '22023', message = 'record_schema';
@@ -161,7 +159,7 @@ create function weft.record_clean_json(d jsonb, depth integer) returns jsonb
   language plpgsql immutable set search_path = ''
   as $$
   begin
-    if depth > (weft.record_contract_limits()->>'depth')::integer * 3 then
+    if depth > (weft.record_contract_limits()->>'jsonDepth')::integer then
       raise exception using errcode = '22023', message = 'record_limit';
     end if;
     case jsonb_typeof(d)
@@ -480,29 +478,83 @@ create function weft.record_contract_inverse(viewer uuid, f weft.audit_facts) re
   end
   $$;
 
+-- json preserves the source number token. Size the compact representation
+-- incrementally and check expansion before converting a number to text.
+create function weft.record_json_measure(p_value json, p_limits jsonb, p_depth integer)
+  returns integer language plpgsql immutable set search_path = ''
+  as $$
+  declare
+    n numeric;
+    number_text text;
+    exponent text;
+    max_digits integer := (p_limits->>'numericIntegerDigits')::integer;
+    max_scale integer := (p_limits->>'numericScale')::integer;
+    size integer := 0;
+    member record;
+    element json;
+  begin
+    if p_depth > (p_limits->>'jsonDepth')::integer then
+      raise exception using errcode = '22023', message = 'record_limit';
+    end if;
+    case json_typeof(p_value)
+      when 'object' then
+        size := 1;
+        for member in select key, value from json_each(p_value) loop
+          size := size + octet_length(to_json(member.key)::text) + 2;
+          size := size + weft.record_json_measure(member.value,p_limits,p_depth+1);
+        end loop;
+        return greatest(size,2);
+      when 'array' then
+        size := 1;
+        for element in select value from json_array_elements(p_value) loop
+          size := size + 1 + weft.record_json_measure(element,p_limits,p_depth+1);
+        end loop;
+        return greatest(size,2);
+      when 'number' then
+        number_text := btrim(p_value::text,' '||chr(9)||chr(10)||chr(13));
+        exponent := substring(number_text collate "C" from '[eE]([+-]?[0-9]+)$');
+        if exponent is not null and abs(exponent::numeric) > max_digits then
+          raise exception using errcode = '22023', message = 'record_json';
+        end if;
+        n := number_text::numeric;
+        if abs(n) >= power(10::numeric,max_digits) or scale(n) > max_scale then
+          raise exception using errcode = '22023', message = 'record_json';
+        end if;
+        return octet_length(trim_scale(n)::text);
+      when 'string' then return octet_length(to_json(p_value #>> '{}')::text);
+      else return octet_length(btrim(p_value::text,' '||chr(9)||chr(10)||chr(13)));
+    end case;
+  end
+  $$;
+
 create function weft.record_contract_json(p_input jsonb, p_key text, p_limit text) returns jsonb
   language plpgsql immutable set search_path = ''
   as $$
   declare
     raw text := p_input->>p_key;
-    parsed jsonb;
-    max_bytes integer := (weft.record_contract_limits()->>p_limit)::integer;
+    limits jsonb := weft.record_contract_limits();
+    max_bytes integer := (limits->>p_limit)::integer;
+    input_limit integer := max_bytes * (limits->>'jsonInputFactor')::integer;
   begin
     if raw is null or jsonb_typeof(p_input->p_key) <> 'string' then
       raise exception using errcode = '22023', message = 'record_json';
     end if;
-    if octet_length(raw) > max_bytes * 8 then
+    if octet_length(raw) > 2 * input_limit then
       raise exception using errcode = '22023', message = 'record_limit';
     end if;
-    begin
-      parsed := raw::jsonb;
-    exception when invalid_text_representation or untranslatable_character or numeric_value_out_of_range then
+    raw := replace(replace(raw,chr(13)||chr(10),chr(10)),chr(13),chr(10));
+    if octet_length(raw) > input_limit then
+      raise exception using errcode = '22023', message = 'record_limit';
+    end if;
+    if weft.record_json_measure(raw::json,limits,1) > max_bytes then
+      raise exception using errcode = '22023', message = 'record_limit';
+    end if;
+    return weft.record_clean_json(raw::jsonb,1);
+  exception
+    when invalid_text_representation or untranslatable_character or numeric_value_out_of_range then
       raise exception using errcode = '22023', message = 'record_json';
-    end;
-    if octet_length(parsed::text) > max_bytes then
+    when program_limit_exceeded or statement_too_complex then
       raise exception using errcode = '22023', message = 'record_limit';
-    end if;
-    return weft.record_clean_json(parsed,1);
   end
   $$;
 
@@ -916,9 +968,11 @@ begin
     'require_record_schema(jsonb)','record_schema_matches(jsonb,jsonb)','record_schema_additive(jsonb,jsonb)',
     'record_clean_json(jsonb,integer)','contract_fields(uuid,text,uuid)','record_link_permitted(uuid,uuid,uuid,boolean)',
     'record_links_have_space(uuid,uuid,uuid)','record_version_tip(uuid)','record_contract_inverse(uuid,weft.audit_facts)','record_contract_json(jsonb,text,text)','record_contract_uuid(jsonb)',
+    'record_json_measure(json,jsonb,integer)',
     'record_types_for(uuid)','records_for(uuid,uuid)','record_for(uuid)'] loop
     execute 'revoke all on function weft.' || fn || ' from public';
   end loop;
 end
 $$;
-grant execute on function weft.record_types_for(uuid),weft.records_for(uuid,uuid),weft.record_for(uuid) to weft_business;
+grant execute on function weft.record_contract_limits(),weft.record_types_for(uuid),
+  weft.records_for(uuid,uuid),weft.record_for(uuid) to weft_business;

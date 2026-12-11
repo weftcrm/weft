@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { expect, it } from "vitest";
 import { ActionDeniedError, RecordInputError, recordCommand } from "../src/index.ts";
+import { recordJsonBytes, recordProblemFromDatabase } from "../src/record-json.ts";
 
 it("keeps JSON numeric precision and refuses malformed record commands", () => {
   const id = "008cb4fd-506a-4612-8736-b157412056c7";
@@ -18,4 +19,36 @@ it("keeps JSON numeric precision and refuses malformed record commands", () => {
     request({ operation: "create", versionId: id, siteId: id, data: { amount: 1 } }),
   ).toThrow(RecordInputError);
   expect(() => request({ operation: "__proto__" })).toThrow(ActionDeniedError);
+});
+
+it("counts compact UTF-8 bytes and bounds decimal expansion without rounding", () => {
+  const limits = {
+    schemaBytes: 16_384,
+    dataBytes: 16_384,
+    jsonDepth: 24,
+    jsonInputFactor: 8,
+    numericIntegerDigits: 15,
+    numericScale: 15,
+  };
+  const measure = (raw: string) => recordJsonBytes(raw, limits, "dataBytes");
+  expect(measure('{\r\n "value": [-0.00, 1.23400e2, "\u00e8😀", true] }')).toBe(
+    Buffer.byteLength('{"value":[0,123.4,"è😀",true]}'),
+  );
+  const edge = "[999999999999999.999999999999999,0.000000000000001]";
+  expect(measure(edge)).toBe(Buffer.byteLength(edge));
+  expect(measure("1e-15")).toBe(17);
+  for (const raw of ["1e131000", "1000000000000000", "0.0000000000000001", "1e-16"]) {
+    expect(() => measure(raw)).toThrow(new RecordInputError("json"));
+  }
+  expect(() => measure(`${"[".repeat(24)}0${"]".repeat(24)}`)).toThrow(
+    new RecordInputError("limit"),
+  );
+});
+
+it("maps PostgreSQL program and stack limits to a controlled record refusal", () => {
+  for (const code of ["54000", "54001"]) {
+    expect(recordProblemFromDatabase({ code })).toBe("limit");
+  }
+  expect(recordProblemFromDatabase({ code: "22023", message: "record_json" })).toBe("json");
+  expect(recordProblemFromDatabase({ code: "XXX" })).toBeUndefined();
 });
