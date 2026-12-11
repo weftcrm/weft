@@ -942,13 +942,13 @@ it("clears expired task snapshots in bounded jobs passes even when work is refus
        insert into weft.audit_facts
          (company_id, id, occurred_at, outcome, actor_kind, actor_name, via, action_id,
           action_version, target_kind, target_id)
-       select f.company_id, gen_random_uuid(), '2000-01-01 00:00Z', f.outcome,
+       select f.company_id, gen_random_uuid(), statement_timestamp() - interval '30 days', f.outcome,
               f.actor_kind, f.actor_name, f.via, f.action_id, f.action_version, f.target_kind, f.target_id
          from weft.audit_facts f cross join generate_series(1, 101) where f.id = $1
        returning company_id, id
      ), contents as (
        insert into weft.audit_content (company_id, fact_id, body, created_at, expires_at)
-       select company_id, id, '{}'::jsonb, '2000-01-01 00:00Z', '2000-12-31 00:00Z'
+       select company_id, id, '{}'::jsonb, statement_timestamp() - interval '30 days', statement_timestamp() - interval '1 day'
          from expired
        returning fact_id, expires_at
      )

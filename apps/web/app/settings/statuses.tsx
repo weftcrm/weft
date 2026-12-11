@@ -99,6 +99,9 @@ function StatusItem({
           {t("settings.statuses.save")}
         </button>
       </form>
+      <p>
+        <a href={`/settings?historyStatus=${status.id}#record-history`}>{t("history.heading")}</a>
+      </p>
       <div className="statuses__moves">
         {first ? null : (
           <form action={moveStatusAction}>

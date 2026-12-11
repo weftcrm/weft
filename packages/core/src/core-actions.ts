@@ -53,6 +53,7 @@ import type {
 } from "./contact-statuses.ts";
 import type { ContactCreation, NoteInput } from "./contacts.ts";
 import type { MergedContact, MergeInput } from "./duplicates.ts";
+import type { ActorHistory } from "./history.ts";
 import type {
   FailureInput,
   FailureOutput,
@@ -1589,6 +1590,50 @@ const CONTACT_RELATION_CHANGED: ActionDef<ContactRelationChange> = {
   },
 };
 
+const CONTACT_PHONE_CHANGED: ActionDef<{ channel: string; phone: string }> = {
+  id: "core.contact.phone_changed",
+  version: 1,
+  target: "contact",
+  allow: { system: [], grant: { resource: "contact", operation: "update", fields: ["phone"] } },
+  undo: { kind: "inverse", action: "core.contact.phone_changed@1" },
+  content: { keepDays: 365 },
+  statements: { change_phone: "select weft.contact_change_phone($1, $2, $3, $4) as previous" },
+  async run(data, call) {
+    const { channel, phone } = call.input;
+    const result = await data.run<{ previous: string[] | null }>("change_phone", [
+      call.callId,
+      call.target.id,
+      channel,
+      phone,
+    ]);
+    const previous = result.rows[0]?.previous;
+    return previous == null ? {} : { content: { previous } };
+  },
+};
+
+const AUDIT_SEARCH: ActionDef<
+  { actor: string; reason: string; after: string | null },
+  ActorHistory
+> = {
+  id: "core.audit.actor_searched",
+  version: 1,
+  target: "audit_search",
+  allow: { system: [], grant: { resource: "audit_search", operation: "read", fields: ["facts"] } },
+  undo: { kind: "none", reason: "A completed security investigation read cannot be taken back." },
+  content: { keepDays: 365 },
+  statements: { search_actor: "select weft.audit_search_actor($1, $2, $3, $4) as result" },
+  async run(data, call) {
+    const result = await data.run<{ result: ActorHistory & { previous: string[] } }>(
+      "search_actor",
+      [call.callId, call.input.actor, call.input.reason, call.input.after],
+    );
+    const row = result.rows[0]?.result;
+    if (row === undefined) throw new Error("audit search returned no result");
+    const { previous, ...output } = row;
+    return { content: { previous }, output };
+  },
+};
+
 const CORE = createActionRegistry([
   INSTALLED,
   INSTALL_CODE_ISSUED,
@@ -1629,6 +1674,8 @@ const CORE = createActionRegistry([
   CONTACT_MERGED,
   CONTACT_UNMERGED,
   CONTACT_RELATION_CHANGED,
+  CONTACT_PHONE_CHANGED,
+  AUDIT_SEARCH,
 ]);
 
 /** A wrong password at sign-in, counted against the account (lockout.ts). */
@@ -1667,6 +1714,8 @@ export const PERSON_REACTIVATED_REF = "core.person.reactivated@1";
 export const ROLE_SECOND_FACTOR_SET_REF = "core.role.second_factor_set@1";
 /** A person with the grant (the owner) raises the disk cap; the fact keeps the cap it replaced (disk.ts). */
 export const DISK_CAP_AUTHORISED_REF = "core.disk.cap_authorised@1";
+export const AUDIT_SEARCH_REF = "core.audit.actor_searched@1";
+export const CONTACT_PHONE_CHANGED_REF = "core.contact.phone_changed@1";
 /** A person creates a contact assigned to them, at one of their sites (contacts.ts). */
 export const CONTACT_CREATED_REF = "core.contact.created@1";
 /** A person adds a note to a contact (contacts.ts). */

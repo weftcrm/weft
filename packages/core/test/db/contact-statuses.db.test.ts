@@ -468,6 +468,7 @@ describe("contacts created before the statuses", () => {
       );
       expect(manage.rows).toEqual([
         { key: "owner", operation: "create" },
+        { key: "owner", operation: "read" },
         { key: "owner", operation: "update" },
       ]);
     } finally {
