@@ -35,6 +35,11 @@
 import { randomUUID } from "node:crypto";
 import type pg from "pg";
 import { holdConnection, withCompany } from "./context.ts";
+import {
+  cleanContactIndexes,
+  INDEX_BUILD_JOB,
+  runContactIndexBuild,
+} from "./index-build-worker.ts";
 
 const LIMIT = 100;
 const OWNER = /^[A-Za-z0-9_.:-]{1,80}$/;
@@ -58,6 +63,8 @@ export interface WorkOptions {
   afterClaim?: (job: { id: string; kind: string; attempts: number }) => Promise<void>;
   /** The handlers of job kinds other than core.ping. */
   handlers?: JobHandlers;
+  /** Separate projection-owner connection for autocommit index DDL. */
+  indexer?: pg.Pool;
 }
 
 export interface WorkResult {
@@ -336,6 +343,9 @@ export async function runOnce(
     claimed: pass.job?.id ?? null,
     finished: null,
   };
+  if (options.indexer && !options.stopAfterClaim) {
+    await cleanContactIndexes(options.indexer, companyId);
+  }
   if (pass.job === null || options.stopAfterClaim) return empty;
 
   if (options.afterClaim) await options.afterClaim(pass.job);
@@ -353,7 +363,14 @@ export async function runOnce(
   };
   const handler = job.kind === "core.ping" ? undefined : options.handlers?.[job.kind];
   let ok: boolean;
-  if (job.kind === "core.ping") {
+  if (job.kind === INDEX_BUILD_JOB && options.indexer !== undefined) {
+    ok = await runContactIndexBuild(options.indexer, companyId, {
+      id: job.id,
+      owner,
+      attempt: job.attempts,
+    });
+    if (ok) await cleanContactIndexes(options.indexer, companyId);
+  } else if (job.kind === "core.ping") {
     ok = await withCompany(pool, companyId, async (client) => {
       const done = await finish(client, "succeeded", null);
       if (done) await client.query("select weft.record_ping($1)", [job.id]);

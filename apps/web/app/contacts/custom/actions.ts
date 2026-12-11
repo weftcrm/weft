@@ -3,9 +3,12 @@
 
 import {
   ActionDeniedError,
+  type ContactIndexMatch,
   contactRelationCursor,
   publishContactFields,
   RecordInputError,
+  requestContactIndex,
+  searchContactIndex,
   setContactCustomValue,
 } from "@weft/core";
 import { headers } from "next/headers";
@@ -64,4 +67,46 @@ export async function setCustomValueAction(form: FormData): Promise<void> {
     }
   }
   redirect(`/contacts/${id}?customValue=${answer}#contact-custom-fields`);
+}
+
+export async function requestContactIndexAction(form: FormData): Promise<void> {
+  const person = await requirePerson(await headers());
+  const context = historyContext();
+  let answer = "denied";
+  if (context !== undefined) {
+    try {
+      await requestContactIndex(
+        context.pool,
+        context.companyId,
+        person,
+        form.get("field"),
+        form.get("mode"),
+      );
+      answer = "requested";
+    } catch (error) {
+      answer = errorAnswer(error);
+    }
+  }
+  redirect(`/settings?customIndex=${answer}#contact-index-settings`);
+}
+
+export async function searchContactIndexAction(
+  _previous: { answer: string; matches: readonly ContactIndexMatch[] } | null,
+  form: FormData,
+): Promise<{ answer: string; matches: readonly ContactIndexMatch[] }> {
+  const person = await requirePerson(await headers());
+  const context = historyContext();
+  if (context === undefined) return { answer: "denied", matches: [] };
+  try {
+    const matches = await searchContactIndex(
+      context.pool,
+      context.companyId,
+      person,
+      form.get("field"),
+      form.get("data"),
+    );
+    return { answer: matches.length === 0 ? "empty" : "matches", matches };
+  } catch (error) {
+    return { answer: errorAnswer(error), matches: [] };
+  }
 }

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// The four database roles of Weft and the admin step that creates them.
+// The database roles of Weft and the admin step that creates them.
 //
 // - weft_migrator owns the database and every object in it, and applies migrations.
 // - weft_runtime is what the app connects as for sign-in and setup: Better Auth's
@@ -10,9 +10,11 @@
 //   the sign-in tables: it reaches data only through functions that answer for
 //   the person whose session the transaction proved (migration 0011).
 //
-// None of them is a superuser, none has BYPASSRLS, CREATEDB, CREATEROLE or
-// REPLICATION, none is a member of another role, and the runtime roles own nothing,
-// so forced row-level security binds every query they make.
+// - weft_indexer owns only the index projection and its indexes (S22). The
+//   migrator can SET ROLE to transfer that ownership during installation.
+// None of the logins is a superuser or has BYPASSRLS, CREATEDB, CREATEROLE or
+// REPLICATION. The three ordinary runtime roles are members of no role and own
+// nothing, so forced row-level security binds every query they make.
 //
 // Provisioning needs a superuser connection: that is the only bootstrap Weft
 // supports and tests. The app never holds one. Provisioning refuses to reuse an
@@ -30,22 +32,24 @@ export const MIGRATOR_ROLE = "weft_migrator";
 export const RUNTIME_ROLE = "weft_runtime";
 export const JOBS_ROLE = "weft_jobs";
 export const BUSINESS_ROLE = "weft_business";
+export const INDEXER_ROLE = "weft_indexer";
 
-export const ROLES = [MIGRATOR_ROLE, RUNTIME_ROLE, JOBS_ROLE, BUSINESS_ROLE] as const;
+export const ROLES = [MIGRATOR_ROLE, RUNTIME_ROLE, JOBS_ROLE, BUSINESS_ROLE, INDEXER_ROLE] as const;
 
 /** The schema of the sign-in tables (users, accounts, sessions), outside the tenant schema weft. */
 export const AUTH_SCHEMA = "weft_auth";
 export type WeftRole = (typeof ROLES)[number];
 
 /**
- * Names of the four roles. Provisioning uses the Weft names; tests pass other names,
- * so they can damage roles without touching the roles that other tests share.
+ * Provisioning uses the Weft names. Tests pass separate names to check
+ * unsafe roles without touching other tests' shared roles.
  */
 export interface RoleNames {
   migrator: string;
   runtime: string;
   jobs: string;
   business: string;
+  indexer?: string;
 }
 
 export const WEFT_ROLE_NAMES: Readonly<RoleNames> = Object.freeze({
@@ -53,7 +57,13 @@ export const WEFT_ROLE_NAMES: Readonly<RoleNames> = Object.freeze({
   runtime: RUNTIME_ROLE,
   jobs: JOBS_ROLE,
   business: BUSINESS_ROLE,
+  indexer: INDEXER_ROLE,
 });
+
+function roleNames(names: RoleNames): string[] {
+  const ordinary = [names.migrator, names.runtime, names.jobs, names.business];
+  return names.indexer === undefined ? ordinary : [...ordinary, names.indexer];
+}
 
 /** Role attributes, asserted on every provisioning run. */
 const ATTRIBUTES = "LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT";
@@ -69,13 +79,14 @@ const DUPLICATE_OBJECT = "42710";
  * Everything that makes the existing roles unsafe to reuse, across the whole server.
  * pg_shdepend records, for every database, which objects a role owns ('o') and on
  * which objects it holds privileges or appears in a policy (the other types).
- * $1 is the migrator, $2, $3 and $4 the runtime roles.
+ * $1 is the migrator, $2 through $4 the ordinary runtime roles, and $5 the
+ * isolated index owner. Its local relation ownership is checked at checkout.
  */
 const ROLE_PROBLEMS = `
   with weft as (
-    select oid, rolname from pg_catalog.pg_roles where rolname in ($1, $2, $3, $4)
+    select oid, rolname from pg_catalog.pg_roles where rolname in ($1, $2, $3, $4, $5)
   ), runtime as (
-    select oid, rolname from weft where rolname in ($2, $3, $4)
+    select oid, rolname from weft where rolname in ($2, $3, $4, $5)
   ), weft_databases as (
     select d.oid from pg_catalog.pg_database d
       join pg_catalog.pg_roles o on o.oid = d.datdba
@@ -91,12 +102,16 @@ const ROLE_PROBLEMS = `
     from pg_catalog.pg_auth_members m
     join weft r on r.oid = m.member
     join pg_catalog.pg_roles g on g.oid = m.roleid
+    where not (r.rolname = $1 and g.rolname = coalesce($5,'') and m.set_option
+               and not m.inherit_option and not m.admin_option)
   union all
   select pg_catalog.format('%s owns %s object(s) %s', rolname, count(*),
            case when dbid = 0 then 'shared by the whole server, such as a database'
                 else pg_catalog.format('in database "%s"', datname) end)
     from dependencies
    where deptype = 'o'
+     and not (rolname = coalesce($5,'') and classid = 'pg_catalog.pg_class'::regclass
+              and dbid in (select oid from weft_databases))
    group by rolname, dbid, datname
   union all
   select pg_catalog.format('%s holds privileges %s', rolname,
@@ -137,6 +152,7 @@ async function assertRolesReusable(admin: pg.ClientBase, names: RoleNames): Prom
     names.runtime,
     names.jobs,
     names.business,
+    names.indexer ?? null,
   ]);
   if (result.rows.length > 0) {
     throw new Error(
@@ -147,7 +163,7 @@ async function assertRolesReusable(admin: pg.ClientBase, names: RoleNames): Prom
 }
 
 /**
- * Creates the four roles, or resets their attributes when they exist. Idempotent.
+ * Creates the roles, or resets their attributes when they exist. Idempotent.
  * Refuses, before changing anything, roles that cannot be reused safely.
  */
 export async function provisionRoles(
@@ -157,7 +173,7 @@ export async function provisionRoles(
   await assertSuperuser(admin);
   await withAdvisoryLock(admin, PROVISION_LOCK, async () => {
     await assertRolesReusable(admin, names);
-    for (const role of [names.migrator, names.runtime, names.jobs, names.business]) {
+    for (const role of roleNames(names)) {
       const name = admin.escapeIdentifier(role);
       const exists = await admin.query("select 1 from pg_catalog.pg_roles where rolname = $1", [
         role,
@@ -173,12 +189,18 @@ export async function provisionRoles(
       }
       await admin.query(`alter role ${name} ${ATTRIBUTES}`);
     }
+    if (names.indexer !== undefined) {
+      await admin.query(
+        `grant ${admin.escapeIdentifier(names.indexer)} to ${admin.escapeIdentifier(names.migrator)}
+         with set true, inherit false, admin false`,
+      );
+    }
   });
 }
 
 /**
  * Creates the database owned by the migrator, or checks the owner of an existing
- * one, and lets only the four roles connect. The roles must exist. Refuses, before
+ * one, and lets only the Weft roles connect. The roles must exist. Refuses, before
  * changing anything, roles that cannot be reused safely.
  */
 export async function provisionDatabase(
@@ -211,12 +233,7 @@ export async function provisionDatabase(
     // except the owner (temporary objects could shadow names in the search path).
     await admin.query(`revoke all on database ${name} from public`);
     await admin.query(
-      `grant connect on database ${name} to ${[
-        names.migrator,
-        names.runtime,
-        names.jobs,
-        names.business,
-      ]
+      `grant connect on database ${name} to ${roleNames(names)
         .map((role) => admin.escapeIdentifier(role))
         .join(", ")}`,
     );

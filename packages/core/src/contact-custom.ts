@@ -2,11 +2,15 @@
 import type pg from "pg";
 import type { PersonActor } from "./actions.ts";
 import { ActionDeniedError } from "./audit.ts";
-import { CHANGE_CONTACT_FIELD, PUBLISH_CONTACT_FIELDS } from "./contact-custom-actions.ts";
+import {
+  CHANGE_CONTACT_FIELD,
+  PUBLISH_CONTACT_FIELDS,
+  REQUEST_CONTACT_INDEX,
+} from "./contact-custom-actions.ts";
 import { contactRelationCursor } from "./contact-relations.ts";
 import { asViewer } from "./contacts.ts";
 import { performAction } from "./core-actions.ts";
-import { RecordInputError, type RecordJsonLimits } from "./record-json.ts";
+import { RecordInputError, type RecordJsonLimits, recordJsonBytes } from "./record-json.ts";
 import { recordWriteRefusal } from "./records.ts";
 
 export type CustomFieldAccess = keyof typeof CHANGE_CONTACT_FIELD;
@@ -25,10 +29,32 @@ export interface ContactCustomView {
   readonly fields: readonly CustomField[];
 }
 
+export type ContactIndexMode = "search" | "unique";
+
+export interface ContactIndexField {
+  readonly id: string;
+  readonly label: string;
+  readonly active: ContactIndexMode | null;
+  readonly pending: ContactIndexMode | null;
+  readonly state: "queued" | "building" | "ready" | "failed" | "superseded" | null;
+  readonly reason: "duplicates" | "worker" | "values_changed" | "version_changed" | null;
+}
+
+export interface ContactIndexMatch {
+  readonly id: string;
+  readonly name: string;
+}
+
 export interface ContactCustomSettings {
   readonly limits: RecordJsonLimits;
   readonly schema: string;
   readonly privateKeys: readonly string[];
+  readonly indexes: readonly ContactIndexField[];
+  readonly indexLimits: {
+    readonly fields: number;
+    readonly inFlight: number;
+    readonly results: number;
+  };
 }
 
 export function customFieldAccess(value: unknown): CustomFieldAccess {
@@ -117,4 +143,61 @@ export async function readContactCustomFields(
     );
     return result.rows[0]?.view ?? null;
   });
+}
+
+export async function requestContactIndex(
+  pool: pg.Pool,
+  companyId: string,
+  person: PersonActor,
+  field: unknown,
+  mode: unknown,
+): Promise<void> {
+  const action = `${REQUEST_CONTACT_INDEX}@1`;
+  const fieldId = contactRelationCursor(field);
+  if (fieldId === null || (mode !== "search" && mode !== "unique")) {
+    throw new ActionDeniedError(action, "database");
+  }
+  try {
+    await performAction(pool, {
+      companyId,
+      actor: person,
+      via: "web",
+      action,
+      target: { kind: "contact_custom_type", id: companyId },
+      input: { fieldId, indexMode: mode },
+    });
+  } catch (error) {
+    recordWriteRefusal(error, action);
+  }
+}
+
+export async function searchContactIndex(
+  pool: pg.Pool,
+  company: string,
+  person: PersonActor,
+  field: unknown,
+  raw: unknown,
+): Promise<readonly ContactIndexMatch[]> {
+  const fieldId = contactRelationCursor(field);
+  if (fieldId === null) return [];
+  try {
+    return await asViewer(pool, company, person, async (client) => {
+      const result = await client.query<{ limits: RecordJsonLimits }>(
+        "select weft.record_contract_limits() as limits",
+      );
+      const limits = result.rows[0]?.limits;
+      if (limits === undefined) throw new Error("Missing record contract limits");
+      if (typeof raw !== "string") throw new RecordInputError("json");
+      if (recordJsonBytes(raw, limits, "dataBytes") > limits.dataBytes) {
+        throw new RecordInputError("limit");
+      }
+      const matches = await client.query<ContactIndexMatch>(
+        "select id,name from weft.contacts_for($1,null,'custom_index',null,$2,null,null,null,null)",
+        [raw, fieldId],
+      );
+      return matches.rows;
+    });
+  } catch (error) {
+    recordWriteRefusal(error, REQUEST_CONTACT_INDEX);
+  }
 }

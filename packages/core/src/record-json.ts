@@ -9,7 +9,14 @@ export interface RecordJsonLimits {
   readonly numericScale: number;
 }
 
-export type RecordProblem = "json" | "schema" | "data" | "limit" | "name" | "non_additive";
+export type RecordProblem =
+  | "json"
+  | "schema"
+  | "data"
+  | "limit"
+  | "name"
+  | "non_additive"
+  | "duplicate";
 
 export class RecordInputError extends Error {
   readonly problem: RecordProblem;
@@ -105,9 +112,10 @@ export function recordJsonBytes(
 }
 
 export function recordProblemFromDatabase(error: unknown): RecordProblem | undefined {
-  const issue = error as { code?: string; message?: string } | null;
+  const issue = error as { code?: string; message?: string; hint?: string } | null;
   if (issue?.code === "54000" || issue?.code === "54001") return "limit";
   if (issue?.code !== "22023") return undefined;
+  if (issue.message === "record_data" && issue.hint === "record_duplicate") return "duplicate";
   return (["json", "schema", "data", "limit", "name", "non_additive"] as const).find(
     (problem) => issue.message === `record_${problem}`,
   );

@@ -160,7 +160,7 @@ check_env_file() {
 check_passwords() {
   local key value
   for key in POSTGRES_PASSWORD WEFT_MIGRATOR_PASSWORD WEFT_RUNTIME_PASSWORD \
-    WEFT_BUSINESS_PASSWORD WEFT_JOBS_PASSWORD; do
+    WEFT_BUSINESS_PASSWORD WEFT_JOBS_PASSWORD WEFT_INDEXER_PASSWORD; do
     value="$(setting "$key")"
     [ -z "$value" ] && [ "$1" = some ] && continue
     [[ "$value" =~ ^[0-9a-f]{32,}$ ]] ||
@@ -249,7 +249,7 @@ touch "$ENV_FILE"
 chmod 600 "$ENV_FILE"
 check_env_file
 for key in POSTGRES_PASSWORD WEFT_MIGRATOR_PASSWORD WEFT_RUNTIME_PASSWORD \
-  WEFT_BUSINESS_PASSWORD WEFT_JOBS_PASSWORD WEFT_AUTH_SECRET WEFT_EDGE_SECRET; do
+  WEFT_BUSINESS_PASSWORD WEFT_JOBS_PASSWORD WEFT_INDEXER_PASSWORD WEFT_AUTH_SECRET WEFT_EDGE_SECRET; do
   ensure "$key" "$(openssl rand -hex 32)"
 done
 ensure WEFT_COMPANY_ID "$(cat /proc/sys/kernel/random/uuid)"
@@ -286,7 +286,7 @@ admin_url="postgres://postgres:$(setting POSTGRES_PASSWORD)@db:5432/postgres"
 WEFT_ADMIN_DATABASE_URL="$admin_url" WEFT_DATABASE_NAME=weft \
   core -e WEFT_ADMIN_DATABASE_URL -e WEFT_DATABASE_NAME app node src/cli.ts provision
 {
-  for role in migrator runtime business jobs; do
+  for role in migrator runtime business jobs indexer; do
     key="WEFT_$(echo "$role" | tr '[:lower:]' '[:upper:]')_PASSWORD"
     printf "alter role weft_%s password '%s';\n" "$role" "$(setting "$key")"
   done

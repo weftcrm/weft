@@ -57,6 +57,7 @@ import {
 import {
   createPool,
   deliverPendingEffects,
+  INDEXER_ROLE,
   isCompanySetUp,
   issueInstallCode,
   JOBS_ROLE,
@@ -1622,6 +1623,105 @@ test.describe("contacts in a real browser", () => {
       await expect(fields.locator("code")).toHaveText('"2000-05-08"');
     } finally {
       await marco.close();
+    }
+  });
+
+  test("demo: Marco builds a Codice cliente index, searches it and recovers from duplicates", async ({
+    page,
+    browser,
+    baseURL,
+  }) => {
+    const marco = await ownerContext(browser, baseURL);
+    const url = process.env.WEFT_DATABASE_URL;
+    const company = process.env.WEFT_COMPANY_ID;
+    if (!url || !company) throw new Error("Missing browser database settings");
+    const roleUrl = new URL(url);
+    roleUrl.password = "";
+    roleUrl.username = JOBS_ROLE;
+    const jobs = createPool(roleUrl.href, { role: JOBS_ROLE });
+    roleUrl.username = INDEXER_ROLE;
+    const indexer = createPool(roleUrl.href, { role: INDEXER_ROLE });
+    try {
+      const settings = await marco.newPage();
+      await settings.goto("/settings");
+      const custom = settings.getByRole("region", { name: "Campi personalizzati dei contatti" });
+      const textarea = custom.getByLabel("Schema dei campi dei contatti");
+      const base = JSON.parse(await textarea.inputValue());
+      await textarea.fill(
+        JSON.stringify({
+          ...base,
+          properties: {
+            ...base.properties,
+            customer_code: { type: "string", title: "Codice cliente" },
+          },
+        }),
+      );
+      await custom.getByRole("button", { name: "Pubblica campi dei contatti" }).click();
+      await expect(custom.getByRole("status").filter({ hasText: "Salvato." })).toBeVisible();
+
+      if (giuliaState === undefined) throw new Error("Missing salesperson session fixture");
+      await page.context().addCookies(giuliaState.cookies);
+      await page.goto("/contacts");
+      const annaPath = await page
+        .getByRole("link", { name: "Anna", exact: true })
+        .getAttribute("href");
+      if (annaPath === null) throw new Error("Missing contact path");
+
+      const contacts = await marco.newPage();
+      await contacts.goto("/contacts");
+      const paoloPath = await contacts
+        .getByRole("link", { name: "Paolo", exact: true })
+        .getAttribute("href");
+      if (paoloPath === null) throw new Error("Missing contact path");
+
+      const setCode = async (path: string, value: string, result = "Salvato.") => {
+        await contacts.goto(path);
+        const fields = contacts.getByRole("region", { name: "Campi personalizzati" });
+        const code = fields.getByRole("listitem").filter({ hasText: "Codice cliente" });
+        await code.getByText("Modifica Codice cliente", { exact: true }).click();
+        await code.getByLabel("Valore JSON di Codice cliente").fill(JSON.stringify(value));
+        await code.getByRole("button", { name: "Salva campo" }).click();
+        await expect(fields.getByText(result, { exact: true })).toBeVisible();
+      };
+      await setCode(annaPath, "C-01");
+      await setCode(paoloPath, "C-01");
+
+      const indexes = settings.getByRole("region", { name: "Indici dei campi personalizzati" });
+      const code = indexes.getByRole("listitem").filter({ hasText: "Codice cliente" });
+      const build = async (mode: string, result: string) => {
+        await code.getByLabel("Tipo di indice per Codice cliente").selectOption(mode);
+        await code.getByRole("button", { name: "Crea indice per Codice cliente" }).click();
+        await expect(code.getByText(/In coda/)).toBeVisible();
+        const pass = await runOnce(jobs, company, { indexer });
+        expect(pass.finished).toBe(pass.claimed);
+        await indexes.getByRole("link", { name: "Aggiorna lo stato degli indici" }).click();
+        await expect(code.getByText(result, { exact: true })).toBeVisible();
+      };
+
+      await build("search", "Indice di ricerca attivo.");
+      await build("unique", "Il campo contiene valori duplicati.");
+      await expect(code.getByText("Indice di ricerca attivo.", { exact: true })).toBeVisible();
+
+      const matches = async (value: string, expected: string[]) => {
+        await contacts.goto("/contacts");
+        const search = contacts.getByRole("region", { name: "Cerca in un campo indicizzato" });
+        await search.getByLabel("Valore JSON esatto").fill(JSON.stringify(value));
+        await search.getByRole("button", { name: "Cerca nel campo" }).click();
+        const names = search.getByRole("list").getByRole("link");
+        await expect(names).toHaveCount(expected.length);
+        expect((await names.allTextContents()).sort()).toEqual(expected);
+      };
+      await matches("C-01", ["Anna", "Paolo"]);
+      await setCode(paoloPath, "C-02");
+      await build("unique", "Indice univoco attivo.");
+      await setCode(paoloPath, "C-01", "Questo valore è già riservato da un altro contatto.");
+      await matches("C-02", ["Paolo"]);
+      await page.goto("/contacts");
+      await expect(page.getByRole("region", { name: "Cerca in un campo indicizzato" })).toHaveCount(
+        0,
+      );
+    } finally {
+      await Promise.all([marco.close(), jobs.end(), indexer.end()]);
     }
   });
 });

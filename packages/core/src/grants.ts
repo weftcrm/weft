@@ -12,7 +12,7 @@
 // Each entry is "<kind> <schema>.<object>[.<column>]: <PRIVILEGE>", where kind is
 // table, view, materialized view, sequence, foreign table, column or function. A
 // column entry is a column-level grant, such as UPDATE (name).
-import { BUSINESS_ROLE, JOBS_ROLE, RUNTIME_ROLE } from "./roles.ts";
+import { BUSINESS_ROLE, INDEXER_ROLE, JOBS_ROLE, RUNTIME_ROLE } from "./roles.ts";
 
 const READ_MIGRATIONS = [
   "table weft_meta.schema_migrations: SELECT",
@@ -20,6 +20,13 @@ const READ_MIGRATIONS = [
 ];
 
 export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Object.freeze({
+  [INDEXER_ROLE]: Object.freeze([
+    "function weft.contact_index_prepare(p_job uuid, p_owner text, p_attempt integer): EXECUTE",
+    "function weft.contact_index_check(p_job uuid, p_owner text, p_attempt integer): EXECUTE",
+    "function weft.contact_index_finish(p_job uuid, p_owner text, p_attempt integer, p_reason text): EXECUTE",
+    "function weft.contact_index_cleanup_candidate(): EXECUTE",
+    "function weft.contact_index_cleanup(p_id uuid): EXECUTE",
+  ]),
   [RUNTIME_ROLE]: Object.freeze([
     ...READ_MIGRATIONS,
     // 0002_companies
