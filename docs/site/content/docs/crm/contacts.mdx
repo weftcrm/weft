@@ -220,4 +220,4 @@ On a contact you can read, open **Files**. When you can change that contact, cho
 
 Choose **Create a download link**. The link appears once. Copy it then: it is not shown again, and it works for 7 days. Opening it downloads the file. The link does not let anyone skip sign-in or read a contact they cannot already read. **Revoke the link** makes that download answer as if the file were missing. An expired link does the same.
 
-**Remove the file** hides it. **Undo** in record history puts it back while the saved contents still match and 365 days have not passed since the removal. After that, the jobs worker deletes the bytes. A file larger than 8 MB or an 11th file on the contact is refused.
+**Remove the file** hides it. **Undo** in record history puts it back while the saved contents still match and 365 days have not passed since the removal. After that, the `retain` command and each pass of `work` delete the bytes. A file larger than 8 MB or an 11th file on the contact is refused.
