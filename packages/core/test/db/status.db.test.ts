@@ -28,8 +28,8 @@ describe("database status", () => {
     if (process.env.PG_MAJOR) expect(status.postgresMajor).toBe(Number(process.env.PG_MAJOR));
     expect(status.migrations).toEqual({ applied: 28, total: 28, upToDate: true });
     expect(status.rowLevelSecurity).toEqual({
-      tables: 46,
-      protectedTables: 46,
+      tables: 47,
+      protectedTables: 47,
       roleCanBypass: false,
       active: true,
     });

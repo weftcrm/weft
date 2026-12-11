@@ -99,7 +99,7 @@ Weft may use at most **5 GB** of the disk: its cap. What counts is the images an
 
 This is an admission policy on measurements, not a limit the disk enforces byte by byte. Weft refuses new records, uploads and sessions from the latest measurement. It does not bound the bytes that the database (its write-ahead log included) or the logs write between two measurements, and the reserved margin does not either: it is the room past the cap in which sign-in is still admitted. The logs are bounded only per container, by Docker's rotation (3 files of 10 MB each).
 
-Uploaded files are stored on the `file_objects` volume at `/var/lib/weft/files`. The app also mounts `file_tmp` at `/var/lib/weft/files/tmp` for an upload that has not been published. `retain` and `work` mount only `file_objects`. `retain` deletes a removed file's bytes and does not need mail settings, so it runs on a default install. `work` still runs only while the mail settings exist (see Mail).
+Uploaded files are stored on the `file_objects` volume at `/var/lib/weft/files`. The app also mounts `file_tmp` at `/var/lib/weft/files/tmp` for an upload that has not been published. `retain` and `work` mount only `file_objects`. `retain` deletes a removed file's bytes and old notifications, and does not need mail settings, so it runs on a default install. `work` still runs only while the mail settings exist (see Mail).
 
 The cap never grows by itself. Only a person whose role may change the disk cap raises it, in Settings, under Disk space: the ready role "owner" may, and every person who holds it. The new cap is at most what the disk holds by the latest measurement, less the reserved margin, which stays free. Every container keeps at most 3 log files of 10 MB.
 

@@ -4,8 +4,9 @@
 // and change proves the person's session and runs one function of migration
 // 0027, which answers only for that person: no call here takes the id of
 // another person. A notification holds ids and a kind; its text is read when
-// the bell is, through the visibility of the record, so a person who lost
-// access sees "no longer available" and nothing else.
+// the bell is, through the visibility of the record. An entry whose task the
+// person can no longer read, or that is no longer theirs, is left out
+// entirely, as a missing one: no row, no time, no id, and no change of state.
 //
 // The event itself is written by the database, in the transaction of the
 // write that assigns a task (the triggers of migration 0028), together with
@@ -43,30 +44,33 @@ export const NOTIFICATION_LOCALES = Object.freeze(["en", "it"] as const);
 export type NotificationLocale = (typeof NOTIFICATION_LOCALES)[number];
 
 /** One entry of the bell, as the person may read it now. */
-export type NotificationEntry =
-  | {
-      readonly id: string;
-      readonly kind: NotificationKind;
-      /** The instant it was made, ISO 8601 in UTC. */
-      readonly createdAt: string;
-      readonly read: boolean;
-      readonly available: true;
-      /** The title of the task. */
-      readonly title: string;
-      readonly contactId: string;
-      /** The contact's name, or null when the person does not read it. */
-      readonly contactName: string | null;
-      /** Who made the change, or null when the person does not read that name. */
-      readonly actorName: string | null;
-    }
-  | {
-      readonly id: string;
-      readonly kind: NotificationKind;
-      readonly createdAt: string;
-      readonly read: boolean;
-      /** The record is gone, or the person no longer reads it: the two look alike. */
-      readonly available: false;
-    };
+export interface NotificationEntry {
+  readonly id: string;
+  readonly kind: NotificationKind;
+  /** The instant it was made, ISO 8601 in UTC. */
+  readonly createdAt: string;
+  readonly read: boolean;
+  /** The title of the task. */
+  readonly title: string;
+  readonly contactId: string;
+  /** The contact's name, or null when the person does not read it. */
+  readonly contactName: string | null;
+  /** Who made the change, or null when the person does not read that name. */
+  readonly actorName: string | null;
+}
+
+/**
+ * What the worker may send for a notification email effect: the address and
+ * language of the recipient and the notification to link to.
+ */
+export interface NotificationMailTarget {
+  readonly address: string;
+  readonly locale: NotificationLocale;
+  readonly notification: string;
+}
+
+/** Asks the database, for a claimed effect, whether and to whom its email may go. */
+export type NotificationMailTargets = (effectId: string) => Promise<NotificationMailTarget | null>;
 
 export interface NotificationPage {
   readonly rows: readonly NotificationEntry[];
@@ -191,10 +195,33 @@ export async function readUnreadNotificationCount(
 }
 
 /**
- * Opens one of the person's notifications and marks it read. Answers the
+ * One of the person's notifications as they may read it now, changing
+ * nothing (the page an email links to). Null for a notification that is
+ * gone, another person's, one that no longer holds for them, and an id that
+ * is not one: all alike.
+ */
+export async function readNotification(
+  pool: pg.Pool,
+  companyId: string,
+  viewer: PersonActor,
+  id: unknown,
+): Promise<NotificationEntry | null> {
+  const notification = notificationId(id);
+  return asViewer(pool, companyId, viewer, async (client) => {
+    if (notification === null) return null;
+    const result = await client.query<{ entry: NotificationEntry | null }>(
+      "select weft.notification_entry($1) as entry",
+      [notification],
+    );
+    return result.rows[0]?.entry ?? null;
+  });
+}
+
+/**
+ * Opens one of the person's notifications (a POST) and marks it read. Answers the
  * contact of its record when the person can read it now, and null otherwise:
- * a notification that is gone, another person's, one whose record the person
- * no longer reads and an id that is not one all answer the same.
+ * a notification that is gone, another person's, one that no longer holds for
+ * them and an id that is not one all answer the same, and change nothing.
  */
 export async function openNotification(
   pool: pg.Pool,
@@ -287,8 +314,10 @@ export async function setNotificationPreferences(
 /**
  * One retention pass for the worker: read notifications past their window
  * and any past its age, NOTIFICATION_LIMITS.sweepBatch at most, in a
- * transaction of its own. Before migration 0028 grants it, it removes
- * nothing.
+ * transaction of its own. The worker and the retain command run it, the
+ * second with mail off too. A removed notification takes the link to its
+ * email with it, so a queued email whose notification is gone sends nothing.
+ * Before migration 0028 grants it, it removes nothing.
  */
 export async function sweepNotifications(pool: pg.Pool, companyId: string): Promise<number> {
   return withCompany(pool, companyId, async (client) => {
@@ -303,4 +332,35 @@ export async function sweepNotifications(pool: pg.Pool, companyId: string): Prom
     );
     return result.rows[0]?.removed ?? 0;
   });
+}
+
+const EFFECT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/**
+ * The worker's question, for a notification email effect it has claimed:
+ * weft.notification_mail_target, granted to the jobs role only. It answers
+ * only when the effect was queued for a notification that still exists, whose
+ * recipient is active, still the assignee, still reads the task and still has
+ * email on; the person's lock makes a choice saved before it count. A change
+ * committed after this answer does not stop the email, whose sending has then
+ * started; S04 never sends an effect twice.
+ */
+export function notificationMailTargets(pool: pg.Pool, companyId: string): NotificationMailTargets {
+  return async (effectId) => {
+    if (!EFFECT_ID.test(effectId)) return null;
+    return withCompany(pool, companyId, async (client) => {
+      const result = await client.query<{
+        address: string;
+        locale: string;
+        notification: string;
+      }>("select address, locale, notification from weft.notification_mail_target($1)", [effectId]);
+      const row = result.rows[0];
+      if (row === undefined || !isNotificationLocale(row.locale)) return null;
+      return Object.freeze({
+        address: row.address,
+        locale: row.locale,
+        notification: row.notification,
+      });
+    });
+  };
 }

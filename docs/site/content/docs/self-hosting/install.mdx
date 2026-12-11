@@ -64,7 +64,7 @@ Without `WEFT_AUTH_SECRET` and `WEFT_BASE_URL`, nobody can sign in.
 - `WEFT_INDEXER_DATABASE_URL`: a separate connection to the same database as `weft_indexer`.
 - `WEFT_COMPANY_ID`: the same company.
 - `WEFT_AUTH_SECRET`: the same secret as the app, to write the password reset links.
-- `WEFT_BASE_URL`: the same address as the app, to write the links in notification emails. `work` refuses to start without it, or when it is not an `http` or `https` address, or holds a user name or a password.
+- `WEFT_BASE_URL`: the same address as the app, to write the links in notification emails. `work` reads it with the app's rule and refuses to start without it, when it is not `https` (except `http://localhost` or `http://127.0.0.1`), or when it holds a user name or a password.
 - `WEFT_SMTP_HOST`, `WEFT_SMTP_PORT`, `WEFT_SMTP_USER`, `WEFT_SMTP_PASSWORD`: the mail server. Ports 465 and 2465 use TLS from the start. Any other port must offer STARTTLS, except a server on the same machine (`localhost`, `127.0.0.1` or `::1`), which is reached without TLS.
 - `WEFT_SMTP_FROM`: the sender, a bare email address.
 - `WEFT_MAIL_ALLOWLIST`: the exact addresses mail may go to, separated by commas. Weft sends no mail to any other address. When the setting is missing or empty, `work` still starts, but sends no mail at all.
@@ -162,7 +162,7 @@ On a developer machine (`WEFT_BASE_URL` is `http://localhost` or `http://127.0.0
 
 ## The work command
 
-`work` runs background jobs, including custom field index builds, and sends password reset links, lockout notices and notification emails (see [Notifications](/docs/accounts/notifications)). Each pass also removes notifications that were read more than 30 days ago, or made more than 90 days ago, 100 at a time. Without it, none of that mail is sent. Run it next to the app, from `packages/core`:
+`work` runs background jobs, including custom field index builds, and sends password reset links, lockout notices and notification emails (see [Notifications](/docs/accounts/notifications)). Each pass also removes notifications that were read more than 30 days ago, or made more than 90 days ago, 100 at a time. Just before a notification email leaves, `work` asks the database whether it still may go: the notification still holds, the person is active, can still see the task and still has email on. Without `work`, none of that mail is sent. Run it next to the app, from `packages/core`:
 
 ```sh
 node src/cli.ts work
@@ -177,7 +177,7 @@ Each pass runs at most one job that is due, then sends at most 20 pending mails.
 
 When sending fails before Weft started to hand over the message itself, the mail is marked as not sent. When the answer is lost after Weft started to hand over the message, Weft cannot know whether the server accepted it: it marks that mail as unknown and never sends it again. The mail may or may not have arrived.
 
-`retain` deletes stored files whose retention window has ended. An upload that is not published yet is published when its saved bytes are present and match the recorded size, and the contact has fewer than 10 published files. If the contact already has 10, that upload is abandoned even when the bytes match. One that has waited an hour without those bytes is abandoned. It does not send mail and does not run the job queue. Run it next to the app, from `packages/core`:
+`retain` deletes stored files whose retention window has ended, and removes notifications read more than 30 days ago or made more than 90 days ago, 100 at a time, so notifications expire on an install with mail off too. An upload that is not published yet is published when its saved bytes are present and match the recorded size, and the contact has fewer than 10 published files. If the contact already has 10, that upload is abandoned even when the bytes match. One that has waited an hour without those bytes is abandoned. It does not send mail and does not run the job queue. Run it next to the app, from `packages/core`:
 
 ```sh
 node src/cli.ts retain

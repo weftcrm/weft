@@ -117,7 +117,15 @@ describe("mail settings", () => {
 
   it("need the app's address in the worker, to link notifications", () => {
     const secret = randomBytes(32).toString("base64url");
-    for (const address of [undefined, "", "weft.example.test", "ftp://weft.example.test"]) {
+    for (const address of [
+      undefined,
+      "",
+      "weft.example.test",
+      "ftp://weft.example.test",
+      // The app's own rule (S24, Low 1): http only on this computer, no credentials.
+      "http://weft.example.test",
+      "https://user:secret@weft.example.test",
+    ]) {
       let error: unknown;
       try {
         mailFromEnvironment(environment({ WEFT_AUTH_SECRET: secret, WEFT_BASE_URL: address }));

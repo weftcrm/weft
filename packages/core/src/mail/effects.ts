@@ -15,9 +15,20 @@
 // notification (S24). All go through the same allow-list, here and again in
 // the driver. A notification email carries only the link back to the app.
 //
+// The payload of a notification email holds no address, no id and no record
+// value: only its kind. The adapter asks the database, through
+// weft.notification_mail_target (the jobs role only), for the address, the
+// language and the notification of that effect, at the moment it prepares the
+// mail. The database answers only for an effect queued with a notification
+// that still holds and a recipient who is active and still has email on;
+// otherwise nothing leaves. That answer is the last check: a change committed
+// after it does not stop the mail, whose sending has then started.
+//
 // The payload of a reset mail names the id of the link, not its token: the
 // adapter derives the token again with the key of the reset links
 // (password-reset.ts), so the token is written into the mail and nowhere else.
+
+import { readAppOrigin } from "../base-url.ts";
 import type {
   ClaimedEffect,
   EffectDelivery,
@@ -25,7 +36,7 @@ import type {
   EffectWindow,
   PreparedRequest,
 } from "../jobs.ts";
-import { isNotificationLocale, type NotificationLocale } from "../notifications.ts";
+import type { NotificationMailTargets } from "../notifications.ts";
 import {
   RESET_MAIL_LOCALES,
   type ResetLinkKey,
@@ -91,69 +102,40 @@ function readLockedPayload(payload: unknown): { to: string; minutes: number } | 
 
 const NOTIFICATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-/** The payload of a notification email, as weft.notify_task_assigned writes it (S24). */
-function readNotificationPayload(
-  payload: unknown,
-): { to: string; locale: NotificationLocale; notification: string } | undefined {
-  if (typeof payload !== "object" || payload === null) return undefined;
-  const [kind, template, event, to, locale, notification] = [
-    "kind",
-    "template",
-    "event",
-    "to",
-    "locale",
-    "notification",
-  ].map((key) => own(payload, key));
-  if (kind !== "mail" || template !== "notification" || event !== "task_assigned") {
-    return undefined;
-  }
-  if (typeof to !== "string" || !isNotificationLocale(locale)) return undefined;
-  if (typeof notification !== "string" || !NOTIFICATION_ID.test(notification)) return undefined;
-  return { to, locale, notification };
+/**
+ * Whether the payload is that of a notification email, exactly as
+ * weft.notify_task_assigned writes it (S24): its kind and nothing else.
+ */
+export function isNotificationPayload(payload: unknown): boolean {
+  if (typeof payload !== "object" || payload === null || Array.isArray(payload)) return false;
+  const keys = Object.keys(payload);
+  return (
+    keys.length === 3 &&
+    own(payload, "kind") === "mail" &&
+    own(payload, "template") === "notification" &&
+    own(payload, "event") === "task_assigned"
+  );
 }
 
 /**
- * The address of notification `id` in the app at `appUrl` (WEFT_BASE_URL):
- * the page that opens it for the signed-in person, or undefined when the
- * address is not an http or https origin.
+ * The address of notification `id` in the app at `appUrl` (WEFT_BASE_URL),
+ * read with the app's own rule (base-url.ts): the page that shows it to the
+ * signed-in person, or undefined when the address is not one the app accepts.
  */
 export function notificationLink(appUrl: string, id: string): string | undefined {
-  let base: URL;
-  try {
-    base = new URL(appUrl);
-  } catch {
-    return undefined;
-  }
-  if (
-    (base.protocol !== "https:" && base.protocol !== "http:") ||
-    base.username !== "" ||
-    base.password !== "" ||
-    !NOTIFICATION_ID.test(id)
-  ) {
-    return undefined;
-  }
-  return `${base.origin}/notifications/${id}`;
+  const app = readAppOrigin(appUrl);
+  if (!("origin" in app) || !NOTIFICATION_ID.test(id)) return undefined;
+  return `${app.origin}/notifications/${id}`;
 }
 
 /**
  * The mail an effect asks for, or undefined when Weft does not know it. A
- * notification email needs `appUrl`, the app's address, for its link.
+ * notification email is written by the adapter, from the database's answer,
+ * never from the payload alone: here it is undefined.
  */
-export function mailOfEffect(
-  payload: unknown,
-  links: ResetLinkKey,
-  appUrl?: string,
-): OutgoingMail | undefined {
+export function mailOfEffect(payload: unknown, links: ResetLinkKey): OutgoingMail | undefined {
   const locked = readLockedPayload(payload);
   if (locked !== undefined) return accountLockedMail(locked.to, locked.minutes);
-  const notification = readNotificationPayload(payload);
-  if (notification !== undefined) {
-    const link =
-      appUrl === undefined ? undefined : notificationLink(appUrl, notification.notification);
-    return link === undefined
-      ? undefined
-      : notificationMail(notification.to, notification.locale, link);
-  }
   const reset = readResetPayload(payload);
   if (reset === undefined) return undefined;
   let token: string;
@@ -165,18 +147,51 @@ export function mailOfEffect(
   return passwordResetMail(reset.to, reset.locale, resetLink(reset.link, token));
 }
 
+/** What a notification email needs besides its payload. */
+export interface NotificationMailSource {
+  /** The app's address (WEFT_BASE_URL), for the link. */
+  readonly appUrl: string;
+  /** The database's answer for a claimed effect. */
+  readonly targets: NotificationMailTargets;
+}
+
+/**
+ * The notification email of a claimed effect, or undefined when nothing may
+ * leave: no source, no answer from the database (the notification is gone,
+ * no longer holds, the recipient is deactivated or turned email off), or an
+ * address the link cannot be written for. A question that fails sends nothing.
+ */
+async function notificationMailOf(
+  effect: ClaimedEffect,
+  source: NotificationMailSource | undefined,
+): Promise<OutgoingMail | undefined> {
+  if (source === undefined) return undefined;
+  let target: Awaited<ReturnType<NotificationMailTargets>>;
+  try {
+    target = await source.targets(effect.id);
+  } catch {
+    return undefined;
+  }
+  if (target === null) return undefined;
+  const link = notificationLink(source.appUrl, target.notification);
+  return link === undefined ? undefined : notificationMail(target.address, target.locale, link);
+}
+
 /**
  * The adapter of mail effects for the delivery of S04: it prepares the mail an
- * effect asks for and lets the delivery start it through `driver`.
+ * effect asks for and lets the delivery start it through `driver`. Without
+ * `notifications`, a notification email effect sends nothing.
  */
 export function mailAdapter(
   settings: Pick<MailSettings, "allowList">,
   driver: SmtpDriver,
   links: ResetLinkKey,
-  appUrl?: string,
+  notifications?: NotificationMailSource,
 ): (effect: ClaimedEffect, window: EffectWindow) => Promise<EffectPlan> {
   return async (effect) => {
-    const mail = mailOfEffect(effect.payload, links, appUrl);
+    const mail = isNotificationPayload(effect.payload)
+      ? await notificationMailOf(effect, notifications)
+      : mailOfEffect(effect.payload, links);
     // Nothing Weft knows how to write, or an address the allow-list refuses:
     // nothing will leave. The driver checks the allow-list again when it sends.
     if (mail === undefined || !isAllowedRecipient(settings.allowList, mail.to)) {

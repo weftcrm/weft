@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Opens one notification (slice S24): the link of the email and of the bell.
-// It marks the notification read and goes to the contact of its record, when
-// the person may read that record now. Anything else (gone, hidden, another
-// person's, not an id) shows the same page: it is no longer available.
+// The page of one notification (slice S24): the link of the email. It shows
+// the notification as the person reads it now, and changes nothing: opening
+// it (marking it read and going to the contact of its task) is a POST of its
+// "Open" button (openAction). Anything else (gone, hidden, no longer the
+// person's task, another person's, not an id) shows the same page: it is no
+// longer available. A person who opened the link signed out comes back here
+// after signing in (lib/destination.ts).
 import type { Metadata } from "next";
-import { redirect } from "next/navigation";
 import { requestLocale } from "../../../i18n/request";
 import { translator } from "../../../i18n/translate";
-import { contactPath } from "../../../lib/contacts";
 import { NOTIFICATIONS_PATH } from "../../../lib/notifications";
 import { Room } from "../../../ui/room";
 import { viewer } from "../../contacts/read";
-import { openNotificationFor } from "../read";
+import { NotificationItem } from "../entry";
+import { readNotificationFor } from "../read";
 
 export const dynamic = "force-dynamic";
 
@@ -20,18 +22,29 @@ export async function generateMetadata(): Promise<Metadata> {
   return { title: `${t("notifications.title")} · Weft` };
 }
 
-export default async function OpenNotificationPage({
-  params,
-}: {
-  params: Promise<{ id: string }>;
-}) {
-  const t = translator(await requestLocale());
+export default async function NotificationPage({ params }: { params: Promise<{ id: string }> }) {
+  const locale = await requestLocale();
+  const t = translator(locale);
   const { id } = await params;
   const person = await viewer();
-  const contact = person === undefined ? null : await openNotificationFor(person, id);
-  if (contact !== null) redirect(contactPath(contact));
+  const found = person === undefined ? null : await readNotificationFor(person, id);
+  if (found === null) {
+    return (
+      <Room title={t("notifications.title")} intro={t("notifications.gone")}>
+        <a href={NOTIFICATIONS_PATH}>{t("notifications.back")}</a>
+      </Room>
+    );
+  }
+  const when = new Intl.DateTimeFormat(locale, {
+    dateStyle: "medium",
+    timeStyle: "short",
+    timeZone: found.timeZone,
+  });
   return (
-    <Room title={t("notifications.title")} intro={t("notifications.gone")}>
+    <Room title={t("notifications.title")} intro={t("notifications.intro")}>
+      <ul className="notifications">
+        <NotificationItem entry={found.entry} t={t} when={when} markRead={false} />
+      </ul>
       <a href={NOTIFICATIONS_PATH}>{t("notifications.back")}</a>
     </Room>
   );

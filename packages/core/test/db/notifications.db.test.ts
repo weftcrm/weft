@@ -3,8 +3,15 @@
 // (Torino): Luca sees it in the bell, and gets one email through the outbox
 // only when he turned email on. Giulia assigns Luca a task on Anna (Milano),
 // whom Luca cannot read: nothing is made. Each person reads and changes only
-// their own notifications and choices.
-import { randomUUID } from "node:crypto";
+// their own notifications and choices. A queued email is sent only when, just
+// before it leaves, the notification still holds and Luca still wants it.
+import { execFile } from "node:child_process";
+import { randomBytes, randomUUID } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadShippedMigrations, migrate } from "../../src/admin.ts";
@@ -17,22 +24,28 @@ import {
   createOwner,
   createPerson,
   createSite,
+  deliverOneEffect,
   INTENDED_GRANTS,
   issueInstallCode,
   JOBS_ROLE,
   MIGRATOR_ROLE,
+  mailAdapter,
   markAllNotificationsRead,
   markNotificationRead,
   NOTIFICATION_LIMITS,
   NotificationInputError,
+  notificationMailTargets,
   notificationsAvailable,
   openNotification,
   type PersonActor,
   RUNTIME_ROLE,
+  readNotification,
   readNotificationPreferences,
   readNotifications,
+  readRecordHistory,
   readRoles,
   readUnreadNotificationCount,
+  resetLinkKey,
   runOnce,
   runtimeConnectionProblems,
   sessionGrants,
@@ -40,6 +53,7 @@ import {
   setPersonRoles,
   setPersonSites,
   sweepNotifications,
+  undoHistory,
   withCompany,
 } from "../../src/index.ts";
 import { createTestDatabase, openFullSession, type TestDatabase } from "../../src/testing.ts";
@@ -64,13 +78,17 @@ const S24_GRANTS: Record<string, readonly string[]> = {
   [BUSINESS_ROLE]: [
     "function weft.notifications_for(p_after uuid): EXECUTE",
     "function weft.notification_unread_count(): EXECUTE",
+    "function weft.notification_entry(p_id uuid): EXECUTE",
     "function weft.notification_open(p_id uuid): EXECUTE",
     "function weft.notification_mark_read(p_id uuid): EXECUTE",
     "function weft.notifications_mark_all_read(): EXECUTE",
     "function weft.notification_preferences_for(): EXECUTE",
     "function weft.notification_preferences_set(p_kind text, p_in_app boolean, p_email boolean, p_locale text): EXECUTE",
   ],
-  [JOBS_ROLE]: ["function weft.sweep_notifications(): EXECUTE"],
+  [JOBS_ROLE]: [
+    "function weft.sweep_notifications(): EXECUTE",
+    "function weft.notification_mail_target(p_effect uuid): EXECUTE",
+  ],
   [RUNTIME_ROLE]: [],
 };
 
@@ -182,15 +200,56 @@ async function stored(person: PersonActor) {
   return result.rows;
 }
 
+/** The emails queued for the person's notifications, oldest first. */
 async function emails(person: PersonActor) {
-  const result = await admin.query<{ effect_key: string; payload: Record<string, unknown> }>(
-    `select e.effect_key, e.payload from weft.external_effects e
-      join weft_auth.users u on u.email = e.payload ->> 'to'
-      where e.effect_key like 'mail.notification.%' and u.id = $1
+  const result = await admin.query<{
+    id: string;
+    effect_key: string;
+    payload: Record<string, unknown>;
+    notification: string;
+    state: string;
+  }>(
+    `select e.id, e.effect_key, e.payload, m.notification, e.state
+       from weft.external_effects e
+       join weft.notification_emails m on m.company_id = e.company_id and m.id = e.id
+       join weft.notifications n on n.company_id = m.company_id and n.id = m.notification
+      where n.recipient = $1
       order by e.created_at, e.id`,
     [person.id],
   );
   return result.rows;
+}
+
+/** Every notification email effect, whether or not its notification is still there. */
+async function effects() {
+  const result = await admin.query<{ id: string; state: string }>(
+    `select id, state from weft.external_effects
+      where effect_key like 'mail.notification.%' order by created_at, id`,
+  );
+  return result.rows;
+}
+
+const APP = "https://weft.example.test";
+const links = resetLinkKey(randomBytes(32).toString("base64url"));
+
+/**
+ * Delivers the next pending effect as the worker does, through the jobs pool
+ * and the database's answer, with a driver that records instead of sending.
+ */
+async function deliverNext(allowList: readonly string[] = ["luca@example.test"]) {
+  const sent: { to: string; text: string }[] = [];
+  const driver = {
+    async send(mail: { to: string; text: string }) {
+      sent.push({ to: mail.to, text: mail.text });
+      return `message-${sent.length}`;
+    },
+  } as never;
+  const adapter = mailAdapter({ allowList: [...allowList] }, driver, links, {
+    appUrl: APP,
+    targets: notificationMailTargets(jobs, company),
+  });
+  const state = await deliverOneEffect(jobs, company, "notifications-test", adapter);
+  return { state, sent };
 }
 
 const choose = (person: PersonActor, inApp: boolean, email: boolean, locale: "en" | "it" = "en") =>
@@ -205,6 +264,7 @@ async function reset(person: PersonActor) {
   await admin.query("delete from weft.notifications where recipient = $1", [person.id]);
   await admin.query("delete from weft.notification_mail_sent where recipient = $1", [person.id]);
   await admin.query("delete from weft.notification_preferences where person = $1", [person.id]);
+  await admin.query("delete from weft.notification_emails");
   await admin.query(
     "delete from weft.external_effects where effect_key like 'mail.notification.%'",
   );
@@ -278,7 +338,6 @@ describe("an assignment", () => {
           kind: "task_assigned",
           createdAt: page.rows[0]?.createdAt,
           read: false,
-          available: true,
           title: "Preparare il preventivo",
           contactId: paolo,
           contactName: "Paolo Bianchi",
@@ -309,21 +368,38 @@ describe("an assignment", () => {
     const queued = await emails(luca);
     expect(queued).toEqual([
       {
-        effect_key: `mail.notification.${row?.id}`,
-        payload: {
-          kind: "mail",
-          template: "notification",
-          event: "task_assigned",
-          to: "luca@example.test",
-          locale: "it",
-          notification: row?.id,
-        },
+        id: queued[0]?.id,
+        effect_key: queued[0]?.effect_key,
+        payload: { kind: "mail", template: "notification", event: "task_assigned" },
+        notification: row?.id,
+        state: "pending",
       },
     ]);
-    const text = JSON.stringify(queued);
-    for (const value of ["Telefonare", "Paolo", "Bianchi", "Marco", paolo]) {
+    // The payload holds no address, no id and no record value; the key no id.
+    const outbox = await admin.query(
+      "select effect_key, payload from weft.external_effects where id = $1",
+      [queued[0]?.id],
+    );
+    const text = JSON.stringify(outbox.rows);
+    for (const value of [
+      "luca@example.test",
+      row?.id ?? "",
+      "Telefonare",
+      "Paolo",
+      "Bianchi",
+      "Marco",
+      paolo,
+    ]) {
       expect(text).not.toContain(value);
     }
+    // The worker writes it from the database's answer, in Luca's language.
+    const { state, sent } = await deliverNext();
+    expect(state).toBe("sent");
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.to).toBe("luca@example.test");
+    expect(sent[0]?.text).toContain(`${APP}/notifications/${row?.id}`);
+    expect(sent[0]?.text).toContain("Notifiche");
+    await choose(luca, true, false);
   });
 
   it("sends only the email when the bell is off, and nothing when both are off", async () => {
@@ -336,8 +412,15 @@ describe("an assignment", () => {
       rows: [],
       unread: 0,
     });
-    expect((await emails(luca)).map((email) => email.payload.locale)).toEqual(["en"]);
-    // The link of the email opens it, and marks it read.
+    expect((await emails(luca)).map((email) => email.notification)).toEqual([row?.id]);
+    // The link of the email shows it without marking it read; opening marks it.
+    expect(await readNotification(business, company, luca, row?.id)).toMatchObject({
+      id: row?.id,
+      title: "Solo per email",
+      contactId: paolo,
+      read: false,
+    });
+    expect((await stored(luca))[0]?.read).toBe(false);
     expect(await openNotification(business, company, luca, row?.id)).toBe(paolo);
     expect((await stored(luca))[0]?.read).toBe(true);
 
@@ -355,24 +438,56 @@ describe("an assignment", () => {
     expect(await stored(luca)).toEqual([]);
   });
 
-  it("notifies a reassignment, and not the person who undoes it", async () => {
+  it("notifies a reassignment, and its undo from the history takes it back", async () => {
     await reset(luca);
     await reset(owner);
     const task = await assign(owner, paolo, owner, "Da riassegnare");
     expect(await stored(owner)).toEqual([]);
-    const reassigned = await changeContactTask(business, company, owner, paolo, {
+    await changeContactTask(business, company, owner, paolo, {
       operation: "reassign",
       task,
       revision: task,
       assignee: luca.id,
     });
     expect((await stored(luca)).map((row) => row.subject_id)).toEqual([task]);
-    await changeContactTask(business, company, owner, paolo, {
-      operation: "undo",
-      revision: reassigned,
-    });
+    expect(await readUnreadNotificationCount(business, company, luca)).toBe(1);
+    const [notice] = await stored(luca);
+    // Marco takes the task back by undoing the reassignment from the history.
+    const history = await readRecordHistory(business, company, owner, "contact", paolo);
+    const fact = history?.rows.find((row) => row.action === "core.contact.task_changed");
+    if (fact === undefined) throw new Error("the reassignment is not in the history");
+    await undoHistory(business, company, owner, "contact", paolo, fact.id);
+    const now = await admin.query<{ assignee: string }>(
+      "select assignee from weft.activities where id = $1",
+      [task],
+    );
+    expect(now.rows).toEqual([{ assignee: owner.id }]);
+    // Luca's notice no longer holds: gone from the bell, the count and the link.
+    expect(await stored(luca)).toEqual([]);
+    expect(await readUnreadNotificationCount(business, company, luca)).toBe(0);
+    expect((await readNotifications(business, company, luca)).rows).toEqual([]);
+    expect(await readNotification(business, company, luca, notice?.id)).toBeNull();
+    expect(await openNotification(business, company, luca, notice?.id)).toBeNull();
+    // Marco undid it himself: nobody is notified of that.
     expect(await stored(owner)).toEqual([]);
-    expect((await stored(luca)).length).toBe(1);
+    expect(await readUnreadNotificationCount(business, company, owner)).toBe(0);
+  });
+
+  it("shows a notice only while its task is still assigned to the person", async () => {
+    await reset(luca);
+    const task = await assign(owner, paolo, luca, "Assegnato e poi no");
+    const [notice] = await stored(luca);
+    // A write that leaves no trigger behind (the migrator, a repair by hand).
+    await admin.query("alter table weft.activities disable trigger activities_notify");
+    try {
+      await admin.query("update weft.activities set assignee = $2 where id = $1", [task, owner.id]);
+    } finally {
+      await admin.query("alter table weft.activities enable trigger activities_notify");
+    }
+    expect((await stored(luca)).map((row) => row.id)).toEqual([notice?.id]);
+    expect((await readNotifications(business, company, luca)).rows).toEqual([]);
+    expect(await readUnreadNotificationCount(business, company, luca)).toBe(0);
+    expect(await readNotification(business, company, luca, notice?.id)).toBeNull();
   });
 
   it("notifies no one who is deactivated or cannot read the task when it is written", async () => {
@@ -414,31 +529,61 @@ describe("the bell", () => {
     const [row] = await stored(luca);
     await setPersonSites(business, company, owner, luca.id, [milano]);
     try {
+      // No row, no time, no id: the same page as with no notification at all.
       const page = await readNotifications(business, company, luca);
-      expect(page.rows).toEqual([
-        {
-          id: row?.id,
-          kind: "task_assigned",
-          createdAt: page.rows[0]?.createdAt,
-          read: false,
-          available: false,
-        },
-      ]);
-      expect(JSON.stringify(page)).not.toContain("Controllare");
-      expect(page.unread).toBe(0);
+      expect(page).toEqual({ rows: [], next: null, unread: 0, timeZone: "Europe/Rome" });
+      expect(JSON.stringify(page)).not.toContain(row?.id ?? "");
       expect(await readUnreadNotificationCount(business, company, luca)).toBe(0);
-      // Hidden and missing answer the same.
-      expect(await openNotification(business, company, luca, row?.id)).toBeNull();
-      expect(await openNotification(business, company, luca, randomUUID())).toBeNull();
-      expect(await openNotification(business, company, luca, "not-an-id")).toBeNull();
+      // Hidden and missing answer the same, and change nothing.
+      for (const id of [row?.id, randomUUID(), "not-an-id"]) {
+        expect(await readNotification(business, company, luca, id)).toBeNull();
+        expect(await openNotification(business, company, luca, id)).toBeNull();
+        await markNotificationRead(business, company, luca, id);
+      }
+      expect(await markAllNotificationsRead(business, company, luca)).toBe(0);
+      // As a cursor it starts nothing, like an unknown id.
+      expect((await readNotifications(business, company, luca, row?.id)).rows).toEqual([]);
+      expect((await stored(luca)).map((stored) => stored.read)).toEqual([false]);
     } finally {
       await setPersonSites(business, company, owner, luca.id, [torino]);
     }
-    expect(await readUnreadNotificationCount(business, company, luca)).toBe(0);
-    expect((await readNotifications(business, company, luca)).rows[0]).toMatchObject({
-      available: true,
-      read: true,
-    });
+    // Back in Torino, Luca finds it as it was: unread.
+    expect(await readUnreadNotificationCount(business, company, luca)).toBe(1);
+    expect((await readNotifications(business, company, luca)).rows).toMatchObject([
+      { id: row?.id, read: false, title: "Controllare il contratto" },
+    ]);
+  });
+
+  it("cuts a page only among the entries the person reads now", async () => {
+    await reset(luca);
+    const visible = await assign(owner, paolo, luca, "Visibile");
+    const [shown] = await stored(luca);
+    // Newer notices of a task on Anna (Milano), assigned to Luca, whom he cannot read.
+    const hidden = randomUUID();
+    await admin.query("alter table weft.activities disable trigger activities_notify");
+    try {
+      await admin.query(
+        `insert into weft.activities (company_id, id, contact_id, origin_id, kind, title, assignee,
+                                      created_by, scheduled_at, scheduled_local, time_zone)
+         select company_id, $2, $3, $3, kind, 'Nascosto', $4, created_by, scheduled_at,
+                scheduled_local, time_zone
+           from weft.activities where id = $1`,
+        [visible, hidden, anna, luca.id],
+      );
+    } finally {
+      await admin.query("alter table weft.activities enable trigger activities_notify");
+    }
+    await admin.query(
+      `insert into weft.notifications (company_id, id, recipient, kind, subject_id, actor, created_at, in_bell, emailed)
+       select $1, gen_random_uuid(), $2, 'task_assigned', $3, $4, now() + make_interval(mins => g), true, false
+         from generate_series(1, $5::int) g`,
+      [company, luca.id, hidden, owner.id, NOTIFICATION_LIMITS.page + 1],
+    );
+    const page = await readNotifications(business, company, luca);
+    expect(page.rows.map((entry) => entry.id)).toEqual([shown?.id]);
+    expect(page.next).toBeNull();
+    expect(page.unread).toBe(1);
+    await admin.query("delete from weft.activities where id = $1", [hidden]);
   });
 
   it("removes the notifications of a removed task, and notifies again when it is restored", async () => {
@@ -511,6 +656,201 @@ describe("the bell", () => {
   });
 });
 
+describe("delivery", () => {
+  /** Luca has email on, and one email is queued for a task on Paolo. */
+  async function queued(title: string) {
+    await reset(luca);
+    await choose(luca, true, true, "it");
+    const task = await assign(owner, paolo, luca, title);
+    const [row] = await stored(luca);
+    expect(await emails(luca)).toHaveLength(1);
+    return { task, notification: row?.id ?? "" };
+  }
+
+  afterAll(async () => {
+    await choose(luca, true, false);
+  });
+
+  it("sends nothing once the person no longer reads the task", async () => {
+    await queued("Revoca prima dell'invio");
+    await setPersonSites(business, company, owner, luca.id, [milano]);
+    try {
+      expect(await deliverNext()).toEqual({ state: "failed", sent: [] });
+    } finally {
+      await setPersonSites(business, company, owner, luca.id, [torino]);
+    }
+    expect(await emails(luca)).toMatchObject([{ state: "failed" }]);
+    // Never sent again, even with access back.
+    expect(await deliverNext()).toEqual({ state: "none", sent: [] });
+  });
+
+  it("sends nothing to a person deactivated after it was queued", async () => {
+    await queued("Disattivato prima dell'invio");
+    await admin.query("update weft_auth.users set deactivated_at = now() where id = $1", [luca.id]);
+    try {
+      expect(await deliverNext()).toEqual({ state: "failed", sent: [] });
+    } finally {
+      await admin.query("update weft_auth.users set deactivated_at = null where id = $1", [
+        luca.id,
+      ]);
+    }
+  });
+
+  it("sends nothing once the task is deleted or given to someone else", async () => {
+    const { task } = await queued("Cancellato prima dell'invio");
+    await changeContactTask(business, company, owner, paolo, {
+      operation: "delete",
+      task,
+      revision: task,
+    });
+    expect(await stored(luca)).toEqual([]);
+    expect(await deliverNext()).toEqual({ state: "failed", sent: [] });
+
+    const other = await queued("Riassegnato prima dell'invio");
+    await changeContactTask(business, company, owner, paolo, {
+      operation: "reassign",
+      task: other.task,
+      revision: other.task,
+      assignee: owner.id,
+    });
+    expect(await deliverNext()).toEqual({ state: "failed", sent: [] });
+  });
+
+  it("sends nothing once the person turned email off, the bell staying", async () => {
+    const { notification } = await queued("Email spenta prima dell'invio");
+    await choose(luca, true, false);
+    expect(await deliverNext()).toEqual({ state: "failed", sent: [] });
+    expect((await stored(luca)).map((row) => row.id)).toEqual([notification]);
+  });
+
+  it("sends nothing for an email effect queued without its notification", async () => {
+    await reset(luca);
+    await choose(luca, true, true);
+    const forge = (payload: Record<string, unknown>) =>
+      withCompany(runtime, company, (client) =>
+        client.query("select weft.append_effect($1, $2::jsonb)", [
+          `mail.notification.${randomUUID()}`,
+          JSON.stringify(payload),
+        ]),
+      );
+    // The generic producer of S04 can queue any payload: the worker refuses
+    // one that the database did not link to a notification.
+    await forge({ kind: "mail", template: "notification", event: "task_assigned" });
+    expect(await deliverNext()).toEqual({ state: "failed", sent: [] });
+    const notification = randomUUID();
+    await forge({
+      kind: "mail",
+      template: "notification",
+      event: "task_assigned",
+      to: "luca@example.test",
+      locale: "it",
+      notification,
+    });
+    expect(await deliverNext()).toEqual({ state: "failed", sent: [] });
+    // Nor is a real notification's link moved onto another effect.
+    await assign(owner, paolo, luca, "Collegamento");
+    const [mine] = await emails(luca);
+    await admin.query(
+      "update weft.external_effects set payload = payload || '{\"x\":1}'::jsonb where id = $1",
+      [mine?.id],
+    );
+    expect(await deliverNext()).toEqual({ state: "failed", sent: [] });
+    // Only the jobs role may ask.
+    const asked = await withCompany(business, company, (client) =>
+      client.query("select * from weft.notification_mail_target($1)", [mine?.id]),
+    ).catch((caught: unknown) => caught);
+    expect(asked).toMatchObject({ code: "42501" });
+  });
+
+  it("sends a queued email to the exact address only when the allow-list holds it", async () => {
+    await queued("Fuori dalla lista");
+    expect(await deliverNext(["giulia@example.test"])).toEqual({ state: "failed", sent: [] });
+  });
+});
+
+describe("serialisation", () => {
+  /** Resolves to "waiting" when `promise` has not settled within `ms`. */
+  const within = (promise: Promise<unknown>, ms = 300) =>
+    Promise.race([
+      promise.then(() => "settled"),
+      new Promise((resolve) => setTimeout(() => resolve("waiting"), ms)),
+    ]);
+
+  it("makes an opt-out saved during an assignment wait for it, and then wins", async () => {
+    await reset(luca);
+    await choose(luca, true, true);
+    const task = await assign(owner, paolo, luca, "Durante la scelta");
+    await reset(luca);
+    await choose(luca, true, true);
+    // Marco's assignment has read "email on" and holds Luca's lock, not yet committed.
+    const marco = await database.connect("admin");
+    try {
+      await marco.query("begin");
+      await marco.query("select set_config('weft.company_id', $1, true)", [company]);
+      const made = await marco.query<{ id: string | null }>(
+        "select weft.notify_task_assigned(a, $2) as id from weft.activities a where a.id = $1",
+        [task, owner.id],
+      );
+      expect(made.rows[0]?.id).not.toBeNull();
+      // Luca turns email off: his save waits for the assignment.
+      const saving = choose(luca, true, false);
+      expect(await within(saving)).toBe("waiting");
+      await marco.query("commit");
+      await saving;
+    } finally {
+      await marco.end();
+    }
+    expect(await emails(luca)).toHaveLength(1);
+    // The save was confirmed before the email left: nothing is sent.
+    expect(await deliverNext()).toEqual({ state: "failed", sent: [] });
+  });
+
+  it("makes an assignment written during a save wait for it, and read the saved choice", async () => {
+    await reset(luca);
+    await choose(luca, true, true);
+    // Luca's save of "email off" holds his lock, not yet committed.
+    const save = await database.connect("admin");
+    let assigning: Promise<string> | undefined;
+    try {
+      await save.query("begin");
+      await save.query("select weft.notification_person_lock($1, $2)", [company, luca.id]);
+      await save.query("update weft.notification_preferences set email = false where person = $1", [
+        luca.id,
+      ]);
+      assigning = assign(owner, paolo, luca, "Durante il salvataggio");
+      expect(await within(assigning)).toBe("waiting");
+      await save.query("commit");
+      await assigning;
+    } finally {
+      await save.end();
+    }
+    expect(await stored(luca)).toMatchObject([{ in_bell: true, emailed: false }]);
+    expect(await emails(luca)).toEqual([]);
+  });
+});
+
+describe("a form sent twice", () => {
+  it("makes two tasks and one email for the same task to the same person within an hour", async () => {
+    await reset(luca);
+    await choose(luca, true, true);
+    // The same form, sent again after its answer was lost.
+    for (let index = 0; index < 2; index += 1) {
+      await addContactActivity(business, company, owner, paolo, {
+        kind: "task",
+        title: "Inviato due volte",
+        localTime: `${DAY}T11:00`,
+        assignee: luca.id,
+      });
+    }
+    expect((await stored(luca)).map((row) => row.emailed)).toEqual([true, false]);
+    expect(await emails(luca)).toHaveLength(1);
+    // Two tasks that differ are two emails.
+    await assign(owner, paolo, luca, "Un altro compito");
+    expect(await emails(luca)).toHaveLength(2);
+    await choose(luca, true, false);
+  });
+});
+
 describe("limits", () => {
   it("queues at most the hourly emails per person, and removing a task frees none", async () => {
     await reset(luca);
@@ -519,10 +859,10 @@ describe("limits", () => {
     for (let index = 1; index <= NOTIFICATION_LIMITS.emailsPerHour; index += 1) {
       tasks.push(await assign(owner, paolo, luca, `Email ${index}`));
     }
-    expect((await emails(luca)).length).toBe(NOTIFICATION_LIMITS.emailsPerHour);
+    expect((await effects()).length).toBe(NOTIFICATION_LIMITS.emailsPerHour);
     // One past the limit: in the bell, no email.
     await assign(owner, paolo, luca, "Oltre il limite");
-    expect((await emails(luca)).length).toBe(NOTIFICATION_LIMITS.emailsPerHour);
+    expect((await effects()).length).toBe(NOTIFICATION_LIMITS.emailsPerHour);
     const rows = await stored(luca);
     expect(rows.length).toBe(NOTIFICATION_LIMITS.emailsPerHour + 1);
     expect(rows.at(-1)).toMatchObject({ in_bell: true, emailed: false });
@@ -533,7 +873,7 @@ describe("limits", () => {
       revision: tasks[0] ?? "",
     });
     await assign(owner, paolo, luca, "Dopo la cancellazione");
-    expect((await emails(luca)).length).toBe(NOTIFICATION_LIMITS.emailsPerHour);
+    expect((await effects()).length).toBe(NOTIFICATION_LIMITS.emailsPerHour);
 
     // An hour later there is room again.
     await admin.query(
@@ -541,7 +881,7 @@ describe("limits", () => {
       [luca.id],
     );
     await assign(owner, paolo, luca, "Un'ora dopo");
-    expect((await emails(luca)).length).toBe(NOTIFICATION_LIMITS.emailsPerHour + 1);
+    expect((await effects()).length).toBe(NOTIFICATION_LIMITS.emailsPerHour + 1);
     await choose(luca, true, false);
   });
 
@@ -600,6 +940,42 @@ describe("retention", () => {
     expect(await sweepNotifications(jobs, company)).toBe(1);
     expect((await stored(luca)).length).toBe(1 + 3);
     expect(await sweepNotifications(jobs, company)).toBe(0);
+  });
+
+  it("runs from the retain command with no mail setting, and never sends what it unlinked", async () => {
+    await reset(luca);
+    await choose(luca, true, true);
+    await assign(owner, paolo, luca, "Vecchio con email");
+    const [old] = await emails(luca);
+    await admin.query(
+      "update weft.notifications set created_at = now() - interval '91 days' where recipient = $1",
+      [luca.id],
+    );
+    const root = await mkdtemp(join(tmpdir(), "weft-retain-"));
+    try {
+      // The environment of a server with mail off: no SMTP, no base URL, no secret.
+      await promisify(execFile)(process.execPath, ["src/cli.ts", "retain", "--once"], {
+        cwd: fileURLToPath(new URL("../..", import.meta.url)),
+        env: {
+          PATH: process.env.PATH ?? "",
+          WEFT_JOBS_DATABASE_URL: database.urlFor(JOBS_ROLE),
+          WEFT_COMPANY_ID: company,
+          WEFT_FILE_ROOT: root,
+        },
+      });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+    expect(await stored(luca)).toEqual([]);
+    // The link went with it; the effect stays, and nothing is ever sent for it.
+    const links = await admin.query("select 1 from weft.notification_emails where id = $1", [
+      old?.id,
+    ]);
+    expect(links.rows).toEqual([]);
+    expect(await effects()).toEqual([{ id: old?.id, state: "pending" }]);
+    expect(await deliverNext()).toEqual({ state: "failed", sent: [] });
+    expect(await deliverNext()).toEqual({ state: "none", sent: [] });
+    await choose(luca, true, false);
   });
 
   it("removes the hourly email counts older than an hour", async () => {
@@ -663,6 +1039,7 @@ describe("preferences and access", () => {
         "weft.notifications",
         "weft.notification_preferences",
         "weft.notification_mail_sent",
+        "weft.notification_emails",
       ]) {
         const error = await withCompany(pool, company, (client) =>
           client.query(`select 1 from ${table} limit 1`),
@@ -678,6 +1055,12 @@ describe("preferences and access", () => {
       client.query("select weft.sweep_notifications()"),
     ).catch((caught: unknown) => caught);
     expect(swept).toMatchObject({ code: "42501" });
+    for (const pool of [business, runtime]) {
+      const target = await withCompany(pool, company, (client) =>
+        client.query("select * from weft.notification_mail_target($1)", [randomUUID()]),
+      ).catch((caught: unknown) => caught);
+      expect(target).toMatchObject({ code: "42501" });
+    }
     // Every function of the person needs the person's proved session.
     const unproved = await withCompany(business, company, (client) =>
       client.query("select weft.notification_unread_count()"),

@@ -63,6 +63,7 @@ import {
   issueInstallCode,
   JOBS_ROLE,
   mailSetup,
+  notificationMailTargets,
   recordInstallation,
   runOnce,
   totpCode,
@@ -441,6 +442,9 @@ async function mailTextsFromWorker(to: string): Promise<string[]> {
       secret,
       {},
       ORIGIN,
+      // A notification email asks the database, just before it leaves, whether
+      // and to whom it may go (S24).
+      notificationMailTargets(jobs, company),
     );
     while ((await runOnce(jobs, company, { handlers: worker.handlers })).claimed !== null) {
       // One job per pass, until none is left.
@@ -2024,6 +2028,13 @@ test.describe("contacts in a real browser", () => {
       await expect(list.locator("li")).toHaveCount(1);
       await expect(list).toContainText("Marco ti ha assegnato un compito: Portare il listino");
       await expect(list).toContainText("Contatto: Paolo Bianchi");
+      // Each action of a row is named with its text, for a screen reader.
+      await expect(
+        list.getByRole("button", {
+          name: "Segna come letta – Marco ti ha assegnato un compito: Portare il listino",
+          exact: true,
+        }),
+      ).toBeVisible();
       expect(await mailTextsFromWorker(LUCA), "no email while email is off").toEqual([]);
 
       // With email on, one email through the outbox: a link back, no value of the task.
@@ -2042,14 +2053,45 @@ test.describe("contacts in a real browser", () => {
       }
       const link = /https?:\/\/\S+\/notifications\/[0-9a-f-]{36}/.exec(text)?.[0];
       expect(link, "the email links to the notification").toBeDefined();
-      await lucaPage.goto(new URL(link ?? "/", ORIGIN).pathname);
-      await expectAt(lucaPage, CONTACT_PAGE);
-      await expect(
-        lucaPage.getByRole("heading", { name: "Paolo Bianchi", level: 1 }),
-      ).toBeVisible();
-      await expect(
-        lucaPage.getByRole("link", { name: "Notifiche, 1 da leggere", exact: true }),
-      ).toBeVisible();
+      const target = new URL(link ?? "/", ORIGIN).pathname;
+
+      // Luca opens the link on another device, signed out: sign-in takes him
+      // back to the notification, which opening (a POST) takes to the task.
+      const away = await browser.newContext({ baseURL: baseURL ?? ORIGIN, locale: "it-IT" });
+      try {
+        const awayPage = await away.newPage();
+        await awayPage.goto(link ?? "/");
+        await expectAt(awayPage, /\/sign-in$/);
+        await awayPage.getByLabel("Email").fill(LUCA);
+        await typeQuietly(awayPage.getByLabel("Password", { exact: true }), people.Luca);
+        await awayPage.getByRole("button", { name: "Accedi" }).click();
+        await expectAt(awayPage, new RegExp(`${target}$`));
+        // The page of the link changes nothing: the notification is still unread.
+        await expect(
+          awayPage.getByRole("link", { name: "Notifiche, 2 da leggere", exact: true }),
+        ).toBeVisible();
+        await awayPage
+          .getByRole("button", {
+            name: "Apri – Marco ti ha assegnato un compito: Chiamare il fornitore",
+            exact: true,
+          })
+          .click();
+        await expectAt(awayPage, CONTACT_PAGE);
+        await expect(
+          awayPage.getByRole("heading", { name: "Paolo Bianchi", level: 1 }),
+        ).toBeVisible();
+        await expect(awayPage.getByText("Chiamare il fornitore").first()).toBeVisible();
+        await expect(
+          awayPage.getByRole("link", { name: "Notifiche, 1 da leggere", exact: true }),
+        ).toBeVisible();
+        // The destination was used up: the next sign-in goes home.
+        expect(
+          (await away.cookies()).some((cookie) => cookie.name === "weft-next"),
+          "the destination is kept no longer",
+        ).toBe(false);
+      } finally {
+        await away.close();
+      }
 
       // With email off again, the bell still shows it and no email is queued.
       await lucaPage.goto("/notifications");

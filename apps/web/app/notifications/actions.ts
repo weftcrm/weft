@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 "use server";
-// The forms of the notifications page (slice S24): mark one read, mark all
-// read, and save one's own choices of channel and email language.
+// The forms of the notifications pages (slice S24): open one (mark it read and
+// go to the contact of its task), mark one read, mark all read, and save one's
+// own choices of channel and email language. Opening is a form, never the GET
+// of a page, so following or previewing a link changes nothing.
 //
 // Every form checks on the server who sends it, whatever the page offered:
 // only the person of a full session may send one (requirePerson; a restricted
@@ -15,6 +17,7 @@ import {
   NotificationInputError,
   notificationId,
   notificationsAvailable,
+  openNotification,
   type PersonActor,
   setNotificationPreferences,
 } from "@weft/core";
@@ -23,12 +26,14 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import type pg from "pg";
 import { instanceCompanyId } from "../../lib/company";
+import { contactPath } from "../../lib/contacts";
 import { businessPool } from "../../lib/database";
 import { logEvent } from "../../lib/log";
 import {
   NOTIFICATIONS_PATH,
   type NotificationDone,
   type NotificationError,
+  notificationPath,
   readPreferenceForm,
 } from "../../lib/notifications";
 import { refuseRestricted, requirePerson } from "../../lib/visitor";
@@ -71,6 +76,27 @@ function answer(result: { done: NotificationDone } | { error: NotificationError 
       ? `${NOTIFICATIONS_PATH}?done=${result.done}`
       : `${NOTIFICATIONS_PATH}?error=${result.error}`,
   );
+}
+
+/**
+ * Opens one of the person's notifications: marks it read and goes to the
+ * contact of its task. One that is gone, hidden, no longer theirs or another
+ * person's changes nothing and goes to its page, which says it is no longer
+ * available.
+ */
+export async function openAction(form: FormData): Promise<void> {
+  const from = await caller();
+  if (typeof from === "string") answer({ error: from });
+  const id = notificationId(form.get("id"));
+  let contact: string | null;
+  try {
+    contact = await openNotification(from.pool, from.companyId, from.actor, id);
+  } catch (caught) {
+    answer({ error: refusal(caught) });
+  }
+  revalidatePath("/", "layout");
+  if (contact !== null) redirect(contactPath(contact));
+  redirect(id === null ? NOTIFICATIONS_PATH : notificationPath(id));
 }
 
 /** Marks one of the person's notifications read. Any other id changes nothing. */

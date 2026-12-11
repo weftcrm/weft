@@ -10,11 +10,12 @@
 // nothing to show; any other failure is an error of the page, except in the
 // header, where the bell is left out rather than breaking every page.
 import {
+  type NotificationEntry,
   type NotificationPage,
   type NotificationPreferences,
   notificationsAvailable,
-  openNotification,
   type PersonActor,
+  readNotification,
   readNotificationPreferences,
   readNotifications,
   readUnreadNotificationCount,
@@ -86,15 +87,21 @@ export function readNotificationsFor(
 }
 
 /**
- * Opens one of the person's notifications and marks it read: the contact of
- * its record, or null when there is nothing the person may open (gone, hidden,
- * another person's, not an id, or notifications unavailable).
+ * One of the person's notifications as they read it now, with the company's
+ * time zone, changing nothing; or null when there is nothing the person may
+ * read (gone, hidden, no longer theirs, another person's, not an id, or
+ * notifications unavailable).
  */
-export async function openNotificationFor(person: PersonActor, id: string): Promise<string | null> {
-  const contact = await asPerson(async (pool, companyId) =>
-    (await notificationsAvailable(pool, companyId))
-      ? openNotification(pool, companyId, person, id)
-      : null,
-  );
-  return contact ?? null;
+export async function readNotificationFor(
+  person: PersonActor,
+  id: string,
+): Promise<{ entry: NotificationEntry; timeZone: string } | null> {
+  const found = await asPerson(async (pool, companyId) => {
+    if (!(await notificationsAvailable(pool, companyId))) return null;
+    const entry = await readNotification(pool, companyId, person, id);
+    if (entry === null) return null;
+    const { timeZone } = await readNotifications(pool, companyId, person, entry.id);
+    return { entry, timeZone };
+  });
+  return found ?? null;
 }

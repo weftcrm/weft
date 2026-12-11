@@ -1,30 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The bell's page (slice S24): the person's notifications, newest first, a
-// page at a time, with mark read and mark all read; and the person's own
+// page at a time, with open, mark read and mark all read; and the person's own
 // choices of channel and email language. Each entry is rendered when the page
 // is read, through the visibility of its record: one the person no longer
-// reads says only that it is no longer available. The forms are in
-// actions.ts; a refused form shows a fixed reason, never a value sent.
-import {
-  NOTIFICATION_LIMITS,
-  NOTIFICATION_LOCALES,
-  type NotificationEntry,
-  notificationId,
-} from "@weft/core";
+// reads, or that is no longer theirs, is not shown at all, as a missing one.
+// The forms are in actions.ts; a refused form shows a fixed reason, never a
+// value sent.
+import { NOTIFICATION_LIMITS, NOTIFICATION_LOCALES, notificationId } from "@weft/core";
 import type { Metadata } from "next";
 import { requestLocale } from "../../i18n/request";
-import { type Translate, translator } from "../../i18n/translate";
+import { translator } from "../../i18n/translate";
 import { errorKey } from "../../lib/forms";
 import {
   NOTIFICATION_DONE,
   NOTIFICATION_ERRORS,
   NOTIFICATIONS_PATH,
-  notificationPath,
 } from "../../lib/notifications";
 import { FormError, Select } from "../../ui/input";
 import { Room } from "../../ui/room";
 import { viewer } from "../contacts/read";
-import { markAllReadAction, markReadAction, savePreferencesAction } from "./actions";
+import { markAllReadAction, savePreferencesAction } from "./actions";
+import { NotificationItem } from "./entry";
 import { readNotificationsFor } from "./read";
 
 export const dynamic = "force-dynamic";
@@ -32,55 +28,6 @@ export const dynamic = "force-dynamic";
 export async function generateMetadata(): Promise<Metadata> {
   const t = translator(await requestLocale());
   return { title: `${t("notifications.title")} · Weft` };
-}
-
-function Entry({
-  entry,
-  t,
-  when,
-}: {
-  entry: NotificationEntry;
-  t: Translate;
-  when: Intl.DateTimeFormat;
-}) {
-  return (
-    <li className={entry.read ? "notification" : "notification notification--unread"}>
-      {entry.read ? null : <span className="notification__new">{t("notifications.new")}</span>}
-      {entry.available ? (
-        <>
-          <p className="notification__text">
-            {t("notifications.taskAssigned", {
-              actor: entry.actorName ?? t("notifications.someone"),
-              title: entry.title,
-            })}
-          </p>
-          <p className="notification__contact">
-            {t("notifications.onContact", {
-              contact: entry.contactName ?? t("notifications.hiddenName"),
-            })}
-          </p>
-        </>
-      ) : (
-        <p className="notification__text">{t("notifications.gone")}</p>
-      )}
-      <p className="notification__meta">
-        <time dateTime={entry.createdAt}>{when.format(new Date(entry.createdAt))}</time>
-      </p>
-      <div className="form form--inline">
-        {entry.available ? (
-          <a href={notificationPath(entry.id)}>{t("notifications.open")}</a>
-        ) : null}
-        {entry.read ? null : (
-          <form action={markReadAction}>
-            <input type="hidden" name="id" value={entry.id} />
-            <button className="button" type="submit">
-              {t("notifications.markRead")}
-            </button>
-          </form>
-        )}
-      </div>
-    </li>
-  );
 }
 
 export default async function NotificationsPage({
@@ -129,10 +76,11 @@ export default async function NotificationsPage({
             ) : (
               <ul className="notifications">
                 {view.page.rows.map((entry) => (
-                  <Entry
+                  <NotificationItem
                     key={entry.id}
                     entry={entry}
                     t={t}
+                    markRead
                     when={
                       new Intl.DateTimeFormat(locale, {
                         dateStyle: "medium",

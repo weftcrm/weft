@@ -165,8 +165,10 @@ export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Obje
     "function weft.file_reap(p_limit integer): EXECUTE",
     "function weft.file_unpublished(p_limit integer): EXECUTE",
     // 0027_notifications, granted by 0028: the pass removes old and read
-    // notifications in bounded batches.
+    // notifications in bounded batches, and the delivery asks, for a claimed
+    // notification email, whether and to whom it may go.
     "function weft.sweep_notifications(): EXECUTE",
+    "function weft.notification_mail_target(p_effect uuid): EXECUTE",
     // 0008_password_reset: the job of a reset request issues the link and
     // writes its mail, only through this function.
     "function weft.issue_password_reset(p_job_id uuid, p_owner text, p_attempt integer, p_reset_id uuid, p_token_hash bytea, p_valid_minutes integer, p_max_age_minutes integer): EXECUTE",
@@ -298,6 +300,7 @@ export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Obje
     // their own notifications and preferences, taken from the proved session.
     "function weft.notifications_for(p_after uuid): EXECUTE",
     "function weft.notification_unread_count(): EXECUTE",
+    "function weft.notification_entry(p_id uuid): EXECUTE",
     "function weft.notification_open(p_id uuid): EXECUTE",
     "function weft.notification_mark_read(p_id uuid): EXECUTE",
     "function weft.notifications_mark_all_read(): EXECUTE",

@@ -1,19 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Notifications without a database (slice S24): the checks of a person's
 // choice, and the email, which carries a link back to the app and no record
-// value.
+// value. Its payload holds only its kind: the address, the language and the
+// notification come from the database when the worker prepares it.
 import { randomBytes, randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
   isNotificationLocale,
+  isNotificationPayload,
+  mailAdapter,
   mailOfEffect,
   mailSetup,
   NOTIFICATION_LIMITS,
   NotificationInputError,
+  type NotificationMailTargets,
   notificationId,
   notificationLink,
   notificationMail,
   notificationPreferenceInput,
+  readAppOrigin,
   renderMail,
   resetLinkKey,
 } from "../src/index.ts";
@@ -24,11 +29,14 @@ const payload = (overrides: Record<string, unknown> = {}) => ({
   kind: "mail",
   template: "notification",
   event: "task_assigned",
-  to: "luca@example.test",
-  locale: "it",
-  notification: id,
   ...overrides,
 });
+const window = () => ({
+  signal: new AbortController().signal,
+  deadline: new Date(Date.now() + 60_000),
+});
+const effect = (body: unknown = payload()) =>
+  ({ id: randomUUID(), effectKey: `mail.notification.${randomUUID()}`, payload: body }) as never;
 
 describe("a notification choice", () => {
   it("accepts a known kind, two booleans and a known language, and nothing else", () => {
@@ -83,12 +91,18 @@ describe("the notification email", () => {
     expect(notificationLink("http://127.0.0.1:3100", id)).toBe(
       `http://127.0.0.1:3100/notifications/${id}`,
     );
+    expect(notificationLink("http://localhost:3100", id)).toBe(
+      `http://localhost:3100/notifications/${id}`,
+    );
     for (const base of [
       "",
       "weft.example.test",
       "ftp://weft.example.test",
       "javascript:alert(1)",
       "https://user:secret@weft.example.test",
+      // The app refuses plain http away from this computer, and so does the link.
+      "http://weft.example.test",
+      "http://192.0.2.10:3000",
     ]) {
       expect(notificationLink(base, id), base).toBeUndefined();
     }
@@ -109,22 +123,105 @@ describe("the notification email", () => {
     expect(data).toMatch(/^Subject: =\?UTF-8\?B\?/m);
   });
 
-  it("is written from the effect only with the app's address and a well-formed payload", () => {
-    const appUrl = "https://weft.example.test";
-    expect(mailOfEffect(payload(), links, appUrl)).toEqual(
-      notificationMail("luca@example.test", "it", `${appUrl}/notifications/${id}`),
-    );
-    expect(mailOfEffect(payload(), links)).toBeUndefined();
+  it("reads the app's address with the app's rule", () => {
+    expect(readAppOrigin("https://weft.example.test/x?y#z")).toEqual({
+      origin: "https://weft.example.test",
+    });
+    expect(readAppOrigin("http://127.0.0.1:3100")).toEqual({ origin: "http://127.0.0.1:3100" });
+    expect(readAppOrigin("http://weft.example.test")).toEqual({
+      problem: "WEFT_BASE_URL must use https, except on this computer",
+    });
+    expect(readAppOrigin("https://user:secret@weft.example.test")).toEqual({
+      problem: "WEFT_BASE_URL must not hold a user name or a password",
+    });
+    expect(readAppOrigin(undefined)).toEqual({
+      problem: "WEFT_BASE_URL must be the address of the app, such as https://...",
+    });
+  });
+
+  it("knows its payload only as the kind, with no address and no id", () => {
+    expect(isNotificationPayload(payload())).toBe(true);
     for (const wrong of [
-      { event: "contact_created" },
-      { locale: "fr" },
-      { notification: "not-an-id" },
-      { notification: id.toUpperCase() },
-      { to: 7 },
-      { template: "notifications" },
+      payload({ event: "contact_created" }),
+      payload({ template: "notifications" }),
+      payload({ to: "luca@example.test" }),
+      payload({ notification: id }),
+      null,
+      [],
+      "mail",
     ]) {
-      expect(mailOfEffect(payload(wrong), links, appUrl), JSON.stringify(wrong)).toBeUndefined();
+      expect(isNotificationPayload(wrong), JSON.stringify(wrong)).toBe(false);
     }
+    // Never written from the payload alone.
+    expect(mailOfEffect(payload(), links)).toBeUndefined();
+  });
+
+  const settings = { allowList: ["luca@example.test"] };
+  const sent: string[] = [];
+  const driver = {
+    async send(mail: { to: string; text: string }) {
+      sent.push(`${mail.to} ${mail.text}`);
+      return "message-1";
+    },
+  } as never;
+
+  it("is written from the database's answer for the effect, and sent once started", async () => {
+    const asked: string[] = [];
+    const targets: NotificationMailTargets = async (effectId) => {
+      asked.push(effectId);
+      return { address: "luca@example.test", locale: "it", notification: id };
+    };
+    const adapter = mailAdapter(settings, driver, links, {
+      appUrl: "https://weft.example.test",
+      targets,
+    });
+    const claimed = effect();
+    const plan = await adapter(claimed, window());
+    expect(asked).toEqual([(claimed as { id: string }).id]);
+    expect("start" in plan).toBe(true);
+    sent.length = 0;
+    if ("start" in plan) expect(await plan.start(window())).toEqual({ messageId: "message-1" });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toContain(`https://weft.example.test/notifications/${id}`);
+    expect(sent[0]?.startsWith("luca@example.test ")).toBe(true);
+  });
+
+  it("sends nothing when the database has no answer, the question fails, or no one can ask", async () => {
+    for (const targets of [
+      async () => null,
+      async () => {
+        throw new Error("the database could not be reached");
+      },
+    ] as NotificationMailTargets[]) {
+      const adapter = mailAdapter(settings, driver, links, {
+        appUrl: "https://weft.example.test",
+        targets,
+      });
+      expect(await adapter(effect(), window())).toEqual({ failed: true });
+    }
+    // An answer for an address the allow-list refuses.
+    const elsewhere = mailAdapter(settings, driver, links, {
+      appUrl: "https://weft.example.test",
+      targets: async () => ({ address: "paolo@example.test", locale: "en", notification: id }),
+    });
+    expect(await elsewhere(effect(), window())).toEqual({ failed: true });
+    // A payload that carries an address is not the notification email: nothing leaves.
+    const asked: string[] = [];
+    const strict = mailAdapter(settings, driver, links, {
+      appUrl: "https://weft.example.test",
+      targets: async (effectId) => {
+        asked.push(effectId);
+        return { address: "luca@example.test", locale: "it", notification: id };
+      },
+    });
+    expect(
+      await strict(effect(payload({ to: "luca@example.test", notification: id })), window()),
+    ).toEqual({ failed: true });
+    expect(asked).toEqual([]);
+    // No source at all.
+    expect(await mailAdapter(settings, driver, links)(effect(), window())).toEqual({
+      failed: true,
+    });
   });
 
   it("fails, in a worker without the app's address, the notification email without connecting", async () => {
@@ -140,10 +237,7 @@ describe("the notification email", () => {
       },
       randomBytes(32).toString("base64url"),
     );
-    const plan = await setup.deliver(
-      { id: randomUUID(), key: `mail.notification.${id}`, payload: payload() } as never,
-      { signal: new AbortController().signal, deadline: new Date(Date.now() + 60_000) },
-    );
+    const plan = await setup.deliver(effect(), window());
     expect("failed" in plan && plan.failed).toBe(true);
   });
 });
