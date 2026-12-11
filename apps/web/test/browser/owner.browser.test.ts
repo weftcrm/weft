@@ -965,6 +965,8 @@ async function signInGiulia(page: Page): Promise<void> {
 }
 
 test.describe("contacts in a real browser", () => {
+  let giuliaState: StorageState | undefined;
+
   test.use({ locale: "it-IT" });
 
   test("lets Giulia add Anna and note her on her page, find her with the filters, and hides her from Luca", async ({
@@ -1450,5 +1452,56 @@ test.describe("contacts in a real browser", () => {
     expect(calls).toEqual([checkId, checkId]);
     await page.unroute("**/contacts/new");
     expectNoPageErrors(errors);
+    giuliaState = await page.context().storageState();
+  });
+
+  test("demo: Giulia undoes Anna's wrong phone change from record history", async ({
+    page,
+    browser,
+    baseURL,
+  }) => {
+    test.setTimeout(120_000);
+    if (giuliaState === undefined)
+      throw new Error("Giulia’s session was not opened by the test before");
+    await page.context().addCookies(giuliaState.cookies);
+    const refused = await page.goto("/settings/audit");
+    expect(refused?.status()).toBe(403);
+    await page.goto("/contacts");
+    await page.getByRole("link", { name: "Anna", exact: true }).click();
+    const wrong = "+39 02 0000 0102";
+    const original = "+39 02 0000 0000";
+    await page.getByText("Modifica telefono", { exact: true }).click();
+    await page.getByLabel("Numero di telefono", { exact: true }).fill(wrong);
+    await page.getByRole("button", { name: "Salva telefono" }).click();
+    await expect(page.getByRole("link", { name: wrong, exact: true })).toBeVisible();
+    const history = page.getByTestId("history-entries");
+    const entry = history.locator("li").filter({ hasText: "Numero di telefono modificato" });
+    await entry.getByRole("button", { name: "Annulla", exact: true }).click();
+    await expect(page.getByRole("link", { name: original, exact: true })).toBeVisible();
+    await expect(page.getByText("Modifica annullata.", { exact: true })).toBeVisible();
+
+    const marco = await ownerContext(browser, baseURL);
+    try {
+      const settings = await marco.newPage();
+      await settings.goto("/settings");
+      await settings
+        .locator(".team__person")
+        .filter({ has: settings.getByText("Giulia", { exact: true }) })
+        .getByRole("link", { name: "Cerca nel registro per persona" })
+        .click();
+      await settings.getByLabel("Motivo di sicurezza").fill(" ");
+      const denied = settings.waitForResponse((response) => response.request().method() === "POST");
+      await settings.getByRole("button", { name: "Cerca", exact: true }).click();
+      expect((await denied).status()).toBe(400);
+      await expect(settings.getByRole("alert")).toBeVisible();
+      await settings.getByLabel("Motivo di sicurezza").fill("Verifica della scheda");
+      await settings.getByRole("button", { name: "Cerca", exact: true }).click();
+      await expect(settings.getByText("core.contact.phone_changed@1", { exact: true })).toHaveCount(
+        2,
+      );
+      await expect(settings.getByText(wrong, { exact: true })).toHaveCount(0);
+    } finally {
+      await marco.close();
+    }
   });
 });

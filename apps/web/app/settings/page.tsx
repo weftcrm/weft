@@ -10,6 +10,7 @@
 // S15). The forms are in actions.ts; the page shows a refused form again with a
 // fixed reason, never with a value typed.
 import {
+  contactRelationCursor,
   LOCKOUT_BOUNDS,
   type LockedAccount,
   type LockoutSettings,
@@ -31,12 +32,14 @@ import {
   TEAM_DONE,
   TEAM_ERRORS,
 } from "../../lib/forms";
+import { historyFor, maySearchAuditFor } from "../../lib/history";
 import { logEvent } from "../../lib/log";
 import { PASSWORD_LENGTH } from "../../lib/password";
 import { personOf, readSession } from "../../lib/visitor";
 import { Blocks } from "../../ui/blocks";
 import { FormError, Input } from "../../ui/input";
 import { Room } from "../../ui/room";
+import { HistorySection } from "../history/section";
 import { changeOwnPasswordAction, changeThresholdsAction, unlockAction } from "./actions";
 import { DiskSection, readDiskFor } from "./disk";
 import { readStatusesFor, StatusesSection } from "./statuses";
@@ -231,6 +234,12 @@ export default async function SettingsPage({
   const team = person === undefined ? undefined : await readTeamFor(person);
   const disk = person === undefined ? undefined : await readDiskFor(person);
   const statuses = person === undefined ? undefined : await readStatusesFor(person);
+  const historyId = contactRelationCursor(query.historyStatus);
+  const history =
+    person === undefined || historyId === null
+      ? null
+      : await historyFor(person, "contact_status", historyId, query.historyAfter);
+  const audit = person === undefined ? false : await maySearchAuditFor(person);
   const language: readonly Block<MessageKey>[] = [
     {
       component: "field",
@@ -275,11 +284,22 @@ export default async function SettingsPage({
       {statuses === undefined ? null : (
         <StatusesSection t={t} statuses={statuses} answer={query.statuses} />
       )}
+      {history === null || historyId === null ? null : (
+        <HistorySection
+          t={t}
+          locale={locale}
+          kind="contact_status"
+          id={historyId}
+          history={history}
+          answer={query.historyAnswer}
+        />
+      )}
       {team === undefined ? null : (
         <TeamSection
           t={t}
           me={person?.id ?? ""}
           team={team}
+          audit={audit}
           done={errorKey(TEAM_DONE, query.done)}
           error={errorKey(TEAM_ERRORS, query.error)}
         />

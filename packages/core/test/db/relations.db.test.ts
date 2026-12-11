@@ -352,12 +352,18 @@ it("keeps the S16 SQL contract and undoes a populated merge after upgrading from
       .sort(),
   ).toEqual([
     "function weft.agenda_for(p_day date, p_after uuid): EXECUTE",
+    "function weft.audit_search_actor(p_call uuid, p_actor uuid, p_reason text, p_after uuid): EXECUTE",
+    "function weft.audit_search_owner(): EXECUTE",
     "function weft.contact_activities_for(p_contact uuid, p_after uuid, p_people_prefix text): EXECUTE",
     "function weft.contact_add_activity(p_call uuid, p_contact uuid, p_kind text, p_title text, p_local text, p_assignee uuid): EXECUTE",
+    "function weft.contact_change_phone(p_call uuid, p_contact uuid, p_channel uuid, p_phone text): EXECUTE",
     "function weft.contact_change_task(p_call uuid, p_contact uuid, p_operation text, p_task uuid, p_revision uuid, p_title text, p_local text, p_assignee uuid): EXECUTE",
     "function weft.contact_relation_history_for(p_contact uuid): EXECUTE",
     "function weft.contact_relation_set(p_call uuid, p_contact uuid, p_related uuid, p_expected_revision uuid, p_type text, p_direction text): EXECUTE",
     "function weft.contact_relations_for(p_contact uuid, p_search text, p_after uuid): EXECUTE",
+    "function weft.history_undo_target(p_kind text, p_anchor uuid, p_fact uuid): EXECUTE",
+    "function weft.prepare_history_undo(p_call uuid, p_kind text, p_anchor uuid, p_fact uuid): EXECUTE",
+    "function weft.record_history_for(p_kind text, p_record uuid, p_after uuid): EXECUTE",
   ]);
   expect(oldRows.fields.map(({ name }) => name)).toEqual([
     "absorbed_id",

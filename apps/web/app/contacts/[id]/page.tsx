@@ -43,9 +43,12 @@ import {
   seenDuplicateLabel,
 } from "../../../lib/contacts";
 import { errorKey } from "../../../lib/forms";
-import { FormError, Select, TextArea } from "../../../ui/input";
+import { historyFor } from "../../../lib/history";
+import { FormError, Input, Select, TextArea } from "../../../ui/input";
 import { Room } from "../../../ui/room";
 import { Slot } from "../../../ui/slot";
+import { changePhoneAction } from "../../history/actions";
+import { HistorySection } from "../../history/section";
 import { addNoteAction, mergeAction, setStatusAction, unmergeAction } from "../actions";
 import {
   type ContactDuplicatesPart,
@@ -196,19 +199,53 @@ function Status({
   );
 }
 
-function Channels({ t, contact }: { t: Translate; contact: ContactDetail }) {
+function Channels({
+  t,
+  contact,
+  canEditPhone,
+  answer,
+}: {
+  t: Translate;
+  contact: ContactDetail;
+  canEditPhone: boolean;
+  answer: unknown;
+}) {
+  const result = errorKey(["saved", "denied", "phone"], answer);
   const bothHidden = contact.hidden.includes("email") && contact.hidden.includes("phone");
   return (
     <section className="room__section" aria-labelledby="contact-channels">
       <h2 className="room__heading" id="contact-channels">
         {t("contacts.channels")}
       </h2>
+      {result ? (
+        <p role={result === "saved" ? "status" : "alert"}>{t(`history.phone.${result}`)}</p>
+      ) : null}
       {contact.channels.length > 0 ? (
         <ul className="room__list">
           {contact.channels.map((channel) => (
             <li key={channel.id}>
               {t(`contacts.field.${channel.kind}`)}:{" "}
               <a href={channelHref(channel)}>{channel.value}</a>
+              {canEditPhone && channel.kind === "phone" ? (
+                <details>
+                  <summary>{t("history.phone.edit")}</summary>
+                  <form className="form form--inline" action={changePhoneAction}>
+                    <input type="hidden" name="record" value={contact.id} />
+                    <input type="hidden" name="channel" value={channel.id} />
+                    <Input
+                      name="phone"
+                      label={t("history.phone.number")}
+                      type="tel"
+                      autoComplete="off"
+                      defaultValue={channel.value}
+                      maxLength={CONTACT_LIMITS.phone}
+                    />
+                    <button className="button" type="submit">
+                      {t("history.phone.save")}
+                    </button>
+                  </form>
+                </details>
+              ) : null}
             </li>
           ))}
         </ul>
@@ -406,7 +443,7 @@ export default async function ContactPage({
   const relatedSearch = contactRelationSearch(query.relatedSearch);
   const relationAfter = contactRelationCursor(query.relationAfter);
   const peoplePrefix = contactRelationSearch(query.assigneePrefix);
-  const [status, duplicates, relations, activities] = await Promise.all([
+  const [status, duplicates, relations, activities, history] = await Promise.all([
     readContactStatusFor(person, contact.id),
     readContactDuplicatesFor(person, contact.id),
     readContactRelationsFor(person, contact.id, relatedSearch, relationAfter),
@@ -416,6 +453,7 @@ export default async function ContactPage({
       contactRelationCursor(query.activityAfter),
       peoplePrefix,
     ),
+    historyFor(person, "contact", contact.id, query.historyAfter),
   ]);
   // With the time zone of the server beside it, as elsewhere in the app.
   const time = new Intl.DateTimeFormat(locale, {
@@ -444,7 +482,12 @@ export default async function ContactPage({
         {status === null ? null : (
           <Status t={t} contactId={contact.id} part={status} time={time} query={query} />
         )}
-        <Channels t={t} contact={contact} />
+        <Channels
+          t={t}
+          contact={contact}
+          canEditPhone={history?.canEditPhone ?? false}
+          answer={query.phoneAnswer}
+        />
         <Notes t={t} contact={contact} time={time} query={query} />
         {activities ? (
           <Activities
@@ -471,6 +514,16 @@ export default async function ContactPage({
         )}
         {duplicates === null ? null : (
           <Duplicates t={t} contactId={contact.id} part={duplicates} time={time} query={query} />
+        )}
+        {history === null ? null : (
+          <HistorySection
+            t={t}
+            locale={locale}
+            kind="contact"
+            id={contact.id}
+            history={history}
+            answer={query.historyAnswer}
+          />
         )}
         {CONTACT_SLOTS.map((slot) => (
           <Slot

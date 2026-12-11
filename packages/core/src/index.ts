@@ -473,3 +473,18 @@ export {
   type TaskChange,
   taskChangeInput,
 } from "./activities.ts";
+
+export {
+  type ActorHistory,
+  AUDIT_REASON_LIMIT,
+  changeContactPhone,
+  HistoryInputError,
+  type HistoryKind,
+  historyKind,
+  maySearchAudit,
+  type RecordHistory,
+  readRecordHistory,
+  searchAuditActor,
+  securityReason,
+  undoHistory,
+} from "./history.ts";
