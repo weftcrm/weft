@@ -164,6 +164,9 @@ export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Obje
     "function weft.file_publish_hold(p_file uuid): EXECUTE",
     "function weft.file_reap(p_limit integer): EXECUTE",
     "function weft.file_unpublished(p_limit integer): EXECUTE",
+    // 0027_notifications, granted by 0028: the pass removes old and read
+    // notifications in bounded batches.
+    "function weft.sweep_notifications(): EXECUTE",
     // 0008_password_reset: the job of a reset request issues the link and
     // writes its mail, only through this function.
     "function weft.issue_password_reset(p_job_id uuid, p_owner text, p_attempt integer, p_reset_id uuid, p_token_hash bytea, p_valid_minutes integer, p_max_age_minutes integer): EXECUTE",
@@ -291,5 +294,14 @@ export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Obje
     "function weft.contact_file_capability_create(p_call uuid, p_contact uuid, p_file uuid, p_capability uuid, p_token_hash bytea): EXECUTE",
     "function weft.contact_file_capability_revoke(p_call uuid, p_contact uuid, p_file uuid, p_capability uuid): EXECUTE",
     "function weft.contact_file_download(p_contact uuid, p_file uuid): EXECUTE",
+    // 0027_notifications, granted by 0028: a person reads and changes only
+    // their own notifications and preferences, taken from the proved session.
+    "function weft.notifications_for(p_after uuid): EXECUTE",
+    "function weft.notification_unread_count(): EXECUTE",
+    "function weft.notification_open(p_id uuid): EXECUTE",
+    "function weft.notification_mark_read(p_id uuid): EXECUTE",
+    "function weft.notifications_mark_all_read(): EXECUTE",
+    "function weft.notification_preferences_for(): EXECUTE",
+    "function weft.notification_preferences_set(p_kind text, p_in_app boolean, p_email boolean, p_locale text): EXECUTE",
   ]),
 });

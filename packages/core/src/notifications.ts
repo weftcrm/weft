@@ -1,0 +1,306 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Notifications (slice S24): the bell, its unread count, opening and marking
+// read, and a person's own choices of channel and email language. Every read
+// and change proves the person's session and runs one function of migration
+// 0027, which answers only for that person: no call here takes the id of
+// another person. A notification holds ids and a kind; its text is read when
+// the bell is, through the visibility of the record, so a person who lost
+// access sees "no longer available" and nothing else.
+//
+// The event itself is written by the database, in the transaction of the
+// write that assigns a task (the triggers of migration 0028), together with
+// the email it queues through the S04 outbox.
+import type pg from "pg";
+import type { PersonActor } from "./actions.ts";
+import { asViewer } from "./contacts.ts";
+import { withCompany } from "./context.ts";
+
+/**
+ * The limits of weft.notification_limits() (migration 0027), which the
+ * database enforces. A database test compares the two.
+ */
+export const NOTIFICATION_LIMITS = Object.freeze({
+  /** Entries in one page of the bell. */
+  page: 50,
+  /** Notifications kept per person; a new one removes the oldest beyond it. */
+  stored: 200,
+  /** Emails queued per person in any rolling hour. */
+  emailsPerHour: 10,
+  /** Days a read notification stays after it was read. */
+  readKeepDays: 30,
+  /** Days any notification stays after it was made. */
+  keepDays: 90,
+  /** Rows one retention pass removes. */
+  sweepBatch: 100,
+});
+
+/** The event kinds a person can be notified of. */
+export const NOTIFICATION_KINDS = Object.freeze(["task_assigned"] as const);
+export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
+
+/** The languages of the notification email. */
+export const NOTIFICATION_LOCALES = Object.freeze(["en", "it"] as const);
+export type NotificationLocale = (typeof NOTIFICATION_LOCALES)[number];
+
+/** One entry of the bell, as the person may read it now. */
+export type NotificationEntry =
+  | {
+      readonly id: string;
+      readonly kind: NotificationKind;
+      /** The instant it was made, ISO 8601 in UTC. */
+      readonly createdAt: string;
+      readonly read: boolean;
+      readonly available: true;
+      /** The title of the task. */
+      readonly title: string;
+      readonly contactId: string;
+      /** The contact's name, or null when the person does not read it. */
+      readonly contactName: string | null;
+      /** Who made the change, or null when the person does not read that name. */
+      readonly actorName: string | null;
+    }
+  | {
+      readonly id: string;
+      readonly kind: NotificationKind;
+      readonly createdAt: string;
+      readonly read: boolean;
+      /** The record is gone, or the person no longer reads it: the two look alike. */
+      readonly available: false;
+    };
+
+export interface NotificationPage {
+  readonly rows: readonly NotificationEntry[];
+  /** The entry the next page goes on after; null on the last page. */
+  readonly next: string | null;
+  /** Unread entries the person can read now, at most NOTIFICATION_LIMITS.stored. */
+  readonly unread: number;
+  /** The company's time zone, to show the times in. */
+  readonly timeZone: string;
+}
+
+export interface NotificationChoice {
+  readonly kind: NotificationKind;
+  readonly inApp: boolean;
+  readonly email: boolean;
+}
+
+export interface NotificationPreferences {
+  readonly kinds: readonly NotificationChoice[];
+  /** The language of the emails, or null before the person saved a choice. */
+  readonly locale: NotificationLocale | null;
+}
+
+export interface NotificationPreferenceInput extends NotificationChoice {
+  readonly locale: NotificationLocale;
+}
+
+/** A choice the form or a caller sent is not one Weft knows. */
+export class NotificationInputError extends Error {
+  constructor() {
+    super("invalid notification choice");
+    this.name = "NotificationInputError";
+  }
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** A notification id, lowercase, or null when `value` is not one. */
+export function notificationId(value: unknown): string | null {
+  return typeof value === "string" && UUID.test(value) ? value.toLowerCase() : null;
+}
+
+export function isNotificationKind(value: unknown): value is NotificationKind {
+  return (NOTIFICATION_KINDS as readonly unknown[]).includes(value);
+}
+
+export function isNotificationLocale(value: unknown): value is NotificationLocale {
+  return (NOTIFICATION_LOCALES as readonly unknown[]).includes(value);
+}
+
+/** A choice checked as the database checks it, or NotificationInputError. */
+export function notificationPreferenceInput(values: {
+  kind: unknown;
+  inApp: unknown;
+  email: unknown;
+  locale: unknown;
+}): NotificationPreferenceInput {
+  const { kind, inApp, email, locale } = values;
+  if (
+    !isNotificationKind(kind) ||
+    typeof inApp !== "boolean" ||
+    typeof email !== "boolean" ||
+    !isNotificationLocale(locale)
+  ) {
+    throw new NotificationInputError();
+  }
+  return Object.freeze({ kind, inApp, email, locale });
+}
+
+function code(error: unknown): unknown {
+  return typeof error === "object" && error !== null
+    ? (error as { code?: unknown }).code
+    : undefined;
+}
+
+/**
+ * Whether this database answers the notification functions to this
+ * connection's role. False before migration 0028 granted them, so an app
+ * started during an upgrade shows no bell instead of an error.
+ */
+export async function notificationsAvailable(pool: pg.Pool, companyId: string): Promise<boolean> {
+  return withCompany(pool, companyId, async (client) => {
+    const result = await client.query<{ ready: boolean }>(
+      `select coalesce(pg_catalog.has_function_privilege(
+         pg_catalog.to_regprocedure('weft.notifications_for(uuid)'), 'EXECUTE'
+       ), false) as ready`,
+    );
+    return result.rows[0]?.ready === true;
+  }).catch(() => false);
+}
+
+/** A page of the person's bell, newest first. */
+export async function readNotifications(
+  pool: pg.Pool,
+  companyId: string,
+  viewer: PersonActor,
+  after?: string | null,
+): Promise<NotificationPage> {
+  return asViewer(pool, companyId, viewer, async (client) => {
+    const result = await client.query<{ page: NotificationPage }>(
+      "select weft.notifications_for($1) as page",
+      [notificationId(after)],
+    );
+    const page = result.rows[0]?.page;
+    if (page === undefined) throw new Error("the notifications query returned no result");
+    return page;
+  });
+}
+
+/** The person's unread entries they can read now. */
+export async function readUnreadNotificationCount(
+  pool: pg.Pool,
+  companyId: string,
+  viewer: PersonActor,
+): Promise<number> {
+  return asViewer(pool, companyId, viewer, async (client) => {
+    const result = await client.query<{ unread: number }>(
+      "select weft.notification_unread_count() as unread",
+    );
+    return result.rows[0]?.unread ?? 0;
+  });
+}
+
+/**
+ * Opens one of the person's notifications and marks it read. Answers the
+ * contact of its record when the person can read it now, and null otherwise:
+ * a notification that is gone, another person's, one whose record the person
+ * no longer reads and an id that is not one all answer the same.
+ */
+export async function openNotification(
+  pool: pg.Pool,
+  companyId: string,
+  viewer: PersonActor,
+  id: unknown,
+): Promise<string | null> {
+  const notification = notificationId(id);
+  return asViewer(pool, companyId, viewer, async (client) => {
+    if (notification === null) return null;
+    const result = await client.query<{ contact: string | null }>(
+      "select weft.notification_open($1) as contact",
+      [notification],
+    );
+    return result.rows[0]?.contact ?? null;
+  });
+}
+
+/** Marks one of the person's notifications read; any other id changes nothing. */
+export async function markNotificationRead(
+  pool: pg.Pool,
+  companyId: string,
+  viewer: PersonActor,
+  id: unknown,
+): Promise<void> {
+  const notification = notificationId(id);
+  await asViewer(pool, companyId, viewer, async (client) => {
+    if (notification === null) return;
+    await client.query("select weft.notification_mark_read($1)", [notification]);
+  });
+}
+
+/** Marks every unread notification of the person read, and answers how many. */
+export async function markAllNotificationsRead(
+  pool: pg.Pool,
+  companyId: string,
+  viewer: PersonActor,
+): Promise<number> {
+  return asViewer(pool, companyId, viewer, async (client) => {
+    const result = await client.query<{ changed: number }>(
+      "select weft.notifications_mark_all_read() as changed",
+    );
+    return result.rows[0]?.changed ?? 0;
+  });
+}
+
+/** The person's own choices, the defaults filled in. */
+export async function readNotificationPreferences(
+  pool: pg.Pool,
+  companyId: string,
+  viewer: PersonActor,
+): Promise<NotificationPreferences> {
+  return asViewer(pool, companyId, viewer, async (client) => {
+    const result = await client.query<{ preferences: NotificationPreferences }>(
+      "select weft.notification_preferences_for() as preferences",
+    );
+    const preferences = result.rows[0]?.preferences;
+    if (preferences === undefined) throw new Error("the preferences query returned no result");
+    return preferences;
+  });
+}
+
+/**
+ * Saves the person's own choice for one kind, and the email language. The
+ * database takes the person from the proved session, so nobody, an owner
+ * included, can change another person's choices.
+ */
+export async function setNotificationPreferences(
+  pool: pg.Pool,
+  companyId: string,
+  viewer: PersonActor,
+  values: NotificationPreferenceInput,
+): Promise<void> {
+  const input = notificationPreferenceInput(values);
+  try {
+    await asViewer(pool, companyId, viewer, (client) =>
+      client.query("select weft.notification_preferences_set($1, $2, $3, $4)", [
+        input.kind,
+        input.inApp,
+        input.email,
+        input.locale,
+      ]),
+    );
+  } catch (error) {
+    if (code(error) === "22023") throw new NotificationInputError();
+    throw error;
+  }
+}
+
+/**
+ * One retention pass for the worker: read notifications past their window
+ * and any past its age, NOTIFICATION_LIMITS.sweepBatch at most, in a
+ * transaction of its own. Before migration 0028 grants it, it removes
+ * nothing.
+ */
+export async function sweepNotifications(pool: pg.Pool, companyId: string): Promise<number> {
+  return withCompany(pool, companyId, async (client) => {
+    const ready = await client.query<{ ready: boolean }>(
+      `select coalesce(pg_catalog.has_function_privilege(
+         pg_catalog.to_regprocedure('weft.sweep_notifications()'), 'EXECUTE'
+       ), false) as ready`,
+    );
+    if (ready.rows[0]?.ready !== true) return 0;
+    const result = await client.query<{ removed: number }>(
+      "select weft.sweep_notifications() as removed",
+    );
+    return result.rows[0]?.removed ?? 0;
+  });
+}

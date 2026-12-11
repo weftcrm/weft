@@ -40,6 +40,7 @@ function environment(overrides: Record<string, string | undefined> = {}): NodeJS
     WEFT_SMTP_PASSWORD: randomBytes(18).toString("base64url"),
     WEFT_SMTP_FROM: "noreply@example.test",
     WEFT_MAIL_ALLOWLIST: GIULIA,
+    WEFT_BASE_URL: "https://weft.example.test",
     ...overrides,
   };
 }
@@ -112,6 +113,20 @@ describe("mail settings", () => {
       environment({ WEFT_AUTH_SECRET: randomBytes(32).toString("base64url") }),
     );
     expect(setup.settings.allowList).toEqual([GIULIA]);
+  });
+
+  it("need the app's address in the worker, to link notifications", () => {
+    const secret = randomBytes(32).toString("base64url");
+    for (const address of [undefined, "", "weft.example.test", "ftp://weft.example.test"]) {
+      let error: unknown;
+      try {
+        mailFromEnvironment(environment({ WEFT_AUTH_SECRET: secret, WEFT_BASE_URL: address }));
+      } catch (caught) {
+        error = caught;
+      }
+      expect(error, String(address)).toBeInstanceOf(MailConfigError);
+      expect((error as Error).message).toMatch(/WEFT_BASE_URL/);
+    }
   });
 });
 

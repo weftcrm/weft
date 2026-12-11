@@ -64,6 +64,7 @@ Without `WEFT_AUTH_SECRET` and `WEFT_BASE_URL`, nobody can sign in.
 - `WEFT_INDEXER_DATABASE_URL`: a separate connection to the same database as `weft_indexer`.
 - `WEFT_COMPANY_ID`: the same company.
 - `WEFT_AUTH_SECRET`: the same secret as the app, to write the password reset links.
+- `WEFT_BASE_URL`: the same address as the app, to write the links in notification emails. `work` refuses to start without it, or when it is not an `http` or `https` address, or holds a user name or a password.
 - `WEFT_SMTP_HOST`, `WEFT_SMTP_PORT`, `WEFT_SMTP_USER`, `WEFT_SMTP_PASSWORD`: the mail server. Ports 465 and 2465 use TLS from the start. Any other port must offer STARTTLS, except a server on the same machine (`localhost`, `127.0.0.1` or `::1`), which is reached without TLS.
 - `WEFT_SMTP_FROM`: the sender, a bare email address.
 - `WEFT_MAIL_ALLOWLIST`: the exact addresses mail may go to, separated by commas. Weft sends no mail to any other address. When the setting is missing or empty, `work` still starts, but sends no mail at all.
@@ -161,7 +162,7 @@ On a developer machine (`WEFT_BASE_URL` is `http://localhost` or `http://127.0.0
 
 ## The work command
 
-`work` runs background jobs, including custom field index builds, and sends password reset links and lockout notices. Without it, none of that mail is sent. Run it next to the app, from `packages/core`:
+`work` runs background jobs, including custom field index builds, and sends password reset links, lockout notices and notification emails (see [Notifications](/docs/accounts/notifications)). Each pass also removes notifications that were read more than 30 days ago, or made more than 90 days ago, 100 at a time. Without it, none of that mail is sent. Run it next to the app, from `packages/core`:
 
 ```sh
 node src/cli.ts work

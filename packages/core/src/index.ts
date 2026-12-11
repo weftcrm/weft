@@ -291,9 +291,11 @@ export {
 export {
   mailAdapter,
   mailOfEffect,
+  notificationLink,
 } from "./mail/effects.ts";
 export {
   accountLockedMail,
+  notificationMail,
   type OutgoingMail,
   passwordResetMail,
   renderMail,
@@ -539,6 +541,32 @@ export {
   securityReason,
   undoHistory,
 } from "./history.ts";
+export {
+  isNotificationKind,
+  isNotificationLocale,
+  markAllNotificationsRead,
+  markNotificationRead,
+  NOTIFICATION_KINDS,
+  NOTIFICATION_LIMITS,
+  NOTIFICATION_LOCALES,
+  type NotificationChoice,
+  type NotificationEntry,
+  NotificationInputError,
+  type NotificationKind,
+  type NotificationLocale,
+  type NotificationPage,
+  type NotificationPreferenceInput,
+  type NotificationPreferences,
+  notificationId,
+  notificationPreferenceInput,
+  notificationsAvailable,
+  openNotification,
+  readNotificationPreferences,
+  readNotifications,
+  readUnreadNotificationCount,
+  setNotificationPreferences,
+  sweepNotifications,
+} from "./notifications.ts";
 export {
   type ContractRecord,
   listContractRecords,

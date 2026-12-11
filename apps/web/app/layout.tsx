@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { requestLocale } from "../i18n/request";
 import { translator } from "../i18n/translate";
 import { AppShell } from "../ui/shell";
+import { readBell } from "./notifications/read";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = translator(await requestLocale());
@@ -13,10 +14,14 @@ export async function generateMetadata(): Promise<Metadata> {
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
   const locale = await requestLocale();
+  // The bell of the person's notifications (S24), or none.
+  const bell = await readBell();
   return (
     <html lang={locale}>
       <body>
-        <AppShell t={translator(locale)}>{children}</AppShell>
+        <AppShell t={translator(locale)} bell={bell}>
+          {children}
+        </AppShell>
       </body>
     </html>
   );

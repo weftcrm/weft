@@ -354,7 +354,9 @@ measure_disk() {
 measure_disk "step 7" "nothing new was started"
 
 # 8. The app first, measured again once it is ready. The grants of 0025 land
-# only after this app is up, and retain starts after those grants.
+# only after this app is up, and retain starts after those grants. So do the
+# grants and the triggers of 0028 (S24, notifications): the work command
+# stopped here starts again after them, with the app's address to link to.
 if [ -n "$(compose --profile mail ps --quiet work)" ]; then
   compose --profile mail stop work
 fi

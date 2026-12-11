@@ -128,6 +128,36 @@ body {
   padding: var(--space-6) var(--space-4);
 }
 
+/* The bell (S24): the menu entry of the notifications, with the unread count. */
+
+.shell__bell {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.shell__badge {
+  min-width: 1.5rem;
+  padding: 0 var(--space-1);
+  border-radius: 999px;
+  background: var(--color-accent);
+  color: var(--color-accent-text);
+  font-size: 0.8125rem;
+  font-weight: 700;
+  line-height: 1.5rem;
+  text-align: center;
+}
+
+/* Read by screen readers only. */
+.shell__hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 .shell__content:focus {
   outline: none;
 }
@@ -665,4 +695,45 @@ body {
   align-items: center;
   gap: var(--space-2) var(--space-3);
   overflow-wrap: anywhere;
+}
+
+/* Notifications (S24): the list of the bell's page. */
+
+.notifications {
+  display: grid;
+  gap: var(--space-3);
+  margin: var(--space-3) 0;
+  padding: 0;
+  list-style: none;
+}
+
+.notification {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+}
+
+.notification--unread {
+  border-left: 3px solid var(--color-accent);
+}
+
+.notification__new {
+  justify-self: start;
+  color: var(--color-accent);
+  font-size: 0.8125rem;
+  font-weight: 700;
+}
+
+.notification__text,
+.notification__contact,
+.notification__meta {
+  margin: 0;
+}
+
+.notification__meta {
+  color: var(--color-muted);
+  font-size: 0.875rem;
 }

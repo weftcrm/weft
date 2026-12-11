@@ -69,7 +69,7 @@ import {
   totpStep,
   withCompany,
 } from "@weft/core";
-import { startSmtpStub } from "@weft/core/testing";
+import { mailText, startSmtpStub } from "@weft/core/testing";
 import { expectAt, expectNoPageErrors, pageErrors } from "./safe-expect";
 import { maskSecrets, nothingMasked, secretsInBrowser } from "./secrets";
 
@@ -411,6 +411,11 @@ async function ownerContext(
  * leaves the queue empty for the tests after this one.
  */
 async function mailsFromWorker(to: string): Promise<number> {
+  return (await mailTextsFromWorker(to)).length;
+}
+
+/** As mailsFromWorker: the text of each mail `to` received. */
+async function mailTextsFromWorker(to: string): Promise<string[]> {
   const url = process.env.WEFT_DATABASE_URL;
   const company = process.env.WEFT_COMPANY_ID;
   const secret = process.env.WEFT_AUTH_SECRET;
@@ -434,12 +439,14 @@ async function mailsFromWorker(to: string): Promise<number> {
         security: "local",
       },
       secret,
+      {},
+      ORIGIN,
     );
     while ((await runOnce(jobs, company, { handlers: worker.handlers })).claimed !== null) {
       // One job per pass, until none is left.
     }
     await deliverPendingEffects(jobs, company, worker.deliver);
-    return stub.received.filter((mail) => mail.to.includes(to)).length;
+    return stub.received.filter((mail) => mail.to.includes(to)).map(mailText);
   } finally {
     await stub.stop();
     await jobs.end();
@@ -1967,5 +1974,104 @@ test.describe("contacts in a real browser", () => {
     const paused = await pausedOversizedUpload(contactId, cookie);
     expect(paused.status).toBe(303);
     expect(paused.location.includes("fileError=file_big")).toBe(true);
+  });
+
+  test("demo: Marco assigns Luca a task on Paolo: Luca sees it in the bell, and gets one email only while email is on", async ({
+    browser,
+    baseURL,
+  }) => {
+    test.setTimeout(180_000);
+    await mailTextsFromWorker(LUCA);
+    const luca = await browser.newContext({ baseURL: baseURL ?? ORIGIN, locale: "it-IT" });
+    const marco = await ownerContext(browser, baseURL);
+    try {
+      const lucaPage = await luca.newPage();
+      await signInAs(lucaPage, LUCA, people.Luca);
+      await expectAt(lucaPage, /\/$/);
+      await expect(
+        lucaPage.getByRole("link", { name: "Notifiche, nessuna da leggere", exact: true }),
+      ).toBeVisible();
+      await lucaPage.goto("/notifications");
+      const choices = lucaPage.getByRole("region", { name: "Le tue preferenze" });
+      await expect(choices.getByLabel("Mostra nella campanella")).toBeChecked();
+      await expect(choices.getByLabel("Inviami un'email")).not.toBeChecked();
+
+      const page = await marco.newPage();
+      const assign = async (title: string) => {
+        await page.goto("/contacts");
+        await page.getByRole("link", { name: "Paolo Bianchi", exact: true }).click();
+        await expectAt(page, CONTACT_PAGE);
+        await page.locator("summary").filter({ hasText: "Assegna compito" }).click();
+        await page.getByLabel("Cerca per nome dell’assegnatario").fill("Luca");
+        await page.getByRole("button", { name: "Cerca assegnatari" }).click();
+        await expectAt(page, /\?assigneePrefix=Luca#activities$/);
+        const task = page.getByRole("form", { name: "Assegna compito" });
+        await task.getByLabel("Titolo").fill(title);
+        await task.getByLabel("Assegnatario").selectOption({ label: "Luca" });
+        await task.getByLabel("Scadenza").fill("2030-06-03T09:30");
+        await task.getByRole("button", { name: "Assegna compito" }).click();
+        await expectAt(page, /\?done=activity#activities$/);
+      };
+
+      // Email is off until Luca turns it on: the bell shows the task, no email is queued.
+      await assign("Portare il listino");
+      await lucaPage.goto("/");
+      const bell = lucaPage.getByRole("link", { name: "Notifiche, 1 da leggere", exact: true });
+      await expect(bell).toBeVisible();
+      await bell.click();
+      await expectAt(lucaPage, /\/notifications$/);
+      const list = lucaPage.getByRole("region", { name: "Le tue notifiche" });
+      await expect(list.locator("li")).toHaveCount(1);
+      await expect(list).toContainText("Marco ti ha assegnato un compito: Portare il listino");
+      await expect(list).toContainText("Contatto: Paolo Bianchi");
+      expect(await mailTextsFromWorker(LUCA), "no email while email is off").toEqual([]);
+
+      // With email on, one email through the outbox: a link back, no value of the task.
+      await choices.getByLabel("Inviami un'email").check();
+      await choices.getByLabel("Lingua delle email").selectOption("it");
+      await choices.getByRole("button", { name: "Salva le preferenze" }).click();
+      await expectAt(lucaPage, /\/notifications\?done=saved$/);
+      await expect(lucaPage.getByRole("status")).toHaveText("Preferenze salvate.");
+      await assign("Chiamare il fornitore");
+      const mails = await mailTextsFromWorker(LUCA);
+      expect(mails.length, "one email through the outbox").toBe(1);
+      const text = mails[0] ?? "";
+      expect(text).toContain("In Weft ti è stato assegnato un compito.");
+      for (const value of ["Chiamare", "fornitore", "Paolo", "Marco"]) {
+        expect(text.includes(value), `the email holds no ${value}`).toBe(false);
+      }
+      const link = /https?:\/\/\S+\/notifications\/[0-9a-f-]{36}/.exec(text)?.[0];
+      expect(link, "the email links to the notification").toBeDefined();
+      await lucaPage.goto(new URL(link ?? "/", ORIGIN).pathname);
+      await expectAt(lucaPage, CONTACT_PAGE);
+      await expect(
+        lucaPage.getByRole("heading", { name: "Paolo Bianchi", level: 1 }),
+      ).toBeVisible();
+      await expect(
+        lucaPage.getByRole("link", { name: "Notifiche, 1 da leggere", exact: true }),
+      ).toBeVisible();
+
+      // With email off again, the bell still shows it and no email is queued.
+      await lucaPage.goto("/notifications");
+      await choices.getByLabel("Inviami un'email").uncheck();
+      await choices.getByRole("button", { name: "Salva le preferenze" }).click();
+      await expectAt(lucaPage, /\/notifications\?done=saved$/);
+      await assign("Rivedere il preventivo");
+      expect(await mailTextsFromWorker(LUCA), "no email once email is off").toEqual([]);
+      await lucaPage.goto("/notifications");
+      await expect(list.locator("li")).toHaveCount(3);
+      await expect(list.locator("li").first()).toContainText("Rivedere il preventivo");
+      await expect(
+        lucaPage.getByRole("link", { name: "Notifiche, 2 da leggere", exact: true }),
+      ).toBeVisible();
+      await list.getByRole("button", { name: "Segna tutte come lette", exact: true }).click();
+      await expectAt(lucaPage, /\/notifications\?done=all_read$/);
+      await expect(
+        lucaPage.getByRole("link", { name: "Notifiche, nessuna da leggere", exact: true }),
+      ).toBeVisible();
+    } finally {
+      await marco.close();
+      await luca.close();
+    }
   });
 });

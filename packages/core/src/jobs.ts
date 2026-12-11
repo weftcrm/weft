@@ -3,7 +3,8 @@
 //
 // runOnce() reconciles expired action attempts, sweeps expired leases (jobs back
 // to the queue or dead, effects to unknown), deletes file bytes whose retention
-// window has ended, fires due schedules into the outbox,
+// window has ended and old or read notifications (S24), fires due schedules
+// into the outbox,
 // turns undispatched outbox rows into jobs, and claims one job. That claim is
 // committed before the handler runs. core.ping is finished and recorded in a
 // second transaction, and only for the attempt count that claim stored. A kind
@@ -43,6 +44,7 @@ import {
   runContactIndexBuild,
   withIndexDdlLock,
 } from "./index-build-worker.ts";
+import { sweepNotifications } from "./notifications.ts";
 
 const LIMIT = 100;
 const OWNER = /^[A-Za-z0-9_.:-]{1,80}$/;
@@ -314,6 +316,9 @@ export async function runOnce(
   await withCompany(pool, companyId, (client) =>
     client.query("select weft.sweep_audit_retention()"),
   );
+  // Old and read notifications (S24), a bounded batch in its own transaction.
+  // A no-op until migration 0028 grants it.
+  await sweepNotifications(pool, companyId);
   // File bytes past their retention window (S23). Its own transaction, and a
   // no-op until migration 0024 is applied. One file that cannot be deleted
   // must not stop the jobs of this pass.

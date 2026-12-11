@@ -84,7 +84,7 @@ WEFT_SMTP_FROM=
 WEFT_MAIL_ALLOWLIST=
 ```
 
-Take the host, port, user and password from the mail provider's SMTP settings; for a provider that authenticates with an API key, `WEFT_SMTP_PASSWORD` holds that key. `WEFT_SMTP_FROM` is an address of a domain the provider has verified. `WEFT_MAIL_ALLOWLIST` lists, separated by commas, the only addresses Weft may write to. The owner types the password; never copy it into a chat, a ticket or a log. Then run the install again (it keeps everything else): it starts `work`. To turn mail off, remove `WEFT_SMTP_PASSWORD` and run the install again: it stops and removes `work`.
+Take the host, port, user and password from the mail provider's SMTP settings; for a provider that authenticates with an API key, `WEFT_SMTP_PASSWORD` holds that key. `WEFT_SMTP_FROM` is an address of a domain the provider has verified. `WEFT_MAIL_ALLOWLIST` lists, separated by commas, the only addresses Weft may write to. The owner types the password; never copy it into a chat, a ticket or a log. Then run the install again (it keeps everything else): it starts `work`. To turn mail off, remove `WEFT_SMTP_PASSWORD` and run the install again: it stops and removes `work`. `work` also sends notification emails (S24), with links to the site address: the compose file gives it `WEFT_BASE_URL` from `WEFT_SITE_ADDRESS`, so there is nothing to add.
 
 ## Disk space
 

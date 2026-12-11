@@ -11,8 +11,9 @@
 // one whose answer was lost throws, and the delivery marks it unknown, never to
 // be sent again.
 //
-// Two mails exist: the reset link (S08) and the notice of a lock (S09). Both go
-// through the same allow-list, here and again in the driver.
+// Three mails exist: the reset link (S08), the notice of a lock (S09) and a
+// notification (S24). All go through the same allow-list, here and again in
+// the driver. A notification email carries only the link back to the app.
 //
 // The payload of a reset mail names the id of the link, not its token: the
 // adapter derives the token again with the key of the reset links
@@ -24,6 +25,7 @@ import type {
   EffectWindow,
   PreparedRequest,
 } from "../jobs.ts";
+import { isNotificationLocale, type NotificationLocale } from "../notifications.ts";
 import {
   RESET_MAIL_LOCALES,
   type ResetLinkKey,
@@ -31,7 +33,12 @@ import {
   resetLink,
   resetToken,
 } from "../password-reset.ts";
-import { accountLockedMail, type OutgoingMail, passwordResetMail } from "./message.ts";
+import {
+  accountLockedMail,
+  notificationMail,
+  type OutgoingMail,
+  passwordResetMail,
+} from "./message.ts";
 import { isAllowedRecipient, type MailSettings } from "./settings.ts";
 import { MailNotSentError, MailRefusedError, type SmtpDriver } from "./smtp.ts";
 
@@ -82,10 +89,71 @@ function readLockedPayload(payload: unknown): { to: string; minutes: number } | 
   return { to, minutes };
 }
 
-/** The mail an effect asks for, or undefined when Weft does not know it. */
-export function mailOfEffect(payload: unknown, links: ResetLinkKey): OutgoingMail | undefined {
+const NOTIFICATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** The payload of a notification email, as weft.notify_task_assigned writes it (S24). */
+function readNotificationPayload(
+  payload: unknown,
+): { to: string; locale: NotificationLocale; notification: string } | undefined {
+  if (typeof payload !== "object" || payload === null) return undefined;
+  const [kind, template, event, to, locale, notification] = [
+    "kind",
+    "template",
+    "event",
+    "to",
+    "locale",
+    "notification",
+  ].map((key) => own(payload, key));
+  if (kind !== "mail" || template !== "notification" || event !== "task_assigned") {
+    return undefined;
+  }
+  if (typeof to !== "string" || !isNotificationLocale(locale)) return undefined;
+  if (typeof notification !== "string" || !NOTIFICATION_ID.test(notification)) return undefined;
+  return { to, locale, notification };
+}
+
+/**
+ * The address of notification `id` in the app at `appUrl` (WEFT_BASE_URL):
+ * the page that opens it for the signed-in person, or undefined when the
+ * address is not an http or https origin.
+ */
+export function notificationLink(appUrl: string, id: string): string | undefined {
+  let base: URL;
+  try {
+    base = new URL(appUrl);
+  } catch {
+    return undefined;
+  }
+  if (
+    (base.protocol !== "https:" && base.protocol !== "http:") ||
+    base.username !== "" ||
+    base.password !== "" ||
+    !NOTIFICATION_ID.test(id)
+  ) {
+    return undefined;
+  }
+  return `${base.origin}/notifications/${id}`;
+}
+
+/**
+ * The mail an effect asks for, or undefined when Weft does not know it. A
+ * notification email needs `appUrl`, the app's address, for its link.
+ */
+export function mailOfEffect(
+  payload: unknown,
+  links: ResetLinkKey,
+  appUrl?: string,
+): OutgoingMail | undefined {
   const locked = readLockedPayload(payload);
   if (locked !== undefined) return accountLockedMail(locked.to, locked.minutes);
+  const notification = readNotificationPayload(payload);
+  if (notification !== undefined) {
+    const link =
+      appUrl === undefined ? undefined : notificationLink(appUrl, notification.notification);
+    return link === undefined
+      ? undefined
+      : notificationMail(notification.to, notification.locale, link);
+  }
   const reset = readResetPayload(payload);
   if (reset === undefined) return undefined;
   let token: string;
@@ -105,9 +173,10 @@ export function mailAdapter(
   settings: Pick<MailSettings, "allowList">,
   driver: SmtpDriver,
   links: ResetLinkKey,
+  appUrl?: string,
 ): (effect: ClaimedEffect, window: EffectWindow) => Promise<EffectPlan> {
   return async (effect) => {
-    const mail = mailOfEffect(effect.payload, links);
+    const mail = mailOfEffect(effect.payload, links, appUrl);
     // Nothing Weft knows how to write, or an address the allow-list refuses:
     // nothing will leave. The driver checks the allow-list again when it sends.
     if (mail === undefined || !isAllowedRecipient(settings.allowList, mail.to)) {

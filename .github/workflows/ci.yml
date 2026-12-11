@@ -499,13 +499,13 @@ jobs:
               exit 1
             fi
           fi
-      - name: Rerun the installer on a completed S23 installation
+      - name: Rerun the installer on a completed S24 installation
         if: ${{ !matrix.over_earlier }}
         run: |
           set -euo pipefail
           sudo docker compose --project-name weft --env-file "$WEFT_HOME/weft.env" -f "$WEFT_HOME/compose.yaml" \
             exec -T db psql -U postgres -d weft -v ON_ERROR_STOP=1 -Atqc \
-            "select exists (select from weft_meta.schema_migrations where version = 25)" | grep -qx t
+            "select exists (select from weft_meta.schema_migrations where version = 28)" | grep -qx t
           sudo WEFT_HOME="$WEFT_HOME" WEFT_COMPOSE_EXTRA="$GITHUB_WORKSPACE/deploy/test-server/compose.ci.yaml" \
             deploy/test-server/install.sh
       # A second guard behind the edge's log filter: GitHub hides these values

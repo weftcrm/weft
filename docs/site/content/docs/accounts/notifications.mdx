@@ -1,0 +1,52 @@
+---
+title: Notifications
+description: The bell in the header, what makes a notification (a task assigned to you), the email that links back to Weft, your own choices for the bell, email and email language, the limits, and how long notifications are kept.
+---
+
+# Notifications
+
+Weft tells you when a teammate assigns you a task. You see it in the bell, and, if you turn it on, in an email.
+
+## What makes a notification
+
+Today there is one kind: **a task is assigned to you**. That happens when a teammate creates a task assigned to you, reassigns a task to you, or undoes a change so that a task is yours again (see the tasks of a contact in [Contacts](/docs/crm/contacts)).
+
+Weft does not notify you:
+
+- about your own actions, such as a task you assign to yourself;
+- about a task on a contact you cannot see. If Giulia, at Milano, assigns Luca a task on a Milano contact that Luca cannot see, Luca gets no notification at all;
+- when your account is deactivated.
+
+## The bell
+
+The header shows **Notifications** with the number of unread notifications, up to 99 and then `99+`. Open it to see your notifications, newest first, 50 at a time, with **Older notifications** for the next 50.
+
+Each notification shows who assigned the task, its title and the contact, as you can see them now. Weft stores no copy of the task: it reads them again each time you open the bell. If you can no longer see the task or its contact, or the task was deleted, the notification says only that it is no longer available, and it no longer counts as unread.
+
+- **Open** goes to the contact and marks the notification as read.
+- **Mark as read** marks one notification; **Mark all as read** marks every one.
+
+Nobody else sees, opens or marks your notifications, the owner included.
+
+## Email
+
+Email is off until you turn it on. When it is on, Weft queues one email for each notification, in the language you chose, in the same step as the change that caused it. The email says only that a task was assigned to you and links to that notification in Weft: it carries no title, name or other detail. The link needs you to sign in, and shows the task only if you can still see it.
+
+The email goes out through the `work` command, like password reset links, and only to addresses on the mail allowlist (see [The work command](/docs/self-hosting/install#the-work-command)).
+
+## Your choices
+
+Under **Your choices** on the Notifications page you choose, for each kind of notification:
+
+- **Show in the bell**, on to start with;
+- **Send me an email**, off to start with;
+- **Email language**, English or Italian, preselected with the language of the interface.
+
+Only you can change your choices. Weft checks the choice when the notification is made: turning email on later sends nothing for earlier notifications. With both off, Weft makes no notification. With only the bell off, Weft keeps the notification out of the bell, so the email's link still opens.
+
+## Limits
+
+- At most **10 emails an hour** to one person. Past that, the notification still goes to the bell, and no email is queued. A bulk reassignment of many tasks therefore sends you at most 10 emails in an hour.
+- At most **200 notifications** kept for one person: a newer one removes the oldest.
+- Notifications you read are removed after **30 days**, and any notification after **90 days**, by each pass of the `work` command, 100 at a time.
+- Deleting a task removes its notifications at once.

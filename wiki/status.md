@@ -1,6 +1,6 @@
 # Status
 
-As of 2026-12-11, through S23. The work is split into slices, numbered S01 onwards. The current goal is the core plus a minimal Sales plugin.
+As of 2026-12-11, through S24. The work is split into slices, numbered S01 onwards. The current goal is the core plus a minimal Sales plugin.
 
 ## On `main`
 
@@ -31,12 +31,12 @@ As of 2026-12-11, through S23. The work is split into slices, numbered S01 onwar
 - **S21, Custom fields:** [`0022_custom_fields.sql`](../packages/core/migrations/0022_custom_fields.sql) adds pinned contact values, an owner schema editor and history undo. Try the [Compleanno demo](../docs/site/content/docs/crm/contacts.mdx#custom-fields).
 - **S22, Async index builds:** Settings queues builds for text custom contact fields. The S04 worker builds searchable and unique indexes concurrently, keeps the previous active index on failure, and cleans up interrupted builds. Contacts offers exact search under company-wide field and name reads. The demo builds **Codice cliente**, searches duplicates, then resolves them and enables uniqueness. See [Decisions](./decisions.md#s22-builds-indexes-in-isolated-generations).
 - **S23, Files:** [`0024_files.sql`](../packages/core/migrations/0024_files.sql) stores a PDF, JPEG or PNG on a contact. The bytes live under the company id and the SHA-256. Grants land in [`0025_file_grants.sql`](../packages/core/migrations/0025_file_grants.sql) after the new app is up. Retention runs without mail. A download link is a random token shown once; the database keeps its hash, and the link expires after 7 days or when it is revoked. Giulia attaches a fictional PDF to Anna and downloads it. Marco revokes the link and the download is refused, the same as a missing file. An expired link is refused the same way. A file over 8 MB is refused with a clear message. See [Decisions](./decisions.md#s23-stores-files-behind-the-contact).
+- **S24, Notifications:** [`0027_notifications.sql`](../packages/core/migrations/0027_notifications.sql) adds the bell, the notification email and each person's own choices. Grants and the event's triggers land in [`0028_notification_grants.sql`](../packages/core/migrations/0028_notification_grants.sql) after the new app and worker are up. The one event is a task assigned to someone else, who is active and can read the task. A notification stores ids and the kind only; the bell renders its text when it is read, so a person who lost the record sees "no longer available". The email goes through the S04 outbox in the same transaction, only when the person turned email on, and carries a link back to the app and no value of the record. The worker now needs `WEFT_BASE_URL`. Marco assigns Luca a task on Paolo: Luca sees it in the bell; with email on he gets one email, with email off none is queued. See [Decisions](./decisions.md#s24-notifies-an-assignment-and-stores-only-ids).
 
 ## Next
 
 Planned, not on `main`, roughly in this order:
 
-- **S24:** notifications.
 - **S26 to S31:** plugin lifecycle, UI slots, enforcing grants, an isolated code runner and integrity checks.
 - **S32 to S42:** the Sales plugin (price lists, deals, quotes, orders) and an end-to-end acceptance test.
 
