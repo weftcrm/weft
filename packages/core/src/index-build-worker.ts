@@ -28,7 +28,7 @@ function retryableDdl(error: unknown): boolean {
   return code === "55P03" || code === "57014" || code === "40P01" || code === "40001";
 }
 
-async function underDdlLock<T>(
+export async function withIndexDdlLock<T>(
   pool: pg.Pool,
   work: (held: HeldConnection) => Promise<T>,
 ): Promise<T | undefined> {
@@ -84,47 +84,43 @@ async function buildIndex(client: pg.PoolClient, id: string, unique: boolean): P
 }
 
 export async function runContactIndexBuild(
-  pool: pg.Pool,
+  held: HeldConnection,
   company: string,
   job: Attempt,
 ): Promise<boolean> {
   const claim = [job.id, job.owner, job.attempt];
-  return (
-    (await underDdlLock(pool, async (held) => {
-      try {
-        const build = await held.inCompany(company, async (client) => {
-          const result = await client.query<{ id: string; mode: "search" | "unique" }>(
-            "select id,mode from weft.contact_index_prepare($1,$2,$3)",
-            claim,
-          );
-          return result.rows[0];
-        });
-        if (build === undefined) return false;
-        const canBuild = await held.inCompany(company, async (client) => {
-          const result = await client.query<{ ok: boolean }>(
-            "select weft.contact_index_check($1,$2,$3) as ok",
-            claim,
-          );
-          return result.rows[0]?.ok === true;
-        });
-        if (canBuild) {
-          if (build.mode === "unique") await buildIndex(held.client, build.id, true);
-          await buildIndex(held.client, build.id, false);
-        }
-        return await finish(held, company, claim, null);
-      } catch (error) {
-        if (retryableDdl(error)) return false;
-        // Connections and query timeouts are retried by S04 after the lease.
-        if (sqlstate(error) === undefined || sqlstate(error)?.startsWith("08")) throw error;
-        return await finish(
-          held,
-          company,
-          claim,
-          sqlstate(error) === "23505" ? "duplicates" : "worker",
-        );
-      }
-    })) ?? false
-  );
+  try {
+    const build = await held.inCompany(company, async (client) => {
+      const result = await client.query<{ id: string; mode: "search" | "unique" }>(
+        "select id,mode from weft.contact_index_prepare($1,$2,$3)",
+        claim,
+      );
+      return result.rows[0];
+    });
+    if (build === undefined) return false;
+    const canBuild = await held.inCompany(company, async (client) => {
+      const result = await client.query<{ ok: boolean }>(
+        "select weft.contact_index_check($1,$2,$3) as ok",
+        claim,
+      );
+      return result.rows[0]?.ok === true;
+    });
+    if (canBuild) {
+      if (build.mode === "unique") await buildIndex(held.client, build.id, true);
+      await buildIndex(held.client, build.id, false);
+    }
+    return await finish(held, company, claim, null);
+  } catch (error) {
+    if (retryableDdl(error)) return false;
+    // Connections and query timeouts are retried by S04 after the lease.
+    if (sqlstate(error) === undefined || sqlstate(error)?.startsWith("08")) throw error;
+    return await finish(
+      held,
+      company,
+      claim,
+      sqlstate(error) === "23505" ? "duplicates" : "worker",
+    );
+  }
 }
 
 async function finish(
@@ -142,25 +138,23 @@ async function finish(
   });
 }
 
-export async function cleanContactIndexes(pool: pg.Pool, company: string): Promise<void> {
+export async function cleanContactIndexes(held: HeldConnection, company: string): Promise<void> {
   try {
-    await underDdlLock(pool, async (held) => {
-      const id = await held.inCompany(company, async (client) => {
-        const result = await client.query<{ id: string | null }>(
-          "select weft.contact_index_cleanup_candidate() as id",
-        );
-        return result.rows[0]?.id;
-      });
-      if (id == null) return;
-      for (const unique of [true, false]) {
-        await held.client.query(
-          `drop index concurrently if exists weft_index.${contactIndexName(id, unique)}`,
-        );
-      }
-      await held.inCompany(company, (client) =>
-        client.query("select weft.contact_index_cleanup($1)", [id]),
+    const id = await held.inCompany(company, async (client) => {
+      const result = await client.query<{ id: string | null }>(
+        "select weft.contact_index_cleanup_candidate() as id",
       );
+      return result.rows[0]?.id;
     });
+    if (id == null) return;
+    for (const unique of [true, false]) {
+      await held.client.query(
+        `drop index concurrently if exists weft_index.${contactIndexName(id, unique)}`,
+      );
+    }
+    await held.inCompany(company, (client) =>
+      client.query("select weft.contact_index_cleanup($1)", [id]),
+    );
   } catch (error) {
     if (!retryableDdl(error)) throw error;
   }

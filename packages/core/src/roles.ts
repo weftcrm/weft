@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The database roles of Weft and the admin step that creates them.
 //
-// - weft_migrator owns the database and every object in it, and applies migrations.
+// - weft_migrator owns the database and business objects, and applies migrations.
 // - weft_runtime is what the app connects as for sign-in and setup: Better Auth's
 //   tables, the install code, the first owner and the second factor.
 // - weft_jobs is what background jobs connect as (from S04).
@@ -10,8 +10,10 @@
 //   the sign-in tables: it reaches data only through functions that answer for
 //   the person whose session the transaction proved (migration 0011).
 //
-// - weft_indexer owns only the index projection and its indexes (S22). The
-//   migrator can SET ROLE to transfer that ownership during installation.
+// - weft_indexer owns the index projection and its indexes (S22).
+// - weft_index_io is a non-login role for projection I/O. It owns the fixed
+//   functions that perform that I/O. The migrator may set either role during
+//   installation. The indexer cannot set the I/O role or change its functions.
 // None of the logins is a superuser or has BYPASSRLS, CREATEDB, CREATEROLE or
 // REPLICATION. The three ordinary runtime roles are members of no role and own
 // nothing, so forced row-level security binds every query they make.
@@ -33,6 +35,7 @@ export const RUNTIME_ROLE = "weft_runtime";
 export const JOBS_ROLE = "weft_jobs";
 export const BUSINESS_ROLE = "weft_business";
 export const INDEXER_ROLE = "weft_indexer";
+const INDEX_IO_ROLE = "weft_index_io";
 
 export const ROLES = [MIGRATOR_ROLE, RUNTIME_ROLE, JOBS_ROLE, BUSINESS_ROLE, INDEXER_ROLE] as const;
 
@@ -50,6 +53,7 @@ export interface RoleNames {
   jobs: string;
   business: string;
   indexer?: string;
+  indexIo?: string;
 }
 
 export const WEFT_ROLE_NAMES: Readonly<RoleNames> = Object.freeze({
@@ -58,6 +62,7 @@ export const WEFT_ROLE_NAMES: Readonly<RoleNames> = Object.freeze({
   jobs: JOBS_ROLE,
   business: BUSINESS_ROLE,
   indexer: INDEXER_ROLE,
+  indexIo: INDEX_IO_ROLE,
 });
 
 function roleNames(names: RoleNames): string[] {
@@ -66,7 +71,7 @@ function roleNames(names: RoleNames): string[] {
 }
 
 /** Role attributes, asserted on every provisioning run. */
-const ATTRIBUTES = "LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT";
+const ATTRIBUTES = "NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT";
 
 /** Key of the advisory lock that serialises concurrent provisioning runs. */
 const PROVISION_LOCK = "weft.provision";
@@ -80,19 +85,23 @@ const DUPLICATE_OBJECT = "42710";
  * pg_shdepend records, for every database, which objects a role owns ('o') and on
  * which objects it holds privileges or appears in a policy (the other types).
  * $1 is the migrator, $2 through $4 the ordinary runtime roles, and $5 the
- * isolated index owner. Its local relation ownership is checked at checkout.
+ * index owner. $6 is the non-login projection I/O role. Shared catalogs give
+ * object counts in other databases. In the current DB check the names too.
  */
 const ROLE_PROBLEMS = `
   with weft as (
-    select oid, rolname from pg_catalog.pg_roles where rolname in ($1, $2, $3, $4, $5)
+    select oid, rolname from pg_catalog.pg_roles where rolname in ($1, $2, $3, $4, $5, $6)
   ), runtime as (
-    select oid, rolname from weft where rolname in ($2, $3, $4, $5)
+    select oid, rolname from weft where rolname in ($2, $3, $4, $5, $6)
   ), weft_databases as (
     select d.oid from pg_catalog.pg_database d
       join pg_catalog.pg_roles o on o.oid = d.datdba
      where o.rolname = $1
+  ), local_database as (
+    select oid from pg_catalog.pg_database where datname = current_database()
   ), dependencies as (
-    select r.rolname, d.deptype, d.dbid, d.classid, d.objid, db.datname
+    select r.rolname, d.deptype, d.dbid, d.classid, d.objid, db.datname,
+      count(*) filter (where d.deptype = 'o') over (partition by r.rolname,d.dbid) as owned
       from pg_catalog.pg_shdepend d
       join runtime r on r.oid = d.refobjid
       left join pg_catalog.pg_database db on db.oid = d.dbid
@@ -102,7 +111,7 @@ const ROLE_PROBLEMS = `
     from pg_catalog.pg_auth_members m
     join weft r on r.oid = m.member
     join pg_catalog.pg_roles g on g.oid = m.roleid
-    where not (r.rolname = $1 and g.rolname = coalesce($5,'') and m.set_option
+    where not (r.rolname = $1 and g.rolname in (coalesce($5,''),coalesce($6,'')) and m.set_option
                and not m.inherit_option and not m.admin_option)
   union all
   select pg_catalog.format('%s owns %s object(s) %s', rolname, count(*),
@@ -110,8 +119,19 @@ const ROLE_PROBLEMS = `
                 else pg_catalog.format('in database "%s"', datname) end)
     from dependencies
    where deptype = 'o'
-     and not (rolname = coalesce($5,'') and classid = 'pg_catalog.pg_class'::regclass
-              and dbid in (select oid from weft_databases))
+     and not (dbid in (select oid from weft_databases) and (
+       (rolname = coalesce($5,'') and classid = 'pg_catalog.pg_class'::regclass and owned = 1
+        and (dbid <> (select oid from local_database) or exists (
+          select from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+           where c.oid = objid and c.relname = 'keys' and c.relkind = 'r' and n.nspname = 'weft_index'
+        )))
+       or (rolname = coalesce($6,'') and classid = 'pg_catalog.pg_proc'::regclass and owned <= 4
+        and (dbid <> (select oid from local_database) or exists (
+          select from pg_catalog.pg_proc p join pg_catalog.pg_namespace n on n.oid = p.pronamespace
+           where p.oid = objid and n.nspname = 'weft_index_io'
+             and p.proname in ('put','remove','mark_live','find') and p.prosecdef
+        )))
+     ))
    group by rolname, dbid, datname
   union all
   select pg_catalog.format('%s holds privileges %s', rolname,
@@ -131,7 +151,7 @@ const ROLE_PROBLEMS = `
    cross join lateral pg_catalog.aclexplode(db.datacl) a
     join runtime r on r.oid = a.grantee
    where db.oid in (select oid from weft_databases)
-     and (a.privilege_type <> 'CONNECT' or a.is_grantable)
+     and (r.rolname = coalesce($6,'') or a.privilege_type <> 'CONNECT' or a.is_grantable)
    order by 1`;
 
 /** Refuses an admin connection that is not a superuser. */
@@ -153,6 +173,7 @@ async function assertRolesReusable(admin: pg.ClientBase, names: RoleNames): Prom
     names.jobs,
     names.business,
     names.indexer ?? null,
+    names.indexIo ?? null,
   ]);
   if (result.rows.length > 0) {
     throw new Error(
@@ -173,25 +194,29 @@ export async function provisionRoles(
   await assertSuperuser(admin);
   await withAdvisoryLock(admin, PROVISION_LOCK, async () => {
     await assertRolesReusable(admin, names);
-    for (const role of roleNames(names)) {
+    const roles = roleNames(names);
+    if (names.indexIo !== undefined) roles.push(names.indexIo);
+    for (const role of roles) {
       const name = admin.escapeIdentifier(role);
+      const login = role === names.indexIo ? "NOLOGIN" : "LOGIN";
       const exists = await admin.query("select 1 from pg_catalog.pg_roles where rolname = $1", [
         role,
       ]);
       if (exists.rowCount === 0) {
         try {
-          await admin.query(`create role ${name} ${ATTRIBUTES}`);
+          await admin.query(`create role ${name} ${login} ${ATTRIBUTES}`);
           continue;
         } catch (error) {
           // Another server session created it between the check and here.
           if ((error as { code?: string }).code !== DUPLICATE_OBJECT) throw error;
         }
       }
-      await admin.query(`alter role ${name} ${ATTRIBUTES}`);
+      await admin.query(`alter role ${name} ${login} ${ATTRIBUTES}`);
     }
-    if (names.indexer !== undefined) {
+    for (const role of [names.indexer, names.indexIo]) {
+      if (role === undefined) continue;
       await admin.query(
-        `grant ${admin.escapeIdentifier(names.indexer)} to ${admin.escapeIdentifier(names.migrator)}
+        `grant ${admin.escapeIdentifier(role)} to ${admin.escapeIdentifier(names.migrator)}
          with set true, inherit false, admin false`,
       );
     }

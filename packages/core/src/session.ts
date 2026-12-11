@@ -68,10 +68,12 @@ const SESSION_FACTS = `
                     where datname = current_database()) and exists (
                  select from pg_catalog.pg_database db join pg_catalog.pg_roles a on a.oid = db.datdba
                    where db.oid = d.dbid and a.rolname = 'weft_migrator'
-               )) or (d.dbid = (select oid from pg_catalog.pg_database where datname = current_database())
+               ) and (select count(*) from pg_catalog.pg_shdepend owned
+                 where owned.refclassid = d.refclassid and owned.refobjid = d.refobjid
+                   and owned.dbid = d.dbid and owned.deptype = 'o') = 1) or (d.dbid = (select oid from pg_catalog.pg_database where datname = current_database())
                  and d.objid = coalesce((select c.oid from pg_catalog.pg_class c
                    join pg_catalog.pg_namespace n on n.oid = c.relnamespace
-                   where c.relname = 'keys' and n.nspname = 'weft_index'),0::oid))
+                   where c.relname = 'keys' and c.relkind = 'r' and n.nspname = 'weft_index'),0::oid))
              ))) as owned,
          pg_catalog.has_database_privilege(pg_catalog.current_database(), 'CREATE') as create_schema,
          pg_catalog.has_database_privilege(pg_catalog.current_database(), 'TEMPORARY') as create_temp,

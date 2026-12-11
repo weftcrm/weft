@@ -17,7 +17,7 @@ The `work` command, which sends mail, also needs an SMTP server (see [The work c
 
 ## Database roles
 
-Weft creates five PostgreSQL roles. None is a superuser, and none can bypass row-level security, create databases or create roles.
+Weft creates five PostgreSQL login roles and a non-login role for index projection I/O. None is a superuser, and none can bypass row-level security, create databases or create roles.
 
 | Role            | Used by                                       | What it may do                                                    |
 | --------------- | --------------------------------------------- | ----------------------------------------------------------------- |

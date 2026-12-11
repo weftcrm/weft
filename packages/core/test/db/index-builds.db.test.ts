@@ -433,6 +433,16 @@ it("keeps the DDL role isolated and can provision and migrate the installation a
   await expect(jobs.query("select weft.contact_index_cleanup_candidate()")).rejects.toMatchObject({
     code: "42501",
   });
+
+  // Keep the unexpected ownership visible only to this provisioning check.
+  await admin.query("begin");
+  try {
+    await admin.query(`create table weft_index.fixture_unexpected (id integer);
+      alter table weft_index.fixture_unexpected owner to weft_indexer`);
+    await expect(provisionRoles(admin)).rejects.toThrow("weft_indexer owns");
+  } finally {
+    await admin.query("rollback");
+  }
 });
 
 it("refuses a unique value undo while the previous value is reserved and restores it once free", async () => {
@@ -496,4 +506,145 @@ it("limits exact search to fifty indexed candidates and returns identical empty 
   );
   expect(await search("shared")).toEqual([]);
   expect(await search("shared-code", sales)).toEqual([]);
+});
+
+it("runs projection triggers under a restricted role and leaves contact protection intact", async () => {
+  await migrateS22();
+  await request();
+  await work();
+  const ddl = await db.connect(INDEXER_ROLE);
+  // The fixture owns the invoker function, so parallel database tests do
+  // not see an extra object owned by the shared indexer login. The indexer
+  // attaches the trigger itself. Its observer has no side effects.
+  await admin.query(`
+    create function weft_index.check_projection_writer() returns trigger
+      language plpgsql set search_path = '' as $$
+    begin
+      if current_user <> 'weft_index_io' then
+        raise exception 'unexpected projection writer %', current_user;
+      end if;
+      return null;
+    end
+    $$;
+    revoke all on function weft_index.check_projection_writer() from public;
+    grant execute on function weft_index.check_projection_writer() to weft_indexer
+  `);
+  await ddl.query(`
+    create trigger check_projection_writer
+      after insert or update or delete on weft_index.keys
+      for each statement execute function weft_index.check_projection_writer()
+  `);
+  try {
+    await set(visible, "C-01");
+    expect(await search("C-01")).toEqual([{ id: visible, name: "Lin" }]);
+    await set(hidden, "C-02");
+    await mergeContacts(business, company, owner, visible, hidden);
+    expect(await search("C-02")).toEqual([]);
+    await request("unique");
+    await work(); // Staging and cleanup run while the observer is installed.
+    expect(await status()).toMatchObject({ state: "ready", active: "unique" });
+    await set(visible, null);
+    expect(await search("C-01")).toEqual([]);
+    await expect(ddl.query("set role weft_index_io")).rejects.toMatchObject({ code: "42501" });
+    await expect(
+      ddl.query(
+        "alter function weft_index_io.put(uuid,uuid,uuid[],bytea[],boolean[]) security invoker",
+      ),
+    ).rejects.toMatchObject({ code: "42501" });
+    await expect(ddl.query("select name from weft.contacts")).rejects.toMatchObject({
+      code: "42501",
+    });
+    await expect(ddl.query("update weft.contacts set name = 'Fixture'")).rejects.toMatchObject({
+      code: "42501",
+    });
+    await expect(
+      ddl.query("alter table weft.contacts disable row level security"),
+    ).rejects.toMatchObject({ code: "42501" });
+    const flags = await admin.query(
+      `select relrowsecurity as enabled,relforcerowsecurity as forced
+       from pg_catalog.pg_class where oid = 'weft.contacts'::regclass`,
+    );
+    expect(flags.rows).toEqual([{ enabled: true, forced: true }]);
+    const roles = await admin.query(
+      `select rolcanlogin as can_login,
+        has_table_privilege('weft_index_io','weft.contacts','SELECT,INSERT,UPDATE,DELETE') as reads_contacts,
+        has_table_privilege('weft_migrator','weft_index.keys','SELECT,INSERT,UPDATE,DELETE') as accesses_keys
+       from pg_catalog.pg_roles where rolname = 'weft_index_io'`,
+    );
+    expect(roles.rows).toEqual([{ can_login: false, reads_contacts: false, accesses_keys: false }]);
+  } finally {
+    await ddl.query("drop trigger check_projection_writer on weft_index.keys");
+    await admin.query("drop function weft_index.check_projection_writer()");
+  }
+});
+
+it("retries after a concurrent index lock timeout and replaces the invalid index", async () => {
+  await migrateS22();
+  await set(visible, "C-01");
+  await request();
+  const snapshot = await db.connect("admin");
+  await snapshot.query("begin isolation level repeatable read");
+  try {
+    await snapshot.query("select count(*) from weft.contacts");
+    const result = await work();
+    expect(result.claimed).not.toBeNull();
+    expect(result.finished).toBeNull();
+    expect(await status()).toMatchObject({ state: "building", active: null, reason: null });
+    expect(await catalog()).toEqual([
+      {
+        name: expect.stringMatching(/^contact_index_[a-f0-9]{32}_s$/),
+        valid: false,
+        unique: false,
+      },
+    ]);
+    const lease = await admin.query("select state,attempts from weft.jobs where id = $1", [
+      result.claimed,
+    ]);
+    expect(lease.rows).toEqual([{ state: "leased", attempts: 1 }]);
+    await admin.query("update weft.jobs set lease_expires_at = clock_timestamp() where id = $1", [
+      result.claimed,
+    ]);
+  } finally {
+    await snapshot.query("rollback");
+  }
+  const retried = await work();
+  expect(retried.finished).toBe(retried.claimed);
+  expect(await status()).toMatchObject({ state: "ready", active: "search", reason: null });
+  expect(await search("C-01")).toEqual([{ id: visible, name: "Lin" }]);
+  const attempts = await admin.query("select state,attempts from weft.jobs where id = $1", [
+    retried.claimed,
+  ]);
+  expect(attempts.rows).toEqual([{ state: "succeeded", attempts: 2 }]);
+});
+
+it("leaves an index job unclaimed while the DDL lock is held and processes ordinary jobs", async () => {
+  await migrateS22();
+  await request();
+  expect((await runOnce(jobs, company)).claimed).toBeNull();
+  const holder = await db.connect(INDEXER_ROLE);
+  await holder.query("select pg_advisory_lock(hashtextextended('weft.contact_index.ddl',0))");
+  try {
+    await admin.query(
+      "insert into weft.jobs (company_id,kind,payload,state) values ($1,'core.ping','{}','queued')",
+      [company],
+    );
+    const ping = await work();
+    expect(ping.claimed).not.toBeNull();
+    expect(ping.finished).toBe(ping.claimed);
+    for (let n = 0; n < 6; n++) expect((await work()).claimed).toBeNull();
+    const queued = await admin.query(
+      "select state,attempts,lease_owner from weft.jobs where kind = 'core.index.build'",
+    );
+    expect(queued.rows).toEqual([{ state: "queued", attempts: 0, lease_owner: null }]);
+  } finally {
+    await holder.query("select pg_advisory_unlock(hashtextextended('weft.contact_index.ddl',0))");
+  }
+  const pass = await work();
+  expect(pass.claimed).not.toBeNull();
+  expect(pass.finished).toBe(pass.claimed);
+  expect(await status()).toMatchObject({ state: "ready", active: "search" });
+  const built = await admin.query("select state,attempts from weft.jobs where id = $1", [
+    pass.claimed,
+  ]);
+  expect(built.rows).toEqual([{ state: "succeeded", attempts: 1 }]);
 });
