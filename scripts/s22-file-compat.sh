@@ -13,7 +13,9 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-PIN="962feaa7aee28a5939efdb2d4799d54e86fca053"
+# S22 as merged on main (the parent of the S23 merge), so the pin stays in
+# the history of every checkout. Its packages and app match the earlier pin.
+PIN="52bb19b210d61c81ff980acf631584d0d474dae0"
 DB="weft_s22compat"
 COMPANY="11111111-1111-4111-8111-111111111111"
 BASE="http://127.0.0.1:3100"
