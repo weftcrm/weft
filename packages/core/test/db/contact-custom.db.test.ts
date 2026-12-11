@@ -65,7 +65,7 @@ beforeAll(async () => {
   db = await createTestDatabase({ migrate: false });
   const migrator = await db.connect(MIGRATOR_ROLE);
   const migrations = await loadShippedMigrations();
-  await migrate(migrator, migrations.slice(0, -1));
+  await migrate(migrator, migrations.slice(0, 21));
   pool = new pg.Pool({ connectionString: db.urlFor(BUSINESS_ROLE) });
   const runtime = new pg.Pool({ connectionString: db.urlFor(RUNTIME_ROLE) });
   admin = await db.connect("admin");

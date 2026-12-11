@@ -40,7 +40,7 @@ import { Blocks } from "../../ui/blocks";
 import { FormError, Input } from "../../ui/input";
 import { Room } from "../../ui/room";
 import { contactCustomSettingsFor } from "../contacts/custom/read";
-import { CustomFieldSettings } from "../contacts/custom/section";
+import { ContactIndexSettings, CustomFieldSettings } from "../contacts/custom/section";
 import { HistorySection } from "../history/section";
 import { changeOwnPasswordAction, changeThresholdsAction, unlockAction } from "./actions";
 import { DiskSection, readDiskFor } from "./disk";
@@ -290,7 +290,10 @@ export default async function SettingsPage({
         <DiskSection t={t} view={disk} answer={query.disk} locale={locale} />
       )}
       {custom === null ? null : (
-        <CustomFieldSettings t={t} view={custom} answer={query.customDefinition} />
+        <>
+          <CustomFieldSettings t={t} view={custom} answer={query.customDefinition} />
+          <ContactIndexSettings t={t} view={custom} answer={query.customIndex} />
+        </>
       )}
       {statuses === undefined ? null : (
         <StatusesSection t={t} statuses={statuses} answer={query.statuses} />

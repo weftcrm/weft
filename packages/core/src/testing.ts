@@ -3,7 +3,7 @@
 // local SMTP stub (smtp-stub.ts) for the tests of mail.
 //
 // DATABASE_URL names an admin connection (CI uses the postgres superuser of a
-// throwaway server). createTestDatabase() provisions the four Weft roles, creates
+// throwaway server). createTestDatabase() provisions the Weft roles, creates
 // a fresh database owned by weft_migrator, and by default applies the shipped
 // migrations as weft_migrator. Tests then connect as the real roles: the URL of
 // each role is DATABASE_URL with that user, no password and the new database, so

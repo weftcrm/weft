@@ -231,6 +231,7 @@ describe("row-level security", () => {
       "duplicate_checks",
       "duplicate_keys",
       "external_effects",
+      "index_builds",
       "install_codes",
       "jobs",
       "notes",

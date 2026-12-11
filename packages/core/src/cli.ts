@@ -38,6 +38,7 @@
 //              (S08); it refuses to start when a mail setting is missing,
 //              naming the setting and never printing a value.
 //              WEFT_JOBS_DATABASE_URL: weft_jobs
+//              WEFT_INDEXER_DATABASE_URL: weft_indexer
 //              WEFT_COMPANY_ID: the company
 //              WEFT_SMTP_HOST, WEFT_SMTP_PORT, WEFT_SMTP_USER, WEFT_SMTP_PASSWORD,
 //              WEFT_SMTP_FROM: the mail server (src/mail/settings.ts)
@@ -51,7 +52,7 @@ import { mailFromEnvironment } from "./mail/worker.ts";
 import { migrate } from "./migrate.ts";
 import { loadShippedMigrations } from "./migration-files.ts";
 import { CompanySetUpError, INSTALL_CODE_VALID_HOURS, issueInstallCode } from "./owner.ts";
-import { JOBS_ROLE, provisionDatabase, provisionRoles, ROLES } from "./roles.ts";
+import { INDEXER_ROLE, JOBS_ROLE, provisionDatabase, provisionRoles, ROLES } from "./roles.ts";
 
 function requireEnv(name: string): string {
   const value = process.env[name];
@@ -150,9 +151,12 @@ async function main(command: string | undefined): Promise<void> {
       const intervalArg = args.find((arg) => arg.startsWith("--interval-ms="));
       const intervalMs =
         intervalArg === undefined ? undefined : Number(intervalArg.slice("--interval-ms=".length));
-      const pool = createPool(requireEnv("WEFT_JOBS_DATABASE_URL"), { role: JOBS_ROLE });
       const companyId = requireEnv("WEFT_COMPANY_ID");
+      const indexerUrl = requireEnv("WEFT_INDEXER_DATABASE_URL");
+      const pool = createPool(requireEnv("WEFT_JOBS_DATABASE_URL"), { role: JOBS_ROLE });
+      const indexer = createPool(indexerUrl, { role: INDEXER_ROLE, max: 1 });
       const work = {
+        indexer,
         leaseSeconds,
         stopAfterClaim: args.includes("--stop-after-claim"),
         handlers: mail.handlers,
@@ -183,7 +187,7 @@ async function main(command: string | undefined): Promise<void> {
           deliver: mail.deliver,
         });
       } finally {
-        await pool.end();
+        await Promise.all([pool.end(), indexer.end()]);
       }
       return;
     }

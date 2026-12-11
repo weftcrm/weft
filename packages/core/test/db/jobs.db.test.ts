@@ -17,6 +17,7 @@ import {
   type EffectOptions,
   type EffectPlan,
   type EffectWindow,
+  INDEXER_ROLE,
   JOBS_ROLE,
   RUNTIME_ROLE,
   runOnce,
@@ -421,6 +422,10 @@ describe("jobs", () => {
         .replaceAll(
           "postgres://weft_jobs@localhost:5432/weft",
           `'${database.urlFor(JOBS_ROLE).replaceAll("'", "'\\''")}'`,
+        )
+        .replaceAll(
+          "postgres://weft_indexer@localhost:5432/weft",
+          `'${database.urlFor(INDEXER_ROLE).replaceAll("'", "'\\''")}'`,
         )
         .replaceAll("<company>", `'${COMPANY_ID}'`),
     );
@@ -1201,6 +1206,7 @@ async function pauseBuildingWindow(
       env: {
         ...process.env,
         WEFT_JOBS_DATABASE_URL: database.urlFor(JOBS_ROLE),
+        WEFT_INDEXER_DATABASE_URL: database.urlFor(INDEXER_ROLE),
         WEFT_COMPANY_ID: COMPANY_ID,
         WEFT_READY: ready,
         WEFT_RESUME: resume,
@@ -1248,6 +1254,7 @@ async function killEffectWindow(window: "claim" | "reply"): Promise<void> {
       env: {
         ...process.env,
         WEFT_JOBS_DATABASE_URL: database.urlFor(JOBS_ROLE),
+        WEFT_INDEXER_DATABASE_URL: database.urlFor(INDEXER_ROLE),
         WEFT_COMPANY_ID: COMPANY_ID,
         WEFT_READY: ready,
         WEFT_REPLY: reply,

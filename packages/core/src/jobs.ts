@@ -35,6 +35,12 @@
 import { randomUUID } from "node:crypto";
 import type pg from "pg";
 import { holdConnection, withCompany } from "./context.ts";
+import {
+  cleanContactIndexes,
+  INDEX_BUILD_JOB,
+  runContactIndexBuild,
+  withIndexDdlLock,
+} from "./index-build-worker.ts";
 
 const LIMIT = 100;
 const OWNER = /^[A-Za-z0-9_.:-]{1,80}$/;
@@ -58,6 +64,8 @@ export interface WorkOptions {
   afterClaim?: (job: { id: string; kind: string; attempts: number }) => Promise<void>;
   /** The handlers of job kinds other than core.ping. */
   handlers?: JobHandlers;
+  /** Separate projection-owner connection for autocommit index DDL. */
+  indexer?: pg.Pool;
 }
 
 export interface WorkResult {
@@ -313,33 +321,49 @@ export async function runOnce(
     // The duplicate checks of the company out of their window (S16).
     await client.query("select weft.sweep_duplicate_checks()");
     const dispatched = await count(client, "select weft.dispatch_outbox($1) as n", [LIMIT]);
-    const claimed = await client.query<JobRow>(
-      "select id, kind, attempts, payload from weft.claim_job($1, $2)",
-      [owner, leaseSeconds],
-    );
-    return {
-      reconciled,
-      sweptEffects,
-      sweptJobs,
-      fired,
-      dispatched,
-      job: claimed.rows[0] ?? null,
-    };
+    return { reconciled, sweptEffects, sweptJobs, fired, dispatched };
   });
 
-  const empty: WorkResult = {
-    reconciled: pass.reconciled,
-    sweptEffects: pass.sweptEffects,
-    sweptJobs: pass.sweptJobs,
-    fired: pass.fired,
-    dispatched: pass.dispatched,
-    claimed: pass.job?.id ?? null,
-    finished: null,
-  };
-  if (pass.job === null || options.stopAfterClaim) return empty;
+  const claim = (allowIndex: boolean) =>
+    withCompany(pool, companyId, async (client) => {
+      if (allowIndex) {
+        await client.query("select set_config('weft.claim_index_build','on',true)");
+      }
+      const rows = await client.query<JobRow>(
+        "select id, kind, attempts, payload from weft.claim_job($1, $2)",
+        [owner, leaseSeconds],
+      );
+      return rows.rows[0] ?? null;
+    });
 
-  if (options.afterClaim) await options.afterClaim(pass.job);
-  const job = pass.job;
+  // Lock before claiming an index job. A miss can still claim ordinary work.
+  // Never reuse an attempt number or wait out a lease just for DDL contention.
+  const locked =
+    options.indexer === undefined
+      ? undefined
+      : await withIndexDdlLock(options.indexer, async (held) => {
+          if (!options.stopAfterClaim) await cleanContactIndexes(held, companyId);
+          const job = await claim(true);
+          let finished = null;
+          if (job?.kind === INDEX_BUILD_JOB && !options.stopAfterClaim) {
+            if (options.afterClaim) await options.afterClaim(job);
+            const done = await runContactIndexBuild(held, companyId, {
+              id: job.id,
+              owner,
+              attempt: job.attempts,
+            });
+            if (done) {
+              finished = job.id;
+              await cleanContactIndexes(held, companyId);
+            }
+          }
+          return { job, finished };
+        });
+  const { job, finished } = locked ?? { job: await claim(false), finished: null };
+  const empty: WorkResult = { ...pass, claimed: job?.id ?? null, finished };
+  if (job === null || job.kind === INDEX_BUILD_JOB || options.stopAfterClaim) return empty;
+
+  if (options.afterClaim) await options.afterClaim(job);
   const finish = async (
     client: pg.PoolClient,
     state: "succeeded" | "failed",
