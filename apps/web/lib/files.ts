@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Shared checks for an uploaded file (slice S23). The route and the server
+// actions both turn a refusal into one of the contact error keys. A client
+// component must not import this file: it reaches @weft/core.
+import {
+  ActionDeniedError,
+  ActionFailedError,
+  DiskCapReachedError,
+  FileInputError,
+  type FileProblem,
+  FileStoreError,
+} from "@weft/core";
+import type { ContactError } from "./contacts";
+import { logEvent } from "./log";
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** A contact, file or capability id, or undefined when the value is not one. */
+export function fileId(value: unknown): string | undefined {
+  return typeof value === "string" && UUID.test(value) ? value.toLowerCase() : undefined;
+}
+
+const FILE_PROBLEM: Record<FileProblem, ContactError> = {
+  too_big: "file_big",
+  too_many: "file_count",
+  company: "file_company",
+  type: "file_type",
+  name: "file_name",
+  empty: "file_empty",
+  malformed: "failed",
+};
+
+/**
+ * The contact error key for a file refusal. A disk cap and a denial use the
+ * keys the other contact forms already show. Anything else is thrown again.
+ */
+export function contactFileError(caught: unknown): ContactError {
+  if (caught instanceof FileInputError) return FILE_PROBLEM[caught.problem];
+  if (caught instanceof FileStoreError) return "failed";
+  if (caught instanceof DiskCapReachedError) {
+    return caught.status === "stale" ? "disk_stale" : "disk_full";
+  }
+  if (caught instanceof ActionDeniedError) {
+    if (caught.reason === "disk") return "disk_full";
+    if (caught.reason === "disk_stale") return "disk_stale";
+    return "denied";
+  }
+  if (caught instanceof ActionFailedError) {
+    logEvent("contacts.failed", caught);
+    return "failed";
+  }
+  throw caught;
+}
+
+/** Reads a request body as chunks, without joining them into one buffer. */
+export async function* streamOf(
+  body: ReadableStream<Uint8Array>,
+): AsyncGenerator<Uint8Array, void, void> {
+  const reader = body.getReader();
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      if (value !== undefined && value.byteLength > 0) yield value;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}

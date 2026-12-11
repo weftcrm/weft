@@ -364,6 +364,7 @@ describe("auth acceptance gate on the web", () => {
       "/contacts",
       "/contacts/[id]",
       "/contacts/new",
+      "/files/c",
       "/forgot-password",
       "/records",
       "/reset-password",
@@ -375,6 +376,8 @@ describe("auth acceptance gate on the web", () => {
     ]);
     expect(handlers).toEqual([
       "/api/auth/[...all]",
+      "/contacts/[id]/files",
+      "/files/c/download",
       "/settings/audit",
       "/sign-out",
       "/two-factor/enrol",

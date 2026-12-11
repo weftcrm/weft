@@ -2,7 +2,8 @@
 // One pass of the worker, the repeating pass, and the two steps of an external effect.
 //
 // runOnce() reconciles expired action attempts, sweeps expired leases (jobs back
-// to the queue or dead, effects to unknown), fires due schedules into the outbox,
+// to the queue or dead, effects to unknown), deletes file bytes whose retention
+// window has ended, fires due schedules into the outbox,
 // turns undispatched outbox rows into jobs, and claims one job. That claim is
 // committed before the handler runs. core.ping is finished and recorded in a
 // second transaction, and only for the attempt count that claim stored. A kind
@@ -35,6 +36,7 @@
 import { randomUUID } from "node:crypto";
 import type pg from "pg";
 import { holdConnection, withCompany } from "./context.ts";
+import { sweepStoredFiles } from "./files.ts";
 import {
   cleanContactIndexes,
   INDEX_BUILD_JOB,
@@ -312,6 +314,9 @@ export async function runOnce(
   await withCompany(pool, companyId, (client) =>
     client.query("select weft.sweep_audit_retention()"),
   );
+  // File bytes past their retention window (S23). Its own transaction, and a
+  // no-op until migration 0024 is applied.
+  await sweepStoredFiles(pool, companyId);
 
   const pass = await withCompany(pool, companyId, async (client) => {
     const reconciled = await count(client, "select weft.reconcile_expired_attempts() as n");

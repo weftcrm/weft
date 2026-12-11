@@ -142,6 +142,11 @@ export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Obje
     "function weft.sweep_duplicate_checks(): EXECUTE",
     "function weft.sweep_task_snapshots(): EXECUTE",
     "function weft.sweep_audit_retention(): EXECUTE",
+    // 0024_files: the worker deletes bytes whose retention window has ended.
+    "function weft.file_reap(p_limit integer): EXECUTE",
+    "function weft.file_drop_hold(p_sha256 bytea): EXECUTE",
+    "function weft.file_drop_done(p_sha256 bytea): EXECUTE",
+    "function weft.file_pending_drops(p_limit integer): EXECUTE",
     // 0008_password_reset: the job of a reset request issues the link and
     // writes its mail, only through this function.
     "function weft.issue_password_reset(p_job_id uuid, p_owner text, p_attempt integer, p_reset_id uuid, p_token_hash bytea, p_valid_minutes integer, p_max_age_minutes integer): EXECUTE",
@@ -257,5 +262,16 @@ export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Obje
     "function weft.contact_custom_write(p_call uuid, p_action text, p_contact uuid, p_input jsonb): EXECUTE",
     "function weft.contact_relation_set(p_call uuid, p_contact uuid, p_related uuid, p_expected_revision uuid, p_type text, p_direction text): EXECUTE",
     "function weft.contact_relation_history_for(p_contact uuid): EXECUTE",
+    // 0024_files: a person reads and changes files only through these
+    // functions, and only for a contact their bundle already reaches.
+    "function weft.file_limits(): EXECUTE",
+    "function weft.contact_files_for(p_contact uuid): EXECUTE",
+    "function weft.contact_file_capabilities_for(p_contact uuid): EXECUTE",
+    "function weft.contact_file_add(p_call uuid, p_contact uuid, p_file uuid, p_sha256 bytea, p_byte_size bigint, p_media_type text, p_display_name text): EXECUTE",
+    "function weft.contact_file_remove(p_call uuid, p_contact uuid, p_file uuid): EXECUTE",
+    "function weft.contact_file_restore(p_call uuid, p_contact uuid, p_file uuid): EXECUTE",
+    "function weft.contact_file_capability_create(p_call uuid, p_contact uuid, p_file uuid, p_capability uuid, p_token_hash bytea): EXECUTE",
+    "function weft.contact_file_capability_revoke(p_call uuid, p_contact uuid, p_file uuid, p_capability uuid): EXECUTE",
+    "function weft.contact_file_download(p_contact uuid, p_file uuid, p_token_hash bytea): EXECUTE",
   ]),
 });

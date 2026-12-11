@@ -1,0 +1,194 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Files without a database (slice S23). Paths, sniffed types, names, download
+// headers, the upload cap and capability tokens. The root is a temporary
+// directory this file creates. Nothing here sets WEFT_FILE_ROOT.
+import { createHash } from "node:crypto";
+import { mkdtemp, readdir, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterAll, beforeAll, expect, it } from "vitest";
+import {
+  assertFileRoot,
+  attachmentHeaders,
+  capabilityTokenHash,
+  cleanFileName,
+  FILE_LIMITS,
+  FileInputError,
+  FileStoreError,
+  fileObjectPath,
+  mediaTypeOf,
+  newCapabilityToken,
+  receiveContactUpload,
+} from "../src/index.ts";
+
+const company = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+let root: string;
+
+beforeAll(async () => {
+  root = await mkdtemp(path.join(tmpdir(), "weft-s23-"));
+});
+
+afterAll(async () => {
+  if (root !== undefined) await rm(root, { recursive: true, force: true });
+});
+
+function sha(): Buffer {
+  return createHash("sha256").update("weft-file-path").digest();
+}
+
+function multipart(
+  filename: string,
+  bytes: Uint8Array,
+): { contentType: string; chunks: AsyncIterable<Uint8Array> } {
+  const boundary = "weftS23bound";
+  const head = Buffer.from(
+    `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${filename}"\r\n\r\n`,
+  );
+  const tail = Buffer.from(`\r\n--${boundary}--\r\n`);
+  async function* chunks() {
+    yield head;
+    const step = 64 * 1024;
+    for (let at = 0; at < bytes.length; at += step) {
+      yield bytes.subarray(at, Math.min(at + step, bytes.length));
+    }
+    yield tail;
+  }
+  return { contentType: `multipart/form-data; boundary=${boundary}`, chunks: chunks() };
+}
+
+function pdf(size: number): Buffer {
+  const bytes = Buffer.alloc(size);
+  bytes.set(Buffer.from("%PDF-1.4\n"), 0);
+  return bytes;
+}
+
+it("file paths come only from a company id and a sha256, never from a file name", async () => {
+  const digest = sha();
+  const hex = digest.toString("hex");
+  const objectPath = fileObjectPath(root, company, digest);
+  expect(objectPath).toBe(path.join(root, company, hex));
+  expect(path.basename(objectPath)).toBe(hex);
+  const nasty = "../../etc/passwd";
+  const stored = await receiveContactUpload(
+    multipart(nasty, Buffer.from("%PDF-1.4\n")).chunks,
+    multipart(nasty, Buffer.alloc(0)).contentType,
+    { root },
+  );
+  expect(path.basename(stored.tempPath)).toMatch(
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
+  );
+  expect(stored.tempPath.includes("passwd")).toBe(false);
+  expect(stored.displayName).toBe("....etcpasswd");
+  expect(fileObjectPath(root, company, stored.sha256).includes(stored.displayName)).toBe(false);
+  await rm(stored.tempPath, { force: true });
+});
+
+it("file paths refuse a name, a traversal or a root that is not absolute", () => {
+  expect(() => assertFileRoot("files")).toThrow(FileStoreError);
+  expect(() => assertFileRoot("/tmp/weft/../../etc")).toThrow(FileStoreError);
+  expect(() => fileObjectPath(root, "Anna", sha())).toThrow(FileStoreError);
+  expect(() => fileObjectPath(root, company, Buffer.from("abcd"))).toThrow(FileStoreError);
+  expect(() => fileObjectPath("files", company, sha())).toThrow(FileStoreError);
+});
+
+it("file types come from the magic bytes, and HTML and SVG are refused", async () => {
+  expect(mediaTypeOf(Buffer.from("%PDF-1.4"))).toBe("application/pdf");
+  expect(mediaTypeOf(Buffer.from([0xff, 0xd8, 0xff]))).toBe("image/jpeg");
+  expect(mediaTypeOf(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))).toBe(
+    "image/png",
+  );
+  expect(mediaTypeOf(Buffer.from("<!DOCTYPE html>"))).toBe("unknown");
+  expect(mediaTypeOf(Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'></svg>"))).toBe(
+    "unknown",
+  );
+  expect(mediaTypeOf(Buffer.from("%PD"))).toBe("short");
+  const html = Buffer.from("<!DOCTYPE html><html></html>");
+  const svg = Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'></svg>");
+  await expect(
+    receiveContactUpload(multipart("page.html", html).chunks, typeOf(), { root }),
+  ).rejects.toMatchObject({
+    problem: "type",
+  });
+  await expect(
+    receiveContactUpload(multipart("mark.svg", svg).chunks, typeOf(), { root }),
+  ).rejects.toMatchObject({
+    problem: "type",
+  });
+});
+
+it("file names drop controls and slashes the way the database does", () => {
+  expect(cleanFileName("  a/b\\c\u0000d\u007f  ")).toBe("abcd");
+  expect(cleanFileName(`a${"x".repeat(118)}b`)).toHaveLength(120);
+  expect(cleanFileName("a\u0080b")).toBe("a\u0080b");
+  expect(() => cleanFileName("x".repeat(121))).toThrow(FileInputError);
+  expect(() => cleanFileName("   ")).toThrow(FileInputError);
+  expect(() => cleanFileName("\n")).toThrow(FileInputError);
+});
+
+it("download headers are an attachment of an allowed type, and never inline", () => {
+  const headers = attachmentHeaders("application/pdf", 'scheda "annuale".pdf');
+  expect(headers["content-type"]).toBe("application/pdf");
+  expect(headers["content-disposition"]).toBe(
+    "attachment; filename=\"scheda _annuale_.pdf\"; filename*=UTF-8''scheda%20%22annuale%22.pdf",
+  );
+  expect(headers["x-content-type-options"]).toBe("nosniff");
+  expect(headers["cache-control"]).toBe("no-store");
+  expect(headers["content-disposition"].includes("inline")).toBe(false);
+  expect(() => attachmentHeaders("text/html", "page.html")).toThrow(FileInputError);
+  expect(() => attachmentHeaders("image/svg+xml", "mark.svg")).toThrow(FileInputError);
+});
+
+it("an upload stops at one byte past 8 MB and counts the bytes it received", async () => {
+  const exact = pdf(FILE_LIMITS.maxBytes);
+  const stored = await receiveContactUpload(multipart("esatto.pdf", exact).chunks, typeOf(), {
+    root,
+    contentLength: 10,
+  });
+  expect(stored.byteSize).toBe(FILE_LIMITS.maxBytes);
+  expect(stored.mediaType).toBe("application/pdf");
+  expect((await stat(stored.tempPath)).size).toBe(FILE_LIMITS.maxBytes);
+  await rm(stored.tempPath, { force: true });
+
+  const over = pdf(FILE_LIMITS.maxBytes + 1);
+  const before = new Set(await readdir(path.join(root, "tmp")));
+  await expect(
+    receiveContactUpload(multipart("grande.pdf", over).chunks, typeOf(), { root }),
+  ).rejects.toMatchObject({ problem: "too_big" });
+  const after = await readdir(path.join(root, "tmp"));
+  expect(after.filter((name) => !before.has(name))).toEqual([]);
+
+  const unread: AsyncIterable<Uint8Array> = {
+    [Symbol.asyncIterator]() {
+      return {
+        next(): Promise<IteratorResult<Uint8Array>> {
+          throw new Error("the body was read");
+        },
+      };
+    },
+  };
+  await expect(
+    receiveContactUpload(unread, typeOf(), {
+      root,
+      contentLength: FILE_LIMITS.maxBytes + FILE_LIMITS.uploadOverhead + 1,
+    }),
+  ).rejects.toMatchObject({ problem: "too_big" });
+}, 60_000);
+
+function typeOf(): string {
+  return "multipart/form-data; boundary=weftS23bound";
+}
+
+it("a capability token is 32 bytes, and only its hash is kept", () => {
+  const issued = newCapabilityToken();
+  if (issued.token.length !== 43 || !/^[A-Za-z0-9_-]{43}$/.test(issued.token)) {
+    throw new Error("capability token is not 43 base64url characters");
+  }
+  expect(issued.hash).toEqual(createHash("sha256").update(issued.token, "utf8").digest());
+  expect(issued.hash).toHaveLength(32);
+  expect(issued.hash.equals(Buffer.from(issued.token))).toBe(false);
+  const dummy = capabilityTokenHash("not-a-token");
+  expect(capabilityTokenHash("")).toEqual(dummy);
+  expect(capabilityTokenHash("a".repeat(10_000))).toEqual(dummy);
+  expect(dummy).toHaveLength(32);
+  expect(capabilityTokenHash(issued.token)).toEqual(issued.hash);
+});

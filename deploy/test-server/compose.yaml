@@ -50,6 +50,7 @@ services:
       WEFT_AUTH_SECRET: ${WEFT_AUTH_SECRET:?set in weft.env}
       WEFT_BASE_URL: https://${WEFT_SITE_ADDRESS:?set in weft.env}
       WEFT_EDGE_SECRET: ${WEFT_EDGE_SECRET:?set in weft.env}
+      WEFT_FILE_ROOT: /var/lib/weft/files
     volumes:
       # The files of the instance: counted in the disk cap.
       - files:/var/lib/weft/files
@@ -94,6 +95,10 @@ services:
       WEFT_SMTP_PASSWORD: ${WEFT_SMTP_PASSWORD:-}
       WEFT_SMTP_FROM: ${WEFT_SMTP_FROM:-}
       WEFT_MAIL_ALLOWLIST: ${WEFT_MAIL_ALLOWLIST:-}
+      WEFT_FILE_ROOT: /var/lib/weft/files
+    volumes:
+      # Same directory as the app, so retention can delete the bytes (S23).
+      - files:/var/lib/weft/files
     # The work command has no port to check.
     healthcheck:
       disable: true

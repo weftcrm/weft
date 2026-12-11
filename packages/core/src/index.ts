@@ -210,6 +210,40 @@ export {
   type SeenDuplicate,
   unmergeContacts,
 } from "./duplicates.ts";
+export {
+  attachmentHeaders,
+  cleanFileName,
+  FILE_LIMITS,
+  FILE_MEDIA_TYPES,
+  FileInputError,
+  type FileMediaType,
+  type FileProblem,
+  mediaTypeOf,
+} from "./file-limits.ts";
+export {
+  assertFileRoot,
+  assertUploadRoom,
+  attachContactFile,
+  type ContactFileCapabilityRow,
+  type ContactFileRow,
+  capabilityTokenHash,
+  createContactFileCapability,
+  FileStoreError,
+  fileObjectPath,
+  fileRoot,
+  newCapabilityToken,
+  type OpenedFile,
+  openContactFileDownload,
+  publishStoredFile,
+  readContactFileCapabilities,
+  readContactFiles,
+  receiveContactUpload,
+  removeContactFile,
+  restoreContactFile,
+  revokeContactFileCapability,
+  type StoredUpload,
+  sweepStoredFiles,
+} from "./files.ts";
 export { FIXTURE_COMPANY_NAME, loadFixture } from "./fixture.ts";
 export { INTENDED_GRANTS } from "./grants.ts";
 export {

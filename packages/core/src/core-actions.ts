@@ -32,6 +32,9 @@
 // - duplicates (S16, duplicates.ts): a person merges a contact into another,
 //   and undoes the latest merge into a contact, when they read every field of
 //   both and one bundle of their roles updates every field of both.
+// - files (S23, files-actions.ts): a person attaches a file to a contact they
+//   can update, removes it, restores it while the retention window is open,
+//   and creates or revokes a download link. A revoked link stays revoked.
 //
 // authorize() and performAction() are bound to this registry: there is no way to
 // hand them another one, and the definitions, handlers included, stay in this
@@ -54,6 +57,7 @@ import type {
 } from "./contact-statuses.ts";
 import type { ContactCreation, NoteInput } from "./contacts.ts";
 import type { MergedContact, MergeInput } from "./duplicates.ts";
+import { FILE_ACTIONS } from "./files-actions.ts";
 import type { ActorHistory } from "./history.ts";
 import type {
   FailureInput,
@@ -1680,6 +1684,7 @@ const CORE = createActionRegistry([
   AUDIT_SEARCH,
   ...RECORD_ACTIONS,
   ...CONTACT_CUSTOM_ACTIONS,
+  ...FILE_ACTIONS,
 ]);
 
 /** A wrong password at sign-in, counted against the account (lockout.ts). */

@@ -8,9 +8,12 @@
 // two-step sign-in, a deactivation) reads as nothing to show, like a database
 // that is not configured; any other failure is an error of the page.
 import {
+  bundlesOffer,
   type ContactDetail,
   type ContactDuplicates,
   type ContactField,
+  type ContactFileCapabilityRow,
+  type ContactFileRow,
   type ContactFilters,
   type ContactMerge,
   type ContactRelations,
@@ -23,6 +26,8 @@ import {
   readContact,
   readContactActivities,
   readContactDuplicates,
+  readContactFileCapabilities,
+  readContactFiles,
   readContactMerges,
   readContactPage,
   readContactRelations,
@@ -109,6 +114,37 @@ export function readNewContactFor(person: PersonActor): Promise<NewContactOffer 
       readBundles(pool, companyId, person),
     ]);
     return { sites, fields: creatableFields(bundles) };
+  });
+}
+
+/** Files on a contact, and whether the page may offer the attach form. */
+export interface ContactFilesPart {
+  readonly rows: readonly ContactFileRow[];
+  readonly links: readonly ContactFileCapabilityRow[];
+  /** A hint only: the database decides on every upload, link, removal and revocation. */
+  readonly canAttach: boolean;
+}
+
+/**
+ * Live files and live links on contact `id`. A contact the person cannot read
+ * and one that does not exist are both an empty list. `canAttach` is not a
+ * permission.
+ */
+export function readContactFilesFor(
+  person: PersonActor,
+  contactId: string,
+): Promise<ContactFilesPart | undefined> {
+  return asPerson(async (pool, companyId) => {
+    const [rows, links, bundles] = await Promise.all([
+      readContactFiles(pool, companyId, person, contactId),
+      readContactFileCapabilities(pool, companyId, person, contactId),
+      readBundles(pool, companyId, person),
+    ]);
+    return {
+      rows,
+      links,
+      canAttach: bundlesOffer(bundles, "contact", "update", ["files"]),
+    };
   });
 }
 

@@ -1724,4 +1724,108 @@ test.describe("contacts in a real browser", () => {
       await Promise.all([marco.close(), jobs.end(), indexer.end()]);
     }
   });
+
+  test("demo: Giulia attaches a PDF to Anna, downloads it, and an oversized upload is refused", async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    if (giuliaState === undefined) throw new Error("Missing salesperson session fixture");
+    await page.context().addCookies(giuliaState.cookies);
+    await page.goto("/contacts");
+    await page.getByRole("link", { name: "Anna", exact: true }).click();
+    const files = page.getByRole("region", { name: "File" });
+    await files.locator("#contact-file").setInputFiles({
+      name: "scheda.pdf",
+      mimeType: "application/pdf",
+      buffer: Buffer.from("%PDF-1.4\n% weft browser\n"),
+    });
+    await files.getByRole("button", { name: "Allega il file" }).click();
+    await expect(files.getByText("Il file è stato allegato.", { exact: true })).toBeVisible();
+    await files.getByRole("button", { name: "Crea un link di download" }).click();
+    await expect(
+      files.getByText("Il link di download è pronto. Copialo ora: non verrà mostrato di nuovo.", {
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(files.getByRole("link", { name: "Link di download", exact: true })).toBeVisible();
+
+    const downloaded = await page.evaluate(async () => {
+      const link = document.querySelector("#files a");
+      if (!(link instanceof HTMLAnchorElement)) {
+        return { status: 0, head: "", type: "", disposition: "", sniff: "" };
+      }
+      const url = new URL(link.href);
+      sessionStorage.setItem("weft-file-href", link.href);
+      const body = new URLSearchParams({
+        contact: url.searchParams.get("contact") ?? "",
+        file: url.searchParams.get("file") ?? "",
+        token: url.hash.slice(1),
+      });
+      const response = await fetch("/files/c/download", {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body,
+      });
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      let head = "";
+      for (const byte of bytes.slice(0, 4)) head += String.fromCharCode(byte);
+      return {
+        status: response.status,
+        head,
+        type: response.headers.get("content-type") ?? "",
+        disposition: response.headers.get("content-disposition") ?? "",
+        sniff: response.headers.get("x-content-type-options") ?? "",
+      };
+    });
+    expect(downloaded.status).toBe(200);
+    expect(downloaded.head).toBe("%PDF");
+    expect(downloaded.type).toContain("application/pdf");
+    expect(downloaded.disposition.startsWith("attachment")).toBe(true);
+    expect(downloaded.sniff).toBe("nosniff");
+
+    const contactUrl = page.url();
+    if (marcoState === undefined) throw new Error("Missing owner session fixture");
+    await page.context().clearCookies();
+    await page.context().addCookies(marcoState.cookies);
+    await page.goto(contactUrl);
+    const ownerFiles = page.getByRole("region", { name: "File" });
+    await ownerFiles.getByRole("button", { name: "Revoca il link" }).click();
+    await expect(
+      ownerFiles.getByText("Il link di download è stato revocato.", { exact: true }),
+    ).toBeVisible();
+    const refused = await page.evaluate(async () => {
+      const stored = sessionStorage.getItem("weft-file-href");
+      if (stored === null) return { status: 0, body: "" };
+      const url = new URL(stored);
+      const body = new URLSearchParams({
+        contact: url.searchParams.get("contact") ?? "",
+        file: url.searchParams.get("file") ?? "",
+        token: url.hash.slice(1),
+      });
+      const response = await fetch("/files/c/download", {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body,
+      });
+      return { status: response.status, body: await response.text() };
+    });
+    expect(refused.status).toBe(404);
+    expect(refused.body).toBe("Not found.");
+
+    await page.context().clearCookies();
+    await page.context().addCookies(giuliaState.cookies);
+    await page.goto(contactUrl);
+    const again = page.getByRole("region", { name: "File" });
+    const big = Buffer.alloc(8_388_609);
+    Buffer.from("%PDF-1.4\n").copy(big);
+    await again.locator("#contact-file").setInputFiles({
+      name: "grande.pdf",
+      mimeType: "application/pdf",
+      buffer: big,
+    });
+    await again.getByRole("button", { name: "Allega il file" }).click();
+    await expect(
+      again.getByText("Questo file è più grande di 8 MB.", { exact: true }),
+    ).toBeVisible();
+  });
 });
