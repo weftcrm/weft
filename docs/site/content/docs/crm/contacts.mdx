@@ -195,3 +195,13 @@ After undoing a merge, changing either contact's current status prevents reapply
 In **Settings → Team**, owners can open **Search audit by person** beside a team member. Enter a written security reason and search. Results contain fact metadata for records you can read, including readable absorbed contacts and failed actions. Each search records an audit fact of its own. Enter a reason again to request the next page.
 
 The jobs worker removes audit facts, their bodies, and closed action attempts after twelve calendar months in daily bounded passes. It clears the audit fields from any receipt still linked to a status change or merge. The contact's status timeline and merge relationships remain part of the contact record.
+
+## Custom fields
+
+In **Settings → Contact custom fields**, the owner can publish optional fields. Keep the surrounding [record schema](/docs/crm/record-types) and add a property under `properties`. For example, add `"birthday": {"type":"string","title":"Compleanno","maxLength":10}`. Choose who can see the new field and publish. Existing definitions and values stay valid. Removing a definition or tightening its constraints is refused.
+
+On Anna’s contact, open **Custom fields** and edit **Compleanno**. Enter a JSON string such as `"2000-05-08"` and save. Edit it again, then choose **Undo** on the latest custom-field entry in **Record history** to restore the previous value. To remove the value, choose **Clear field**. The field definition stays available.
+
+The team option follows the contact’s ordinary site, assignment and share permissions. The private option is visible to owners under the ready roles. A field without read permission is absent from the contact and its history. History shows the value written by an authorized change during the undo window. Merging contacts leaves each contact’s custom values attached to that contact. Undoing the merge restores access to the absorbed contact under its ordinary permissions.
+
+Both forms show compact JSON byte counts. The same S20 limits apply to definitions and values. Custom fields are outside contact search and duplicate matching.

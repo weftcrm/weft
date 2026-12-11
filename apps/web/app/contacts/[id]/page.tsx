@@ -50,6 +50,8 @@ import { Slot } from "../../../ui/slot";
 import { changePhoneAction } from "../../history/actions";
 import { HistorySection } from "../../history/section";
 import { addNoteAction, mergeAction, setStatusAction, unmergeAction } from "../actions";
+import { contactCustomFieldsFor } from "../custom/read";
+import { ContactCustomFields } from "../custom/section";
 import {
   type ContactDuplicatesPart,
   type ContactStatusPart,
@@ -443,7 +445,7 @@ export default async function ContactPage({
   const relatedSearch = contactRelationSearch(query.relatedSearch);
   const relationAfter = contactRelationCursor(query.relationAfter);
   const peoplePrefix = contactRelationSearch(query.assigneePrefix);
-  const [status, duplicates, relations, activities, history] = await Promise.all([
+  const [status, duplicates, relations, activities, history, customFields] = await Promise.all([
     readContactStatusFor(person, contact.id),
     readContactDuplicatesFor(person, contact.id),
     readContactRelationsFor(person, contact.id, relatedSearch, relationAfter),
@@ -454,6 +456,7 @@ export default async function ContactPage({
       peoplePrefix,
     ),
     historyFor(person, "contact", contact.id, query.historyAfter),
+    contactCustomFieldsFor(person, contact.id),
   ]);
   // With the time zone of the server beside it, as elsewhere in the app.
   const time = new Intl.DateTimeFormat(locale, {
@@ -488,6 +491,14 @@ export default async function ContactPage({
           canEditPhone={history?.canEditPhone ?? false}
           answer={query.phoneAnswer}
         />
+        {customFields === null ? null : (
+          <ContactCustomFields
+            t={t}
+            contact={contact.id}
+            view={customFields}
+            answer={query.customValue}
+          />
+        )}
         <Notes t={t} contact={contact} time={time} query={query} />
         {activities ? (
           <Activities

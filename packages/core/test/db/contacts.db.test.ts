@@ -381,7 +381,13 @@ describe("contacts tables", () => {
       "select field from weft_meta.resource_fields where resource = 'contact' order by field",
     );
     expect(fields.rows.map((row) => row.field)).toEqual(
-      [...CONTACT_FIELDS, "activities", "relations"].sort(),
+      [
+        ...CONTACT_FIELDS,
+        "activities",
+        "custom_fields",
+        "private_custom_fields",
+        "relations",
+      ].sort(),
     );
     const ready = await admin.query<{ key: string; operation: string; fields: string[] }>(
       `select role_key as key, operation, array(select unnest(fields) order by 1) as fields
@@ -390,7 +396,7 @@ describe("contacts tables", () => {
     // The status arrives with S15 (migration 0016) on the bundles that read
     // and update the notes.
     const all = ["address", "email", "name", "notes", "phone", "source", "status"];
-    const reads = [...all, "activities"].sort();
+    const reads = [...all, "activities", "custom_fields"].sort();
     const updates = [...reads, "relations"].sort();
     expect(ready.rows).toEqual([
       {
@@ -399,8 +405,8 @@ describe("contacts tables", () => {
         fields: ["address", "email", "name", "phone", "source"],
       },
       { key: "owner", operation: "delete", fields: all },
-      { key: "owner", operation: "read", fields: reads },
-      { key: "owner", operation: "update", fields: updates },
+      { key: "owner", operation: "read", fields: [...reads, "private_custom_fields"].sort() },
+      { key: "owner", operation: "update", fields: [...updates, "private_custom_fields"].sort() },
       { key: "read_only", operation: "read", fields: reads },
       {
         key: "sales",

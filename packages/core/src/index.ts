@@ -473,7 +473,17 @@ export {
   type TaskChange,
   taskChangeInput,
 } from "./activities.ts";
-
+export {
+  type ContactCustomSettings,
+  type ContactCustomView,
+  type CustomField,
+  type CustomFieldAccess,
+  customFieldAccess,
+  publishContactFields,
+  readContactCustomFields,
+  readContactCustomSettings,
+  setContactCustomValue,
+} from "./contact-custom.ts";
 export {
   type ActorHistory,
   AUDIT_REASON_LIMIT,
@@ -488,7 +498,6 @@ export {
   securityReason,
   undoHistory,
 } from "./history.ts";
-
 export {
   type ContractRecord,
   listContractRecords,

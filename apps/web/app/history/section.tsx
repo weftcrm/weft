@@ -6,6 +6,8 @@ import { undoHistoryAction } from "./actions";
 import { historyPath } from "./path";
 
 const LABELS = {
+  "core.contact.custom_value_changed": "custom.history",
+  "core.contact.private_custom_value_changed": "custom.history",
   "core.contact.created": "history.action.created",
   "core.contact.note_added": "history.action.noted",
   "core.contact.phone_changed": "history.action.phone",
@@ -69,6 +71,17 @@ export function HistorySection({
               <li key={fact.id}>
                 {action} · {fact.actorName ?? t("contacts.hidden")} ·{" "}
                 <time dateTime={fact.occurredAt}>{time.format(new Date(fact.occurredAt))}</time>
+                {fact.custom === undefined ? null : (
+                  <>
+                    {" "}
+                    · {fact.custom.label} ·{" "}
+                    {fact.custom.value === null ? (
+                      t("contacts.value.none")
+                    ) : (
+                      <code>{fact.custom.value}</code>
+                    )}
+                  </>
+                )}
                 {fact.outcome === "failed" ? ` · ${t("history.failed")}` : null}
                 {fact.canUndo ? (
                   <form action={undoHistoryAction}>

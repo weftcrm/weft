@@ -39,6 +39,8 @@ import { personOf, readSession } from "../../lib/visitor";
 import { Blocks } from "../../ui/blocks";
 import { FormError, Input } from "../../ui/input";
 import { Room } from "../../ui/room";
+import { contactCustomSettingsFor } from "../contacts/custom/read";
+import { CustomFieldSettings } from "../contacts/custom/section";
 import { HistorySection } from "../history/section";
 import { changeOwnPasswordAction, changeThresholdsAction, unlockAction } from "./actions";
 import { DiskSection, readDiskFor } from "./disk";
@@ -240,6 +242,7 @@ export default async function SettingsPage({
       ? null
       : await historyFor(person, "contact_status", historyId, query.historyAfter);
   const audit = person === undefined ? false : await maySearchAuditFor(person);
+  const custom = person === undefined ? null : await contactCustomSettingsFor(person);
   const language: readonly Block<MessageKey>[] = [
     {
       component: "field",
@@ -285,6 +288,9 @@ export default async function SettingsPage({
       )}
       {disk === undefined ? null : (
         <DiskSection t={t} view={disk} answer={query.disk} locale={locale} />
+      )}
+      {custom === null ? null : (
+        <CustomFieldSettings t={t} view={custom} answer={query.customDefinition} />
       )}
       {statuses === undefined ? null : (
         <StatusesSection t={t} statuses={statuses} answer={query.statuses} />

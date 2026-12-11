@@ -1,10 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import type { ActionDef, GrantOperation } from "./actions.ts";
+import type { ActionData, ActionDef, GrantOperation } from "./actions.ts";
 import { RecordInputError, type RecordJsonLimits, recordJsonBytes } from "./record-json.ts";
 
 type RecordTarget = "record_type" | "record";
 type RecordField = "schema" | "data" | "links";
 type Input = Readonly<Record<string, string>>;
+
+export const recordLimitsStatement = "select weft.record_contract_limits() as limits";
+
+export async function validateActionJson(
+  data: ActionData,
+  input: unknown,
+  kind: "schemaBytes" | "dataBytes",
+) {
+  if (typeof input !== "string") throw new RecordInputError("json");
+  const result = await data.run<{ limits: RecordJsonLimits }>("limits");
+  const limits = result.rows[0]?.limits;
+  if (limits === undefined) throw new Error("Missing record contract limits");
+  if (recordJsonBytes(input, limits, kind) > limits[kind]) throw new RecordInputError("limit");
+}
 
 function recordAction(
   target: RecordTarget,
@@ -22,19 +36,16 @@ function recordAction(
     content: { keepDays: 365 },
     undo: { kind: "inverse", action: `core.${target}.${inverse}@1` },
     statements: {
-      limits: "select weft.record_contract_limits() as limits",
+      limits: recordLimitsStatement,
       write: "select weft.record_contract_write($1, $2, $3, $4) as previous",
     },
     async run(data, call) {
       if ((field === "schema" || field === "data") && call.input?.[field] !== undefined) {
-        const input = call.input[field];
-        if (typeof input !== "string") throw new RecordInputError("json");
-        const result = await data.run<{ limits: RecordJsonLimits }>("limits");
-        const limits = result.rows[0]?.limits;
-        if (limits === undefined) throw new Error("Missing record contract limits");
-        const kind = field === "schema" ? "schemaBytes" : "dataBytes";
-        if (recordJsonBytes(input, limits, kind) > limits[kind])
-          throw new RecordInputError("limit");
+        await validateActionJson(
+          data,
+          call.input[field],
+          field === "schema" ? "schemaBytes" : "dataBytes",
+        );
       }
       const row = await data.run<{ previous: (string | null)[] | null }>("write", [
         call.callId,
