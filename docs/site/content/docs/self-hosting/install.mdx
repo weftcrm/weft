@@ -13,7 +13,7 @@ Weft has no packaged release yet. This page describes what a server needs to run
 - **PostgreSQL 19 or 18.** Weft's database and browser tests run on both.
 - **A superuser connection** to that server, for each run of `pnpm db:provision`: on the first install and on every upgrade. The app never holds it.
 
-The `work` command, which sends mail, also needs an SMTP server (see [The work command](#the-work-command)). The app, the setup of the first owner, and the `retain` command run without one. `retain` deletes stored files whose retention ended, and uploads left unfinished.
+The `work` command, which sends mail, also needs an SMTP server (see [The work command](#the-work-command)). The app, the setup of the first owner, and the `retain` command run without one. `retain` deletes stored files whose retention ended. It publishes an upload whose saved bytes match the recorded size, and abandons one that has waited an hour without those bytes.
 
 ## Database roles
 
@@ -176,7 +176,7 @@ Each pass runs at most one job that is due, then sends at most 20 pending mails.
 
 When sending fails before Weft started to hand over the message itself, the mail is marked as not sent. When the answer is lost after Weft started to hand over the message, Weft cannot know whether the server accepted it: it marks that mail as unknown and never sends it again. The mail may or may not have arrived.
 
-`retain` deletes stored files whose retention window has ended, and uploads left unfinished for an hour. It does not send mail and does not run the job queue. Run it next to the app, from `packages/core`:
+`retain` deletes stored files whose retention window has ended. An upload that is not published yet is published when its saved bytes are present and match the recorded size. One that has waited an hour without those bytes is abandoned. It does not send mail and does not run the job queue. Run it next to the app, from `packages/core`:
 
 ```sh
 node src/cli.ts retain
@@ -187,7 +187,7 @@ node src/cli.ts retain
 
 `retain` needs `WEFT_JOBS_DATABASE_URL` (a connection as `weft_jobs`) and `WEFT_COMPANY_ID`. It does not require `WEFT_FILE_ROOT` to be set: a missing or empty value uses the same directory as the app, described under [Settings](#settings).
 
-Each pass of `work` runs the same deletion. One file that cannot be deleted does not stop the jobs of that pass. A temporary database error stops that pass; the repeating command tries again after a pause.
+Each pass of `work` runs the same deletion. A failure while publishing an upload, abandoning one, or unlinking stored bytes is logged, and the jobs of that pass still run. A temporary database error that the deletion does not catch stops that pass; the repeating command tries again after a pause.
 
 For the S18 to S19 upgrade, stop the app and jobs worker while PostgreSQL stays up. Apply `0020_record_history`, then start both at S19. Keep the jobs worker running for daily audit retention.
 

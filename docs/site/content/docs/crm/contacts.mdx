@@ -216,8 +216,8 @@ Settings managers need company-wide read access to contact names and the field t
 
 ## Files
 
-On a contact you can read, open **Files**. When you can change that contact, choose a PDF, JPEG or PNG of at most 8 MB and choose **Attach the file**. The contact lists the name. It does not show the file in the page. A contact holds at most 10 published files. Uploads also follow the instance disk budget.
+Open **Files** when you can read the field `files` on that contact. **Owner**, **Site manager**, **Sales** and **Read only** can. **Warehouse** cannot. When you can update `files` on that contact, choose a PDF, JPEG or PNG of at most 8 MB and choose **Attach the file**. **Owner**, **Site manager** and **Sales** can. The contact lists the name. It does not show the file in the page. A contact holds at most 10 published files. Uploads also follow the instance disk budget.
 
-Choose **Create a download link**. The link appears once. Copy it then: it is not shown again, and it works for 7 days. Opening it downloads the file. The link does not let anyone skip sign-in or read a contact they cannot already read. **Revoke the link** makes that download answer as if the file were missing. An expired link does the same.
+Choose **Create a download link**. The link appears once. Copy it then: it is not shown again, and it works for 7 days. Opening it downloads the file. The link does not let anyone skip sign-in, and it needs that same `files` read. **Revoke the link** makes that download answer as if the file were missing. An expired link does the same.
 
-**Remove the file** hides it. **Undo** in record history puts it back while the saved contents still match and 365 days have not passed since the removal. After that, the `retain` command and each pass of `work` delete the bytes. A file larger than 8 MB or an 11th file on the contact is refused.
+**Remove the file** hides it. **Undo** in record history puts it back while the saved contents still match and 365 days have not passed since the removal. After that, the `retain` command and each pass of `work` remove the file. They delete its bytes only when no other file still uses them. A file larger than 8 MB or an 11th file on the contact is refused.
