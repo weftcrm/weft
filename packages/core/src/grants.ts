@@ -21,6 +21,8 @@ const READ_MIGRATIONS = [
 
 export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Object.freeze({
   [INDEXER_ROLE]: Object.freeze([
+    "function weft.contact_index_batch(p_job uuid, p_owner text, p_attempt integer, p_after uuid): EXECUTE",
+    "function weft.contact_index_limits(): EXECUTE",
     "function weft.contact_index_prepare(p_job uuid, p_owner text, p_attempt integer): EXECUTE",
     "function weft.contact_index_check(p_job uuid, p_owner text, p_attempt integer): EXECUTE",
     "function weft.contact_index_finish(p_job uuid, p_owner text, p_attempt integer, p_reason text): EXECUTE",

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type pg from "pg";
 import { type HeldConnection, holdConnection } from "./context.ts";
+import { INDEXER_ROLE } from "./roles.ts";
+import { UnsafeConnectionError } from "./session.ts";
 
 export const INDEX_BUILD_JOB = "core.index.build";
 
@@ -28,6 +30,16 @@ function retryableDdl(error: unknown): boolean {
   return code === "55P03" || code === "57014" || code === "40P01" || code === "40001";
 }
 
+async function requireIndexerLogin(client: pg.PoolClient): Promise<void> {
+  const role = await client.query<{ ok: boolean }>(
+    "select current_user = $1 and session_user = current_user as ok",
+    [INDEXER_ROLE],
+  );
+  if (role.rows[0]?.ok !== true) {
+    throw new UnsafeConnectionError(INDEXER_ROLE, ["index statements require the indexer login"]);
+  }
+}
+
 export async function withIndexDdlLock<T>(
   pool: pg.Pool,
   work: (held: HeldConnection) => Promise<T>,
@@ -36,6 +48,7 @@ export async function withIndexDdlLock<T>(
   let locked = false;
   let discard: unknown;
   try {
+    await requireIndexerLogin(held.client);
     const row = await held.client.query<{ locked: boolean }>(
       `select pg_catalog.pg_try_advisory_lock(${LOCK}) as locked`,
     );
@@ -70,10 +83,9 @@ async function buildIndex(client: pg.PoolClient, id: string, unique: boolean): P
     await client.query(`drop index concurrently weft_index.${name}`);
   }
   const prefix = unique ? "unique " : "";
-  // Only the live search index serves exact key probes. The uniqueness
-  // index keys an injective encoding, so it cannot probe a dormant contact
-  // by the original bytea key used in the search predicate.
-  const columns = unique ? "encode(key,'hex'),company_id" : "company_id,key,contact_id";
+  // The disposable search and unique builds cover the same live and
+  // reserved sets as the protected projection.
+  const columns = unique ? "company_id,key" : "company_id,key,contact_id";
   const live = unique ? "" : " and live";
   // A single, top-level DDL statement. Only a strictly parsed internal UUID
   // and fixed identifiers can reach the DDL text.
@@ -81,6 +93,34 @@ async function buildIndex(client: pg.PoolClient, id: string, unique: boolean): P
     `create ${prefix}index concurrently ${name} on weft_index.keys (${columns})
      where build_id = '${id}'::uuid${live}`,
   );
+}
+
+/** Copy the protected snapshot using the indexer login. Keep the two
+ * relations in separate execution contexts, even though they share a database.
+ */
+export async function copyContactIndexSnapshot(
+  client: pg.PoolClient,
+  company: string,
+  build: string,
+  job: Attempt,
+): Promise<void> {
+  await requireIndexerLogin(client);
+  let after: string | null = null;
+  do {
+    const result: pg.QueryResult<{ contact_id: string }> = await client.query(
+      `with batch as materialized (
+         select * from weft.contact_index_batch($1,$2,$3,$4)
+       ), copied as (
+         insert into weft_index.keys (company_id,build_id,contact_id,key,live)
+         select $5,$6,b.contact_id,b.key,b.live from batch b
+         where not exists (select from weft_index.keys k
+           where k.company_id = $5 and k.build_id = $6 and k.contact_id = b.contact_id)
+       )
+       select contact_id from batch order by contact_id desc limit 1`,
+      [job.id, job.owner, job.attempt, after, company, build],
+    );
+    after = result.rows[0]?.contact_id ?? null;
+  } while (after !== null);
 }
 
 export async function runContactIndexBuild(
@@ -106,6 +146,9 @@ export async function runContactIndexBuild(
       return result.rows[0]?.ok === true;
     });
     if (canBuild) {
+      await held.inCompany(company, (client) =>
+        copyContactIndexSnapshot(client, company, build.id, job),
+      );
       if (build.mode === "unique") await buildIndex(held.client, build.id, true);
       await buildIndex(held.client, build.id, false);
     }
@@ -152,9 +195,22 @@ export async function cleanContactIndexes(held: HeldConnection, company: string)
         `drop index concurrently if exists weft_index.${contactIndexName(id, unique)}`,
       );
     }
-    await held.inCompany(company, (client) =>
-      client.query("select weft.contact_index_cleanup($1)", [id]),
-    );
+    await held.inCompany(company, async (client) => {
+      await client.query(
+        `delete from weft_index.keys k where k.company_id = $1 and k.build_id = $2
+           and k.contact_id in (select v.contact_id from weft_index.keys v
+             where v.company_id = $1 and v.build_id = $2 order by v.contact_id
+             limit (weft.contact_index_limits()->>'cleanupBatch')::integer)`,
+        [company, id],
+      );
+      const remaining = await client.query(
+        "select 1 from weft_index.keys where company_id = $1 and build_id = $2 limit 1",
+        [company, id],
+      );
+      if (remaining.rows.length === 0) {
+        await client.query("select weft.contact_index_cleanup($1)", [id]);
+      }
+    });
   } catch (error) {
     if (!retryableDdl(error)) throw error;
   }

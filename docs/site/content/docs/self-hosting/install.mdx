@@ -17,7 +17,7 @@ The `work` command, which sends mail, also needs an SMTP server (see [The work c
 
 ## Database roles
 
-Weft creates five PostgreSQL login roles and a non-login role for index projection I/O. None is a superuser, and none can bypass row-level security, create databases or create roles.
+Weft creates five PostgreSQL roles. None is a superuser, and none can bypass row-level security, create databases or create roles.
 
 | Role            | Used by                                       | What it may do                                                    |
 | --------------- | --------------------------------------------- | ----------------------------------------------------------------- |
@@ -25,7 +25,7 @@ Weft creates five PostgreSQL login roles and a non-login role for index projecti
 | `weft_runtime`  | the app, for sign-in and setup                | only what the migrations grant it, row by row                     |
 | `weft_jobs`     | the `work` command                            | only what the migrations grant it, row by row                     |
 | `weft_business` | the app, for the data of the signed-in person | functions that answer for that one person |
-| `weft_indexer` | the `work` command, for index builds | owns the isolated index projection and its indexes |
+| `weft_indexer` | the `work` command, for index builds | owns the disposable build table and its indexes |
 
 The roles are created without passwords. On a server that does not trust local connections, set their passwords yourself before you connect as them.
 

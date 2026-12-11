@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { randomUUID } from "node:crypto";
-import type pg from "pg";
+import pg from "pg";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { loadShippedMigrations, migrate, provisionRoles } from "../../src/admin.ts";
 import {
@@ -31,7 +31,7 @@ import {
   undoHistory,
   withCompany,
 } from "../../src/index.ts";
-import { contactIndexName } from "../../src/index-build-worker.ts";
+import { contactIndexName, copyContactIndexSnapshot } from "../../src/index-build-worker.ts";
 import { sessionGrants } from "../../src/session.ts";
 import { createTestDatabase, openFullSession, type TestDatabase } from "../../src/testing.ts";
 
@@ -187,17 +187,19 @@ async function preparedJob() {
   const claim = await work({ owner, stopAfterClaim: true });
   if (claim.claimed === null) throw new Error("Missing job claim");
   const job = claim.claimed;
-  const result = await withCompany(indexer, company, (client) =>
-    client.query<{ id: string }>("select id from weft.contact_index_prepare($1,$2,1)", [
-      job,
-      owner,
-    ]),
-  );
-  const id = result.rows[0]?.id;
-  if (id === undefined) throw new Error("Missing build");
+  const id = await withCompany(indexer, company, async (client) => {
+    const result = await client.query<{ id: string }>(
+      "select id from weft.contact_index_prepare($1,$2,1)",
+      [job, owner],
+    );
+    const build = result.rows[0]?.id;
+    if (build === undefined) throw new Error("Missing build");
+    await copyContactIndexSnapshot(client, company, build, { id: job, owner, attempt: 1 });
+    return build;
+  });
   const expire = () =>
     admin.query("update weft.jobs set lease_expires_at = clock_timestamp() where id = $1", [job]);
-  return { id, job, expire };
+  return { id, job, owner, expire };
 }
 
 it("builds a searchable index over S21 values without changing existing role grants or pinning", async () => {
@@ -312,7 +314,7 @@ it("resumes a leased build with an invalid index and removes invalid indexes aft
   try {
     await expect(
       connection.query(
-        `create unique index concurrently ${invalid} on weft_index.keys (encode(key,'hex'),company_id)
+        `create unique index concurrently ${invalid} on weft_index.keys (company_id,key)
         where build_id = '${interrupted.id}'::uuid`,
       ),
     ).rejects.toMatchObject({ code: "23505" });
@@ -331,7 +333,7 @@ it("resumes a leased build with an invalid index and removes invalid indexes aft
   try {
     await expect(
       ddl.query(
-        `create unique index concurrently ${leftover} on weft_index.keys (encode(key,'hex'),company_id)
+        `create unique index concurrently ${leftover} on weft_index.keys (company_id,key)
         where build_id = '${abandoned.id}'::uuid`,
       ),
     ).rejects.toMatchObject({ code: "23505" });
@@ -434,6 +436,15 @@ it("keeps the DDL role isolated and can provision and migrate the installation a
     code: "42501",
   });
 
+  const privileged = new pg.Pool({ connectionString: db.adminUrl });
+  try {
+    await expect(runOnce(jobs, company, { indexer: privileged })).rejects.toThrow(
+      "index statements require the indexer login",
+    );
+  } finally {
+    await privileged.end();
+  }
+
   // Keep the unexpected ownership visible only to this provisioning check.
   await admin.query("begin");
   try {
@@ -510,72 +521,152 @@ it("limits exact search to fifty indexed candidates and returns identical empty 
 
 it("runs projection triggers under a restricted role and leaves contact protection intact", async () => {
   await migrateS22();
+  await set(visible, "C-01");
   await request();
   await work();
   const ddl = await db.connect(INDEXER_ROLE);
-  // The fixture owns the invoker function, so parallel database tests do
-  // not see an extra object owned by the shared indexer login. The indexer
-  // attaches the trigger itself. Its observer has no side effects.
+  // These invoker functions check both entry paths into table-owned code.
+  // The fixture owns them so the shared indexer login owns no extra objects.
   await admin.query(`
+    create table weft_index.observed_access (path text, role_name text);
+    grant insert on weft_index.observed_access to weft_indexer;
+
+    create function weft_index.check_projection_access(p_path text) returns boolean
+      language plpgsql set search_path = '' as $$
+    begin
+      if current_user <> 'weft_indexer' then
+        raise exception 'unexpected projection accessor %', current_user;
+      end if;
+      begin
+        alter function weft.contact_index_batch(uuid,text,integer,uuid) security invoker;
+        raise exception 'projection accessor could change worker function security';
+      exception when insufficient_privilege then
+        insert into weft_index.observed_access values (p_path,current_user);
+      end;
+      return true;
+    end
+    $$;
+
     create function weft_index.check_projection_writer() returns trigger
       language plpgsql set search_path = '' as $$
     begin
-      if current_user <> 'weft_index_io' then
-        raise exception 'unexpected projection writer %', current_user;
-      end if;
+      perform weft_index.check_projection_access('trigger');
       return null;
     end
     $$;
-    revoke all on function weft_index.check_projection_writer() from public;
-    grant execute on function weft_index.check_projection_writer() to weft_indexer
+
+    revoke all on function weft_index.check_projection_access(text),
+      weft_index.check_projection_writer() from public;
+    grant execute on function weft_index.check_projection_access(text),
+      weft_index.check_projection_writer() to weft_indexer
   `);
   await ddl.query(`
     create trigger check_projection_writer
       after insert or update or delete on weft_index.keys
-      for each statement execute function weft_index.check_projection_writer()
+      for each statement execute function weft_index.check_projection_writer();
+    create policy check_projection_policy on weft_index.keys as restrictive to weft_indexer,weft_migrator
+      using (weft_index.check_projection_access('policy'))
+      with check (weft_index.check_projection_access('policy'));
+    grant select,insert,update,delete on weft_index.keys to weft_migrator;
+    create policy projection_fixture_owner on weft_index.keys to weft_migrator using (true) with check (true)
   `);
+  const observed = async () =>
+    (
+      await admin.query(
+        "select distinct path,role_name from weft_index.observed_access order by path",
+      )
+    ).rows;
   try {
-    await set(visible, "C-01");
-    expect(await search("C-01")).toEqual([{ id: visible, name: "Lin" }]);
-    await set(hidden, "C-02");
-    await mergeContacts(business, company, owner, visible, hidden);
-    expect(await search("C-02")).toEqual([]);
+    await set(visible, "C-02");
+    expect(await search("C-02")).toEqual([{ id: visible, name: "Lin" }]);
+    expect(await observed()).toEqual([]);
+
+    // Prove both objects run during the actual worker copy and an indexer
+    // read, and neither can change a trusted function's mode.
     await request("unique");
-    await work(); // Staging and cleanup run while the observer is installed.
+    await work();
     expect(await status()).toMatchObject({ state: "ready", active: "unique" });
-    await set(visible, null);
-    expect(await search("C-01")).toEqual([]);
-    await expect(ddl.query("set role weft_index_io")).rejects.toMatchObject({ code: "42501" });
-    await expect(
-      ddl.query(
-        "alter function weft_index_io.put(uuid,uuid,uuid[],bytea[],boolean[]) security invoker",
-      ),
-    ).rejects.toMatchObject({ code: "42501" });
-    await expect(ddl.query("select name from weft.contacts")).rejects.toMatchObject({
-      code: "42501",
-    });
-    await expect(ddl.query("update weft.contacts set name = 'Fixture'")).rejects.toMatchObject({
-      code: "42501",
-    });
-    await expect(
-      ddl.query("alter table weft.contacts disable row level security"),
-    ).rejects.toMatchObject({ code: "42501" });
+    await ddl.query("select contact_id from weft_index.keys");
+    expect(await observed()).toEqual([
+      { path: "policy", role_name: "weft_indexer" },
+      { path: "trigger", role_name: "weft_indexer" },
+    ]);
+    const workerFunction = await admin.query(
+      `select prosecdef as definer,pg_get_userbyid(proowner) as owner from pg_catalog.pg_proc
+       where oid = 'weft.contact_index_batch(uuid,text,integer,uuid)'::regprocedure`,
+    );
+    expect(workerFunction.rows).toEqual([{ definer: true, owner: MIGRATOR_ROLE }]);
+
+    await admin.query("truncate weft_index.observed_access");
+    // Simulate the changed mode explicitly with the fixture admin. Even then,
+    // a live write and search never call the worker export or its DDL table.
+    await admin.query(
+      "alter function weft.contact_index_batch(uuid,text,integer,uuid) security invoker",
+    );
+    try {
+      await set(visible, "C-03");
+      expect(await search("C-03")).toEqual([{ id: visible, name: "Lin" }]);
+      expect(await search("C-02")).toEqual([]);
+      expect(await observed()).toEqual([]);
+    } finally {
+      await admin.query(
+        "alter function weft.contact_index_batch(uuid,text,integer,uuid) security definer",
+      );
+    }
+    for (const statement of [
+      "select key from weft_index_data.keys",
+      "update weft_index_data.keys set reserved = false",
+      "select name from weft.contacts",
+      "update weft.contacts set name = 'Fixture'",
+      "alter table weft.contacts disable row level security",
+    ]) {
+      await expect(ddl.query(statement)).rejects.toMatchObject({ code: "42501" });
+    }
     const flags = await admin.query(
       `select relrowsecurity as enabled,relforcerowsecurity as forced
        from pg_catalog.pg_class where oid = 'weft.contacts'::regclass`,
     );
     expect(flags.rows).toEqual([{ enabled: true, forced: true }]);
-    const roles = await admin.query(
-      `select rolcanlogin as can_login,
-        has_table_privilege('weft_index_io','weft.contacts','SELECT,INSERT,UPDATE,DELETE') as reads_contacts,
-        has_table_privilege('weft_migrator','weft_index.keys','SELECT,INSERT,UPDATE,DELETE') as accesses_keys
-       from pg_catalog.pg_roles where rolname = 'weft_index_io'`,
-    );
-    expect(roles.rows).toEqual([{ can_login: false, reads_contacts: false, accesses_keys: false }]);
   } finally {
-    await ddl.query("drop trigger check_projection_writer on weft_index.keys");
-    await admin.query("drop function weft_index.check_projection_writer()");
+    await ddl.query(`drop trigger check_projection_writer on weft_index.keys;
+      drop policy check_projection_policy on weft_index.keys;
+      drop policy projection_fixture_owner on weft_index.keys;
+      revoke all on weft_index.keys from weft_migrator`);
+    await admin.query(`drop function weft_index.check_projection_writer();
+      drop function weft_index.check_projection_access(text);
+      drop table weft_index.observed_access`);
   }
+});
+
+it("rejects unique activation when the worker copy omits a duplicate", async () => {
+  await migrateS22();
+  await set(visible, "C-01");
+  await set(hidden, "C-01");
+  await request();
+  await work();
+  await request("unique");
+  const pending = await preparedJob();
+  const ddl = await db.connect(INDEXER_ROLE);
+  await ddl.query("delete from weft_index.keys where build_id = $1 and contact_id = $2", [
+    pending.id,
+    hidden,
+  ]);
+  // The disposable indexes now look valid. Activation still checks the
+  // protected snapshot and leaves the earlier search generation active.
+  await ddl.query(`create unique index concurrently ${contactIndexName(pending.id, true)}
+    on weft_index.keys (company_id,key) where build_id = '${pending.id}'::uuid`);
+  await ddl.query(`create index concurrently ${contactIndexName(pending.id, false)}
+    on weft_index.keys (company_id,key,contact_id) where build_id = '${pending.id}'::uuid and live`);
+  await expect(
+    withCompany(indexer, company, (client) =>
+      client.query("select weft.contact_index_finish($1,$2,1,null)", [pending.job, pending.owner]),
+    ),
+  ).rejects.toMatchObject({ code: "23505" });
+  expect(await status()).toMatchObject({ state: "building", active: "search", pending: "unique" });
+  expect((await search("C-01")).map(({ name }) => name).sort()).toEqual(["Ari", "Lin"]);
+  await pending.expire();
+  await work();
+  expect(await status()).toMatchObject({ state: "failed", active: "search", reason: "duplicates" });
 });
 
 it("retries after a concurrent index lock timeout and replaces the invalid index", async () => {

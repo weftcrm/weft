@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Store a build's keys separately until concurrent DDL has completed and the
--- worker can activate that generation. Never index the live values directly.
+-- Only the indexer itself touches its disposable DDL table. Business
+-- writes and searches use a protected projection under tenant RLS.
 create schema weft_index;
 revoke all on schema weft_index from public;
 grant usage, create on schema weft_index to weft_indexer;
@@ -16,85 +16,26 @@ create table weft_index.keys (
 );
 alter table weft_index.keys enable row level security;
 alter table weft_index.keys force row level security;
--- Only the isolated DDL owner sees the whole projection. The I/O role's
--- policy follows the company of the transaction.
 create policy projection_ddl on weft_index.keys to weft_indexer using (true);
-create policy projection_company on weft_index.keys to weft_index_io
-  using (company_id = weft.current_company_id()) with check (company_id = weft.current_company_id());
 alter table weft_index.keys owner to weft_indexer;
 
--- Keep both reads and writes to the DDL-owned table in functions whose owner
--- cannot reach business tables. The indexer cannot change these functions or
--- choose SECURITY INVOKER, which would expose the caller's privileges.
-create schema weft_index_io;
-revoke all on schema weft_index_io from public;
-grant usage,create on schema weft_index_io to weft_index_io;
-grant usage on schema weft_index to weft_index_io;
-grant usage on schema weft to weft_index_io;
-grant execute on function weft.current_company_id() to weft_index_io;
-
-set local role weft_indexer;
-grant select,insert,update,delete on weft_index.keys to weft_index_io;
-reset role;
-
-set local role weft_index_io;
-create function weft_index_io.put(
-  p_company uuid,p_build uuid,p_contacts uuid[],p_keys bytea[],p_live boolean[]
-) returns void language sql volatile security definer set search_path = ''
-  as $$
-    insert into weft_index.keys (company_id,build_id,contact_id,key,live)
-      select p_company,p_build,v.id,v.key,v.live from unnest(p_contacts,p_keys,p_live) v(id,key,live)
-      on conflict (company_id,build_id,contact_id) do update set key = excluded.key,live = excluded.live
-  $$;
-
--- A null contact is the worker's bounded generation cleanup. True means
--- there are no keys left to clean. Ordinary edits remove one contact's key.
-create function weft_index_io.remove(p_company uuid,p_build uuid,p_contact uuid,p_limit integer)
-  returns boolean language plpgsql volatile security definer set search_path = ''
-  as $$
-  begin
-    if p_contact is not null then
-      delete from weft_index.keys k where k.company_id = p_company and k.build_id = p_build
-        and k.contact_id = p_contact;
-      return true;
-    end if;
-    delete from weft_index.keys k where k.company_id = p_company and k.build_id = p_build
-      and k.contact_id in (select v.contact_id from weft_index.keys v
-        where v.company_id = p_company and v.build_id = p_build order by v.contact_id limit p_limit);
-    return not exists (select from weft_index.keys k
-      where k.company_id = p_company and k.build_id = p_build);
-  end
-  $$;
-
-create function weft_index_io.mark_live(p_company uuid,p_builds uuid[],p_contact uuid,p_live boolean)
-  returns void language sql volatile security definer set search_path = ''
-  as $$
-    update weft_index.keys k set live = p_live
-      where k.company_id = p_company and k.build_id = any(p_builds) and k.contact_id = p_contact
-  $$;
-
-create function weft_index_io.find(p_company uuid,p_build uuid,p_key bytea,p_limit integer)
-  returns setof uuid language plpgsql stable security definer rows 50 set search_path = ''
-  as $$
-  begin
-    -- PostgreSQL needs the internal build id as a literal to use the partial
-    -- index. The tenant, salted key and limit stay bound.
-    return query execute format(
-      'select k.contact_id from weft_index.keys k
-        where k.company_id = $1 and k.build_id = %L::uuid and k.key = $2 and k.live
-        order by k.contact_id limit $3',p_build
-    ) using p_company,p_key,p_limit;
-  end
-  $$;
-
-revoke all on function weft_index_io.put(uuid,uuid,uuid[],bytea[],boolean[]),
-  weft_index_io.remove(uuid,uuid,uuid,integer),weft_index_io.mark_live(uuid,uuid[],uuid,boolean),
-  weft_index_io.find(uuid,uuid,bytea,integer) from public;
-grant execute on function weft_index_io.put(uuid,uuid,uuid[],bytea[],boolean[]),
-  weft_index_io.remove(uuid,uuid,uuid,integer),weft_index_io.mark_live(uuid,uuid[],uuid,boolean),
-  weft_index_io.find(uuid,uuid,bytea,integer) to weft_migrator;
-reset role;
-revoke create on schema weft_index_io from weft_index_io;
+create schema weft_index_data;
+revoke all on schema weft_index_data from public;
+create table weft_index_data.keys (
+  company_id uuid not null,
+  build_id uuid not null,
+  contact_id uuid not null,
+  key bytea not null,
+  live boolean not null,
+  reserved boolean not null default false,
+  primary key (company_id,build_id,contact_id)
+);
+alter table weft_index_data.keys enable row level security;
+alter table weft_index_data.keys force row level security;
+create policy projection_company on weft_index_data.keys
+  using (company_id = weft.current_company_id()) with check (company_id = weft.current_company_id());
+create index projection_live_keys on weft_index_data.keys (company_id,build_id,key,contact_id) where live;
+create unique index projection_reservations on weft_index_data.keys (company_id,build_id,key) where reserved;
 
 create table weft.index_builds (
   company_id uuid not null references weft.companies (id),
@@ -264,8 +205,12 @@ create function weft.contact_index_search(p_field uuid,p_raw text,p_limit intege
     if jsonb_typeof(wanted) <> 'string' then return; end if;
     return query
       select c.id,c.name
-      from weft_index_io.find(company,active.id,weft.contact_index_key(active.salt,wanted),
-        coalesce(p_limit,row_limit)) k(contact_id)
+      from (
+        select k.contact_id from weft_index_data.keys k
+        where k.company_id = company and k.build_id = active.id and k.live
+          and k.key = weft.contact_index_key(active.salt,wanted)
+        order by k.contact_id limit coalesce(p_limit,row_limit)
+      ) k
       join weft.contacts c on c.company_id = company and c.id = k.contact_id
       join weft.contact_custom_values v on v.company_id = c.company_id and v.contact_id = c.id
         and v.field_id = p_field
@@ -330,7 +275,8 @@ create function weft.contact_index_value_changed() returns trigger
       select b.* into active from weft.index_builds b where b.company_id = old.company_id
         and b.field_id = old.field_id and b.state = 'ready';
       if found then
-        perform weft_index_io.remove(old.company_id,active.id,old.contact_id,null);
+        delete from weft_index_data.keys k where k.company_id = old.company_id
+          and k.build_id = active.id and k.contact_id = old.contact_id;
       end if;
       return null;
     end if;
@@ -341,13 +287,16 @@ create function weft.contact_index_value_changed() returns trigger
       and b.field_id = new.field_id and b.state = 'ready';
     if not found then return null; end if;
     if new.data is null then
-      perform weft_index_io.remove(new.company_id,active.id,new.contact_id,null);
+      delete from weft_index_data.keys k where k.company_id = new.company_id
+        and k.build_id = active.id and k.contact_id = new.contact_id;
       return null;
     end if;
     select c.merged_into is null into live_contact from weft.contacts c
       where c.company_id = new.company_id and c.id = new.contact_id;
-    perform weft_index_io.put(new.company_id,active.id,array[new.contact_id],
-      array[weft.contact_index_key(active.salt,new.data)],array[live_contact]);
+    insert into weft_index_data.keys (company_id,build_id,contact_id,key,live,reserved)
+      values (new.company_id,active.id,new.contact_id,weft.contact_index_key(active.salt,new.data),
+        live_contact,active.mode = 'unique')
+      on conflict (company_id,build_id,contact_id) do update set key = excluded.key,live = excluded.live;
     return null;
   exception when unique_violation then
     raise exception using errcode = '22023', message = 'record_data', hint = 'record_duplicate';
@@ -366,9 +315,9 @@ create function weft.contact_index_contact_changed() returns trigger
       where b.company_id = new.company_id and b.state = 'building' and not b.dirty
         and exists (select from weft.contact_custom_values v where v.company_id = b.company_id
           and v.contact_id = new.id and v.field_id = b.field_id and v.data is not null);
-    perform weft_index_io.mark_live(new.company_id,array(
-      select b.id from weft.index_builds b where b.company_id = new.company_id and b.state = 'ready'
-    ),new.id,new.merged_into is null);
+    update weft_index_data.keys k set live = new.merged_into is null
+      from weft.index_builds b where b.company_id = new.company_id and b.state = 'ready'
+        and k.company_id = b.company_id and k.build_id = b.id and k.contact_id = new.id;
     return null;
   end
   $$;
@@ -391,11 +340,6 @@ create function weft.contact_index_prepare(p_job uuid,p_owner text,p_attempt int
   declare
     company uuid := weft.require_company();
     build weft.index_builds%rowtype;
-    after_id uuid;
-    batch_limit integer := (weft.contact_index_limits()->>'cleanupBatch')::integer;
-    contacts uuid[];
-    keys bytea[];
-    live boolean[];
   begin
     if not weft.contact_index_claim(p_job,p_owner,p_attempt) then return; end if;
     perform weft.lock_team(company);
@@ -404,27 +348,36 @@ create function weft.contact_index_prepare(p_job uuid,p_owner text,p_attempt int
     if not found then return; end if;
     if build.state not in ('queued','building') then return; end if;
     if build.state = 'queued' and build.version_id = weft.contact_index_tip() then
-      loop
-        select array_agg(v.contact_id order by v.contact_id),
-          array_agg(v.key order by v.contact_id),array_agg(v.live order by v.contact_id)
-        into contacts,keys,live
-        from (
-          select v.contact_id,weft.contact_index_key(build.salt,v.data) as key,c.merged_into is null as live
-          from weft.contact_custom_values v
-          join weft.contacts c on c.company_id = v.company_id and c.id = v.contact_id
-          where v.company_id = company and v.field_id = build.field_id and v.data is not null
-            and v.contact_id >= coalesce(after_id,'00000000-0000-0000-0000-000000000000'::uuid)
-            and v.contact_id is distinct from after_id
-          order by v.contact_id limit batch_limit
-        ) v;
-        exit when contacts is null;
-        perform weft_index_io.put(company,build.id,contacts,keys,live);
-        exit when cardinality(contacts) < batch_limit;
-        after_id := contacts[batch_limit];
-      end loop;
+      insert into weft_index_data.keys (company_id,build_id,contact_id,key,live)
+        select company,build.id,v.contact_id,weft.contact_index_key(build.salt,v.data),c.merged_into is null
+        from weft.contact_custom_values v
+        join weft.contacts c on c.company_id = v.company_id and c.id = v.contact_id
+        where v.company_id = company and v.field_id = build.field_id and v.data is not null;
       update weft.index_builds b set state = 'building' where b.id = build.id;
     end if;
     return query select build.id,build.mode;
+  end
+  $$;
+
+-- The worker can export a bounded page of salted staging keys for its own
+-- lease. This function reads only the protected table. The caller copies the
+-- result into the DDL table in a statement running as the indexer.
+create function weft.contact_index_batch(p_job uuid,p_owner text,p_attempt integer,p_after uuid)
+  returns table (contact_id uuid,key bytea,live boolean)
+  language plpgsql volatile security definer set search_path = ''
+  as $$
+  declare
+    company uuid := weft.require_company();
+    build uuid;
+  begin
+    if not weft.contact_index_claim(p_job,p_owner,p_attempt) then return; end if;
+    select b.id into build from weft.index_builds b where b.company_id = company and b.job_id = p_job
+      and b.state = 'building' and not b.dirty and b.version_id = weft.contact_index_tip();
+    return query select k.contact_id,k.key,k.live from weft_index_data.keys k
+      where k.company_id = company and k.build_id = build
+        and k.contact_id >= coalesce(p_after,'00000000-0000-0000-0000-000000000000'::uuid)
+        and k.contact_id is distinct from p_after
+      order by k.contact_id limit (weft.contact_index_limits()->>'cleanupBatch')::integer;
   end
   $$;
 
@@ -477,6 +430,12 @@ create function weft.contact_index_finish(p_job uuid,p_owner text,p_attempt inte
     if not weft.finish_job(p_job,p_owner,p_attempt,
       case when failure is null then 'succeeded' else 'failed' end,failure) then return false; end if;
     if outcome = 'ready' then
+      -- A compromised build worker cannot bypass live uniqueness by changing
+      -- its disposable copy. The protected unique index checks the original
+      -- snapshot here. A conflict rolls back activation and job completion.
+      if build.mode = 'unique' then
+        update weft_index_data.keys k set reserved = true where k.company_id = company and k.build_id = build.id;
+      end if;
       update weft.index_builds b set state = 'retired'
         where b.company_id = company and b.field_id = build.field_id and b.state = 'ready';
     end if;
@@ -512,8 +471,12 @@ create function weft.contact_index_cleanup(p_id uuid) returns void
   begin
     if not exists (select from weft.index_builds b where b.company_id = company and b.id = p_id
           and b.state in ('failed','retired','superseded') and not b.cleaned) then return; end if;
-    if not weft_index_io.remove(company,p_id,null,
-      (weft.contact_index_limits()->>'cleanupBatch')::integer) then return; end if;
+    delete from weft_index_data.keys k where k.company_id = company and k.build_id = p_id
+      and k.contact_id in (select v.contact_id from weft_index_data.keys v
+        where v.company_id = company and v.build_id = p_id order by v.contact_id
+        limit (weft.contact_index_limits()->>'cleanupBatch')::integer);
+    if exists (select from weft_index_data.keys k where k.company_id = company and k.build_id = p_id)
+      then return; end if;
     update weft.index_builds b set cleaned = true where b.id = p_id and b.state in ('failed','superseded');
     delete from weft.index_builds b where b.id = p_id and b.state = 'retired' returning b.job_id into removed_job;
     delete from weft.jobs j where j.company_id = company and j.id = removed_job;
@@ -680,13 +643,15 @@ revoke all on function weft.contact_index_limits(),weft.contact_index_tip(),
   weft.contacts_for(text,text,text,text,uuid,uuid,uuid,uuid,integer),
   weft.contact_unique_writable(uuid,uuid,text),weft.contact_index_value_changed(),
   weft.contact_index_contact_changed(),weft.contact_index_claim(uuid,text,integer),
+  weft.contact_index_batch(uuid,text,integer,uuid),
   weft.contact_index_prepare(uuid,text,integer),weft.contact_index_check(uuid,text,integer),
   weft.contact_index_valid(uuid,boolean),weft.contact_index_finish(uuid,text,integer,text),
   weft.contact_index_cleanup_candidate(),weft.contact_index_cleanup(uuid)
   from public;
 grant execute on function weft.contact_custom_publish(uuid,uuid,jsonb),
   weft.contacts_for(text,text,text,text,uuid,uuid,uuid,uuid,integer) to weft_business;
-grant execute on function weft.contact_index_prepare(uuid,text,integer),
+grant execute on function weft.contact_index_batch(uuid,text,integer,uuid),weft.contact_index_limits(),
+  weft.contact_index_prepare(uuid,text,integer),
   weft.contact_index_check(uuid,text,integer),weft.contact_index_finish(uuid,text,integer,text),
   weft.contact_index_cleanup_candidate(),weft.contact_index_cleanup(uuid) to weft_indexer;
 
