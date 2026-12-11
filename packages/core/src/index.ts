@@ -227,6 +227,7 @@ export {
   type ContactFileCapabilityRow,
   type ContactFileRow,
   capabilityTokenHash,
+  contactFilesAvailable,
   createContactFileCapability,
   FileStoreError,
   fileObjectPath,

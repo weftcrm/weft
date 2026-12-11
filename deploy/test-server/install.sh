@@ -283,6 +283,22 @@ docker image prune --force >/dev/null
 
 # 6. The database, its roles and their passwords, the migrations, the fixture.
 compose up --detach --wait db
+# Prepare the company subdirectory before mounting it into the web process.
+# Lock down an existing objects volume's parent before resolving the company.
+company_id="$(setting WEFT_COMPANY_ID)"
+[[ "$company_id" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] ||
+  fail "WEFT_COMPANY_ID must be a lowercase UUID"
+compose run --rm --no-deps -T --user 0 --entrypoint sh retain -eu -c '
+  cd /var/lib/weft/files
+  chown root:root .
+  chmod 0755 .
+  test ! -L "$1"
+  if [ ! -d "$1" ]; then mkdir -- "$1"; fi
+  chown --no-dereference node:node -- "$1"
+  chmod 0700 -- "$1"
+  chown node:node tmp
+  chmod 0700 tmp
+' sh "$company_id"
 admin_url="postgres://postgres:$(setting POSTGRES_PASSWORD)@db:5432/postgres"
 WEFT_ADMIN_DATABASE_URL="$admin_url" WEFT_DATABASE_NAME=weft \
   core -e WEFT_ADMIN_DATABASE_URL -e WEFT_DATABASE_NAME app node src/cli.ts provision
@@ -339,6 +355,9 @@ measure_disk "step 7" "nothing new was started"
 
 # 8. The app first, measured again once it is ready. The grants of 0025 land
 # only after this app is up, and retain starts after those grants.
+if [ -n "$(compose --profile mail ps --quiet work)" ]; then
+  compose --profile mail stop work
+fi
 compose up --detach --wait app
 measure_disk "step 8" "the edge was not started or restarted"
 WEFT_MIGRATOR_DATABASE_URL="postgres://weft_migrator:$(setting WEFT_MIGRATOR_PASSWORD)@db:5432/weft" \

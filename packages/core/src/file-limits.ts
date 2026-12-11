@@ -9,8 +9,6 @@ export const FILE_LIMITS = Object.freeze({
   maxBytes: 8_388_608,
   /** Live files on one contact. */
   maxPerRecord: 10,
-  /** Live files in one company. A count, not a second byte cap. */
-  maxPerCompany: 50,
   /** Days a download link stays usable, from the instant it is created. */
   capabilityDays: 7,
   /** Characters of the cleaned display name, counted as the database counts them. */
@@ -23,7 +21,7 @@ export const FILE_LIMITS = Object.freeze({
   uploadOverhead: 65_536,
   /** Bytes of preamble or part headers before the body is refused. */
   headerCap: 8_192,
-  /** Live download links on one file. The list shows this many, newest first. */
+  /** Live download links on one file. */
   maxActiveLinks: 20,
 });
 
@@ -36,9 +34,9 @@ export const FILE_MEDIA_TYPES = Object.freeze([
 export type FileMediaType = (typeof FILE_MEDIA_TYPES)[number];
 
 export type FileProblem =
+  | "unavailable"
   | "too_big"
   | "too_many"
-  | "company"
   | "type"
   | "name"
   | "empty"

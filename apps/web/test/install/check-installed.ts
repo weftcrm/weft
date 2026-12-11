@@ -401,6 +401,55 @@ async function main(): Promise<void> {
     check(answer === 200, `sign-in adds a session again (answer ${answer})`);
     ok("after the owner's authorisation of a larger cap, growth and sign-in resume");
 
+    // Distinct Docker mounts force the real EXDEV path even when both
+    // named volumes use the same underlying disk.
+    const scratch = compose(
+      "exec",
+      "-T",
+      "app",
+      "node",
+      "--input-type=module",
+      "-e",
+      `
+      import assert from "node:assert/strict";
+      import { createHash, randomUUID } from "node:crypto";
+      import { link, readFile, unlink, utimes, writeFile } from "node:fs/promises";
+      import { fileObjectPath, publishStoredFile } from "@weft/core";
+      const root = process.env.WEFT_FILE_ROOT;
+      const company = process.env.WEFT_COMPANY_ID;
+      const bytes = Buffer.from("%PDF-1.4 ticker");
+      const sha = createHash("sha256").update(bytes).digest();
+      const temp = root + "/tmp/" + randomUUID();
+      const dest = fileObjectPath(root, company, sha);
+      const partial = dest + ".partial";
+      await assert.rejects(writeFile(root + "/outside-company", bytes), { code: "EACCES" });
+      await writeFile(temp, bytes);
+      await assert.rejects(link(temp, dest), { code: "EXDEV" });
+      assert.equal(await publishStoredFile(root, company, sha, temp), true);
+      assert.deepEqual(await readFile(dest), bytes);
+      await unlink(dest);
+      await writeFile(partial, bytes);
+      const old = new Date(Date.now() - 7_200_000);
+      await utimes(temp, old, old);
+      await utimes(partial, old, old);
+      console.log(JSON.stringify([temp, partial]));
+    `,
+    ).trim();
+    const [oldTemp, oldPartial] = JSON.parse(scratch) as [string, string];
+    compose("run", "--rm", "--no-deps", "-T", "retain", "node", "src/cli.ts", "retain", "--once");
+    compose(
+      "exec",
+      "-T",
+      "app",
+      "sh",
+      "-ec",
+      'test ! -e "$1" && test ! -e "$2"',
+      "sh",
+      oldTemp,
+      oldPartial,
+    );
+    ok("cross-volume publish and periodic cleanup work with scoped app storage");
+
     const archive = await createSite(business, COMPANY, owner, "Archivio");
     const contact = await createContact(business, COMPANY, owner, {
       kind: "person",

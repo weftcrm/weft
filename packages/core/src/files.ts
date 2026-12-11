@@ -5,7 +5,7 @@
 // live: the link is not a bearer token. The raw token is returned once, to
 // the caller, and is never written into an action, a fact or a log line.
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { constants, statSync } from "node:fs";
+import { constants, type Dir, statSync } from "node:fs";
 import {
   copyFile,
   type FileHandle,
@@ -13,7 +13,7 @@ import {
   lstat,
   mkdir,
   open,
-  readdir,
+  opendir,
   unlink,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -118,12 +118,65 @@ export function fileObjectPath(root: string, companyId: string, sha256: Buffer):
   const base = assertFileRoot(root);
   const company = companyId.toLowerCase();
   if (!UUID.test(company)) throw new FileStoreError();
+  if (sha256.length !== 32) throw new FileStoreError();
   const hex = sha256.toString("hex");
   if (!SHA256_HEX.test(hex)) throw new FileStoreError();
   const dest = path.resolve(base, company, hex);
   const prefix = base.endsWith(path.sep) ? base : base + path.sep;
   if (!dest.startsWith(prefix)) throw new FileStoreError();
   return dest;
+}
+
+/**
+ * On Linux, resolve each child through its open parent descriptor. A directory
+ * replaced by a symlink after opening cannot redirect an operation. On other
+ * hosts, check every component with O_NOFOLLOW before using the path.
+ */
+async function inDirectory<T>(
+  directory: string,
+  create: boolean,
+  work: (directory: string) => Promise<T>,
+): Promise<T> {
+  let target = assertFileRoot(directory);
+  if (process.platform === "darwin" && /^\/(tmp|var)(\/|$)/.test(target)) {
+    target = `/private${target}`;
+  }
+  const { root } = path.parse(target);
+  let current = root;
+  let handle: FileHandle | undefined;
+  try {
+    for (const component of target.slice(root.length).split(path.sep).filter(Boolean)) {
+      const child = path.join(current, component);
+      const flags = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
+      const next = await open(child, flags).catch(async (error: NodeJS.ErrnoException) => {
+        if (!create || error.code !== "ENOENT") throw error;
+        await mkdir(child).catch((failure: NodeJS.ErrnoException) => {
+          if (failure.code !== "EEXIST") throw failure;
+        });
+        return open(child, flags);
+      });
+      const previous = handle;
+      handle = next;
+      await previous?.close();
+      current = process.platform === "linux" ? `/proc/self/fd/${next.fd}` : child;
+    }
+    return await work(current);
+  } finally {
+    await handle?.close();
+  }
+}
+
+function withObject<T>(
+  root: string,
+  companyId: string,
+  sha256: Buffer,
+  create: boolean,
+  work: (object: string) => Promise<T>,
+): Promise<T> {
+  const object = fileObjectPath(root, companyId, sha256);
+  return inDirectory(path.dirname(object), create, (directory) =>
+    work(path.join(directory, path.basename(object))),
+  );
 }
 
 function requireUuid(value: string): string | null {
@@ -133,15 +186,19 @@ function requireUuid(value: string): string | null {
 
 function asBuffer(value: unknown): Buffer {
   if (Buffer.isBuffer(value)) return value;
-  if (value instanceof Uint8Array) return Buffer.from(value);
-  if (typeof value === "string" && value.startsWith("\\x"))
+  if (value instanceof Uint8Array && value.byteLength === 32) return Buffer.from(value);
+  if (typeof value === "string" && /^\\x[0-9a-f]{64}$/i.test(value))
     return Buffer.from(value.slice(2), "hex");
   return Buffer.alloc(0);
 }
 
 function asCount(value: unknown): number {
   const number =
-    typeof value === "number" ? value : typeof value === "string" ? Number(value) : Number.NaN;
+    typeof value === "number"
+      ? value
+      : typeof value === "string" && /^\d{1,15}$/.test(value)
+        ? Number(value)
+        : Number.NaN;
   if (!Number.isSafeInteger(number)) throw new FileInputError("malformed");
   return number;
 }
@@ -211,7 +268,6 @@ function fileRefusal(action: string, error: unknown): never {
   if (code === "WFD01" || code === "WFD02") throw new ActionDeniedError(action, "disk");
   if (code === "WFF01") throw new FileInputError("too_big");
   if (code === "WFF02") throw new FileInputError("too_many");
-  if (code === "WFF03") throw new FileInputError("company");
   if (code === "WFF04") throw new FileInputError("type");
   if (code === "WFF05") throw new FileInputError("links");
   if (code === "23505" || code === "22P02") throw new FileInputError("malformed");
@@ -220,8 +276,7 @@ function fileRefusal(action: string, error: unknown): never {
     if (message.includes("file_empty")) throw new FileInputError("empty");
     throw new FileInputError("malformed");
   }
-  if (code !== undefined) throw new FileInputError("malformed");
-  throw error;
+  throw new FileStoreError();
 }
 
 async function prove(client: pg.PoolClient, actor: PersonActor): Promise<void> {
@@ -240,6 +295,19 @@ async function prove(client: pg.PoolClient, actor: PersonActor): Promise<void> {
   if (person !== actor.id.toLowerCase()) throw new ActionDeniedError(FILE_ADDED_REF, "database");
 }
 
+async function publicationReady(client: pg.PoolClient): Promise<boolean> {
+  const result = await client.query<{ ready: boolean }>(
+    `select coalesce(pg_catalog.has_function_privilege(
+       pg_catalog.to_regprocedure('weft.contact_file_assert_read(uuid)'), 'EXECUTE'
+     ), false) as ready`,
+  );
+  return result.rows[0]?.ready === true;
+}
+
+export async function contactFilesAvailable(pool: pg.Pool, companyId: string): Promise<boolean> {
+  return withCompany(pool, companyId, publicationReady).catch(() => false);
+}
+
 /**
  * Proves the session, asks whether this person may attach a file to this
  * contact, and asks the disk cap, before any byte is written.
@@ -255,6 +323,8 @@ export async function assertUploadRoom(
   try {
     await withCompany(pool, companyId, async (client) => {
       await prove(client, actor);
+      if (!(await publicationReady(client))) throw new FileInputError("unavailable");
+      await client.query("select weft.contact_file_assert_read($1)", [contact]);
       await client.query("select weft.admit_person_action($1, $2, $3, $4)", [
         FILE_ADDED,
         1,
@@ -283,10 +353,8 @@ async function readList<Row extends pg.QueryResultRow>(
       const result = await client.query<Row>(statement, [contact]);
       return result.rows;
     });
-  } catch (error) {
-    const { code } = sqlError(error);
-    if (code !== undefined || error instanceof ActionDeniedError) return [];
-    throw error;
+  } catch {
+    return [];
   }
 }
 
@@ -393,19 +461,12 @@ export async function receiveContactUpload(
   const marker = Buffer.from(`--${boundary}`);
   const delim = Buffer.from(`\r\n--${boundary}`);
   const root = assertFileRoot(options.root);
-  try {
-    await sweepTempFiles(root);
-  } catch (error) {
-    storeFailure(error);
-  }
-  const tmp = path.resolve(root, "tmp");
-  const prefix = root.endsWith(path.sep) ? root : root + path.sep;
-  if (!tmp.startsWith(prefix)) throw new FileStoreError();
-  const tempPath = path.join(tmp, randomUUID());
+  const tmp = path.join(root, "tmp");
+  const name = randomUUID();
+  const tempPath = path.join(tmp, name);
   let handle: FileHandle;
   try {
-    await mkdir(tmp, { recursive: true });
-    handle = await open(tempPath, "wx");
+    handle = await inDirectory(tmp, true, (directory) => open(path.join(directory, name), "wx"));
   } catch (error) {
     storeFailure(error);
   }
@@ -593,9 +654,9 @@ export async function receiveContactUpload(
 }
 
 async function unlinkQuiet(file: string): Promise<void> {
-  await unlink(file).catch((error: NodeJS.ErrnoException) => {
-    if (error.code !== "ENOENT") throw error;
-  });
+  await inDirectory(path.dirname(file), false, (directory) =>
+    unlink(path.join(directory, path.basename(file))),
+  ).catch(() => undefined);
 }
 
 /**
@@ -609,37 +670,37 @@ export async function publishStoredFile(
   sha256: Buffer,
   tempPath: string,
 ): Promise<boolean> {
-  const dest = fileObjectPath(root, companyId, sha256);
   try {
-    await mkdir(path.dirname(dest), { recursive: true });
+    return await inDirectory(path.dirname(tempPath), false, (sourceDir) =>
+      withObject(root, companyId, sha256, true, async (dest) => {
+        const source = path.join(sourceDir, path.basename(tempPath));
+        if (!(await lstat(source)).isFile()) throw new FileStoreError();
+        try {
+          await link(source, dest);
+          return true;
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException).code;
+          if (code === "EEXIST" && (await lstat(dest)).isFile()) return false;
+          if (code !== "EXDEV") throw error;
+        }
+        const partial = `${dest}.${randomUUID()}.partial`;
+        try {
+          await copyFile(source, partial, constants.COPYFILE_EXCL);
+          await link(partial, dest);
+          return true;
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === "EEXIST" && (await lstat(dest)).isFile()) {
+            return false;
+          }
+          throw error;
+        } finally {
+          await unlink(partial).catch(() => undefined);
+        }
+      }),
+    );
   } catch (error) {
     storeFailure(error);
   }
-  try {
-    await link(tempPath, dest);
-    return true;
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === "EEXIST") return false;
-    if (code !== "EXDEV") throw new FileStoreError();
-  }
-  const partial = `${dest}.partial`;
-  let created = true;
-  try {
-    await copyFile(tempPath, partial);
-    try {
-      await link(partial, dest);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "EEXIST") created = false;
-      else throw new FileStoreError();
-    }
-  } catch (error) {
-    if (error instanceof FileStoreError) throw error;
-    throw new FileStoreError();
-  } finally {
-    await unlink(partial).catch(() => undefined);
-  }
-  return created;
 }
 
 function isMedia(value: string): value is FileMediaType {
@@ -657,7 +718,10 @@ export async function attachContactFile(
   root = fileRoot(),
 ): Promise<string> {
   const contact = requireUuid(contactId);
-  if (contact === null) throw new ActionDeniedError(FILE_ADDED_REF, "database");
+  if (contact === null) {
+    await unlinkQuiet(file.tempPath);
+    throw new ActionDeniedError(FILE_ADDED_REF, "database");
+  }
   if (file.sha256.length !== 32 || !isMedia(file.mediaType)) {
     await unlinkQuiet(file.tempPath);
     if (file.sha256.length !== 32) throw new FileInputError("malformed");
@@ -673,6 +737,8 @@ export async function attachContactFile(
   let byteSize: number;
   try {
     byteSize = asCount(file.byteSize);
+    if (byteSize > FILE_LIMITS.maxBytes) throw new FileInputError("too_big");
+    if (byteSize < 1) throw new FileInputError("empty");
   } catch (error) {
     await unlinkQuiet(file.tempPath);
     throw error;
@@ -710,31 +776,24 @@ export async function attachContactFile(
     await dropReceipt();
     fileRefusal(FILE_ADDED_REF, error);
   }
-  let created = false;
   try {
-    created = await publishStoredFile(root, companyId, file.sha256, file.tempPath);
-    await withCompany(runtime, companyId, (client) =>
-      client.query("select weft.file_publish($1)", [fileId]),
-    );
+    await withCompany(runtime, companyId, async (client) => {
+      const state = await holdPublication(client, fileId);
+      if (state === "published") return;
+      if (state !== "pending") throw new FileStoreError();
+      await publishStoredFile(root, companyId, file.sha256, file.tempPath);
+      await client.query("select weft.file_publish($1)", [fileId]);
+    });
   } catch (error) {
-    await unlinkQuiet(file.tempPath);
-    if (created) await unlinkQuiet(fileObjectPath(root, companyId, file.sha256));
+    // The commit response can be lost. Only a still-pending row is abandoned,
+    // and only the retention worker may unlink an unreferenced digest.
     await withCompany(runtime, companyId, (client) =>
       client.query("select weft.file_abandon($1)", [fileId]),
     ).catch(() => undefined);
-    if (
-      error instanceof FileStoreError ||
-      error instanceof FileInputError ||
-      error instanceof ActionDeniedError ||
-      error instanceof DiskCapReachedError
-    ) {
-      throw error;
-    }
-    const errno = (error as NodeJS.ErrnoException).code;
-    if (typeof errno === "string" && /^E[A-Z0-9]+$/.test(errno)) throw new FileStoreError();
     fileRefusal(FILE_ADDED_REF, error);
+  } finally {
+    await unlinkQuiet(file.tempPath);
   }
-  await unlinkQuiet(file.tempPath);
   return fileId;
 }
 
@@ -904,10 +963,11 @@ export async function openContactFileDownload(
   if (byteSize < 1 || byteSize > FILE_LIMITS.maxBytes) return undefined;
   const sha = asBuffer(row.sha256);
   if (sha.length !== 32) return undefined;
-  const objectPath = fileObjectPath(root, companyId, sha);
   let handle: FileHandle;
   try {
-    handle = await open(objectPath, constants.O_RDONLY | constants.O_NOFOLLOW);
+    handle = await withObject(root, companyId, sha, false, (object) =>
+      open(object, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK),
+    );
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     if (code === "ENOENT" || code === "ELOOP" || code === "ENOTDIR") return undefined;
@@ -935,121 +995,167 @@ export async function openContactFileDownload(
   };
 }
 
-async function sweepTempFiles(root: string): Promise<void> {
-  const base = assertFileRoot(root);
-  const tmp = path.resolve(base, "tmp");
-  let names: string[];
+/** One cursor per namespace, so a busy directory cannot hide later entries. */
+const scratchScans = new Map<string, Dir>();
+const activeScans = new Set<string>();
+const PARTIAL = /^[0-9a-f]{64}(?:\.[0-9a-f-]{36})?\.partial$/;
+
+async function sweepScratch(directory: string, names: RegExp): Promise<void> {
+  if (activeScans.has(directory)) return;
+  activeScans.add(directory);
   try {
-    names = await readdir(tmp);
+    await inDirectory(directory, false, async (anchored) => {
+      let scan = scratchScans.get(directory);
+      if (scan === undefined) {
+        if (scratchScans.size >= 2) {
+          const oldest = [...scratchScans].find(([name]) => !activeScans.has(name));
+          if (oldest !== undefined) {
+            scratchScans.delete(oldest[0]);
+            await oldest[1].close();
+          }
+        }
+        scan = await opendir(anchored);
+        scratchScans.set(directory, scan);
+      }
+      const cutoff = Date.now() - TEMP_MAX_AGE_MS;
+      for (let scanned = 0; scanned < FILE_LIMITS.sweepBatch; scanned += 1) {
+        const entry = await scan.read();
+        if (entry === null) {
+          scratchScans.delete(directory);
+          await scan.close();
+          return;
+        }
+        if (!entry.isFile() || !names.test(entry.name)) continue;
+        const full = path.join(anchored, entry.name);
+        try {
+          const info = await lstat(full);
+          if (info.isFile() && info.mtimeMs <= cutoff) await unlink(full);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+            console.error("weft worker: a scratch file could not be removed");
+          }
+        }
+      }
+    });
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
-    throw error;
-  }
-  const cutoff = Date.now() - TEMP_MAX_AGE_MS;
-  let removed = 0;
-  for (const name of names) {
-    if (removed >= FILE_LIMITS.sweepBatch) return;
-    if (!UUID.test(name)) continue;
-    const full = path.resolve(tmp, name);
-    if (path.dirname(full) !== path.resolve(tmp)) continue;
-    try {
-      const info = await lstat(full);
-      if (!info.isFile() || info.mtimeMs > cutoff) continue;
-      await unlink(full);
-      removed += 1;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
-      throw error;
-    }
+    const scan = scratchScans.get(directory);
+    scratchScans.delete(directory);
+    await scan?.close().catch(() => undefined);
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  } finally {
+    activeScans.delete(directory);
   }
 }
 
-/**
- * Deletes expired file bytes, at most one batch, and temporary uploads older
- * than an hour. Unlink runs inside the transaction that holds the drop: if a
- * later hash fails, the transaction puts the tombstone back and the next pass
- * treats a missing file as already gone.
- */
+async function holdPublication(client: pg.PoolClient, id: string): Promise<string | null> {
+  const result = await client.query<{ state: string | null }>(
+    "select weft.file_publish_hold($1) as state",
+    [id],
+  );
+  return result.rows[0]?.state ?? null;
+}
+
+/** Each draft and tombstone gets its own transaction and digest lock. */
 export async function sweepStoredFiles(
   pool: pg.Pool,
   companyId: string,
   root = fileRoot(),
 ): Promise<void> {
-  await sweepTempFiles(root);
-  await withCompany(pool, companyId, async (client) => {
+  const base = assertFileRoot(root);
+  const company = requireUuid(companyId);
+  if (company === null) throw new FileStoreError();
+  const scratch = await Promise.allSettled([
+    sweepScratch(path.join(base, "tmp"), UUID),
+    sweepScratch(path.join(/* turbopackIgnore: true */ base, company), PARTIAL),
+  ]);
+  const batch = FILE_LIMITS.sweepBatch;
+  const work = await withCompany(pool, company, async (client) => {
     const ready = await client.query<{ ok: boolean }>(
       "select to_regprocedure('weft.file_reap(integer)') is not null as ok",
     );
-    if (ready.rows[0]?.ok !== true) return;
-    await client.query("select weft.file_prune_uploads($1)", [FILE_LIMITS.sweepBatch]);
-    const unpublished = await client.query<{
+    if (ready.rows[0]?.ok !== true) return undefined;
+    await client.query("select weft.file_prune_uploads($1)", [batch]);
+    await client.query("select weft.file_prune_capabilities($1)", [batch]);
+    const drafts = await client.query<{
       id: string;
       sha256: unknown;
       byte_size: unknown;
       added_at: Date;
-    }>("select id, sha256, byte_size, added_at from weft.file_unpublished($1)", [
-      FILE_LIMITS.sweepBatch,
-    ]);
-    const staleBefore = Date.now() - TEMP_MAX_AGE_MS;
-    for (const item of unpublished.rows) {
-      const sha = asBuffer(item.sha256);
-      let readyBytes = false;
-      if (sha.length === 32) {
-        try {
-          const info = await lstat(fileObjectPath(root, companyId, sha));
-          const size = asCount(item.byte_size);
-          readyBytes = info.isFile() && !info.isSymbolicLink() && info.size === size;
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-        }
-      }
-      const added = item.added_at instanceof Date ? item.added_at.getTime() : Number.NaN;
-      if (!readyBytes && !(Number.isFinite(added) && added <= staleBefore)) continue;
-      if (readyBytes) {
-        await client.query("savepoint file_publish_one");
-        try {
-          await client.query("select weft.file_publish($1)", [item.id]);
-          await client.query("release savepoint file_publish_one");
-          continue;
-        } catch (error) {
-          await client.query("rollback to savepoint file_publish_one");
-          const { code } = sqlError(error);
-          if (code !== "WFF02" && code !== "WFF03") throw error;
-        }
-      }
-      await client.query("select weft.file_abandon($1)", [item.id]);
-    }
-    await client.query("select weft.file_prune_capabilities($1)", [FILE_LIMITS.sweepBatch]);
-    const pending = await client.query<{ sha256: unknown }>(
-      "select file_pending_drops as sha256 from weft.file_pending_drops($1)",
-      [FILE_LIMITS.sweepBatch],
-    );
-    const reaped = await client.query<{ sha256: unknown }>(
-      "select file_reap as sha256 from weft.file_reap($1)",
-      [FILE_LIMITS.sweepBatch],
-    );
-    const hashes = new Map<string, Buffer>();
-    for (const row of [...pending.rows, ...reaped.rows]) {
-      const sha = asBuffer(row.sha256);
-      if (sha.length === 32) hashes.set(sha.toString("hex"), sha);
-    }
-    for (const sha of hashes.values()) {
-      const held = await client.query<{ held: boolean }>("select weft.file_drop_hold($1) as held", [
-        sha,
-      ]);
-      if (held.rows[0]?.held !== true) continue;
-      const objectPath = fileObjectPath(root, companyId, sha);
-      try {
-        const info = await lstat(objectPath);
-        if (info.isSymbolicLink() || info.isFile()) await unlink(objectPath);
-        else throw new FileStoreError();
-      } catch (error) {
-        if (error instanceof FileStoreError) throw error;
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-      }
-      await client.query("select weft.file_drop_done($1)", [sha]);
-    }
+    }>("select id, sha256, byte_size, added_at from weft.file_unpublished($1)", [batch]);
+    await client.query("select weft.file_reap($1)", [batch]);
+    return drafts.rows;
   });
+  if (work === undefined) return;
+  let failed = scratch.some((result) => result.status === "rejected");
+  const staleBefore = Date.now() - TEMP_MAX_AGE_MS;
+  for (const item of work) {
+    try {
+      await withCompany(pool, company, async (client) => {
+        if ((await holdPublication(client, item.id)) !== "pending") return;
+        const sha = asBuffer(item.sha256);
+        let readyBytes = false;
+        try {
+          readyBytes = await withObject(base, company, sha, false, async (object) => {
+            const info = await lstat(object);
+            return info.isFile() && info.size === asCount(item.byte_size);
+          });
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ENOENT") failed = true;
+        }
+        if (readyBytes) {
+          await client.query("select weft.file_publish($1)", [item.id]);
+        } else if (item.added_at instanceof Date && item.added_at.getTime() <= staleBefore) {
+          await client.query("select weft.file_abandon($1)", [item.id]);
+        }
+      });
+    } catch (error) {
+      const { code } = sqlError(error);
+      if (code === "WFF02") {
+        await withCompany(pool, company, (client) =>
+          client.query("select weft.file_abandon($1)", [item.id]),
+        ).catch(() => {
+          failed = true;
+        });
+      } else {
+        failed = true;
+      }
+    }
+  }
+  const pending = await withCompany(pool, company, (client) =>
+    client.query<{ sha256: unknown }>(
+      "select file_pending_drops as sha256 from weft.file_pending_drops($1)",
+      [batch],
+    ),
+  );
+  for (const row of pending.rows) {
+    const sha = asBuffer(row.sha256);
+    try {
+      await withCompany(pool, company, async (client) => {
+        const held = await client.query<{ held: boolean }>(
+          "select weft.file_drop_hold($1) as held",
+          [sha],
+        );
+        if (held.rows[0]?.held !== true) return;
+        try {
+          await withObject(base, company, sha, false, async (object) => {
+            const info = await lstat(object);
+            if (!info.isSymbolicLink() && !info.isFile()) throw new FileStoreError();
+            await unlink(object);
+          });
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+            failed = true;
+            await client.query("select weft.file_drop_retry($1)", [sha]);
+            return;
+          }
+        }
+        await client.query("select weft.file_drop_done($1)", [sha]);
+      });
+    } catch {
+      failed = true;
+    }
+  }
+  if (failed) throw new FileStoreError();
 }
 
 export type { FileProblem };

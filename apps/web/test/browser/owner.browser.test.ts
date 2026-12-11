@@ -940,6 +940,24 @@ test.describe("auth acceptance gate in a real browser", () => {
         }
       }
 
+      for (const path of [
+        "/contacts/11111111-1111-4111-8111-111111111111/files",
+        "/files/c/download",
+      ]) {
+        for (const method of ["GET", "HEAD", "OPTIONS", "PUT", "PATCH", "DELETE", "PROPFIND"]) {
+          const direct = await send(path, { method }, undefined);
+          expect(direct.status, `${method} ${path} bypassing the edge`).toBe(403);
+          expect(direct.headers.get("cache-control")).toBe("no-store");
+          expect(await direct.text()).toBe("");
+          const through = await send(path, { method }, secret);
+          expect(through.status, `${method} ${path} through the edge`).toBe(405);
+          expect(through.headers.get("allow")).toBe("POST");
+          expect(through.headers.get("cache-control")).toBe("no-store");
+          expect(await through.text()).toBe("");
+        }
+        expect((await send(path, { method: "POST" }, undefined)).status).toBe(403);
+      }
+
       // Requests that bypass the edge, naming a client's address, never reach
       // Better Auth: none is answered by its rate limit (429), and they spend
       // none of that address's budget (three sign-ins in ten seconds).
@@ -1803,10 +1821,11 @@ test.describe("contacts in a real browser", () => {
     await page.goto("/contacts");
     await page.getByRole("link", { name: "Anna", exact: true }).click();
     const files = page.getByRole("region", { name: "File" });
+    const pdf = Buffer.from("%PDF-1.4\n% weft browser\n");
     await files.locator("#contact-file").setInputFiles({
-      name: "scheda.pdf",
+      name: "scheda città.pdf",
       mimeType: "application/pdf",
-      buffer: Buffer.from("%PDF-1.4\n% weft browser\n"),
+      buffer: pdf,
     });
     await files.getByRole("button", { name: "Allega il file" }).click();
     await expect(files.getByText("Il file è stato allegato.", { exact: true })).toBeVisible();
@@ -1863,9 +1882,12 @@ test.describe("contacts in a real browser", () => {
     if (stream === null) throw new Error("download status 200 pdf missing");
     const chunks: Buffer[] = [];
     for await (const chunk of stream) chunks.push(Buffer.from(chunk));
-    expect(Buffer.concat(chunks).subarray(0, 4).toString("utf8")).toBe("%PDF");
-    expect(downloaded.headers()["content-type"] ?? "").toContain("application/pdf");
-    expect((downloaded.headers()["content-disposition"] ?? "").startsWith("attachment")).toBe(true);
+    expect(Buffer.concat(chunks)).toEqual(pdf);
+    expect(downloaded.headers()["content-type"]).toBe("application/pdf");
+    expect(downloaded.headers()["content-length"]).toBe(String(pdf.length));
+    expect(downloaded.headers()["content-disposition"]).toBe(
+      `attachment; filename="scheda citt_.pdf"; filename*=UTF-8''scheda%20citt%C3%A0.pdf`,
+    );
     expect(downloaded.headers()["x-content-type-options"]).toBe("nosniff");
 
     if (marcoState === undefined) throw new Error("Missing owner session fixture");
@@ -1888,8 +1910,29 @@ test.describe("contacts in a real browser", () => {
     const pendingRevoked = postedDownload();
     await page.getByRole("button", { name: "Scarica", exact: true }).click();
     const refused = await pendingRevoked;
-    expect(refused.status()).toBe(404);
-    expect(await refused.text()).toBe("Not found.");
+    const absent = await page.request.post("/files/c/download", {
+      headers: { origin: new URL(contactUrl).origin },
+      form: {
+        contact: contactId,
+        file: "22222222-2222-4222-8222-222222222222",
+        token: "A".repeat(43),
+      },
+    });
+    const representation = async (response: {
+      status(): number;
+      headers(): Record<string, string>;
+      body(): Promise<Buffer>;
+    }) => {
+      const headers = { ...response.headers() };
+      for (const header of ["date", "connection", "keep-alive", "transfer-encoding"]) {
+        delete headers[header];
+      }
+      return { status: response.status(), headers, body: await response.body() };
+    };
+    const missing = await representation(absent);
+    expect(missing.status).toBe(404);
+    expect(missing.body.toString("utf8")).toBe("Not found.");
+    expect(await representation(refused)).toEqual(missing);
 
     const openedAgain = await page.evaluate(() => {
       const stored = sessionStorage.getItem("weft-file-href");
@@ -1903,8 +1946,7 @@ test.describe("contacts in a real browser", () => {
     const pendingSignedOut = postedDownload();
     await page.getByRole("button", { name: "Scarica", exact: true }).click();
     const signedOut = await pendingSignedOut;
-    expect(signedOut.status()).toBe(404);
-    expect(await signedOut.text()).toBe("Not found.");
+    expect(await representation(signedOut)).toEqual(missing);
 
     await page.context().addCookies(giuliaState.cookies);
     await page.goto(contactUrl);

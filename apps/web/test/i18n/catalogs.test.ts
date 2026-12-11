@@ -24,7 +24,7 @@ describe("translation catalogs", () => {
       for (const [key, text] of Object.entries(CATALOGS[locale])) {
         expect(typeof text === "string" && text.trim() !== "", `${locale}: ${key}`).toBe(true);
       }
-      for (const key of ["contacts.error.file_company", "contacts.error.file_links"] as const) {
+      for (const key of ["contacts.error.file_count", "contacts.error.file_links"] as const) {
         expect(CATALOGS[locale][key], `${locale}: ${key}`).not.toMatch(/\d/);
       }
     }

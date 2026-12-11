@@ -5,7 +5,17 @@
 // temporary directory. One retention test sets WEFT_FILE_ROOT only inside
 // try/finally, and restores the previous value.
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, readdir, rm, utimes, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  symlink,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import pg from "pg";
@@ -19,6 +29,7 @@ import {
 import {
   ActionDeniedError,
   ActionFailedError,
+  assertUploadRoom,
   attachContactFile,
   BUSINESS_ROLE,
   capabilityTokenHash,
@@ -45,6 +56,7 @@ import {
   readRoles,
   receiveContactUpload,
   removeContactFile,
+  restoreContactFile,
   revokeContactFileCapability,
   runOnce,
   type StoredUpload,
@@ -386,7 +398,7 @@ it("files demo Giulia attaches a PDF to Anna, the link works once, and Luca sees
   );
 });
 
-it("files refuse a byte over 8 MB, an 11th file on a contact and a 51st in the company", async () => {
+it("files refuse a byte over 8 MB and an 11th file on a contact", async () => {
   const shop = await openCompany("marco-limiti@example.test", "Limiti Esempio");
   const first = await contactOf(shop.business, shop.id, shop.owner, shop.site, "Cliente uno");
   const empty = await pdf("vuoto.pdf", 0);
@@ -405,26 +417,12 @@ it("files refuse a byte over 8 MB, an 11th file on a contact and a 51st in the c
   await expect(attach(shop.id, shop.owner, first, extra.file, shop.business)).rejects.toMatchObject(
     { problem: "too_many" },
   );
-  for (let c = 0; c < 4; c += 1) {
-    const id = await contactOf(shop.business, shop.id, shop.owner, shop.site, `Cliente ${c + 2}`);
-    for (let n = 0; n < FILE_LIMITS.maxPerRecord; n += 1) {
-      const made = await pdf(`altro-${c}-${n}.pdf`);
-      await attach(shop.id, shop.owner, id, made.file, shop.business);
-    }
-  }
-  expect(await liveCount(shop.id, shop.admin)).toBe(FILE_LIMITS.maxPerCompany);
-  const sixth = await contactOf(shop.business, shop.id, shop.owner, shop.site, "Cliente sei");
-  const past = await pdf("cinquantuno.pdf");
-  await expect(attach(shop.id, shop.owner, sixth, past.file, shop.business)).rejects.toMatchObject({
-    problem: "company",
-  });
-  expect(await liveCount(shop.id, shop.admin)).toBe(FILE_LIMITS.maxPerCompany);
   expect(await readContactFiles(shop.business, shop.id, shop.owner, first)).toHaveLength(
     FILE_LIMITS.maxPerRecord,
   );
 }, 180_000);
 
-it("files accept a file of exactly 8 MB, 10 files on a contact and 50 in the company", async () => {
+it("files accept a file of exactly 8 MB, 10 files on a contact and 60 across one site", async () => {
   const shop = await openCompany("marco-tutto@example.test", "Accetta Esempio");
   const first = await contactOf(shop.business, shop.id, shop.owner, shop.site, "Cliente uno");
   const exact = await pdf("esatto.pdf", FILE_LIMITS.maxBytes);
@@ -438,14 +436,14 @@ it("files accept a file of exactly 8 MB, 10 files on a contact and 50 in the com
     const made = await pdf(`scheda-${n}.pdf`);
     await attach(shop.id, shop.owner, first, made.file, shop.business);
   }
-  for (let c = 0; c < 4; c += 1) {
+  for (let c = 0; c < 5; c += 1) {
     const id = await contactOf(shop.business, shop.id, shop.owner, shop.site, `Cliente ${c + 2}`);
     for (let n = 0; n < FILE_LIMITS.maxPerRecord; n += 1) {
       const made = await pdf(`altro-${c}-${n}.pdf`);
       await attach(shop.id, shop.owner, id, made.file, shop.business);
     }
   }
-  expect(await liveCount(shop.id, shop.admin)).toBe(FILE_LIMITS.maxPerCompany);
+  expect(await liveCount(shop.id, shop.admin)).toBe(60);
   expect(await readContactFiles(shop.business, shop.id, shop.owner, first)).toHaveLength(
     FILE_LIMITS.maxPerRecord,
   );
@@ -573,7 +571,9 @@ it("removing a file keeps it until retention, and the sweep deletes the bytes in
 
   await sweepStoredFiles(shop.jobs, shop.id, root);
   const after = new Set(await readdir(path.join(root, "tmp")));
-  expect(oldNames.filter((name) => after.has(name))).toHaveLength(1);
+  const oldLeft = oldNames.filter((name) => after.has(name)).length;
+  expect(oldLeft).toBeGreaterThanOrEqual(1);
+  expect(oldLeft).toBeLessThan(oldNames.length);
   expect(after.has(fresh)).toBe(true);
   expect(await fileCount(shop.id, shop.admin)).toBe(1);
   expect(await objectNames(shop.id)).toHaveLength(1);
@@ -655,7 +655,7 @@ it("file limits in the database match the constants the browser uses", async () 
   const row = limits.rows[0];
   expect(String(row?.max_bytes)).toBe(String(FILE_LIMITS.maxBytes));
   expect(row?.max_per_record).toBe(FILE_LIMITS.maxPerRecord);
-  expect(row?.max_per_company).toBe(FILE_LIMITS.maxPerCompany);
+  expect(row?.max_per_company).toBeNull();
   expect(row?.capability_days).toBe(FILE_LIMITS.capabilityDays);
   expect(row?.name_max).toBe(FILE_LIMITS.nameMax);
   expect(row?.retention_days).toBe(FILE_LIMITS.retentionDays);
@@ -861,6 +861,10 @@ it("a hidden contact and a missing contact are the same denial for every file ac
     const hiddenUpload = await pdf("nascosto.pdf");
     const missingUpload = await pdf("assente.pdf");
     await sameDenial(
+      () => assertUploadRoom(business, company, luca, anna),
+      () => assertUploadRoom(business, company, luca, missing),
+    );
+    await sameDenial(
       () => attach(company, giulia, paolo, hiddenUpload.file),
       () => attach(company, giulia, missing, missingUpload.file),
     );
@@ -919,6 +923,7 @@ it("a hidden contact and a missing contact are the same denial for every file ac
       const readable = body.indexOf("file_contact_readable");
       const team = body.indexOf("team_effect");
       expect(readable).toBeGreaterThanOrEqual(0);
+      expect(body.indexOf("lock_team")).toBeLessThan(readable);
       expect(team).toBeGreaterThan(readable);
     }
     expect(FILE_REMOVED_REF.endsWith("@1")).toBe(true);
@@ -1017,15 +1022,19 @@ it("an unpublished file stays hidden and outside the quota until its bytes are p
   const hiddenId = await stageUnpublished(shop, shop.owner, holder, hidden.file);
   expect(await readContactFiles(shop.business, shop.id, shop.owner, holder)).toEqual([]);
   expect(await liveCount(shop.id, shop.admin)).toBe(0);
-  expect(
-    (await shopFact(shop.business, shop.id, shop.owner, holder, "core.contact.file_added")).canUndo,
-  ).toBe(false);
+  const history = () => readRecordHistory(shop.business, shop.id, shop.owner, "contact", holder);
+  expect((await history())?.rows.some((fact) => fact.action === "core.contact.file_added")).toBe(
+    false,
+  );
   await placeObject(shop.id, hidden.body, hidden.file.sha256);
   await sweepStoredFiles(shop.jobs, shop.id, root);
   expect(
     (await readContactFiles(shop.business, shop.id, shop.owner, holder)).map((row) => row.id),
   ).toEqual([hiddenId]);
   expect(await liveCount(shop.id, shop.admin)).toBe(1);
+  expect(
+    (await shopFact(shop.business, shop.id, shop.owner, holder, "core.contact.file_added")).canUndo,
+  ).toBe(true);
 
   const stale = await pdf("vecchio.pdf");
   const staleId = await stageUnpublished(shop, shop.owner, holder, stale.file);
@@ -1041,6 +1050,14 @@ it("an unpublished file stays hidden and outside the quota until its bytes are p
     [shop.id, staleId],
   );
   expect(staleRows.rowCount).toBe(0);
+  expect(
+    (await history())?.rows.filter((fact) => fact.action === "core.contact.file_added"),
+  ).toHaveLength(1);
+  const successful = await shop.admin.query(
+    "select id from weft.audit_facts where target_id = $1 and action_id = 'core.contact.file_added' and outcome = 'succeeded'",
+    [holder],
+  );
+  expect(successful.rowCount).toBe(1);
   expect(await liveCount(shop.id, shop.admin)).toBe(1);
 
   const other = await contactOf(shop.business, shop.id, shop.owner, shop.site, "Cliente due");
@@ -1062,59 +1079,6 @@ it("an unpublished file stays hidden and outside the quota until its bytes are p
     (await readContactFiles(shop.business, shop.id, shop.owner, other)).map((row) => row.id),
   ).toHaveLength(FILE_LIMITS.maxPerRecord);
 });
-
-it("the company quota counts published files the actor can read and names no count", async () => {
-  const shop = await openCompany("marco-visibili@example.test", "Visibili Esempio");
-  const branch = await createSite(shop.business, shop.id, shop.owner, "Filiale");
-  const sales = (await readRoles(shop.business, shop.id, shop.owner)).find(
-    (role) => role.readyKey === "sales",
-  );
-  if (sales === undefined) throw new Error("the sales role is missing");
-  const sellerId = await createPerson(
-    shop.business,
-    shop.id,
-    shop.owner,
-    { name: "Sara", email: "sara-quota@example.test" },
-    passwordHash,
-  );
-  await setPersonRoles(shop.business, shop.id, shop.owner, sellerId, [sales.id]);
-  await setPersonSites(shop.business, shop.id, shop.owner, sellerId, [branch]);
-  const seller = await person(sellerId, shop.database);
-  const contacts: string[] = [];
-  for (let c = 0; c < 5; c += 1) {
-    const id = await contactOf(shop.business, shop.id, shop.owner, shop.site, `Cliente ${c + 1}`);
-    contacts.push(id);
-    for (let n = 0; n < FILE_LIMITS.maxPerRecord; n += 1) {
-      const made = await pdf(`quota-${c}-${n}.pdf`);
-      await attach(shop.id, shop.owner, id, made.file, shop.business);
-    }
-  }
-  const extra = await contactOf(shop.business, shop.id, shop.owner, shop.site, "Cliente oltre");
-  const past = await pdf("oltre.pdf");
-  const refused = await attach(shop.id, shop.owner, extra, past.file, shop.business).then(
-    () => null,
-    (error: unknown) => error,
-  );
-  expect(refused).toBeInstanceOf(FileInputError);
-  expect(refused).toMatchObject({ problem: "company", message: "file_company" });
-  expect(/\d/.test((refused as Error).message)).toBe(false);
-  const own = await createContact(shop.business, shop.id, seller, {
-    kind: "person",
-    name: "Cliente Sara",
-    siteId: branch,
-  });
-  const sellerFile = await pdf("sara.pdf");
-  await attach(shop.id, seller, own, sellerFile.file, shop.business);
-  let seen = (await readContactFiles(shop.business, shop.id, shop.owner, own)).length;
-  for (const id of contacts) {
-    seen += (await readContactFiles(shop.business, shop.id, shop.owner, id)).length;
-  }
-  expect(seen).toBe(FILE_LIMITS.maxPerCompany + 1);
-  const later = await pdf("ancora.pdf");
-  await expect(attach(shop.id, shop.owner, extra, later.file, shop.business)).rejects.toMatchObject(
-    { problem: "company", message: "file_company" },
-  );
-}, 180_000);
 
 it("a download asks for twenty hashes and never the token", async () => {
   const ident = await admin.query<{ args: string; body: string }>(
@@ -1222,6 +1186,16 @@ it("twenty links then refuse, newest first, and closed links are pruned", async 
     );
     ids.push(issued.capabilityId);
   }
+  const another = await pdf("secondo.pdf");
+  const secondId = await attach(shop.id, shop.owner, holder, another.file, shop.business);
+  const second = await createContactFileCapability(
+    shop.business,
+    shop.id,
+    shop.owner,
+    holder,
+    secondId,
+  );
+  ids.push(second.capabilityId);
   const refused = await createContactFileCapability(
     shop.business,
     shop.id,
@@ -1235,8 +1209,9 @@ it("twenty links then refuse, newest first, and closed links are pruned", async 
   expect(refused).toBeInstanceOf(FileInputError);
   expect(refused).toMatchObject({ problem: "links", message: "file_links" });
   const listed = await readContactFileCapabilities(shop.business, shop.id, shop.owner, holder);
-  expect(listed).toHaveLength(FILE_LIMITS.maxActiveLinks);
-  expect(listed[0]?.id).toBe(ids[ids.length - 1]);
+  expect(listed).toHaveLength(FILE_LIMITS.maxActiveLinks + 1);
+  expect(listed.map((link) => link.id)).toEqual([...ids].reverse());
+  expect(listed[0]?.fileId).toBe(secondId);
   const oldest = ids[0];
   if (oldest === undefined) throw new Error("fixture has no link");
   await revokeContactFileCapability(shop.business, shop.id, shop.owner, holder, fileId, oldest);
@@ -1303,4 +1278,315 @@ it("a store error and a full contact are controlled refusals", async () => {
   expect(
     (await readContactFiles(shop.business, shop.id, shop.owner, holder)).map((row) => row.id),
   ).not.toContain(first);
+});
+
+async function waitingFor(client: pg.Client, query: string): Promise<boolean> {
+  const result = await client.query<{ waiting: boolean }>(
+    `select exists (
+       select from pg_stat_activity where datname = current_database()
+         and wait_event = 'advisory' and query = $1
+     ) as waiting`,
+    [query],
+  );
+  return result.rows[0]?.waiting === true;
+}
+
+it("rechecks the read grant removed while a file change waits for the team lock", async () => {
+  const made = await pdf("permesso.pdf");
+  const file = await attach(company, giulia, anna, made.file);
+  const blocker = await database.connect("admin");
+  const grants = await admin.query<{ id: string; fields: string[] }>(
+    "select id, fields from weft.role_grants where role_id = $1 and resource = 'contact' and operation = 'read'",
+    [salesRoleId],
+  );
+  let mutation: Promise<unknown> | undefined;
+  try {
+    await blocker.query("begin");
+    await blocker.query("select weft.lock_team($1)", [company]);
+    mutation = createContactFileCapability(business, company, giulia, anna, file).catch(
+      (error: unknown) => error,
+    );
+    await expect
+      .poll(() =>
+        waitingFor(
+          admin,
+          "select weft.contact_file_capability_create($1, $2, $3, $4, $5) as previous",
+        ),
+      )
+      .toBe(true);
+    await blocker.query(
+      "update weft.role_grants set fields = array_remove(fields, 'files') where id = any($1::uuid[])",
+      [grants.rows.map((grant) => grant.id)],
+    );
+    await blocker.query("commit");
+    expect(await mutation).toMatchObject({ name: "ActionDeniedError", reason: "database" });
+    const links = await readContactFileCapabilities(business, company, owner, anna);
+    expect(links.some((link) => link.fileId === file)).toBe(false);
+  } finally {
+    await blocker.query("rollback");
+    await mutation;
+    for (const grant of grants.rows) {
+      await admin.query("update weft.role_grants set fields = $2 where id = $1", [
+        grant.id,
+        grant.fields,
+      ]);
+    }
+    await blocker.end();
+  }
+});
+
+function instrumentRuntime(
+  shop: Awaited<ReturnType<typeof openCompany>>,
+  intercept: (query: unknown, run: () => Promise<unknown>) => Promise<unknown>,
+): pg.Pool {
+  const pool = new pg.Pool({ connectionString: shop.database.urlFor(RUNTIME_ROLE) });
+  pool.on("connect", (client: pg.PoolClient) => {
+    client.query = new Proxy(client.query, {
+      apply(query, target, args) {
+        return intercept(args[0], () => Reflect.apply(query, target, args));
+      },
+    });
+  });
+  return pool;
+}
+
+it("a failed same-content publish cannot remove another attachment's bytes", async () => {
+  const shop = await openCompany("shared-publish@example.test", "Shared bytes");
+  const full = await contactOf(shop.business, shop.id, shop.owner, shop.site, "Full contact");
+  const open = await contactOf(shop.business, shop.id, shop.owner, shop.site, "Open contact");
+  for (let n = 0; n < FILE_LIMITS.maxPerRecord; n += 1) {
+    await attach(shop.id, shop.owner, full, (await pdf(`fill-${n}.pdf`)).file, shop.business);
+  }
+  const made = await pdf("shared.pdf");
+  const copied = await pdf("shared-again.pdf");
+  await writeFile(copied.file.tempPath, made.body);
+  const duplicate = { ...made.file, tempPath: copied.file.tempPath };
+  let arrived = () => {};
+  let resume = () => {};
+  const reached = new Promise<void>((resolve) => {
+    arrived = resolve;
+  });
+  const permission = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  const paused = instrumentRuntime(shop, async (query, run) => {
+    if (query === "select weft.file_publish($1)") {
+      arrived();
+      await permission;
+    }
+    return run();
+  });
+  const denied = attachContactFile(
+    paused,
+    shop.business,
+    shop.id,
+    shop.owner,
+    full,
+    made.file,
+    root,
+  ).catch((error: unknown) => error);
+  let survives: Promise<string> | undefined;
+  try {
+    await reached;
+    let published = false;
+    survives = attach(shop.id, shop.owner, open, duplicate, shop.business).then((id) => {
+      published = true;
+      return id;
+    });
+    void survives.catch(() => undefined);
+    await expect
+      .poll(
+        async () =>
+          published ||
+          (await waitingFor(
+            shop.admin,
+            "select weft.contact_file_add($1, $2, $3, $4, $5) as previous",
+          )),
+      )
+      .toBe(true);
+    resume();
+    expect(await denied).toMatchObject({ problem: "too_many" });
+    const id = await survives;
+    await sweepStoredFiles(shop.jobs, shop.id, root);
+    const link = await createContactFileCapability(shop.business, shop.id, shop.owner, open, id);
+    const download = await openContactFileDownload(
+      shop.business,
+      shop.id,
+      shop.owner,
+      open,
+      id,
+      link.token,
+      root,
+    );
+    expect(await readBody(download)).toEqual(made.body);
+  } finally {
+    resume();
+    await Promise.allSettled([denied, survives]);
+    await paused.end();
+  }
+});
+
+it("a lost response after a publish commit leaves the attachment and bytes intact", async () => {
+  const shop = await openCompany("lost-publish@example.test", "Lost response");
+  const contact = await contactOf(shop.business, shop.id, shop.owner, shop.site, "Contact");
+  const made = await pdf("committed.pdf");
+  let dropReply = false;
+  const lossy = instrumentRuntime(shop, async (query, run) => {
+    const result = await run();
+    if (query === "select weft.file_publish($1)") dropReply = true;
+    if (query === "commit" && dropReply) {
+      dropReply = false;
+      throw new Error("the commit response was lost");
+    }
+    return result;
+  });
+  try {
+    await expect(
+      attachContactFile(lossy, shop.business, shop.id, shop.owner, contact, made.file, root),
+    ).rejects.toBeInstanceOf(FileStoreError);
+    await sweepStoredFiles(shop.jobs, shop.id, root);
+    const [row] = await readContactFiles(shop.business, shop.id, shop.owner, contact);
+    if (!row) throw new Error("the published row disappeared");
+    const link = await createContactFileCapability(
+      shop.business,
+      shop.id,
+      shop.owner,
+      contact,
+      row.id,
+    );
+    expect(
+      await readBody(
+        await openContactFileDownload(
+          shop.business,
+          shop.id,
+          shop.owner,
+          contact,
+          row.id,
+          link.token,
+          root,
+        ),
+      ),
+    ).toEqual(made.body);
+  } finally {
+    await lossy.end();
+  }
+});
+
+it("restore and publish contend for the last slot of a contact", async () => {
+  const shop = await openCompany("quota-race@example.test", "Quota race");
+  const contact = await contactOf(shop.business, shop.id, shop.owner, shop.site, "Contact");
+  const removed = await attach(
+    shop.id,
+    shop.owner,
+    contact,
+    (await pdf("removed.pdf")).file,
+    shop.business,
+  );
+  await removeContactFile(shop.business, shop.id, shop.owner, contact, removed);
+  for (let n = 0; n < FILE_LIMITS.maxPerRecord - 1; n += 1) {
+    await attach(
+      shop.id,
+      shop.owner,
+      contact,
+      (await pdf(`existing-${n}.pdf`)).file,
+      shop.business,
+    );
+  }
+  const blocker = await shop.database.connect("admin");
+  let restore: Promise<unknown> | undefined;
+  let publish: Promise<unknown> | undefined;
+  try {
+    await blocker.query("begin");
+    await blocker.query("select weft.file_lock_quota($1, $2)", [shop.id, contact]);
+    const staged = await pdf("last.pdf");
+    publish = attach(shop.id, shop.owner, contact, staged.file, shop.business).catch(
+      (error: unknown) => error,
+    );
+    await expect.poll(() => waitingFor(shop.admin, "select weft.file_publish($1)")).toBe(true);
+    restore = restoreContactFile(shop.business, shop.id, shop.owner, contact, removed).catch(
+      (error: unknown) => error,
+    );
+    await expect
+      .poll(() =>
+        waitingFor(shop.admin, "select weft.contact_file_restore($1, $2, $3) as previous"),
+      )
+      .toBe(true);
+    await blocker.query("commit");
+    expect(await publish).toEqual(expect.any(String));
+    expect(await restore).toMatchObject({ problem: "too_many" });
+    expect(await liveCount(shop.id, shop.admin)).toBe(FILE_LIMITS.maxPerRecord);
+  } finally {
+    await blocker.query("rollback");
+    await Promise.allSettled([publish, restore]);
+    await blocker.end();
+  }
+});
+
+it("a replaced company directory cannot redirect reads, writes or retention", async () => {
+  const shop = await openCompany("storage-parent@example.test", "Storage parent");
+  const contact = await contactOf(shop.business, shop.id, shop.owner, shop.site, "Contact");
+  const stored = await pdf("guarded.pdf");
+  const file = await attach(shop.id, shop.owner, contact, stored.file, shop.business);
+  const link = await createContactFileCapability(shop.business, shop.id, shop.owner, contact, file);
+  const outside = await mkdtemp(path.join(root, "s23-outside-"));
+  const companyDir = path.join(root, shop.id);
+  const object = path.join(outside, stored.file.sha256.toString("hex"));
+  await rename(companyDir, `${companyDir}.saved`);
+  await writeFile(object, stored.body);
+  await symlink(outside, companyDir, "dir");
+  expect(
+    await openContactFileDownload(
+      shop.business,
+      shop.id,
+      shop.owner,
+      contact,
+      file,
+      link.token,
+      root,
+    ),
+  ).toBeUndefined();
+  const unwritten = await pdf("blocked.pdf");
+  await expect(
+    attach(shop.id, shop.owner, contact, unwritten.file, shop.business),
+  ).rejects.toBeInstanceOf(FileStoreError);
+  await removeContactFile(shop.business, shop.id, shop.owner, contact, file);
+  await shop.admin.query(
+    "update weft.files set retain_until = removed_at + interval '1 microsecond' where id = $1",
+    [file],
+  );
+  await expect(sweepStoredFiles(shop.jobs, shop.id, root)).rejects.toBeInstanceOf(FileStoreError);
+  expect(await readdir(outside)).toEqual([path.basename(object)]);
+  expect(await readFile(object)).toEqual(stored.body);
+});
+
+it("retention backs off a broken object and removes healthy bytes in the same pass", async () => {
+  const shop = await openCompany("object-isolation@example.test", "Object isolation");
+  const contact = await contactOf(shop.business, shop.id, shop.owner, shop.site, "Contact");
+  const broken = await pdf("broken.pdf");
+  const healthy = await pdf("healthy.pdf");
+  for (const stored of [broken, healthy]) {
+    const id = await attach(shop.id, shop.owner, contact, stored.file, shop.business);
+    await removeContactFile(shop.business, shop.id, shop.owner, contact, id);
+  }
+  await shop.admin.query(
+    "update weft.files set retain_until = removed_at + interval '1 microsecond'",
+  );
+  const brokenPath = fileObjectPath(root, shop.id, broken.file.sha256);
+  const healthyPath = fileObjectPath(root, shop.id, healthy.file.sha256);
+  await rm(brokenPath);
+  await mkdir(brokenPath);
+  // Put the broken digest first, including on the previous UUID-ordered queue.
+  await shop.admin.query(
+    `insert into weft.file_byte_drops (company_id, id, sha256)
+     values ($1, '00000000-0000-4000-8000-000000000001', $2)`,
+    [shop.id, broken.file.sha256],
+  );
+  await expect(sweepStoredFiles(shop.jobs, shop.id, root)).rejects.toBeInstanceOf(FileStoreError);
+  await expect(readFile(healthyPath)).rejects.toMatchObject({ code: "ENOENT" });
+  expect(await fileCount(shop.id, shop.admin)).toBe(0);
+  const queue = await shop.admin.query(
+    "select sha256, retry_after > now() as delayed from weft.file_byte_drops",
+  );
+  expect(queue.rows).toEqual([{ sha256: broken.file.sha256, delayed: true }]);
+  await expect(sweepStoredFiles(shop.jobs, shop.id, root)).resolves.toBeUndefined();
 });

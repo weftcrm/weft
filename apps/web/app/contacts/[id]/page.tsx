@@ -349,6 +349,16 @@ function Files({
   time: Intl.DateTimeFormat;
   query: Query;
 }) {
+  if (!part.available) {
+    return (
+      <section className="room__section" id="files" aria-labelledby="contact-files">
+        <h2 className="room__heading" id="contact-files">
+          {t("contacts.files")}
+        </h2>
+        <p className="room__text">{t("contacts.files.unavailable")}</p>
+      </section>
+    );
+  }
   const done = errorKey(CONTACT_DONE, query.done);
   const error = errorKey(CONTACT_ERRORS, query.fileError);
   const notice =
@@ -639,7 +649,7 @@ export default async function ContactPage({
         <Files
           t={t}
           contactId={contact.id}
-          part={files ?? { rows: [], links: [], canAttach: false }}
+          part={files ?? { available: false, rows: [], links: [], canAttach: false }}
           time={time}
           query={query}
         />

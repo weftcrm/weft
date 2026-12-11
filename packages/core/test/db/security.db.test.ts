@@ -360,6 +360,7 @@ describe("database roles", () => {
       "the role holds function weft.dispatch_outbox(p_limit integer): EXECUTE, which no migration grants",
       "the role holds function weft.file_drop_done(p_sha256 bytea): EXECUTE, which no migration grants",
       "the role holds function weft.file_drop_hold(p_sha256 bytea): EXECUTE, which no migration grants",
+      "the role holds function weft.file_drop_retry(p_sha256 bytea): EXECUTE, which no migration grants",
       "the role holds function weft.file_pending_drops(p_limit integer): EXECUTE, which no migration grants",
       "the role holds function weft.file_prune_capabilities(p_limit integer): EXECUTE, which no migration grants",
       "the role holds function weft.file_prune_uploads(p_limit integer): EXECUTE, which no migration grants",

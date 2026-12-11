@@ -11,6 +11,7 @@ import {
   FileStoreError,
 } from "@weft/core";
 import type { ContactError } from "./contacts";
+import { edgeRefusal, edgeSecret, throughEdge } from "./edge";
 import { logEvent } from "./log";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -21,9 +22,9 @@ export function fileId(value: unknown): string | undefined {
 }
 
 const FILE_PROBLEM: Record<FileProblem, ContactError> = {
+  unavailable: "unavailable",
   too_big: "file_big",
   too_many: "file_count",
-  company: "file_company",
   type: "file_type",
   name: "file_name",
   empty: "file_empty",
@@ -67,4 +68,24 @@ export async function* streamOf(
   } finally {
     reader.releaseLock();
   }
+}
+
+/** Streaming file routes bypass the body-cloning proxy, so they check the edge first. */
+export function fileEdgeError(headers: Headers): Response | undefined {
+  try {
+    if (!throughEdge(headers, edgeSecret())) return edgeRefusal();
+  } catch (error) {
+    logEvent("proxy.edge-unconfigured", error);
+    return new Response(null, { status: 503, headers: { "cache-control": "no-store" } });
+  }
+}
+
+export function rejectFileMethod(request: Request): Response {
+  return (
+    fileEdgeError(request.headers) ??
+    new Response(null, {
+      status: 405,
+      headers: { allow: "POST", "cache-control": "no-store" },
+    })
+  );
 }

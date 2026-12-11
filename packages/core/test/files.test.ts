@@ -3,10 +3,11 @@
 // headers, the upload cap and capability tokens. The root is a temporary
 // directory this file creates. Nothing here sets WEFT_FILE_ROOT.
 import { createHash } from "node:crypto";
+import * as fsPromises from "node:fs/promises";
 import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import {
   assertFileRoot,
   attachmentHeaders,
@@ -20,6 +21,8 @@ import {
   newCapabilityToken,
   receiveContactUpload,
 } from "../src/index.ts";
+
+vi.mock("node:fs/promises", { spy: true });
 
 const company = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
 let root: string;
@@ -275,7 +278,7 @@ it("the file proxy skips the upload and the download", async () => {
   expect(re.test("/contacts")).toBe(true);
 });
 
-it("the app mounts temporary uploads and retention mounts only stored bytes", async () => {
+it("the app mounts only its company and retention mounts both file volumes", async () => {
   const compose = await readFile(
     new URL("../../../deploy/test-server/compose.yaml", import.meta.url),
     "utf8",
@@ -289,10 +292,11 @@ it("the app mounts temporary uploads and retention mounts only stored bytes", as
   const app = slice("\n  app:\n", "\n  edge:\n");
   const retain = slice("\n  retain:\n", "\n  work:\n");
   const work = slice("\n  work:\n", "\nvolumes:\n");
-  expect(app).toContain("file_objects:/var/lib/weft/files\n");
+  expect(app).not.toContain("file_objects:/var/lib/weft/files\n");
+  expect(app).toContain("subpath: ${WEFT_COMPANY_ID");
   expect(app).toContain("file_tmp:/var/lib/weft/files/tmp\n");
   expect(retain).toContain("file_objects:/var/lib/weft/files\n");
-  expect(retain.includes("file_tmp")).toBe(false);
+  expect(retain).toContain("file_tmp:/var/lib/weft/files/tmp\n");
   expect(work).toContain("file_objects:/var/lib/weft/files\n");
   expect(work.includes("file_tmp")).toBe(false);
 });
@@ -310,6 +314,8 @@ it("file retention starts without mail settings", async () => {
   );
   expect(install.includes("migrate --through=24")).toBe(true);
   expect(install.includes("services=(app edge retain)")).toBe(true);
+  expect(install.indexOf("stop work")).toBeGreaterThan(install.indexOf("migrate --through=24"));
+  expect(install.indexOf("stop work")).toBeLessThan(install.lastIndexOf("node src/cli.ts migrate"));
   const installed = await readFile(
     new URL("../../../apps/web/test/install/check-installed.ts", import.meta.url),
     "utf8",
@@ -330,4 +336,19 @@ it("migration 0024 grants nothing and 0025 grants file retention", async () => {
   );
   expect(created.split("\n").some((line) => /^\s*grant\b/i.test(line))).toBe(false);
   expect(granted).toContain("grant execute on function weft.file_reap(integer) to weft_jobs;");
+});
+
+it("upload cleanup failures preserve the mapped refusal", async () => {
+  const unlink = vi.mocked(fsPromises.unlink);
+  try {
+    for (const code of ["EROFS", "EACCES"]) {
+      unlink.mockRejectedValueOnce(Object.assign(new Error("cleanup failed"), { code }));
+      const upload = multipart("wrong.pdf", Buffer.from("plain text"));
+      await expect(
+        receiveContactUpload(upload.chunks, upload.contentType, { root }),
+      ).rejects.toMatchObject({ name: "FileInputError", problem: "type" });
+    }
+  } finally {
+    unlink.mockRestore();
+  }
 });

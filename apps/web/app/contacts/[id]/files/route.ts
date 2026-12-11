@@ -17,8 +17,13 @@ import { AuthConfigError, authSettings } from "../../../../lib/auth";
 import { instanceCompanyId } from "../../../../lib/company";
 import { contactPath } from "../../../../lib/contacts";
 import { businessPool, runtimePool } from "../../../../lib/database";
-import { edgeRefusal, edgeSecret, throughEdge } from "../../../../lib/edge";
-import { contactFileError, fileId, streamOf } from "../../../../lib/files";
+import {
+  contactFileError,
+  fileEdgeError,
+  fileId,
+  rejectFileMethod,
+  streamOf,
+} from "../../../../lib/files";
 import { logEvent } from "../../../../lib/log";
 import { ForbiddenError, requirePerson } from "../../../../lib/visitor";
 
@@ -34,7 +39,7 @@ function redirectTo(origin: string, path: string): Response {
 
 function contentLengthOf(headers: Headers): number | null {
   const raw = headers.get("content-length");
-  if (raw === null || !/^\d+$/.test(raw)) return null;
+  if (raw === null || !/^\d{1,15}$/.test(raw)) return null;
   const value = Number(raw);
   return Number.isSafeInteger(value) ? value : null;
 }
@@ -43,6 +48,8 @@ export async function POST(
   request: NextRequest,
   context: { params: Promise<{ id: string }> },
 ): Promise<Response> {
+  const edgeError = fileEdgeError(request.headers);
+  if (edgeError !== undefined) return edgeError;
   let origin: string;
   try {
     origin = authSettings().baseURL;
@@ -53,14 +60,6 @@ export async function POST(
   if (!sameOrigin(request.headers, origin)) {
     return new Response(null, { status: 403, headers: NOT_STORE });
   }
-  let secret: string | undefined;
-  try {
-    secret = edgeSecret();
-  } catch (error) {
-    logEvent("proxy.edge-unconfigured", error);
-    return new Response(null, { status: 503, headers: NOT_STORE });
-  }
-  if (!throughEdge(request.headers, secret)) return edgeRefusal();
   const { id } = await context.params;
   const contact = fileId(id);
   if (contact === undefined) return redirectTo(origin, "/contacts");
@@ -76,7 +75,8 @@ export async function POST(
       logEvent("contacts.unavailable", error);
       return new Response(null, { status: 503, headers: NOT_STORE });
     }
-    throw error;
+    logEvent("proxy.session-unchecked", error);
+    return new Response(null, { status: 503, headers: NOT_STORE });
   }
 
   const runtime = runtimePool();
@@ -107,3 +107,12 @@ export async function POST(
   }
   return redirectTo(origin, `${contactPath(contact)}?done=attached#files`);
 }
+
+export {
+  rejectFileMethod as DELETE,
+  rejectFileMethod as GET,
+  rejectFileMethod as HEAD,
+  rejectFileMethod as OPTIONS,
+  rejectFileMethod as PATCH,
+  rejectFileMethod as PUT,
+};

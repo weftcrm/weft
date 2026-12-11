@@ -20,6 +20,7 @@ import {
   type ContactRow,
   type ContactStatus,
   type ContactStatusView,
+  contactFilesAvailable,
   type PersonActor,
   readAgenda,
   readBundles,
@@ -119,6 +120,7 @@ export function readNewContactFor(person: PersonActor): Promise<NewContactOffer 
 
 /** Files on a contact, and whether the page may offer the attach form. */
 export interface ContactFilesPart {
+  readonly available: boolean;
   readonly rows: readonly ContactFileRow[];
   readonly links: readonly ContactFileCapabilityRow[];
   /** A hint only: the database decides on every upload, link, removal and revocation. */
@@ -135,12 +137,16 @@ export function readContactFilesFor(
   contactId: string,
 ): Promise<ContactFilesPart | undefined> {
   return asPerson(async (pool, companyId) => {
+    if (!(await contactFilesAvailable(pool, companyId))) {
+      return { available: false, rows: [], links: [], canAttach: false };
+    }
     const [rows, links, bundles] = await Promise.all([
       readContactFiles(pool, companyId, person, contactId),
       readContactFileCapabilities(pool, companyId, person, contactId),
       readBundles(pool, companyId, person),
     ]);
     return {
+      available: true,
       rows,
       links,
       canAttach: bundlesOffer(bundles, "contact", "update", ["files"]),

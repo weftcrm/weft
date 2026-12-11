@@ -122,6 +122,7 @@ export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Obje
     "function weft.file_upload_store(p_upload uuid, p_sha256 bytea, p_byte_size bigint, p_media_type text): EXECUTE",
     "function weft.file_upload_drop(p_upload uuid): EXECUTE",
     "function weft.file_publish(p_file uuid): EXECUTE",
+    "function weft.file_publish_hold(p_file uuid): EXECUTE",
     "function weft.file_abandon(p_file uuid): EXECUTE",
   ]),
   [JOBS_ROLE]: Object.freeze([
@@ -155,10 +156,12 @@ export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Obje
     "function weft.file_abandon(p_file uuid): EXECUTE",
     "function weft.file_drop_done(p_sha256 bytea): EXECUTE",
     "function weft.file_drop_hold(p_sha256 bytea): EXECUTE",
+    "function weft.file_drop_retry(p_sha256 bytea): EXECUTE",
     "function weft.file_pending_drops(p_limit integer): EXECUTE",
     "function weft.file_prune_capabilities(p_limit integer): EXECUTE",
     "function weft.file_prune_uploads(p_limit integer): EXECUTE",
     "function weft.file_publish(p_file uuid): EXECUTE",
+    "function weft.file_publish_hold(p_file uuid): EXECUTE",
     "function weft.file_reap(p_limit integer): EXECUTE",
     "function weft.file_unpublished(p_limit integer): EXECUTE",
     // 0008_password_reset: the job of a reset request issues the link and
@@ -279,6 +282,7 @@ export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Obje
     // 0024_files: a person reads and changes files only through these
     // functions, and only for a contact their bundle already reaches.
     "function weft.file_limits(): EXECUTE",
+    "function weft.contact_file_assert_read(p_contact uuid): EXECUTE",
     "function weft.contact_files_for(p_contact uuid): EXECUTE",
     "function weft.contact_file_capabilities_for(p_contact uuid): EXECUTE",
     "function weft.contact_file_add(p_call uuid, p_contact uuid, p_file uuid, p_upload uuid, p_display_name text): EXECUTE",

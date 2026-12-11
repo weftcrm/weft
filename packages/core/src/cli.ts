@@ -98,18 +98,19 @@ async function main(command: string | undefined): Promise<void> {
     }
     case "migrate": {
       const url = requireEnv("WEFT_MIGRATOR_DATABASE_URL");
-      let migrations = await loadShippedMigrations();
+      const migrations = await loadShippedMigrations();
+      let through: number | undefined;
       const throughArg = process.argv.slice(3).find((arg) => arg.startsWith("--through="));
       if (throughArg !== undefined) {
-        const through = Number(throughArg.slice("--through=".length));
+        const version = throughArg.slice("--through=".length);
+        through = /^[0-9]{1,9}$/.test(version) ? Number(version) : Number.NaN;
         if (!Number.isSafeInteger(through) || through < 1) {
           throw new Error("--through must be a migration version");
         }
         const known = migrations.some((item) => item.version === through);
         if (!known) throw new Error("--through must name a shipped migration");
-        migrations = migrations.filter((item) => item.version <= through);
       }
-      const result = await withClient(url, (client) => migrate(client, migrations));
+      const result = await withClient(url, (client) => migrate(client, migrations, through));
       const total = result.alreadyApplied + result.applied.length;
       console.log(
         result.applied.length === 0

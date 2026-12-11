@@ -74,7 +74,6 @@ export const CONTACT_ERRORS = [
   "unavailable",
   "file_big",
   "file_count",
-  "file_company",
   "file_type",
   "file_name",
   "file_empty",
