@@ -36,16 +36,19 @@ Names are `group/role`. In CSS they become `--group-role`, for example `--text-p
 
 ### Surfaces and lines
 
-| Token          | Light       | Dark        | Use                             |
-| -------------- | ----------- | ----------- | ------------------------------- |
-| `bg/chrome`    | `#F7F7F9`   | `#101014`   | Sidebar, app frame              |
-| `bg/surface`   | `#FFFFFF`   | `#16161A`   | Work area, cards                |
-| `bg/subtle`    | `#F2F2F5`   | `#1C1C22`   | Chips, table head, hover        |
-| `bg/raised`    | `#FFFFFF`   | `#1E1E24`   | Menus, command bar, dialogs     |
-| `bg/select`    | `#EEF0FC`   | `#1D2036`   | Selected row, active navigation |
-| `bg/scrim`     | `#1B1B2166` | `#000000A6` | Behind dialogs                  |
-| `line/default` | `#E8E8EC`   | `#26262C`   | Dividers, card borders          |
-| `line/strong`  | `#D6D6DD`   | `#33333B`   | Inputs, secondary buttons       |
+| Token          | Light       | Dark        | Use                              |
+| -------------- | ----------- | ----------- | -------------------------------- |
+| `bg/chrome`    | `#F7F7F9`   | `#101014`   | Sidebar, app frame               |
+| `bg/surface`   | `#FFFFFF`   | `#16161A`   | Work area, cards                 |
+| `bg/subtle`    | `#F2F2F5`   | `#1C1C22`   | Chips, table head, hover         |
+| `bg/raised`    | `#FFFFFF`   | `#1E1E24`   | Menus, command bar, dialogs      |
+| `bg/select`    | `#EEF0FC`   | `#1D2036`   | Selected row, active navigation  |
+| `bg/scrim`     | `#1B1B2166` | `#000000A6` | Behind dialogs                   |
+| `line/default` | `#E8E8EC`   | `#26262C`   | Dividers, card borders           |
+| `line/strong`  | `#D6D6DD`   | `#33333B`   | Secondary buttons, keys          |
+| `line/control` | `#858590`   | `#72727D`   | Inputs, checkboxes, slider thumb |
+
+`line/control` is the border of a control that has nothing else to show where it is: an empty input or an unchecked checkbox on a background of the same colour. It reaches 3:1 on every surface it sits on (WCAG 1.4.11). `line/default` and `line/strong` only separate areas, so they stay light.
 
 ### Text
 
@@ -59,7 +62,7 @@ Names are `group/role`. In CSS they become `--group-role`, for example `--text-p
 
 ### Action colour (Indigo, the default theme)
 
-The company theme replaces these seven tokens **as a set**: see section 7.
+The company theme replaces these seven tokens **as a set**: see section 7. Indigo's values are tuned by hand (a slightly bluer dark hover, a lighter dark link colour); every other colour gets the derived values. The hand-tuned set passes the same check as any derived one.
 
 | Token            | Light     | Dark      | Use                                     |
 | ---------------- | --------- | --------- | --------------------------------------- |
@@ -122,7 +125,12 @@ Text size is a company setting:
 - **Normal** multiplies by 1.
 - **Large** multiplies by 1.12.
 
-Results are rounded to 0.5 px. Only font size and line height change. Control heights, paddings and gaps stay the same, so a Large company fits the same number of rows on screen and nothing breaks out of its box. In CSS this is `--text-scale`; in the FigCraft file it is the **Size** collection (modes Normal, Compact, Large), which every text style is bound to.
+The rules for every style, in this order:
+
+1. size = size × factor, rounded to the nearest 0.5 px (halves round up), and never under 11 px;
+2. line height = line height × factor, rounded the same way, and never under 1.25 × the size from step 1, also rounded.
+
+So Compact turns `label` 11/16 into 11/14.5 (the size stays at the 11 px floor) and `body` 13/20 into 12/18.5; Large turns `body` into 14.5/22.5. In CSS this is `max(11px, round(nearest, calc(13px * var(--text-scale)), 0.5px))`. CSS `round()` needs Chrome 125, Firefox 118 or Safari 15.4. `theme.py` (`scaled_style`) and `css.py` write the same rule. Only font size and line height change. Control heights, paddings and gaps stay the same, so a Large company fits the same number of rows on screen and nothing breaks out of its box. In CSS this is `--text-scale`; in the FigCraft file it is the **Size** collection (modes Normal, Compact, Large), which every text style is bound to.
 
 ## 4. Spacing, corners, shadows, focus
 
@@ -150,7 +158,7 @@ Page padding is 24 px. A card's inner padding is 12 to 16 px. The gap between se
 | `shadow/dialog`  | `0 16 48 −8 #10101A3D`                      | `0 16 48 −8 #000000B3`                     |
 | `shadow/drag`    | `0 8 24 −6 #10101A33`                       | `0 8 24 −6 #000000B3`                      |
 
-**Focus.** The ring is 2 px of `focus/ring` outside the control, with a 2 px gap in the surface colour, so it shows on any background. It appears on keyboard focus only (`:focus-visible`) and is never removed. In lists, the keyboard cursor is a 2 px inner ring on the row.
+**Focus.** The ring is 2 px of `focus/ring` outside the control, with a 2 px gap in the surface colour, so it shows on any background. It appears on keyboard focus only (`:focus-visible`) and is never removed. The ring is a box shadow, which forced-colors mode (Windows High Contrast) drops. So every focusable element also carries a 2 px transparent outline, and in `@media (forced-colors: active)` that outline becomes `2px solid Highlight`, the system's own focus colour. In lists, the keyboard cursor is a 2 px inner ring on the row.
 
 ## 5. Base components
 
@@ -163,10 +171,10 @@ The component board, `design/identity/screens/40-components-*`, shows every part
   - **danger**: only for destructive actions, which always ask for confirmation.
 
   Disabled buttons show at 45% opacity.
-- **Input.** 32 px high, `line/strong` border and `radius/sm`. A search input shows its key (`/`). An error turns the border `danger/text` and puts a one-line fix below, for example "Missing domain: e.g. name@company.com".
+- **Input.** 32 px high, `line/control` border (3:1) and `radius/sm`. A search input shows its key (`/`). An error turns the border `danger/text` and puts a one-line fix below, for example "Missing domain: e.g. name@example.com".
 - **Badge.** Shows status. It is 20 px high, `radius/xs`, uses a hue tint with a 6 px dot, and its text is `small` at weight 500.
 - **Chip.** A filter. It shows its value and an `×` to remove it. The "+ Filter" chip is dashed and shows its key, `F`.
-- **Checkbox and tri-state.**
+- **Checkbox and tri-state.** Off: `line/control` border (3:1) on the surface. On and partial: `accent/default` fill with an `accent/on` mark.
 - **Keys** (`kbd`): 11 px mono on a `line/strong` outline, `radius/xs`.
 - **Avatar.** Initials on a hue tint, 20 to 56 px.
 - **Segmented control.**
@@ -222,7 +230,7 @@ The rest of the page keeps its frame: the header, the tabs, the filters and the 
 Errors follow the same block as empty states, with the `danger` or neutral tone, and these rules:
 
 - **Say what happened and what to do**, in the person's words. Codes go in a quiet mono line ("Error 504 · request 7f3a-21c9 · 14:32") with "Copy details", for support only.
-- **Form validation** (`11`). Fields are checked on leaving the field and again on save. A field in error has a `danger/text` border and one line under it with the fix, for example "The domain after the @ is missing: for example name@company.com". A **warning** (`warning/text`) does not block saving, for example a phone number that already belongs to another contact, with a link to it. When saving fails, a summary at the top of the form says how many fields need fixing and links to them, and focus moves to the first one.
+- **Form validation** (`11`). Fields are checked on leaving the field and again on save. A field in error has a `danger/text` border and one line under it with the fix, for example "The domain after the @ is missing: for example name@example.com". A **warning** (`warning/text`) does not block saving, for example a phone number that already belongs to another contact, with a link to it. When saving fails, a summary at the top of the form says how many fields need fixing and links to them, and focus moves to the first one.
 - **Page load error** (`12`). The frame of the page stays; the block replaces only the content, with "Retry" (`R`) as the primary action.
 - **Offline** (`13`). Work continues. A `warning/soft` banner across the top says the person is offline and how many changes are waiting, with "Retry now". Saved changes show a toast: "Note saved on this device, sent when back online". Nothing is lost and nothing asks for confirmation.
 - **Permission denied** (`14`). Say who can see the record, not why the person cannot. Offer "Ask for access" (`A`) and the way back (`G C`), and name who can grant access.
@@ -266,30 +274,47 @@ Ready themes are a starting point. Choosing one fills in the four settings, whic
 | ---------------- | --------- | ------------- | ------- | ------- |
 | Indigo (default) | `#4F5BD5` | Inter         | Normal  | 6 px    |
 | Sober            | `#3D4451` | IBM Plex Sans | Compact | 4 px    |
-| Warm             | `#B4532A` | Nunito        | Normal  | 10 px   |
+| Warm             | `#B4532A` | Nunito        | Large   | 10 px   |
 
 Theme names are interface strings and are translated like any other. In Italian they are **Indaco**, **Sobrio** and **Caldo**; in English, **Indigo**, **Sober** and **Warm**. The stored value is a stable key (`indigo`, `sober`, `warm`), never the label. The screens show the Italian labels; the FigCraft modes use the English names.
 
 ### How one colour becomes seven tokens
 
-Weft derives all seven accent tokens from the chosen colour (`theme.py`). Mixing is per sRGB channel.
+Weft derives all seven accent tokens from the chosen colour (`derive()` in `theme.py`). Mixing is per sRGB channel, and "until" means in 2% steps.
 
-- `accent/default` is the chosen colour.
-- `accent/on` is white if white text reaches 4.5:1 on it, else `#1B1B21`.
-- `accent/hover` and `accent/pressed` mix the colour 12% and 24% toward black (or toward white, when the text on it is dark).
-- `accent/soft` is the colour mixed 90% toward white (light) or 80% toward the dark surface (dark).
-- `accent/text` is the colour darkened in 2% steps until it reaches 4.5:1 on every light surface and on `accent/soft`. In dark mode it is lightened instead.
-- `focus/ring` is the colour itself if it reaches 3:1 on the surfaces, otherwise `accent/text`.
+| Token            | Light                                                                                   | Dark                                                                                                                                       |
+| ---------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `accent/default` | the chosen colour                                                                       | the chosen colour, mixed toward white until it reaches 3:1 on the dark surface (unchanged if it already does)                              |
+| `accent/on`      | white or `#1B1B21`, whichever contrasts more with `accent/default`                      | the same rule, on the dark `accent/default`                                                                                                |
+| `accent/hover`   | 12% away from the label colour (toward black under white text, toward white under dark) | 10% toward white, and pressed 10% toward black, when the label keeps 4.5:1 on both; otherwise 12% and 24% away from the label, as in light |
+| `accent/pressed` | 24% away from the label colour                                                          | see hover                                                                                                                                  |
+| `accent/soft`    | 90% toward white                                                                        | 80% toward the dark surface                                                                                                                |
+| `accent/text`    | toward black until it passes every `accent/text` pair and 4.5:1 on `accent/soft`        | toward white, with the same test on the dark surfaces                                                                                      |
+| `focus/ring`     | `accent/default` if it passes every `focus/ring` pair (3:1), else `accent/text`         | the same rule                                                                                                                              |
+
+Indigo is the one exception: it keeps its hand-tuned values (section 2).
+
+### One check decides
+
+The derived set is not trusted on its own. `check_pairs()` in `tokens.py` is the one validator. It runs on the final tokens, in light and in dark, against every pair in the table in section 8 (94 checks). Its result drives everything the editor shows:
+
+- the colour section's line: the lowest button-text and link ratios with "AA in light and dark", or how many checks fail;
+- the warning and its two proposals;
+- the flag in the preview;
+- the summary under the preview: "Contrast checked on 94 colour pairs", or "7 checks under the threshold" with "87 of 94 pass";
+- whether **Apply…**, `⌘↵` and the confirmation's final button are enabled.
+
+Every ready theme and every proposal passes it; the build stops if one does not (`make.py`).
 
 ### Contrast check and the warning
 
-After every change, the editor checks every text and background pair, in light and in dark. When a pair fails:
+After every change, the editor runs the check. When a pair fails:
 
-- the editor says so in plain words, for example "White text on this yellow is hard to read: 1.9:1, needs at least 4.5:1";
+- the editor says so in plain words, for example "White text on this yellow is hard to read: 1.9:1, needs at least 4.5:1. Checkmarks and active marks on white also drop to 1.9:1 (needs 3:1)";
 - it marks the problem in the preview;
-- it proposes two fixes, each applied with one click:
-  1. **The nearest darker shade that keeps white text**, for example `#966F26` instead of `#F2B33D`. This is the recommended fix.
-  2. **Keep the colour with dark text**, for example 9.2:1. Links and the focus ring then use the derived darker shade.
+- it proposes two fixes, each applied with one click. Both pass every check:
+  1. **The nearest darker shade that keeps white text**: the colour darkened in 2% steps until the whole set passes, for example `#966F26` instead of `#F2B33D` (white text 4.6:1). This is the recommended fix.
+  2. **Dark text**: the colour with `#1B1B21` text, darkened only as far as the marks on white need (3:1), for example `#BD8C30` (text 4.7:1, marks 3.0:1).
 
 "Apply" stays disabled until every pair passes.
 
@@ -323,10 +348,11 @@ The other rules:
 
 ## 8. Accessibility
 
-- **Contrast.** Every text pair reaches WCAG 2.2 AA, at least 4.5:1, in both modes. Lines and UI marks such as the focus ring and solid states reach at least 3:1. The full table is below and on `design/identity/screens/41-tokens.png`. The same check runs on every company theme before it can be applied.
+- **Contrast.** Every text pair reaches WCAG 2.2 AA, at least 4.5:1, in both modes. Lines and UI marks such as the focus ring, solid states and the borders of inputs and checkboxes (`line/control`) reach at least 3:1. The full table is below and on `design/identity/screens/41-tokens.png`. The same check runs on every company theme before it can be applied.
 - **Keyboard.**
   - Every action can be reached without a mouse.
   - Shortcuts use one letter in context, `G` + letter to move between sections, `⌘K` for everything else and `?` to list them all.
+  - Single-character shortcuts (a letter, a digit or a symbol with no modifier, including `G` sequences) work only when focus is not in a text field: an input, a text area, a content-editable area or the command bar's search. There they type the character. Each person can turn them off in their own preferences (_Preferences → Keyboard → Single-key shortcuts_); shortcuts with `⌘` or `Ctrl` stay on. This meets WCAG 2.1.4 (Character Key Shortcuts).
   - The focus ring is always visible on keyboard focus.
 - **Not colour alone.** Status badges carry a label and a dot. An overdue date also says "today" or "overdue", and errors have an icon and text.
 - **Motion.** Transitions last 120–160 ms. Movement is removed when the system asks for reduced motion.
@@ -334,7 +360,7 @@ The other rules:
 
 ### Contrast of every pair (Indigo)
 
-The columns give the minimum required, then the ratio in light and in dark.
+The columns give the minimum required, then the ratio in light and in dark. The `line/control` rows are the UI pairs for controls that only their border identifies.
 
 | Pair                                 | Minimum | Light | Dark  |
 | ------------------------------------ | ------- | ----- | ----- |
@@ -373,6 +399,10 @@ The columns give the minimum required, then the ratio in light and in dark.
 | `success/solid` on `bg/surface`      | 3:1     | 5.34  | 5.34  |
 | `warning/solid` on `bg/surface`      | 3:1     | 3.64  | 7.55  |
 | `danger/solid` on `bg/surface`       | 3:1     | 5.52  | 3.37  |
+| `line/control` on `bg/surface`       | 3:1     | 3.65  | 3.80  |
+| `line/control` on `bg/chrome`        | 3:1     | 3.41  | 3.99  |
+| `line/control` on `bg/subtle`        | 3:1     | 3.27  | 3.57  |
+| `line/control` on `bg/raised`        | 3:1     | 3.65  | 3.49  |
 | `hue/gray/text` on `hue/gray/bg`     | 4.5:1   | 7.62  | 7.50  |
 | `hue/blue/text` on `hue/blue/bg`     | 4.5:1   | 7.15  | 7.91  |
 | `hue/indigo/text` on `hue/indigo/bg` | 4.5:1   | 6.89  | 7.21  |
@@ -382,7 +412,7 @@ The columns give the minimum required, then the ratio in light and in dark.
 | `hue/amber/text` on `hue/amber/bg`   | 4.5:1   | 6.15  | 8.09  |
 | `hue/red/text` on `hue/red/bg`       | 4.5:1   | 6.62  | 7.06  |
 
-All 86 checks pass. To run the check, go to `design/identity/source` and run `python3 tokens.py`.
+All 94 checks pass. To run the check, go to `design/identity/source` and run `python3 tokens.py`.
 
 ## 9. Plugins inherit the theme
 
@@ -394,7 +424,22 @@ Plugins describe their UI with the declarative blocks in `packages/plugin-ui` (b
 
 A plugin can pick a status hue from the fixed palette and an icon from the core's icon set, and nothing more. A company's theme therefore cannot break a plugin, and a plugin cannot break the theme.
 
-## 10. Files
+## 10. Migration notes for the Appearance slice
+
+Nothing in `apps/web` changes with this draft. When the Appearance slice replaces the tokens in `apps/web/app/globals.css` with `weft-tokens.css`, these are the mappings and decisions:
+
+- **`--color-accent` has two jobs today.** It fills the primary button (`.button--primary`) and colours the active navigation label (`.shell__link[aria-current]`). In the new tokens these are different tokens: fills use `--accent-default` (hover `--accent-hover`, pressed `--accent-pressed`); text uses `--accent-text`. A fill colour that passes 3:1 as a mark often fails 4.5:1 as text, so every use must be checked and moved to one or the other.
+- **`--color-accent-text` is the label on the fill**, not a text colour. It becomes `--accent-on`. `--color-accent-soft` becomes `--accent-soft`, and `--color-focus` becomes `--focus-ring`.
+- **Neutrals.** `--color-page` → `--bg-chrome`, `--color-surface` → `--bg-surface`, `--color-text` → `--text-primary`, `--color-muted` → `--text-secondary` (or `--text-muted` for hints), `--color-border` → `--line-default` for dividers and `--line-control` for input and checkbox borders.
+- **`--radius` becomes a scale.** Today one `--radius` is used for buttons, inputs, cards and menus. Map buttons, inputs, chips and rows to `--radius-sm`, cards and popovers to `--radius-md`, dialogs to `--radius-lg`, keys and badges to `--radius-xs`. The company setting is `--radius-base`; the others derive from it.
+- **Badges.** Today `.badge--*` holds its own colours, with eight keys: grey, blue, teal, green, amber, orange, red, violet. The new palette has gray, blue, indigo, violet, teal, green, amber, red (`--hue-<name>-bg` and `--hue-<name>-text`; no separate edge colour). Stored keys need a mapping: `grey` → `gray`, `orange` → `amber`; `indigo` is new. If keys are stored in the database, this is a data migration with a test, not a CSS rename.
+- **Light and dark.** Today dark mode follows `@media (prefers-color-scheme: dark)` only. In the new model each person chooses Light, Dark or System in their preferences. The app writes `data-mode="light"` or `"dark"` on the root element; with System it follows `prefers-color-scheme` and updates when it changes. The person's choice always wins over the system. The `color-scheme` property should follow `data-mode`, so form controls and scrollbars match.
+- **Company theme.** The server writes the company's inputs (`--theme-*-light`, `--theme-*-dark`, `--radius-base`, `--font-sans`, `--text-scale`) on the root element, which also carries `data-theme` and `data-mode`. The editor's preview sets them on its own element with `data-theme` and `data-mode`, so the derived tokens are computed again there and the rest of the page is unchanged.
+- **Fonts.** Today the app uses system fonts. Inter, and the theme fonts a company picks (Geist, IBM Plex Sans, Nunito), should be served by Weft itself (self-hosted WOFF2, `font-display: swap`, only the weights in section 3), never from a third-party CDN, so self-hosted installs work offline and send nothing to outside services. Only the company's chosen font is loaded. JetBrains Mono is loaded for keys and ids.
+- **Type.** Font sizes and line heights move to the `--type-<style>-size`, `-line`, `-weight` and `-tracking` tokens, so the text-size setting reaches every screen.
+- **One migration for core and plugins.** Plugins have no styles of their own (section 9), so moving the blocks in `packages/plugin-ui` to the new tokens updates every plugin at once.
+
+## 11. Files
 
 | Path                                     | What                                                                             |
 | ---------------------------------------- | -------------------------------------------------------------------------------- |
@@ -402,4 +447,4 @@ A plugin can pick a status hue from the fixed palette and an icon from the core'
 | `design/identity/screens/`               | Every screen at 2x, light and dark                                               |
 | `design/identity/logo/`                  | Logo, symbol and favicon (SVG and 2x PNG)                                        |
 | `design/identity/weft-tokens.css`        | The tokens as CSS variables (generated)                                          |
-| `design/identity/source/`                | The scripts that generate all of the above                                       |
+| `design/identity/source/`                | The scripts that generate all of the above (`make.py` runs them in order)        |

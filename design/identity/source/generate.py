@@ -1,22 +1,26 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Builds design/identity/weft-identity.figcraft from tokens.py, theme.py, parts.py and the screens.
+"""Builds the FigCraft script for design/identity from tokens.py, theme.py, parts.py and the screens.
 
-Usage: python3 generate.py <fonts-dir> <out-script.json> [only,keys|all] [export-dir]
-Then: figcraft-cli run <out-script.json> --out ../weft-identity.figcraft
-With export-dir, the same run also writes one 2x PNG per screen (and SVG for the logo) there.
+Usage: python3 generate.py <fonts-dir> [only,keys|all] [--no-export]
+Writes design/identity/build/weft.json. Unless --no-export, the script also
+exports every screen (2x PNG) and the logo (SVG, 2x PNG) to design/identity/build/export/
+in the same FigCraft run. make.py runs the whole pipeline.
 """
 
 import sys
 
+from paths import EXPORT, SCRIPT, inside_design
+
 import lib
 from lib import cmd, ref
 from tokens import COLOR, HUES
-from theme import derive, safer_shade, PRESETS, SIZE_FACTORS, scaled
+from theme import derive, PRESETS, SIZE_FACTORS, scaled_style
 
-FONTS = sys.argv[1] if len(sys.argv) > 1 else "fonts"
-OUT = sys.argv[2] if len(sys.argv) > 2 else "script.json"
-ONLY = sys.argv[3].split(",") if len(sys.argv) > 3 and sys.argv[3] not in ("", "all") else None
-EXPORT_DIR = sys.argv[4] if len(sys.argv) > 4 else None
+ARGS = [a for a in sys.argv[1:] if not a.startswith("--")]
+FONTS = ARGS[0] if ARGS else "fonts"
+ONLY = ARGS[1].split(",") if len(ARGS) > 1 and ARGS[1] not in ("", "all") else None
+OUT = inside_design(SCRIPT)
+EXPORT_DIR = None if "--no-export" in sys.argv else inside_design(EXPORT)
 
 # ---------------------------------------------------------------- fonts (loaded for this session only)
 for f in [
@@ -40,13 +44,11 @@ for m in theme_modes:
         # The default theme is tuned by hand (tokens.py) and passes the same checks.
         accent_sets[m] = {k: v for k, v in COLOR.items() if k.startswith("accent/") or k == "focus/ring"}
     elif m == "Custom":
-        t, _ = derive(GIALLO)
-        t["accent/on"] = ("#FFFFFF", "#FFFFFF")  # what the person asked for: white text (the problem shown)
-        t["accent/text"] = (GIALLO, GIALLO)
-        t["focus/ring"] = (GIALLO, GIALLO)
-        accent_sets[m] = t
+        # The contrast-warning example: yellow with the white text the person asked for.
+        # The same derivation as any colour; the validator then reports what fails.
+        accent_sets[m] = derive(GIALLO, on="#FFFFFF")
     else:
-        accent_sets[m] = derive(PRESETS[m][0])[0]
+        accent_sets[m] = derive(PRESETS[m][0])
 
 for key in ["accent/default", "accent/hover", "accent/pressed", "accent/soft", "accent/text", "accent/on", "focus/ring"]:
     short = key.replace("accent/", "").replace("focus/", "")
@@ -64,9 +66,9 @@ cmd("variable.create", {"collection": "Theme", "name": "font/sans", "type": "str
 # Size: the company's text size. Every text style binds its size and line height here.
 cmd("variable.createCollection", {"name": "Size", "modes": list(SIZE_FACTORS)})
 for st, (px, line, _w, _t) in lib.STYLES.items():
-    for field, v in (("size", px), ("line", line)):
+    for i, field in enumerate(("size", "line")):
         cmd("variable.create", {"collection": "Size", "name": f"type/{st}/{field}", "type": "number",
-                                "values": {m: scaled(v, m) for m in SIZE_FACTORS}})
+                                "values": {m: scaled_style(px, line, m)[i] for m in SIZE_FACTORS}})
 
 # Color: light and dark. Accent tokens alias the theme.
 cmd("variable.createCollection", {"name": "Color", "modes": ["Light", "Dark"]})
@@ -99,6 +101,8 @@ if EXPORT_DIR:
         for f in formats:
             setting = {"size": "2x", "format": "png", "suffix": ""} if f == "png" else {"size": "1x", "format": f, "suffix": ""}
             cmd("export.add", {"ids": [r], "setting": setting})
-    cmd("file.exportLayers", {"ids": [r for r, _ in lib.EXPORTS], "dir": EXPORT_DIR})
-lib.save(OUT)
+    EXPORT_DIR.mkdir(parents=True, exist_ok=True)
+    cmd("file.exportLayers", {"ids": [r for r, _ in lib.EXPORTS], "dir": str(EXPORT_DIR)})
+OUT.parent.mkdir(parents=True, exist_ok=True)
+lib.save(str(OUT))
 print(f"{len(lib.SCRIPT)} steps -> {OUT}")

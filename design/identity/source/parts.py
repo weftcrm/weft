@@ -91,7 +91,7 @@ def checkbox(on=False, mixed=False):
     if on or mixed:
         return fr("checkbox/on", w=16, h=16, r="xs", fill="accent/default", main="center",
                   ch=[icon("check" if on else "x", 12, "accent/on", sw=2.2)] if on else [rect("dash", 8, 2, "accent/on", r=1)])
-    return fr("checkbox/off", w=16, h=16, r="xs", fill="bg/surface", stroke="line/strong")
+    return fr("checkbox/off", w=16, h=16, r="xs", fill="bg/surface", stroke="line/control")
 
 
 def chip(label, active=False, ic=None, removable=False, dashed=False, k=None):
@@ -118,7 +118,7 @@ def input_(placeholder, ic="search", k=None, w=None, sh=None, focus=False, value
         ch.append(keys(*k.split(" ")))
     eff, bind = (focus_fx() if focus else (None, {}))
     return fr("input" + ("/focus" if focus else ""), h=h, w=w, sh=sh, pad=[0, 10], gap=8, r="sm", fill=fill,
-              stroke="focus/ring" if focus else "line/strong", ch=ch, effects=eff, bind=bind)
+              stroke="focus/ring" if focus else "line/control", ch=ch, effects=eff, bind=bind)
 
 
 def divider(vertical=False, length=None):

@@ -6,8 +6,8 @@ from lib import cmd, ref, fr, tx, icon, rect, ellipse, grow, emit_tree, marked, 
 from parts import (avatar, badge, button, checkbox, chip, divider, focus_fx, icon_button, input_, kbd, keys,
                    key_hints, logo, nav_item, section_label, segmented, shadow, sidebar)
 from screens import W, H, CONTACTS, STATUS, initials, view_tabs
-from theme import derive, PRESETS
-from tokens import COLOR, HUES, TYPE, SPACE, PAIRS, check_pairs
+from theme import derive, safer_shade, dark_text_shade, PRESETS, WHITE, INK
+from tokens import COLOR, HUES, TYPE, SPACE, PAIRS, check_pairs, failures
 
 N_PAIRS = len(check_pairs())
 
@@ -68,7 +68,7 @@ def slider(value, vmax=14, width=250):
     return fr("slider", d=None, w=width, h=20, ch=[
         rect("track", width, 4, "bg/subtle", r=2, x=0, y=8),
         rect("fill", max(pos, 1), 4, "accent/default", r=2, x=0, y=8),
-        dict(fr("thumb", w=18, h=18, r=999, fill="bg/surface", stroke="line/strong", effects=[
+        dict(fr("thumb", w=18, h=18, r=999, fill="bg/surface", stroke="line/control", effects=[
             {"type": "dropShadow", "color": "#10101A26", "offset": [0, 1], "radius": 3, "spread": 0}]), x=pos - 9, y=1)])
 
 
@@ -77,11 +77,32 @@ def contrast_line(ok, text):
     return fr("contrast", gap=6, ch=[icon("check-circle" if ok else "alert", 14, c), tx(text, "small", c)])
 
 
+def theme_tokens(color, on=None):
+    """The seven accent tokens a colour gives: Indigo keeps its hand-tuned values (tokens.py)."""
+    if color == COLOR["accent/default"][0] and on is None:
+        return {k: COLOR[k] for k in COLOR if k.startswith("accent/") or k == "focus/ring"}
+    return derive(color, on)
+
+
+def summary_ratios(t):
+    """Lowest label-on-fill ratio and lowest link ratio over both modes, from the validator's rows."""
+    rows = check_pairs(t)
+    label = min(r for _m, fg, bg, _k, r, _ok in rows if fg == "accent/on")
+    link = min(r for _m, fg, _bg, _k, r, _ok in rows if fg == "accent/text")
+    return label, link
+
+
 def warning_box(color):
-    safer = "#966F26"
-    w_on = ratio("#FFFFFF", color)
-    d_on = ratio("#1B1B21", color)
-    safer_r = ratio("#FFFFFF", safer)
+    """The contrast warning: what fails (from the validator) and two fixes that pass it."""
+    t = theme_tokens(color, WHITE)
+    bad = failures(t)
+    label = min(r for _m, fg, _bg, _k, r, _ok in bad if fg == "accent/on")
+    marks = [r for _m, fg, _bg, _k, r, _ok in bad if fg == "accent/default"]
+    first, second = safer_shade(color), dark_text_shade(color)
+    assert not failures(derive(first, WHITE)) and not failures(derive(second, INK)), "a proposal must pass the validator"
+    l1, _ = summary_ratios(derive(first, WHITE))
+    l2, _ = summary_ratios(derive(second, INK))
+    m2 = ratio(second, COLOR["bg/surface"][0])
 
     def option(sw, ink, title, sub, recommended=False):
         return fr("option", h=56, pad=[0, 10], gap=10, r="sm", fill="bg/surface",
@@ -91,15 +112,17 @@ def warning_box(color):
                       fr("opt-text", d="v", gap=1, cross="min", ch=[tx(title, "body-strong"), tx(sub, "small", "text/secondary")]),
                       grow(), button("Usa", "primary" if recommended else "secondary", h=28)])
 
+    detail = f"Contrasto {it(label, 1)}:1, ne serve almeno 4,5:1."
+    if marks:
+        detail += f" Anche spunte e segni attivi sul bianco scendono a {it(min(marks), 1)}:1 (serve 3:1)."
     return fr("contrast-warning", d="v", gap=10, pad=12, r="md", fill="warning/soft", sh="fill", cross="min", ch=[
         fr("warn-head", gap=8, sh="fill", cross="min", ch=[
             icon("alert", 16, "warning/text"),
             fr("warn-text", d="v", gap=2, cross="min", ch=[
                 tx("Il testo bianco su questo giallo non si legge", "body-strong", "warning/text"),
-                tx(f"Contrasto {it(w_on, 1)}:1, ne serve almeno 4,5:1. Anche i link sui fondi chiari "
-                   f"scendono a {it(ratio(color, '#FFFFFF'), 1)}:1. Scegli come sistemarlo:", "small", "text/primary", w=290)])]),
-        option(safer, "#FFFFFF", f"Scurisci a {safer}", f"bianco {it(safer_r, 1)}:1 · consigliata", recommended=True),
-        option(color, "#1B1B21", f"Tieni {color}, testo scuro", f"testo {it(d_on, 1)}:1 · link in #886422"),
+                tx(detail + " Due correzioni che passano tutte le verifiche:", "small", "text/primary", w=290)])]),
+        option(first, WHITE, f"Scurisci a {first}", f"bianco {it(l1, 1)}:1 · consigliata", recommended=True),
+        option(second, INK, f"{second} con testo scuro", f"testo {it(l2, 1)}:1 · segni {it(m2, 1)}:1"),
     ])
 
 
@@ -141,10 +164,10 @@ def editor(state):
     s = dict(S["preset"] if state == "confirm" else S[state])
     s["state"] = state
     op = s["open"]
-    t, _ = derive(s["color"])
-    w_on = ratio("#FFFFFF", s["color"])
-    link_l = COLOR["accent/text"][0] if s["color"] == "#4F5BD5" else t["accent/text"][0]
-    link_r = ratio(link_l, "#FFFFFF")
+    # One validator drives the check line, the preview flag, Apply, its shortcut and the confirmation.
+    t = theme_tokens(s["color"], WHITE if state == "warning" else None)
+    bad = failures(t)
+    label_r, link_r = summary_ratios(t)
 
     top = fr("topbar", h=56, pad=[0, 20], gap=10, sh="fill", fill="bg/surface", stroke="line/default", sides=[0, 0, 1, 0], ch=[
         icon_button("arrow-left", h=32), tx("Impostazioni", "body", "text/secondary"), tx("/", "body", "text/muted"),
@@ -166,13 +189,15 @@ def editor(state):
     if state == "warning":
         color_check = warning_box(s["color"])
     else:
-        color_check = contrast_line(True, f"Bianco {it(w_on)}:1 · link {it(link_r)}:1 · AA")
+        color_check = contrast_line(not bad, f"Testo dei pulsanti {it(label_r)}:1 · link {it(link_r)}:1 · "
+                                             + ("AA in chiaro e scuro" if not bad else f"{len(bad)} sotto la soglia"))
     mono = lambda v: tx(v, "mono", "text/secondary", size=12, lh=16)
     sections = [
         section("Temi pronti", False, "presets" in op, [tx(s["preset"], "small-strong", "text/secondary")], [presets],
                 right=[tx("parti da uno", "small", "text/muted")]),
         section("Colore delle azioni", "color" in s["changed"], "color" in op,
-                [rect("sw", 12, 12, s["color"], r=3), mono(s["color"]), icon("check-circle", 14, "success/text")],
+                [rect("sw", 12, 12, s["color"], r=3), mono(s["color"]),
+                 icon("check-circle", 14, "success/text") if not bad else icon("alert", 14, "danger/text")],
                 [sw_row, fr("hex-row", gap=10, sh="fill", ch=[hex_in, tx("o un colore esadecimale", "small", "text/muted")]), color_check]),
         section("Carattere", "font" in s["changed"], "font" in op, [tx(s["font"], "small-strong", "text/secondary", fixed_font=s["font"])],
                 [fr("font-grid", wrap=True, gap=12, w=342, extra={"crossGap": 12}, ch=[font_tile(n, d, n == s["font"]) for n, d in FONTS])]),
@@ -181,7 +206,7 @@ def editor(state):
                  tx("Cambia testo e interlinea; altezze dei controlli e spazi restano uguali.", "small", "text/muted", w=342)]),
         section("Angoli", "radius" in s["changed"], "corners" in op, [mono(f"{s['radius']} px")],
                 [fr("corner-row", gap=12, w=342, ch=[tx("0", "small", "text/muted"), slider(s["radius"], width=226), tx("14", "small", "text/muted"), grow(),
-                                                     fr("val", h=28, pad=[0, 8], r="sm", stroke="line/strong", main="center", ch=[tx(f"{s['radius']} px", "small-strong", tnum=True)])])]),
+                                                     fr("val", h=28, pad=[0, 8], r="sm", stroke="line/control", main="center", ch=[tx(f"{s['radius']} px", "small-strong", tnum=True)])])]),
     ]
     note = fr("mode-note", gap=8, sh="fill", ch=[icon("moon", 14, "text/muted"),
                                                  tx("Chiaro o scuro lo sceglie ogni persona nelle sue preferenze.", "small", "text/muted")])
@@ -194,13 +219,13 @@ def editor(state):
     content = fr("editor-content", d="v", gap=18, pad=[20, 26, 20, 26], sh="fill", sv="fill", cross="min", clip=True, ch=content_children)
 
     n_changed = len(s["changed"])
-    if state == "warning":
+    if bad:
         status = fr("status", gap=6, ch=[icon("alert", 14, "warning/text"), tx("Risolvi l'avviso per applicare", "small-strong", "warning/text")])
     elif n_changed:
         status = fr("status", gap=6, ch=[ellipse("dot", 6, "accent/default"), tx(f"{n_changed} modifiche non applicate", "small-strong")])
     else:
         status = tx("Nessuna modifica", "small", "text/muted")
-    can_apply = n_changed > 0 and state != "warning"
+    can_apply = n_changed > 0 and not bad
     footer = fr("editor-footer", d="v", gap=10, pad=[12, 26, 14, 26], sh="fill", stroke="line/default", sides=[1, 0, 0, 0], cross="min", ch=[
         fr("footer-row1", sh="fill", gap=8, ch=[status, grow(),
                                                 fr("undo", gap=6, opacity=None if n_changed else 0.45, ch=[tx("Annulla", "small-strong", "text/secondary"), keys("⌘", "Z")])]),
@@ -216,17 +241,19 @@ def editor(state):
         mode_switch()])
     preview = fr("preview", d=None, w=PREVIEW_W, h=PREVIEW_H, r="md", stroke="line/strong", clip=True, fill="bg/surface")
     preview["_mark"] = "preview_" + state
-    if state == "warning":
+    if bad:
         summary = fr("check-summary", gap=8, sh="fill", ch=[
-            icon("alert", 14, "danger/text"), tx(f"2 coppie sotto la soglia: testo dei pulsanti {it(ratio('#FFFFFF', s['color']), 1)}:1 · link {it(ratio(s['color'], '#FFFFFF'), 1)}:1", "small-strong", "danger/text"),
-            grow(), tx(f"{N_PAIRS - 2} di {N_PAIRS} coppie a posto", "small", "text/muted")])
+            icon("alert", 14, "danger/text"),
+            tx(f"{len(bad)} verifiche sotto la soglia: testo dei pulsanti {it(label_r, 1)}:1", "small-strong", "danger/text"),
+            grow(), tx(f"{N_PAIRS - len(bad)} di {N_PAIRS} a posto", "small", "text/muted")])
     else:
         summary = fr("check-summary", gap=8, sh="fill", ch=[
-            icon("check-circle", 14, "success/text"), tx(f"Contrasto controllato su {N_PAIRS} coppie di colori, chiaro e scuro: tutte almeno AA", "small", "success/text"), grow()])
+            icon("check-circle", 14, "success/text"),
+            tx(f"Contrasto controllato su {N_PAIRS} coppie di colori, chiaro e scuro: tutte almeno AA", "small", "success/text"), grow()])
     right_children = [preview_toolbar, preview, summary]
-    if state == "warning":
+    if bad:
         right_children.append(fr("flag", h=24, pad=[0, 8], gap=5, r="xs", fill="danger/solid", absolute=True, x=24 + 874, y=24 + 32 + 12 + 36, ch=[
-            icon("alert", 12, "danger/on", sw=2), tx(f"testo {it(ratio('#FFFFFF', s['color']), 1)}:1", "small-strong", "danger/on")]))
+            icon("alert", 12, "danger/on", sw=2), tx(f"testo {it(label_r, 1)}:1", "small-strong", "danger/on")]))
     right = fr("preview-area", d="v", sh="fill", sv="fill", fill="bg/chrome", pad=24, gap=12, cross="min", ch=right_children)
     body = fr("editor-body", sh="fill", sv="fill", cross="min", ch=[left, right])
     overlays = []
@@ -247,7 +274,8 @@ def editor(state):
                 row("Dimensione del testo", [tx("Normale", "body", "text/secondary")], [tx("Grande", "body-strong")]),
                 row("Angoli", [tx("6 px", "body", "text/secondary", tnum=True)], [tx("10 px", "body-strong", tnum=True)])]),
             fr("dlg-checks", d="v", gap=8, pad=[16, 24], sh="fill", cross="min", ch=[
-                contrast_line(True, f"Contrasto controllato su {N_PAIRS} coppie: tutte almeno 4,5:1 per il testo"),
+                contrast_line(not bad, f"Contrasto controllato su {N_PAIRS} coppie: tutte almeno 4,5:1 per il testo, 3:1 per i segni"
+                              if not bad else f"{len(bad)} coppie sotto la soglia"),
                 fr("undo-note", gap=6, ch=[icon("history", 14, "text/muted"), tx("Potrai tornare all'aspetto precedente in un clic.", "small", "text/muted")])]),
             fr("dlg-foot", h=60, pad=[0, 24], gap=8, sh="fill", fill="bg/subtle", stroke="line/default", sides=[1, 0, 0, 0], ch=[
                 grow(), button("Annulla", "secondary", k="Esc"), button("Applica a tutti", "primary", k="↵", focus=True)])])
@@ -365,8 +393,8 @@ def phone_detail():
                 checkbox(), fr("next-text", d="v", gap=2, cross="min", ch=[tx("Chiamata di rinnovo", "body-strong"), tx("Domani 10:00 · Giulia Marino", "small", "text/muted")]),
                 grow(), button("Fatto", "secondary", h=30)]),
             fr("fields", d="v", gap=0, sh="fill", cross="min", ch=[
-                field("Telefono", "+39 02 5550 1823", "accent/text"),
-                field("Email", "anna.ferrari@officine-brera.example", "accent/text")]),
+                field("Telefono", "+39 02 •••• 1823", "accent/text"),
+                field("Email", "anna.ferrari@example.com", "accent/text")]),
             fr("deal", h=56, pad=[0, 12], gap=10, r="md", stroke="line/default", sh="fill", ch=[
                 icon("kanban", 16, "text/secondary"),
                 fr("deal-text", d="v", gap=2, cross="min", ch=[tx("Rinnovo licenze 2027", "body-strong"), tx("Proposta · chiusura 31 gen", "small", "text/muted")]),
@@ -414,7 +442,7 @@ def component_board():
         labelled("focus", comp(input_("", "search", None, w=260, focus=True, value="Anna F"), "Input, State=Focus")),
         labelled("errore", comp(fr("input-error", d="v", gap=4, cross="min", ch=[
             fr("input", h=32, w=260, pad=[0, 10], r="sm", fill="bg/surface", stroke="danger/text", ch=[tx("anna.ferrari@", "body", sh="fill")]),
-            fr("err", gap=6, ch=[icon("alert", 12, "danger/text", sw=2), tx("Manca il dominio: es. nome@azienda.it", "small", "danger/text")])]), "Input, State=Error")),
+            fr("err", gap=6, ch=[icon("alert", 12, "danger/text", sw=2), tx("Manca il dominio: es. nome@example.com", "small", "danger/text")])]), "Input, State=Error")),
         labelled("disattivato", comp(dict(input_("Non modificabile", None, None, w=260), props={**input_("x", None, None, w=260)["props"], "opacity": 0.45}), "Input, State=Disabled")),
     ]
     badges = [labelled(h, comp(badge(n, h), f"Badge/{h}")) for n, h in
@@ -461,7 +489,7 @@ def component_board():
         fr("title", d="v", gap=6, cross="min", ch=[logo(18), tx("Pezzi base", "display"),
                                                    tx("Ogni schermata, e ogni plugin, usa solo questi pezzi. Raggi e colore delle azioni seguono il tema dell'azienda.", "body", "text/secondary")]),
         board_section("Pulsanti", btns, "altezza 32 · raggio sm · etichetta 13/500 · tasto suggerito a destra"),
-        board_section("Campi", inputs, "altezza 32 · bordo line/strong · focus: anello 2 px + 2 px di stacco"),
+        board_section("Campi", inputs, "altezza 32 · bordo line/control (3:1) · focus: anello 2 px + 2 px di stacco"),
         board_section("Stati ed etichette", badges, "8 tinte fisse: lo stato di un contatto ne sceglie una"),
         board_section("Piccoli pezzi", misc),
         board_section("Navigazione", nav),
@@ -571,8 +599,8 @@ def token_board():
         ring = COLOR["focus/ring"][i]
         ink = COLOR["text/primary"][i]
         line = COLOR["line/strong"][i]
-        fx = [{"type": "dropShadow", "color": surface, "offset": [0, 0], "radius": 0, "spread": 2},
-              {"type": "dropShadow", "color": ring, "offset": [0, 0], "radius": 0, "spread": 4}]
+        fx = [{"type": "dropShadow", "color": ring, "offset": [0, 0], "radius": 0, "spread": 4},
+              {"type": "dropShadow", "color": surface, "offset": [0, 0], "radius": 0, "spread": 2}]
         return fr("focus", gap=28, pad=32, r=12, fill=surface, stroke=line, ch=[
             fr("b", h=32, pad=[0, 12], r=6, fill="#4F5BD5", effects=fx, ch=[lit_text("Salva", "body-strong", "#FFFFFF")]),
             fr("i", h=32, w=200, pad=[0, 10], r=6, fill=surface, stroke=ring, effects=fx, ch=[lit_text("Anna F", "body", ink)]),

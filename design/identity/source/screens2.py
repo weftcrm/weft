@@ -58,7 +58,7 @@ def contact_main():
     task = lambda title, meta, due_hue, due: fr("task", h=52, pad=[0, 12], gap=12, sh="fill", r="md", stroke="line/default", ch=[
         checkbox(), fr("task-text", d="v", gap=2, cross="min", ch=[tx(title, "body-strong"), tx(meta, "small", "text/muted")]),
         grow(), badge(due, due_hue, dot=False), button("Completa", "ghost", k="⌘ ↵", h=28)])
-    composer = fr("composer", d="v", gap=10, pad=12, r="md", stroke="line/strong", fill="bg/surface", sh="fill", cross="min", ch=[
+    composer = fr("composer", d="v", gap=10, pad=12, r="md", stroke="line/control", fill="bg/surface", sh="fill", cross="min", ch=[
         tx("Scrivi una nota o registra una chiamata…", "body", "text/muted"),
         fr("composer-bar", gap=6, sh="fill", ch=[chip("Nota", True, ic="pencil"), chip("Chiamata", ic="phone"), chip("Email", ic="mail"),
                                                  grow(), tx("salva", "small", "text/muted"), keys("⌘", "↵")])])
@@ -83,8 +83,8 @@ def contact_main():
                                             fr("ask", gap=6, ch=[tx("Chiedi", "small-strong", "accent/text"), keys("⌘", "J")])])])
     data = fr("data", d="v", gap=0, sh="fill", cross="min", ch=[
         panel_heading("Dati", [fr("edit", gap=6, ch=[tx("Modifica", "small-strong", "text/secondary"), kbd("E")])]),
-        kv("Email", [tx("anna.ferrari@officine-brera.example", "body", "accent/text", w=208, trunc=True)]),
-        kv("Telefono", [tx("+39 02 5550 1823", "body", tnum=True)]),
+        kv("Email", [tx("anna.ferrari@example.com", "body", "accent/text", w=208, trunc=True)]),
+        kv("Telefono", [tx("+39 02 •••• 1823", "body", tnum=True)]),
         kv("Fonte", [tx("Fiera Milano 2024", "body")]),
         kv("Sede", [tx("Milano", "body")]),
         kv("Assegnata a", [avatar("GM", "violet", 20), tx("Giulia Marino", "body")]),

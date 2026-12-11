@@ -177,7 +177,7 @@ def status_row(label, hue, right, default=False, picker=False):
                   tx("predefinito per i nuovi" if default else "", "small", "text/muted", w=150),
                   grow(),
                   *right,
-                  fr("hue-trigger", h=28, pad=[0, 6, 0, 8], gap=6, r="sm", stroke="accent/text" if picker else "line/strong", ch=[
+                  fr("hue-trigger", h=28, pad=[0, 6, 0, 8], gap=6, r="sm", stroke="accent/text" if picker else "line/control", ch=[
                       ellipse("hue", 12, f"hue/{hue}/text"), tx(HUE_NAMES[hue], "small", "text/secondary", w=56),
                       icon("chevron-down", 12, "text/muted")]),
                   icon_button("more", h=28)])
@@ -333,7 +333,7 @@ def no_results_main():
 
 # ---------------------------------------------------------------- 11 to 14 error states
 def form_field(label, value, w, state=None, msg=None, required=False, placeholder=False, lead=None, trail=None):
-    stroke = {"error": "danger/text", "warning": "warning/solid"}.get(state, "line/strong")
+    stroke = {"error": "danger/text", "warning": "warning/solid"}.get(state, "line/control")
     eff, bind = (None, {})
     if state == "error":
         # the field keeps focus: the ring shows where the keyboard is, the red border what is wrong
@@ -359,8 +359,8 @@ def form_dialog():
         summary,
         fr("row", gap=16, ch=[form_field("Nome", "Lucia", w2, required=True), form_field("Cognome", "Bertolini", w2)]),
         form_field("Email", "lucia.bertolini@", 512, state="error", required=True,
-                   msg=[tx("Manca il dominio dopo la @: per esempio lucia@azienda.it", "small", "danger/text")]),
-        form_field("Telefono", "+39 02 5550 1823", 512, state="warning",
+                   msg=[tx("Manca il dominio dopo la @: per esempio lucia@example.com", "small", "danger/text")]),
+        form_field("Telefono", "+39 02 •••• 1823", 512, state="warning",
                    msg=[tx("Questo numero è già di Anna Ferrari.", "small", "warning/text"),
                         tx("Apri il contatto", "small-strong", "accent/text")]),
         fr("row", gap=16, ch=[

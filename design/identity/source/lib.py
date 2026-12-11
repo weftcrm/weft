@@ -50,7 +50,7 @@ STYLES = {
     "label": (11, 16, 600, 0.4),
     "amount-lg": (20, 28, 600, -0.2),
     "mono": (11, 16, 500, 0),
-    "micro": (10, 14, 500, 0),
+    "micro": (11, 14, 500, 0),   # tab bar labels, "plugin" tag: text never goes under 11 px
 }
 
 
@@ -217,7 +217,13 @@ def grow():
     return fr("grow", d="h", h=1, sh="fill")
 
 
-# ---------------------------------------------------------------- icons (24 grid, Lucide-style strokes)
+# ---------------------------------------------------------------- icons
+# 24 px grid, 1.5 px round strokes. Every path is adapted from an open icon set:
+# Lucide (ISC, https://lucide.dev, names as in lucide-static 0.460.0) or Feather
+# (MIT, https://feathericons.com, v4.29). ICON_SOURCES records the set and the
+# original icon for each one; the licence texts are in NOTICE and in
+# design/identity/README.md. Paths were rewritten as single path strings and some
+# were simplified, so they are adaptations, not byte copies.
 ICONS = {
     "search": "M19 11a8 8 0 1 1-16 0 8 8 0 0 1 16 0Z M21 21l-4.3-4.3",
     "plus": "M12 5v14 M5 12h14",
@@ -231,7 +237,6 @@ ICONS = {
     "chevron-left": "M15 18l-6-6 6-6",
     "chevron-down": "M6 9l6 6 6-6",
     "chevron-right": "M9 18l6-6-6-6",
-    "chevron-left": "M15 18l-6-6 6-6",
     "chevron-up": "M18 15l-6-6-6 6",
     "x": "M18 6 6 18 M6 6l12 12",
     "check": "M20 6 9 17l-5-5",
@@ -279,6 +284,28 @@ ICONS = {
     "history": "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8 M3 3v5h5 M12 7v5l4 2",
     "wifi": "M5 13a10 10 0 0 1 14 0 M8.5 16.5a5 5 0 0 1 7 0 M12 20h.01",
 }
+
+
+L, F = "Lucide", "Feather"
+ICON_SOURCES = {
+    "search": (L, "search"), "plus": (L, "plus"), "lock": (L, "lock"), "wifi-off": (L, "wifi-off"),
+    "refresh": (L, "rotate-cw"), "grip": (L, "grip-vertical"), "search-x": (L, "search-x"),
+    "package": (L, "package"), "inbox": (L, "inbox"), "chevron-left": (L, "chevron-left"),
+    "chevron-down": (L, "chevron-down"), "chevron-right": (L, "chevron-right"), "chevron-up": (L, "chevron-up"),
+    "x": (L, "x"), "check": (L, "check"), "users": (L, "users"), "calendar": (L, "calendar"),
+    "kanban": (L, "kanban"), "file": (L, "file-text"), "sliders": (L, "sliders-horizontal"),
+    "phone": (F, "phone"), "mail": (F, "mail"), "sparkles": (L, "sparkles"), "more": (L, "ellipsis"),
+    "filter": (L, "list-filter"), "pencil": (F, "edit-3"), "clock": (F, "clock"), "paperclip": (F, "paperclip"),
+    "link": (F, "link"), "arrow-left": (L, "arrow-left"), "upload": (F, "upload"), "alert": (F, "alert-triangle"),
+    "info": (F, "info"), "check-circle": (F, "check-circle"), "undo": (L, "undo"), "reset": (L, "rotate-ccw"),
+    "sun": (L, "sun"), "moon": (L, "moon"), "building": (L, "building-2"), "pin": (L, "map-pin"),
+    "list": (F, "list"), "columns": (L, "columns-3"), "enter": (F, "corner-down-left"),
+    "arrow-right": (L, "arrow-right"), "tag": (L, "tag"), "message": (F, "message-square"),
+    "trend": (F, "trending-up"), "home": (F, "home"), "grid": (F, "grid"), "type": (F, "type"),
+    "square": (F, "square"), "palette": (L, "palette"), "download": (F, "download"), "trash": (F, "trash"),
+    "user-plus": (L, "user-plus"), "eye": (F, "eye"), "history": (L, "history"), "wifi": (L, "wifi"),
+}
+assert set(ICON_SOURCES) == set(ICONS), "every icon path needs a recorded source"
 
 
 def scale_path(d, k):

@@ -19,6 +19,8 @@ COLOR = {
     # Lines
     "line/default": ("#E8E8EC", "#26262C"),
     "line/strong": ("#D6D6DD", "#33333B"),
+    # Border of a control when the border alone identifies it (inputs, checkbox off): 3:1 or more
+    "line/control": ("#858590", "#72727D"),
     # Text
     "text/primary": ("#1B1B21", "#E6E6EA"),
     "text/secondary": ("#5B5B66", "#A0A0AB"),
@@ -116,26 +118,40 @@ PAIRS = [
     ("accent/default", "bg/surface", "ui"),
     ("success/solid", "bg/surface", "ui"), ("warning/solid", "bg/surface", "ui"),
     ("danger/solid", "bg/surface", "ui"),
+    # Borders that are the only thing marking a control (inputs on the same colour, unchecked checkbox)
+    ("line/control", "bg/surface", "ui"), ("line/control", "bg/chrome", "ui"),
+    ("line/control", "bg/subtle", "ui"), ("line/control", "bg/raised", "ui"),
 ]
 
 MIN = {"text": 4.5, "large": 3.0, "ui": 3.0}
 
 
-def color(name, mode):
-    light, dark = COLOR[name]
+def color(name, mode, overrides=None):
+    light, dark = (overrides or {}).get(name) or COLOR[name]
     return light if mode == "light" else dark
 
 
-def check_pairs():
+def check_pairs(overrides=None):
+    """The one validator: every pair in PAIRS, in light and dark, on the final tokens.
+
+    overrides: name -> (light, dark), for example a company theme's seven accent
+    tokens. The theme editor's proposals, preview, Apply button, shortcut and
+    confirmation all use this result. A pair passes only if its exact ratio
+    reaches the minimum (no rounding first).
+    """
     rows = []
     for fg, bg, kind in PAIRS:
         for mode in ("light", "dark"):
-            r = ratio(color(fg, mode), color(bg, mode))
+            r = ratio(color(fg, mode, overrides), color(bg, mode, overrides))
             rows.append((mode, fg, bg, kind, r, r >= MIN[kind]))
     for hue, (lb, lt, db, dt) in HUES.items():
         rows.append(("light", f"hue/{hue}/text", f"hue/{hue}/bg", "text", ratio(lt, lb), ratio(lt, lb) >= 4.5))
         rows.append(("dark", f"hue/{hue}/text", f"hue/{hue}/bg", "text", ratio(dt, db), ratio(dt, db) >= 4.5))
     return rows
+
+
+def failures(overrides=None):
+    return [row for row in check_pairs(overrides) if not row[5]]
 
 
 if __name__ == "__main__":
