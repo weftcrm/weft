@@ -5,7 +5,6 @@
 
 import { readAppOrigin } from "../base-url.ts";
 import type { EffectAdapter, JobHandlers } from "../jobs.ts";
-import type { NotificationMailTargets } from "../notifications.ts";
 import { passwordResetJobs, resetLinkKey } from "../password-reset.ts";
 import { mailAdapter } from "./effects.ts";
 import { MailConfigError, type MailSettings, readMailSettings } from "./settings.ts";
@@ -27,14 +26,12 @@ export interface MailSetup {
  * The worker's mail, from the environment: the SMTP settings (settings.ts),
  * WEFT_AUTH_SECRET, from which the tokens of reset links are derived, and
  * WEFT_BASE_URL, the app's address that a notification email links to (S24),
- * read with the app's own rule (base-url.ts). `targets` answers, for a claimed
- * notification email, whether and to whom it may go. Throws MailConfigError
+ * read with the app's own rule (base-url.ts). Throws MailConfigError
  * naming the first missing or wrong setting, never a value.
  */
 export function mailFromEnvironment(
   env: NodeJS.ProcessEnv = process.env,
   options: DriverOptions = {},
-  targets?: NotificationMailTargets,
 ): MailSetup {
   const settings = readMailSettings(env);
   const secret = env.WEFT_AUTH_SECRET;
@@ -47,20 +44,20 @@ export function mailFromEnvironment(
   if (!("origin" in app)) {
     throw new MailConfigError(`${app.problem}, to link notifications`);
   }
-  return mailSetup(settings, secret, options, app.origin, targets);
+  return mailSetup(settings, secret, options, app.origin);
 }
 
 /**
  * The worker's mail for `settings` and the sign-in secret `authSecret`.
- * Without `appUrl` and `targets` a notification email is not written, and its
- * effect fails.
+ * Without `appUrl` a notification email is not written, and its effect
+ * fails. Whether and to whom one may go, the adapter asks the database through
+ * the delivery's gate, on the delivery's own connection.
  */
 export function mailSetup(
   settings: MailSettings,
   authSecret: string,
   options: DriverOptions = {},
   appUrl?: string,
-  targets?: NotificationMailTargets,
 ): MailSetup {
   // The delivery of effects (S04) starts the prepared request itself, once,
   // before the deadline; the adapter starts nothing.
@@ -69,7 +66,7 @@ export function mailSetup(
     settings,
     smtpDriver(settings, options),
     links,
-    appUrl === undefined || targets === undefined ? undefined : { appUrl, targets },
+    appUrl === undefined ? undefined : { appUrl },
   );
   return Object.freeze({ settings, deliver, handlers: passwordResetJobs(links) });
 }

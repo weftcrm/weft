@@ -156,7 +156,9 @@ create policy notification_emails_tenant on weft.notification_emails
 -- decision to queue an email, the save of the person's choices and the check
 -- the worker makes before it sends all take it, so they happen one after the
 -- other: a choice saved while an assignment is being written waits for it,
--- and the worker's check then sees the choice.
+-- and the worker's check then sees the choice. The worker holds it, after
+-- the team's lock shared, until the send it checked has ended, a bounded
+-- time: a save made meanwhile waits.
 create function weft.notification_person_lock(p_company uuid, p_person uuid) returns void
   language plpgsql volatile set search_path = ''
   as $$
@@ -222,10 +224,9 @@ revoke all on function weft.notification_visible(uuid, weft.notifications) from 
 -- the assignee is deactivated or cannot read the task now, or both channels
 -- are off. The choice is read under the person's lock, so a save of the
 -- choices waits for this transaction. The email is queued only when the
--- choice says so, fewer than the hourly limit were queued for the person in
--- the last hour, and the same actor did not email them in that hour about a
--- live task on the same contact with the same title and time (a form sent
--- twice); its payload carries no address, no id and no record value.
+-- choice says so and fewer than the hourly limit were queued for the person
+-- in the last hour; two tasks are two emails, however alike. Its payload
+-- carries no address, no id and no record value.
 create function weft.notify_task_assigned(p_task weft.activities, p_actor uuid) returns uuid
   language plpgsql volatile security definer set search_path = ''
   as $$
@@ -259,16 +260,7 @@ create function weft.notify_task_assigned(p_task weft.activities, p_actor uuid) 
          and m.sent_at <= pg_catalog.statement_timestamp() - interval '1 hour';
       select count(*) into queued from weft.notification_mail_sent m
        where m.company_id = company and m.recipient = recipient.id;
-      emailed := queued < (limits ->> 'emailsPerHour')::pg_catalog.int4
-        and not exists (
-          select from weft.notifications n
-            join weft.activities a on a.company_id = n.company_id and a.id = n.subject_id
-           where n.company_id = company and n.recipient = recipient.id and n.emailed
-             and n.actor = p_actor
-             and n.created_at > pg_catalog.statement_timestamp() - interval '1 hour'
-             and a.id <> p_task.id and a.assignee = recipient.id
-             and a.contact_id = p_task.contact_id and a.title = p_task.title
-             and a.scheduled_local = p_task.scheduled_local);
+      emailed := queued < (limits ->> 'emailsPerHour')::pg_catalog.int4;
     end if;
     if not (choice.in_app or emailed) then
       return null;
@@ -458,28 +450,35 @@ revoke all on function weft.notification_entry(uuid) from public;
 -- Opens one of the person's notifications (a POST): marks it read and
 -- answers the contact of its task. A notification that is not the person's,
 -- a missing one and one that no longer holds all answer null and change
--- nothing.
+-- nothing. The task's row is locked first, as a merge, a reassignment and a
+-- removal lock it when they change it, so none of them commits in between;
+-- then one statement checks that the notification holds, marks it read and
+-- reads the contact, all in the same snapshot: the contact answered is the
+-- one the check found readable.
 create function weft.notification_open(p_id uuid) returns uuid
   language plpgsql volatile security definer set search_path = ''
   as $$
   declare
     company pg_catalog.uuid := weft.require_company();
     person pg_catalog.uuid := weft.require_full_person();
-    found_row weft.notifications%rowtype;
+    subject pg_catalog.uuid;
     contact pg_catalog.uuid;
   begin
-    select n.* into found_row from weft.notifications n
-     where n.company_id = company and n.recipient = person and n.id = p_id
-       and weft.notification_visible(person, n)
-     for update;
+    select n.subject_id into subject from weft.notifications n
+     where n.company_id = company and n.recipient = person and n.id = p_id;
     if not found then
       return null;
     end if;
+    perform from weft.activities a
+     where a.company_id = company and a.id = subject
+       for share;
     update weft.notifications n
        set read_at = coalesce(n.read_at, pg_catalog.statement_timestamp())
-     where n.company_id = company and n.id = found_row.id;
-    select a.contact_id into contact from weft.activities a
-     where a.company_id = company and a.id = found_row.subject_id;
+      from weft.activities a
+     where n.company_id = company and n.recipient = person and n.id = p_id
+       and a.company_id = company and a.id = n.subject_id
+       and weft.notification_visible(person, n)
+    returning a.contact_id into contact;
     return contact;
   end
   $$;
@@ -550,7 +549,9 @@ revoke all on function weft.notification_preferences_for() from public;
 -- to name someone else, an owner included. A value out of range is 22023.
 -- It takes the person's lock first: an assignment being written for them
 -- finishes before the save, and the worker's check before an email waits for
--- the save, so a choice saved and confirmed is the one that check reads.
+-- the save, so a choice saved and confirmed is the one that check reads. The
+-- session is checked again once the lock is held: one closed while the save
+-- waited saves nothing.
 create function weft.notification_preferences_set(
   p_kind text, p_in_app boolean, p_email boolean, p_locale text
 ) returns void
@@ -567,6 +568,9 @@ create function weft.notification_preferences_set(
         using errcode = '22023';
     end if;
     perform weft.notification_person_lock(company, me);
+    if weft.require_full_person() is distinct from me then
+      raise exception 'the session of the person is not open any more' using errcode = '42501';
+    end if;
     insert into weft.notification_preferences
       (company_id, person, kind, in_app, email, locale, updated_at)
     values (company, me, p_kind, p_in_app, p_email, p_locale, pg_catalog.statement_timestamp())
@@ -580,56 +584,63 @@ create function weft.notification_preferences_set(
   $$;
 revoke all on function weft.notification_preferences_set(text, boolean, boolean, text) from public;
 
--- For the worker, as it prepares the email of an effect it has claimed (the
--- effect is sending): the address, the language and the notification to link
--- to, or no row when nothing may be sent. It answers only for an effect
+-- For the worker, as it prepares the email of an effect it holds: the
+-- address, the language and the notification to link to, or no row when
+-- nothing may be sent. The worker asks it on its own delivery connection, in
+-- a transaction it keeps open until the driver's send has ended, so the
+-- person's lock taken here holds until that end. It answers only for the
+-- claim that holds the effect now, as the fencing of S04 checks it (sending,
+-- this lease owner and claim token, the lease not expired), for an effect
 -- queued with a notification (weft.notification_emails) and the payload
 -- weft.notify_task_assigned writes, and only when, now: the notification
 -- exists and was emailed, its recipient is active, still the assignee and
--- able to read the task, and still has email on. It takes the person's lock,
--- so a save of the choices that started first is seen. This is the last
--- check: a change committed after it does not stop that email, whose sending
--- has then started, and S04 never sends an effect twice.
-create function weft.notification_mail_target(p_effect uuid)
+-- able to read the task, and still has email on. Two locks are taken before
+-- that check, in this order: the team's lock, shared (every change of the
+-- team, of a record or of a task takes it alone, weft.lock_team through
+-- weft.team_effect), then the person's lock (a save of the choices takes it).
+-- The check is one statement, so it reads one snapshot taken after both: a
+-- save of the choices or a change of access confirmed before it is seen, and
+-- one asked after it waits until the send has ended, then applies.
+create function weft.notification_mail_target(p_effect uuid, p_owner text, p_claim_token uuid)
   returns table (address text, locale text, notification uuid)
   language plpgsql volatile security definer set search_path = ''
   as $$
   declare
     company pg_catalog.uuid := weft.require_company();
-    note weft.notifications%rowtype;
-    who weft_auth.users%rowtype;
-    choice record;
+    whom pg_catalog.uuid;
   begin
-    select n.* into note from weft.notification_emails m
+    perform weft.require_owner(p_owner);
+    -- Whose email it is, to take their lock: nothing is answered from this read.
+    select n.recipient into whom from weft.notification_emails m
       join weft.notifications n on n.company_id = m.company_id and n.id = m.notification
       join weft.external_effects e on e.company_id = m.company_id and e.id = m.id
      where m.company_id = company and m.id = p_effect
-       and e.state = 'sending' and n.emailed
-       and e.payload = pg_catalog.jsonb_build_object(
-         'kind', 'mail', 'template', 'notification', 'event', n.kind);
+       and e.state = 'sending' and e.lease_owner = p_owner and e.claim_token = p_claim_token
+       and e.lease_expires_at > pg_catalog.clock_timestamp();
     if not found then
       return;
     end if;
-    perform weft.notification_person_lock(company, note.recipient);
-    -- Read again under the lock: a change committed meanwhile counts.
-    select n.* into note from weft.notifications n
-     where n.company_id = company and n.id = note.id;
-    if not found then
-      return;
-    end if;
-    select u.* into who from weft_auth.users u
-     where u.id = note.recipient and u.deactivated_at is null;
-    if not found then
-      return;
-    end if;
-    select c.* into choice from weft.notification_choice(company, note.recipient, note.kind) c;
-    if not coalesce(choice.email, false) or not weft.notification_visible(note.recipient, note) then
-      return;
-    end if;
-    return query select who.email::pg_catalog.text, coalesce(choice.locale, 'en'), note.id;
+    perform pg_catalog.pg_advisory_xact_lock_shared(
+      pg_catalog.hashtextextended('weft.team:' || company::pg_catalog.text, 0));
+    perform weft.notification_person_lock(company, whom);
+    -- Everything again, under the locks, in one statement.
+    return query
+      select u.email::pg_catalog.text, coalesce(c.locale, 'en'), n.id
+        from weft.notification_emails m
+        join weft.notifications n on n.company_id = m.company_id and n.id = m.notification
+        join weft.external_effects e on e.company_id = m.company_id and e.id = m.id
+        join weft_auth.users u on u.id = n.recipient and u.deactivated_at is null
+        cross join lateral weft.notification_choice(company, n.recipient, n.kind) c
+       where m.company_id = company and m.id = p_effect and n.recipient = whom and n.emailed
+         and e.state = 'sending' and e.lease_owner = p_owner and e.claim_token = p_claim_token
+         and e.lease_expires_at > pg_catalog.clock_timestamp()
+         and e.payload = pg_catalog.jsonb_build_object(
+           'kind', 'mail', 'template', 'notification', 'event', n.kind)
+         and coalesce(c.email, false)
+         and weft.notification_visible(n.recipient, n);
   end
   $$;
-revoke all on function weft.notification_mail_target(uuid) from public;
+revoke all on function weft.notification_mail_target(uuid, text, uuid) from public;
 
 -- Retention for the jobs pass and the retain command: read notifications past
 -- their read window and any notification past its age, a bounded batch at a

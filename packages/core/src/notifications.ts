@@ -15,6 +15,7 @@ import type pg from "pg";
 import type { PersonActor } from "./actions.ts";
 import { asViewer } from "./contacts.ts";
 import { withCompany } from "./context.ts";
+import type { EffectGate } from "./jobs.ts";
 
 /**
  * The limits of weft.notification_limits() (migration 0027), which the
@@ -68,9 +69,6 @@ export interface NotificationMailTarget {
   readonly locale: NotificationLocale;
   readonly notification: string;
 }
-
-/** Asks the database, for a claimed effect, whether and to whom its email may go. */
-export type NotificationMailTargets = (effectId: string) => Promise<NotificationMailTarget | null>;
 
 export interface NotificationPage {
   readonly rows: readonly NotificationEntry[];
@@ -334,33 +332,28 @@ export async function sweepNotifications(pool: pg.Pool, companyId: string): Prom
   });
 }
 
-const EFFECT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-
 /**
- * The worker's question, for a notification email effect it has claimed:
- * weft.notification_mail_target, granted to the jobs role only. It answers
- * only when the effect was queued for a notification that still exists, whose
- * recipient is active, still the assignee, still reads the task and still has
- * email on; the person's lock makes a choice saved before it count. A change
- * committed after this answer does not stop the email, whose sending has then
- * started; S04 never sends an effect twice.
+ * The worker's question, for the notification email of the effect it holds:
+ * weft.notification_mail_target, granted to the jobs role only, asked through
+ * the delivery's gate, so on the delivery's own connection, with its claim,
+ * in the transaction the delivery keeps open until the send has ended. It
+ * answers only while that claim holds, and only when the effect was queued
+ * for a notification that still exists, whose recipient is active, still the
+ * assignee, still reads the task and still has email on. The person's lock it
+ * takes holds until the send has ended: a choice saved, or an access taken
+ * away, before the answer counts, and one made after it waits for that end.
  */
-export function notificationMailTargets(pool: pg.Pool, companyId: string): NotificationMailTargets {
-  return async (effectId) => {
-    if (!EFFECT_ID.test(effectId)) return null;
-    return withCompany(pool, companyId, async (client) => {
-      const result = await client.query<{
-        address: string;
-        locale: string;
-        notification: string;
-      }>("select address, locale, notification from weft.notification_mail_target($1)", [effectId]);
-      const row = result.rows[0];
-      if (row === undefined || !isNotificationLocale(row.locale)) return null;
-      return Object.freeze({
-        address: row.address,
-        locale: row.locale,
-        notification: row.notification,
-      });
-    });
-  };
+export async function readNotificationMailTarget(
+  gate: EffectGate,
+): Promise<NotificationMailTarget | null> {
+  const rows = await gate.ask<{ address: string; locale: string; notification: string }>(
+    "select address, locale, notification from weft.notification_mail_target($1, $2, $3)",
+  );
+  const row = rows[0];
+  if (row === undefined || !isNotificationLocale(row.locale)) return null;
+  return Object.freeze({
+    address: row.address,
+    locale: row.locale,
+    notification: row.notification,
+  });
 }

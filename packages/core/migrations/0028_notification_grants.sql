@@ -20,7 +20,7 @@ grant execute on function weft.notification_preferences_set(text, boolean, boole
 -- The jobs role removes old and read notifications in bounded batches, and
 -- asks, for an email effect it has claimed, whether and to whom it may go.
 grant execute on function weft.sweep_notifications() to weft_jobs;
-grant execute on function weft.notification_mail_target(uuid) to weft_jobs;
+grant execute on function weft.notification_mail_target(uuid, text, uuid) to weft_jobs;
 
 -- A write that makes someone the assignee of a task notifies them, in the
 -- same transaction. Only the schema owner can change these triggers and the

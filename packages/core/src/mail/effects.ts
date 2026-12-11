@@ -19,10 +19,15 @@
 // value: only its kind. The adapter asks the database, through
 // weft.notification_mail_target (the jobs role only), for the address, the
 // language and the notification of that effect, at the moment it prepares the
-// mail. The database answers only for an effect queued with a notification
-// that still holds and a recipient who is active and still has email on;
-// otherwise nothing leaves. That answer is the last check: a change committed
-// after it does not stop the mail, whose sending has then started.
+// mail, through the delivery's gate: on the delivery's own connection, with
+// its claim, in a transaction that holds the team's lock (shared) and the
+// recipient's lock until the send has ended. The database answers only while the claim holds, for an effect
+// queued with a notification that still holds and a recipient who is active
+// and still has email on; otherwise nothing leaves. That answer is the last
+// check, and the point of authorisation: a save of the choices or a change of
+// access confirmed before it stops the mail; one made after it waits until
+// the send has ended. The send is bounded (NOTIFICATION_SEND_MS), so that
+// wait is too.
 //
 // The payload of a reset mail names the id of the link, not its token: the
 // adapter derives the token again with the key of the reset links
@@ -32,11 +37,12 @@ import { readAppOrigin } from "../base-url.ts";
 import type {
   ClaimedEffect,
   EffectDelivery,
+  EffectGate,
   EffectPlan,
   EffectWindow,
   PreparedRequest,
 } from "../jobs.ts";
-import type { NotificationMailTargets } from "../notifications.ts";
+import { readNotificationMailTarget } from "../notifications.ts";
 import {
   RESET_MAIL_LOCALES,
   type ResetLinkKey,
@@ -147,28 +153,39 @@ export function mailOfEffect(payload: unknown, links: ResetLinkKey): OutgoingMai
   return passwordResetMail(reset.to, reset.locale, resetLink(reset.link, token));
 }
 
+/**
+ * The longest a notification email's send may take, in milliseconds. The
+ * recipient's lock and the team's lock, shared, are held that long at most,
+ * so a save of their choices, and any write of the company (a change of the
+ * team, of a record or of a task), waits that long at most. Below the
+ * statement timeout of the app's pools (10 s), so such a write still answers. A send not done by then is aborted:
+ * refused before the message was handed over, unknown after.
+ */
+export const NOTIFICATION_SEND_MS = 8_000;
+
 /** What a notification email needs besides its payload. */
 export interface NotificationMailSource {
   /** The app's address (WEFT_BASE_URL), for the link. */
   readonly appUrl: string;
-  /** The database's answer for a claimed effect. */
-  readonly targets: NotificationMailTargets;
+  /** The bound of one send, NOTIFICATION_SEND_MS by default (a test sets less). */
+  readonly sendMs?: number;
 }
 
 /**
  * The notification email of a claimed effect, or undefined when nothing may
- * leave: no source, no answer from the database (the notification is gone,
- * no longer holds, the recipient is deactivated or turned email off), or an
- * address the link cannot be written for. A question that fails sends nothing.
+ * leave: no source, no answer from the database (the claim is lost, the
+ * notification is gone or no longer holds, the recipient is deactivated or
+ * turned email off), or an address the link cannot be written for. A question
+ * that fails sends nothing.
  */
 async function notificationMailOf(
-  effect: ClaimedEffect,
+  gate: EffectGate,
   source: NotificationMailSource | undefined,
 ): Promise<OutgoingMail | undefined> {
   if (source === undefined) return undefined;
-  let target: Awaited<ReturnType<NotificationMailTargets>>;
+  let target: Awaited<ReturnType<typeof readNotificationMailTarget>>;
   try {
-    target = await source.targets(effect.id);
+    target = await readNotificationMailTarget(gate);
   } catch {
     return undefined;
   }
@@ -187,11 +204,14 @@ export function mailAdapter(
   driver: SmtpDriver,
   links: ResetLinkKey,
   notifications?: NotificationMailSource,
-): (effect: ClaimedEffect, window: EffectWindow) => Promise<EffectPlan> {
-  return async (effect) => {
-    const mail = isNotificationPayload(effect.payload)
-      ? await notificationMailOf(effect, notifications)
+): (effect: ClaimedEffect, window: EffectWindow, gate: EffectGate) => Promise<EffectPlan> {
+  return async (effect, _window, gate) => {
+    const notification = isNotificationPayload(effect.payload);
+    const mail = notification
+      ? await notificationMailOf(gate, notifications)
       : mailOfEffect(effect.payload, links);
+    // A notification email holds its recipient's lock while it is sent: bounded.
+    const bound = notification ? (notifications?.sendMs ?? NOTIFICATION_SEND_MS) : undefined;
     // Nothing Weft knows how to write, or an address the allow-list refuses:
     // nothing will leave. The driver checks the allow-list again when it sends.
     if (mail === undefined || !isAllowedRecipient(settings.allowList, mail.to)) {
@@ -200,8 +220,12 @@ export function mailAdapter(
     const prepared: PreparedRequest = {
       // SMTP has no field to carry the deadline: the delivery starts the request before it.
       async start(window: EffectWindow): Promise<EffectDelivery> {
+        const signal =
+          bound === undefined
+            ? window.signal
+            : AbortSignal.any([window.signal, AbortSignal.timeout(bound)]);
         try {
-          return { messageId: await driver.send(mail, { signal: window.signal }) };
+          return { messageId: await driver.send(mail, { signal }) };
         } catch (error) {
           if (error instanceof MailRefusedError || error instanceof MailNotSentError) {
             return { failed: true };

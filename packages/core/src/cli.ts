@@ -70,11 +70,7 @@ import { deliverPendingEffects, enqueuePing, runOnce, runWorker } from "./jobs.t
 import { mailFromEnvironment } from "./mail/worker.ts";
 import { migrate } from "./migrate.ts";
 import { loadShippedMigrations } from "./migration-files.ts";
-import {
-  type NotificationMailTargets,
-  notificationMailTargets,
-  sweepNotifications,
-} from "./notifications.ts";
+import { sweepNotifications } from "./notifications.ts";
 import { CompanySetUpError, INSTALL_CODE_VALID_HOURS, issueInstallCode } from "./owner.ts";
 import { INDEXER_ROLE, JOBS_ROLE, provisionDatabase, provisionRoles, ROLES } from "./roles.ts";
 
@@ -177,11 +173,7 @@ async function main(command: string | undefined): Promise<void> {
     }
     case "work": {
       // Before anything else: a worker that cannot send mail does not start.
-      // The notification emails ask the jobs pool, made below, before sending.
-      let targets: NotificationMailTargets | undefined;
-      const mail = mailFromEnvironment(process.env, {}, (effectId) =>
-        targets === undefined ? Promise.resolve(null) : targets(effectId),
-      );
+      const mail = mailFromEnvironment(process.env);
       const args = process.argv.slice(3);
       const leaseArg = args.find((arg) => arg.startsWith("--lease-seconds="));
       const leaseSeconds =
@@ -194,7 +186,6 @@ async function main(command: string | undefined): Promise<void> {
       const indexerUrl = requireEnv("WEFT_INDEXER_DATABASE_URL");
       const pool = createPool(requireEnv("WEFT_JOBS_DATABASE_URL"), { role: JOBS_ROLE });
       const indexer = createPool(indexerUrl, { role: INDEXER_ROLE, max: 1 });
-      targets = notificationMailTargets(pool, companyId);
       const work = {
         indexer,
         leaseSeconds,

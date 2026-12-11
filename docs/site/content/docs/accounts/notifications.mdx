@@ -32,7 +32,7 @@ Nobody else sees, opens or marks your notifications, the owner included.
 
 Email is off until you turn it on. When it is on, Weft queues one email for each notification, in the language you chose, in the same step as the change that caused it. The email says only that a task was assigned to you and links to that notification in Weft: it carries no title, name or other detail. The link shows the notification without marking it read; **Open** marks it and goes to the contact. If you are signed out, Weft asks you to sign in and then takes you back to the notification.
 
-Just before an email leaves, Weft checks again that the notification is still there, that you can still see the task, that it is still yours, that your account is active and that email is still on. If not, the email is not sent, now or later. Once that check has passed and the email has started to leave, a change you make after it does not stop that one email.
+Just before an email leaves, Weft checks again that the notification is still there, that you can still see the task, that it is still yours, that your account is active and that email is still on. If not, the email is not sent, now or later. When you save your choices, or someone changes your access or the task, and Weft confirms it, no email for that notification starts after that. A change made while one email is being sent waits until that send has ended, at most 8 seconds, and then applies: that email had already started.
 
 The email goes out through the `work` command, like password reset links, and only to addresses on the mail allowlist (see [The work command](/docs/self-hosting/install#the-work-command)).
 
@@ -49,7 +49,7 @@ Only you can change your choices. Weft checks the choice when the notification i
 ## Limits
 
 - At most **10 emails an hour** to one person. Past that, the notification still goes to the bell, and no email is queued. A bulk reassignment of many tasks therefore sends you at most 10 emails in an hour.
-- If a teammate sends the same task form twice (for example after a lost connection), you get two notifications in the bell and one email. Two different tasks are two emails.
+- Each task assigned to you is one notification and, with email on, one email, even when two tasks have the same title and contact. If a teammate sends the same task form twice (for example after a lost connection), that makes two tasks, so you get two notifications and two emails.
 - At most **200 notifications** kept for one person: a newer one removes the oldest.
 - Notifications you read are removed after **30 days**, and any notification after **90 days**, 100 at a time, by each pass of the `work` command and of the `retain` command. `retain` runs also when mail is off.
 - Deleting a task removes its notifications at once.

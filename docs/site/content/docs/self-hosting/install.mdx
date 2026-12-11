@@ -162,7 +162,7 @@ On a developer machine (`WEFT_BASE_URL` is `http://localhost` or `http://127.0.0
 
 ## The work command
 
-`work` runs background jobs, including custom field index builds, and sends password reset links, lockout notices and notification emails (see [Notifications](/docs/accounts/notifications)). Each pass also removes notifications that were read more than 30 days ago, or made more than 90 days ago, 100 at a time. Just before a notification email leaves, `work` asks the database whether it still may go: the notification still holds, the person is active, can still see the task and still has email on. Without `work`, none of that mail is sent. Run it next to the app, from `packages/core`:
+`work` runs background jobs, including custom field index builds, and sends password reset links, lockout notices and notification emails (see [Notifications](/docs/accounts/notifications)). Each pass also removes notifications that were read more than 30 days ago, or made more than 90 days ago, 100 at a time. Just before a notification email leaves, `work` asks the database, on the connection that holds that email, whether it still may go: the notification still holds, the person is active, can still see the task and still has email on. It keeps the person's lock, and the team's lock shared, until that email's send has ended, at most 8 seconds: a change of that person's choices, or a write of the company, made meanwhile waits that long at most. Without `work`, none of that mail is sent. Run it next to the app, from `packages/core`:
 
 ```sh
 node src/cli.ts work
@@ -211,3 +211,5 @@ node src/cli.ts migrate
 ```
 
 The grants in `0025_file_grants` land only after that new app is up. A grant added while an S22 process is still running makes its next connection refuse to work. The Files section stays unavailable until `0026_file_lifecycle` finishes. Give the app, `work` and `retain` the same `WEFT_FILE_ROOT`, and start `retain` after those grants. `retain` does not need the mail settings.
+
+For the S23 to S24 upgrade, stop the S23 app and every process that connects as `weft_jobs`: `work` and `retain`. Start the S24 app, then apply `0027_notifications`, which grants nothing, and `0028_notification_grants`, which grants the notification functions to the app and to `weft_jobs`. An S23 `work` or `retain` still running would refuse its next connection once those grants exist. Then start `retain` and `work` at S24; `work` now needs `WEFT_BASE_URL`. The bell stays hidden until `0028_notification_grants` finishes.

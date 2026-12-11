@@ -6,14 +6,16 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
+  type EffectGate,
   isNotificationLocale,
   isNotificationPayload,
+  MailNotSentError,
   mailAdapter,
   mailOfEffect,
   mailSetup,
   NOTIFICATION_LIMITS,
+  NOTIFICATION_SEND_MS,
   NotificationInputError,
-  type NotificationMailTargets,
   notificationId,
   notificationLink,
   notificationMail,
@@ -37,6 +39,18 @@ const window = () => ({
 });
 const effect = (body: unknown = payload()) =>
   ({ id: randomUUID(), effectKey: `mail.notification.${randomUUID()}`, payload: body }) as never;
+type Target = { address: string; locale: string; notification: string };
+/** A gate whose database answers `answer`, recording each statement. */
+const gateOf = (answer: () => Promise<Target[]>, asked: string[] = []): EffectGate => ({
+  async ask<R>(sql: string) {
+    asked.push(sql);
+    return (await answer()) as R[];
+  },
+});
+/** A gate a mail other than a notification never uses. */
+const noGate = gateOf(async () => {
+  throw new Error("this mail asks no database");
+});
 
 describe("a notification choice", () => {
   it("accepts a known kind, two booleans and a known language, and nothing else", () => {
@@ -167,17 +181,16 @@ describe("the notification email", () => {
 
   it("is written from the database's answer for the effect, and sent once started", async () => {
     const asked: string[] = [];
-    const targets: NotificationMailTargets = async (effectId) => {
-      asked.push(effectId);
-      return { address: "luca@example.test", locale: "it", notification: id };
-    };
-    const adapter = mailAdapter(settings, driver, links, {
-      appUrl: "https://weft.example.test",
-      targets,
-    });
-    const claimed = effect();
-    const plan = await adapter(claimed, window());
-    expect(asked).toEqual([(claimed as { id: string }).id]);
+    const gate = gateOf(
+      async () => [{ address: "luca@example.test", locale: "it", notification: id }],
+      asked,
+    );
+    const adapter = mailAdapter(settings, driver, links, { appUrl: "https://weft.example.test" });
+    const plan = await adapter(effect(), window(), gate);
+    // One question, on the delivery's gate, with the claim the delivery adds.
+    expect(asked).toEqual([
+      "select address, locale, notification from weft.notification_mail_target($1, $2, $3)",
+    ]);
     expect("start" in plan).toBe(true);
     sent.length = 0;
     if ("start" in plan) expect(await plan.start(window())).toEqual({ messageId: "message-1" });
@@ -187,41 +200,69 @@ describe("the notification email", () => {
   });
 
   it("sends nothing when the database has no answer, the question fails, or no one can ask", async () => {
-    for (const targets of [
-      async () => null,
-      async () => {
-        throw new Error("the database could not be reached");
-      },
-    ] as NotificationMailTargets[]) {
-      const adapter = mailAdapter(settings, driver, links, {
-        appUrl: "https://weft.example.test",
-        targets,
-      });
-      expect(await adapter(effect(), window())).toEqual({ failed: true });
+    const adapter = mailAdapter(settings, driver, links, { appUrl: "https://weft.example.test" });
+    for (const gate of [gateOf(async () => []), noGate]) {
+      expect(await adapter(effect(), window(), gate)).toEqual({ failed: true });
     }
-    // An answer for an address the allow-list refuses.
-    const elsewhere = mailAdapter(settings, driver, links, {
-      appUrl: "https://weft.example.test",
-      targets: async () => ({ address: "paolo@example.test", locale: "en", notification: id }),
-    });
-    expect(await elsewhere(effect(), window())).toEqual({ failed: true });
+    // An answer for an address the allow-list refuses, or in a language Weft does not write.
+    for (const answer of [
+      { address: "paolo@example.test", locale: "en", notification: id },
+      { address: "luca@example.test", locale: "fr", notification: id },
+    ]) {
+      expect(
+        await adapter(
+          effect(),
+          window(),
+          gateOf(async () => [answer]),
+        ),
+      ).toEqual({
+        failed: true,
+      });
+    }
     // A payload that carries an address is not the notification email: nothing leaves.
     const asked: string[] = [];
-    const strict = mailAdapter(settings, driver, links, {
-      appUrl: "https://weft.example.test",
-      targets: async (effectId) => {
-        asked.push(effectId);
-        return { address: "luca@example.test", locale: "it", notification: id };
-      },
-    });
+    const lucky = gateOf(
+      async () => [{ address: "luca@example.test", locale: "it", notification: id }],
+      asked,
+    );
     expect(
-      await strict(effect(payload({ to: "luca@example.test", notification: id })), window()),
+      await adapter(
+        effect(payload({ to: "luca@example.test", notification: id })),
+        window(),
+        lucky,
+      ),
     ).toEqual({ failed: true });
     expect(asked).toEqual([]);
     // No source at all.
-    expect(await mailAdapter(settings, driver, links)(effect(), window())).toEqual({
+    expect(await mailAdapter(settings, driver, links)(effect(), window(), lucky)).toEqual({
       failed: true,
     });
+  });
+
+  it("bounds the send of a notification email, during which the recipient's lock is held", async () => {
+    expect(NOTIFICATION_SEND_MS).toBeLessThan(10_000);
+    // A relay that never answers: the send is aborted at the bound, nothing accepted.
+    const stuck = {
+      send(_mail: unknown, options: { signal?: AbortSignal } = {}) {
+        return new Promise<string>((_resolve, reject) => {
+          options.signal?.addEventListener("abort", () => reject(new MailNotSentError("data")), {
+            once: true,
+          });
+        });
+      },
+    } as never;
+    const adapter = mailAdapter(settings, stuck, links, {
+      appUrl: "https://weft.example.test",
+      sendMs: 50,
+    });
+    const plan = await adapter(
+      effect(),
+      window(),
+      gateOf(async () => [{ address: "luca@example.test", locale: "it", notification: id }]),
+    );
+    const began = performance.now();
+    expect("start" in plan && (await plan.start(window()))).toEqual({ failed: true });
+    expect(performance.now() - began).toBeLessThan(2_000);
   });
 
   it("fails, in a worker without the app's address, the notification email without connecting", async () => {
@@ -237,7 +278,7 @@ describe("the notification email", () => {
       },
       randomBytes(32).toString("base64url"),
     );
-    const plan = await setup.deliver(effect(), window());
+    const plan = await setup.deliver(effect(), window(), noGate);
     expect("failed" in plan && plan.failed).toBe(true);
   });
 });

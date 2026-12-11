@@ -105,6 +105,12 @@ export interface EffectOptions {
    * this pause lasts, no request starts past the deadline that check set.
    */
   afterLastCheck?: (effect: ClaimedEffect) => Promise<void>;
+  /**
+   * After the adapter prepared its request, before the delivery checks the
+   * deadline and starts it. A lock the adapter took through the gate is
+   * still held during this pause.
+   */
+  afterPrepare?: (effect: ClaimedEffect) => Promise<void>;
   /** The process stopped after the claim. The adapter is not called. */
   stopAfterClaim?: boolean;
   /** The request answered and the process stopped before sent or failed was written. */
@@ -166,6 +172,22 @@ export interface EffectWindow {
 
 /** What a request the delivery started returns. `failed` means the provider proved that nothing left. */
 export type EffectDelivery = { messageId: string } | { failed: true };
+
+/**
+ * The delivery's own connection, lent to the adapter while it prepares, for
+ * the last checks a request needs from the database. The first statement opens
+ * a transaction of the effect's company; the delivery keeps it open until the
+ * request it then starts has ended (or until it decided that nothing starts),
+ * and then rolls it back: a lock taken through the gate holds until then, and
+ * nothing written through it stays. Each statement gets the effect's id, the
+ * lease owner and the claim token of this delivery as its first three
+ * parameters ($1, $2, $3), then `values`, so the database can check that the
+ * claim still holds. No second connection is ever taken. After the adapter
+ * has settled, the gate refuses every statement.
+ */
+export interface EffectGate {
+  ask<R extends pg.QueryResultRow>(sql: string, values?: readonly unknown[]): Promise<R[]>;
+}
 
 /**
  * A request the adapter prepared and did not start. The delivery calls `start`
@@ -563,6 +585,11 @@ function readDelivery(answer: unknown): EffectDelivery | undefined {
  *    the provider accepts the request (a pause inside the adapter's request, the
  *    network): only a provider that rejects a request past the `deadline` it was
  *    given closes that window.
+ *    The adapter may ask the database through the gate ({@link EffectGate}), on
+ *    this same connection, with the claim: that transaction stays open, its locks
+ *    held, until the started request has ended (bounded by the lease and the
+ *    provider's own timeouts), and is then rolled back, before the outcome is
+ *    written.
  * 5. The request's signal aborts when the connection fails or the lease ends. Its
  *    receipt, its proof that nothing left, or its throw is written on the same
  *    connection: sent, failed, or unknown. A plan of `{ failed: true }` is written
@@ -583,7 +610,7 @@ export async function deliverOneEffect(
   pool: pg.Pool,
   companyId: string,
   owner: string,
-  prepare: (effect: ClaimedEffect, window: EffectWindow) => Promise<EffectPlan>,
+  prepare: (effect: ClaimedEffect, window: EffectWindow, gate: EffectGate) => Promise<EffectPlan>,
   options: number | EffectOptions = {},
 ): Promise<"none" | "sending" | "sent" | "failed" | "unknown"> {
   const settings: EffectOptions = typeof options === "number" ? { leaseSeconds: options } : options;
@@ -596,6 +623,14 @@ export async function deliverOneEffect(
   // known (a lost answer, a failed unlock), the connection is discarded.
   let locked = false;
   let discard: unknown;
+  // The transaction the gate opened, if it did: ended before anything else
+  // runs on the connection.
+  let gate: Promise<{ end(): Promise<void> }> | undefined;
+  const endGate = async (): Promise<void> => {
+    const opened = gate;
+    gate = undefined;
+    if (opened !== undefined) await (await opened).end();
+  };
 
   const abandon = async (row: EffectRow): Promise<"unknown" | "sending"> => {
     try {
@@ -671,15 +706,42 @@ export async function deliverOneEffect(
     }
     // The adapter prepares its request; it gets nothing that can start one.
     // Its answer is decoded here too: a property that throws when read (a
-    // getter) counts as a failed preparation.
+    // getter) counts as a failed preparation. It may ask the database through
+    // the gate, on this connection, until it has settled.
+    let lending = true;
+    const questions: Promise<unknown>[] = [];
+    const lent: EffectGate = Object.freeze({
+      ask<R extends pg.QueryResultRow>(sql: string, values: readonly unknown[] = []) {
+        if (!lending) {
+          return Promise.reject(new Error("the gate is closed once the adapter has settled"));
+        }
+        const answer = (async () => {
+          gate ??= held.open(companyId);
+          await gate;
+          const result = await held.client.query<R>(sql, [
+            row.id,
+            owner,
+            row.claim_token,
+            ...values,
+          ]);
+          return result.rows;
+        })();
+        questions.push(answer.catch(() => undefined));
+        return answer;
+      },
+    });
     let plan: unknown;
     let step: ReturnType<typeof readPlan>;
     try {
-      plan = await prepare(effect, window);
+      plan = await prepare(effect, window, lent);
       step = readPlan(plan);
     } catch {
       step = undefined;
+    } finally {
+      lending = false;
     }
+    // A question the adapter did not wait for still ends before the connection is used again.
+    await Promise.all(questions);
     // Only this code starts the prepared request, once, with no await between
     // the deadline check and the start, and the same control flow then writes
     // the outcome. A reaction the adapter queued on its own promise, before or
@@ -689,7 +751,12 @@ export async function deliverOneEffect(
     if (step === "failed") {
       delivery = { failed: true };
     } else if (step !== undefined) {
-      if (!open()) return await abandon(row);
+      if (settings.afterPrepare) await settings.afterPrepare(effect);
+      if (!open()) {
+        if (held.signal.aborted) return "sending";
+        await endGate();
+        return await abandon(row);
+      }
       // The provider is entered here, once.
       try {
         delivery = readDelivery(await Reflect.apply(step, plan, [window]));
@@ -699,6 +766,14 @@ export async function deliverOneEffect(
       // The lock may have ended with the session: whatever the provider did
       // stays ambiguous, and no other connection writes it.
       if (held.signal.aborted) return "sending";
+    }
+    // The checks made through the gate held until here: the request has ended.
+    try {
+      await endGate();
+    } catch (error) {
+      // No receipt can be written: the row stays sending, then unknown.
+      discard ??= error;
+      return "sending";
     }
     if (delivery === undefined) return await abandon(row);
     if (settings.stopAfterReply) return "sending";
@@ -720,6 +795,13 @@ export async function deliverOneEffect(
     if (locked) discard ??= error;
     throw error;
   } finally {
+    if (gate !== undefined) {
+      try {
+        await endGate();
+      } catch (error) {
+        discard ??= error;
+      }
+    }
     if (locked && discard === undefined && claimed !== undefined) {
       try {
         const result = await held.client.query<{ released: boolean }>(

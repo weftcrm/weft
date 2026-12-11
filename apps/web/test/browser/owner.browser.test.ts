@@ -63,7 +63,6 @@ import {
   issueInstallCode,
   JOBS_ROLE,
   mailSetup,
-  notificationMailTargets,
   recordInstallation,
   runOnce,
   totpCode,
@@ -441,10 +440,9 @@ async function mailTextsFromWorker(to: string): Promise<string[]> {
       },
       secret,
       {},
+      // A notification email asks the database, on the delivery's own
+      // connection, just before it leaves, whether and to whom it may go (S24).
       ORIGIN,
-      // A notification email asks the database, just before it leaves, whether
-      // and to whom it may go (S24).
-      notificationMailTargets(jobs, company),
     );
     while ((await runOnce(jobs, company, { handlers: worker.handlers })).claimed !== null) {
       // One job per pass, until none is left.
@@ -2028,11 +2026,11 @@ test.describe("contacts in a real browser", () => {
       await expect(list.locator("li")).toHaveCount(1);
       await expect(list).toContainText("Marco ti ha assegnato un compito: Portare il listino");
       await expect(list).toContainText("Contatto: Paolo Bianchi");
-      // Each action of a row is named with its text, for a screen reader.
+      // Each action of a row is named with its text, its contact and its time,
+      // for a screen reader.
       await expect(
         list.getByRole("button", {
-          name: "Segna come letta – Marco ti ha assegnato un compito: Portare il listino",
-          exact: true,
+          name: /^Segna come letta – Marco ti ha assegnato un compito: Portare il listino – Contatto: Paolo Bianchi – \S/,
         }),
       ).toBeVisible();
       expect(await mailTextsFromWorker(LUCA), "no email while email is off").toEqual([]);
@@ -2070,10 +2068,34 @@ test.describe("contacts in a real browser", () => {
         await expect(
           awayPage.getByRole("link", { name: "Notifiche, 2 da leggere", exact: true }),
         ).toBeVisible();
+        // The same Open form, posted from another origin with Luca's cookies:
+        // refused, and the notification stays unread.
+        const openForm = awayPage
+          .getByRole("button", { name: /^Apri – Marco ti ha assegnato un compito: Chiamare/ })
+          .locator("xpath=ancestor::form");
+        const fields = await openForm.evaluate((form) =>
+          Object.fromEntries(
+            [...new FormData(form as HTMLFormElement).entries()].map(([name, value]) => [
+              name,
+              String(value),
+            ]),
+          ),
+        );
+        expect(Object.keys(fields)).toContain("id");
+        const forged = await away.request.post(target, {
+          headers: { origin: "https://elsewhere.example" },
+          multipart: fields,
+          maxRedirects: 0,
+        });
+        expect(forged.status(), "a cross-origin Open is not followed").not.toBe(303);
+        expect(forged.headers().location ?? "").not.toMatch(/\/contacts\//);
+        await awayPage.reload();
+        await expect(
+          awayPage.getByRole("link", { name: "Notifiche, 2 da leggere", exact: true }),
+        ).toBeVisible();
         await awayPage
           .getByRole("button", {
-            name: "Apri – Marco ti ha assegnato un compito: Chiamare il fornitore",
-            exact: true,
+            name: /^Apri – Marco ti ha assegnato un compito: Chiamare il fornitore – Contatto: Paolo Bianchi – \S/,
           })
           .click();
         await expectAt(awayPage, CONTACT_PAGE);
