@@ -92,8 +92,19 @@ services:
     volumes:
       # Stored bytes only. A temporary upload is not this service's to read.
       - file_objects:/var/lib/weft/files
+    # The image health check fetches :3000. retain does not listen there.
+    # compose up --wait still needs a check, so this only proves the process.
     healthcheck:
-      disable: true
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "const c=require('fs').readFileSync('/proc/1/cmdline').toString(); if(!c.includes('retain')) process.exit(1)",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 20
     networks: [internal]
 
   work:

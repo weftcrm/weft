@@ -1845,14 +1845,25 @@ test.describe("contacts in a real browser", () => {
     await page.getByRole("link", { name: "Link di download", exact: true }).click();
     await readyForm();
     const pendingDownload = postedDownload();
+    const pendingFile = page.waitForEvent("download", { timeout: 15_000 }).catch(() => null);
     await page.getByRole("button", { name: "Scarica", exact: true }).click();
     const downloaded = await pendingDownload;
-    expect(downloaded.status()).toBe(200);
-    expect(
-      Buffer.from(await downloaded.body())
-        .subarray(0, 4)
-        .toString("utf8"),
-    ).toBe("%PDF");
+    if (downloaded.status() !== 200) {
+      const type = downloaded.headers()["content-type"] ?? "";
+      const kind = type.includes("pdf") ? "pdf" : type.startsWith("text/") ? "text" : "other";
+      const posted = new URLSearchParams(downloaded.request().postData() ?? "");
+      const lengthOf = (name: string) => String((posted.get(name) ?? "").length);
+      throw new Error(
+        `download status ${downloaded.status()} ${kind} fields ${lengthOf("contact")}.${lengthOf("file")}.${lengthOf("token")}`,
+      );
+    }
+    const file = await pendingFile;
+    if (file === null) throw new Error("download status 200 pdf missing");
+    const stream = await file.createReadStream();
+    if (stream === null) throw new Error("download status 200 pdf missing");
+    const chunks: Buffer[] = [];
+    for await (const chunk of stream) chunks.push(Buffer.from(chunk));
+    expect(Buffer.concat(chunks).subarray(0, 4).toString("utf8")).toBe("%PDF");
     expect(downloaded.headers()["content-type"] ?? "").toContain("application/pdf");
     expect((downloaded.headers()["content-disposition"] ?? "").startsWith("attachment")).toBe(true);
     expect(downloaded.headers()["x-content-type-options"]).toBe("nosniff");

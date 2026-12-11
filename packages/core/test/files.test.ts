@@ -223,6 +223,41 @@ it("an upload that ends before the closing delimiter is refused", async () => {
   await rm(stored.tempPath, { force: true });
 });
 
+it("a body past the upload cap is too big before it ends, and a long preamble is still malformed", async () => {
+  const cap = FILE_LIMITS.maxBytes + FILE_LIMITS.uploadOverhead;
+  const chunk = Buffer.alloc(64 * 1024);
+  let sent = 0;
+  let extra = false;
+  async function* flood() {
+    while (sent < cap + 1) {
+      const size = Math.min(chunk.length, cap + 1 - sent);
+      sent += size;
+      yield chunk.subarray(0, size);
+    }
+    extra = true;
+    yield chunk;
+  }
+  await expect(receiveContactUpload(flood(), typeOf(), { root })).rejects.toMatchObject({
+    problem: "too_big",
+  });
+  expect(extra).toBe(false);
+  expect(sent).toBe(cap + 1);
+
+  const boundary = "weftS23bound";
+  const pad = Buffer.alloc(FILE_LIMITS.headerCap + 1);
+  pad.set(Buffer.from("\r\n"), pad.length - 2);
+  const file = Buffer.from(
+    `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="a.pdf"\r\n\r\n%PDF-1.4\n\r\n--${boundary}--\r\n`,
+  );
+  async function* padded() {
+    yield pad;
+    yield file;
+  }
+  await expect(receiveContactUpload(padded(), typeOf(), { root })).rejects.toMatchObject({
+    problem: "malformed",
+  });
+});
+
 it("the file proxy skips the upload and the download", async () => {
   const proxy = await readFile(new URL("../../../apps/web/proxy.ts", import.meta.url), "utf8");
   const matched = proxy.match(/matcher:\s*\["([^"]+)"\]/);

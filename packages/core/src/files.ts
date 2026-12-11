@@ -411,6 +411,9 @@ export async function receiveContactUpload(
   }
   const hash = createHash("sha256");
   let window = Buffer.alloc(0);
+  // Bytes dropped while waiting for the opening boundary. A missing boundary
+  // is not malformed until the stream ends: the byte cap refuses the rest first.
+  let discarded = 0;
   let header = Buffer.alloc(0);
   let hold = Buffer.alloc(0);
   let phase: "seek" | "headers" | "body" | "after" | "done" = "seek";
@@ -479,12 +482,16 @@ export async function receiveContactUpload(
       if (phase === "seek") {
         const at = window.indexOf(marker);
         if (at < 0) {
-          if (window.length > FILE_LIMITS.headerCap + marker.length) {
-            throw new FileInputError("malformed");
+          const keep = marker.length + 1;
+          if (window.length > keep) {
+            discarded += window.length - keep;
+            window = window.subarray(window.length - keep);
           }
           return;
         }
-        if (at > FILE_LIMITS.headerCap) throw new FileInputError("malformed");
+        if (!Number.isSafeInteger(discarded + at) || discarded + at > FILE_LIMITS.headerCap) {
+          throw new FileInputError("malformed");
+        }
         if (at > 0 && !window.subarray(at - 2, at).equals(Buffer.from("\r\n"))) {
           throw new FileInputError("malformed");
         }
