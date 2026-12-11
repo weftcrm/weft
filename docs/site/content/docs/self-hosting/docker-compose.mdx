@@ -1,11 +1,11 @@
 ---
 title: Install with Docker Compose
-description: The install script for one Linux server with Docker Compose (PostgreSQL 19, the app, the Caddy edge proxy), what it needs, what it does, the first owner, mail, upgrades, and the disk cap of 5 GB with its alert.
+description: The install script for one Linux server with Docker Compose (PostgreSQL 19, the app, the Caddy edge proxy, and the retain command), what it needs, what it does, the first owner, mail, stored files, upgrades, and the disk cap of 5 GB with its alert.
 ---
 
 # Install with Docker Compose
 
-Weft's repository holds an install for one Linux server with Docker Compose, in `deploy/test-server/`. It runs PostgreSQL 19, the Weft app, and the Caddy edge proxy in front of it, and, once mail is set up, the `work` command. It is meant for a test server: it loads the example company "Bottega Esempio". Weft's CI installs it on a fresh Linux machine in every pull request.
+Weft's repository holds an install for one Linux server with Docker Compose, in `deploy/test-server/`. It runs PostgreSQL 19, the Weft app, the Caddy edge proxy in front of it, and the `retain` command, and, once mail is set up, the `work` command. It is meant for a test server: it loads the example company "Bottega Esempio". Weft's CI installs it on a fresh Linux machine in every pull request.
 
 To install from the source instead, see [Install Weft](/docs/self-hosting/install).
 
@@ -34,8 +34,8 @@ The script:
 1. checks the tools and the free disk;
 2. writes the settings to `/opt/weft/weft.env` (a different folder with `WEFT_HOME`), readable by root only. It generates the database passwords, `WEFT_AUTH_SECRET`, `WEFT_EDGE_SECRET` and `WEFT_COMPANY_ID` as new random values, and never prints them. When it runs again, it keeps every value already there;
 3. builds the app's image from the checkout, then removes Docker's build cache and the image it replaces;
-4. starts PostgreSQL, runs `provision`, sets the roles' passwords, runs `migrate`, and loads the example company with `load-fixture`. Loading it again changes nothing: it keeps the company and its installation;
-5. starts the app and the edge, and checks that the app answers 403 to a request that does not come through the edge (see [Behind the edge proxy](/docs/self-hosting/install#behind-the-edge-proxy));
+4. starts PostgreSQL, prepares the company directory and the temporary upload directory on the file volumes, runs `provision`, sets the roles' passwords, applies migrations through `0024_files`, and loads the example company with `load-fixture`. Loading it again changes nothing: it keeps the company and its installation;
+5. starts the app, applies `0025_file_grants` and then `0026_file_lifecycle`, starts `retain` and the edge, and checks that the app answers 403 to a request that does not come through the edge (see [Behind the edge proxy](/docs/self-hosting/install#behind-the-edge-proxy));
 6. installs a systemd timer that measures the disk every 5 minutes, and measures it once.
 
 Only the edge has open ports. The database and the app are on a network of their own, with no published port and no way out.
@@ -53,7 +53,19 @@ The owner uses it on the setup page (see [Sign in](/docs/accounts/sign-in)).
 
 ## Mail
 
-Add the mail settings to `/opt/weft/weft.env`: `WEFT_SMTP_HOST`, `WEFT_SMTP_PORT`, `WEFT_SMTP_USER`, `WEFT_SMTP_PASSWORD`, `WEFT_SMTP_FROM` and `WEFT_MAIL_ALLOWLIST` (see [The work command](/docs/self-hosting/install#the-work-command)). Then run the install again: it starts `work`. Until `WEFT_SMTP_PASSWORD` is there, `work` does not run and Weft sends no mail; when it is removed, the next install stops and removes `work`.
+Add the mail settings to `/opt/weft/weft.env`: `WEFT_SMTP_HOST`, `WEFT_SMTP_PORT`, `WEFT_SMTP_USER`, `WEFT_SMTP_PASSWORD`, `WEFT_SMTP_FROM` and `WEFT_MAIL_ALLOWLIST` (see [The work command](/docs/self-hosting/install#the-work-command)). Then run the install again: it starts `work`. Until `WEFT_SMTP_PASSWORD` is there, `work` does not run and Weft sends no mail; when it is removed, the next install stops and removes `work`. `retain` runs either way: it does not need the mail settings.
+
+## Stored files
+
+The install keeps file bytes on two volumes, `file_objects` and `file_tmp`. The app, `retain` and `work` set `WEFT_FILE_ROOT` to `/var/lib/weft/files`.
+
+The app mounts only this company's directory from `file_objects`, and mounts `file_tmp` at `/var/lib/weft/files/tmp` for an upload that is not published yet. It can write only those two places.
+
+`retain` runs `node src/cli.ts retain` from `packages/core`. It mounts `file_objects` at `/var/lib/weft/files` and `file_tmp` at `/var/lib/weft/files/tmp`. On `file_tmp` it only removes scratch uploads older than an hour. On `file_objects` it deletes stored files whose retention ended. An upload there is published when its saved bytes match the recorded size and the contact has fewer than 10 published files. A recovered upload is abandoned when it has waited an hour and its bytes are missing or do not match, and also when the bytes match but the contact already has 10 published files. Partial scratch files in the company directory on `file_objects` are also removed when they are older than an hour.
+
+`work` sets the same `WEFT_FILE_ROOT` and mounts only `file_objects`, the stored objects `retain` also deletes. It still runs only when the mail settings exist.
+
+Before the app starts, the installer creates the company directory and `tmp` on those volumes, gives them to the user the app runs as, and sets their mode to 0700.
 
 ## Upgrade
 
@@ -70,7 +82,7 @@ Weft may use at most part of the server's disk: its **disk cap**, **5 GB** on a 
 - the images, and the containers' own layers;
 - Docker's build cache;
 - the database;
-- the files, in the files volume, with the edge's certificates;
+- the files: every volume except the database, so the stored files, the temporary uploads, and the edge's certificates;
 - the logs of the containers. Each container keeps at most 3 log files of 10 MB.
 
 The measurement goes into the database, which admits or refuses each change from the latest measurement:
@@ -96,3 +108,5 @@ For the S19 to S20 upgrade, apply `0021_record_type_contract` before starting th
 For the S20 to S21 upgrade, apply `0022_custom_fields` before starting the S21 app. Existing contacts need no value backfill.
 
 For S22, the installer provisions the isolated index role and stores a separate password for the worker. Rerun the installer on an S21 database to apply migration 0023 and start the S22 worker with that role.
+
+For the S22 to S23 upgrade, run the install again. While the old containers are still up it applies `0024_files`, which grants nothing. It then stops `work` if that service is running, starts the new app, applies `0025_file_grants` and then `0026_file_lifecycle`, and starts `retain` after those grants. `work` starts again only when `WEFT_SMTP_PASSWORD` is set. The app, `retain` and `work` share `WEFT_FILE_ROOT` `/var/lib/weft/files`. The Files section stays unavailable until `0026_file_lifecycle` finishes.

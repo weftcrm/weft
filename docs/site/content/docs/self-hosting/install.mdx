@@ -1,6 +1,6 @@
 ---
 title: Install Weft
-description: Requirements, the database roles, the settings, and the commands that set up the database, the company and its first owner, the disk cap, the app behind its edge proxy, and the work command.
+description: Requirements, the database roles, the settings, and the commands that set up the database, the company and its first owner, the disk cap, the app behind its edge proxy, the work command, and the retain command.
 ---
 
 # Install Weft
@@ -13,7 +13,7 @@ Weft has no packaged release yet. This page describes what a server needs to run
 - **PostgreSQL 19 or 18.** Weft's database and browser tests run on both.
 - **A superuser connection** to that server, for each run of `pnpm db:provision`: on the first install and on every upgrade. The app never holds it.
 
-The `work` command, which sends mail, also needs an SMTP server (see [The work command](#the-work-command)). The app and the setup of the first owner run without one.
+The `work` command, which sends mail, also needs an SMTP server (see [The work command](#the-work-command)). The app, the setup of the first owner, and the `retain` command run without one. `retain` deletes stored files whose retention ended. It publishes an upload whose saved bytes match the recorded size when the contact has fewer than 10 published files, abandons that upload when the contact already has 10 even if the bytes match, and abandons one that has waited an hour without those bytes.
 
 ## Database roles
 
@@ -23,7 +23,7 @@ Weft creates five PostgreSQL roles. None is a superuser, and none can bypass row
 | --------------- | --------------------------------------------- | ----------------------------------------------------------------- |
 | `weft_migrator` | `pnpm db:migrate`                             | owns the database and business objects; applies migrations    |
 | `weft_runtime`  | the app, for sign-in and setup                | only what the migrations grant it, row by row                     |
-| `weft_jobs`     | the `work` command                            | only what the migrations grant it, row by row                     |
+| `weft_jobs`     | the `work` and `retain` commands              | only what the migrations grant it, row by row                     |
 | `weft_business` | the app, for the data of the signed-in person | functions that answer for that one person |
 | `weft_indexer` | the `work` command, for index builds | owns the disposable build table and its indexes |
 
@@ -67,6 +67,10 @@ Without `WEFT_AUTH_SECRET` and `WEFT_BASE_URL`, nobody can sign in.
 - `WEFT_SMTP_HOST`, `WEFT_SMTP_PORT`, `WEFT_SMTP_USER`, `WEFT_SMTP_PASSWORD`: the mail server. Ports 465 and 2465 use TLS from the start. Any other port must offer STARTTLS, except a server on the same machine (`localhost`, `127.0.0.1` or `::1`), which is reached without TLS.
 - `WEFT_SMTP_FROM`: the sender, a bare email address.
 - `WEFT_MAIL_ALLOWLIST`: the exact addresses mail may go to, separated by commas. Weft sends no mail to any other address. When the setting is missing or empty, `work` still starts, but sends no mail at all.
+
+**For stored files** (the app, `work` and `retain`):
+
+- `WEFT_FILE_ROOT`: the object directory. It must be an absolute path and must not contain a `..` segment. Any other value is refused, and the message names no path. When the setting is missing or empty, Weft uses `/var/lib/weft/files` when that path is a directory, and otherwise a directory named `weft-files` under the system temporary directory. Give the app, `work` and `retain` the same directory. The app reads this setting through the same rule as those two commands.
 
 ## Set up the database
 
@@ -172,6 +176,19 @@ Each pass runs at most one job that is due, then sends at most 20 pending mails.
 
 When sending fails before Weft started to hand over the message itself, the mail is marked as not sent. When the answer is lost after Weft started to hand over the message, Weft cannot know whether the server accepted it: it marks that mail as unknown and never sends it again. The mail may or may not have arrived.
 
+`retain` deletes stored files whose retention window has ended. An upload that is not published yet is published when its saved bytes are present and match the recorded size, and the contact has fewer than 10 published files. If the contact already has 10, that upload is abandoned even when the bytes match. One that has waited an hour without those bytes is abandoned. It does not send mail and does not run the job queue. Run it next to the app, from `packages/core`:
+
+```sh
+node src/cli.ts retain
+```
+
+- Without options, `retain` repeats until it is stopped (SIGINT or SIGTERM). It waits 60000 ms between passes. `--interval-ms` sets another pause, a whole number of milliseconds from 50 to 600000. A failed pass does not stop it.
+- With `--once`, it runs a single pass and exits. That pass failing ends it with a non-zero status. A pause given with `--interval-ms` is still checked.
+
+`retain` needs `WEFT_JOBS_DATABASE_URL` (a connection as `weft_jobs`) and `WEFT_COMPANY_ID`. It does not require `WEFT_FILE_ROOT` to be set: a missing or empty value uses the same directory as the app, described under [Settings](#settings).
+
+Each pass of `work` runs the same deletion. A failure while publishing an upload, abandoning one, or unlinking stored bytes is logged, and the jobs of that pass still run. A temporary database error that the deletion does not catch stops that pass; the repeating command tries again after a pause.
+
 For the S18 to S19 upgrade, stop the app and jobs worker while PostgreSQL stays up. Apply `0020_record_history`, then start both at S19. Keep the jobs worker running for daily audit retention.
 
 For the S19 to S20 upgrade, apply `0021_record_type_contract` before starting the S20 app. It adds the record contract and grants to existing companies. The existing history functions keep their signatures.
@@ -179,3 +196,17 @@ For the S19 to S20 upgrade, apply `0021_record_type_contract` before starting th
 For the S20 to S21 upgrade, apply `0022_custom_fields` before starting the S21 app. Existing contacts need no value backfill.
 
 For the S21 to S22 upgrade, run provisioning again before applying `0023_async_index_builds`. Set the new indexer password and give its connection URL to the S22 worker. Migration 0023 keeps the S21 app's business role grants and query signatures. Start the S22 worker before requesting indexes from the S22 app.
+
+For the S22 to S23 upgrade, apply `0024_files` first, while the S22 app and worker may still run. From `packages/core`:
+
+```sh
+node src/cli.ts migrate --through=24
+```
+
+`0024_files` grants nothing, including to a connection opened after it commits, so that S22 process can still connect. Stop the S22 app and worker, then start the S23 app. Only then apply `0025_file_grants` and, after it, `0026_file_lifecycle`:
+
+```sh
+node src/cli.ts migrate
+```
+
+The grants in `0025_file_grants` land only after that new app is up. A grant added while an S22 process is still running makes its next connection refuse to work. The Files section stays unavailable until `0026_file_lifecycle` finishes. Give the app, `work` and `retain` the same `WEFT_FILE_ROOT`, and start `retain` after those grants. `retain` does not need the mail settings.
