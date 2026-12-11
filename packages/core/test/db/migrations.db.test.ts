@@ -29,6 +29,7 @@ const SHIPPED = [
   "0021_record_type_contract",
   "0022_custom_fields",
   "0023_async_index_builds",
+  "0024_files",
 ];
 
 const databases: TestDatabase[] = [];
