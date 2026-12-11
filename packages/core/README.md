@@ -279,3 +279,7 @@ The per-person security search requires the ready owner role, the audit search g
 ### Record-type contract (S20)
 
 `writeRecordContract()` defines a type, publishes an additive version, creates or changes a pinned record, deletes a record, and adds or removes a link. The database enforces the closed-object JSON Schema 2020-12 profile and every contract limit. `readRecordTypes()`, `listContractRecords()` and `readContractRecord()` expose the catalogue, one version's scoped page and the record's pinned data. Each writable operation has a declared inverse for `undoHistory()`. See the [Visita demo](../../docs/site/content/docs/crm/record-types.mdx) and the [schema and authorization decisions](../../wiki/decisions.md#s20-record-type-contract).
+
+### Contact custom fields (S21)
+
+`publishContactFields()` publishes optional additive definitions against the reserved S20 contact type. `readContactCustomFields()` and `setContactCustomValue()` use the native contact scope and the field's access bucket. Each value keeps its pinned version, follows the shared S20 limits and uses the S19 audit and undo path. See the [Compleanno demo](../../docs/site/content/docs/crm/contacts.mdx#custom-fields).

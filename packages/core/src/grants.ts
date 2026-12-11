@@ -242,6 +242,10 @@ export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Obje
     "function weft.contact_status_origins_for(p_contact uuid): EXECUTE",
     // 0018_relations: masked links and a change admitted on both endpoints.
     "function weft.contact_relations_for(p_contact uuid, p_search text, p_after uuid): EXECUTE",
+    "function weft.contact_custom_for(p_contact uuid): EXECUTE",
+    "function weft.contact_custom_publish(p_call uuid, p_target uuid, p_input jsonb): EXECUTE",
+    "function weft.contact_custom_settings(): EXECUTE",
+    "function weft.contact_custom_write(p_call uuid, p_action text, p_contact uuid, p_input jsonb): EXECUTE",
     "function weft.contact_relation_set(p_call uuid, p_contact uuid, p_related uuid, p_expected_revision uuid, p_type text, p_direction text): EXECUTE",
     "function weft.contact_relation_history_for(p_contact uuid): EXECUTE",
   ]),

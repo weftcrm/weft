@@ -26,6 +26,7 @@ export interface RecordHistory {
   readonly rows: readonly (HistoryFact & {
     readonly actorName: string | null;
     readonly canUndo: boolean;
+    readonly custom?: { readonly label: string; readonly value: string | null };
   })[];
   readonly next: string | null;
   readonly timeZone: string;

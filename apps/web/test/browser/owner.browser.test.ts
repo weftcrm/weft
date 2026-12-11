@@ -1564,4 +1564,64 @@ test.describe("contacts in a real browser", () => {
       await marco.close();
     }
   });
+
+  test("demo: Marco adds Compleanno and Giulia restores its prior value from history", async ({
+    page,
+    browser,
+    baseURL,
+  }) => {
+    const marco = await ownerContext(browser, baseURL);
+    try {
+      const settings = await marco.newPage();
+      await settings.goto("/settings");
+      const custom = settings.getByRole("region", { name: "Campi personalizzati dei contatti" });
+      const textarea = custom.getByLabel("Schema dei campi dei contatti");
+      const base = JSON.parse(await textarea.inputValue());
+      const schema = {
+        ...base,
+        properties: { birthday: { type: "string", title: "Compleanno", maxLength: 10 } },
+      };
+      await textarea.fill(JSON.stringify(schema));
+      await custom.getByRole("button", { name: "Pubblica campi dei contatti" }).click();
+      await expect(custom.getByRole("status").filter({ hasText: "Salvato." })).toBeVisible();
+
+      await textarea.fill(
+        JSON.stringify({
+          ...schema,
+          properties: { birthday: { ...schema.properties.birthday, maxLength: 9 } },
+        }),
+      );
+      await custom.getByRole("button", { name: "Pubblica campi dei contatti" }).click();
+      await expect(custom.getByRole("alert")).toHaveText(
+        "Aggiungi campi facoltativi e mantieni invariate le definizioni esistenti.",
+      );
+
+      if (giuliaState === undefined) throw new Error("Missing salesperson session fixture");
+      await page.context().addCookies(giuliaState.cookies);
+      await page.goto("/contacts");
+      await page.getByRole("link", { name: "Anna", exact: true }).click();
+      const fields = page.getByRole("region", { name: "Campi personalizzati" });
+      const edit = fields.getByText("Modifica Compleanno", { exact: true });
+      const input = fields.getByLabel("Valore JSON di Compleanno");
+      const save = fields.getByRole("button", { name: "Salva campo" });
+      for (const value of ['"2000-05-08"', '"2001-06-09"']) {
+        if (!(await input.isVisible())) await edit.click();
+        await input.fill(value);
+        await expect(fields.getByTestId("record-data-size")).toHaveText(
+          "12 di 16384 byte di JSON compatto",
+        );
+        await save.click();
+        await expect(fields.locator("code")).toHaveText(value);
+      }
+      const changed = page
+        .getByTestId("history-entries")
+        .locator("li")
+        .filter({ hasText: "Compleanno" })
+        .filter({ hasText: "2001-06-09" });
+      await changed.getByRole("button", { name: "Annulla", exact: true }).click();
+      await expect(fields.locator("code")).toHaveText('"2000-05-08"');
+    } finally {
+      await marco.close();
+    }
+  });
 });

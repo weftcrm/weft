@@ -1,6 +1,6 @@
 # Status
 
-As of 2026-12-11, through S20. The work is split into slices, numbered S01 onwards. The current goal is the core plus a minimal Sales plugin.
+As of 2026-12-11, through S21. The work is split into slices, numbered S01 onwards. The current goal is the core plus a minimal Sales plugin.
 
 ## On `main`
 
@@ -28,12 +28,13 @@ As of 2026-12-11, through S20. The work is split into slices, numbered S01 onwar
 
 - **S19, Record history, undo, retention:** [`0020_record_history.sql`](../packages/core/migrations/0020_record_history.sql) adds record-scoped history, guarded inverse actions, owner-only audited actor search and bounded daily retention of facts, closed calls and receipts. Giulia can change Anna’s phone and undo it from her history.
 - **S20, Record-type contract:** [`0021_record_type_contract.sql`](../packages/core/migrations/0021_record_type_contract.sql) adds pinned, site-scoped records, additive schema versions and links. The owner can try the [Visita demo](../docs/site/content/docs/crm/record-types.mdx).
+- **S21, Custom fields:** [`0022_custom_fields.sql`](../packages/core/migrations/0022_custom_fields.sql) adds pinned contact values, an owner schema editor and history undo. Try the [Compleanno demo](../docs/site/content/docs/crm/contacts.mdx#custom-fields).
 
 ## Next
 
 Planned, not on `main`, roughly in this order:
 
-- **S21 to S24:** custom fields, asynchronous indexes, files and notifications.
+- **S22 to S24:** asynchronous indexes, files and notifications.
 - **S26 to S31:** plugin lifecycle, UI slots, enforcing grants, an isolated code runner and integrity checks.
 - **S32 to S42:** the Sales plugin (price lists, deals, quotes, orders) and an end-to-end acceptance test.
 
