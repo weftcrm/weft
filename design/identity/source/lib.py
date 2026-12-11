@@ -37,6 +37,8 @@ def V(name):
 
 
 # ---------------------------------------------------------------- type styles
+MIN_TEXT = 11   # px: no text is smaller (DESIGN.md section 3); tx() refuses less
+
 STYLES = {
     # size, line, weight, tracking
     "display": (24, 32, 600, -0.4),
@@ -57,6 +59,7 @@ STYLES = {
 def tx(text, st="body", c="text/primary", w=None, sh=None, align=None, tnum=False, mono=False,
        upper=False, name=None, size=None, weight=None, lh=None, fixed_font=None, trunc=False, sv=None):
     s, l, wt, tr = STYLES[st]
+    assert (size or s) >= MIN_TEXT, f"text under {MIN_TEXT} px: {text!r}"
     if st == "mono":
         mono = True
     props = {

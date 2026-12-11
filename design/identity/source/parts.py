@@ -81,10 +81,13 @@ def badge(label, hue, dot=True):
     return fr(f"badge/{hue}", h=20, pad=[0, 7], gap=5, r="xs", fill=f"hue/{hue}/bg", ch=ch)
 
 
+# Avatar initials use a text style, so they follow the company text size and never go under 11 px.
+AVATAR_STYLE = {20: "label", 24: "label", 28: "label", 32: "small", 36: "body-strong", 48: "title", 56: "title-lg"}
+
+
 def avatar(initials, hue="indigo", size=24):
-    fs = {20: 9, 24: 10, 28: 11, 32: 12, 36: 13, 48: 17, 56: 20}.get(size, round(size * 0.38))
     return fr("avatar", w=size, h=size, r=999, fill=f"hue/{hue}/bg", main="center",
-              ch=[tx(initials, "small-strong", f"hue/{hue}/text", size=fs, lh=fs + 2)])
+              ch=[tx(initials, AVATAR_STYLE[size], f"hue/{hue}/text", weight=600)])
 
 
 def checkbox(on=False, mixed=False):

@@ -44,7 +44,7 @@ Everything raster is exported at 2x; the SVGs are at 1x.
 | `01`–`14`, `20`–`24` (desktop) | PNG    | 2880 × 1800 (1440 × 900 at 2x) |
 | `30`, `31` (phone)             | PNG    | 780 × 1688 (390 × 844 at 2x)   |
 | `40-components-*`              | PNG    | 2800 × 2974                    |
-| `41-tokens`                    | PNG    | 2800 × 11952                   |
+| `41-tokens`                    | PNG    | 2800 × 12020                   |
 | `logo/weft-logo-*`             | SVG    | 219 × 77                       |
 | `logo/weft-logo-*`             | PNG    | 438 × 154                      |
 | `logo/weft-symbol`             | SVG    | 64 × 67                        |
@@ -114,11 +114,14 @@ python3 make.py <fonts-dir>
 
 `make.py` runs, in order:
 
-1. the contrast check on the default theme, every ready theme and the theme editor's two proposals (it stops if any pair fails);
+1. the checks, and stops if any fails:
+   - the contrast check on the default theme and every ready theme;
+   - the theme editor's correction flow on a set of edge colours (`#777777`, very light, very dark, pure yellow, red, green, blue and the drawn yellow): every proposal passes, Apply follows the validator, and the warning is complete with two, one or no proposals;
+   - the icon notices in `NOTICE` and in this README;
 2. `css.py`, which writes `../weft-tokens.css`;
-3. `generate.py`, which writes the FigCraft script to `../build/weft.json`;
-4. `figcraft-cli run`, with read access only to `<fonts-dir>` and `../build/`, and write access only to `../build/`;
-5. `publish.py`, which copies the results into `../screens/`, `../logo/` and `../weft-identity.figcraft`.
+3. `generate.py`, which writes the FigCraft script to `../build/weft.json`; the script must have no text under 11 px;
+4. `figcraft-cli run`, into an emptied `../build/export/`, with read access only to `<fonts-dir>` and `../build/`, and write access only to `../build/`;
+5. `publish.py`, which copies the results into `../screens/`, `../logo/` and `../weft-identity.figcraft`. It publishes only the expected files (screens named `NN-name@2x.png` and the four logo files in SVG and PNG) and stops, before writing anything, if the export folder holds anything else or lacks a logo file.
 
 If `figcraft-cli` is not on your `PATH`, set `FIGCRAFT_CLI` to its full path. `--any-fonts` skips the font check, for trying other versions.
 
@@ -157,10 +160,12 @@ The icons (58, on a 24 px grid with 1.5 px round strokes) are adapted from two o
 
 ### Lucide
 
+The LICENSE file of `lucide-static` 0.460.0 (the same as the `0.460.0` tag of the Lucide repository):
+
 ```text
 ISC License
 
-Copyright (c) 2026 Lucide Icons and Contributors
+Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part of Feather (MIT). All other copyright (c) for Lucide are held by Lucide Contributors 2022.
 
 Permission to use, copy, modify, and/or distribute this software for any
 purpose with or without fee is hereby granted, provided that the above
@@ -173,34 +178,6 @@ ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
 WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
 ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-
----
-
-The following Lucide icons are derived from the Feather project:
-
-airplay, alert-circle, alert-octagon, alert-triangle, aperture, arrow-down-circle, arrow-down-left, arrow-down-right, arrow-down, arrow-left-circle, arrow-left, arrow-right-circle, arrow-right, arrow-up-circle, arrow-up-left, arrow-up-right, arrow-up, at-sign, calendar, cast, check, chevron-down, chevron-left, chevron-right, chevron-up, chevrons-down, chevrons-left, chevrons-right, chevrons-up, circle, clipboard, clock, code, columns, command, compass, corner-down-left, corner-down-right, corner-left-down, corner-left-up, corner-right-down, corner-right-up, corner-up-left, corner-up-right, crosshair, database, divide-circle, divide-square, dollar-sign, download, external-link, feather, frown, hash, headphones, help-circle, info, italic, key, layout, life-buoy, link-2, link, loader, lock, log-in, log-out, maximize, meh, minimize, minimize-2, minus-circle, minus-square, minus, monitor, moon, more-horizontal, more-vertical, move, music, navigation-2, navigation, octagon, pause-circle, percent, plus-circle, plus-square, plus, power, radio, rss, search, server, share, shopping-bag, sidebar, smartphone, smile, square, table-2, tablet, target, terminal, trash-2, trash, triangle, tv, type, upload, x-circle, x-octagon, x-square, x, zoom-in, zoom-out
-
-The MIT License (MIT) (for the icons listed above)
-
-Copyright (c) 2013-present Cole Bemis
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
 ```
 
 ### Feather

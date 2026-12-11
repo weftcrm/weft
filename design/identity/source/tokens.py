@@ -26,7 +26,7 @@ COLOR = {
     "text/secondary": ("#5B5B66", "#A0A0AB"),
     "text/muted": ("#6B6B76", "#8A8A94"),
     # Accent (actions). The company theme replaces accent/* as a set.
-    "accent/default": ("#4F5BD5", "#4F5BD5"),
+    "accent/default": ("#4F5BD5", "#5560D8"),
     "accent/hover": ("#4350C4", "#5D69E0"),
     "accent/pressed": ("#3A45AE", "#4450C8"),
     "accent/soft": ("#EEF0FC", "#1F2340"),
@@ -116,6 +116,8 @@ PAIRS = [
     ("focus/ring", "bg/surface", "ui"), ("focus/ring", "bg/chrome", "ui"),
     ("focus/ring", "bg/select", "ui"),
     ("accent/default", "bg/surface", "ui"),
+    # The checked checkbox of a selected row sits on bg/select: its fill is the indicator.
+    ("accent/default", "bg/select", "ui"),
     ("success/solid", "bg/surface", "ui"), ("warning/solid", "bg/surface", "ui"),
     ("danger/solid", "bg/surface", "ui"),
     # Borders that are the only thing marking a control (inputs on the same colour, unchecked checkbox)

@@ -3,11 +3,13 @@
 
 Usage: python3 make.py <fonts-dir> [--any-fonts]
 
-1. tokens.py and theme.py checks: every pair of the default theme, of every
-   ready theme and of the editor's proposals must pass, or nothing is built;
+1. checks, or nothing is built: the validator on the default theme and every
+   ready theme; the editor's correction flow on EDGE_COLOURS (every proposal
+   passes, Apply follows the validator, the warning is complete with two, one
+   or no proposals); the icon notices in NOTICE and the README;
 2. css.py writes ../weft-tokens.css;
-3. generate.py writes build/weft.json;
-4. figcraft-cli runs it, confined to <fonts-dir> (read) and build/ (read and write),
+3. generate.py writes build/weft.json, which must have no text under 11 px;
+4. figcraft-cli runs it into a clean build/export/, confined to <fonts-dir> (read) and build/ (read and write),
    and writes build/weft-identity.figcraft and build/export/;
 5. publish.py copies the results into ../screens, ../logo and ../weft-identity.figcraft.
 
@@ -17,12 +19,14 @@ not on PATH.
 """
 
 import hashlib
+import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
-from paths import BUILD, FIGCRAFT, SCRIPT, SOURCE, inside_design
+from paths import BUILD, EXPORT, FIGCRAFT, SCRIPT, SOURCE, inside_design
 
 FONT_SHA256 = {
     "inter/extras/ttf/Inter-Regular.ttf": "40d692fce188e4471e2b3cba937be967878f631ad3ebbbdcd587687c7ebe0c82",
@@ -49,17 +53,73 @@ def check_fonts(fonts):
     return bad
 
 
+# Colours the theme editor must handle: the drawn example, a grey that fails by a hair,
+# very light, very dark, pure yellow, pure red, pure green, pure blue.
+EDGE_COLOURS = ["#F2B33D", "#777777", "#F5F5F5", "#FFFFFF", "#0A0A0A", "#000000",
+                "#FFFF00", "#FF0000", "#00FF00", "#0000FF"]
+
+# The exact copyright lines of the icon notices (Lucide's LICENSE at 0.460.0, Feather's at v4.29).
+NOTICE_LINES = [
+    "Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part of Feather (MIT). "
+    "All other copyright (c) for Lucide are held by Lucide Contributors 2022.",
+    "Copyright (c) 2013-2023 Cole Bemis",
+]
+
+
 def check_themes():
-    from theme import INK, PRESETS, WHITE, check, dark_text_shade, derive, safer_shade
+    """The one validator on the default theme, every ready theme and the editor's correction flow."""
+    from extra import warning_text
+    from theme import PRESETS, WHITE, check, correction, derive
     from tokens import failures
     problems = [f"default theme: {len(failures())} pairs fail"] if failures() else []
     for name, (accent, *_rest) in PRESETS.items():
         if name != "Indigo" and check(accent)[1]:
             problems.append(f"preset {name}: {len(check(accent)[1])} pairs fail")
-    for shade, label in ((safer_shade("#F2B33D"), WHITE), (dark_text_shade("#F2B33D"), INK)):
-        if shade is None or failures(derive(shade, label)):
-            problems.append(f"proposal {shade} with label {label} fails")
+    for colour in EDGE_COLOURS:
+        for on in (None, WHITE):
+            fix = correction(colour, on)
+            if fix["can_apply"] != (not fix["bad"]):
+                problems.append(f"{colour}: Apply not bound to the validator")
+            if not fix["bad"]:
+                continue
+            for shade, label in fix["proposals"]:
+                if failures(derive(shade, label)):
+                    problems.append(f"{colour}: proposal {shade} with label {label} fails")
+            # The warning must be complete with every number of proposals, down to none.
+            for n in range(len(fix["proposals"]), -1, -1):
+                try:
+                    warning_text(colour, on, dict(fix, proposals=fix["proposals"][:n]))
+                except Exception as e:  # noqa: BLE001 - report every failing case, then stop
+                    problems.append(f"{colour}: warning with {n} proposals: {e}")
     return problems
+
+
+def check_notices():
+    """NOTICE and the README carry the icon notices word for word."""
+    problems = []
+    for path in (SOURCE.parent.parent.parent / "NOTICE", SOURCE.parent / "README.md"):
+        text = " ".join(path.read_text().split())
+        problems += [f"{path.name}: missing {line[:40]}..." for line in NOTICE_LINES if line not in text]
+    return problems
+
+
+def check_text_floor(script):
+    """No text node in the FigCraft script is under 11 px."""
+    small = []
+
+    def walk(node):
+        if isinstance(node, dict):
+            size = node.get("props", {}).get("fontSize") if node.get("type") == "text" else None
+            if isinstance(size, (int, float)) and size < 11:
+                small.append(f"{node.get('text', '')!r} at {size} px")
+            for v in node.values():
+                walk(v)
+        elif isinstance(node, list):
+            for v in node:
+                walk(v)
+
+    walk(json.loads(script.read_text()))
+    return [f"text under 11 px: {t}" for t in small]
 
 
 def run(*args):
@@ -76,13 +136,19 @@ def main():
         bad = check_fonts(fonts)
         if bad:
             sys.exit("fonts do not match the pinned versions (see README, or pass --any-fonts):\n  " + "\n  ".join(bad))
-    problems = check_themes()
+    problems = check_themes() + check_notices()
     if problems:
-        sys.exit("contrast check failed:\n  " + "\n  ".join(problems))
+        sys.exit("check failed:\n  " + "\n  ".join(problems))
     inside_design(BUILD).mkdir(exist_ok=True)
+    # A clean export folder each run, so only this run's files can be published.
+    if EXPORT.exists():
+        shutil.rmtree(inside_design(EXPORT))
     py = sys.executable
     run(py, "css.py")
     run(py, "generate.py", fonts, "all")
+    problems = check_text_floor(SCRIPT)
+    if problems:
+        sys.exit("check failed:\n  " + "\n  ".join(problems))
     cli = os.environ.get("FIGCRAFT_CLI", "figcraft-cli")
     run(cli, "run", SCRIPT, "--out", inside_design(FIGCRAFT),
         "--automation-read-root", fonts, "--automation-write-root", BUILD)

@@ -52,7 +52,7 @@ def derive(accent, on=None):
         if mode == "light":
             default = accent
         else:
-            default = _until(accent, WHITE, lambda c: ratio(c, _bg("bg/surface", "dark")) >= 3)
+            default = _until(accent, WHITE, lambda c: _passes(c, "accent/default", "dark"))
         label = on or (WHITE if ratio(WHITE, default) >= ratio(INK, default) else INK)
         away = "#000000" if label == WHITE else WHITE     # the direction that adds contrast with the label
         if mode == "light":
@@ -84,22 +84,52 @@ def check(accent, on=None):
 
 
 def nearest_passing(accent, on):
-    """The proposal: the nearest darker shade of `accent` that passes every pair with this label."""
+    """The nearest shade of `accent` whose whole set passes the validator with this label.
+
+    Searches darker and lighter at once, in 2 % steps, so it finds a shade on
+    whichever side helps (white text needs darker fills, dark text may need
+    lighter ones). On a tie, white text takes the darker shade and dark text the
+    lighter one. None when no shade on either side passes.
+    """
+    sides = ("#000000", WHITE) if on == WHITE else (WHITE, "#000000")
     for i in range(0, 51):
-        c = mix(accent, "#000000", i / 50)
-        if not check(c, on)[1]:
-            return c
+        for toward in sides:
+            c = mix(accent, toward, i / 50)
+            if not check(c, on)[1]:
+                return c
     return None
 
 
 def safer_shade(accent):
-    """First proposal: keep white text, darken the colour until every pair passes."""
+    """First proposal: keep white text, nearest shade (usually darker) that passes every pair."""
     return nearest_passing(accent, WHITE)
 
 
 def dark_text_shade(accent):
-    """Second proposal: dark text, darkened only as much as the marks need to show on white (3:1)."""
+    """Second proposal: dark text, nearest shade that passes every pair."""
     return nearest_passing(accent, INK)
+
+
+def correction(accent, on=None):
+    """What the editor shows for a colour: the validator's verdict and the fixes.
+
+    Returns a dict:
+      bad       failing rows of the validator (empty: nothing to fix, Apply allowed);
+      can_apply True only when bad is empty; Apply, its shortcut and the
+                confirmation's final button all read it;
+      proposals 0 to 2 (shade, label) pairs, each already passing the validator:
+                white text first (recommended), then dark text. Missing ones are
+                left out; with none, the editor says so and asks for another colour.
+    """
+    t = derive(accent, on)
+    bad = failures(t)
+    proposals = []
+    if bad:
+        for label in (WHITE, INK):
+            c = nearest_passing(accent, label)
+            if c is not None and not failures(derive(c, label)) and (c, label) not in proposals:
+                proposals.append((c, label))
+    return {"tokens": t, "bad": bad, "can_apply": not bad, "proposals": proposals}
 
 
 PRESETS = {

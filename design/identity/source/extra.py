@@ -1,12 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Theme editor states, phone screens, component board, token board and logo."""
 
+import math
+
 from contrast import ratio
 from lib import cmd, ref, fr, tx, icon, rect, ellipse, grow, emit_tree, marked, export
 from parts import (avatar, badge, button, checkbox, chip, divider, focus_fx, icon_button, input_, kbd, keys,
                    key_hints, logo, nav_item, section_label, segmented, shadow, sidebar)
 from screens import W, H, CONTACTS, STATUS, initials, view_tabs
-from theme import derive, safer_shade, dark_text_shade, PRESETS, WHITE, INK
+from theme import correction, derive, PRESETS, WHITE, INK
 from tokens import COLOR, HUES, TYPE, SPACE, PAIRS, check_pairs, failures
 
 N_PAIRS = len(check_pairs())
@@ -92,17 +94,60 @@ def summary_ratios(t):
     return label, link
 
 
-def warning_box(color):
-    """The contrast warning: what fails (from the validator) and two fixes that pass it."""
-    t = theme_tokens(color, WHITE)
-    bad = failures(t)
-    label = min(r for _m, fg, _bg, _k, r, _ok in bad if fg == "accent/on")
-    marks = [r for _m, fg, _bg, _k, r, _ok in bad if fg == "accent/default"]
-    first, second = safer_shade(color), dark_text_shade(color)
-    assert not failures(derive(first, WHITE)) and not failures(derive(second, INK)), "a proposal must pass the validator"
-    l1, _ = summary_ratios(derive(first, WHITE))
-    l2, _ = summary_ratios(derive(second, INK))
-    m2 = ratio(second, COLOR["bg/surface"][0])
+def low(r):
+    """A contrast ratio for display, cut (not rounded) to one decimal: 4.48 shows as 4,4, never as a passing 4,5."""
+    return it(math.floor(r * 10) / 10, 1)
+
+
+PROPOSAL_INTRO = {2: "Due correzioni che passano tutte le verifiche:",
+                  1: "Una correzione che passa tutte le verifiche:",
+                  0: "Nessuna sfumatura vicina passa tutte le verifiche: scegli un altro colore."}
+
+
+def warning_text(color, on=None, fix=None):
+    """The warning's words and options, from the validator only (no drawing): used by warning_box and make.py.
+
+    fix: a correction() result; make.py passes one with fewer proposals to check
+    that one or none still makes a complete warning.
+    """
+    fix = fix or correction(color, on)
+    bad = fix["bad"]
+    assert bad, "no warning for a colour that passes"
+    label_rows = [r for _m, fg, _bg, _k, r, _ok in bad if fg == "accent/on"]
+    mark_rows = [r for _m, fg, _bg, _k, r, _ok in bad if fg == "accent/default"]
+    other = len(bad) - len(label_rows) - len(mark_rows)
+    ink = fix["tokens"]["accent/on"][0]
+    ink_name = "bianco" if ink == WHITE else "scuro"
+    head = (f"Il testo {ink_name} su questo colore non si legge" if label_rows
+            else "Questo colore non si distingue abbastanza")
+    detail = []
+    if label_rows:
+        detail.append(f"Contrasto {low(min(label_rows))}:1, ne serve almeno 4,5:1.")
+    if mark_rows:
+        detail.append(f"{'Anche spunte' if label_rows else 'Spunte'} e segni attivi sul fondo scendono a {low(min(mark_rows))}:1 (serve 3:1).")
+    if other:
+        detail.append(f"Altre {other} verifiche sotto la soglia." if other > 1 else "Un'altra verifica sotto la soglia.")
+    detail.append(PROPOSAL_INTRO[len(fix["proposals"])])
+    options = []
+    for n, (shade, label) in enumerate(fix["proposals"]):
+        rows = check_pairs(derive(shade, label))
+        assert all(ok for *_r, ok in rows), "a proposal must pass the validator"
+        on_r = min(r for _m, fg, _bg, _k, r, _ok in rows if fg == "accent/on")
+        mark_r = min(r for _m, fg, _bg, _k, r, _ok in rows if fg == "accent/default")
+        if label == WHITE:
+            verb = "Scurisci" if ratio(shade, "#000000") < ratio(color, "#000000") else "Schiarisci"
+            title = f"{verb} a {shade}" if shade != color else f"Tieni {shade}"
+            sub = f"bianco {low(on_r)}:1" + (" · consigliata" if n == 0 else "")
+        else:
+            title = f"{shade} con testo scuro"
+            sub = f"testo {low(on_r)}:1 · segni {low(mark_r)}:1" + (" · consigliata" if n == 0 else "")
+        options.append((shade, label, title, sub, n == 0))
+    return head, " ".join(detail), options
+
+
+def warning_box(color, on=None, fix=None):
+    """The contrast warning: what fails (from the validator) and the fixes that pass it (0 to 2)."""
+    head, detail, options = warning_text(color, on, fix)
 
     def option(sw, ink, title, sub, recommended=False):
         return fr("option", h=56, pad=[0, 10], gap=10, r="sm", fill="bg/surface",
@@ -112,17 +157,13 @@ def warning_box(color):
                       fr("opt-text", d="v", gap=1, cross="min", ch=[tx(title, "body-strong"), tx(sub, "small", "text/secondary")]),
                       grow(), button("Usa", "primary" if recommended else "secondary", h=28)])
 
-    detail = f"Contrasto {it(label, 1)}:1, ne serve almeno 4,5:1."
-    if marks:
-        detail += f" Anche spunte e segni attivi sul bianco scendono a {it(min(marks), 1)}:1 (serve 3:1)."
     return fr("contrast-warning", d="v", gap=10, pad=12, r="md", fill="warning/soft", sh="fill", cross="min", ch=[
         fr("warn-head", gap=8, sh="fill", cross="min", ch=[
             icon("alert", 16, "warning/text"),
             fr("warn-text", d="v", gap=2, cross="min", ch=[
-                tx("Il testo bianco su questo giallo non si legge", "body-strong", "warning/text"),
-                tx(detail + " Due correzioni che passano tutte le verifiche:", "small", "text/primary", w=290)])]),
-        option(first, WHITE, f"Scurisci a {first}", f"bianco {it(l1, 1)}:1 · consigliata", recommended=True),
-        option(second, INK, f"{second} con testo scuro", f"testo {it(l2, 1)}:1 · segni {it(m2, 1)}:1"),
+                tx(head, "body-strong", "warning/text"),
+                tx(detail, "small", "text/primary", w=290)])]),
+        *[option(*o) for o in options],
     ])
 
 
@@ -187,7 +228,7 @@ def editor(state):
     hex_in["children"][1]["props"]["fontFamily"] = "JetBrains Mono"
     hex_in["children"][1].pop("_bind", None)
     if state == "warning":
-        color_check = warning_box(s["color"])
+        color_check = warning_box(s["color"], WHITE)
     else:
         color_check = contrast_line(not bad, f"Testo dei pulsanti {it(label_r)}:1 · link {it(link_r)}:1 · "
                                              + ("AA in chiaro e scuro" if not bad else f"{len(bad)} sotto la soglia"))
@@ -244,7 +285,7 @@ def editor(state):
     if bad:
         summary = fr("check-summary", gap=8, sh="fill", ch=[
             icon("alert", 14, "danger/text"),
-            tx(f"{len(bad)} verifiche sotto la soglia: testo dei pulsanti {it(label_r, 1)}:1", "small-strong", "danger/text"),
+            tx(f"{len(bad)} verifiche sotto la soglia: testo dei pulsanti {low(label_r)}:1", "small-strong", "danger/text"),
             grow(), tx(f"{N_PAIRS - len(bad)} di {N_PAIRS} a posto", "small", "text/muted")])
     else:
         summary = fr("check-summary", gap=8, sh="fill", ch=[
@@ -253,7 +294,7 @@ def editor(state):
     right_children = [preview_toolbar, preview, summary]
     if bad:
         right_children.append(fr("flag", h=24, pad=[0, 8], gap=5, r="xs", fill="danger/solid", absolute=True, x=24 + 874, y=24 + 32 + 12 + 36, ch=[
-            icon("alert", 12, "danger/on", sw=2), tx(f"testo {it(label_r, 1)}:1", "small-strong", "danger/on")]))
+            icon("alert", 12, "danger/on", sw=2), tx(f"testo {low(label_r)}:1", "small-strong", "danger/on")]))
     right = fr("preview-area", d="v", sh="fill", sv="fill", fill="bg/chrome", pad=24, gap=12, cross="min", ch=right_children)
     body = fr("editor-body", sh="fill", sv="fill", cross="min", ch=[left, right])
     overlays = []
@@ -278,7 +319,7 @@ def editor(state):
                               if not bad else f"{len(bad)} coppie sotto la soglia"),
                 fr("undo-note", gap=6, ch=[icon("history", 14, "text/muted"), tx("Potrai tornare all'aspetto precedente in un clic.", "small", "text/muted")])]),
             fr("dlg-foot", h=60, pad=[0, 24], gap=8, sh="fill", fill="bg/subtle", stroke="line/default", sides=[1, 0, 0, 0], ch=[
-                grow(), button("Annulla", "secondary", k="Esc"), button("Applica a tutti", "primary", k="↵", focus=True)])])
+                grow(), button("Annulla", "secondary", k="Esc"), button("Applica a tutti", "primary", k="↵", focus=not bad, disabled=bool(bad))])])
         overlays = [rect("scrim", W, H, "bg/scrim", absolute=True, x=0, y=0), dialog]
     if state == "applied":
         eff, bind = shadow("popover")

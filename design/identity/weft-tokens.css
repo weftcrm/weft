@@ -8,7 +8,7 @@
 :root {
   /* Company theme inputs (Indigo, the default; its accent values are tuned by hand). */
   --theme-default-light: #4f5bd5;
-  --theme-default-dark: #4f5bd5;
+  --theme-default-dark: #5560d8;
   --theme-hover-light: #4350c4;
   --theme-hover-dark: #5d69e0;
   --theme-pressed-light: #3a45ae;

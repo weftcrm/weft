@@ -66,12 +66,12 @@ The company theme replaces these seven tokens **as a set**: see section 7. Indig
 
 | Token            | Light     | Dark      | Use                                     |
 | ---------------- | --------- | --------- | --------------------------------------- |
-| `accent/default` | `#4F5BD5` | `#4F5BD5` | Primary button, checkbox, active marks  |
+| `accent/default` | `#4F5BD5` | `#5560D8` | Primary button, checkbox, active marks  |
 | `accent/hover`   | `#4350C4` | `#5D69E0` | Hover on accent fills                   |
 | `accent/pressed` | `#3A45AE` | `#4450C8` | Pressed accent fills                    |
 | `accent/soft`    | `#EEF0FC` | `#1F2340` | Active chips, AI cards, soft buttons    |
 | `accent/text`    | `#4350C4` | `#8F98F5` | Links, active labels, selected outlines |
-| `accent/on`      | `#FFFFFF` | `#FFFFFF` | Text on accent fills (5.54:1)           |
+| `accent/on`      | `#FFFFFF` | `#FFFFFF` | Text on accent fills (5.54:1 / 5.18:1)  |
 | `focus/ring`     | `#4F5BD5` | `#8F98F5` | Keyboard focus ring                     |
 
 ### Feedback
@@ -132,6 +132,8 @@ The rules for every style, in this order:
 
 So Compact turns `label` 11/16 into 11/14.5 (the size stays at the 11 px floor) and `body` 13/20 into 12/18.5; Large turns `body` into 14.5/22.5. In CSS this is `max(11px, round(nearest, calc(13px * var(--text-scale)), 0.5px))`. CSS `round()` needs Chrome 125, Firefox 118 or Safari 15.4. `theme.py` (`scaled_style`) and `css.py` write the same rule. Only font size and line height change. Control heights, paddings and gaps stay the same, so a Large company fits the same number of rows on screen and nothing breaks out of its box. In CSS this is `--text-scale`; in the FigCraft file it is the **Size** collection (modes Normal, Compact, Large), which every text style is bound to.
 
+A few texts keep a fixed size, never under 11 px, and do not follow the setting: the "Aa" font specimens in the theme editor, the logo, monospaced values (keys, ids, colour codes, error codes), the phone screens (which follow the phone's own text size) and the typed query in the command bar (16 px). Everything else, avatar initials included, uses a text style. `tx()` in the scripts refuses any text under 11 px, and `make.py` checks the generated FigCraft script for it.
+
 ## 4. Spacing, corners, shadows, focus
 
 **Spacing** uses a 4 px grid, with 2 px and 6 px for tight insides:
@@ -174,9 +176,9 @@ The component board, `design/identity/screens/40-components-*`, shows every part
 - **Input.** 32 px high, `line/control` border (3:1) and `radius/sm`. A search input shows its key (`/`). An error turns the border `danger/text` and puts a one-line fix below, for example "Missing domain: e.g. name@example.com".
 - **Badge.** Shows status. It is 20 px high, `radius/xs`, uses a hue tint with a 6 px dot, and its text is `small` at weight 500.
 - **Chip.** A filter. It shows its value and an `×` to remove it. The "+ Filter" chip is dashed and shows its key, `F`.
-- **Checkbox and tri-state.** Off: `line/control` border (3:1) on the surface. On and partial: `accent/default` fill with an `accent/on` mark.
+- **Checkbox and tri-state.** Off: `line/control` border (3:1) on the surface. On and partial: an `accent/default` fill with an `accent/on` mark. The fill is the indicator, so it must reach 3:1 on every background a checked box sits on: `bg/surface`, and `bg/select` in a selected row. Both pairs are in the contrast check.
 - **Keys** (`kbd`): 11 px mono on a `line/strong` outline, `radius/xs`.
-- **Avatar.** Initials on a hue tint, 20 to 56 px.
+- **Avatar.** Initials on a hue tint, 20 to 56 px. The initials use a text style at weight 600, so they follow the company text size and the 11 px floor: `label` for 20 to 28 px, `small` for 32, `body-strong` for 36, `title` for 48 and `title-lg` for 56.
 - **Segmented control.**
 - **Navigation item.** Icon, label and the key sequence, for example `G C`. The active item uses `bg/select`.
 - **Table row.** 40 px high with a hairline bottom border:
@@ -284,7 +286,7 @@ Weft derives all seven accent tokens from the chosen colour (`derive()` in `them
 
 | Token            | Light                                                                                   | Dark                                                                                                                                       |
 | ---------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `accent/default` | the chosen colour                                                                       | the chosen colour, mixed toward white until it reaches 3:1 on the dark surface (unchanged if it already does)                              |
+| `accent/default` | the chosen colour                                                                       | the chosen colour, mixed toward white until it reaches 3:1 on the dark surface and on the dark `bg/select` (unchanged if it already does)  |
 | `accent/on`      | white or `#1B1B21`, whichever contrasts more with `accent/default`                      | the same rule, on the dark `accent/default`                                                                                                |
 | `accent/hover`   | 12% away from the label colour (toward black under white text, toward white under dark) | 10% toward white, and pressed 10% toward black, when the label keeps 4.5:1 on both; otherwise 12% and 24% away from the label, as in light |
 | `accent/pressed` | 24% away from the label colour                                                          | see hover                                                                                                                                  |
@@ -296,15 +298,15 @@ Indigo is the one exception: it keeps its hand-tuned values (section 2).
 
 ### One check decides
 
-The derived set is not trusted on its own. `check_pairs()` in `tokens.py` is the one validator. It runs on the final tokens, in light and in dark, against every pair in the table in section 8 (94 checks). Its result drives everything the editor shows:
+The derived set is not trusted on its own. `check_pairs()` in `tokens.py` is the one validator. It runs on the final tokens, in light and in dark, against every pair in the table in section 8 (96 checks). Its result drives everything the editor shows:
 
 - the colour section's line: the lowest button-text and link ratios with "AA in light and dark", or how many checks fail;
 - the warning and its two proposals;
 - the flag in the preview;
-- the summary under the preview: "Contrast checked on 94 colour pairs", or "7 checks under the threshold" with "87 of 94 pass";
+- the summary under the preview: "Contrast checked on 96 colour pairs", or "8 checks under the threshold" with "88 of 96 pass";
 - whether **Apply…**, `⌘↵` and the confirmation's final button are enabled.
 
-Every ready theme and every proposal passes it; the build stops if one does not (`make.py`).
+Every ready theme and every proposal passes it. `make.py` stops the build if one does not, and also runs the correction flow on a set of edge colours (`#777777`, which fails by a hair, very light, very dark, pure yellow, red, green and blue): every proposal must pass, Apply must follow the validator, and the warning must be complete with two, one or no proposals.
 
 ### Contrast check and the warning
 
@@ -312,11 +314,13 @@ After every change, the editor runs the check. When a pair fails:
 
 - the editor says so in plain words, for example "White text on this yellow is hard to read: 1.9:1, needs at least 4.5:1. Checkmarks and active marks on white also drop to 1.9:1 (needs 3:1)";
 - it marks the problem in the preview;
-- it proposes two fixes, each applied with one click. Both pass every check:
-  1. **The nearest darker shade that keeps white text**: the colour darkened in 2% steps until the whole set passes, for example `#966F26` instead of `#F2B33D` (white text 4.6:1). This is the recommended fix.
-  2. **Dark text**: the colour with `#1B1B21` text, darkened only as far as the marks on white need (3:1), for example `#BD8C30` (text 4.7:1, marks 3.0:1).
+- it proposes up to two fixes, each applied with one click. Each one is a complete theme that passes every check before it is shown:
+  1. **White text**: the nearest shade of the colour, searched darker and lighter in 2% steps at the same time, whose whole set passes with white text. For `#F2B33D` this is `#966F26` (white text 4.5:1). This is the recommended fix, and the editor says "Darken to" or "Lighten to" depending on the side it found.
+  2. **Dark text**: the nearest shade, again searched on both sides, whose whole set passes with `#1B1B21` text. For `#F2B33D` this is `#AE812C` (text 4.8:1, marks 3.0:1).
 
-"Apply" stays disabled until every pair passes.
+  A fix that does not exist is left out. With one, the warning says "One fix that passes every check"; with none, it says that no nearby shade passes and asks for another colour. Ratios in the warning are cut to one decimal, never rounded up, so a failing 4.48:1 reads 4.4:1.
+
+"Apply…", `⌘↵` and the confirmation's **Apply to everyone** all stay disabled until every pair passes.
 
 ### Editing flow
 
@@ -378,7 +382,7 @@ The columns give the minimum required, then the ratio in light and in dark. The 
 | `text/muted` on `bg/subtle`          | 4.5:1   | 4.71  | 4.96  |
 | `text/muted` on `bg/raised`          | 4.5:1   | 5.26  | 4.85  |
 | `text/muted` on `bg/select`          | 4.5:1   | 4.64  | 4.68  |
-| `accent/on` on `accent/default`      | 4.5:1   | 5.54  | 5.54  |
+| `accent/on` on `accent/default`      | 4.5:1   | 5.54  | 5.18  |
 | `accent/on` on `accent/hover`        | 4.5:1   | 6.60  | 4.60  |
 | `accent/on` on `accent/pressed`      | 4.5:1   | 7.95  | 6.51  |
 | `accent/text` on `bg/surface`        | 4.5:1   | 6.60  | 6.85  |
@@ -395,7 +399,8 @@ The columns give the minimum required, then the ratio in light and in dark. The 
 | `focus/ring` on `bg/surface`         | 3:1     | 5.54  | 6.85  |
 | `focus/ring` on `bg/chrome`          | 3:1     | 5.18  | 7.21  |
 | `focus/ring` on `bg/select`          | 3:1     | 4.88  | 6.08  |
-| `accent/default` on `bg/surface`     | 3:1     | 5.54  | 3.26  |
+| `accent/default` on `bg/surface`     | 3:1     | 5.54  | 3.48  |
+| `accent/default` on `bg/select`      | 3:1     | 4.88  | 3.09  |
 | `success/solid` on `bg/surface`      | 3:1     | 5.34  | 5.34  |
 | `warning/solid` on `bg/surface`      | 3:1     | 3.64  | 7.55  |
 | `danger/solid` on `bg/surface`       | 3:1     | 5.52  | 3.37  |
@@ -412,7 +417,7 @@ The columns give the minimum required, then the ratio in light and in dark. The 
 | `hue/amber/text` on `hue/amber/bg`   | 4.5:1   | 6.15  | 8.09  |
 | `hue/red/text` on `hue/red/bg`       | 4.5:1   | 6.62  | 7.06  |
 
-All 94 checks pass. To run the check, go to `design/identity/source` and run `python3 tokens.py`.
+All 96 checks pass. To run the check, go to `design/identity/source` and run `python3 tokens.py`.
 
 ## 9. Plugins inherit the theme
 
