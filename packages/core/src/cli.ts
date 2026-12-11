@@ -47,8 +47,9 @@
 //   retain [--once] [--interval-ms=N]
 //              deletes stored files whose retention window has ended. It does
 //              not send mail and does not run the job queue. --once is a
-//              single pass. The repeat waits 60000 ms unless --interval-ms
-//              sets another pause from 50 to 600000.
+//              single pass and exits non-zero when that pass fails. The repeat
+//              waits 60000 ms unless --interval-ms sets another pause from 50
+//              to 600000, and a failed pass does not stop it.
 //              WEFT_JOBS_DATABASE_URL: weft_jobs
 //              WEFT_COMPANY_ID: the company
 //              WEFT_FILE_ROOT: the object directory
@@ -222,17 +223,23 @@ async function main(command: string | undefined): Promise<void> {
       if (!Number.isSafeInteger(intervalMs) || intervalMs < 50 || intervalMs > 600_000) {
         throw new Error("--interval-ms must be from 50 to 600000");
       }
+      const once = args.includes("--once");
       const companyId = requireEnv("WEFT_COMPANY_ID");
       const pool = createPool(requireEnv("WEFT_JOBS_DATABASE_URL"), { role: JOBS_ROLE });
       const sweep = async () => {
         try {
           await sweepStoredFiles(pool, companyId);
-        } catch {
-          console.error("weft worker: file retention could not finish");
+        } catch (error) {
+          // The code only: a message can carry a path, and a connection
+          // failure can carry the database URL.
+          const code = (error as { code?: unknown }).code;
+          const detail = typeof code === "string" && /^[A-Z0-9]+$/.test(code) ? ` (${code})` : "";
+          console.error(`weft worker: file retention could not finish${detail}`);
+          if (once) throw new Error("file retention could not finish");
         }
       };
       try {
-        if (args.includes("--once")) {
+        if (once) {
           await sweep();
           return;
         }

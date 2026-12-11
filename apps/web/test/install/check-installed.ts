@@ -442,6 +442,14 @@ async function main(): Promise<void> {
     );
     const objectPath = fileObjectPath(filesDir, COMPANY, sha);
     check(existsSync(objectPath), "the stored bytes are on the files volume");
+    // This process is root, so the planted object is root-owned. retain runs
+    // as the image user and unlinks inside the delete transaction: a directory
+    // it cannot write rolls that delete back and the row stays.
+    const planted = objectPath.slice(0, objectPath.lastIndexOf("/"));
+    const uid = compose("exec", "-T", "retain", "id", "-u").trim();
+    const gid = compose("exec", "-T", "retain", "id", "-g").trim();
+    check(/^\d+$/.test(uid) && /^\d+$/.test(gid), "the retain process has a numeric user");
+    execFileSync("chown", ["-R", `${uid}:${gid}`, planted]);
     compose("run", "--rm", "--no-deps", "-T", "retain", "node", "src/cli.ts", "retain", "--once");
     const left = await admin.query("select id from weft.files where company_id = $1 and id = $2", [
       COMPANY,

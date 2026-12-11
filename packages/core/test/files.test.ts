@@ -303,12 +303,23 @@ it("file retention starts without mail settings", async () => {
   const retain = cli.slice(at, cli.indexOf("default:", at));
   expect(retain.includes("mailFromEnvironment")).toBe(false);
   expect(retain.includes("sweepStoredFiles")).toBe(true);
+  expect(retain.includes('throw new Error("file retention could not finish")')).toBe(true);
   const install = await readFile(
     new URL("../../../deploy/test-server/install.sh", import.meta.url),
     "utf8",
   );
   expect(install.includes("migrate --through=24")).toBe(true);
   expect(install.includes("services=(app edge retain)")).toBe(true);
+  const installed = await readFile(
+    new URL("../../../apps/web/test/install/check-installed.ts", import.meta.url),
+    "utf8",
+  );
+  const proof = installed.slice(
+    installed.indexOf("the stored bytes are on the files volume"),
+    installed.indexOf("retention removed the file that had an expired link"),
+  );
+  expect(proof.includes('id", "-u"')).toBe(true);
+  expect(proof.includes("chown")).toBe(true);
 });
 
 it("migration 0024 grants nothing and 0025 grants file retention", async () => {
