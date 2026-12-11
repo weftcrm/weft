@@ -61,7 +61,7 @@ The install keeps file bytes on two volumes, `file_objects` and `file_tmp`. The 
 
 The app mounts only this company's directory from `file_objects`, and mounts `file_tmp` at `/var/lib/weft/files/tmp` for an upload that is not published yet. It can write only those two places.
 
-`retain` runs `node src/cli.ts retain` from `packages/core`. It mounts `file_objects` at `/var/lib/weft/files` and `file_tmp` at `/var/lib/weft/files/tmp`. On both volumes it deletes stored files whose retention ended, publishes an upload whose saved bytes match the recorded size, and abandons one that has waited an hour without those bytes.
+`retain` runs `node src/cli.ts retain` from `packages/core`. It mounts `file_objects` at `/var/lib/weft/files` and `file_tmp` at `/var/lib/weft/files/tmp`. On `file_tmp` it only removes scratch uploads older than an hour. On `file_objects` it deletes stored files whose retention ended. An upload there is published when its saved bytes match the recorded size and the contact has fewer than 10 published files. It is abandoned when the contact already has 10, even if the bytes match, or when it has waited an hour without those bytes. Partial scratch files in the company directory on `file_objects` are also removed when they are older than an hour.
 
 `work` sets the same `WEFT_FILE_ROOT` and mounts only `file_objects`, the stored objects `retain` also deletes. It still runs only when the mail settings exist.
 

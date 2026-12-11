@@ -13,7 +13,7 @@ Weft has no packaged release yet. This page describes what a server needs to run
 - **PostgreSQL 19 or 18.** Weft's database and browser tests run on both.
 - **A superuser connection** to that server, for each run of `pnpm db:provision`: on the first install and on every upgrade. The app never holds it.
 
-The `work` command, which sends mail, also needs an SMTP server (see [The work command](#the-work-command)). The app, the setup of the first owner, and the `retain` command run without one. `retain` deletes stored files whose retention ended. It publishes an upload whose saved bytes match the recorded size, and abandons one that has waited an hour without those bytes.
+The `work` command, which sends mail, also needs an SMTP server (see [The work command](#the-work-command)). The app, the setup of the first owner, and the `retain` command run without one. `retain` deletes stored files whose retention ended. It publishes an upload whose saved bytes match the recorded size when the contact has fewer than 10 published files, abandons that upload when the contact already has 10 even if the bytes match, and abandons one that has waited an hour without those bytes.
 
 ## Database roles
 
@@ -176,7 +176,7 @@ Each pass runs at most one job that is due, then sends at most 20 pending mails.
 
 When sending fails before Weft started to hand over the message itself, the mail is marked as not sent. When the answer is lost after Weft started to hand over the message, Weft cannot know whether the server accepted it: it marks that mail as unknown and never sends it again. The mail may or may not have arrived.
 
-`retain` deletes stored files whose retention window has ended. An upload that is not published yet is published when its saved bytes are present and match the recorded size. One that has waited an hour without those bytes is abandoned. It does not send mail and does not run the job queue. Run it next to the app, from `packages/core`:
+`retain` deletes stored files whose retention window has ended. An upload that is not published yet is published when its saved bytes are present and match the recorded size, and the contact has fewer than 10 published files. If the contact already has 10, that upload is abandoned even when the bytes match. One that has waited an hour without those bytes is abandoned. It does not send mail and does not run the job queue. Run it next to the app, from `packages/core`:
 
 ```sh
 node src/cli.ts retain
