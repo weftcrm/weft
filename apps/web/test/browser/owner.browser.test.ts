@@ -1504,4 +1504,64 @@ test.describe("contacts in a real browser", () => {
       await marco.close();
     }
   });
+
+  test("demo: Marco publishes Visita and keeps the first record pinned", async ({
+    browser,
+    baseURL,
+  }) => {
+    const marco = await ownerContext(browser, baseURL);
+    try {
+      const page = await marco.newPage();
+      await page.goto("/settings");
+      await page.getByRole("link", { name: "Tipi di record" }).click();
+      await page.getByLabel("Nome del tipo").fill("Visita");
+      await page.getByRole("button", { name: "Definisci tipo di record" }).click();
+      await expect(page.getByRole("heading", { name: "Visita", exact: true })).toBeVisible();
+      const typeUrl = new URL(page.url());
+      const type = typeUrl.searchParams.get("type");
+      if (type === null) throw new Error("Missing record type");
+      await page.getByLabel("Sede").selectOption({ label: "Milano" });
+      await page.getByLabel("Dati JSON del record").fill('{\n  "subject": "Verifica"\n}');
+      await expect(page.getByTestId("record-data-size")).toHaveText(
+        "22 di 16384 byte di JSON compatto",
+      );
+      await page.getByRole("button", { name: "Crea record" }).click();
+      await expect(page.getByText("Fissato alla versione 1")).toBeVisible();
+      const firstUrl = new URL(page.url());
+      const first = firstUrl.searchParams.get("record");
+      if (first === null) throw new Error("Missing first record");
+      await page.getByRole("link", { name: "Apri il tipo di record" }).click();
+      const form = page.getByLabel("Schema della nuova versione");
+      const schema = JSON.parse(await form.inputValue());
+      schema.properties.duration = { type: "integer", minimum: 1 };
+      await form.fill(JSON.stringify(schema));
+      await page.getByRole("button", { name: "Pubblica nuova versione" }).click();
+      await expect(page.getByRole("link", { name: "Versione 2", exact: true })).toBeVisible();
+
+      schema.required.push("duration");
+      await form.fill(JSON.stringify(schema));
+      await page.getByRole("button", { name: "Pubblica nuova versione" }).click();
+      await expectAt(page, /[?&]answer=non_additive$/);
+      await expect(page.getByRole("main").getByRole("alert")).toHaveText(
+        "Aggiungi un campo facoltativo e mantieni invariato lo schema esistente.",
+      );
+      await expect(page.getByRole("link", { name: "Versione 3", exact: true })).toHaveCount(0);
+
+      await page.goto(`/records?record=${first}`);
+      await expect(page.getByText("Fissato alla versione 1")).toBeVisible();
+      await expect(page.getByTestId("record-data")).toHaveText('{"subject": "Verifica"}');
+      await page.getByLabel("Dati JSON del record").fill('{"subject":"Confermata"}');
+      await page.getByRole("button", { name: "Salva record" }).click();
+      await expect(page.getByTestId("record-data")).toHaveText('{"subject": "Confermata"}');
+      await page
+        .getByTestId("history-entries")
+        .locator("li")
+        .filter({ hasText: "Record modificato" })
+        .getByRole("button", { name: "Annulla", exact: true })
+        .click();
+      await expect(page.getByTestId("record-data")).toHaveText('{"subject": "Verifica"}');
+    } finally {
+      await marco.close();
+    }
+  });
 });

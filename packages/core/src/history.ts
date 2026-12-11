@@ -11,7 +11,7 @@ import {
   performAction,
 } from "./core-actions.ts";
 
-export type HistoryKind = "contact" | "contact_status";
+export type HistoryKind = "contact" | "contact_status" | "record" | "record_type";
 
 interface HistoryFact {
   readonly id: string;
@@ -62,7 +62,12 @@ export function securityReason(value: unknown): string {
 }
 
 export function historyKind(value: unknown): HistoryKind | null {
-  return value === "contact" || value === "contact_status" ? value : null;
+  return value === "contact" ||
+    value === "contact_status" ||
+    value === "record" ||
+    value === "record_type"
+    ? value
+    : null;
 }
 
 function denied(action: string): never {

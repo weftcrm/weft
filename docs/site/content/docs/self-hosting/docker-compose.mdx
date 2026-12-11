@@ -90,3 +90,5 @@ Each measurement ends with a status the server can watch: 0 below the alert, 10 
 The cap applies to every Weft database, however it is installed. The install script marks its database as measured by the server and takes a first measurement before the app and the edge start, with the edge's image and the volumes already there, and a second one with the app ready before the edge starts: such a database admits no new record or upload without a measurement from the last 15 minutes, and an authorisation of a larger cap needs one too. A database installed another way and never measured admits everything, and Settings says it has not been measured yet; once measured, it needs a measurement at least every 15 minutes to admit new records.
 
 For the S18 to S19 upgrade, stop the app and jobs worker while PostgreSQL stays up. Apply `0020_record_history`, then start both at S19. Keep the jobs worker running for daily audit retention.
+
+For the S19 to S20 upgrade, apply `0021_record_type_contract` before starting the S20 app. It adds the record contract and grants to existing companies. The existing history functions keep their signatures.

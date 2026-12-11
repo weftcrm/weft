@@ -1,0 +1,26 @@
+---
+title: Record types
+description: Define a type and save records against a specific schema version.
+---
+
+Open **Settings**, then **Record types**. An owner can define a type, write records using its schema, and publish versions. A type definition requires a name and a JSON Schema. Each record belongs to a site and is assigned to the person who creates it.
+
+## Try a Visita record
+
+1. Choose **Define record type**. Name it `Visita` and keep the sample schema.
+2. Select a site and create a record with `{"subject":"Verifica"}` at **Version 1**.
+3. Return to the type. Add `"duration":{"type":"integer","minimum":1}` under `properties` and choose **Publish new version**.
+4. Open **Version 1** again and select the first record. It still uses Version 1. Adding `duration` to that record is refused. New records can use Version 2.
+5. Try publishing a schema that adds `duration` to `required`. Weft refuses the change and keeps Version 2 current.
+
+**Record history** shows the actions the viewer may see. Undo can reverse a definition, version, record write or link change while its saved values still match and the viewer still has access. A version with a live record pinned to it cannot be withdrawn. Deleting a record clears its values. Its remaining record identity keeps links and scoped history addressable.
+
+## Schema and limits
+
+Use the [JSON Schema 2020-12 dialect](https://json-schema.org/draft/2020-12/schema) with a root object. Declare the object’s `properties` and set `additionalProperties` to `false`. Use `required` to name mandatory properties. The supported types are objects, arrays, strings, numbers, integers, booleans and null. Arrays use one `items` schema. The profile accepts string enums and length bounds, array length bounds, and numeric minimum and maximum. Schema references, patterns and all other keywords outside the supported profile are refused.
+
+A new version adds at least one optional top-level property. It keeps existing definitions, keywords and the required array unchanged. A record keeps its selected version when edited.
+
+The contract allows 32 types per company, 16 versions per type, 32 properties per version including nested properties, 8 schema levels, and 32 links at each record. The form shows the size of the schema or record in compact UTF-8 JSON, with a limit of 16,384 bytes. Formatting spaces outside strings do not count. Numbers must be smaller than 10¹⁵ in absolute value, with at most 15 decimal places and an exponent between −15 and 15. Type names allow 80 characters. Removed definitions and versions retain their assigned slots so their IDs remain available to history.
+
+Links join two records. A link appears only when the viewer can read both endpoints. Adding or removing links requires company-wide read access and write access at both ends.
