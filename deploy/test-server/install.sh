@@ -286,10 +286,14 @@ admin_url="postgres://postgres:$(setting POSTGRES_PASSWORD)@db:5432/postgres"
 WEFT_ADMIN_DATABASE_URL="$admin_url" WEFT_DATABASE_NAME=weft \
   core -e WEFT_ADMIN_DATABASE_URL -e WEFT_DATABASE_NAME app node src/cli.ts provision
 {
-  for role in migrator runtime business jobs indexer; do
+  for role in migrator runtime business jobs; do
     key="WEFT_$(echo "$role" | tr '[:lower:]' '[:upper:]')_PASSWORD"
     printf "alter role weft_%s password '%s';\n" "$role" "$(setting "$key")"
   done
+  # The same installer can bootstrap an earlier checkout whose provision
+  # command predates the indexer. S22 provisioning creates it on upgrade.
+  printf "select pg_catalog.format('alter role %%I password %%L', rolname, '%s') from pg_catalog.pg_roles where rolname = 'weft_indexer' %s\n" \
+    "$(setting WEFT_INDEXER_PASSWORD)" '\gexec'
 } | compose exec -T db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -q
 WEFT_MIGRATOR_DATABASE_URL="postgres://weft_migrator:$(setting WEFT_MIGRATOR_PASSWORD)@db:5432/weft" \
   core -e WEFT_MIGRATOR_DATABASE_URL app node src/cli.ts migrate
