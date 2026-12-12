@@ -38,7 +38,7 @@ export async function readArtefactFile(path: string, maximum = MAX_FILE_BYTES): 
       if (bytesRead === 0) break;
       length += bytesRead;
     }
-    const complete = length < bytes.length ? bytes.subarray(0, length) : undefined;
+    const complete = length === before.size ? bytes.subarray(0, length) : undefined;
     const after = await lstat(path).catch((error: unknown) => {
       throw new ArtefactChanged(complete, error);
     });

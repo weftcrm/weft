@@ -5,6 +5,7 @@ import {
   lstat,
   mkdir,
   mkdtemp,
+  open,
   readdir,
   readFile,
   rm,
@@ -315,6 +316,29 @@ it("keeps complete bytes when a post-read stat loses access", async () => {
     completeBytes: original,
     cause,
   });
+});
+
+it("reports a short read during a rewrite as unavailable without hashing the prefix", async () => {
+  const manifest = join(release, "manifest.json");
+  const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+  vi.mocked(open).mockImplementationOnce(async (...args) => {
+    const fd = await actual.open(...args);
+    const before = await fd.stat();
+    vi.spyOn(fd, "stat").mockResolvedValueOnce(before);
+    await writeFile(manifest, original.subarray(0, -1));
+    return fd;
+  });
+  const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  try {
+    expect(await copyOfficialPlugin(saluti)).toEqual({ answer: "integrity_unavailable" });
+    expect(log.mock.calls).toEqual([
+      ["weft plugin integrity: verification unavailable", "entry_changed", "manifest.json"],
+    ]);
+  } finally {
+    log.mockRestore();
+    await writeFile(manifest, original);
+  }
+  expect(await copyOfficialPlugin(saluti)).toMatchObject({ answer: "verified" });
 });
 
 it("sweeps only abandoned private stages older than one hour", async () => {
