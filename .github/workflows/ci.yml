@@ -391,9 +391,11 @@ jobs:
         include:
           - name: Test server install
             over_earlier: false
+            runner: ubuntu-26.04
           - name: Test server install, over an earlier install
             over_earlier: true
-    runs-on: ubuntu-24.04
+            runner: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     env:
       WEFT_SITE_ADDRESS: example.test
