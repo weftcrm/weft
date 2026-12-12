@@ -176,10 +176,11 @@ export type EffectDelivery = { messageId: string } | { failed: true };
 /**
  * The delivery's own connection, lent to the adapter while it prepares, for
  * the last checks a request needs from the database. The first statement opens
- * a transaction of the effect's company; the delivery keeps it open until the
- * request it then starts has ended (or until it decided that nothing starts),
- * and then rolls it back: a lock taken through the gate holds until then, and
- * nothing written through it stays. Each statement gets the effect's id, the
+ * a transaction of the effect's company; the delivery keeps it open until it
+ * has called the prepared request's `start` (or decided that nothing starts),
+ * and then rolls it back while the request runs: a lock taken through the gate
+ * holds until the provider has been entered, not until it answers (it may
+ * still be connecting), and nothing written through it stays. Each statement gets the effect's id, the
  * lease owner and the claim token of this delivery as its first three
  * parameters ($1, $2, $3), then `values`, so the database can check that the
  * claim still holds. No second connection is ever taken. After the adapter
@@ -587,10 +588,10 @@ function readDelivery(answer: unknown): EffectDelivery | undefined {
  *    given closes that window.
  *    The adapter may ask the database through the gate ({@link EffectGate}), on
  *    this same connection, with the claim: that transaction stays open, its locks
- *    held, until the request has been started (handed to the provider), and is
- *    then rolled back while the request runs, before the outcome is written. So
- *    what the gate checked holds up to the start, and nothing waits on the
- *    provider's answer.
+ *    held, until `start` has been called (the provider entered, perhaps still
+ *    connecting), and is then rolled back while the request runs, before the
+ *    outcome is written. So what the gate checked holds up to the start, and
+ *    nothing waits on the provider's answer.
  * 5. The request's signal aborts when the connection fails or the lease ends. Its
  *    receipt, its proof that nothing left, or its throw is written on the same
  *    connection: sent, failed, or unknown. A plan of `{ failed: true }` is written

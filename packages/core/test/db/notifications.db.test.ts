@@ -1105,6 +1105,32 @@ describe("the check before an email", () => {
     }
   });
 
+  it("answers nothing to a claim whose lease ended while it waited for the notification's row", async () => {
+    const id = await queued("Lease scaduta sulla riga");
+    const claimed = await claim("worker-a");
+    const token = claimed?.claim_token ?? "";
+    const [notice] = await stored(luca);
+    const retention = await database.connect("admin");
+    try {
+      // Retention holds the notification's row, as its sweep does, and will roll back.
+      await retention.query("begin");
+      await retention.query("select 1 from weft.notifications where id = $1 for update", [
+        notice?.id,
+      ]);
+      const asking = target(id, "worker-a", token);
+      expect(await within(asking)).toBe("waiting");
+      // The lease ends while the check waits; the row itself does not change.
+      await admin.query(
+        "update weft.external_effects set lease_expires_at = now() - interval '1 second' where id = $1",
+        [id],
+      );
+      await retention.query("rollback");
+      expect(await asking).toEqual([]);
+    } finally {
+      await retention.end();
+    }
+  });
+
   it("asks on the delivery's own connection: a pool of one connection sends", async () => {
     await queued("Un solo collegamento");
     const one = new pg.Pool({

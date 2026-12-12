@@ -21,15 +21,16 @@
 // language and the notification of that effect, at the moment it prepares the
 // mail, through the delivery's gate: on the delivery's own connection, with
 // its claim, in a transaction that holds the team's lock (shared), the
-// recipient's lock and the notification's row until the mail has been handed
-// to the driver. The database answers only while the claim holds, for an
+// recipient's lock and the notification's row until the driver's send has
+// been started (the driver may still be connecting to the relay). The database answers only while the claim holds, for an
 // effect queued with a notification that still holds and a recipient who is
 // active and still has email on; otherwise nothing leaves. That answer is the
 // last check, and the point of authorisation: a save of the choices or a
 // change of access confirmed before it stops the mail; one asked after it
-// waits until the mail has been handed to the driver, never for the SMTP
-// exchange. The check waits 2 seconds at most for those locks, then sends
-// nothing.
+// waits until the driver's send has started, never for the SMTP exchange.
+// The check waits 2 seconds at most for each of its four locks (8 seconds in
+// all at worst); past one of them it sends nothing, and the effect is never
+// tried again.
 //
 // The payload of a reset mail names the id of the link, not its token: the
 // adapter derives the token again with the key of the reset links
