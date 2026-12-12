@@ -195,9 +195,9 @@ async function lastChange(id: string): Promise<{ fact: string; canUndo: boolean 
 }
 
 describe("rollout", () => {
-  it("keeps an S24 process working after 0029 and grants the appearance with 0030", async () => {
-    // Changes made on S24, with keys of its palette: to orange, to grey, and
-    // from grey to amber, a key both palettes have.
+  it("keeps an S24 process and its undo working after 0029, and grants the appearance with 0030", async () => {
+    // Changes made on S24, with keys of its palette: blue to orange, green to
+    // grey, grey to amber, and orange to amber, two colours on S24.
     const fresh = await readyStatus("new");
     const customer = await readyStatus("customer");
     const lost = await readyStatus("lost");
@@ -205,6 +205,7 @@ describe("rollout", () => {
     await recolour(fresh, "orange");
     await recolour(customer, "grey");
     await recolour(lost, "amber");
+    await recolour(inContact, "amber");
 
     const migrator = await database.connect(MIGRATOR_ROLE);
     const migrations = await loadShippedMigrations();
@@ -220,13 +221,28 @@ describe("rollout", () => {
       await client.end();
     }
     expect(await appearanceAvailable(business, company)).toBe(false);
+
+    // Between 0029 and 0030 the S24 app still runs: its undo is the one it
+    // knew. Every change is undoable, orange to amber included, and undoing
+    // puts back the key it recorded, grey and orange, never one the S24 app
+    // cannot draw.
+    const early = await Promise.all([fresh, customer, lost, inContact].map(lastChange));
+    expect(early.map((change) => change.canUndo)).toEqual([true, true, true, true]);
+    await undoHistory(business, company, marco, "contact_status", lost, early[2]?.fact ?? "");
+    await undoHistory(business, company, marco, "contact_status", inContact, early[3]?.fact ?? "");
+    expect(await colours(company)).toEqual({
+      customer: "grey",
+      in_contact: "orange",
+      lost: "grey",
+      new: "orange",
+    });
     // The S24 app still saves a status with a key of its palette, and reads
     // back the key it saved: it knows no other.
     await recolour(inContact, "grey");
     expect(await colours(company)).toEqual({
       customer: "grey",
       in_contact: "grey",
-      lost: "amber",
+      lost: "grey",
       new: "orange",
     });
     // S24b reads every status with the hue its key became, for its badges and
@@ -235,7 +251,7 @@ describe("rollout", () => {
     expect(Object.fromEntries(read.map((status) => [status.readyKey, status.colour]))).toEqual({
       customer: "gray",
       in_contact: "gray",
-      lost: "amber",
+      lost: "gray",
       new: "amber",
     });
     for (const id of [fresh, customer, lost, inContact]) {
@@ -254,7 +270,7 @@ describe("rollout", () => {
     expect(await colours(company)).toEqual({
       customer: "gray",
       in_contact: "gray",
-      lost: "amber",
+      lost: "gray",
       new: "amber",
     });
     const palette = await admin.query(
@@ -280,11 +296,11 @@ describe("rollout", () => {
       { status_key: "lost", colour: "gray" },
     ]);
 
-    // Nobody changed a status since: every change is still undoable, those
-    // made with orange and grey included.
+    // Nobody changed a status since: every last change is still undoable,
+    // those that stored orange and grey, and the undo made before 0030.
     const changes = await Promise.all([fresh, customer, lost, inContact].map(lastChange));
     expect(changes.map((change) => change.canUndo)).toEqual([true, true, true, true]);
-    // Undoing applies the replaced colour under its key of today.
+    // Undoing after 0030 applies the replaced colour under its key of today.
     await undoHistory(business, company, marco, "contact_status", fresh, changes[0]?.fact ?? "");
     await undoHistory(business, company, marco, "contact_status", lost, changes[2]?.fact ?? "");
     await undoHistory(
@@ -298,7 +314,7 @@ describe("rollout", () => {
     expect(await colours(company)).toEqual({
       customer: "gray",
       in_contact: "amber",
-      lost: "gray",
+      lost: "amber",
       new: "blue",
     });
     // A status changed after the change keeps refusing its undo: Marco renames

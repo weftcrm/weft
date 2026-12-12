@@ -594,13 +594,17 @@ alter function weft.history_inverse(uuid, weft.audit_facts) rename to history_in
 
 -- Two inverses change here.
 --
--- A status change (core.contact_status.changed) recorded before 0030 keeps a
--- digest of the label and the colour key it stored, grey or orange included,
--- and 0030 stores those as gray and amber. Its undo is offered while the
--- status still has that label and that colour under either key, as before
--- 0030 while it had them under the same key; it is not offered when it would
--- change nothing, the two keys counting as one colour; and it applies the
--- replaced colour under its key of today.
+-- A status change (core.contact_status.changed) keeps a digest of the label
+-- and the colour key it stored, grey or orange included. Until 0030 the S24
+-- app may still run and the palette still holds grey and orange: the undo is
+-- then exactly the one of S24 (history_inverse_s24), which compares the keys
+-- as stored and puts back the key as recorded, so the S24 app never receives
+-- a key it cannot draw and orange and amber stay two colours. Once 0030 has
+-- stored grey and orange as gray and amber and removed them from the palette,
+-- the undo is offered while the status still has that label and that colour
+-- under either key; it is not offered when it would change nothing, the two
+-- keys counting as one colour; and it applies the replaced colour under its
+-- key of today.
 --
 -- The inverse of a theme change applies the theme it replaced, through the
 -- same action and the same admission: only while the theme is still the one
@@ -628,6 +632,10 @@ create function weft.history_inverse(p_person uuid, f weft.audit_facts) returns 
     end if;
 
     if f.action_id = 'core.contact_status.changed' then
+      -- Before 0030: the palette of S24, and its undo.
+      if exists (select 1 from weft_meta.contact_status_colours c where c.colour = 'grey') then
+        return weft.history_inverse_s24(p_person, f);
+      end if;
       if not (weft.history_record_fields(p_person, f.target_kind, f.target_id, false)
               operator(pg_catalog.@>) '{label,colour}'::pg_catalog.text[]) then
         return null;
