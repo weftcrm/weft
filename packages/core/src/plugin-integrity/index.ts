@@ -2,9 +2,9 @@
 import { lstat, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
-import { checkManifestJson } from "@weft/plugin-manifest";
+import { checkManifestJson, type PluginManifest } from "@weft/plugin-manifest";
 import { ArtefactMismatch, artefactPath, sha256 } from "../plugin-runner/artefact-store.ts";
-import { readPackage } from "./package.ts";
+import { fileIdentity, readPackage } from "./package.ts";
 import { OFFICIAL_RELEASE } from "./release.ts";
 
 type OfficialPlugin = {
@@ -20,6 +20,24 @@ const release: readonly OfficialPlugin[] = OFFICIAL_RELEASE;
 export const INTEGRITY_REFUSAL = "integrity_mismatch";
 export const INTEGRITY_UNAVAILABLE = "integrity_unavailable";
 const ENTRY = "plugin.mjs";
+const MAX_ACTIVE_VERIFICATIONS = 4;
+const MAX_CACHED_PACKAGES = 16;
+
+interface VerifiedPackage {
+  readonly answer: "verified";
+  readonly manifest: PluginManifest;
+  readonly digest: string | undefined;
+}
+
+const verifiedPackages = new Map<
+  string,
+  {
+    source: string;
+    bundle: string | undefined;
+    result: VerifiedPackage;
+  }
+>();
+let activeVerifications = 0;
 
 export function officialCodePlugins() {
   return release.flatMap(({ id, publisher, version, files }) => {
@@ -78,6 +96,8 @@ async function assertPackageDirectory(path: string) {
  * manifest and, for the runner, the verified bundle leave the private stage.
  */
 export async function copyOfficialPlugin(plugin: OfficialPlugin, store?: string) {
+  if (activeVerifications === MAX_ACTIVE_VERIFICATIONS) return integrityUnavailable();
+  activeVerifications++;
   let temporaryStore: string | undefined;
   let stage: string | undefined;
   try {
@@ -88,14 +108,26 @@ export async function copyOfficialPlugin(plugin: OfficialPlugin, store?: string)
     await assertPackageDirectory(source);
     const paths = Object.keys(plugin.files);
     store ??= process.env.WEFT_PLUGIN_ARTEFACT_STORE;
+    if (store !== undefined && (!isAbsolute(store) || !(await lstat(store)).isDirectory())) {
+      return integrityUnavailable();
+    }
+    const key = JSON.stringify([source, plugin.digest, store]);
+    const cached = verifiedPackages.get(key);
+    if (cached) {
+      if (
+        cached.source === (await readPackage(source, paths)) &&
+        cached.bundle === (await storedBundleIdentity(store, cached.result.digest))
+      )
+        return cached.result;
+      verifiedPackages.delete(key);
+    }
     if (store === undefined) {
       temporaryStore = await mkdtemp(join(tmpdir(), "weft-plugin-"));
       store = temporaryStore;
     }
-    if (!isAbsolute(store) || !(await lstat(store)).isDirectory()) return integrityUnavailable();
     stage = await mkdtemp(join(store, `.${plugin.digest}-`));
     const snapshot = stage;
-    await readPackage(source, paths, async (path, bytes) => {
+    const identity = await readPackage(source, paths, async (path, bytes) => {
       const target = join(snapshot, path);
       await mkdir(dirname(target), { recursive: true, mode: 0o700 });
       await writeFile(target, bytes, { flag: "wx", mode: 0o444 });
@@ -125,16 +157,28 @@ export async function copyOfficialPlugin(plugin: OfficialPlugin, store?: string)
 
     if (code !== undefined && code.length === 0) return integrityUnavailable();
     const digest = code === undefined ? undefined : sha256(code);
+    let bundle: string | undefined;
     if (digest !== undefined && code !== undefined && temporaryStore === undefined) {
       // The launcher already rechecks this same content address on every load.
       // Publish bytes held since verification, never reopen the package source.
-      const bundle = artefactPath(store, digest);
       const publish = await mkdtemp(join(snapshot, ".verified-"));
       const pending = artefactPath(publish, digest);
       await writeFile(pending, code, { flag: "wx", mode: 0o444 });
-      await rename(pending, bundle);
+      const target = artefactPath(store, digest);
+      await rename(pending, target);
+      bundle = fileIdentity(await lstat(target, { bigint: true }));
     }
-    return { answer: "verified", manifest: checked.manifest, digest } as const;
+    const result = Object.freeze({
+      answer: "verified",
+      manifest: checked.manifest,
+      digest,
+    } as const);
+    if (verifiedPackages.size >= MAX_CACHED_PACKAGES) {
+      const first = verifiedPackages.keys().next();
+      if (!first.done) verifiedPackages.delete(first.value);
+    }
+    verifiedPackages.set(key, { source: identity, bundle, result });
+    return result;
   } catch (error) {
     if (error instanceof ArtefactMismatch) return { answer: INTEGRITY_REFUSAL } as const;
     return integrityUnavailable();
@@ -142,5 +186,17 @@ export async function copyOfficialPlugin(plugin: OfficialPlugin, store?: string)
     const cleanup = temporaryStore ?? stage;
     if (cleanup !== undefined)
       await rm(cleanup, { recursive: true, force: true }).catch(() => undefined);
+    activeVerifications--;
   }
+}
+
+async function storedBundleIdentity(store: string | undefined, digest: string | undefined) {
+  if (store === undefined || digest === undefined) return undefined;
+  const stat = await lstat(artefactPath(store, digest), { bigint: true }).catch(
+    (error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return undefined;
+      throw error;
+    },
+  );
+  return stat && fileIdentity(stat);
 }

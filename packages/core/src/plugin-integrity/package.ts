@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import type { BigIntStats } from "node:fs";
 import { lstat, opendir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { MAX_MANIFEST_BYTES } from "@weft/plugin-manifest";
@@ -6,6 +7,7 @@ import {
   ArtefactMismatch,
   MAX_FILE_BYTES,
   readArtefactFile,
+  sha256,
 } from "../plugin-runner/artefact-store.ts";
 
 export const MAX_PACKAGE_BYTES = 16 * MAX_FILE_BYTES;
@@ -45,22 +47,34 @@ function packageTree(paths: readonly string[]) {
   return tree;
 }
 
-/** Compare the entire tree with its inventory, including dotfiles and directories. */
+export function fileIdentity(stat: BigIntStats) {
+  return [stat.dev, stat.ino, stat.ctimeNs, stat.mtimeNs, stat.mode, stat.nlink, stat.size].join(
+    ":",
+  );
+}
+
+/**
+ * Compare the entire tree with its inventory, including dotfiles. With no
+ * visitor, only metadata is read. The identity includes every entry.
+ */
 export async function readPackage(
   root: string,
   paths: readonly string[],
-  visit: (relative: string, bytes: Buffer) => Promise<void>,
-): Promise<void> {
+  visit?: (relative: string, bytes: Buffer) => Promise<void>,
+): Promise<string> {
   const tree = packageTree(paths);
+  const identities: string[] = [];
   let remaining = MAX_PACKAGE_BYTES;
   for (const [relative, expected] of tree) {
     const path = join(root, relative);
     const parent = relative ? join(root, dirname(relative)) : dirname(root);
     const beforeParent = await lstat(parent);
-    const before = await lstat(path);
+    const before = await lstat(path, { bigint: true });
     if (!beforeParent.isDirectory() || !before.isDirectory()) {
       throw new ArtefactMismatch("Invalid official plugin directory");
     }
+    const directoryIdentity = fileIdentity(before);
+    identities.push(`${relative}/${directoryIdentity}`);
     const seen = new Set<string>();
     for await (const entry of await opendir(path)) {
       const directory = expected.get(entry.name);
@@ -70,18 +84,31 @@ export async function readPackage(
       seen.add(entry.name);
       if (!directory) {
         const file = relative ? `${relative}/${entry.name}` : entry.name;
-        const limit = file === "manifest.json" ? MAX_MANIFEST_BYTES : MAX_FILE_BYTES;
-        const bytes = await readArtefactFile(join(path, entry.name), Math.min(remaining, limit));
-        remaining -= bytes.length;
-        await visit(file, bytes);
+        const absolute = join(path, entry.name);
+        const limit = Math.min(
+          remaining,
+          file === "manifest.json" ? MAX_MANIFEST_BYTES : MAX_FILE_BYTES,
+        );
+        const stat = await lstat(absolute, { bigint: true });
+        if (!stat.isFile() || stat.nlink !== 1n || stat.size > BigInt(limit)) {
+          throw new ArtefactMismatch("Invalid artefact file");
+        }
+        remaining -= Number(stat.size);
+        const identity = fileIdentity(stat);
+        identities.push(`${file}/${identity}`);
+        if (visit) {
+          const bytes = await readArtefactFile(absolute, limit);
+          if (fileIdentity(await lstat(absolute, { bigint: true })) !== identity) {
+            throw new Error("Official plugin file changed during copy");
+          }
+          await visit(file, bytes);
+        }
       }
     }
-    const after = await lstat(path);
+    const after = await lstat(path, { bigint: true });
     const afterParent = await lstat(parent);
     if (
-      after.dev !== before.dev ||
-      after.ino !== before.ino ||
-      after.ctimeMs !== before.ctimeMs ||
+      fileIdentity(after) !== directoryIdentity ||
       afterParent.dev !== beforeParent.dev ||
       afterParent.ino !== beforeParent.ino
     ) {
@@ -89,4 +116,5 @@ export async function readPackage(
     }
     if (seen.size !== expected.size) throw new ArtefactMismatch("Missing official plugin entry");
   }
+  return sha256(identities.sort().join("\n"));
 }

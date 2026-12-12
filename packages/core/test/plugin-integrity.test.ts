@@ -1,5 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { link, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  link,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  symlink,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -166,5 +177,41 @@ it("verifies offline and hands the runner only the copied bundle", async () => {
     expect(fetch).toHaveBeenCalledTimes(0);
   } finally {
     await rm(store, { recursive: true, force: true });
+  }
+});
+
+it("reuses a verified snapshot and rehashes after a same-size edit or added file", async () => {
+  const path = join(release, "manifest.json");
+  const first = await copyOfficialPlugin(saluti);
+  expect(first).toMatchObject({ answer: "verified" });
+  expect(await copyOfficialPlugin(saluti)).toBe(first);
+  const { atime, mtime } = await stat(path);
+  const edited = original.toString("utf8").replace("Ciao da Saluti!", "Ciao da saluti!");
+  expect(Buffer.byteLength(edited)).toBe(original.length);
+  await writeFile(path, edited);
+  await utimes(path, atime, mtime);
+  expect(await copyOfficialPlugin(saluti)).toEqual({ answer: "integrity_mismatch" });
+  await writeFile(path, original);
+  const restored = await copyOfficialPlugin(saluti);
+  expect(restored).toEqual(first);
+  expect(restored).not.toBe(first);
+  await writeFile(join(release, ".extra"), "");
+  expect(await copyOfficialPlugin(saluti)).toEqual({ answer: "integrity_mismatch" });
+});
+
+it("bounds concurrent package verification at four", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  try {
+    const checks = await Promise.all(Array.from({ length: 5 }, () => copyOfficialPlugin(saluti)));
+    expect(checks.map(({ answer }) => answer)).toEqual([
+      "verified",
+      "verified",
+      "verified",
+      "verified",
+      "integrity_unavailable",
+    ]);
+    expect(await copyOfficialPlugin(saluti)).toMatchObject({ answer: "verified" });
+  } finally {
+    log.mockRestore();
   }
 });
