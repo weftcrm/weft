@@ -70,7 +70,7 @@ describe.each(LANGUAGES)("the app in $language", (expected) => {
     expect(html).toContain(`<nav class="shell__nav" aria-label="${expected.menuName}">`);
     expect(html).toContain(`<a class="shell__skip" href="#content">${expected.skip}</a>`);
     const links = [
-      ...html.matchAll(/<a class="shell__link"[^>]*href="([^"]+)"[^>]*><span>([^<]+)<\/span>/g),
+      ...html.matchAll(/<a class="shell__link"[^>]*href="([^"]+)"[^>]*>([^<]+)<\/a>/g),
     ];
     expect(links.map(([, href, label]) => [href, label])).toEqual([
       ["/contacts", expected.menu[0]],
@@ -83,9 +83,7 @@ describe.each(LANGUAGES)("the app in $language", (expected) => {
   it("marks the current section in the menu", async () => {
     navigation.pathname = "/settings";
     const html = await render(RootLayout({ children: null }));
-    const current = [
-      ...html.matchAll(/<a class="shell__link" aria-current="page"[^>]*><span>([^<]+)</g),
-    ];
+    const current = [...html.matchAll(/<a class="shell__link" aria-current="page"[^>]*>([^<]+)</g)];
     expect(current.map(([, label]) => label)).toEqual([expected.menu[2]]);
   });
 

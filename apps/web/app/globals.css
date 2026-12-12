@@ -176,6 +176,20 @@ kbd,
   font-weight: var(--type-body-strong-weight);
 }
 
+/* The keys of an entry sit beside its link, over its right end: the link's
+   text is its name alone, and the hint is hidden from assistive technology. */
+.shell__menu > li {
+  position: relative;
+}
+
+.shell__menu > li > .keys {
+  position: absolute;
+  top: 50%;
+  right: 10px;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
 .shell__link:hover {
   background: var(--bg-subtle);
   color: var(--text-primary);
@@ -279,7 +293,7 @@ kbd,
     flex: 1 1 10rem;
   }
 
-  .shell__link .keys,
+  .shell__menu .keys,
   .shell__search .keys {
     display: none;
   }

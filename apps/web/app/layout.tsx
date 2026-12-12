@@ -7,6 +7,7 @@ import type { ReactNode } from "react";
 import { requestLocale } from "../i18n/request";
 import { translator } from "../i18n/translate";
 import { MODE_SCRIPT, rootAttributes } from "../lib/appearance";
+import { RootAppearance } from "../ui/root-appearance";
 import { AppShell } from "../ui/shell";
 import { readRequestAppearance } from "./appearance/read";
 import { readBell } from "./notifications/read";
@@ -30,6 +31,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
         <script dangerouslySetInnerHTML={{ __html: MODE_SCRIPT }} />
       </head>
       <body>
+        <RootAppearance attributes={rootAttributes(appearance)} />
         <AppShell t={translator(locale)} locale={locale} bell={bell} appearance={appearance}>
           {children}
         </AppShell>

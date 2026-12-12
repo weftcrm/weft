@@ -79,8 +79,9 @@ function shortcutTexts(t: Translate): ShortcutTexts {
  * The frame around every page: the brand, the command bar, the main menu, and
  * the page itself. `bell` is the unread count of the person's notifications
  * (S24); without it (no full session, or notifications unavailable) the header
- * shows no bell. The keys of the menu are hints for sighted keyboard users:
- * screen readers hear the name of each entry only.
+ * shows no bell. The keys of the menu are hints for sighted keyboard users,
+ * beside each link and hidden from assistive technology: a link's text and
+ * name are the entry's name alone.
  */
 export function AppShell({
   t,
@@ -108,14 +109,12 @@ export function AppShell({
           <ul className="shell__menu">
             {SECTIONS.map((section) => (
               <li key={section.href}>
-                <NavLink href={section.href}>
-                  <span>{t(section.label)}</span>
-                  <span className="keys" aria-hidden="true">
-                    {section.keys.map((key) => (
-                      <kbd key={key}>{key}</kbd>
-                    ))}
-                  </span>
-                </NavLink>
+                <NavLink href={section.href}>{t(section.label)}</NavLink>
+                <span className="keys" aria-hidden="true">
+                  {section.keys.map((key) => (
+                    <kbd key={key}>{key}</kbd>
+                  ))}
+                </span>
               </li>
             ))}
             {bell === undefined ? null : (

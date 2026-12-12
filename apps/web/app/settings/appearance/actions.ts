@@ -18,6 +18,7 @@ import {
   setPersonAppearance,
 } from "@weft/core";
 import { ThemeInputError } from "@weft/theme";
+import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import {
@@ -61,6 +62,7 @@ export async function savePreferencesAction(form: FormData): Promise<void> {
       }
     }
   }
+  if (answer === "saved") revalidatePath("/", "layout");
   redirect(preferencesAnswer(answer));
 }
 
@@ -99,5 +101,7 @@ export async function applyThemeAction(form: FormData): Promise<void> {
       }
     }
   }
+  // Every page draws the theme: the layout is rendered again.
+  if (answer === "applied") revalidatePath("/", "layout");
   redirect(themeAnswer(answer));
 }

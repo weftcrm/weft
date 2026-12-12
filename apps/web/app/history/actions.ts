@@ -9,6 +9,7 @@ import {
   historyKind,
   undoHistory,
 } from "@weft/core";
+import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { historyContext } from "../../lib/history";
@@ -32,6 +33,8 @@ export async function undoHistoryAction(form: FormData): Promise<void> {
       if (!(error instanceof ActionDeniedError)) throw error;
     }
   }
+  // The company theme is drawn by every page: undoing it renders the layout again.
+  if (kind === "company_theme" && answer === "undone") revalidatePath("/", "layout");
   redirect(`${base}historyAnswer=${answer}#record-history`);
 }
 

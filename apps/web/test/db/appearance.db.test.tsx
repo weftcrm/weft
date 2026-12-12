@@ -43,6 +43,13 @@ import { fakeRequest, resetFakeRequest } from "../fake-request";
 import { expectEnds, expectHolds, expectLacks } from "../secret-matchers";
 
 vi.mock("next/headers", () => import("../fake-request"));
+// A change of the appearance renders the layout of every page again.
+const cache = vi.hoisted(() => ({ revalidated: [] as string[] }));
+vi.mock("next/cache", () => ({
+  revalidatePath: (path: string, type?: string) => {
+    cache.revalidated.push(`${path} ${type ?? ""}`);
+  },
+}));
 const navigation = vi.hoisted(() => ({ pathname: "/" }));
 vi.mock("next/navigation", async (actual) => ({
   ...(await actual<typeof import("next/navigation")>()),
@@ -246,7 +253,10 @@ afterAll(async () => {
   await database?.drop();
 });
 
-beforeEach(() => resetFakeRequest());
+beforeEach(() => {
+  resetFakeRequest();
+  cache.revalidated.length = 0;
+});
 
 // The tests run in order: each starts where the one before ended.
 describe("appearance on the web", () => {
@@ -259,6 +269,7 @@ describe("appearance on the web", () => {
       redirect: "/settings/appearance?theme=applied",
     });
     expect(await stored()).toBe("#B4532A auto nunito large 10");
+    expect(cache.revalidated).toEqual(["/ layout"]);
     const warm = themeVariables(PRESETS.warm);
     for (const person of [full.luca, full.giulia, full.marco]) {
       const html = await root(person);
@@ -313,6 +324,7 @@ describe("appearance on the web", () => {
     });
     as(undefined);
     await expect(applyThemeAction(form(WARM))).rejects.toBeInstanceOf(ForbiddenError);
+    expect(cache.revalidated).toEqual([]);
     expect(await stored()).toBe("#B4532A auto nunito large 10");
   });
 
