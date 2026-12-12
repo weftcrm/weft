@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { resolve } from "node:path";
 import { listPlugins, type PersonActor, PLUGIN_ANSWERS, type PluginInstallation } from "@weft/core";
+import { targetBarrierStatus } from "@weft/core/plugin-barrier";
 import { formatManifestIssue, isManifestErrorCode } from "@weft/plugin-manifest";
 import saluti from "@weft/plugin-saluti/manifest.json";
 import type { Locale } from "../../i18n/locale";
@@ -39,7 +41,7 @@ function SalutiButton({ t, label }: { t: Translate; label: "install" | "restore"
   );
 }
 
-export function PluginsSection({
+export async function PluginsSection({
   t,
   locale,
   plugins,
@@ -62,11 +64,17 @@ export function PluginsSection({
     timeZone: "UTC",
   });
   const hasSaluti = plugins.some((plugin) => plugin.plugin_id === saluti.id);
+  const barrier = await targetBarrierStatus(resolve(process.cwd(), "../.."));
   return (
     <section className="room__section" aria-labelledby="settings-plugins">
       <h2 className="room__heading" id="settings-plugins">
         {t("settings.plugins.heading")}
       </h2>
+      {barrier === "barrier_ready" ? null : (
+        <p className="room__text" data-code={barrier}>
+          {t(`settings.plugins.${barrier}`)}
+        </p>
+      )}
       {feedback === undefined ? null : done.includes(feedback) ? (
         <p className="room__text" role="status">
           {t(`settings.plugins.answer.${feedback}`)}

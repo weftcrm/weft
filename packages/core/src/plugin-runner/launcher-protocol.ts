@@ -60,9 +60,20 @@ export function launchRequest(frame: Buffer): LaunchRequest {
 
 export function configuredLimits(
   request: Extract<LaunchRequest, { type: "open" }>,
-  configured: { readonly image: string; readonly store: string },
+  configured: {
+    readonly image: string;
+    readonly store: string;
+    readonly limits?: Limits | undefined;
+  },
 ): Limits {
-  if (request.image !== configured.image || request.store !== configured.store) {
+  if (
+    request.image !== configured.image ||
+    request.store !== configured.store ||
+    (configured.limits &&
+      Object.entries(configured.limits).some(
+        ([key, value]) => request.limits[key as keyof Limits] !== value,
+      ))
+  ) {
     throw new RunnerError("barrier_unavailable");
   }
   return request.limits;

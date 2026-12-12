@@ -616,3 +616,18 @@ seams are outside the process RPC allow-list.
 Stop the S28 app, `work` and `retain` before applying migration
 `0036_plugin_runner`, which adds grants for `weft_business` and
 `weft_jobs`. Restart them after migration.
+
+## S30 Barrier gate on the target
+
+Production takes the image ID and resource ceilings from the approved report.
+The runner fingerprint covers the execution boundary, context SQL, protocol,
+fixture, native command and lockfile. The report checksum detects changed
+bytes. The protected report PR supplies provenance and CI checks that it
+follows the exact measured source tree. CI measurements cannot approve a
+target. No target report is committed in the implementation PR.
+
+The broker opens in its own network namespace before credentials are
+lowered. It has only the loopback interface and the inherited pipes. The
+native probes verify the brokers' network namespaces differ from each
+other and from the host. The production launcher also retains the live
+kernel checks from S29.

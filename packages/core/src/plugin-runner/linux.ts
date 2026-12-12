@@ -6,6 +6,9 @@ import { access, open, readdir, readFile, rmdir, stat, statfs, writeFile } from 
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { RunnerError } from "./errors.ts";
+import type { Limits } from "./limits.ts";
+
+export { DEFAULT_LIMITS, type Limits, limitsFor } from "./limits.ts";
 
 const exec = promisify(execFile);
 export const ENV = { PATH: "/usr/bin:/bin", LANG: "C" };
@@ -19,44 +22,6 @@ const BROKER_SCOPE = /^weft-plugin-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}-b
 export const BROKER_TASKS = 4;
 const MAX_ARTEFACT = 1024 * 1024;
 const MIB = 1024 * 1024;
-
-export const DEFAULT_LIMITS = Object.freeze({
-  memoryMiB: 128,
-  tasks: 64,
-  cpuPercent: 100,
-  cpuSoftSeconds: 2,
-  cpuHardSeconds: 3,
-  tmpMiB: 16,
-  totalMemoryMiB: 256,
-  totalTasks: 128,
-  totalCpuPercent: 200,
-});
-export type Limits = Readonly<Record<keyof typeof DEFAULT_LIMITS, number>>;
-
-export function limitsFor(config: Partial<Limits> = {}): Limits {
-  if (
-    !config ||
-    typeof config !== "object" ||
-    Object.keys(config).some((key) => !Object.hasOwn(DEFAULT_LIMITS, key))
-  ) {
-    throw new RunnerError("invalid_limits");
-  }
-  const limits = { ...DEFAULT_LIMITS, ...config };
-  for (const [key, maximum] of Object.entries(DEFAULT_LIMITS)) {
-    const value = limits[key as keyof Limits];
-    if (!Number.isSafeInteger(value) || value < 1 || value > maximum) {
-      throw new RunnerError("invalid_limits");
-    }
-  }
-  if (
-    limits.cpuSoftSeconds >= limits.cpuHardSeconds ||
-    limits.memoryMiB > limits.totalMemoryMiB ||
-    limits.tasks > limits.totalTasks ||
-    limits.cpuPercent > limits.totalCpuPercent
-  )
-    throw new RunnerError("invalid_limits");
-  return limits;
-}
 
 export function engineering(mode: unknown): void {
   if (process.platform !== "linux") throw new RunnerError("unsupported_platform");
@@ -110,16 +75,23 @@ export async function groupLimits(
   requireKill = true,
 ) {
   const [quota, period] = (await file(group, "cpu.max")).split(" ").map(Number);
+  const memoryBytes = await file(group, "memory.max");
+  const pids = await file(group, "pids.max");
   if (
     !quota ||
     !period ||
     quota / period !== cpu / 100 ||
-    (await file(group, "memory.max")) !== String(memory * MIB) ||
+    memoryBytes !== String(memory * MIB) ||
     (await file(group, "memory.swap.max")) !== "0" ||
-    (await file(group, "pids.max")) !== String(tasks)
+    pids !== String(tasks)
   )
     throw new RunnerError("barrier_unavailable");
   if (requireKill) await access(join(group, "cgroup.kill"), constants.W_OK);
+  return {
+    memoryMiB: Number(memoryBytes) / MIB,
+    tasks: Number(pids),
+    cpuPercent: (quota / period) * 100,
+  };
 }
 
 export async function probe(limits: Limits, image: string): Promise<void> {
@@ -252,7 +224,7 @@ class ContainerVerificationError extends RunnerError {
   }
 }
 
-export async function verifyContainer(name: string, limits: Limits): Promise<void> {
+export async function verifyContainer(name: string, limits: Limits): Promise<Limits> {
   // The trusted bootstrap may still be starting when attach returns.
   for (let attempt = 0; attempt < 20; attempt++) {
     const raw = await docker(["inspect", "--format", "{{.Id}} {{.State.Pid}}", name]);
@@ -274,11 +246,10 @@ export async function verifyContainer(name: string, limits: Limits): Promise<voi
       if (host.NetworkMode !== "none") throw new ContainerVerificationError("network");
       if (host.ReadonlyRootfs !== true) throw new ContainerVerificationError("rootfs");
       const settings = await file(`/proc/${pid}`, "limits");
+      const cpu = /^Max cpu time[ \t]+(\d+)[ \t]+(\d+)[ \t]+seconds[ \t]*$/m.exec(settings);
       if (
-        !new RegExp(
-          `^Max cpu time[ \\t]+${limits.cpuSoftSeconds}[ \\t]+${limits.cpuHardSeconds}[ \\t]+seconds[ \\t]*$`,
-          "m",
-        ).test(settings)
+        Number(cpu?.[1]) !== limits.cpuSoftSeconds ||
+        Number(cpu?.[2]) !== limits.cpuHardSeconds
       ) {
         throw new ContainerVerificationError("cpu");
       }
@@ -289,9 +260,27 @@ export async function verifyContainer(name: string, limits: Limits): Promise<voi
       if (temp.type !== 0x01021994 || temp.bsize * temp.blocks !== limits.tmpMiB * MIB) {
         throw new ContainerVerificationError("tmpfs");
       }
-      await groupLimits(join(GROUP, scope), limits.memoryMiB, limits.tasks, limits.cpuPercent);
-      await groupLimits(GROUP, limits.totalMemoryMiB, limits.totalTasks, limits.totalCpuPercent);
-      return;
+      const local = await groupLimits(
+        join(GROUP, scope),
+        limits.memoryMiB,
+        limits.tasks,
+        limits.cpuPercent,
+      );
+      const total = await groupLimits(
+        GROUP,
+        limits.totalMemoryMiB,
+        limits.totalTasks,
+        limits.totalCpuPercent,
+      );
+      return {
+        ...local,
+        cpuSoftSeconds: Number(cpu?.[1]),
+        cpuHardSeconds: Number(cpu?.[2]),
+        tmpMiB: (temp.bsize * temp.blocks) / MIB,
+        totalMemoryMiB: total.memoryMiB,
+        totalTasks: total.tasks,
+        totalCpuPercent: total.cpuPercent,
+      };
     }
     await new Promise((resolve) => setTimeout(resolve, 25));
   }

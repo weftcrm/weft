@@ -3,6 +3,7 @@ import { createConnection, type Socket } from "node:net";
 import { isAbsolute } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { RpcRequest, RpcResponse } from "@weft/plugin-sdk";
+import { requireTargetBarrier } from "./gate.ts";
 import { LAUNCHER_SOCKET, type LaunchRequest } from "./launcher-protocol.ts";
 import { launcherPackets } from "./launcher-transport.ts";
 import { DIGEST, engineering, type Limits, limitsFor } from "./linux.ts";
@@ -18,8 +19,7 @@ import {
   UUID,
   WORK_TIMEOUT_MS,
 } from "./protocol.ts";
-
-const LAUNCHER_TIMEOUT_MS = 20_000;
+import { LAUNCHER_TIMEOUT_MS } from "./target-profile.ts";
 
 export interface SupervisedWork {
   readonly installation: string;
@@ -49,6 +49,20 @@ export async function startEngineeringSupervisor(config: EngineeringRunnerConfig
   engineering(config.mode);
   if (!isAbsolute(config.artefactStore)) throw new RunnerError("invalid_artefact");
   return openSupervisor(config, connectLauncher, LAUNCHER_TIMEOUT_MS);
+}
+
+export async function startTargetSupervisor(config: {
+  releaseRoot: string;
+  artefactStore: string;
+}) {
+  if (process.platform !== "linux") throw new RunnerError("unsupported_platform");
+  if (!isAbsolute(config.artefactStore)) throw new RunnerError("invalid_artefact");
+  const { image, limits } = await requireTargetBarrier(config.releaseRoot);
+  return openSupervisor(
+    { ...config, mode: "ci", image, limits },
+    connectLauncher,
+    LAUNCHER_TIMEOUT_MS,
+  );
 }
 
 function armDeadline(socket: Socket, milliseconds: number) {

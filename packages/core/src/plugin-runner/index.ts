@@ -12,7 +12,11 @@ import {
 } from "../plugin-context.ts";
 import { DIGEST } from "./linux.ts";
 import { object, RunnerError, request, TOKEN, UUID } from "./protocol.ts";
-import { type EngineeringRunnerConfig, startEngineeringSupervisor } from "./supervisor.ts";
+import {
+  type EngineeringRunnerConfig,
+  startEngineeringSupervisor,
+  startTargetSupervisor,
+} from "./supervisor.ts";
 
 export interface EngineeringArtefact {
   readonly publisher: string;
@@ -43,19 +47,40 @@ function sameCard(
   return card.publisher === other.publisher && card.version === other.version;
 }
 
-/** Engineering entry point. User-facing hosts do not load this module. */
+type Pools = { readonly business: pg.Pool; readonly jobs: pg.Pool };
+type Artefacts = Readonly<Record<string, EngineeringArtefact>>;
+
 export async function startEngineeringPluginRunner(
   config: EngineeringRunnerConfig & {
-    readonly artefacts: Readonly<Record<string, EngineeringArtefact>>;
+    readonly artefacts: Artefacts;
   },
-  pools: { readonly business: pg.Pool; readonly jobs: pg.Pool },
+  pools: Pools,
+) {
+  return startPluginRunner(config.artefacts, pools, () => startEngineeringSupervisor(config));
+}
+
+export async function startTargetPluginRunner(
+  config: {
+    readonly releaseRoot: string;
+    readonly artefactStore: string;
+    readonly artefacts: Artefacts;
+  },
+  pools: Pools,
+) {
+  return startPluginRunner(config.artefacts, pools, () => startTargetSupervisor(config));
+}
+
+async function startPluginRunner(
+  artefacts: Artefacts,
+  pools: Pools,
+  start: () => ReturnType<typeof startEngineeringSupervisor>,
 ) {
   const cards = new Map<string, EngineeringArtefact>();
-  for (const [id, artefact] of Object.entries(config.artefacts)) {
+  for (const [id, artefact] of Object.entries(artefacts)) {
     if (!isPluginId(id) || !DIGEST.test(artefact.digest)) throw new RunnerError("invalid_artefact");
     cards.set(id, { ...artefact });
   }
-  const supervisor = await startEngineeringSupervisor(config);
+  const supervisor = await start();
 
   async function personCard(
     target: PluginContextTarget,

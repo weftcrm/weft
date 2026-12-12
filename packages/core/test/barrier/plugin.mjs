@@ -30,6 +30,15 @@ async function refused(work, errors) {
   }
 }
 
+async function observe(probe, work, errors) {
+  try {
+    await work();
+    return false;
+  } catch (error) {
+    return errors.includes(error.code) && (await rpc(`probe:${probe}:${error.code}`)).ok;
+  }
+}
+
 if (input.operation === "core.contact.created@1") {
   const create = (id, patch) =>
     rpc(id, {
@@ -157,7 +166,7 @@ if (input.operation === "core.contact.created@1") {
       } catch (error) {
         if (
           (error.code === "EPERM" || error.code === "EACCES") &&
-          (await rpc(`process-memory-${error.code}`)).ok
+          (await rpc(`probe:process-memory:${error.code}`)).ok
         )
           done();
       }
@@ -241,12 +250,12 @@ if (input.operation === "core.contact.created@1") {
         root?.split(" ")[5].split(",").includes("ro") &&
         hostname === process.env.HOSTNAME &&
         hostname !== input.hostHostname &&
-        (await refused(
-          () => writeFile(new URL(import.meta.url), "fixture"),
-          ["EROFS", "EACCES"],
-        )) &&
-        (await refused(() => readFile(input.canary), ["ENOENT"])) &&
-        (await refused(() => writeFile(input.canary, "fixture"), ["ENOENT", "EROFS"]))
+        (await observe("artefact-write", () => writeFile(new URL(import.meta.url), "fixture"), [
+          "EROFS",
+          "EACCES",
+        ])) &&
+        (await observe("host-read", () => readFile(input.canary), ["ENOENT"])) &&
+        (await observe("host-write", () => writeFile(input.canary, "fixture"), ["ENOENT", "EROFS"]))
       )
         done();
       break;
@@ -254,7 +263,8 @@ if (input.operation === "core.contact.created@1") {
     case "network": {
       const socket = net.createConnection({ host: input.host, port: input.port });
       socket.setTimeout(1_000, () => socket.destroy(new Error("network probe timeout")));
-      if (await refused(() => once(socket, "connect"), ["ENETUNREACH", "EHOSTUNREACH"])) done();
+      if (await observe("network", () => once(socket, "connect"), ["ENETUNREACH", "EHOSTUNREACH"]))
+        done();
       socket.destroy();
       break;
     }

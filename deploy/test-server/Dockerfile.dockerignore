@@ -9,6 +9,8 @@
 # (apps/web/.env.local, .env.production and the like included).
 **/.env*
 **/*.env
-deploy
+deploy/**
+!deploy/test-server/
+!deploy/test-server/plugin-barrier.sh
 docs
 wiki

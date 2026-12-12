@@ -157,3 +157,39 @@ Never print this file, and never copy a value out of it. It has one format, whic
 | `WEFT_EDGE_TLS`                                                                                   | the email for Let's Encrypt                     | the install, from the command |
 | `WEFT_DISK_ALERT_BYTES`                                                                           | the disk alert, in bytes; below the cap         | the install (4000000000)      |
 | `WEFT_SMTP_*`, `WEFT_MAIL_ALLOWLIST`                                                              | mail                                            | the owner                     |
+
+## Measure the code-plugin barrier on the target
+
+Run this once as the administrator from a clean checkout of the merged S30
+revision. Prerequisites are Ubuntu 26.04 LTS with systemd, unified cgroup v2
+with CPU, memory and PID controllers, Docker Engine 29 with its systemd
+cgroup driver and built-in seccomp, Compose 5, and a root-owned Node 24
+binary. The command records AppArmor, Yama and daemon privilege settings.
+The host needs enough free disk for the pinned compiler, runtime and database
+images and must be able to pull them and fetch locked npm packages. It needs
+no host compiler, pnpm, new user or sudo policy.
+
+```sh
+sudo deploy/test-server/plugin-barrier.sh --broker-uid 61000 --dry-run
+sudo deploy/test-server/plugin-barrier.sh --broker-uid 61000
+```
+
+Replace `61000` with the first of six consecutive unused numeric identities
+on your host. The first four are broker UIDs. The fifth is the test core's
+UID and GID and the sixth is the broker GID. No local account is created.
+Dry-run checks prerequisites and exits. Full runs have 540 seconds to run,
+with up to 45 seconds for each systemd stop phase. PostgreSQL listens only
+on its container's loopback in a networkless test container. The test core
+uses a private Unix socket. The transient unit cleans its Weft containers,
+slice, network and database on exit or a service crash. Pinned upstream
+images can remain cached. A passing target run retains the exact measured
+runtime image under `weft-plugin-barrier-runtime:measured`. The CI run uses
+the same command with `--ci` and removes its candidate image.
+
+The command writes `packages/core/barrier/target.json` and `target.md`.
+Commit both generated files together in a PR on top of the measured commit.
+Keep the review and CI checks on that PR. A failed, missing, stale or
+modified report leaves coded plugins off and shows the reason under Settings
+> Plugins. CI evidence alone cannot open the target gate. Declarative
+plugins remain available. No connector or user-facing coded plugin is
+installed by this command.

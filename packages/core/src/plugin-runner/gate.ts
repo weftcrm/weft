@@ -1,0 +1,237 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { createHash } from "node:crypto";
+import { constants } from "node:fs";
+import { open, readdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { RunnerError } from "./errors.ts";
+import { type Limits, limitsFor } from "./limits.ts";
+import { TARGET_BASE, TARGET_DEADLINES, TARGET_LIMITS } from "./target-profile.ts";
+
+export const TARGET_REPORT = "packages/core/barrier/target.json";
+export const TARGET_SUMMARY = "packages/core/barrier/target.md";
+export const MAX_REPORT_BYTES = 64 * 1024;
+const hex = /^[a-f0-9]{64}$/;
+const safeFact = /^[a-zA-Z0-9 ._+/()=-]{1,120}$/;
+const fingerprintPaths = [
+  "deploy/test-server/plugin-barrier.sh",
+  "packages/core/migrations/0035_plugin_context.sql",
+  "packages/core/migrations/0036_plugin_runner.sql",
+  "packages/core/src/plugin-context.ts",
+  "packages/core/src/plugin-runner",
+  "packages/core/test/barrier",
+  "packages/plugin-manifest/src",
+  "packages/plugin-sdk/src",
+  "pnpm-lock.yaml",
+];
+
+export function sha256(bytes: string | Buffer): string {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
+export async function runnerFingerprint(root: string): Promise<string> {
+  const hash = createHash("sha256");
+  async function add(path: string): Promise<void> {
+    const absolute = join(root, path);
+    const entries = await readdir(absolute, { withFileTypes: true }).catch((error) => {
+      if (error.code !== "ENOTDIR") throw error;
+      return undefined;
+    });
+    if (!entries) {
+      hash.update(`${path}\0${sha256(await readFile(absolute))}\n`);
+      return;
+    }
+    for (const entry of entries.sort((a, b) =>
+      a.name < b.name ? -1 : a.name === b.name ? 0 : 1,
+    )) {
+      if (!entry.isFile() && !entry.isDirectory()) throw new RunnerError("barrier_report_stale");
+      await add(`${path}/${entry.name}`);
+    }
+  }
+  for (const path of fingerprintPaths) await add(path);
+  return hash.digest("hex");
+}
+
+export interface HostFacts {
+  readonly os: string;
+  readonly kernel: string;
+  readonly arch: string;
+  readonly docker: string;
+  readonly compose: string;
+  readonly cgroup: string;
+  readonly controllers: string;
+  readonly apparmor: string;
+  readonly seccomp: string;
+  readonly noNewPrivileges: string;
+  readonly yama: string;
+  readonly unprivilegedUserns: string;
+  readonly node: string;
+}
+
+export interface BarrierReport {
+  readonly schema: 1;
+  readonly environment: "target" | "ci";
+  readonly commit: string;
+  readonly fingerprint: string;
+  readonly host: HostFacts;
+  readonly runtimeBase: string;
+  readonly image: string | null;
+  readonly brokerUid: number;
+  readonly limits: Limits | null;
+  readonly deadlines: typeof TARGET_DEADLINES;
+  readonly status: "passed" | "failed";
+  readonly failed_check: string | null;
+  readonly results: Record<string, string>;
+}
+
+type ReportCode =
+  | "barrier_report_missing"
+  | "barrier_report_failed"
+  | "barrier_report_stale"
+  | "barrier_report_tampered"
+  | "barrier_report_mismatch";
+export type BarrierCode = ReportCode | "barrier_ready";
+
+function equalNumbers(actual: object, expected: Record<string, number>): boolean {
+  const values = actual as Record<string, unknown>;
+  return (
+    Object.keys(values).length === Object.keys(expected).length &&
+    Object.entries(expected).every(([key, value]) => values[key] === value)
+  );
+}
+
+export function sealReport(report: BarrierReport): string {
+  return `${JSON.stringify({ report, sha256: sha256(JSON.stringify(report)) }, null, 2)}\n`;
+}
+
+export function openReport(bytes: Buffer): BarrierReport {
+  try {
+    if (bytes.length > MAX_REPORT_BYTES) throw new Error();
+    const { report, sha256: checksum } = JSON.parse(
+      new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+    );
+    if (
+      checksum !== sha256(JSON.stringify(report)) ||
+      !bytes.equals(Buffer.from(sealReport(report)))
+    )
+      throw new Error();
+    if (
+      report.schema !== 1 ||
+      !["target", "ci"].includes(report.environment) ||
+      !/^[a-f0-9]{40}$/.test(report.commit) ||
+      !hex.test(report.fingerprint) ||
+      !["passed", "failed"].includes(report.status) ||
+      (report.status === "passed"
+        ? report.failed_check !== null
+        : !safeFact.test(report.failed_check)) ||
+      !Number.isSafeInteger(report.brokerUid) ||
+      report.brokerUid < 1000 ||
+      report.brokerUid + 5 >= 65534 ||
+      !equalNumbers(report.deadlines, TARGET_DEADLINES) ||
+      !Object.values(report.host).every(
+        (value) => typeof value === "string" && safeFact.test(value),
+      ) ||
+      !Object.entries(report.results).every(
+        ([key, value]) => safeFact.test(key) && typeof value === "string" && safeFact.test(value),
+      )
+    )
+      throw new Error();
+    if (report.limits !== null) {
+      const limits = limitsFor(report.limits);
+      if (!equalNumbers(report.limits, limits)) throw new Error();
+    }
+    if (
+      report.status === "passed" &&
+      (typeof report.image !== "string" ||
+        !/^sha256:[a-f0-9]{64}$/.test(report.image) ||
+        report.limits === null ||
+        report.results.wall_deadline !== "wall_timeout" ||
+        report.results.aggregate_memory !== "oom_kill" ||
+        report.results.aggregate_pids !== "limit_hit" ||
+        report.results.aggregate_cpu !== "throttled" ||
+        report.results.broker_network !== "isolated" ||
+        report.results.core_death !== "lease_recovered_empty_cgroup" ||
+        report.results.settings_deviations !== "verified")
+    )
+      throw new Error();
+    return report;
+  } catch {
+    throw new RunnerError("barrier_report_tampered");
+  }
+}
+
+export async function readReport(root: string): Promise<BarrierReport> {
+  try {
+    const file = await open(
+      join(root, TARGET_REPORT),
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
+    try {
+      const stats = await file.stat();
+      if (!stats.isFile() || stats.size > MAX_REPORT_BYTES)
+        throw new RunnerError("barrier_report_tampered");
+      const buffer = Buffer.alloc(stats.size + 1);
+      let length = 0;
+      while (length < buffer.length) {
+        const { bytesRead } = await file.read(buffer, length, buffer.length - length);
+        if (!bytesRead) break;
+        length += bytesRead;
+      }
+      if (length !== stats.size) throw new RunnerError("barrier_report_tampered");
+      return openReport(buffer.subarray(0, length));
+    } finally {
+      await file.close();
+    }
+  } catch (error) {
+    if (error instanceof RunnerError) throw error;
+    throw new RunnerError(
+      (error as NodeJS.ErrnoException).code === "ENOENT"
+        ? "barrier_report_missing"
+        : "barrier_report_tampered",
+    );
+  }
+}
+
+export async function requireTargetBarrier(root: string) {
+  const report = await readReport(root);
+  if (report.status !== "passed") throw new RunnerError("barrier_report_failed");
+  if (report.fingerprint !== (await runnerFingerprint(root).catch(() => undefined))) {
+    throw new RunnerError("barrier_report_stale");
+  }
+  if (
+    report.environment !== "target" ||
+    report.runtimeBase !== TARGET_BASE ||
+    !report.limits ||
+    !equalNumbers(report.limits, TARGET_LIMITS) ||
+    !report.image
+  )
+    throw new RunnerError("barrier_report_mismatch");
+  return {
+    image: report.image,
+    limits: report.limits,
+    brokerUid: report.brokerUid,
+    host: report.host,
+  };
+}
+
+export async function targetBarrierStatus(root: string): Promise<BarrierCode> {
+  try {
+    await requireTargetBarrier(root);
+    return "barrier_ready";
+  } catch (error) {
+    return error instanceof RunnerError ? (error.code as ReportCode) : "barrier_report_tampered";
+  }
+}
+
+export function reportSummary(report: BarrierReport): string {
+  return [
+    "# Code-plugin barrier on the target",
+    "",
+    `Verdict: **${report.status}** (${report.environment})`,
+    `Runner commit: \`${report.commit}\``,
+    `Host: ${report.host.os}, kernel ${report.host.kernel}, Docker ${report.host.docker}`,
+    report.failed_check === null
+      ? `${Object.keys(report.results).length} results in target.json.`
+      : `Failed check: \`${report.failed_check}\``,
+    "",
+  ].join("\n");
+}

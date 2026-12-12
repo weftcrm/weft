@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import assert from "node:assert/strict";
+import { execFile, spawn } from "node:child_process";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { promisify } from "node:util";
+import {
+  openReport,
+  reportSummary,
+  runnerFingerprint,
+  TARGET_REPORT,
+  TARGET_SUMMARY,
+} from "../../src/plugin-runner/gate.ts";
+
+const exec = promisify(execFile);
+const git = async (...args: string[]) => (await exec("git", args)).stdout.trim();
+const ci = process.argv[2] === "--ci";
+async function optional(path: string) {
+  try {
+    return await readFile(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+}
+const [bytes, summary] = await Promise.all([optional(TARGET_REPORT), optional(TARGET_SUMMARY)]);
+if (!bytes) {
+  assert.ok(!ci && summary === undefined, "barrier report pair is incomplete");
+} else {
+  const report = openReport(bytes);
+  assert.equal(summary?.toString("utf8"), reportSummary(report));
+  if (ci) {
+    assert.equal(report.environment, "ci");
+    assert.equal(report.status, "passed");
+    assert.equal(report.commit, await git("rev-parse", "HEAD"));
+    assert.equal(report.fingerprint, await runnerFingerprint(process.cwd()));
+  } else {
+    assert.equal(report.environment, "target");
+    const introduction = await git("log", "-1", "--format=%H", "--", TARGET_REPORT);
+    assert.match(introduction, /^[a-f0-9]{40}$/);
+    assert.notEqual(introduction, report.commit);
+    await git("merge-base", "--is-ancestor", report.commit, introduction);
+    // Verify the measured tree even when later runner changes make it stale.
+    const directory = await mkdtemp(`${tmpdir()}/weft-tested-barrier-`);
+    try {
+      const archive = spawn("git", ["archive", report.commit], {
+        stdio: ["ignore", "pipe", "ignore"],
+      });
+      const unpack = spawn("tar", ["-x", "-C", directory], { stdio: ["pipe", "ignore", "ignore"] });
+      const exit = (child: typeof archive | typeof unpack) =>
+        new Promise<number | null>((resolve, reject) => {
+          child.once("error", reject);
+          child.once("exit", resolve);
+        });
+      archive.stdout.pipe(unpack.stdin);
+      assert.deepEqual(await Promise.all([exit(archive), exit(unpack)]), [0, 0]);
+      assert.equal(report.fingerprint, await runnerFingerprint(directory));
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  }
+}

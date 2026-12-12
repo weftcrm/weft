@@ -160,3 +160,15 @@ the probe can also observe a successful attach.
 The report records the actual errno from the write-open of
 `/proc/1/mem`. Two concurrent brokers have different UIDs and the
 kernel refuses access to a sibling's file descriptors.
+
+### S30 native target evidence
+
+The Linux plugin barrier job checks the native command's dry-run and runs it
+on the CI host with a temporary PostgreSQL. It verifies clean-up, the source
+fingerprint, the report digest and the generated summary. The production
+report must name a Git ancestor of the commit that introduces the report.
+The host's report contains generic version and kernel facts, read-back
+kernel ceilings, RPC deadlines, result codes and paired controls. The owner
+sees a bilingual refusal until a matching target report passes. Unit tests
+exercise missing, failed, stale, tampered, different-configuration and
+passing evidence. The target run happens after S30 merges.
