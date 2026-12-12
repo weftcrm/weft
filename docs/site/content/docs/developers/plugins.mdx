@@ -135,8 +135,9 @@ and 240 characters per path. The manifest keeps its 64 KiB limit.
 
 The host verifies a complete copy on first use and whenever the source file
 set or metadata changes. Each install, enable and load checks that identity
-before reusing a verified result. A process handles up to four verifications
-at once. The launcher rechecks the content address before mounting a code
+before reusing a verified result. Four fresh verifications can run per process.
+Up to eight wait up to 500 ms for a slot. Cache hits need no slot.
+The launcher rechecks the content address before mounting a code
 bundle read-only. On startup the host removes private stages more than one
 hour old from the shared store.
 

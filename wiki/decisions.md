@@ -636,7 +636,8 @@ Weft logs the stable reason and relative entry and leaves the plugin state
 as it was. An extra file fails the inventory check on the next load.
 The host caches a successful check by the compiled digest and the source
 tree's file set, inode, size and timestamps. Every load checks this identity.
-The process accepts up to four concurrent verifications. At startup the web
+Four fresh verifications can run per process, with eight slots in the
+500 ms waiting queue. Cache hits use only the metadata check. At startup the web
 host and engineering runner sweep private stages older than one hour.
 
 Integrity uses local bytes and the compiled digests. S25 admission and

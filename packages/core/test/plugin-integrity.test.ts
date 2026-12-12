@@ -14,6 +14,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { generateRelease } from "../build-tools/official-plugins.ts";
@@ -22,6 +23,8 @@ import { readPackage } from "../src/plugin-integrity/package.ts";
 import { sweepOfficialPluginStages } from "../src/plugin-integrity/stages.ts";
 import { artefactPath, sha256 } from "../src/plugin-runner/artefact-store.ts";
 import { copyArtefact } from "../src/plugin-runner/linux.ts";
+
+vi.mock("node:fs/promises", { spy: true });
 
 const root = fileURLToPath(new URL("../../../plugins", import.meta.url));
 const compiled = new URL("../src/plugin-integrity/release.ts", import.meta.url);
@@ -205,19 +208,72 @@ it("reuses a verified snapshot and rehashes after a same-size edit or added file
   expect(await copyOfficialPlugin(saluti)).toEqual({ answer: "integrity_mismatch" });
 });
 
-it("bounds concurrent package verification at four", async () => {
+async function holdStageWrites(store: string) {
+  await mkdir(store);
+  const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+  let markStarted!: () => void;
+  const started = new Promise<void>((resolve) => {
+    markStarted = resolve;
+  });
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let writes = 0;
+  const writer = vi.mocked(writeFile).mockImplementation(async (...args) => {
+    if (typeof args[0] === "string" && args[0].startsWith(join(store, "."))) {
+      writes++;
+      if (writes === 4) markStarted();
+      await released;
+    }
+    return actual.writeFile(...args);
+  });
+  return { started, release, writer, writes: () => writes };
+}
+
+it("queues a fifth fresh verification without delaying cache hits", async () => {
+  const cached = await copyOfficialPlugin(saluti);
+  const store = join(fixture, "store");
+  const held = await holdStageWrites(store);
+  const checks = Array.from({ length: 4 }, () => copyOfficialPlugin(saluti, store));
+  try {
+    await held.started;
+    const fifth = copyOfficialPlugin(saluti, store);
+    checks.push(fifth);
+    expect(await copyOfficialPlugin(saluti)).toBe(cached);
+    expect(await Promise.race([fifth, sleep(20, "waiting")])).toBe("waiting");
+    expect(held.writes()).toBe(4);
+    held.release();
+    expect((await Promise.all(checks)).map(({ answer }) => answer)).toEqual(
+      Array(5).fill("verified"),
+    );
+    expect(held.writes()).toBe(5);
+  } finally {
+    held.release();
+    await Promise.all(checks);
+    held.writer.mockRestore();
+  }
+});
+
+it("caps the verification queue at eight and times out stalled waiters", async () => {
+  const store = join(fixture, "store");
+  const held = await holdStageWrites(store);
+  const active = Array.from({ length: 4 }, () => copyOfficialPlugin(saluti, store));
   const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
   try {
-    const checks = await Promise.all(Array.from({ length: 5 }, () => copyOfficialPlugin(saluti)));
-    expect(checks.map(({ answer }) => answer)).toEqual([
-      "verified",
-      "verified",
-      "verified",
-      "verified",
-      "integrity_unavailable",
+    await held.started;
+    const waiting = Array.from({ length: 9 }, () => copyOfficialPlugin(saluti, store));
+    const results = await Promise.all(waiting);
+    expect(results.map(({ answer }) => answer)).toEqual(Array(9).fill("integrity_unavailable"));
+    expect(log.mock.calls.map(([, reason]) => reason)).toEqual([
+      "verification_queue_full",
+      ...Array(8).fill("verification_queue_timeout"),
     ]);
-    expect(await copyOfficialPlugin(saluti)).toMatchObject({ answer: "verified" });
+    expect(held.writes()).toBe(4);
   } finally {
+    held.release();
+    await Promise.all(active);
+    held.writer.mockRestore();
     log.mockRestore();
   }
 });

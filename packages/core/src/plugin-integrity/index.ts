@@ -26,6 +26,8 @@ export const INTEGRITY_REFUSAL = "integrity_mismatch";
 export const INTEGRITY_UNAVAILABLE = "integrity_unavailable";
 const ENTRY = "plugin.mjs";
 const MAX_ACTIVE_VERIFICATIONS = 4;
+const MAX_WAITING_VERIFICATIONS = 8;
+const VERIFICATION_WAIT_MS = 500;
 const MAX_CACHED_PACKAGES = 16;
 
 interface VerifiedPackage {
@@ -43,6 +45,32 @@ const verifiedPackages = new Map<
   }
 >();
 let activeVerifications = 0;
+const waitingVerifications: (() => void)[] = [];
+
+async function takeVerificationSlot() {
+  if (activeVerifications < MAX_ACTIVE_VERIFICATIONS) {
+    activeVerifications++;
+    return "acquired";
+  }
+  if (waitingVerifications.length >= MAX_WAITING_VERIFICATIONS) return "verification_queue_full";
+  return new Promise<"acquired" | "verification_queue_timeout">((resolve) => {
+    const grant = () => {
+      clearTimeout(timer);
+      resolve("acquired");
+    };
+    const timer = setTimeout(() => {
+      waitingVerifications.splice(waitingVerifications.indexOf(grant), 1);
+      resolve("verification_queue_timeout");
+    }, VERIFICATION_WAIT_MS);
+    waitingVerifications.push(grant);
+  });
+}
+
+function releaseVerificationSlot() {
+  const next = waitingVerifications.shift();
+  if (next) next();
+  else activeVerifications--;
+}
 
 export function officialCodePlugins() {
   return release.flatMap(({ id, publisher, version, files }) => {
@@ -105,8 +133,7 @@ async function assertPackageDirectory(path: string) {
  * manifest and, for the runner, the verified bundle leave the private stage.
  */
 export async function copyOfficialPlugin(plugin: OfficialPlugin, store?: string) {
-  if (activeVerifications === MAX_ACTIVE_VERIFICATIONS) return integrityUnavailable("capacity");
-  activeVerifications++;
+  let acquired = false;
   let temporaryStore: string | undefined;
   let stage: string | undefined;
   let fault: PackageReadError | undefined;
@@ -140,6 +167,9 @@ export async function copyOfficialPlugin(plugin: OfficialPlugin, store?: string)
       }
       verifiedPackages.delete(key);
     }
+    const slot = await takeVerificationSlot();
+    if (slot !== "acquired") return integrityUnavailable(slot);
+    acquired = true;
     if (store === undefined) {
       temporaryStore = await mkdtemp(join(tmpdir(), "weft-plugin-"));
       store = temporaryStore;
@@ -208,7 +238,7 @@ export async function copyOfficialPlugin(plugin: OfficialPlugin, store?: string)
     const cleanup = temporaryStore ?? stage;
     if (cleanup !== undefined)
       await rm(cleanup, { recursive: true, force: true }).catch(() => undefined);
-    activeVerifications--;
+    if (acquired) releaseVerificationSlot();
   }
 }
 
