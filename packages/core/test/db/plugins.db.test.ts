@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { checkManifestJson } from "@weft/plugin-manifest";
 import saluti from "@weft/plugin-saluti/manifest.json" with { type: "json" };
 import type pg from "pg";
@@ -681,4 +682,24 @@ it("refuses a success fact without the lifecycle team-effect receipt", async () 
     }),
   ).rejects.toMatchObject({ code: "42501" });
   expect(await facts(target)).toEqual([]);
+});
+
+it("installs the normalized Vendite and Bottega fixtures", async () => {
+  for (const name of ["vendite", "bottega"]) {
+    const file = new URL(
+      `../../../plugin-manifest/fixtures/${name}.manifest.json`,
+      import.meta.url,
+    );
+    const json = await readFile(file, "utf8");
+    const checked = checkManifestJson(json);
+    if (!checked.ok) throw new Error(`Invalid fixture: ${name}`);
+    expect(await installPlugin(business, company, owner, json), name).toEqual({
+      answer: "installed",
+    });
+    const saved = await admin.query(
+      "select manifest, state from weft.plugins where company_id = $1 and plugin_id = $2",
+      [company, checked.manifest.id],
+    );
+    expect(saved.rows, name).toEqual([{ manifest: checked.manifest, state: "enabled" }]);
+  }
 });

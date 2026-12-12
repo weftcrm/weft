@@ -55,7 +55,7 @@ async function transition(work: () => Promise<pg.QueryResult<{ answer: PluginAns
   }
 }
 
-/** Validates the original JSON before handing the trusted connection a canonical card. */
+/** Validates and normalizes the JSON before installing through a proved business session. */
 export async function installPlugin(
   business: pg.Pool,
   companyId: string,

@@ -411,9 +411,10 @@ S03 management bundle. All three tables use forced tenant policies. Migration
 The six lifecycle actions are registered in SQL and the core. The transition
 chooses the registered action under lock. A successful transition uses the
 S23 team-effect receipt and the S04 writer, with the identity in
-`previous: [plugin ID, version, publisher]`. A refused request by a proved
-person opens a private failure-only attempt and writes one failed fact without
-an audit body. The caller cannot supply the attempt or its actor, outcome,
+`previous: [plugin ID, version, publisher]`. The tuple holds the identity
+recorded after the transition. A restore records the version it installs.
+A refused request by a proved person opens a private failure-only attempt and
+writes one failed fact without an audit body. The caller cannot supply the attempt or its actor, outcome,
 body or time. A denied caller receives a refusal independent of whether the
 plugin exists. Its failed fact uses an opaque target. Invalid manifests are
 refused before the lifecycle runs. A replay that changes nothing creates no

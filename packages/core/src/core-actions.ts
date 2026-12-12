@@ -1686,6 +1686,8 @@ const CORE = createActionRegistry([
   ...RECORD_ACTIONS,
   ...CONTACT_CUSTOM_ACTIONS,
   ...FILE_ACTIONS,
+  // For core.plugin.* facts, the S04 previous body holds the identity recorded
+  // after the change. A restore records the version it installs.
   ...(["disabled", "enabled", "installed", "purged", "restored", "uninstalled"] as const).map(
     (event): ActionDef => ({
       id: `core.plugin.${event}`,
