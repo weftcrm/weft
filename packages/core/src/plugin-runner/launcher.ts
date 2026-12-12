@@ -9,6 +9,8 @@ import type { Readable, Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { RunnerError } from "./errors.ts";
+import { requireTargetBarrier } from "./gate.ts";
+import { checkTargetConfiguration, readHostFacts } from "./host.ts";
 import {
   configuredLimits,
   LAUNCHER_SOCKET,
@@ -36,16 +38,17 @@ import {
   verifyLauncherNode,
   waitForEmptyGroup,
 } from "./linux.ts";
+import { LAUNCHER_RUN_MS } from "./target-profile.ts";
 
-const [mode, store, image, coreGroup, firstBrokerUid, brokerGroup] = process.argv.slice(2);
+const [mode, store, imageOrRelease, coreGroup, firstBrokerUid, brokerGroup] = process.argv.slice(2);
 const account = (value: string | undefined): value is string =>
   typeof value === "string" && /^[1-9][0-9]{0,8}$/.test(value);
-engineering(mode);
+if (mode !== "target") engineering(mode);
 if (
   process.getuid?.() !== 0 ||
   !store ||
   !isAbsolute(store) ||
-  !image ||
+  !imageOrRelease ||
   !account(coreGroup) ||
   !account(firstBrokerUid) ||
   !account(brokerGroup) ||
@@ -55,7 +58,22 @@ if (
 }
 await verifyLauncherNode(process.execPath);
 const brokerUids = await reservedBrokerUids(Number(firstBrokerUid));
-const runtime = { store, image, brokerGroup };
+const target = mode === "target" ? await requireTargetBarrier(imageOrRelease) : undefined;
+if (target) {
+  const host = await readHostFacts().catch(() => undefined);
+  const checked = checkTargetConfiguration(target, host, {
+    brokerUid: Number(firstBrokerUid),
+    coreGroup: Number(coreGroup),
+    brokerGroup: Number(brokerGroup),
+  });
+  if (typeof checked === "string") throw new RunnerError(checked);
+}
+const runtime = {
+  store,
+  image: target?.image ?? imageOrRelease,
+  brokerGroup,
+  limits: target?.limits,
+};
 const brokerFile = fileURLToPath(new URL("broker.ts", import.meta.url));
 
 interface Lease {
@@ -157,6 +175,8 @@ async function run(
         "--property=MemoryMax=128M",
         "--property=MemorySwapMax=0",
         "--property=TasksMax=32",
+        "/usr/bin/unshare",
+        "--net",
         "/usr/bin/setpriv",
         "--reuid",
         String(uid),
@@ -301,7 +321,7 @@ async function serve(socket: Socket) {
     if (uid === undefined || current.active.has(request.installation))
       throw new RunnerError("busy");
     const stop = new AbortController();
-    const deadline = AbortSignal.timeout(16_000);
+    const deadline = AbortSignal.timeout(target?.deadlines.launcherRunMs ?? LAUNCHER_RUN_MS);
     const done = run(
       socket,
       request.digest,

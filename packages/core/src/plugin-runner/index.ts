@@ -23,6 +23,7 @@ import {
   type EngineeringRunnerConfig,
   type SupervisedWork,
   startEngineeringSupervisor,
+  startTargetSupervisor,
 } from "./supervisor.ts";
 
 export interface EngineeringArtefact {
@@ -54,22 +55,48 @@ function sameCard(
   return card.publisher === other.publisher && card.version === other.version;
 }
 
-/** Engineering entry point. User-facing hosts do not load this module. */
+type Pools = { readonly business: pg.Pool; readonly jobs: pg.Pool };
+type Artefacts = Readonly<Record<string, EngineeringArtefact>>;
+
 export async function startEngineeringPluginRunner(
   config: EngineeringRunnerConfig & {
-    readonly artefacts: Readonly<Record<string, EngineeringArtefact>>;
+    readonly artefacts: Artefacts;
   },
-  pools: { readonly business: pg.Pool; readonly jobs: pg.Pool },
+  pools: Pools,
+) {
+  return startPluginRunner(config.artefacts, config.artefactStore, pools, () =>
+    startEngineeringSupervisor(config),
+  );
+}
+
+export async function startTargetPluginRunner(
+  config: {
+    readonly releaseRoot: string;
+    readonly artefactStore: string;
+    readonly artefacts: Artefacts;
+  },
+  pools: Pools,
+) {
+  return startPluginRunner(config.artefacts, config.artefactStore, pools, () =>
+    startTargetSupervisor(config),
+  );
+}
+
+async function startPluginRunner(
+  artefacts: Artefacts,
+  artefactStore: string,
+  pools: Pools,
+  start: () => ReturnType<typeof startEngineeringSupervisor>,
 ) {
   const cards = new Map<string, EngineeringArtefact>();
-  for (const [id, artefact] of Object.entries(config.artefacts)) {
+  for (const [id, artefact] of Object.entries(artefacts)) {
     if (!isPluginId(id) || !DIGEST.test(artefact.digest)) throw new RunnerError("invalid_artefact");
     if (officialPlugin(id, artefact.publisher)) continue;
     cards.set(id, { ...artefact });
   }
   for (const { id, ...card } of officialCodePlugins()) cards.set(id, card);
-  const supervisor = await startEngineeringSupervisor(config);
-  await sweepOfficialPluginStages(config.artefactStore);
+  const supervisor = await start();
+  await sweepOfficialPluginStages(artefactStore);
 
   async function runVerified(
     company: string,
@@ -82,7 +109,7 @@ export async function startEngineeringPluginRunner(
       company,
       pluginId,
       publisher,
-      config.artefactStore,
+      artefactStore,
     );
     if (verified && verified.answer !== "verified") return verified.answer;
     const outcome = await supervisor.run(work);

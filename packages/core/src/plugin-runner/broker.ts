@@ -45,6 +45,10 @@ async function broker(): Promise<void> {
       throw new RunnerError("barrier_unavailable");
     }
   }
+  const network = (await readFile("/proc/self/net/dev", "utf8")).trim().split("\n").slice(2);
+  if (network.length !== 1 || !/^\s*lo:/.test(network[0] ?? "")) {
+    throw new RunnerError("barrier_unavailable");
+  }
   await groupLimits(`/sys/fs/cgroup/system.slice/${name}-broker.scope`, 128, 32, 100, false);
   const fromPlugin = new Socket({ fd: 3, readable: true, writable: false });
   const toPlugin = new Socket({ fd: 4, readable: false, writable: true });

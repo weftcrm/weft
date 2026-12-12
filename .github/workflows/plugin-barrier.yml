@@ -16,96 +16,130 @@ permissions:
 jobs:
   plugin-barrier:
     name: Linux plugin barrier
-    runs-on: ubuntu-24.04
-    timeout-minutes: 8
-    services:
-      postgres:
-        image: postgres:19
-        env:
-          POSTGRES_HOST_AUTH_METHOD: trust
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
+    runs-on: ubuntu-26.04
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
-      - run: pnpm install --frozen-lockfile
-      - name: Configure the aggregate cgroup and run the barrier probes
+      - name: Verify committed target evidence if present
+        run: node packages/core/test/barrier/verify-report.ts
+      - name: Check native prerequisites without changing host resources
         run: |
-          printf '{"status":"failed","failed_check":"launcher_setup","results":{}}\n' >"$RUNNER_TEMP/weft-plugin-barrier.json"
-          printf '[Slice]\nCPUQuota=200%%\nMemoryMax=256M\nMemorySwapMax=0\nTasksMax=128\n' |
-            sudo tee /run/systemd/system/weftplugins.slice >/dev/null
-          sudo systemctl daemon-reload
-          sudo systemctl start weftplugins.slice
-          runtime=node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8
-          docker pull "$runtime"
-          stage=$(mktemp -d)
-          gcc -Wall -Wextra -Werror -static packages/core/test/barrier/kernel-canary.c -o "$stage/kernel-canary"
-          printf 'FROM %s\nCOPY kernel-canary /usr/local/bin/kernel-canary\n' "$runtime" >"$stage/Dockerfile"
-          docker build --network none -t weft-barrier-fixture "$stage"
-          image=$(docker image inspect --format '{{.Id}}' weft-barrier-fixture)
-          node_bin=$(command -v node)
-          sudo groupadd --system weft-broker
-          uid=$(id -u)
-          gid=$(id -g)
-          broker_uid=61000
-          broker_gid=$(getent group weft-broker | cut -d: -f3)
-          store=/run/weft-barrier-ci
-          sudo install -d -m 755 -o "$uid" -g "$gid" "$store"
-          sudo touch /run/weft-plugin-launcher.lock
-          # Some runner images mount /run noexec. Keep the executable copy
-          # root-owned under /opt and leave the runtime state under /run.
-          launcher_code=/opt/weft-launcher-code
-          sudo install -d -m 755 "$launcher_code/packages" "$launcher_code/node_modules/@weft"
-          sudo install -o root -g root -m 755 "$node_bin" "$launcher_code/node"
-          sudo "$launcher_code/node" packages/core/test/barrier/launcher-checks.ts "$image" "$launcher_code/node"
-          sudo cp -R packages/core/src/plugin-runner "$launcher_code/runner"
-          for package in plugin-sdk plugin-manifest plugin-ui; do
-            sudo install -d -m 755 "$launcher_code/packages/$package"
-            sudo cp -R "packages/$package/src" "packages/$package/package.json" "$launcher_code/packages/$package/"
-            sudo ln -s "../../packages/$package" "$launcher_code/node_modules/@weft/$package"
+          sudo install -m 755 "$(command -v node)" /usr/local/bin/weft-barrier-ci-node
+          docker version --format '{{.Server.Version}}' | grep -Eq '^29[.]'
+          docker compose version --short | grep -Eq '^v?5[.]'
+          touch deploy/test-server/plugin-barrier.sh
+          index=$(stat -c '%u:%i:%Y' .git/index)
+          sudo deploy/test-server/plugin-barrier.sh --ci --broker-uid 61000 --dry-run
+          test "$(stat -c '%u:%i:%Y' .git/index)" = "$index"
+          if output=$(sudo flock --exclusive /run/weft-plugin-barrier.lock \
+            deploy/test-server/plugin-barrier.sh --ci --broker-uid 61000 --dry-run 2>&1); then exit 1; fi
+          grep -Fxq 'weft barrier: launcher_busy' <<<"$output"
+          sudo touch /run/systemd/system/weftplugins.slice
+          status=0
+          output=$(sudo deploy/test-server/plugin-barrier.sh --ci --broker-uid 61000 --dry-run 2>&1) || status=$?
+          sudo rm /run/systemd/system/weftplugins.slice
+          test "$status" -eq 1
+          grep -Fxq 'weft barrier: slice_in_use' <<<"$output"
+          sudo stat -c '%u %a' /run/weft-barrier-ci-keys/report.key | grep -Fxq '0 600'
+          for uid in 999 65529; do
+            if output=$(sudo deploy/test-server/plugin-barrier.sh --ci --broker-uid "$uid" --dry-run 2>&1); then exit 1; fi
+            grep -Fxq 'weft barrier: invalid_broker_uid_range' <<<"$output"
           done
-          sudo install -d "/sys/fs/cgroup/weftplugins.slice/docker-$(printf '%064d' 0).scope"
-          docker create --name weft-plugin-00000000-0000-4000-8000-000000000001 "$image" >/dev/null
-          sudo systemd-run --quiet --unit=weft-plugin-launcher --working-directory="$launcher_code" \
-            /usr/bin/flock --nonblock --no-fork /run/weft-plugin-launcher.lock \
-            "$launcher_code/node" "$launcher_code/runner/launcher.ts" ci "$store" "$image" "$gid" "$broker_uid" "$broker_gid"
-          trap 'code=$?; sudo systemctl stop weft-plugin-launcher; if [ "$code" -ne 0 ]; then sudo journalctl -u weft-plugin-launcher --no-pager -n 25; fi' EXIT
-          for attempt in $(seq 1 50); do
-            test -S /run/weft-plugin-launcher.sock && break
-            sleep 0.1
+          source <(sed -n '/^valid_broker_uid() {/,/^}/p' deploy/test-server/plugin-barrier.sh)
+          valid_broker_uid 1000
+          valid_broker_uid 65528
+          source <(sed -n '/^ready() {/,/^}/p' deploy/test-server/plugin-barrier.sh)
+          calls=0
+          last_attempt() { calls=$((calls + 1)); [ "$calls" -eq 50 ]; }
+          ready 50 0 last_attempt
+          test "$calls" -eq 50
+          if ready 50 0 false; then exit 1; fi
+          test ! -e /run/weft-plugin-barrier
+          test ! -e /run/systemd/system/weftplugins.slice
+          test -z "$(docker ps -aq --filter label=org.weftcrm.weft.barrier=native)"
+      - name: Verify that cleanup preserves concurrent image pulls
+        run: bash packages/core/test/barrier/pull-ledger.sh
+      - name: Run the native suite and verify its evidence and cleanup
+        run: |
+          set -euo pipefail
+          report=packages/core/.test-results/native-barrier
+          mkdir -p "$RUNNER_TEMP/native-evidence"
+          image_list() { docker image ls --all --digests --no-trunc --format '{{.ID}} {{.Repository}} {{.Tag}} {{.Digest}}' | sort -u; }
+          image_list >"$RUNNER_TEMP/barrier-images-before"
+          status=0
+          sudo deploy/test-server/plugin-barrier.sh --ci --broker-uid 61000 || status=$?
+          for path in target.json target.md target-key.json; do
+            if [ -f "$report/$path" ]; then cp "$report/$path" "$RUNNER_TEMP/native-evidence/$path"; fi
           done
-          if sudo /usr/bin/setpriv --reuid "$uid" --regid "$gid" --clear-groups \
-            "$node_bin" packages/core/test/barrier/run.ts "sha256:$(printf '%064d' 0)" \
-            "$RUNNER_TEMP/weft-plugin-barrier-failure.json" "$store" "$broker_uid" "$broker_gid" >/dev/null 2>&1; then
-            echo 'the invalid runtime unexpectedly passed'
-            exit 1
-          fi
-          jq -e '.status == "failed" and (.failed_check | type == "string")' \
-            "$RUNNER_TEMP/weft-plugin-barrier-failure.json" >/dev/null
-          sudo env DATABASE_URL=postgres://postgres@127.0.0.1:5432/postgres WEFT_CANARY=fictional \
-            /usr/bin/setpriv --reuid "$uid" --regid "$gid" --clear-groups \
-            "$node_bin" packages/core/test/barrier/run.ts "$image" \
-            "$RUNNER_TEMP/weft-plugin-barrier.json" "$store" "$broker_uid" "$broker_gid"
-          jq -e '.results | .ptrace == "EPERM"
-            and (.ptrace_yama_scope | test("^(0|1|2|3|unavailable)$"))
+          test "$status" -eq 0
+          measured=$(docker image inspect --format '{{.Id}}' weft-plugin-barrier-runtime:ci-measured)
+          test "$measured" = "$(jq -r '.report.image' "$report/target.json")"
+          image_list | awk '$2 != "weft-plugin-barrier-runtime" || $3 != "ci-measured"' |
+            diff -u "$RUNNER_TEMP/barrier-images-before" -
+          node packages/core/test/barrier/verify-report.ts --ci
+          attribution=$(jq -r '.report.results.ptrace_attribution' "$report/target.json")
+          grep -Fxq "Ptrace attribution: $attribution." "$report/target.md"
+          jq -e '.report as $report | $report.results | .ptrace == "EPERM"
+            and .ptrace_yama_scope == $report.host.yama
             and (if .ptrace_same_uid_control == "allowed"
               then .ptrace_attribution == "hardened_container_policy"
               else .ptrace_same_uid_control == "EPERM" and .ptrace_attribution == "host_policy_not_excluded"
-              end)' "$RUNNER_TEMP/weft-plugin-barrier.json" >/dev/null
+              end)' "$report/target.json" >/dev/null
+          test ! -e /run/weft-plugin-barrier
+          test ! -S /run/weft-plugin-launcher.sock
+          test ! -e /run/systemd/system/weftplugins.slice
+          test -z "$(docker ps -aq --filter label=org.weftcrm.weft.barrier=native)"
+          test -z "$(docker network ls -q --filter label=org.weftcrm.weft.barrier=native)"
+      - name: Verify the native deadline and cleanup after a service crash
+        run: |
+          set -euo pipefail
+          report=packages/core/.test-results/native-barrier
+          image=$(node packages/core/test/barrier/native.ts profile | cut -d ' ' -f 1)
+          docker pull "$image" >/dev/null
+          unrelated=$(docker create --name barrier-unrelated-control "$image")
+          image_list() { docker image ls --all --digests --no-trunc --format '{{.ID}} {{.Repository}} {{.Tag}} {{.Digest}}' | sort -u; }
+          image_list >"$RUNNER_TEMP/barrier-images-before-crash"
+          sudo deploy/test-server/plugin-barrier.sh --ci --broker-uid 61000 &
+          job=$!
+          cleanup() {
+            sudo systemctl stop weft-plugin-barrier.service || true
+            wait "$job" || true
+            docker rm -v "$unrelated" >/dev/null
+            docker image rm --no-prune weft-plugin-barrier-runtime:ci-measured >/dev/null
+          }
+          trap cleanup EXIT
+          for attempt in $(seq 1 240); do
+            if grep -qx run_probes /run/weft-plugin-barrier/check 2>/dev/null &&
+              docker ps --format '{{.Names}}' | grep -Eq '^weft-plugin-[a-f0-9-]{36}$'; then break; fi
+            kill -0 "$job"
+            sleep 0.5
+          done
+          test "$attempt" -lt 240
+          test "$(systemctl show --property Transient --value weftplugins.slice)" = yes
+          test "$(systemctl show --property RuntimeMaxUSec --value weft-plugin-barrier.service)" = '9min'
+          test "$(systemctl show --property TimeoutStopUSec --value weft-plugin-barrier.service)" = '45s'
+          sudo systemctl kill --signal=KILL --kill-whom=main weft-plugin-barrier.service
+          if wait "$job"; then exit 1; fi
+          jq -e '.report | .status == "failed" and .failed_check == "run_probes"' "$report/target.json" >/dev/null
+          node packages/core/test/barrier/verify-report.ts --ci failed
+          cp "$report/target.json" "$RUNNER_TEMP/native-evidence/crash.json"
+          test ! -e /run/weft-plugin-barrier
+          test ! -S /run/weft-plugin-launcher.sock
+          test ! -e /run/systemd/system/weftplugins.slice
+          test -z "$(docker ps -aq --filter name=weft-plugin-)"
+          test -z "$(docker network ls -q --filter label=org.weftcrm.weft.barrier=native)"
+          docker inspect "$unrelated" >/dev/null
+          image_list | diff -u "$RUNNER_TEMP/barrier-images-before-crash" -
       - name: Upload stable barrier results
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: weft-plugin-barrier
-          path: ${{ runner.temp }}/weft-plugin-barrier.json
+          path: ${{ runner.temp }}/native-evidence/
           if-no-files-found: error

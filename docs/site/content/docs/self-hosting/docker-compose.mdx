@@ -87,7 +87,7 @@ Weft may use at most part of the server's disk: its **disk cap**, **5 GB** on a 
 
 Other projects and shared build cache affect host free space. Docker reports full sizes for individual images, so layers shared by different Weft images may count more than once.
 
-The timer skips a sample while the installer builds and prunes. The measurement goes into the database, which admits or refuses each change from the latest measurement:
+During a long upgrade build the disk timer measures the running instance and carries forward the last build-cache charge. The installer stores the candidate in a temporary archive, then takes the disk lock to publish it and prune the cache. A BuildKit pin change preserves the builder state and removes the old image only if the installer acquired it and no container uses it. The timer service has 90 seconds to measure. `measure --wait` and installer lock waits have a 105-second limit. The measurement goes into the database, which admits or refuses each change from the latest measurement:
 
 - From the **alert**, 4 GB unless the setting `WEFT_DISK_ALERT_BYTES` (in bytes, below the cap) says otherwise, the owner sees a warning in Settings.
 - At the **cap**, Weft refuses new records and uploads, with a message that says how much it uses of its cap. Reading and signing in go on, and so do the owner's deactivation of a person and reset of their two-step sign-in.
@@ -135,3 +135,74 @@ limited to dedicated engineering hosts.
 To upgrade from S29 to S31, rerun the installer. The image build compiles the
 digests and ships the matching official plugin files. The app uses the new
 integrity checks after migration `0037_plugin_integrity`.
+
+## Measure the code-plugin barrier on the target
+
+Use a clean checkout and run as the target administrator. The prerequisites
+are Ubuntu 26.04 LTS, systemd, Docker Engine 29 with the systemd cgroup v2 driver
+and built-in seccomp, Compose 5 and a root-owned Node 24 binary. The CPU,
+memory and PID controllers must be available. The host pulls pinned compiler,
+runtime and database images and fetches locked npm dependencies in a dedicated
+network. The host needs no compiler, pnpm, new user or sudo policy.
+
+Use the first of six consecutive unused numeric identities in place of `61000`
+if needed. The first four are broker UIDs. The fifth is the test core UID and
+GID, and the sixth is the broker GID.
+
+1. Run the dry run from the merged S30 checkout.
+
+   ```sh
+   sudo deploy/test-server/plugin-barrier.sh --broker-uid 61000 --dry-run
+   ```
+
+   The dry run checks prerequisites. Its only possible write is creating the
+   Ed25519 key at `/var/lib/weft-plugin-barrier/report.key` if absent. The key
+   directory is root-owned with mode 700 and the key has mode 600. Save the
+   public key JSON from standard output and check its fingerprint, printed on
+   standard error. Keep the private key on the target. Never print or copy it.
+2. Open a separate reviewed PR containing the public JSON as
+   `packages/core/barrier/target-key.json`. Merge it and update the clean target
+   checkout. For rotation, enrol a new `active` public key and keep the former
+   public key in `retired`. Reports signed by a retired key are stale.
+3. Run the full measurement from the checkout containing the reviewed key.
+
+   ```sh
+   sudo deploy/test-server/plugin-barrier.sh --broker-uid 61000
+   ```
+
+   The full run checks the committed key against the local private key before
+   allocating resources. It has a 540-second deadline and bounded systemd
+   cleanup. The disposable PostgreSQL listens on private loopback. The core
+   connects by Unix socket. The run removes its own transient resources and
+   exact unused images it pulled that have no other references. The target-mode
+   canary uses an ephemeral key and passes its evidence in memory. The enrolled
+   key signs the final verdict. The run uses no default builder cache. A passing
+   run keeps the exact measured image under `weft-plugin-barrier-runtime:measured`.
+4. Open a reviewed PR containing the generated `packages/core/barrier/target.json`
+   and `packages/core/barrier/target.md`. Commit the report before running
+   `install.sh` from that checkout, or deploy from a separate reviewed checkout.
+
+CI checks the Ed25519 signature, complete probe results, tested source tree,
+Git ancestry and generated summary. Trust comes from the target's private key
+and the reviewed PR that enrolled its public key. The summary records ptrace
+attribution, including when host policy could explain the denial.
+
+If cleanup leaves `previous_cleanup_incomplete`, stop the test service if it
+is still active, then run `sudo deploy/test-server/plugin-barrier.sh --recover`
+from the reviewed checkout. This retries only the bounded Weft cleanup. Keep
+any failed report already written for review.
+
+The Plugins section of Settings shows the release-evidence status. These
+codes keep coded plugins off:
+
+| Code | Reason |
+| --- | --- |
+| `barrier_report_missing` | The approved report is absent. |
+| `barrier_report_failed` | The target failed the suite. |
+| `barrier_report_stale` | The runner source changed or the report key was retired. |
+| `barrier_report_tampered` | The report has no valid signature from an approved target key. |
+| `barrier_report_mismatch` | The measured runtime configuration differs. |
+
+Settings can read release evidence. Only the privileged launcher can compare
+live host facts and broker identities. It refuses a changed host with
+`barrier_report_mismatch`. Declarative plugins remain available.

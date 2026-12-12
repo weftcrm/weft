@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { chmod, chown, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   cleanContainer,
   containerOptions,
@@ -12,15 +12,19 @@ import {
   DOCKER_HOST,
   docker,
   ENV,
+  type Limits,
   verifyContainer,
   verifyLauncherNode,
 } from "../../src/plugin-runner/linux.ts";
+import { TARGET_LIMITS } from "../../src/plugin-runner/target-profile.ts";
 
 const image = process.argv[2];
 const node = process.argv[3];
+const evidence = process.argv[4];
+const limits = evidence ? TARGET_LIMITS : DEFAULT_LIMITS;
 assert.ok(image && /^sha256:[0-9a-f]{64}$/.test(image));
 assert.ok(node);
-const root = await mkdtemp("/run/weft-barrier-settings-");
+const root = await mkdtemp(join(evidence ? dirname(evidence) : "/run", "weft-barrier-settings-"));
 const file = join(root, "fixture.mjs");
 await writeFile(file, "// The trusted bootstrap never imports this control.\n");
 
@@ -39,15 +43,19 @@ const deviations: Record<string, [string, string, string[]]> = {
     "no-new-privileges",
     ["--security-opt", "no-new-privileges", "--security-opt", "seccomp=unconfined"],
   ],
-  noNewPrivileges: ["--security-opt", "no-new-privileges", []],
+  noNewPrivileges: [
+    "--security-opt",
+    "no-new-privileges",
+    ["--security-opt", "no-new-privileges=false"],
+  ],
   capabilities: ["--cap-drop", "ALL", ["--cap-drop", "ALL", "--cap-add", "NET_RAW"]],
   uid: ["--user", "65534:65534", ["--user", "0:0"]],
 };
 
-async function checkContainer(
+async function checkContainer<T>(
   name: string,
   args: string[],
-  check: () => Promise<void>,
+  check: () => Promise<T>,
   start = true,
 ) {
   await docker(args);
@@ -59,7 +67,7 @@ async function checkContainer(
     : undefined;
   attached?.on("error", () => undefined);
   try {
-    await check();
+    return await check();
   } finally {
     attached?.kill("SIGKILL");
     await cleanContainer(name);
@@ -67,6 +75,8 @@ async function checkContainer(
 }
 
 try {
+  const results: Record<string, string> = {};
+  let observed: Limits | undefined;
   await verifyLauncherNode(node);
   const writable = join(root, "writable");
   await writeFile(writable, "");
@@ -79,23 +89,25 @@ try {
   const stopped = `weft-plugin-${randomUUID()}`;
   await checkContainer(
     stopped,
-    containerOptions(stopped, image, file, DEFAULT_LIMITS),
+    containerOptions(stopped, image, file, limits),
     async () => {
-      await assert.rejects(() => verifyContainer(stopped, DEFAULT_LIMITS), {
+      await assert.rejects(() => verifyContainer(stopped, limits), {
         code: "barrier_unavailable",
         reason: "start_timeout",
       });
     },
     false,
   );
+  results.settings_start_timeout = "start_timeout";
 
   for (const [label, [flag, expected, replacement]] of Object.entries(deviations)) {
     const baseline = `weft-plugin-${randomUUID()}`;
-    await checkContainer(baseline, containerOptions(baseline, image, file, DEFAULT_LIMITS), () =>
-      verifyContainer(baseline, DEFAULT_LIMITS),
+    observed = await checkContainer(baseline, containerOptions(baseline, image, file, limits), () =>
+      verifyContainer(baseline, limits),
     );
+    results[`settings_${label}_control`] = "verified";
     const name = `weft-plugin-${randomUUID()}`;
-    const args = containerOptions(name, image, file, DEFAULT_LIMITS);
+    const args = containerOptions(name, image, file, limits);
     const offset = args.indexOf(flag);
     assert.ok(offset > 0, label);
     const length = flag === expected ? 1 : 2;
@@ -103,12 +115,16 @@ try {
     args.splice(offset, length, ...replacement);
     await checkContainer(name, args, async () => {
       await assert.rejects(
-        () => verifyContainer(name, DEFAULT_LIMITS),
+        () => verifyContainer(name, limits),
         { code: "barrier_unavailable", reason: label },
         label,
       );
     });
+    results[`settings_${label}`] = label;
   }
+  assert.ok(observed);
+  results.settings_deviations = "verified";
+  if (evidence) await writeFile(evidence, JSON.stringify({ limits: observed, results }));
 } finally {
   await rm(root, { force: true, recursive: true });
 }

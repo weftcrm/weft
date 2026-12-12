@@ -208,10 +208,12 @@ satisfy both declarations.
 
 ## Engineering code runner
 
-Code plugins run only on dedicated Linux engineering hosts and in Linux
-CI. The web app and ordinary worker do not start them. The runner refuses
-macOS, Windows, production mode and Linux hosts where it cannot verify
-the barrier. The target-host gate is S30.
+The engineering runner supports Linux CI and Linux engineering hosts. macOS
+and Windows refuse code execution. The target runner separately requires a
+passing Ed25519-signed report for the current runner and host configuration.
+The target signs the report locally with the key whose public half was enrolled
+in a reviewed PR. Until the report is approved, coded plugins stay off. See the
+[operator sequence and refusal codes](/docs/self-hosting/docker-compose#measure-the-code-plugin-barrier-on-the-target).
 
 Bundle a single Node.js ES module, up to 1 MiB. In the engineering host's
 artefact store, name it `<sha256>.mjs` using the lowercase digest of its

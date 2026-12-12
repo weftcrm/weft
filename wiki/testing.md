@@ -161,6 +161,22 @@ The report records the actual errno from the write-open of
 `/proc/1/mem`. Two concurrent brokers have different UIDs and the
 kernel refuses access to a sibling's file descriptors.
 
+### S30 native target evidence
+
+The Linux plugin barrier job runs the native dry run, full suite, target-mode
+launcher and crash-cleanup control on Ubuntu 26.04 with Docker 29 and Compose
+5. It compares image inventories before and after the runs and tests a competing
+pull. The target-mode canary uses a private pipe and a throwaway key. The test
+checks that its evidence cannot verify against the enrolled key or reach disk.
+CI uses a fixture key. In production the target signs the verdict only after
+cleanup succeeds or a failure is reported. The Ed25519 key is root-only, and a
+reviewed PR enrols just its public key before the full run. CI checks that the
+report is signed by an approved key active at the measured Git ancestor and
+that the generated summary matches. Unit tests cover exact UID and report size
+bounds, each changed host fact and group, missing and extra probe keys, a
+resealed failure, a foreign signature, retired keys and edited runner source.
+The summary shows ptrace attribution.
+
 S31 unit tests pin the generated release manifest and exercise nested files,
 byte changes, missing and additional entries, links, traversal and
 case collisions. They check 1,048,576 bytes per file, 16,777,216 per package,

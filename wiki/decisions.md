@@ -617,6 +617,25 @@ Stop the S28 app, `work` and `retain` before applying migration
 `0036_plugin_runner`, which adds grants for `weft_business` and
 `weft_jobs`. Restart them after migration.
 
+## S30 Barrier gate on the target
+
+Production takes the image ID and resource ceilings from the approved report.
+The runner fingerprint covers the execution boundary, context SQL, protocol,
+fixture, native command and lockfile. Trust comes from the target's root-only
+Ed25519 private key and the reviewed PR enrolling its public key before the
+run. The signed evidence provides the full result set. CI checks the measured
+source and ancestry, including that the signing key was active at the tested
+commit. Rotation retains the former public key as retired and makes older
+evidence stale. CI uses a separate fixture key. No target key or report is
+committed by the implementation PR. The launcher checks live host facts, UID
+range and both groups. Settings shows the release-evidence result.
+
+The broker opens in its own network namespace before credentials are
+lowered. It has only the loopback interface and the inherited pipes. The
+native probes verify the brokers' network namespaces differ from each
+other and from the host. The production launcher also retains the live
+kernel checks from S29.
+
 ## S31 Official plugin integrity
 
 The core release is the trust anchor. The build scans the explicit file

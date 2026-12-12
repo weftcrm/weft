@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { resolve } from "node:path";
 import {
   listPluginIntegrityFailures,
   listPlugins,
@@ -7,6 +8,7 @@ import {
   type PluginInstallation,
   pluginNeedsReleaseRestore,
 } from "@weft/core";
+import { type BarrierCode, targetBarrierStatus } from "@weft/core/plugin-barrier";
 import { formatManifestIssue, isManifestErrorCode } from "@weft/plugin-manifest";
 import type { Locale } from "../../i18n/locale";
 import type { Translate } from "../../i18n/translate";
@@ -24,7 +26,11 @@ export async function readPluginsFor(person: PersonActor) {
   try {
     const plugins = await listPlugins(pool, companyId, person);
     if (plugins === null) return null;
-    return { plugins, failures: await listPluginIntegrityFailures(pool, companyId, person) };
+    const [failures, barrier] = await Promise.all([
+      listPluginIntegrityFailures(pool, companyId, person),
+      targetBarrierStatus(resolve(process.cwd(), "../..")),
+    ]);
+    return { plugins, failures, barrier };
   } catch (error) {
     logEvent("plugins.unavailable", error);
     return null;
@@ -53,6 +59,7 @@ export function PluginsSection({
   locale,
   plugins,
   failures,
+  barrier,
   answer,
   issue,
 }: {
@@ -60,6 +67,7 @@ export function PluginsSection({
   locale: Locale;
   plugins: readonly PluginInstallation[];
   failures: readonly string[];
+  barrier: BarrierCode;
   answer: unknown;
   issue: unknown;
 }) {
@@ -78,6 +86,11 @@ export function PluginsSection({
       <h2 className="room__heading" id="settings-plugins">
         {t("settings.plugins.heading")}
       </h2>
+      {barrier === "barrier_ready" ? null : (
+        <p className="room__text" data-code={barrier}>
+          {t(`settings.plugins.${barrier}`)}
+        </p>
+      )}
       {feedback === undefined ? null : done.includes(feedback) ? (
         <p className="room__text" role="status">
           {t(`settings.plugins.answer.${feedback}`)}

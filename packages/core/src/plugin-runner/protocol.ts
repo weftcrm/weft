@@ -6,8 +6,7 @@ import { RunnerError } from "./errors.ts";
 export { RunnerError } from "./errors.ts";
 
 export const MAX_REQUESTS = 16;
-export const CALL_TIMEOUT_MS = 1_000;
-export const WORK_TIMEOUT_MS = 12_000;
+export { CALL_TIMEOUT_MS, WORK_TIMEOUT_MS } from "./target-profile.ts";
 export const MAX_CONCURRENT_PLUGINS = 4;
 export const TOKEN = /^[0-9a-f]{64}$/;
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;

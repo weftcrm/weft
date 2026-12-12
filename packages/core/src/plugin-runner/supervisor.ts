@@ -3,6 +3,7 @@ import { createConnection, type Socket } from "node:net";
 import { isAbsolute } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { RpcRequest, RpcResponse } from "@weft/plugin-sdk";
+import { requireTargetBarrier } from "./gate.ts";
 import { LAUNCHER_SOCKET, type LaunchRequest } from "./launcher-protocol.ts";
 import { launcherPackets } from "./launcher-transport.ts";
 import { DIGEST, engineering, type Limits, limitsFor } from "./linux.ts";
@@ -18,8 +19,7 @@ import {
   UUID,
   WORK_TIMEOUT_MS,
 } from "./protocol.ts";
-
-const LAUNCHER_TIMEOUT_MS = 20_000;
+import { LAUNCHER_TIMEOUT_MS, type TARGET_DEADLINES } from "./target-profile.ts";
 
 export interface SupervisedWork {
   readonly installation: string;
@@ -51,6 +51,20 @@ export async function startEngineeringSupervisor(config: EngineeringRunnerConfig
   return openSupervisor(config, connectLauncher, LAUNCHER_TIMEOUT_MS);
 }
 
+export async function startTargetSupervisor(config: {
+  releaseRoot: string;
+  artefactStore: string;
+}) {
+  if (process.platform !== "linux") throw new RunnerError("unsupported_platform");
+  if (!isAbsolute(config.artefactStore)) throw new RunnerError("invalid_artefact");
+  const { image, limits, deadlines } = await requireTargetBarrier(config.releaseRoot);
+  return openSupervisor(
+    { artefactStore: config.artefactStore, image, limits, deadlines },
+    connectLauncher,
+    deadlines.launcherChannelMs,
+  );
+}
+
 function armDeadline(socket: Socket, milliseconds: number) {
   const timer = setTimeout(() => socket.destroy(new RunnerError("launcher_timeout")), milliseconds);
   return () => clearTimeout(timer);
@@ -58,7 +72,7 @@ function armDeadline(socket: Socket, milliseconds: number) {
 
 /** Transport seam used by the engineering entry point and the supervisor tests. */
 export async function openSupervisor(
-  config: EngineeringRunnerConfig,
+  config: Omit<EngineeringRunnerConfig, "mode"> & { deadlines?: typeof TARGET_DEADLINES },
   connect: (request: LaunchRequest) => Socket,
   launcherTimeoutMs: number,
 ) {
@@ -99,7 +113,7 @@ export async function openSupervisor(
   let unhealthy = false;
 
   async function supervise(work: SupervisedWork, stop: AbortSignal): Promise<string> {
-    const deadline = AbortSignal.timeout(WORK_TIMEOUT_MS);
+    const deadline = AbortSignal.timeout(config.deadlines?.workMs ?? WORK_TIMEOUT_MS);
     const signal = AbortSignal.any([stop, deadline, ...(work.signal ? [work.signal] : [])]);
     if (signal.aborted || !(await work.current(signal))) return "context_denied";
     if (signal.aborted) return "stopped";
@@ -165,10 +179,11 @@ export async function openSupervisor(
               if (!ready) throw new RunnerError("context_denied");
             } else if (typeof message.method === "string" && ready) {
               const call = request(value, work.token);
-              const callSignal = AbortSignal.any([end, AbortSignal.timeout(CALL_TIMEOUT_MS)]);
+              const callMs = config.deadlines?.callMs ?? CALL_TIMEOUT_MS;
+              const callSignal = AbortSignal.any([end, AbortSignal.timeout(callMs)]);
               const reply = await Promise.race([
                 work.call(call, callSignal),
-                sleep(CALL_TIMEOUT_MS, undefined, { ref: false }).then(() => {
+                sleep(callMs, undefined, { ref: false }).then(() => {
                   throw new RunnerError("timeout");
                 }),
               ]).catch((error: unknown) => {

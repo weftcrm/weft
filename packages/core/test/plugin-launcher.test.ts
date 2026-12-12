@@ -33,6 +33,17 @@ it("refuses a different store on open", () => {
   );
 });
 
+it("keeps a production lease at the measured limits", () => {
+  const measured = { ...DEFAULT_LIMITS, tasks: 63 };
+  const configured = { image, store, limits: measured };
+  expect(configuredLimits({ ...open, limits: measured }, configured)).toEqual(measured);
+  for (const tasks of [62, 64]) {
+    expect(() => configuredLimits({ ...open, limits: { ...measured, tasks } }, configured)).toThrow(
+      "barrier_unavailable",
+    );
+  }
+});
+
 it("refuses each looser limit", () => {
   for (const [key, value] of Object.entries(DEFAULT_LIMITS)) {
     expect(() => limitsFor({ [key]: value + 1 }), key).toThrow("invalid_limits");

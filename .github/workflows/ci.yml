@@ -667,6 +667,29 @@ jobs:
           before="$(measured_at)"
           "$WEFT_HOME/weft-disk.sh" measure | grep -q 'weft-disk: skipped'
           test "$(measured_at)" = "$before"
+          status=0
+          stub=$(mktemp -d)
+          cat >"$stub/flock" <<'LOCK'
+          #!/bin/bash
+          test "$*" = '--exclusive --timeout 105 9' || exit 99
+          exec /usr/bin/flock --exclusive --timeout 0.1 9
+          LOCK
+          chmod +x "$stub/flock"
+          message="$(PATH="$stub:$PATH" "$WEFT_HOME/weft-disk.sh" measure --wait 2>&1)" || status=$?
+          rm -rf "$stub"
+          test "$status" = 1
+          grep -Fxq 'weft-disk: timed out waiting for the disk lock' <<<"$message"
+          EOF
+          sudo WEFT_HOME="$WEFT_HOME" EXPECTED_CACHE="$initial_cache" flock --exclusive "$WEFT_HOME/buildx" bash -euo pipefail <<'EOF'
+          query() {
+            docker exec weft-db-1 psql -U postgres -d weft -v ON_ERROR_STOP=1 -Atq -c "$1"
+          }
+          query "update weft_meta.disk_budget set measured_at = clock_timestamp() - interval '16 minutes'"
+          status=0
+          "$WEFT_HOME/weft-disk.sh" measure || status=$?
+          test "$status" = 0 || test "$status" = 10
+          test "$(query 'select measured_at > now() - make_interval(mins => 1) from weft_meta.disk_budget')" = t
+          test "$(query 'select build_cache_bytes from weft_meta.disk_budget')" = "$EXPECTED_CACHE"
           EOF
           measured="$(measure)"
           read -r stale_images seeded_cache <<<"$measured"
@@ -677,8 +700,39 @@ jobs:
           read -r layer_images _ <<<"$measured"
           test "$layer_images" -ge "$((stale_images + 16777216))"
           docker exec --user root weft-app-1 rm /layer-fixture
+          builder=buildx_buildkit_weft-test-server0
+          old_builder_image="$(docker commit "$builder" weft-buildkit-control:old)"
+          docker rm --force "$builder" >/dev/null
+          docker create --name "$builder" weft-buildkit-control:old >/dev/null
+          protected_image="$(docker commit --change 'LABEL org.weftcrm.weft.test=shared-builder-control' other-project)"
+          protected="$(docker create --name buildkit-unrelated-control "$protected_image")"
+          for image in "$old_builder_image" "$protected_image"; do
+            printf '%s\n' "$image" | sudo tee "$WEFT_HOME/buildkit-owned/${image#sha256:}" >/dev/null
+          done
+          printf 'fictional fixture\n' > deploy/test-server/.env.barrier-fixture
+          slow_lock="$RUNNER_TEMP/slow-disk-lock"
+          sudo flock --exclusive "$WEFT_HOME" sh -ec 'touch "$1"; sleep 20' sh "$slow_lock" &
+          lock_job=$!
+          for attempt in $(seq 1 50); do
+            if [ -f "$slow_lock" ]; then break; fi
+            sleep 0.1
+          done
+          test -f "$slow_lock"
           sudo WEFT_HOME="$WEFT_HOME" WEFT_COMPOSE_EXTRA="$GITHUB_WORKSPACE/deploy/test-server/compose.ci.yaml" \
             deploy/test-server/install.sh | tee "$RUNNER_TEMP/reinstall.txt"
+          wait "$lock_job"
+          docker run --rm --network none --entrypoint sh weft-app:local -ec '
+            test -f /srv/weft/deploy/test-server/plugin-barrier.sh
+            test ! -e /srv/weft/deploy/test-server/.env.barrier-fixture'
+          rm deploy/test-server/.env.barrier-fixture
+          docker inspect "$protected" >/dev/null
+          docker image inspect "$protected_image" >/dev/null
+          sudo test -f "$WEFT_HOME/buildkit-owned/${protected_image#sha256:}"
+          docker rm "$protected" >/dev/null
+          if docker image inspect "$old_builder_image" >/dev/null 2>&1; then
+            echo "the installer left the former BuildKit image"
+            exit 1
+          fi
           if grep -q 'warning: could not remove old app image' "$RUNNER_TEMP/reinstall.txt"; then
             echo "the installer warned while replacing an app image still in use"
             exit 1

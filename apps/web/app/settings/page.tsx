@@ -291,6 +291,7 @@ export default async function SettingsPage({
           locale={locale}
           plugins={plugins.plugins}
           failures={plugins.failures}
+          barrier={plugins.barrier}
           answer={query.pluginAnswer}
           issue={query.pluginIssue}
         />

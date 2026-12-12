@@ -55,11 +55,11 @@ measure() {
   [ "$(id -u)" = 0 ] || fail "run as root: the logs and the Docker socket are root's"
   [ -f "$ENV_FILE" ] || fail "$ENV_FILE does not exist: run install.sh first"
 
-  # A temporary peak during an installer build must not latch the cap.
+  # Image publication and pruning must look atomic to the measurement.
   local lock_status=0
   exec 9<"$WEFT_HOME"
   case "${1:-}" in
-    --wait) flock --exclusive 9 || fail "could not lock the settings directory" ;;
+    --wait) flock --exclusive --timeout 105 9 || fail "timed out waiting for the disk lock" ;;
     "")
       flock --exclusive --nonblock --conflict-exit-code 75 9 || lock_status=$?
       case "$lock_status" in
@@ -70,6 +70,24 @@ measure() {
       ;;
     *) fail "usage: weft-disk.sh measure [--wait]" ;;
   esac
+
+  # A long build leaves the running installation measurable. Carry forward
+  # the previous cache charge while the builder prepares the image outside
+  # Docker's image store. The lock disappears if the installer dies.
+  local cache_baseline="" builder_lock_status=0
+  if [ -d "$WEFT_HOME/buildx" ]; then
+    exec 8<"$WEFT_HOME/buildx"
+    flock --shared --nonblock --conflict-exit-code 75 8 || builder_lock_status=$?
+    exec 8<&-
+    if [ "$builder_lock_status" = 75 ]; then
+      cache_baseline="$(compose exec -T db psql -U postgres -d weft -v ON_ERROR_STOP=1 -Atq -c \
+        'select coalesce(build_cache_bytes, 0) from weft_meta.disk_budget')" ||
+        fail "could not read the previous build cache charge"
+      whole build_cache "$cache_baseline"
+    elif [ "$builder_lock_status" != 0 ]; then
+      fail "could not check the builder lock"
+    fi
+  fi
 
   # Include the configured images even when an upgrade still runs the old
   # containers. Resolve references to IDs so tags and replicas count once.
@@ -117,6 +135,7 @@ print(images, cache, database, files, *(c["Id"] for c in containers))
 ' "$configured_images")" || fail "Docker did not answer its disk usage"
   local images build_cache database files container_ids
   read -r images build_cache database files container_ids <<<"$parts"
+  build_cache="${cache_baseline:-$build_cache}"
 
   # The logs of the instance's containers, with their rotated files.
   local logs=0 path size log_paths

@@ -1,0 +1,352 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import { execFile, spawnSync } from "node:child_process";
+import { createPublicKey, generateKeyPairSync, type KeyObject } from "node:crypto";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { afterEach, beforeEach, expect, it } from "vitest";
+import {
+  type BarrierReport,
+  encodeEnvelope,
+  hostFactNames,
+  MAX_REPORT_BYTES,
+  openReport,
+  reportBytes,
+  reportSummary,
+  requireTargetBarrier,
+  runnerFingerprint,
+  TARGET_REPORT,
+  TARGET_SUMMARY,
+  targetBarrierStatus,
+} from "../src/plugin-runner/gate.ts";
+import { checkTargetConfiguration } from "../src/plugin-runner/host.ts";
+import { digest, parseReportKeys, publicDer, TARGET_KEY } from "../src/plugin-runner/report-key.ts";
+import { REPORT_PROBES } from "../src/plugin-runner/report-probes.ts";
+import {
+  TARGET_BASE,
+  TARGET_DEADLINES,
+  TARGET_LIMITS,
+} from "../src/plugin-runner/target-profile.ts";
+import { canaryEvidence } from "./barrier/canary-evidence.ts";
+import { allowedDocker } from "./barrier/native-controls.ts";
+import { publicConfig, signReport } from "./barrier/sign-report.ts";
+
+let key: KeyObject;
+const sealReport = (evidence: BarrierReport) => signReport(evidence, key);
+const runner = "packages/core/src/plugin-runner/broker.ts";
+let root: string;
+let report: BarrierReport;
+let path: string;
+
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), "weft-target-report-"));
+  path = join(root, TARGET_REPORT);
+  key = generateKeyPairSync("ed25519").privateKey;
+  for (const entry of [
+    "deploy/test-server/plugin-barrier.sh",
+    "packages/core/migrations/0035_plugin_context.sql",
+    "packages/core/migrations/0036_plugin_runner.sql",
+    "packages/core/migrations/0037_plugin_integrity.sql",
+    "packages/core/src/plugin-context.ts",
+    "packages/core/src/plugin-integrity/index.ts",
+    "packages/core/src/plugins.ts",
+    runner,
+    "packages/core/test/barrier/run.ts",
+    "packages/plugin-manifest/src/index.ts",
+    "packages/plugin-sdk/src/index.ts",
+    "pnpm-lock.yaml",
+  ]) {
+    await mkdir(dirname(join(root, entry)), { recursive: true });
+    await writeFile(join(root, entry), "fixture\n");
+  }
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(join(root, TARGET_KEY), publicConfig(key));
+  report = {
+    schema: 1,
+    environment: "target",
+    commit: "a".repeat(40),
+    fingerprint: await runnerFingerprint(root),
+    host: {
+      os: "Ubuntu 26.04 LTS",
+      kernel: "7.0.0",
+      arch: "x64",
+      docker: "29.0.0",
+      compose: "5.0.0",
+      cgroup: "v2 systemd",
+      controllers: "cpu memory pids",
+      apparmor: "enabled",
+      seccomp: "builtin",
+      noNewPrivileges: "daemon default",
+      yama: "1",
+      unprivilegedUserns: "1",
+      node: "24.0.0",
+    },
+    runtimeBase: TARGET_BASE,
+    image: `sha256:${"b".repeat(64)}`,
+    brokerUid: 61000,
+    limits: TARGET_LIMITS,
+    deadlines: TARGET_DEADLINES,
+    status: "passed",
+    failed_check: null,
+    results: {
+      ...Object.fromEntries(REPORT_PROBES.map((probe) => [probe, "recorded"])),
+      wall_deadline: "wall_timeout",
+      aggregate_memory: "oom_kill",
+      aggregate_pids: "limit_hit",
+      aggregate_cpu: "throttled",
+      broker_network: "isolated",
+      core_death: "lease_recovered_empty_cgroup",
+      settings_deviations: "verified",
+    },
+  };
+});
+
+afterEach(async () => {
+  await rm(root, { recursive: true, force: true });
+});
+
+it("opens the target gate with the measured image and limits", async () => {
+  await writeFile(path, sealReport(report));
+  await expect(requireTargetBarrier(root)).resolves.toMatchObject({
+    image: report.image,
+    limits: report.limits,
+    brokerUid: 61000,
+    deadlines: TARGET_DEADLINES,
+  });
+  await expect(targetBarrierStatus(root)).resolves.toBe("barrier_ready");
+});
+
+it("keeps coded plugins off with a missing target report", async () => {
+  await expect(targetBarrierStatus(root)).resolves.toBe("barrier_report_missing");
+});
+
+it("keeps coded plugins off with a failing target report", async () => {
+  await writeFile(
+    path,
+    sealReport({ ...report, status: "failed", failed_check: "network", limits: null }),
+  );
+  await expect(targetBarrierStatus(root)).resolves.toBe("barrier_report_failed");
+});
+
+it("keeps coded plugins off after a runner source change", async () => {
+  await writeFile(path, sealReport(report));
+  await writeFile(join(root, runner), "changed runner\n");
+  await expect(targetBarrierStatus(root)).resolves.toBe("barrier_report_stale");
+});
+
+it("detects a hand-edited target report", async () => {
+  await writeFile(path, sealReport(report).replace("wall_timeout", "stopped"));
+  await expect(targetBarrierStatus(root)).resolves.toBe("barrier_report_tampered");
+});
+
+it("refuses a passing CI report and unmeasured target settings", async () => {
+  await writeFile(path, sealReport({ ...report, environment: "ci" }));
+  await expect(targetBarrierStatus(root)).resolves.toBe("barrier_report_mismatch");
+  await writeFile(path, sealReport({ ...report, deadlines: { ...TARGET_DEADLINES, callMs: 999 } }));
+  await expect(targetBarrierStatus(root)).resolves.toBe("barrier_report_mismatch");
+  await writeFile(path, sealReport({ ...report, limits: { ...TARGET_LIMITS, tasks: 63 } }));
+  await expect(targetBarrierStatus(root)).resolves.toBe("barrier_report_mismatch");
+  await writeFile(path, sealReport({ ...report, runtimeBase: `sha256:${"0".repeat(64)}` }));
+  await expect(targetBarrierStatus(root)).resolves.toBe("barrier_report_mismatch");
+});
+
+it("accepts a 65536 byte report and refuses byte 65537", async () => {
+  const results: Record<string, string> = { ...report.results, padding: "" };
+  const sized = { ...report, status: "failed", failed_check: "network", results } as const;
+  for (let index = 0; ; index++) {
+    const gap = MAX_REPORT_BYTES - Buffer.byteLength(sealReport(sized));
+    if (gap <= 120) {
+      results.padding = "a".repeat(gap);
+      break;
+    }
+    results[`fixture_${index}`] = "a".repeat(Math.min(gap - 23, 100));
+  }
+  const bytes = Buffer.from(sealReport(sized));
+  expect(bytes.byteLength).toBe(MAX_REPORT_BYTES);
+  expect(openReport(bytes, parseReportKeys(publicConfig(key))).report).toEqual(sized);
+  await writeFile(path, Buffer.concat([bytes, Buffer.from(" ")]));
+  await expect(targetBarrierStatus(root)).resolves.toBe("barrier_report_tampered");
+});
+
+it("refuses a resealed failure and a report signed by a foreign key", async () => {
+  const failed = {
+    ...report,
+    environment: "ci",
+    status: "failed",
+    failed_check: "run_probes",
+    results: {},
+  } as const;
+  const { signature, key: id } = JSON.parse(sealReport(failed));
+  await writeFile(path, encodeEnvelope(report, digest(reportBytes(report)), id, signature));
+  await expect(targetBarrierStatus(root)).resolves.toBe("barrier_report_tampered");
+  const other = generateKeyPairSync("ed25519").privateKey;
+  await writeFile(path, signReport(report, other));
+  await expect(targetBarrierStatus(root)).resolves.toBe("barrier_report_tampered");
+  await rm(join(root, TARGET_KEY));
+  await expect(targetBarrierStatus(root)).resolves.toBe("barrier_report_tampered");
+});
+
+it("keeps target canary evidence off disk and outside the enrolled key", async () => {
+  const evidence = canaryEvidence(root, report);
+  expect(
+    openReport(Buffer.from(evidence.report), parseReportKeys(evidence.publicKey)).report,
+  ).toEqual(report);
+  expect(() =>
+    openReport(Buffer.from(evidence.report), parseReportKeys(publicConfig(key))),
+  ).toThrow("barrier_report_tampered");
+  const preload = fileURLToPath(new URL("./barrier/canary-input.ts", import.meta.url));
+  const gate = new URL("../src/plugin-runner/gate.ts", import.meta.url).href;
+  const probe = spawnSync(
+    process.execPath,
+    [
+      "--import",
+      preload,
+      "--input-type=module",
+      "-e",
+      `import { targetBarrierStatus } from ${JSON.stringify(gate)}; console.log(await targetBarrierStatus(process.argv[1]))`,
+      root,
+    ],
+    { input: JSON.stringify(evidence), encoding: "utf8", timeout: 5000 },
+  );
+  expect({ status: probe.status, stderr: probe.stderr, stdout: probe.stdout }).toEqual({
+    status: 0,
+    stderr: "",
+    stdout: "barrier_ready\n",
+  });
+  await expect(targetBarrierStatus(root)).resolves.toBe("barrier_report_missing");
+  await expect(readFile(join(root, TARGET_KEY), "utf8")).resolves.toBe(publicConfig(key));
+});
+
+it("refuses a signature with noncanonical base64 padding bits", async () => {
+  const { signature, key: id, sha256 } = JSON.parse(sealReport(report));
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  const last = alphabet.indexOf(signature[85]);
+  expect(last % 16).toBe(0);
+  const alternate = `${signature.slice(0, 85)}${alphabet[last + 1]}==`;
+  expect(Buffer.from(alternate, "base64")).toEqual(Buffer.from(signature, "base64"));
+  await writeFile(path, encodeEnvelope(report, sha256, id, alternate));
+  await expect(targetBarrierStatus(root)).resolves.toBe("barrier_report_tampered");
+});
+
+it("marks evidence signed by a retired target key stale", async () => {
+  await writeFile(path, sealReport(report));
+  const next = generateKeyPairSync("ed25519").privateKey;
+  await writeFile(
+    join(root, TARGET_KEY),
+    JSON.stringify({
+      ...JSON.parse(publicConfig(next)),
+      retired: [publicDer(createPublicKey(key)).toString("base64")],
+    }),
+  );
+  await expect(targetBarrierStatus(root)).resolves.toBe("barrier_report_stale");
+});
+
+it("refuses a missing or extra probe in signed passing evidence", async () => {
+  const { filesystem_control: _omitted, ...rest } = report.results;
+  for (const results of [rest, { ...report.results, extra: "complete" }]) {
+    await writeFile(path, sealReport({ ...report, results }));
+    await expect(targetBarrierStatus(root)).resolves.toBe("barrier_report_tampered");
+  }
+});
+
+it("enforces the reserved broker range at both ends", async () => {
+  const keys = parseReportKeys(publicConfig(key));
+  for (const brokerUid of [1000, 65528]) {
+    const fixture = { ...report, brokerUid };
+    expect(openReport(Buffer.from(sealReport(fixture)), keys).report.brokerUid).toBe(brokerUid);
+    const config = { ...fixture, image: String(report.image), limits: TARGET_LIMITS };
+    expect(
+      checkTargetConfiguration(config, report.host, {
+        brokerUid,
+        coreGroup: brokerUid + 4,
+        brokerGroup: brokerUid + 5,
+      }),
+    ).toEqual(TARGET_LIMITS);
+  }
+  for (const brokerUid of [999, 65529]) {
+    const fixture = { ...report, brokerUid };
+    expect(() => openReport(Buffer.from(sealReport(fixture)), keys)).toThrow(
+      "barrier_report_tampered",
+    );
+    const config = { ...fixture, image: String(report.image), limits: TARGET_LIMITS };
+    expect(
+      checkTargetConfiguration(config, report.host, {
+        brokerUid,
+        coreGroup: brokerUid + 4,
+        brokerGroup: brokerUid + 5,
+      }),
+    ).toBe("barrier_report_mismatch");
+  }
+});
+
+it("refuses each changed target fact or identity", async () => {
+  await writeFile(path, sealReport(report));
+  const config = await requireTargetBarrier(root);
+  const ids = { brokerUid: 61000, coreGroup: 61004, brokerGroup: 61005 };
+  expect(checkTargetConfiguration(config, report.host, ids)).toEqual(TARGET_LIMITS);
+  for (const fact of hostFactNames) {
+    expect(checkTargetConfiguration(config, { ...report.host, [fact]: "changed" }, ids), fact).toBe(
+      "barrier_report_mismatch",
+    );
+  }
+  for (const id of Object.keys(ids) as (keyof typeof ids)[]) {
+    for (const offset of [-1, 1]) {
+      expect(
+        checkTargetConfiguration(config, report.host, { ...ids, [id]: ids[id] + offset }),
+        id,
+      ).toBe("barrier_report_mismatch");
+    }
+  }
+});
+
+it("refuses Docker commands outside the native control allowlist", () => {
+  const image = `sha256:${"a".repeat(64)}`;
+  const read = ["image", "inspect", "--format", "{{json .Config.Env}}", image];
+  expect(allowedDocker(read, image, "/fixture", 123)).toBe(true);
+  expect(allowedDocker(["image", "rm", image], image, "/fixture", 123)).toBe(false);
+  expect(allowedDocker(["network", "rm", "bridge"], image, "/fixture", 123)).toBe(false);
+  expect(allowedDocker([...read, "extra"], image, "/fixture", 123)).toBe(false);
+  expect(
+    allowedDocker(
+      ["run", "--rm", "--network", "none", "--privileged", image],
+      image,
+      "/fixture",
+      123,
+    ),
+  ).toBe(false);
+});
+
+it("verifies the reported tree and refuses a measured commit outside its history", async () => {
+  const exec = promisify(execFile);
+  const git = async (...args: string[]) => (await exec("git", args, { cwd: root })).stdout.trim();
+  const check = () =>
+    exec(
+      process.execPath,
+      [fileURLToPath(new URL("./barrier/verify-report.ts", import.meta.url))],
+      { cwd: root },
+    );
+  const publish = async (evidence: BarrierReport) => {
+    await writeFile(path, sealReport(evidence));
+    await writeFile(join(root, TARGET_SUMMARY), reportSummary(evidence));
+    await git("add", TARGET_REPORT, TARGET_SUMMARY);
+    await git("commit", "-m", "docs: add fixture evidence");
+  };
+  await git("init", "--quiet");
+  await git("config", "user.name", "Weft fixture");
+  await git("config", "user.email", "fixture@example.test");
+  await git("config", "commit.gpgsign", "false");
+  await git("config", "core.hooksPath", "/dev/null");
+  await git("add", ".");
+  await git("commit", "-m", "test: create measured fixture");
+  const measured = await git("rev-parse", "HEAD");
+  await publish({ ...report, commit: measured });
+  await expect(check()).resolves.toMatchObject({ stdout: "" });
+
+  const tree = await git("rev-parse", `${measured}^{tree}`);
+  const unrelated = await git("commit-tree", tree, "-m", "test: create unrelated measured fixture");
+  await publish({ ...report, commit: unrelated });
+  await expect(check()).rejects.toMatchObject({ code: 1 });
+});

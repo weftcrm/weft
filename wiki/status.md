@@ -38,6 +38,7 @@ As of 2026-12-12, S31 follows S29. The work is split into slices, numbered S01 o
 - **S27, Declarative UI slots:** Enabled plugins can add a bounded, bilingual tab to visible contacts. The core validates declarations before storage and again before rendering. Saluti greets the viewer in English and Italian. Disabled and retained installations are omitted on navigation and history restoration. See [Decisions](./decisions.md#s27-declarative-ui-slots).
 - **S28, Context token and grants:** The core issues contact-scoped tokens and PostgreSQL intersects the viewer's rights and every active card in the chain on each use. Saluti reads the contact's name and receives a phone refusal in both locales. The dispatcher projects the committed contact-created event for enabled installations that grant and subscribe to its field. See [Decisions](./decisions.md#s28-context-token-and-grants).
 - **S29, Code-plugin runner (OC2 = A):** The engineering runner supervises a bounded RPC broker and starts one isolated Linux container per active plugin. Event deliveries recheck S28's recipient rules and use installation-bound tokens. The Linux CI demo records the hostile fixture's outcomes in `weft-plugin-barrier`. See [Decisions](./decisions.md#s29-code-plugin-runner-oc2--a).
+- **S30, Barrier gate on the target:** The native Linux command runs the P1 suite with measured limits. The production runner checks approved target evidence before accepting work. Coded plugins stay off while the target report is pending. See the [operator instructions](../deploy/test-server/README.md#measure-the-code-plugin-barrier-on-the-target).
 
 - **S31, Official plugin integrity:** The core build compiles a SHA-256 inventory of every shipped official plugin file. Settings and each load check the package identity and verify a new copy after any change. Saluti demonstrates an audited refusal, with saved data retained and a bilingual Settings message. Code bundles use the S29 content-addressed store.
 
@@ -45,7 +46,6 @@ As of 2026-12-12, S31 follows S29. The work is split into slices, numbered S01 o
 
 Planned, not on `main`, roughly in this order:
 
-- **S30:** The target-host barrier gate.
 - **S32 to S42:** the Sales plugin (price lists, deals, quotes, orders) and an end-to-end acceptance test.
 
 Update this page in the pull request that merges a slice. Back to the [Overview](./overview.md).

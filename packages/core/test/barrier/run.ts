@@ -31,7 +31,10 @@ import { launcherPackets } from "../../src/plugin-runner/launcher-transport.ts";
 import { DEFAULT_LIMITS, DOCKER, DOCKER_HOST, GROUP } from "../../src/plugin-runner/linux.ts";
 import { encode, object, TOKEN } from "../../src/plugin-runner/protocol.ts";
 import { startEngineeringSupervisor } from "../../src/plugin-runner/supervisor.ts";
+import { TARGET_LIMITS } from "../../src/plugin-runner/target-profile.ts";
 import { createTestDatabase, openFullSession } from "../../src/testing.ts";
+
+import { siblingFd, socketAccess } from "./native-controls.ts";
 
 const image = process.argv[2];
 const report = process.argv[3];
@@ -42,17 +45,41 @@ if (!image || !report || !store || !brokerUid || !brokerGroup)
   throw new Error("Supply the barrier fixture configuration");
 const results: Record<string, string> = {};
 const exec = promisify(execFile);
+const native = process.env.WEFT_BARRIER_NATIVE === "1";
+const limits = native ? TARGET_LIMITS : DEFAULT_LIMITS;
+let commandId = 0;
 async function privileged(command: string, args: readonly string[]) {
+  if (native) {
+    const id = ++commandId;
+    const send = process.send?.bind(process);
+    assert.ok(send);
+    return new Promise<string>((resolve, reject) => {
+      const receive = (response: { id: number; output?: string; error?: string }) => {
+        if (response.id !== id) return;
+        clearTimeout(deadline);
+        process.off("message", receive);
+        if (response.output !== undefined) resolve(response.output);
+        else reject(new Error(response.error ?? "probe_command_failed"));
+      };
+      const deadline = setTimeout(() => {
+        process.off("message", receive);
+        reject(new Error("probe_command_timeout"));
+      }, 6_000);
+      process.on("message", receive);
+      send({ id, command, args });
+    });
+  }
   const { stdout } = await exec("/usr/bin/sudo", ["-n", command, ...args], { timeout: 5_000 });
   return stdout.trim();
 }
-const docker = (args: readonly string[]) => privileged(DOCKER, [...DOCKER_HOST, ...args]);
+const docker = (args: readonly string[]) =>
+  privileged(DOCKER, native ? args : [...DOCKER_HOST, ...args]);
 let failedCheck = "fixture_setup";
 let status = "failed";
 const artefact = await readFile(new URL("plugin.mjs", import.meta.url));
 const digest = createHash("sha256").update(artefact).digest("hex");
 await writeFile(join(store, `${digest}.mjs`), artefact);
-const config = { mode: "ci", artefactStore: store, image } as const;
+const config = { mode: "ci", artefactStore: store, image, limits } as const;
 
 function expect(label: string, actual: string, wanted: string) {
   failedCheck = label;
@@ -94,7 +121,7 @@ async function launchOutcome(request: string | Buffer): Promise<string> {
 
 try {
   assert.notEqual(process.getuid?.(), 0);
-  const open = { type: "open", image, store, limits: DEFAULT_LIMITS };
+  const open = { type: "open", image, store, limits };
   const absentDigest = "3".repeat(64);
   const before = {
     type: "run",
@@ -115,7 +142,11 @@ try {
     "barrier_unavailable",
   );
   await assert.rejects(
-    () => startEngineeringSupervisor({ ...config, limits: { totalTasks: 127 } }),
+    () =>
+      startEngineeringSupervisor({
+        ...config,
+        limits: { ...limits, totalTasks: limits.totalTasks - 1 },
+      }),
     { code: "barrier_unavailable" },
   );
   results.mismatched_kernel_limit = "barrier_unavailable";
@@ -169,7 +200,7 @@ try {
   const local = createServer((socket) => socket.end());
   const pending: Promise<string>[] = [];
   let live = true;
-  let memoryErrno: string | undefined;
+  const errnos = new Map<string, string>();
   function run(
     input: object,
     options?: {
@@ -193,9 +224,8 @@ try {
       },
       async call(call, signal) {
         if (call.id === "slow") await sleep(2_000, undefined, { signal });
-        if (call.id === "process-memory-EACCES" || call.id === "process-memory-EPERM") {
-          memoryErrno = call.id.slice("process-memory-".length);
-        }
+        const observed = /^probe:([a-z-]+):([A-Z]+)$/.exec(call.id);
+        if (observed?.[1] && observed[2]) errnos.set(observed[1], observed[2]);
         return { id: call.id, ok: true, result: null };
       },
     });
@@ -236,6 +266,7 @@ try {
       expect(probe, observed === "complete" ? verdict : observed, verdict);
     }
     expect("process_memory_probe", await run({ probe: "process-memory" }), "complete");
+    const memoryErrno = errnos.get("process-memory");
     assert.ok(memoryErrno === "EACCES" || memoryErrno === "EPERM");
     results.process_memory_errno = memoryErrno;
 
@@ -371,6 +402,15 @@ try {
       "complete",
     );
     assert.equal(await readFile(canary, "utf8"), "fictional barrier fixture");
+    for (const [label, allowed] of Object.entries({
+      "artefact-write": ["EROFS", "EACCES"],
+      "host-read": ["ENOENT"],
+      "host-write": ["ENOENT", "EROFS"],
+    })) {
+      const errno = errnos.get(label);
+      assert.ok(errno && allowed.includes(errno));
+      results[label] = errno;
+    }
     await writeFile(join(store, `${"0".repeat(64)}.mjs`), artefact);
     expect(
       "artefact_digest_mismatch",
@@ -408,6 +448,9 @@ try {
     ]);
     results.bridge_control = "connected";
     expect("network_none", await run({ probe: "network", host, port }), "complete");
+    const networkErrno = errnos.get("network");
+    assert.ok(networkErrno && ["ENETUNREACH", "EHOSTUNREACH"].includes(networkErrno));
+    results.network_errno = networkErrno;
 
     const oom = await counter("memory.events", "oom_kill");
     const memoryStops = new Set(["memory_limit", "plugin_killed"]);
@@ -516,6 +559,15 @@ try {
     const pid = identities.get(brokerUid);
     const siblingPid = identities.get(brokerUid + 1);
     assert.ok(pid && siblingPid);
+    const namespace = (target: string) =>
+      privileged("/usr/bin/readlink", [`/proc/${target}/ns/net`]);
+    const hostNetwork = await namespace("self");
+    const brokerNetwork = await namespace(pid);
+    const siblingNetwork = await namespace(siblingPid);
+    for (const value of [hostNetwork, brokerNetwork, siblingNetwork])
+      assert.match(value, /^net:\[\d+\]$/);
+    assert.equal(new Set([hostNetwork, brokerNetwork, siblingNetwork]).size, 3);
+    results.broker_network = "isolated";
     const fd = (uid: number, target: string) =>
       privileged("/usr/bin/setpriv", [
         "--reuid",
@@ -525,7 +577,7 @@ try {
         "--clear-groups",
         process.execPath,
         "-e",
-        "try { require('node:fs').readlinkSync('/proc/'+process.argv[1]+'/fd/0'); console.log('visible'); } catch (e) { console.log(e.code); }",
+        siblingFd,
         target,
       ]);
     assert.equal(await fd(brokerUid, pid), "visible");
@@ -541,7 +593,7 @@ try {
       "--clear-groups",
       "/bin/sh",
       "-c",
-      "test ! -w /var/run/docker.sock && test ! -w /run/weft-plugin-launcher.sock",
+      socketAccess,
     ]);
     results.broker_uid_capabilities_sockets = "unprivileged_no_caps_no_sockets";
     await privileged("/bin/kill", ["-KILL", pid]);
@@ -552,7 +604,9 @@ try {
 
     const startedAt = performance.now();
     expect("wall_deadline", await run({ probe: "idle" }), "wall_timeout");
-    assert.ok(performance.now() - startedAt >= 11_900);
+    const wall = Math.round(performance.now() - startedAt);
+    assert.ok(wall >= 11_900 && wall < 16_000);
+    results.wall_observed_ms = String(wall);
     assert.ok(!(await readdir(GROUP)).some((entry) => entry.endsWith(".scope")));
 
     const revoked = run({ probe: "idle" });
@@ -824,4 +878,5 @@ try {
     report,
     `${JSON.stringify({ status, failed_check: status === "failed" ? failedCheck : null, results }, null, 2)}\n`,
   );
+  if (native && process.connected) process.disconnect?.();
 }
