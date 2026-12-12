@@ -5,10 +5,12 @@
  * English and Italian. Unknown names stay as written, so a new record type is
  * still named. Known Sales names use the words the owner reads in the demo.
  */
-import type { ManifestOp } from "./names.ts";
+import type { ManifestOp, Risk } from "./names.ts";
+import type { PluginManifest } from "./validate.ts";
 
 /** The parts of a checked manifest the summary reads. */
 export interface SummarySource {
+  readonly requiresCapabilities?: Readonly<Record<string, string>>;
   readonly providesCapabilities: Readonly<Record<string, string>>;
   readonly data: {
     readonly adds: { readonly recordTypes: readonly string[] };
@@ -18,8 +20,16 @@ export interface SummarySource {
   };
   readonly actions: readonly { readonly risk: string; readonly effects: readonly string[] }[];
   readonly events: {
-    readonly emits: readonly { readonly id: string; readonly fields: readonly string[] }[];
-    readonly subscribes: readonly { readonly id: string; readonly fields: readonly string[] }[];
+    readonly emits: readonly {
+      readonly id: string;
+      readonly version?: number;
+      readonly fields: readonly string[];
+    }[];
+    readonly subscribes: readonly {
+      readonly id: string;
+      readonly version?: number;
+      readonly fields: readonly string[];
+    }[];
   };
   readonly connectors: readonly {
     readonly methods: readonly string[];
@@ -51,6 +61,7 @@ const ADDS: Record<SummaryLang, Record<string, string>> = {
     "sales.products": "prodotti",
     "sales.deal": "trattative",
     "sales.deals": "trattative",
+    "tax.regime": "regimi fiscali",
   },
   en: {
     "sales.quote": "quotes",
@@ -61,12 +72,29 @@ const ADDS: Record<SummaryLang, Record<string, string>> = {
     "sales.products": "products",
     "sales.deal": "deals",
     "sales.deals": "deals",
+    "tax.regime": "tax regimes",
   },
 };
 
 const FIELDS: Record<SummaryLang, Record<string, string>> = {
-  it: { name: "nome", phone: "telefono", phones: "telefono", email: "email" },
-  en: { name: "name", phone: "phone", phones: "phone", email: "email" },
+  it: {
+    name: "nome",
+    phone: "telefono",
+    phones: "numeri di telefono",
+    email: "email",
+    contact_id: "riferimento al contatto",
+    lines: "righe",
+    quote_id: "riferimento al preventivo",
+  },
+  en: {
+    name: "name",
+    phone: "phone",
+    phones: "phone numbers",
+    email: "email",
+    contact_id: "contact reference",
+    lines: "line items",
+    quote_id: "quote reference",
+  },
 };
 
 const VERB: Record<SummaryLang, Record<ManifestOp, string>> = {
@@ -104,23 +132,62 @@ function addLabel(labels: string[], label: string): void {
 
 function partitive(lang: SummaryLang, resource: string): string {
   if (resource === "core.contact") return lang === "it" ? "dei contatti" : "of contacts";
-  return lang === "it" ? `di ${resource}` : `of ${resource}`;
+  if (resource === "sales.quote") return lang === "it" ? "dei preventivi" : "of quotes";
+  return lang === "it" ? `di ${declared(resource)}` : `of ${declared(resource)}`;
 }
 
-function fieldLabels(fields: readonly string[], lang: SummaryLang): string[] {
+const IT_ARTICLES: Record<string, string> = {
+  contact_id: "il riferimento al contatto",
+  quote_id: "il riferimento al preventivo",
+  lines: "le righe",
+};
+
+function fieldLabels(fields: readonly string[], lang: SummaryLang, articles = false): string[] {
   const labels: string[] = [];
-  for (const field of fields) addLabel(labels, FIELDS[lang][field] ?? field);
+  for (const field of fields)
+    addLabel(
+      labels,
+      lang === "it" && articles && Object.hasOwn(IT_ARTICLES, field)
+        ? (IT_ARTICLES[field] as string)
+        : Object.hasOwn(FIELDS[lang], field)
+          ? (FIELDS[lang][field] as string)
+          : declared(field),
+    );
   return labels;
 }
 
 function grantSentence(grant: SummaryGrant, lang: SummaryLang): string {
   if ("scope" in grant) return FILE_SENTENCE[lang][grant.op];
-  const verb = VERB[lang][grant.op];
-  return `${verb} ${joinList(fieldLabels(grant.fields, lang), lang)} ${partitive(lang, grant.resource)}.`;
+  const fields = joinList(fieldLabels(grant.fields, lang), lang);
+  const target = partitive(lang, grant.resource);
+  if (grant.op === "create" || grant.op === "delete") {
+    const verb =
+      grant.op === "create"
+        ? lang === "it"
+          ? "Crea"
+          : "Creates"
+        : lang === "it"
+          ? "Cancella"
+          : "Deletes";
+    if (grant.resource === "sales.quote") {
+      return lang === "it"
+        ? `${verb} preventivi con ${joinList(fieldLabels(grant.fields, lang, true), lang)}.`
+        : `${verb} quotes with access to ${fields}.`;
+    }
+    return lang === "it"
+      ? `${verb} record ${target} con accesso a ${fields}.`
+      : `${verb} records ${target} with access to ${fields}.`;
+  }
+  return `${VERB[lang][grant.op]} ${fields} ${target}.`;
 }
 
-/** Side effects a person must see. Ordinary record read and write stay with the grants. */
+/** Declared action effects stay distinct from field grants. */
 const SIDE_EFFECT: Record<string, Record<SummaryLang, string>> = {
+  "records.read": { it: "Può leggere record.", en: "Can read records." },
+  "records.write": {
+    it: "Dichiara azioni che scrivono record.",
+    en: "Declares actions that write records.",
+  },
   "records.delete": { it: "Può cancellare record.", en: "Can delete records." },
   "messaging.send": {
     it: "Può mandare messaggi ai clienti.",
@@ -137,18 +204,25 @@ const SIDE_EFFECT: Record<string, Record<SummaryLang, string>> = {
 
 function eventSentence(
   kind: "emit" | "subscribe",
-  event: { readonly id: string; readonly fields: readonly string[] },
+  event: { readonly id: string; readonly version?: number; readonly fields: readonly string[] },
   lang: SummaryLang,
 ): string {
-  const fields = joinList(fieldLabels(event.fields, lang), lang);
+  const fields = joinList(fieldLabels(event.fields, lang, true), lang);
+  const ref = declared(`${event.id}@${event.version}`);
+  const name =
+    event.id === "sales.quote.drafted"
+      ? lang === "it"
+        ? `l'evento di bozza del preventivo (${ref})`
+        : `the quote drafted event (${ref})`
+      : ref;
   if (kind === "subscribe") {
     return lang === "it"
-      ? `Quando arriva ${event.id} riceve ${fields}.`
-      : `When ${event.id} arrives, receives ${fields}.`;
+      ? `Quando arriva ${name} riceve ${fields}.`
+      : `When ${name} arrives, receives ${fields}.`;
   }
   return lang === "it"
-    ? `Quando emette ${event.id} invia ${fields}.`
-    : `When it emits ${event.id}, sends ${fields}.`;
+    ? `Quando emette ${name} invia ${fields}.`
+    : `When it emits ${name}, sends ${fields}.`;
 }
 
 function connectorSentences(
@@ -160,18 +234,81 @@ function connectorSentences(
   lang: SummaryLang,
 ): string[] {
   const methods = joinList([...connector.methods], lang);
-  const target =
-    connector.baseUrl === "configured-at-install"
-      ? lang === "it"
-        ? "un indirizzo scelto all'installazione"
-        : "an address chosen at installation"
-      : connector.baseUrl;
+  const configured = connector.baseUrl === "configured-at-install";
+  const target = configured
+    ? lang === "it"
+      ? "un indirizzo scelto all'installazione"
+      : "an address chosen at installation"
+    : declared(connector.baseUrl);
   const call = lang === "it" ? `Chiama ${methods} su ${target}.` : `Calls ${methods} on ${target}.`;
-  const routes = joinList([...connector.paths], lang);
+  const routes = joinList(connector.paths.map(declared), lang);
   const reach = lang === "it" ? `Può raggiungere ${routes}.` : `May reach ${routes}.`;
   const secret =
     lang === "it" ? "Usa una credenziale tenuta dal core." : "Uses a credential held by the core.";
-  return [call, reach, secret];
+  if (configured) return [call, reach, secret];
+  const host =
+    lang === "it"
+      ? "Il manifesto dichiara il nome host. Una connessione richiede una verifica separata degli indirizzi di rete."
+      : "The manifest declares the host name. A connection requires a separate network address check.";
+  return [call, host, reach, secret];
+}
+
+const RISK_LABELS: Record<Risk, Record<SummaryLang, string>> = {
+  read: { en: "reading", it: "lettura" },
+  internal_write: { en: "changing internal data", it: "modifica dei dati interni" },
+  customer_message: { en: "customer messages", it: "invio di messaggi ai clienti" },
+  delete: { en: "deletion", it: "cancellazione" },
+  pricing: { en: "price changes", it: "modifica dei prezzi" },
+  money: {
+    en: "money or high-risk external effects",
+    it: "denaro o effetti esterni ad alto rischio",
+  },
+};
+
+function scheduleLabel(schedule: string, lang: SummaryLang): string {
+  const [minute = "*", hour = "*", day = "*", month = "*", weekday = "*"] = schedule.split(" ");
+  const it = lang === "it";
+  const pad = (part: string) => part.padStart(2, "0");
+  const parts: string[] = [];
+  if (hour !== "*" && minute !== "*") {
+    parts.push(it ? `alle ${pad(hour)}:${pad(minute)}` : `at ${pad(hour)}:${pad(minute)}`);
+  } else if (hour !== "*") {
+    const start = `${pad(hour)}:00`;
+    const end = `${pad(hour)}:59`;
+    parts.push(
+      it ? `ogni minuto dalle ${start} alle ${end}` : `every minute from ${start} to ${end}`,
+    );
+  } else {
+    parts.push(
+      minute === "*"
+        ? it
+          ? "ogni minuto"
+          : "every minute"
+        : it
+          ? `al minuto ${Number(minute)} di ogni ora`
+          : `at minute ${Number(minute)} of every hour`,
+    );
+  }
+  if (weekday !== "*") {
+    const name = new Intl.DateTimeFormat(lang, { weekday: "long", timeZone: "UTC" }).format(
+      Date.UTC(2024, 0, 7 + Number(weekday)),
+    );
+    parts.push(it ? `ogni ${name}` : `every ${name}`);
+  } else if (day !== "*") {
+    parts.push(it ? `il giorno ${Number(day)} del mese` : `on day ${Number(day)} of the month`);
+  } else {
+    parts.push(it ? "ogni giorno" : "every day");
+  }
+  if (month !== "*") {
+    const name = new Intl.DateTimeFormat(lang, { month: "long", timeZone: "UTC" }).format(
+      Date.UTC(2024, Number(month) - 1, 1),
+    );
+    parts.push(it ? `a ${name}` : `in ${name}`);
+  }
+  if (Number(day) >= 29 && (month === "*" || Number(month) === 2)) {
+    parts.push(it ? "quando quella data esiste" : "when that date exists");
+  }
+  return parts.join(" ");
 }
 
 function jobSentences(
@@ -184,13 +321,14 @@ function jobSentences(
         ? "nel fuso del sito"
         : "in the site's time zone"
       : lang === "it"
-        ? `nel fuso ${job.timezone}`
-        : `in the ${job.timezone} time zone`;
+        ? `nel fuso ${declared(job.timezone)}`
+        : `in the ${declared(job.timezone)} time zone`;
   const when =
     lang === "it"
-      ? `Esegue ${job.id} con orario ${job.schedule}, ${zone}.`
-      : `Runs ${job.id} on schedule ${job.schedule}, ${zone}.`;
-  const missed = lang === "it" ? "Se manca l'orario, salta." : "A missed run is skipped.";
+      ? `Esegue ${declared(job.id)} ${scheduleLabel(job.schedule, lang)}, ${zone}.`
+      : `Runs ${declared(job.id)} ${scheduleLabel(job.schedule, lang)}, ${zone}.`;
+  const missed =
+    lang === "it" ? "Un'esecuzione saltata non viene recuperata." : "A missed run is skipped.";
   return [when, missed];
 }
 
@@ -203,23 +341,36 @@ function searchSentence(types: readonly string[], lang: SummaryLang): string | u
         ? lang === "it"
           ? "i contatti"
           : "contacts"
-        : (ADDS[lang][type] ?? type);
+        : (ADDS[lang][type] ?? declared(type));
     addLabel(labels, label);
   }
   const list = joinList(labels, lang);
   return lang === "it" ? `Cerca ${list}.` : `Searches ${list}.`;
 }
 
+const checked = new WeakSet<SummarySource>();
+
+function declared(value: string): string {
+  return JSON.stringify(value).replace(
+    /[<>&]/g,
+    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
+}
+
+// Only the validator registers its frozen copy for rendering.
+export function renderCheckedSummary(manifest: PluginManifest): Record<SummaryLang, string> {
+  checked.add(manifest);
+  return { en: summarize(manifest, "en"), it: summarize(manifest, "it") };
+}
+
 /** One paragraph. Each fact is its own sentence. */
-export function summarize(manifest: SummarySource, lang: SummaryLang): string {
+export function summarize(source: SummarySource, lang: SummaryLang): string {
+  if (!checked.has(source)) throw new TypeError("Use checkManifest before summarizing a manifest.");
+  const manifest = source as PluginManifest;
   const sentences: string[] = [];
   const adds: string[] = [];
   for (const recordType of manifest.data.adds.recordTypes) {
-    addLabel(adds, ADDS[lang][recordType] ?? recordType);
-  }
-  for (const capability of Object.keys(manifest.providesCapabilities)) {
-    const label = ADDS[lang][capability];
-    if (label !== undefined) addLabel(adds, label);
+    addLabel(adds, ADDS[lang][recordType] ?? declared(recordType));
   }
   if (adds.length > 0) {
     const list = joinList(adds, lang);
@@ -237,21 +388,53 @@ export function summarize(manifest: SummarySource, lang: SummaryLang): string {
   for (const event of manifest.events.emits) {
     sentences.push(eventSentence("emit", event, lang));
   }
-  const seen = new Set<string>();
+  const coreCalls = new Set<string>();
+  const otherCalls = new Set<string>();
   for (const action of manifest.actions) {
+    const reference = declared(`${action.id}@${action.version}`);
+    const risk = RISK_LABELS[action.risk][lang];
+    sentences.push(
+      lang === "it"
+        ? `Azione ${reference}. Rischio dichiarato: ${risk}.`
+        : `Action ${reference}. Declared risk: ${risk}.`,
+    );
     for (const effect of action.effects) {
-      const text = SIDE_EFFECT[effect]?.[lang];
-      if (text === undefined || seen.has(effect)) continue;
-      seen.add(effect);
-      sentences.push(text);
+      const sentence = SIDE_EFFECT[effect]?.[lang];
+      if (sentence) sentences.push(sentence);
     }
+    for (const ref of action.calls) (ref.startsWith("core.") ? coreCalls : otherCalls).add(ref);
   }
-  if (
-    !seen.has("messaging.send") &&
-    manifest.actions.some((action) => action.risk === "customer_message")
-  ) {
-    const text = SIDE_EFFECT["messaging.send"]?.[lang];
-    if (text !== undefined) sentences.push(text);
+  if (coreCalls.size > 0) {
+    const refs = joinList([...coreCalls].map(declared), lang);
+    sentences.push(
+      lang === "it" ? `Chiama le azioni del core ${refs}.` : `Calls core actions ${refs}.`,
+    );
+  }
+  if (otherCalls.size > 0) {
+    const refs = joinList([...otherCalls].map(declared), lang);
+    sentences.push(lang === "it" ? `Chiama le azioni ${refs}.` : `Calls actions ${refs}.`);
+  }
+  for (const view of manifest.ui) {
+    const slot = declared(view.slot);
+    const line = view.lineKind
+      ? lang === "it"
+        ? ` per il tipo di riga ${declared(view.lineKind)}`
+        : ` for line kind ${declared(view.lineKind)}`
+      : "";
+    sentences.push(
+      lang === "it"
+        ? `Aggiunge una vista nello spazio ${slot}${line}.`
+        : `Adds a view to slot ${slot}${line}.`,
+    );
+  }
+  for (const kind of manifest.data.adds.lineKinds) {
+    const key = declared(kind.key);
+    const printable = kind.printable === true;
+    sentences.push(
+      lang === "it"
+        ? `Aggiunge il tipo di riga ${key}${printable ? " (stampabile)" : " (senza stampa dichiarata)"}.`
+        : `Adds line kind ${key}${printable ? " (printable)" : " (no printing declared)"}.`,
+    );
   }
   for (const connector of manifest.connectors) {
     sentences.push(...connectorSentences(connector, lang));
@@ -262,10 +445,37 @@ export function summarize(manifest: SummarySource, lang: SummaryLang): string {
       lang === "it" ? "Applica migrazioni dichiarative." : "Applies declarative migrations.",
     );
   }
-  if (sentences.length === 0) {
-    return lang === "it"
-      ? "Non aggiunge dati e non legge campi."
-      : "Adds no data and reads no fields.";
+  const requires = Object.entries(manifest.requiresCapabilities ?? {});
+  const provides = Object.entries(manifest.providesCapabilities);
+  const capabilities = (entries: [string, string][]) =>
+    joinList(
+      entries.map(
+        ([name, version]) => `${ADDS[lang][name]} (${declared(name)}, ${declared(version)})`,
+      ),
+      lang,
+    );
+  if (manifest.events.emits.length + manifest.events.subscribes.length === 0) {
+    sentences.push(lang === "it" ? "Non invia né riceve eventi." : "Sends and receives no events.");
   }
-  return sentences.join(" ");
+  if (requires.length > 0) {
+    sentences.push(
+      lang === "it"
+        ? `Richiede le funzionalità ${capabilities(requires)}.`
+        : `Requires the capabilities ${capabilities(requires)}.`,
+    );
+  }
+  if (provides.length > 0) {
+    sentences.push(
+      lang === "it"
+        ? `Offre le funzionalità ${capabilities(provides)}.`
+        : `Provides the capabilities ${capabilities(provides)}.`,
+    );
+  }
+  const identity = `${declared(manifest.id)} (${declared(manifest.version)})`;
+  const publisher = declared(manifest.publisher);
+  const header =
+    lang === "it"
+      ? `Il plugin ${identity} dichiara come editore ${publisher}. Il manifesto dichiara quanto segue.`
+      : `Plugin ${identity} lists ${publisher} as its publisher. The manifest declares the following.`;
+  return [header, ...sentences].join(" ");
 }

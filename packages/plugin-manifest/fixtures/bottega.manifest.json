@@ -5,7 +5,7 @@
   "publisher": "example",
   "engines": { "weft": ">=1.2.0 <2.0.0" },
   "requiresCapabilities": { "sales.quotes": "^1", "sales.orders": "^1" },
-  "providesCapabilities": { "bottega.shelves": "1.0" },
+  "providesCapabilities": {},
   "data": {
     "adds": {
       "recordTypes": ["bottega.item", "bottega.visit", "bottega.home_visit"],

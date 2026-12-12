@@ -2,17 +2,20 @@
 
 /**
  * An in-process core for tests. It issues one opaque token and answers calls
- * that present it. It does not apply grants, install a plugin or start a
- * process: those belong to later slices. A plugin test uses the same client
- * the plugin will use against the real core.
+ * that present it. A plugin test uses the same client it will use with the core.
  */
 import { randomUUID, timingSafeEqual } from "node:crypto";
-import type { RpcRequest, RpcResponse, RpcTransport } from "./rpc.ts";
+import { checkManifest, type PluginManifest } from "@weft/plugin-manifest";
+import { createPluginClient, type PluginClient } from "./client.ts";
+import { PluginRpcError, type RpcRequest, type RpcResponse, type RpcTransport } from "./rpc.ts";
+import { checkedRequest, checkedResponse } from "./wire.ts";
 
 export interface TestHarness {
   readonly token: string;
   readonly transport: RpcTransport;
   readonly calls: readonly RpcRequest[];
+  readonly manifest?: PluginManifest;
+  run<T>(handler: (client: PluginClient) => T | Promise<T>): Promise<T>;
 }
 
 function sameToken(left: string, right: string): boolean {
@@ -22,18 +25,43 @@ function sameToken(left: string, right: string): boolean {
   return timingSafeEqual(a, b);
 }
 
+function granted(manifest: PluginManifest, request: RpcRequest): boolean {
+  const { params } = request;
+  if (request.method === "actions.call") {
+    const ref = params.ref;
+    return typeof ref === "string" && manifest.actions.some((action) => action.calls.includes(ref));
+  }
+  const op = request.method === "records.read" ? "read" : params.op;
+  const fields = Array.isArray(params.fields)
+    ? params.fields
+    : Object.keys(params.fields as object);
+  return manifest.data.grants.some(
+    (grant) =>
+      grant.resource === params.resource &&
+      grant.op === op &&
+      "fields" in grant &&
+      fields.every((field) => grant.fields.includes(field)),
+  );
+}
+
 export function createTestHarness(options?: {
-  handle?(request: RpcRequest): unknown | Promise<unknown>;
+  readonly manifest?: unknown;
+  handle?(request: RpcRequest, signal?: AbortSignal): unknown | Promise<unknown>;
 }): TestHarness {
+  const checked =
+    options && Object.hasOwn(options, "manifest") ? checkManifest(options.manifest) : undefined;
+  if (checked && !checked.ok) throw new PluginRpcError("manifest", checked.errors.join("\n"));
   const token = randomUUID();
   const calls: RpcRequest[] = [];
-  const handle = options?.handle ?? (() => ({}));
+  const handle = options?.handle;
   const transport: RpcTransport = {
-    async send(request) {
+    async send(raw, signal) {
+      const request = checkedRequest(raw);
+      const { id } = request;
       calls.push(request);
       if (!sameToken(request.token, token)) {
         const denied: RpcResponse = {
-          id: request.id,
+          id,
           ok: false,
           error: {
             code: "unauthorized",
@@ -42,16 +70,51 @@ export function createTestHarness(options?: {
         };
         return denied;
       }
+      if (checked?.ok && !granted(checked.manifest, request)) {
+        return {
+          id,
+          ok: false,
+          error: { code: "grant", message: "The manifest does not grant this call." },
+        };
+      }
+      if (!handle) {
+        return {
+          id,
+          ok: false,
+          error: { code: "unhandled", message: "Set a fake core handler for this call." },
+        };
+      }
+      let result: unknown;
       try {
-        return { id: request.id, ok: true, result: await handle(request) };
+        result = await handle(request, signal);
       } catch {
         return {
-          id: request.id,
+          id,
           ok: false,
           error: { code: "failed", message: "The test harness rejected the call." },
         };
       }
+      try {
+        return checkedResponse({ id, ok: true, result }, id);
+      } catch (error) {
+        return {
+          id,
+          ok: false,
+          error:
+            error instanceof PluginRpcError
+              ? { code: error.code, message: error.message }
+              : { code: "protocol", message: "The test harness produced an invalid reply." },
+        };
+      }
     },
   };
-  return { token, transport, calls };
+  return {
+    token,
+    transport,
+    calls,
+    ...(checked?.ok ? { manifest: checked.manifest } : {}),
+    async run(handler) {
+      return handler(createPluginClient(transport, token));
+    },
+  };
 }

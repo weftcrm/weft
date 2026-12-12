@@ -1,11 +1,27 @@
 // SPDX-License-Identifier: MIT
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { MAX_ACTION_VERSION, parseActionRef } from "./index.ts";
+import { checkManifestJson, MAX_ACTION_VERSION, parseActionRef, summarize } from "./index.ts";
 import { checkManifest } from "./validate.ts";
 
-const VENDITE_IT = "Aggiunge preventivi e ordini. Legge nome e telefono dei contatti.";
-const VENDITE_EN = "Adds quotes and orders. Reads the name and phone of contacts.";
+const VENDITE_IT = [
+  'Il plugin "com.weft.vendite" ("0.1.0") dichiara come editore "weft". Il manifesto dichiara quanto segue.',
+  "Aggiunge preventivi e ordini. Legge nome e telefono dei contatti.",
+  "Crea preventivi con il riferimento al contatto e le righe.",
+  'Quando emette l\'evento di bozza del preventivo ("sales.quote.drafted@1") invia il riferimento al preventivo.',
+  'Azione "sales.quote.draft@1". Rischio dichiarato: modifica dei dati interni.',
+  'Dichiara azioni che scrivono record. Chiama le azioni del core "core.contact.read@1".',
+  'Offre le funzionalità preventivi ("sales.quotes", "1") e ordini ("sales.orders", "1").',
+].join(" ");
+const VENDITE_EN = [
+  'Plugin "com.weft.vendite" ("0.1.0") lists "weft" as its publisher. The manifest declares the following.',
+  "Adds quotes and orders. Reads the name and phone of contacts.",
+  "Creates quotes with access to contact reference and line items.",
+  'When it emits the quote drafted event ("sales.quote.drafted@1"), sends quote reference.',
+  'Action "sales.quote.draft@1". Declared risk: changing internal data.',
+  'Declares actions that write records. Calls core actions "core.contact.read@1".',
+  'Provides the capabilities quotes ("sales.quotes", "1") and orders ("sales.orders", "1").',
+].join(" ");
 
 function card(patch: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -35,6 +51,8 @@ describe("checkManifest", () => {
     if (!result.ok) return;
     expect(result.summary.it).toBe(VENDITE_IT);
     expect(result.summary.en).toBe(VENDITE_EN);
+    expect(summarize(result.manifest, "it")).toBe(VENDITE_IT);
+    expect(() => summarize(raw as typeof result.manifest, "it")).toThrow(TypeError);
     expect(result.manifest.actions[0]?.calls).toEqual(["core.contact.read@1"]);
   });
 
@@ -47,7 +65,7 @@ describe("checkManifest", () => {
     const result = checkManifest(card({ data }));
     expect(result.ok).toBe(false);
     if (result.ok) return;
-    expect(result.errors.some((error) => error.includes('"*" is not a field'))).toBe(true);
+    expect(result.issues).toEqual([{ code: "pattern", path: "manifest.data.grants[0].fields[0]" }]);
 
     const nested = checkManifest(
       card({
@@ -60,7 +78,7 @@ describe("checkManifest", () => {
     );
     expect(nested.ok).toBe(false);
     if (nested.ok) return;
-    expect(nested.errors.some((error) => error.includes('"*" is not a field'))).toBe(true);
+    expect(nested.issues).toEqual(result.issues);
   });
 
   it("keeps one grant per operation", () => {
@@ -78,7 +96,7 @@ describe("checkManifest", () => {
     );
     expect(twice.ok).toBe(false);
     if (twice.ok) return;
-    expect(twice.errors.some((error) => error.includes("one grant per operation"))).toBe(true);
+    expect(twice.issues).toEqual([{ code: "duplicate_grant", path: "manifest.data.grants[1]" }]);
 
     const split = checkManifest(
       card({
@@ -104,6 +122,7 @@ describe("checkManifest", () => {
     const result = checkManifest(
       card({
         data: {
+          adds: { lineKinds: [{ key: "bottega.shelf", schema: "./line.json" }] },
           grants: [
             {
               resource: "sales.quote",
@@ -129,7 +148,9 @@ describe("checkManifest", () => {
     const byPlugin = checkManifest(card({ requiresCapabilities: { "com.weft.vendite": "^1" } }));
     expect(byPlugin.ok).toBe(false);
     if (byPlugin.ok) return;
-    expect(byPlugin.errors.some((error) => error.includes("not the plugin id"))).toBe(true);
+    expect(byPlugin.issues).toEqual([
+      { code: "capability", path: 'manifest.requiresCapabilities["com.weft.vendite"]' },
+    ]);
 
     const byName = checkManifest(
       card({ requiresCapabilities: { "sales.quotes": "^1", "sales.orders": "^1" } }),
@@ -182,7 +203,7 @@ describe("checkManifest", () => {
     );
     expect(rejected.ok).toBe(false);
     if (rejected.ok) return;
-    expect(rejected.errors.some((error) => error.includes('"<id>@<version>"'))).toBe(true);
+    expect(rejected.issues).toEqual([{ code: "pattern", path: "manifest.actions[0].calls[0]" }]);
   });
 
   it("accepts the fictional Bottega card when the view is declarative", () => {
@@ -191,40 +212,52 @@ describe("checkManifest", () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     const italian = [
-      "Aggiunge bottega.item, bottega.visit e bottega.home_visit.",
-      "Legge nome, telefono e relations dei contatti.",
-      "Legge lines, number e contact_id di sales.quote.",
-      "Scrive lines[kind=bottega.shelf].ext di sales.quote.",
+      'Il plugin "com.example.bottega" ("1.0.0") dichiara come editore "example". Il manifesto dichiara quanto segue.',
+      'Aggiunge "bottega.item", "bottega.visit" e "bottega.home_visit".',
+      'Legge nome, numeri di telefono e "relations" dei contatti.',
+      'Legge righe, "number" e riferimento al contatto dei preventivi.',
+      'Scrive "lines[kind=bottega.shelf].ext" dei preventivi.',
       "Crea file del plugin.",
       "Legge i file del plugin.",
-      "Cerca bottega.visit.",
-      "Quando arriva sales.quote.accepted riceve quote_id e contact_id.",
-      "Quando emette bottega.visit.completed invia visit_id e contact_id.",
+      'Cerca "bottega.visit".',
+      'Quando arriva "sales.quote.accepted@1" riceve il riferimento al preventivo e il riferimento al contatto.',
+      'Quando emette "bottega.visit.completed@1" invia "visit_id" e il riferimento al contatto.',
+      'Azione "bottega.item.count@1". Rischio dichiarato: lettura.',
+      'Azione "bottega.visit.send_note@1". Rischio dichiarato: invio di messaggi ai clienti.',
       "Può mandare messaggi ai clienti.",
+      'Aggiunge una vista nello spazio "contact.detail.tab".',
+      'Aggiunge il tipo di riga "bottega.shelf" (stampabile).',
       "Chiama POST su un indirizzo scelto all'installazione.",
-      "Può raggiungere /v1/items.",
+      'Può raggiungere "/v1/items".',
       "Usa una credenziale tenuta dal core.",
-      "Esegue evening_reminders con orario 0 16 * * *, nel fuso del sito.",
-      "Se manca l'orario, salta.",
+      'Esegue "evening_reminders" alle 16:00 ogni giorno, nel fuso del sito.',
+      "Un'esecuzione saltata non viene recuperata.",
       "Applica migrazioni dichiarative.",
+      'Richiede le funzionalità preventivi ("sales.quotes", "^1") e ordini ("sales.orders", "^1").',
     ];
     const english = [
-      "Adds bottega.item, bottega.visit and bottega.home_visit.",
-      "Reads the name, phone and relations of contacts.",
-      "Reads the lines, number and contact_id of sales.quote.",
-      "Writes the lines[kind=bottega.shelf].ext of sales.quote.",
+      'Plugin "com.example.bottega" ("1.0.0") lists "example" as its publisher. The manifest declares the following.',
+      'Adds "bottega.item", "bottega.visit" and "bottega.home_visit".',
+      'Reads the name, phone numbers and "relations" of contacts.',
+      'Reads the line items, "number" and contact reference of quotes.',
+      'Writes the "lines[kind=bottega.shelf].ext" of quotes.',
       "Creates the plugin's files.",
       "Reads the plugin's files.",
-      "Searches bottega.visit.",
-      "When sales.quote.accepted arrives, receives quote_id and contact_id.",
-      "When it emits bottega.visit.completed, sends visit_id and contact_id.",
+      'Searches "bottega.visit".',
+      'When "sales.quote.accepted@1" arrives, receives quote reference and contact reference.',
+      'When it emits "bottega.visit.completed@1", sends "visit_id" and contact reference.',
+      'Action "bottega.item.count@1". Declared risk: reading.',
+      'Action "bottega.visit.send_note@1". Declared risk: customer messages.',
       "Can send messages to customers.",
+      'Adds a view to slot "contact.detail.tab".',
+      'Adds line kind "bottega.shelf" (printable).',
       "Calls POST on an address chosen at installation.",
-      "May reach /v1/items.",
+      'May reach "/v1/items".',
       "Uses a credential held by the core.",
-      "Runs evening_reminders on schedule 0 16 * * *, in the site's time zone.",
+      'Runs "evening_reminders" at 16:00 every day, in the site\'s time zone.',
       "A missed run is skipped.",
       "Applies declarative migrations.",
+      'Requires the capabilities quotes ("sales.quotes", "^1") and orders ("sales.orders", "^1").',
     ];
     expect(result.summary.it).toBe(italian.join(" "));
     expect(result.summary.en).toBe(english.join(" "));
@@ -237,8 +270,8 @@ describe("checkManifest", () => {
     const changed = checkManifest(other);
     expect(changed.ok).toBe(true);
     if (!changed.ok) return;
-    expect(changed.summary.it).toContain("Può raggiungere /v1/orders.");
-    expect(changed.summary.en).toContain("May reach /v1/orders.");
+    expect(changed.summary.it).toContain('Può raggiungere "/v1/orders".');
+    expect(changed.summary.en).toContain('May reach "/v1/orders".');
     expect(changed.summary.it).not.toContain("/v1/items");
     expect(changed.summary.en).not.toContain("/v1/items");
     expect(changed.summary.it).not.toContain("catalog_token");
@@ -253,7 +286,7 @@ describe("checkManifest", () => {
         providesCapabilities: {},
         data: {
           adds: { recordTypes: ["sales.quote"] },
-          grants: [],
+          grants: [{ resource: "core.contact", op: "read", fields: ["name"] }],
           export: true,
           search: ["core.contact"],
         },
@@ -282,10 +315,13 @@ describe("checkManifest", () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     const italian = [
+      'Il plugin "com.weft.vendite" ("0.1.0") dichiara come editore "weft". Il manifesto dichiara quanto segue.',
       "Aggiunge preventivi.",
+      "Legge nome dei contatti.",
       "Esporta dati.",
       "Cerca i contatti.",
-      "Quando arriva sales.quote.accepted riceve quote_id e contact_id.",
+      'Quando arriva "sales.quote.accepted@1" riceve il riferimento al preventivo e il riferimento al contatto.',
+      'Azione "sales.payment.charge@1". Rischio dichiarato: denaro o effetti esterni ad alto rischio.',
       "Può cancellare record.",
       "Può mandare messaggi ai clienti.",
       "Può cambiare i prezzi.",
@@ -294,10 +330,13 @@ describe("checkManifest", () => {
       "Può chiamare un servizio esterno.",
     ];
     const english = [
+      'Plugin "com.weft.vendite" ("0.1.0") lists "weft" as its publisher. The manifest declares the following.',
       "Adds quotes.",
+      "Reads the name of contacts.",
       "Exports data.",
       "Searches contacts.",
-      "When sales.quote.accepted arrives, receives quote_id and contact_id.",
+      'When "sales.quote.accepted@1" arrives, receives quote reference and contact reference.',
+      'Action "sales.payment.charge@1". Declared risk: money or high-risk external effects.',
       "Can delete records.",
       "Can send messages to customers.",
       "Can change prices.",
@@ -309,6 +348,8 @@ describe("checkManifest", () => {
     for (const sentence of english) expect(result.summary.en).toContain(sentence);
     expect(result.summary.it).toBe(italian.join(" "));
     expect(result.summary.en).toBe(english.join(" "));
+    expect(result.summary.en).not.toContain("Requests no write grants");
+    expect(result.summary.it).not.toContain("Nessun permesso di scrittura");
 
     const byRisk = checkManifest(
       card({
@@ -324,8 +365,8 @@ describe("checkManifest", () => {
     );
     expect(byRisk.ok).toBe(true);
     if (!byRisk.ok) return;
-    expect(byRisk.summary.it).toContain("Può mandare messaggi ai clienti.");
-    expect(byRisk.summary.en).toContain("Can send messages to customers.");
+    expect(byRisk.summary.it).toContain("Rischio dichiarato: invio di messaggi ai clienti.");
+    expect(byRisk.summary.en).toContain("Declared risk: customer messages.");
     expect(byRisk.summary.it).not.toContain("cancellare record");
   });
 
@@ -337,7 +378,7 @@ describe("checkManifest", () => {
     );
     expect(framed.ok).toBe(false);
     if (framed.ok) return;
-    expect(framed.errors.some((error) => error.includes("framed UI is not admitted"))).toBe(true);
+    expect(framed.issues).toEqual([{ code: "value", path: "manifest.ui[0].kind" }]);
 
     const extra = checkManifest({ ...card(), theme: "dark" });
     expect(extra.ok).toBe(false);
@@ -359,4 +400,249 @@ describe("checkManifest", () => {
     expect(called).toBe(false);
     expect(sneaky.ok).toBe(false);
   });
+});
+
+describe("checkManifestJson", () => {
+  it("bounds UTF-8 text and nesting and refuses duplicate JSON keys", () => {
+    const raw = JSON.stringify(card());
+    expect(checkManifestJson(raw.padEnd(65_536)).ok).toBe(true);
+    expect(checkManifestJson(raw.padEnd(65_537))).toMatchObject({
+      issues: [{ code: "size", path: "manifest" }],
+    });
+    const prefix = ' "';
+    const utf8 = `${prefix + "é".repeat(32_766)}" `;
+    expect(Buffer.byteLength(utf8)).toBe(65_536);
+    expect(checkManifestJson(utf8)).toMatchObject({ issues: [{ code: "type", path: "manifest" }] });
+    expect(checkManifestJson(`${utf8} `)).toMatchObject({ issues: [{ code: "size" }] });
+    const nest = (depth: number) => `${"[".repeat(depth)}0${"]".repeat(depth)}`;
+    expect(checkManifestJson(nest(8))).toMatchObject({ issues: [{ code: "type" }] });
+    expect(checkManifestJson(nest(9))).toMatchObject({ issues: [{ code: "depth" }] });
+    expect(
+      checkManifestJson(raw.replace('"format":2', '"format":1,"f\\u006frmat":2')),
+    ).toMatchObject({
+      issues: [{ code: "duplicate_key", path: "manifest" }],
+    });
+    expect(checkManifestJson('{"a":"\\"{]}","b":{"a":"x"}}')).toMatchObject({
+      issues: [{ code: "unknown_property", path: "manifest" }],
+    });
+    expect(checkManifestJson('{"a":"unclosed')).toMatchObject({ issues: [{ code: "json" }] });
+  });
+
+  it("does not execute proxies, accessors or inherited data", () => {
+    const trap = () => {
+      throw new Error("untrusted code ran");
+    };
+    const raw = card();
+    const objectProxy = new Proxy(raw, {
+      ownKeys: trap,
+      getPrototypeOf: trap,
+      getOwnPropertyDescriptor: trap,
+    });
+    expect(checkManifest(objectProxy)).toMatchObject({
+      issues: [{ code: "plain_value", path: "manifest" }],
+    });
+    const extraArrayKeys = Object.assign(
+      [{ id: "test.action", version: 1, risk: "read", effects: [] }],
+      { extra: true },
+    );
+    expect(checkManifest(card({ actions: extraArrayKeys }))).toMatchObject({
+      issues: [{ code: "plain_value", path: "manifest.actions" }],
+    });
+    const proxy = Proxy.revocable([], {});
+    proxy.revoke();
+    expect(checkManifest(card({ actions: proxy.proxy }))).toMatchObject({
+      issues: [{ code: "plain_value", path: "manifest.actions" }],
+    });
+    const array = Object.defineProperty([{}], "0", { get: trap });
+    expect(checkManifest(card({ actions: array }))).toMatchObject({
+      issues: [{ code: "plain_value", path: "manifest.actions[0]" }],
+    });
+    expect(checkManifest(Object.create(card()))).toMatchObject({
+      issues: [{ code: "plain_value", path: "manifest" }],
+    });
+    expect(checkManifest(card({ actions: Array(4_294_967_295) }))).toMatchObject({
+      issues: [{ code: "length", path: "manifest.actions" }],
+    });
+    expect(checkManifest(card({ "\u001b[31m": true }))).toMatchObject({
+      errors: ["[unknown_property] manifest: Unknown property."],
+    });
+  });
+});
+
+it("returns a deeply frozen manifest independent of the caller's card", () => {
+  const raw = JSON.parse(readFileSync("fixtures/vendite.manifest.json", "utf8"));
+  const result = checkManifest(raw);
+  if (!result.ok) throw new Error("Vendite fixture refused");
+  raw.data.grants[0].fields[0] = "changed";
+  expect(result.manifest.data.grants[0]).toMatchObject({ fields: ["name", "phone"] });
+  for (const value of [
+    result.manifest,
+    result.manifest.data,
+    result.manifest.data.grants,
+    result.manifest.data.grants[0],
+    result.manifest.actions[0]?.calls,
+  ])
+    expect(Object.isFrozen(value)).toBe(true);
+  expect(Reflect.set(result.manifest.data, "export", true)).toBe(false);
+});
+
+it("explains risky actions, distinct versioned calls and the line kind of a view", () => {
+  const result = checkManifest(
+    card({
+      data: {
+        adds: { lineKinds: [{ key: "test.line", schema: "./line.json", printable: false }] },
+        grants: [{ resource: "core.contact", op: "read", fields: ["name"] }],
+        export: false,
+        search: [],
+      },
+      actions: [
+        {
+          id: "test.prepare",
+          version: 1,
+          risk: "money",
+          effects: [],
+          calls: ["core.contact.deleted@1"],
+        },
+        {
+          id: "test.charge",
+          version: 2,
+          risk: "money",
+          effects: ["payments.charge"],
+          calls: ["core.contact.deleted@1", "core.contact.read@1"],
+        },
+      ],
+      ui: [
+        {
+          slot: "contact.detail.tab",
+          kind: "declarative",
+          view: "./view.json",
+          lineKind: "test.line",
+        },
+      ],
+    }),
+  );
+  if (!result.ok) throw new Error("Risk summary card refused");
+  expect(result.summary.it).toContain(
+    'Azione "test.prepare@1". Rischio dichiarato: denaro o effetti esterni ad alto rischio.',
+  );
+  expect(result.summary.en).toContain(
+    'Action "test.charge@2". Declared risk: money or high-risk external effects.',
+  );
+  expect(result.summary.it.match(/core\.contact\.deleted@1/g)).toHaveLength(1);
+  expect(result.summary.en).toContain(
+    'Calls core actions "core.contact.deleted@1" and "core.contact.read@1".',
+  );
+  expect(result.summary.it).toContain(
+    'Aggiunge una vista nello spazio "contact.detail.tab" per il tipo di riga "test.line".',
+  );
+  expect(result.summary.en).toContain('Adds line kind "test.line" (no printing declared).');
+  expect(result.summary.en).toContain("Can charge a payment.");
+  expect(result.summary.en).not.toContain("Requests no write grants");
+});
+
+it("labels only core-prefixed calls as core actions", () => {
+  const result = checkManifest(
+    card({
+      actions: [
+        {
+          id: "test.availability",
+          version: 1,
+          risk: "read",
+          effects: [],
+          calls: ["core.contact.read@1", "sales.quote.approve@2"],
+        },
+      ],
+    }),
+  );
+  if (!result.ok) throw new Error("Action reference card refused");
+  expect(result.summary.en).toContain(
+    'Calls core actions "core.contact.read@1". Calls actions "sales.quote.approve@2".',
+  );
+  expect(result.summary.it).toContain(
+    'Chiama le azioni del core "core.contact.read@1". Chiama le azioni "sales.quote.approve@2".',
+  );
+});
+
+it("spells out repeating weekdays and months and skips missing calendar dates", () => {
+  for (const [schedule, en, it] of [
+    ["0 3 * 6 *", "at 03:00 every day in June", "alle 03:00 ogni giorno a giugno"],
+    ["0 3 * * 1", "at 03:00 every Monday", "alle 03:00 ogni lunedì"],
+    [
+      "* 3 * * *",
+      "every minute from 03:00 to 03:59 every day",
+      "ogni minuto dalle 03:00 alle 03:59 ogni giorno",
+    ],
+    [
+      "0 3 31 * *",
+      "at 03:00 on day 31 of the month when that date exists",
+      "alle 03:00 il giorno 31 del mese quando quella data esiste",
+    ],
+    [
+      "0 3 29 2 *",
+      "at 03:00 on day 29 of the month in February when that date exists",
+      "alle 03:00 il giorno 29 del mese a febbraio quando quella data esiste",
+    ],
+  ] as const) {
+    const result = checkManifest(
+      card({
+        jobs: [{ id: "reminder", schedule, timezone: "site", misfire: "skip" }],
+      }),
+    );
+    if (!result.ok) throw new Error(`Schedule refused: ${schedule}`);
+    expect(result.summary.en).toContain(`Runs "reminder" ${en}, in the site's time zone.`);
+    expect(result.summary.it).toContain(`Esegue "reminder" ${it}, nel fuso del sito.`);
+  }
+});
+
+it("describes declared host syntax separately from network checks", () => {
+  for (const baseUrl of [
+    "https://127.0.0.1.example.test",
+    "https://device.example.lan",
+    "https://xn--bcher-kva.example.test",
+  ]) {
+    const result = checkManifest(
+      card({
+        connectors: [
+          {
+            id: "feed",
+            baseUrl,
+            methods: ["GET"],
+            paths: ["/items"],
+            secretRef: "ref",
+            maxBodyKb: 1,
+          },
+        ],
+      }),
+    );
+    if (!result.ok) throw new Error("Syntactically valid host refused");
+    expect(result.summary.it).toContain(
+      `Chiama GET su "${baseUrl}". Il manifesto dichiara il nome host. Una connessione richiede una verifica separata degli indirizzi di rete.`,
+    );
+    expect(result.summary.en).toContain(
+      `Calls GET on "${baseUrl}". The manifest declares the host name. A connection requires a separate network address check.`,
+    );
+  }
+});
+
+it("keeps all effects alongside each action's declared risk", () => {
+  const result = checkManifest(
+    card({
+      actions: [
+        { id: "test.remove", version: 1, risk: "delete", effects: ["messaging.send"] },
+        {
+          id: "test.reprice",
+          version: 1,
+          risk: "pricing",
+          effects: ["messaging.send", "records.delete", "sales.price.set"],
+        },
+      ],
+    }),
+  );
+  if (!result.ok) throw new Error("Mixed risk card refused");
+  expect(result.summary.en).toContain(
+    'Action "test.remove@1". Declared risk: deletion. Can send messages to customers. Action "test.reprice@1". Declared risk: price changes. Can send messages to customers. Can delete records. Can change prices.',
+  );
+  expect(result.summary.it).toContain(
+    'Azione "test.remove@1". Rischio dichiarato: cancellazione. Può mandare messaggi ai clienti. Azione "test.reprice@1". Rischio dichiarato: modifica dei prezzi. Può mandare messaggi ai clienti. Può cancellare record. Può cambiare i prezzi.',
+  );
 });

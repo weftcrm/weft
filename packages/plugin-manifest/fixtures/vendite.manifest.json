@@ -13,7 +13,10 @@
     "adds": {
       "recordTypes": ["sales.quote", "sales.order"]
     },
-    "grants": [{ "resource": "core.contact", "op": "read", "fields": ["name", "phone"] }],
+    "grants": [
+      { "resource": "core.contact", "op": "read", "fields": ["name", "phone"] },
+      { "resource": "sales.quote", "op": "create", "fields": ["contact_id", "lines"] }
+    ],
     "export": false,
     "search": []
   },
@@ -25,5 +28,8 @@
       "effects": ["records.write"],
       "calls": ["core.contact.read@1"]
     }
-  ]
+  ],
+  "events": {
+    "emits": [{ "id": "sales.quote.drafted", "version": 1, "fields": ["quote_id"] }]
+  }
 }

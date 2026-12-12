@@ -5,12 +5,17 @@
  * `weft plugin check` is `src/cli.ts`.
  */
 export { type ActionRef, actionRef, parseActionRef } from "./action-ref.ts";
+export { formatManifestIssue, type ManifestErrorCode, type ManifestIssue } from "./errors.ts";
+export { checkManifestJson, MAX_MANIFEST_BYTES, MAX_MANIFEST_DEPTH } from "./json.ts";
 export {
+  CAPABILITIES,
   CAPABILITY_PATTERN,
+  type CapabilityName,
   EFFECTS,
   type EffectName,
   FIELD_PATH_PATTERN,
   isCapabilityName,
+  isDottedName,
   isFieldPath,
   MANIFEST_OPS,
   MAX_ACTION_VERSION,

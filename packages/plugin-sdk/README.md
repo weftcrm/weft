@@ -8,11 +8,15 @@ Methods:
 
 - `records.read` — one resource, one record, the fields named in the call
 - `records.write` — `create` or `update`, with the fields named in the call
-- `actions.call` — a core action named `<id>@<version>`, the same form as S03
+- `actions.call` — an action named `<id>@<version>`, the same form as S03
 
-`createTestHarness` is an in-process core for tests. It issues one token and answers calls that present it. It does not install a plugin, render a view or check grants.
+The card can declare a delete grant for the future host. This SDK has no direct record delete method.
 
-The manifest schema lives in `@weft/plugin-manifest`. The view blocks live in `@weft/plugin-ui`.
+The caller supplies the transport and token. Requests and replies are plain JSON, up to 64 KiB each and 16 levels below the root. The client allows 5 seconds for a call by default. Set `timeoutMs` from 1 to 30,000 ms and use the abort signal passed to `transport.send(request, signal)` to stop transport work after a timeout.
+
+The harness is available only through `@weft/plugin-sdk/testing`. With a manifest, it validates the card and checks the resource, operation and every field for a record call. It checks the exact versioned action against the card's `calls` lists. Omit the manifest for transport-only tests. An admitted request still needs an explicit `handle` callback to supply its fictional core reply. Use `harness.run(handler)` to give the plugin a client and assert the result or inspect `harness.calls`. The live core checks the current actor, record and target permissions.
+
+The view blocks live in `@weft/plugin-ui`. See the [plugin developer guide](../../docs/site/content/docs/developers/plugins.mdx).
 
 ## Licence boundary
 

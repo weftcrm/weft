@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: MIT
+
+const messages = {
+  required: { en: "Required property.", it: "Proprietà obbligatoria." },
+  unknown_property: { en: "Unknown property.", it: "Proprietà sconosciuta." },
+  plain_value: { en: "Expected plain JSON data.", it: "Sono richiesti dati JSON semplici." },
+  type: { en: "Wrong JSON type.", it: "Tipo JSON errato." },
+  length: { en: "Length outside the allowed limits.", it: "Lunghezza fuori dai limiti ammessi." },
+  value: {
+    en: "Value outside the allowed set or range.",
+    it: "Valore fuori dall'insieme o intervallo ammesso.",
+  },
+  pattern: {
+    en: "Invalid format. Use explicit names and values without wildcards.",
+    it: "Formato non valido. Usa nomi e valori espliciti, senza caratteri jolly.",
+  },
+  capability: {
+    en: "Use a capability name from the registry.",
+    it: "Usa un nome di funzionalità dal registro.",
+  },
+  duplicate: { en: "Duplicate entry.", it: "Voce duplicata." },
+  duplicate_grant: {
+    en: "Declare one grant per resource and operation.",
+    it: "Dichiara un permesso per risorsa e operazione.",
+  },
+  duplicate_key: { en: "Duplicate JSON property.", it: "Proprietà JSON duplicata." },
+  risk: {
+    en: "Declare a risk at least as high as every effect.",
+    it: "Dichiara un rischio almeno pari a quello di ogni effetto.",
+  },
+  schedule: {
+    en: "Use a possible date and restrict either day of month or day of week.",
+    it: "Usa una data possibile e limita il giorno del mese oppure il giorno della settimana.",
+  },
+  version_range: {
+    en: "Use increasing bounds that contain a release version.",
+    it: "Usa limiti crescenti che contengano una versione di rilascio.",
+  },
+  reference: {
+    en: "Declare the referenced line kind, record type or read grant.",
+    it: "Dichiara il tipo di riga o record, oppure il permesso di lettura indicato.",
+  },
+  file: { en: "Cannot read the manifest file.", it: "Impossibile leggere il file manifesto." },
+  file_type: { en: "Use a regular manifest file.", it: "Usa un file manifesto regolare." },
+  file_path: {
+    en: "Use a manifest path without parent traversal.",
+    it: "Usa un percorso senza risalire alle cartelle superiori.",
+  },
+  file_symlink: {
+    en: "Use the real path to the manifest. Symbolic links are refused, including in parent directories.",
+    it: "Usa il percorso reale del manifesto. I collegamenti simbolici sono rifiutati anche nelle cartelle superiori.",
+  },
+  file_missing: {
+    en: "The manifest or a parent directory does not exist.",
+    it: "Il manifesto o una cartella superiore non esiste.",
+  },
+  file_access: {
+    en: "Permission to read the manifest was denied.",
+    it: "Permesso di lettura del manifesto negato.",
+  },
+  file_platform: {
+    en: "Manifest file checks require macOS or Linux.",
+    it: "Il controllo dei file manifesto richiede macOS o Linux.",
+  },
+  size: { en: "The manifest exceeds 64 KiB.", it: "Il manifesto supera 64 KiB." },
+  depth: {
+    en: "The manifest is nested too deeply.",
+    it: "Il manifesto contiene troppi livelli di annidamento.",
+  },
+  json: {
+    en: "The manifest is not JSON encoded as UTF-8.",
+    it: "Il manifesto non è JSON in UTF-8.",
+  },
+} as const;
+
+export type ManifestErrorCode = keyof typeof messages;
+export interface ManifestIssue {
+  readonly code: ManifestErrorCode;
+  readonly path: string;
+}
+
+export function formatManifestIssue(issue: ManifestIssue, lang: "en" | "it"): string {
+  return `[${issue.code}] ${issue.path}: ${messages[issue.code][lang]}`;
+}

@@ -21,7 +21,7 @@ export interface ActionRef {
 }
 
 export function parseActionRef(ref: unknown): ActionRef | undefined {
-  if (typeof ref !== "string") return undefined;
+  if (typeof ref !== "string" || ref.length > MAX_NAME_LENGTH + 11) return undefined;
   const match = REF.exec(ref);
   const id = match?.[1];
   const versionText = match?.[2];
