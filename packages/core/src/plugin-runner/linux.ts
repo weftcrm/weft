@@ -230,10 +230,20 @@ export async function verifyContainer(name: string, limits: Limits): Promise<voi
 
 export async function killGroup(group: string): Promise<void> {
   try {
-    await writeFile(join(group, "cgroup.kill"), "1");
+    const kill = await open(join(group, "cgroup.kill"), constants.O_WRONLY);
+    try {
+      await kill.writeFile("1");
+    } finally {
+      await kill.close();
+    }
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    if (!goneGroup(error)) throw error;
   }
+}
+
+function goneGroup(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException).code;
+  return code === "ENOENT" || code === "ENODEV";
 }
 
 export async function cleanContainer(name: string): Promise<void> {
@@ -247,7 +257,7 @@ export async function cleanContainer(name: string): Promise<void> {
     try {
       if ((await file(scope, "cgroup.events")).includes("populated 0")) return;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+      if (goneGroup(error)) return;
       throw error;
     }
     await new Promise((resolve) => setTimeout(resolve, 25));

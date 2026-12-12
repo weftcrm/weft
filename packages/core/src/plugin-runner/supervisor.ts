@@ -168,13 +168,18 @@ export async function startEngineeringSupervisor(config: EngineeringRunnerConfig
       finish.abort();
       signal.removeEventListener("abort", terminate);
       broker.stdin.end();
-      await Promise.race([exited, sleep(1_500, undefined, { ref: false })]);
-      broker.kill("SIGKILL");
-      try {
-        await killGroup(`/sys/fs/cgroup/system.slice/${name}-broker.scope`);
-      } catch {
-        unhealthy = true;
-        outcome = "cleanup_failed";
+      const brokerClosed = await Promise.race([
+        exited.then(() => true),
+        sleep(1_500, false, { ref: false }),
+      ]);
+      if (!brokerClosed) {
+        broker.kill("SIGKILL");
+        try {
+          await killGroup(`/sys/fs/cgroup/system.slice/${name}-broker.scope`);
+        } catch {
+          unhealthy = true;
+          outcome = "cleanup_failed";
+        }
       }
       await exited;
       try {
