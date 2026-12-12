@@ -252,7 +252,7 @@ In the SVGs the text is converted to outlines, so they render the same without t
 
 ## 7. Company theme
 
-An administrator can change the look for the whole company in _Settings → Company appearance_.
+A person with the Owner role can change the look for the whole company in _Settings → Company appearance_. For now only the Owner role changes it; a separate right that the owner can give to other roles may come later.
 
 ### What a company may change
 
