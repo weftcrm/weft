@@ -3053,6 +3053,7 @@ test("renders bilingual contact tabs with keyboard access and drops Saluti on ca
     await expectAt(manager, /pluginAnswer=installed/);
     const text = `<b>${"x".repeat(249)}</b>`;
     const tallText = "a\u030D\u030D\u030D";
+    const previewTitle = "Anteprima بِسْمِ སྒྱུ";
     const [view] = saluti.ui;
     if (!view) throw new Error("Missing Saluti view fixture");
     const extra = {
@@ -3063,7 +3064,7 @@ test("renders bilingual contact tabs with keyboard access and drops Saluti on ca
           ...view,
           content: {
             ...view.content,
-            title: { en: "Preview", it: "Anteprima" },
+            title: { en: "Preview", it: previewTitle },
             blocks: [
               {
                 ...view.content.blocks[0],
@@ -3113,13 +3114,58 @@ test("renders bilingual contact tabs with keyboard access and drops Saluti on ca
 
     await tab.focus();
     await tab.press("ArrowRight");
-    const preview = page.getByRole("tab", { name: "Anteprima", exact: true });
+    const preview = page.getByRole("tab", { name: previewTitle, exact: true });
     await expect(preview).toBeFocused();
     await expect(preview).toHaveAttribute("aria-selected", "true");
     expect(await preview.evaluate((button) => getComputedStyle(button).boxShadow !== "none")).toBe(
       true,
     );
-    const sample = page.getByRole("tabpanel", { name: "Anteprima", exact: true });
+    const label = preview.locator("bdi");
+    await expect(label).toHaveText(previewTitle);
+    await expect(label).toHaveCSS("overflow-clip-margin", "4px");
+    const labelClip = await label.evaluate(async (element) => {
+      await document.fonts.ready;
+      const marker = document.createElement("span");
+      marker.setAttribute("aria-hidden", "true");
+      marker.dataset.clipProbe = "";
+      // The marker needs the clip margin even if the device's fallback
+      // font happens to fit both scripts in the original line box.
+      marker.style.cssText =
+        "position:absolute;top:100%;left:2px;width:2px;height:2px;background:magenta";
+      element.style.position = "relative";
+      element.append(marker);
+      const rect = element.getBoundingClientRect();
+      return {
+        x: Math.floor(rect.left),
+        y: Math.floor(rect.top) - 6,
+        width: Math.ceil(rect.width),
+        height: Math.ceil(rect.height) + 12,
+      };
+    });
+    try {
+      const withMargin = await page.screenshot({ clip: labelClip, scale: "css" });
+      await label.evaluate((element) => {
+        element.style.overflow = "visible";
+      });
+      const unclipped = await page.screenshot({ clip: labelClip, scale: "css" });
+      expect(withMargin.equals(unclipped)).toBe(true);
+
+      await label.evaluate((element) => {
+        element.style.removeProperty("overflow");
+        element.style.overflowClipMargin = "0px";
+      });
+      const withoutMargin = await page.screenshot({ clip: labelClip, scale: "css" });
+      expect(withoutMargin.equals(unclipped)).toBe(false);
+    } finally {
+      await label.evaluate((element) => {
+        element.querySelector("[data-clip-probe]")?.remove();
+        element.style.removeProperty("position");
+        element.style.removeProperty("overflow");
+        element.style.removeProperty("overflow-clip-margin");
+      });
+    }
+
+    const sample = page.getByRole("tabpanel", { name: previewTitle, exact: true });
     await expect(sample.getByText(text, { exact: true })).toBeVisible();
     await expect(sample.locator("b")).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);

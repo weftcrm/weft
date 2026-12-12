@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
+import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { parseBlock, VIEW_CONTENT_SCHEMA, VIEW_LIMITS } from "@weft/plugin-ui";
 import type { AnySchema } from "ajv";
 import Ajv2020 from "ajv/dist/2020";
@@ -11,6 +13,16 @@ import { checkManifest, checkManifestView } from "./validate.ts";
 
 const ajv = new Ajv2020({ allErrors: true, strict: true });
 const validate = ajv.compile(MANIFEST_SCHEMA as AnySchema);
+
+it("rebuilds the view character table from the pinned Unicode 17.0.0 extract", () => {
+  const kit = join("..", "plugin-ui");
+  const generated = execFileSync(
+    "node",
+    ["tools/generate-view-characters.mjs", "--snapshot", "tools/ucd-17.0.0.txt"],
+    { cwd: kit, encoding: "utf8" },
+  );
+  expect(generated).toBe(readFileSync(join(kit, "src", "view-characters.ts"), "utf8"));
+});
 
 function greeting(component = "list") {
   return {

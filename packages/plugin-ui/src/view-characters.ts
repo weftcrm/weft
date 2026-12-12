@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
-// Unicode 17.0 code point ranges for declarative view text.
+// Generated from Unicode 17.0.0 UCD data at https://www.unicode.org/Public/17.0.0/ucd/
+// Inputs: DerivedGeneralCategory.txt, DerivedCoreProperties.txt and PropList.txt.
+// See UNICODE-LICENSE.txt at the package root and tools/generate-view-characters.mjs.
 // VISIBLE is L, N, P or S. MARK is M. SPACE is Zs. Each set excludes
 // Default_Ignorable_Code_Point and U+2800. MARK keeps Variation_Selector.
 // The sets exclude unassigned code points until this snapshot is updated.

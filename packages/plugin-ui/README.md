@@ -38,6 +38,16 @@ guide](../../docs/site/content/docs/developers/plugins.mdx) for a complete entry
 
 There are no stylesheets here: the licence gate rejects every stylesheet file in MIT paths, and the look of the blocks belongs to the core.
 
+The view character table derives from the [Unicode 17.0.0 UCD](https://www.unicode.org/Public/17.0.0/ucd/). See [Unicode License v3](./UNICODE-LICENSE.txt) for its notice.
+
+From this package directory, run
+`node tools/generate-view-characters.mjs --ucd /path/to/ucd` to print the
+rebuilt table. The generator checks the three source file hashes. Its
+`--extract` mode writes only the
+property records used by the table. The unit test uses the hash-pinned
+extract in `tools/ucd-17.0.0.txt` and compares the generated file byte for
+byte. It runs offline.
+
 ## Licence boundary
 
 This folder is MIT licensed (see `LICENSE` here), unlike the rest of the repository, which is AGPL-3.0-only. The MIT licence of this folder puts no condition on the licence of a plugin that uses it. Whether a whole plugin may use a licence other than the AGPL depends on what else it contains: see [docs/licensing.md](../../docs/licensing.md).
