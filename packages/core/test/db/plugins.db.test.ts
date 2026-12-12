@@ -812,7 +812,7 @@ it("binds contact context to tenant, user, plugin, operation and record", async 
   expect(await read({ ...target, pluginId: id })).toEqual(denied);
   expect(await read({ ...target, targetId: randomUUID() })).toEqual(denied);
   expect(await read(target, randomBytes(32).toString("hex"))).toEqual(denied);
-  expect(await issuePluginContext(business, { ...target, actor: sales })).toBe(null);
+  expect((await issuePluginContext(business, { ...target, actor: sales })) === null).toBe(true);
   expect(
     await projectPluginEvent(business, { ...target, operation: "core.contact.created@1" }, token),
   ).toEqual(denied);
@@ -891,10 +891,10 @@ it("narrows every delegated context and refuses a ninth plugin", async () => {
     );
     expect(direct.rows).toEqual([{ projection: null }]);
   });
-  expect(await issuePluginContext(business, target, parent)).toBe(null);
-  expect(await issuePluginContext(business, broad, { ...parent, pluginId: broad.pluginId })).toBe(
-    null,
-  );
+  expect((await issuePluginContext(business, target, parent)) === null).toBe(true);
+  expect(
+    (await issuePluginContext(business, broad, { ...parent, pluginId: broad.pluginId })) === null,
+  ).toBe(true);
   let previous = { pluginId: broad.pluginId, token: child };
   for (let hop = 3; hop <= 9; hop++) {
     const next = { ...target, pluginId: `com.example.context-chain-${hop}` };
@@ -902,7 +902,7 @@ it("narrows every delegated context and refuses a ninth plugin", async () => {
       await installPlugin(business, company, owner, contextCard(next.pluginId, ["name", "phone"])),
     ).toEqual({ answer: "installed" });
     if (hop === 9) {
-      expect(await issuePluginContext(business, next, previous)).toBe(null);
+      expect((await issuePluginContext(business, next, previous)) === null).toBe(true);
     } else {
       previous = { pluginId: next.pluginId, token: await needToken(next, previous) };
       expect(await projectPluginContact(business, next, previous.token, ["name"])).toEqual(
@@ -950,7 +950,9 @@ it("projects only subscribed contact events and invalidates outstanding contexts
     answer: "ok",
     fields: { contact_id: contact },
   });
-  expect(await issuePluginContext(business, { ...target, targetId: contact })).toBe(null);
+  expect((await issuePluginContext(business, { ...target, targetId: contact })) === null).toBe(
+    true,
+  );
   for (const [pluginId, fields, subscription] of [
     ["com.example.no-subscription", ["contact_id"], []],
     ["com.example.no-event-grant", ["name"], ["contact_id"]],
@@ -964,13 +966,13 @@ it("projects only subscribed contact events and invalidates outstanding contexts
         contextCard(pluginId, [...fields], [...subscription]),
       ),
     ).toEqual({ answer: "installed" });
-    expect(await issuePluginContext(business, { ...target, pluginId })).toBe(null);
+    expect((await issuePluginContext(business, { ...target, pluginId })) === null).toBe(true);
   }
 
   expect(await perform("disable", target.pluginId)).toEqual({ answer: "disabled" });
   expect(await projectPluginEvent(business, target, event)).toEqual(denied);
   expect(await projectPluginContact(business, read, name, ["name"])).toEqual(denied);
-  expect(await issuePluginContext(business, target)).toBe(null);
+  expect((await issuePluginContext(business, target)) === null).toBe(true);
   expect(await perform("enable", target.pluginId)).toEqual({ answer: "enabled" });
   expect(await projectPluginEvent(business, target, event)).toEqual(denied);
 
@@ -986,7 +988,7 @@ it("projects only subscribed contact events and invalidates outstanding contexts
     ),
   ).toEqual({ answer: "restored" });
   expect(await projectPluginContact(business, read, next, ["name"])).toEqual(denied);
-  expect(await issuePluginContext(business, read)).toBe(null);
+  expect((await issuePluginContext(business, read)) === null).toBe(true);
 
   // The revision also fences an in-place declaration change, independent of lifecycle state.
   const beforeRevocation = await needToken(target);
@@ -1019,7 +1021,7 @@ it("bounds the tenant context store and reclaims expired tokens on issuance", as
   );
   const first = await needToken(target);
   expect(await projectPluginContact(business, target, first, ["name"])).toEqual(nameProjection);
-  expect(await issuePluginContext(business, target)).toBe(null);
+  expect((await issuePluginContext(business, target)) === null).toBe(true);
   await admin.query(
     "update weft.plugin_contexts set expires_at = clock_timestamp() where token_hash = sha256(int4send(1))",
   );

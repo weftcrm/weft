@@ -22,6 +22,7 @@
 // assertions hand the matcher booleans, counts and fixed labels, never a page,
 // a cookie or a session (test/secret-matchers.ts).
 import { randomBytes, randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import {
   BUSINESS_ROLE,
   createOwner,
@@ -1212,7 +1213,9 @@ it("reads only live validated tabs on a contact the viewer may see", async () =>
     content: saluti.ui[0]?.content,
     saluti: { name: "Anna", phoneDenied: true },
   };
-  expect(await visible.json()).toEqual([salutiTab]);
+  expect(isDeepStrictEqual(await visible.json(), [salutiTab]), "exact Saluti projection").toBe(
+    true,
+  );
   for (const hidden of [await lookup(full.luca), await lookup(full.giulia, randomUUID())]) {
     expect(hidden.status).toBe(404);
     expect(await hidden.json()).toEqual([]);
@@ -1274,5 +1277,8 @@ it("reads only live validated tabs on a contact the viewer may see", async () =>
     expect(await inactive.json()).toEqual([]);
   }
   await operation("saluti", "restored");
-  expect(await (await lookup(full.giulia)).json()).toEqual([salutiTab]);
+  expect(
+    isDeepStrictEqual(await (await lookup(full.giulia)).json(), [salutiTab]),
+    "exact restored Saluti projection",
+  ).toBe(true);
 });

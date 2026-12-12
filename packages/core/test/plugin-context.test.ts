@@ -28,13 +28,16 @@ it("validates the token and request bounds before connecting", async () => {
   for (const fields of [[], ["name", "name"], ["email"], ["name", "phone", "email"]]) {
     expect(await projectPluginContact(pool, target, token, fields)).toEqual(denied);
   }
-  expect(await issuePluginContext(pool, { ...target, pluginId: "com.example.bad\0" })).toBe(null);
-  expect(await issuePluginContext(pool, { ...target, targetId: `${target.targetId}\n` })).toBe(
-    null,
-  );
   expect(
-    await issuePluginContext(pool, target, { pluginId: target.pluginId, token: `${token}0` }),
-  ).toBe(null);
+    (await issuePluginContext(pool, { ...target, pluginId: "com.example.bad\0" })) === null,
+  ).toBe(true);
+  expect(
+    (await issuePluginContext(pool, { ...target, targetId: `${target.targetId}\n` })) === null,
+  ).toBe(true);
+  expect(
+    (await issuePluginContext(pool, target, { pluginId: target.pluginId, token: `${token}0` })) ===
+      null,
+  ).toBe(true);
   expect(await projectPluginEvent(pool, target, token)).toEqual(denied);
   expect(connect).toHaveBeenCalledTimes(0);
   expect(await projectPluginContact(pool, target, token, ["name", "phone"])).toEqual(denied);

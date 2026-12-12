@@ -47,6 +47,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { request as httpRequest } from "node:http";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import {
   type APIResponse,
   type Browser,
@@ -3114,11 +3115,14 @@ test("renders bilingual contact tabs with keyboard access and drops Saluti on ca
     expect(pluginRead.status()).toBe(200);
     expect(pluginRead.headers()["cache-control"]).toBe("private, no-store");
     const [salutiTab] = await pluginRead.json();
-    expect(salutiTab).toEqual({
-      pluginId: saluti.id,
-      content: view.content,
-      saluti: { name: "Contatto Saluti", phoneDenied: true },
-    });
+    expect(
+      isDeepStrictEqual(salutiTab, {
+        pluginId: saluti.id,
+        content: view.content,
+        saluti: { name: "Contatto Saluti", phoneDenied: true },
+      }),
+      "Saluti's slot contains exactly the name and phone refusal",
+    ).toBe(true);
     expect((await pluginRead.text()).includes(phone)).toBe(false);
     await expect(page.locator("html")).toHaveAttribute("data-mode", "light");
     expect(
@@ -3379,9 +3383,12 @@ test("renders bilingual contact tabs with keyboard access and drops Saluti on ca
     await expectAt(manager, /pluginAnswer=disabled/);
     const afterDisable = await context.request.get(`${contact}/plugin-tabs`);
     expect(afterDisable.status()).toBe(200);
-    expect(await afterDisable.json()).toEqual([
-      { pluginId: extra.id, content: previewView.content },
-    ]);
+    expect(
+      isDeepStrictEqual(await afterDisable.json(), [
+        { pluginId: extra.id, content: previewView.content },
+      ]),
+      "the fresh slot contains only the preview after disable",
+    ).toBe(true);
     await page.goBack();
     await expect(page.locator("html")).toHaveAttribute("data-slot-navigation", "kept");
     await expect(preview).toBeVisible();
