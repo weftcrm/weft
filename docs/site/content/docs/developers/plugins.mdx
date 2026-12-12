@@ -161,6 +161,8 @@ The host allows 32 live contexts per person and 2,048 slots per tenant.
 The Saluti route releases its context after its projections. Retention
 reclaims expired contexts, and uninstall removes contexts containing the
 installation's plugin.
+The host retries temporary lock contention once. If it persists, Saluti
+asks the viewer to try again.
 
 `core.contact.read@1` supports explicit projections of `name` and `phone`.
 Declare `data.grants` for resource `core.contact` with `op: "read"` and the
@@ -177,6 +179,8 @@ payload is `{ contact_id }`.
 Declare that exact field in both the `events.subscribes` entry (ID
 `core.contact.created`, version `1`) and the `core.contact` read grant.
 An unsubscribed or inactive installation receives no event payload.
+The fact must commit after the installation's current enabled interval
+begins. Enabling or restoring a plugin does not grant historical delivery.
 When the host projects the event for a person, their session must still
 have access to the contact. Each plugin in a delegated context must also
 satisfy both declarations.

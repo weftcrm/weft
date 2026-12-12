@@ -500,7 +500,13 @@ asks `weft.plugin_event_for` as `weft_jobs` about one successful S04 fact.
 The principal is each enabled tenant installation and the grants the owner
 approved at install. Both the installed read grant and the subscription
 must name the field. The fact supplies the target, independent of the
-author's session or user grants. Delivery and the runner belong to S29.
+author's session or user grants. The S04 contact writer and S26 plugin
+transitions share a tenant lock through commit. PostgreSQL records their
+order under that lock, so the current enabled interval must begin in an
+earlier transaction than the fact. Facts before this migration have no
+order and are outside dispatcher projection. When S29 delivers or replays
+an event, it must resolve recipients against this boundary and their
+current grants again.
 A separate person-bound event projection also requires S14 row visibility
 and checks both declarations at every hop. The temporary Saluti host
 integration matches the installed plugin ID and publisher. The other S27
@@ -524,7 +530,9 @@ both its deadline and fields at the parent's. The maximum chain length is
 eight and token lifetime is 30 seconds. A nonblocking per-person lock
 serializes the limit of 32 live contexts. Unique numbered slots cap the
 tenant at 2,048 rows. Issuers skip contended slots and may reuse expired
-ones. The Saluti route releases its token after use. The retain pass
+ones. The host retries lock contention once and gives the slot a distinct
+retry status if contention persists. The Saluti route releases its token
+after use and logs a release failure separately. The retain pass
 deletes up to 100 expired contexts. Uninstall deletes rows containing that
 plugin anywhere in the chain. Issuance takes nonblocking shared locks on
 the installation rows to order inserts with that cleanup. A request still

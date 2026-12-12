@@ -115,6 +115,9 @@ operation and field grants, cyclic and overlong chains, the microsecond
 expiry boundary, inherited deadlines, and state and grant revocation.
 It checks both context caps, a second user admitted while the first is
 at capacity, release, uninstall cleanup and bounded retention. The web
-tests cover the publisher match and release. The Saluti browser test checks
-the Italian and English name and refusal, the exact slot response, and a
-fresh server read after disabling Saluti.
+tests cover the publisher match, one contention retry, and independent
+logging for release and projection failures. Dispatcher tests exercise
+installation, re-enablement, restoration and a fact committed in the same
+transaction as installation. The Saluti browser test checks the Italian
+and English name, refusal and retry messages, the exact slot response,
+and a fresh server read after disabling Saluti.
