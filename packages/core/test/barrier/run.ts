@@ -61,8 +61,8 @@ try {
       async current() {
         return live;
       },
-      async start() {
-        return input;
+      async start(emit) {
+        emit(input);
       },
       async call(call, signal) {
         if (call.id === "slow") await sleep(2_000, undefined, { signal });
@@ -126,10 +126,26 @@ try {
     expect("memory_128_mib", await run({ probe: "memory" }), "memory_limit");
     assert.ok((await counter("memory.events", "oom_kill")) > oom);
     results.memory_kernel = "oom_kill";
+    const aggregateOom = await counter("memory.events", "oom_kill");
+    const memory = await Promise.all(
+      Array.from({ length: 3 }, () => run({ probe: "aggregate-memory" })),
+    );
+    assert.ok(memory.includes("memory_limit"));
+    assert.ok(memory.includes("complete"));
+    assert.ok(memory.every((result) => result === "complete" || result === "memory_limit"));
+    assert.ok((await counter("memory.events", "oom_kill")) > aggregateOom);
+    results.aggregate_memory = "oom_kill";
     const pids = await counter("pids.events", "max");
     expect("pid_64_limit", await run({ probe: "pids" }), "complete");
     assert.ok((await counter("pids.events", "max")) > pids);
     results.pids_kernel = "limit_hit";
+    const aggregatePids = await counter("pids.events", "max");
+    assert.deepEqual(
+      await Promise.all(Array.from({ length: 3 }, () => run({ probe: "aggregate-pids" }))),
+      ["complete", "complete", "complete"],
+    );
+    assert.ok((await counter("pids.events", "max")) > aggregatePids);
+    results.aggregate_pids = "limit_hit";
 
     expect("detached_child_on_exit", await run({ probe: "descendant" }), "complete");
     expect(
@@ -214,6 +230,18 @@ try {
       },
     };
     assert.deepEqual(await installPlugin(business, company, owner, JSON.stringify(plugin)), {
+      answer: "installed",
+    });
+    const otherPlugin = {
+      ...saluti,
+      id: "com.example.other",
+      data: {
+        ...saluti.data,
+        adds: { recordTypes: ["other.greeting"] },
+        search: ["other.greeting"],
+      },
+    };
+    assert.deepEqual(await installPlugin(business, company, owner, JSON.stringify(otherPlugin)), {
       answer: "installed",
     });
     const fact = await createFact();

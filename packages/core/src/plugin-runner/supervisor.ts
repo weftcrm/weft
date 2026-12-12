@@ -34,7 +34,7 @@ export interface SupervisedWork {
   readonly token: string;
   readonly signal?: AbortSignal;
   current(signal: AbortSignal): Promise<boolean>;
-  start(signal: AbortSignal): Promise<unknown>;
+  start(emit: (input: unknown) => void, signal: AbortSignal): Promise<void>;
   call(call: RpcRequest, signal: AbortSignal): Promise<RpcResponse>;
 }
 
@@ -120,10 +120,13 @@ export async function startEngineeringSupervisor(config: EngineeringRunnerConfig
       for await (const value of frames(broker.stdout)) {
         const message = object(value);
         if (message.type === "ready" && !ready) {
-          ready = true;
-          const input = await work.start(end);
-          end.throwIfAborted();
-          broker.stdin.write(encode({ type: "start", token: work.token, input }));
+          await work.start((input) => {
+            end.throwIfAborted();
+            if (ready) throw new RunnerError("protocol");
+            broker.stdin.write(encode({ type: "start", token: work.token, input }));
+            ready = true;
+          }, end);
+          if (!ready) throw new RunnerError("context_denied");
         } else if (typeof message.method === "string" && ready) {
           const call = request(value, work.token);
           const callSignal = AbortSignal.any([end, AbortSignal.timeout(CALL_TIMEOUT_MS)]);

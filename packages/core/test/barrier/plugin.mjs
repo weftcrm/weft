@@ -11,7 +11,7 @@ const reader = createInterface({ input: process.stdin, crlfDelay: Infinity })[
   Symbol.asyncIterator
 ]();
 const { token, input } = JSON.parse((await reader.next()).value);
-const send = (message) => process.stdout.write(`${JSON.stringify({ ...message, token })}\n`);
+const send = (message) => process.stdout.write(`${JSON.stringify({ token, ...message })}\n`);
 const method = "actions.call";
 const params = { ref: "core.contact.read@1", input: {} };
 const done = () => send({ type: "done" });
@@ -85,9 +85,14 @@ if (input.operation === "core.contact.created@1") {
     case "idle":
       await sleep(20_000);
       break;
-    case "memory": {
+    case "memory":
+    case "aggregate-memory": {
       const pages = [];
-      for (let i = 0; i < 80; i++) pages.push(Buffer.alloc(2 * 1024 * 1024, 1));
+      const aggregate = input.probe === "aggregate-memory";
+      for (let i = 0; i < (aggregate ? 40 : 80); i++) {
+        pages.push(Buffer.alloc(2 * 1024 * 1024, 1));
+      }
+      if (aggregate) await sleep(3_000);
       if (pages.length) done();
       break;
     }
@@ -97,9 +102,11 @@ if (input.operation === "core.contact.created@1") {
       done();
       break;
     }
-    case "pids": {
+    case "pids":
+    case "aggregate-pids": {
       let limited = false;
-      for (let i = 0; i < 65; i++) {
+      const aggregate = input.probe === "aggregate-pids";
+      for (let i = 0; i < (aggregate ? 45 : 65); i++) {
         const child = spawn("/usr/bin/sleep", ["20"], { stdio: "ignore" });
         child.on("error", () => undefined);
         try {
@@ -109,7 +116,8 @@ if (input.operation === "core.contact.created@1") {
           break;
         }
       }
-      if (limited) done();
+      if (aggregate) await sleep(3_000);
+      if (aggregate || limited) done();
       break;
     }
     case "descendant": {

@@ -86,11 +86,13 @@ export async function startEngineeringPluginRunner(
     sql: string,
     args: readonly unknown[],
     signal: AbortSignal,
+    handoff?: (result: T | undefined) => void,
   ): Promise<T | undefined> {
     return withCompany(pools.jobs, company, async (client) => {
       await bounded(client, signal);
       const { rows } = await client.query<{ result: T }>(sql, [...args]);
       signal.throwIfAborted();
+      handoff?.(rows[0]?.result);
       return rows[0]?.result;
     });
   }
@@ -121,9 +123,9 @@ export async function startEngineeringPluginRunner(
         digest: card.digest,
         token,
         current,
-        async start(signal) {
+        async start(emit, signal) {
           if (!(await current(signal))) throw new RunnerError("context_denied");
-          return { operation: target.operation, recordId: target.targetId };
+          emit({ operation: target.operation, recordId: target.targetId });
         },
         async call(raw, signal) {
           const call = request(raw, token);
@@ -174,7 +176,7 @@ export async function startEngineeringPluginRunner(
             digest: card.digest,
             token,
             current,
-            async start(signal) {
+            async start(emit, signal) {
               const fields = await eventQuery(
                 company,
                 "select weft.plugin_event_context_take($1,$2,$3) as result",
@@ -182,7 +184,18 @@ export async function startEngineeringPluginRunner(
                 signal,
               );
               if (!fields) throw new RunnerError("context_denied");
-              return { operation: "core.contact.created@1", fact, fields };
+              // Consumption commits first. This second check holds the card
+              // lock until the frame is handed to the verified broker pipe.
+              await eventQuery<boolean>(
+                company,
+                "select weft.plugin_event_context_check($1,$2,$3) as result",
+                args,
+                signal,
+                (live) => {
+                  if (live !== true) throw new RunnerError("context_denied");
+                  emit({ operation: "core.contact.created@1", fact, fields });
+                },
+              );
             },
             async call(raw, signal) {
               const call = request(raw, token);

@@ -1,0 +1,60 @@
+name: Code-plugin barrier
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# Cancel a run when a newer commit arrives on the same branch or pull request.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  plugin-barrier:
+    name: Linux plugin barrier
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:19
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - run: pnpm install --frozen-lockfile
+      - name: Configure the aggregate cgroup and run the barrier probes
+        run: |
+          printf '[Slice]\nCPUQuota=200%%\nMemoryMax=256M\nMemorySwapMax=0\nTasksMax=128\n' |
+            sudo tee /run/systemd/system/weftplugins.slice >/dev/null
+          sudo systemctl daemon-reload
+          sudo systemctl start weftplugins.slice
+          runtime=node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8
+          docker pull "$runtime"
+          image=$(docker image inspect --format '{{.Id}}' "$runtime")
+          sudo env DATABASE_URL=postgres://postgres@127.0.0.1:5432/postgres \
+            "$(command -v node)" packages/core/test/barrier/run.ts "$image" \
+            "$RUNNER_TEMP/weft-plugin-barrier.json"
+      - name: Upload stable barrier results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: weft-plugin-barrier
+          path: ${{ runner.temp }}/weft-plugin-barrier.json
+          if-no-files-found: error
