@@ -16,27 +16,27 @@ Open **Settings**, then **Company appearance**. Everyone else sees a line saying
 ## The editor
 
 - **Ready themes**: **Indigo** (Weft's default: #4F5BD5, Inter, normal size, 6 px corners), **Sober** (#3D4451, IBM Plex Sans, compact, 4 px) and **Warm** (#B4532A, Nunito, large, 10 px).
-- **Action colour**: eight suggested colours, or any colour code of six hexadecimal digits, such as `#4F5BD5`. **Text on the colour** is **Automatic**, **White** or **Dark**.
+- **Action colour**: eight suggested colours, or three or six hexadecimal digits with an optional `#`, such as `#4F5BD5`. **Text on the colour** is **Automatic**, **White** or **Dark**.
 - **Font**: Inter, Geist, IBM Plex Sans or Nunito.
 - **Text size**: **Compact**, **Normal** or **Large**.
 - **Corners**: from 0 to 14 px.
 
-The preview shows a sample of the app in the new appearance, in light or in dark: the menu with the **Contacts** screen (the list with its status labels, and a link) or the **Agenda** screen (today's calls and meetings). Above it, a line says whether every colour pair passes the contrast check; below the check, a summary counts the pairs checked and those below the minimum. Only you see the preview until you apply. A screen for deals will follow once Weft has deals. The footer counts the changes not applied; **Undo** takes back your last change in the editor, and **Back to default** returns to Indigo.
+The preview shows a sample of the app in the new appearance, in light or in dark: the menu with the **Contacts** screen (the list with its status labels, and a link) or the **Agenda** screen (today's calls and meetings). Above it, a line says whether every colour pair passes the contrast check; below the check, a summary counts the pairs checked and those below the minimum. Only you see the preview until you apply. The footer counts the changes not applied; **Undo** takes back your last change in the editor, and **Back to default** returns to Indigo.
 
 ## The contrast check
 
-Weft derives every colour it needs from the action colour: the fill of buttons, its text in light and in dark, links and focus rings. Each pair must meet WCAG AA: 4.5:1 for text, 3:1 for large text and the parts of a control, in light and in dark.
+The action colour controls seven accent tokens, including button fills, links and focus rings. Indigo keeps its preset accent values with Automatic or White text. Status badge colours stay on their fixed palette. Each pair must meet WCAG AA: 4.5:1 for text, 3:1 for large text and the parts of a control, in light and in dark.
 
-When a colour fails, the editor names the pairs below the minimum with their ratio, cut to one decimal and never rounded up, so 4.49:1 shows as 4.4:1, and proposes the nearest shades of the same colour that pass. **Apply…**, **⌘ ↵** and the confirmation stay off until every pair passes, and while the colour code is not six hexadecimal digits. The same check runs again on the server when you apply, and once more in the database, which refuses to store a theme that fails. A theme that fails cannot be applied in any way, not only in the browser.
+When a colour fails, the editor names up to four pairs below the minimum, and the total count, with their ratio, cut to one decimal and never rounded up, so 4.49:1 shows as 4.4:1, and proposes the nearest shades of the same colour that pass. **Apply…**, **⌘ ↵** and **Ctrl ↵** open the confirmation only when an unapplied change passes the check and the colour code is valid. Outside the colour text field, **⌘ Z** or **Ctrl Z** undoes the last draft change. The same check runs again on the server when you apply, and once more in the database, which refuses to store a theme that fails. A theme that fails cannot be applied in any way, not only in the browser.
 
 ## Applying and undoing
 
-**Apply…** shows each change as before and after, and the contrast result. **Apply to everyone** saves it: everyone sees it from their next page, and a page already open takes it at its next click in the menu.
+**Apply…** shows each change as before and after, and the contrast result. **Apply to everyone** saves it: everyone sees it from their next page, and a page already open takes it when you next move to another page.
 
 When two people change the appearance at the same time, the second to apply is refused: Weft says that someone else changed the appearance meanwhile and shows the theme now in use, so no change overwrites another unseen. Make your change again from there.
 
-Each change is in the company's action log and in the history at the bottom of the page, with who made it and when, the theme it replaced and the one it applied. **Undo** there puts back the theme it replaced, while it is still the theme in use.
+The history at the bottom of the page shows who changed the appearance and when. When **Undo** is available, it restores the previous settings. The change must be within the 365-day window and its applied settings must still match the current theme.
 
 ## For plugins
 
-Core building blocks and plugin views read the same design tokens, so they follow the company appearance and each person's light or dark choice. A plugin cannot add styles or scripts of its own.
+Core view blocks inherit the company theme and the viewer's colour mode. Plugin views use the same declarative block contract for future rendering by the core. A plugin cannot add styles or scripts of its own.

@@ -18,6 +18,7 @@ A pnpm workspace in TypeScript.
 - [`apps/web`](../apps/web/README.md): the core app (Next.js 16)
 - [`apps/desktop`](../apps/desktop/README.md): desktop app, placeholder
 - [`packages/core`](../packages/core/README.md): framework-independent core with database, roles and tenancy
+- [`packages/theme`](../packages/theme/README.md): company theme presets, CSS variables and contrast validation
 - [`packages/plugin-sdk`](../packages/plugin-sdk/README.md): RPC client and in-process test harness for plugin authors
 - [`packages/plugin-ui`](../packages/plugin-ui/README.md): declarative building blocks for plugin views
 - [`packages/plugin-manifest`](../packages/plugin-manifest/README.md): JSON Schema and checker for plugin manifest format 2
@@ -31,6 +32,7 @@ A pnpm workspace in TypeScript.
 
 - **AGPL-3.0-only:** everything not listed below, including the core and official plugins.
 - **MIT:** `packages/plugin-sdk`, `packages/plugin-ui` and `packages/plugin-manifest`.
+- **OFL-1.1:** the bundled font files in `apps/web/app/fonts`.
 - **CC0-1.0:** `plugins/*/content`, the templates and texts of official plugins.
 
 Using the MIT packages does not by itself make a plugin free of the AGPL. Read [Licences and plugins](../docs/licensing.md) before relying on this list. The plugin exception in [PLUGIN-EXCEPTION.md](../PLUGIN-EXCEPTION.md) is a draft and is not in force.
