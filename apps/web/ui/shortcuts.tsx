@@ -196,8 +196,10 @@ export function Shortcuts({
           className="command__input"
           type="text"
           role="combobox"
-          aria-expanded="true"
-          aria-controls={listId}
+          // With no command found there is no list: the combobox is collapsed
+          // and the empty answer is read out instead (ARIA listbox pattern).
+          aria-expanded={found.length > 0}
+          aria-controls={found.length > 0 ? listId : undefined}
           aria-activedescendant={current === undefined ? undefined : `${listId}-${current.id}`}
           aria-label={texts.search}
           placeholder={texts.placeholder}
@@ -209,8 +211,10 @@ export function Shortcuts({
           }}
           onKeyDown={onInputKey}
         />
-        <div id={listId} role="listbox" aria-label={texts.search}>
-          {found.length === 0 ? <p className="command__empty">{texts.empty}</p> : null}
+        <p className="command__empty" role="status" hidden={found.length > 0}>
+          {found.length === 0 ? texts.empty : null}
+        </p>
+        <div id={listId} role="listbox" aria-label={texts.search} hidden={found.length === 0}>
           {groups.map((group) => (
             // biome-ignore lint/a11y/useSemanticElements: a group of options inside a listbox is role group (ARIA listbox pattern), not a fieldset of a form
             <div key={group} role="group" aria-label={group} className="command__group">

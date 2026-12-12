@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import "./tokens.css";
+import "./tokens-system.css";
 import "./fonts.css";
 import "./globals.css";
+import { DEFAULT_APPEARANCE } from "@weft/core";
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import { requestLocale } from "../i18n/request";
@@ -31,7 +33,10 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
         <script dangerouslySetInnerHTML={{ __html: MODE_SCRIPT }} />
       </head>
       <body>
-        <RootAppearance attributes={rootAttributes(appearance)} />
+        <RootAppearance
+          attributes={rootAttributes(appearance)}
+          follow={appearance !== DEFAULT_APPEARANCE}
+        />
         <AppShell t={translator(locale)} locale={locale} bell={bell} appearance={appearance}>
           {children}
         </AppShell>

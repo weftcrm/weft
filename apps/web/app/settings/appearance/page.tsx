@@ -37,7 +37,9 @@ const EDITOR_KEYS = (Object.keys(en) as MessageKey[]).filter(
   (key) =>
     EDITOR_PREFIXES.some((prefix) => key.startsWith(prefix)) ||
     key === "contacts.add" ||
-    key === "agenda.title",
+    key === "agenda.title" ||
+    key === "agenda.today" ||
+    key === "agenda.list",
 );
 
 export default async function AppearancePage({
@@ -68,7 +70,12 @@ export default async function AppearancePage({
         </p>
       )}
       {appearance.canChangeTheme ? (
-        <ThemeEditor current={appearance.theme} texts={texts} apply={applyThemeAction} />
+        <ThemeEditor
+          current={appearance.theme}
+          revision={appearance.themeRevision}
+          texts={texts}
+          apply={applyThemeAction}
+        />
       ) : (
         <section className="room__section">
           <p className="room__text">{t("appearance.readonly")}</p>

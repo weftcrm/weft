@@ -23,6 +23,13 @@
   color-scheme: dark;
 }
 
+/* The "system" choice without the head script (tokens-system.css). */
+@media (prefers-color-scheme: dark) {
+  :root[data-mode-choice="system"]:not([data-mode]) {
+    color-scheme: dark;
+  }
+}
+
 *,
 *::before,
 *::after {
@@ -1019,6 +1026,18 @@ input[type="radio"] {
   box-shadow: inset 0 0 0 2px var(--focus-ring);
 }
 
+/* Forced colours drop the shadow: the selected option takes the system's
+   selection colours, as a native list does. */
+@media (forced-colors: active) {
+  .command__item[aria-selected="true"] {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+    outline: 2px solid HighlightText;
+    outline-offset: -4px;
+  }
+}
+
 .command__empty {
   margin: 0;
   padding: 8px;
@@ -1076,10 +1095,13 @@ input[type="radio"] {
   cursor: pointer;
 }
 
+/* The chosen option: a 2 px frame in the action colour, which the validator
+   keeps at 3:1 or more against the surfaces in light and dark, and its text in
+   the primary colour. */
 .segmented__option:has(input:checked) {
   background: var(--bg-surface);
   color: var(--text-primary);
-  box-shadow: 0 0 0 1px var(--line-strong);
+  box-shadow: inset 0 0 0 2px var(--accent-default);
 }
 
 .segmented__option:has(input:focus-visible) {
@@ -1088,13 +1110,25 @@ input[type="radio"] {
     0 0 0 4px var(--focus-ring);
 }
 
+.segmented__option:has(input:checked:focus-visible) {
+  box-shadow:
+    inset 0 0 0 2px var(--accent-default),
+    0 0 0 2px var(--bg-surface),
+    0 0 0 4px var(--focus-ring);
+}
+
+/* Forced colours drop the shadows: the chosen option takes the system's
+   selection colours, and focus its outline. */
 @media (forced-colors: active) {
-  .segmented__option:has(input:focus-visible) {
-    outline: 2px solid Highlight;
+  .segmented__option:has(input:checked) {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
   }
 
-  .segmented__option:has(input:checked) {
-    outline: 1px solid CanvasText;
+  .segmented__option:has(input:focus-visible) {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
   }
 }
 

@@ -1,0 +1,60 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* The dark tokens of tokens.css for the "system" choice when the head script
+   that resolves it (MODE_SCRIPT) does not run: no JavaScript, or a policy that
+   blocks inline scripts. The root then has no data-mode, and the system's dark
+   scheme applies the [data-mode="dark"] block. A light or dark choice writes
+   data-mode on the server and is never overridden. Made from tokens.css by
+   test/appearance.test.ts, which fails when the two differ: copy the block
+   again from there. */
+@media (prefers-color-scheme: dark) {
+  :root[data-mode-choice="system"]:not([data-mode]) {
+    --bg-chrome: #101014;
+    --bg-surface: #16161a;
+    --bg-subtle: #1c1c22;
+    --bg-raised: #1e1e24;
+    --bg-select: #1d2036;
+    --bg-scrim: #000000a6;
+    --line-default: #26262c;
+    --line-strong: #33333b;
+    --line-control: #72727d;
+    --text-primary: #e6e6ea;
+    --text-secondary: #a0a0ab;
+    --text-muted: #8a8a94;
+    --accent-default: var(--theme-default-dark);
+    --accent-hover: var(--theme-hover-dark);
+    --accent-pressed: var(--theme-pressed-dark);
+    --accent-soft: var(--theme-soft-dark);
+    --accent-text: var(--theme-text-dark);
+    --accent-on: var(--theme-on-dark);
+    --focus-ring: var(--theme-ring-dark);
+    --success-text: #6fd3a8;
+    --success-soft: #14291f;
+    --success-solid: #2f9e68;
+    --warning-text: #e8b46a;
+    --warning-soft: #2e2416;
+    --warning-solid: #d69e2e;
+    --danger-text: #ff8a80;
+    --danger-soft: #331a1a;
+    --danger-solid: #c2392f;
+    --danger-on: #ffffff;
+    --hue-gray-bg: #24242b;
+    --hue-gray-text: #b4b4be;
+    --hue-blue-bg: #152536;
+    --hue-blue-text: #8cbdf2;
+    --hue-indigo-bg: #1f2340;
+    --hue-indigo-text: #a5adf5;
+    --hue-violet-bg: #261d38;
+    --hue-violet-text: #c3a8f0;
+    --hue-teal-bg: #132a29;
+    --hue-teal-text: #7dd3cc;
+    --hue-green-bg: #14291f;
+    --hue-green-text: #6fd3a8;
+    --hue-amber-bg: #2e2416;
+    --hue-amber-text: #e8b46a;
+    --hue-red-bg: #331a1a;
+    --hue-red-text: #ff8a80;
+    --shadow-popover: 0 4px 16px -2px #00000080, 0 0 0 1px var(--line-strong);
+    --shadow-dialog: 0 16px 48px -8px #000000b3;
+    --shadow-drag: 0 8px 24px -6px #000000b3;
+  }
+}

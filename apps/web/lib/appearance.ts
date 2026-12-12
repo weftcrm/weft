@@ -71,19 +71,29 @@ function single(form: FormData, name: string): string | undefined {
 
 /**
  * A company theme from the editor's form: colour, text label, font, size and
- * corners, checked by the one validator. The first problem only.
+ * corners, checked by the one validator, and the revision of the theme the
+ * editor was opened on ("" or missing: the company had no theme of its own;
+ * the database refuses a change made from a revision that is no longer the
+ * theme's). The first problem only.
  */
-export function readThemeForm(form: FormData): Read<CompanyTheme, ThemeProblem> {
+export function readThemeForm(
+  form: FormData,
+): Read<CompanyTheme & { readonly expectedRevision: string | null }, ThemeProblem> {
   try {
+    const theme = companyTheme({
+      accent: single(form, "accent"),
+      label: single(form, "label"),
+      font: single(form, "font"),
+      size: single(form, "size"),
+      radius: single(form, "radius"),
+    });
+    const revision = single(form, "revision");
     return {
       ok: true,
-      value: companyTheme({
-        accent: single(form, "accent"),
-        label: single(form, "label"),
-        font: single(form, "font"),
-        size: single(form, "size"),
-        radius: single(form, "radius"),
-      }),
+      value: {
+        ...theme,
+        expectedRevision: revision === undefined || revision === "" ? null : revision,
+      },
     };
   } catch (error) {
     if (error instanceof ThemeInputError) return { ok: false, error: error.problem };
@@ -94,6 +104,7 @@ export function readThemeForm(form: FormData): Read<CompanyTheme, ThemeProblem> 
 export const THEME_ANSWERS = [
   "applied",
   "denied",
+  "stale",
   "unavailable",
   "accent",
   "label",

@@ -13,6 +13,7 @@ import {
   AppearanceInputError,
   appearanceAvailable,
   CompanyThemeDeniedError,
+  CompanyThemeStaleError,
   readAppearance,
   setCompanyTheme,
   setPersonAppearance,
@@ -94,6 +95,7 @@ export async function applyThemeAction(form: FormData): Promise<void> {
       }
     } catch (error) {
       if (error instanceof CompanyThemeDeniedError) answer = "denied";
+      else if (error instanceof CompanyThemeStaleError) answer = "stale";
       else if (error instanceof ThemeInputError) answer = error.problem;
       else {
         logEvent("appearance.failed", error);
@@ -102,6 +104,8 @@ export async function applyThemeAction(form: FormData): Promise<void> {
     }
   }
   // Every page draws the theme: the layout is rendered again.
-  if (answer === "applied") revalidatePath("/", "layout");
+  // A stale answer means another person changed the theme: the layout is
+  // drawn again too, so the root element shows the theme now in use.
+  if (answer === "applied" || answer === "stale") revalidatePath("/", "layout");
   redirect(themeAnswer(answer));
 }

@@ -3,17 +3,23 @@
 // The company theme editor (slice S24b, DESIGN.md section 7, screens 20-24).
 //
 // The settings are on the left, as sections that open and close and keep their
-// value on one row; the preview on the right draws real screens with the draft,
-// on its own element (data-theme, data-mode and the theme's variables), so
-// only the person editing sees it. The validator of packages/theme runs on every
-// change: while a pair fails, the colour section opens with the warning and its
-// proposals, and Apply, its shortcut and the confirmation stay off. The
-// confirmation shows what changes (old → new), the check, and who sees it;
-// only then the form goes to the server, which checks everything again
-// (actions.ts), as the core and the database do.
+// value on one row; the preview on the right draws sample screens of the app
+// (contacts and agenda) with the draft, on its own element (data-theme,
+// data-mode and the theme's variables), so only the person editing sees it,
+// with the validator's flag and its summary under it. The validator of
+// packages/theme runs on every change: while a pair fails, the colour section
+// opens with the warning and its proposals, and Apply, its shortcut and the
+// confirmation stay off; so they do while the colour code typed is not a
+// colour. The confirmation shows what changes (old → new), the check, and who
+// sees it; only then the form goes to the server, with the revision of the
+// theme the editor was opened on, and the server checks everything again
+// (actions.ts), as the core and the database do: a theme someone else changed
+// in the meantime is not overwritten.
 import {
   type CompanyTheme,
   changedSettings,
+  checkPairs,
+  cutRatio,
   DEFAULT_THEME,
   FONT_NAMES,
   FONTS,
@@ -57,52 +63,112 @@ function sizeValue(t: (key: string) => string, size: SizeKey): string {
   return `${t(`appearance.size.${size}`)} · ${scaledStyle(13, 20, size)[0]}`;
 }
 
+/** The screens the preview draws. */
+export const PREVIEW_SCREENS = ["contacts", "agenda"] as const;
+export type PreviewScreen = (typeof PREVIEW_SCREENS)[number];
+
 function Preview({
   theme,
   mode,
+  screen,
+  passes,
   t,
 }: {
   theme: CompanyTheme;
   mode: "light" | "dark";
+  screen: PreviewScreen;
+  passes: boolean;
   t: (key: string) => string;
 }) {
   const style = themeVariables(theme) as CSSProperties;
   return (
-    <div className="preview" data-theme="preview" data-mode={mode} style={style} inert>
+    <div
+      className="preview"
+      data-theme="preview"
+      data-mode={mode}
+      data-screen={screen}
+      style={style}
+      inert
+    >
       <div className="preview__frame">
         <div className="preview__side">
-          <span className="preview__nav preview__nav--on">{t("nav.contacts")}</span>
-          <span className="preview__nav">{t("nav.agenda")}</span>
+          <span className={`preview__nav${screen === "contacts" ? " preview__nav--on" : ""}`}>
+            {t("nav.contacts")}
+          </span>
+          <span className={`preview__nav${screen === "agenda" ? " preview__nav--on" : ""}`}>
+            {t("nav.agenda")}
+          </span>
           <span className="preview__nav">{t("nav.settings")}</span>
         </div>
         <div className="preview__main">
-          <div className="preview__head">
-            <p className="preview__title">{t("nav.contacts")}</p>
-            <span className="button button--primary">{t("contacts.add")}</span>
-          </div>
-          <div>
-            <div className="preview__row preview__row--on">
-              <span>
-                <input type="checkbox" checked readOnly tabIndex={-1} /> Anna Ferrari
-              </span>
-              <span className="badge badge--amber">{t("contacts.status.ready.in_contact")}</span>
-            </div>
-            <div className="preview__row">
-              <span>Paolo Greco</span>
-              <span className="badge badge--green">{t("contacts.status.ready.customer")}</span>
-            </div>
-            <div className="preview__row">
-              <span>Chiara Esposito</span>
-              <span className="badge badge--blue">{t("contacts.status.ready.new")}</span>
-            </div>
-          </div>
-          <p style={{ margin: 0 }}>
-            <span className="preview__link">{t("appearance.preview.link")}</span>
+          <p
+            className={`preview__flag preview__flag--${passes ? "pass" : "fail"}`}
+            data-testid="preview-flag"
+          >
+            {passes ? t("appearance.preview.flag.pass") : t("appearance.preview.flag.fail")}
           </p>
-          <div className="preview__head">
-            <span className="button">{t("agenda.title")}</span>
-            <span className="button button--primary">{t("appearance.preview.save")}</span>
-          </div>
+          {screen === "contacts" ? (
+            <>
+              <div className="preview__head">
+                <p className="preview__title">{t("nav.contacts")}</p>
+                <span className="button button--primary">{t("contacts.add")}</span>
+              </div>
+              <div>
+                <div className="preview__row preview__row--on">
+                  <span>
+                    <input type="checkbox" checked readOnly tabIndex={-1} /> Anna Ferrari
+                  </span>
+                  <span className="badge badge--amber">
+                    {t("contacts.status.ready.in_contact")}
+                  </span>
+                </div>
+                <div className="preview__row">
+                  <span>Paolo Greco</span>
+                  <span className="badge badge--green">{t("contacts.status.ready.customer")}</span>
+                </div>
+                <div className="preview__row">
+                  <span>Chiara Esposito</span>
+                  <span className="badge badge--blue">{t("contacts.status.ready.new")}</span>
+                </div>
+              </div>
+              <p style={{ margin: 0 }}>
+                <span className="preview__link">{t("appearance.preview.link")}</span>
+              </p>
+              <div className="preview__head">
+                <span className="button">{t("agenda.title")}</span>
+                <span className="button button--primary">{t("appearance.preview.save")}</span>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="preview__head">
+                <p className="preview__title">{t("agenda.title")}</p>
+                <span className="button button--primary">{t("agenda.today")}</span>
+              </div>
+              <p className="preview__caption">{t("agenda.list")}</p>
+              <div>
+                <div className="preview__row preview__row--on">
+                  <span>
+                    <input type="checkbox" checked readOnly tabIndex={-1} /> 09:30 · Anna Ferrari
+                  </span>
+                  <span className="badge badge--amber">
+                    {t("contacts.status.ready.in_contact")}
+                  </span>
+                </div>
+                <div className="preview__row">
+                  <span>11:00 · Paolo Greco</span>
+                  <span className="badge badge--green">{t("contacts.status.ready.customer")}</span>
+                </div>
+                <div className="preview__row">
+                  <span>15:30 · Chiara Esposito</span>
+                  <span className="badge badge--blue">{t("contacts.status.ready.new")}</span>
+                </div>
+              </div>
+              <p style={{ margin: 0 }}>
+                <span className="preview__link">{t("appearance.preview.link")}</span>
+              </p>
+            </>
+          )}
         </div>
       </div>
     </div>
@@ -111,10 +177,13 @@ function Preview({
 
 export function ThemeEditor({
   current,
+  revision,
   texts,
   apply,
 }: {
   current: CompanyTheme;
+  /** The revision of `current`; null while the company has no theme of its own. */
+  revision: string | null;
   texts: EditorTexts;
   apply: (form: FormData) => Promise<void>;
 }) {
@@ -124,6 +193,7 @@ export function ThemeEditor({
   const [hex, setHex] = useState(current.accent);
   const [past, setPast] = useState<CompanyTheme[]>([]);
   const [mode, setMode] = useState<"light" | "dark">("light");
+  const [screen, setScreen] = useState<PreviewScreen>("contacts");
   const [colourOpen, setColourOpen] = useState(false);
   const confirm = useRef<HTMLDialogElement>(null);
   const id = useId();
@@ -132,8 +202,12 @@ export function ThemeEditor({
     () => themeCorrection(draft.accent, draft.label),
     [draft.accent, draft.label],
   );
+  const total = useMemo(() => checkPairs(check.tokens).length, [check.tokens]);
   const changes = changedSettings(current, draft);
-  const canApply = check.canApply && changes.length > 0;
+  // The colour code typed is the colour applied: while it is not a colour,
+  // the draft still holds the last one that was, and nothing may be applied.
+  const hexValid = normalizeHex(hex) !== null;
+  const canApply = hexValid && check.canApply && changes.length > 0;
   const preset = presetOf(draft);
 
   // A failing colour opens its section, with the warning.
@@ -272,7 +346,7 @@ export function ThemeEditor({
                 spellCheck={false}
                 maxLength={7}
                 value={hex}
-                aria-invalid={normalizeHex(hex) === null}
+                aria-invalid={!hexValid}
                 aria-describedby={`${id}-hex-hint`}
                 onChange={(event) => {
                   setHex(event.target.value);
@@ -284,9 +358,7 @@ export function ThemeEditor({
                 }}
               />
               <p className="field__hint" id={`${id}-hex-hint`}>
-                {normalizeHex(hex) === null
-                  ? t("appearance.answer.accent")
-                  : t("appearance.colour.hint")}
+                {!hexValid ? t("appearance.answer.accent") : t("appearance.colour.hint")}
               </p>
             </div>
             <fieldset className="field">
@@ -317,7 +389,8 @@ export function ThemeEditor({
                       {t("appearance.warning.pair", {
                         fg: row.fg,
                         bg: row.bg,
-                        ratio: row.ratio.toFixed(2),
+                        // Cut to one decimal, never rounded up (DESIGN.md).
+                        ratio: cutRatio(row.ratio).toFixed(1),
                         min: MIN[row.kind],
                         mode: t(`settings.preferences.mode.${row.mode}`),
                       })}
@@ -458,6 +531,19 @@ export function ThemeEditor({
           <h2 className="room__heading" id={`${id}-preview`} style={{ margin: 0 }}>
             {t("appearance.preview")}
           </h2>
+          <fieldset className="segmented" aria-label={t("appearance.preview.screen")}>
+            {PREVIEW_SCREENS.map((value) => (
+              <label key={value} className="segmented__option">
+                <input
+                  type="radio"
+                  name={`${id}-screen`}
+                  checked={screen === value}
+                  onChange={() => setScreen(value)}
+                />
+                {t(`nav.${value}`)}
+              </label>
+            ))}
+          </fieldset>
           <fieldset className="segmented" aria-label={t("appearance.preview.mode")}>
             {(["light", "dark"] as const).map((value) => (
               <label key={value} className="segmented__option">
@@ -473,7 +559,16 @@ export function ThemeEditor({
           </fieldset>
         </div>
         <p className="field__hint">{t("appearance.preview.hint")}</p>
-        <Preview theme={draft} mode={mode} t={t} />
+        <Preview theme={draft} mode={mode} screen={screen} passes={check.canApply} t={t} />
+        <p className="theme__summary" role="status" data-testid="contrast-summary">
+          {check.canApply
+            ? t("appearance.summary.pass", { total })
+            : t("appearance.summary.fail", {
+                count: check.bad.length,
+                passed: total - check.bad.length,
+                total,
+              })}
+        </p>
       </section>
 
       <dialog ref={confirm} className="dialog" aria-labelledby={`${id}-confirm`}>
@@ -490,6 +585,7 @@ export function ThemeEditor({
           </ul>
           <p>{t("appearance.confirm.check")}</p>
           <p>{t("appearance.confirm.who")}</p>
+          <input type="hidden" name="revision" value={revision ?? ""} />
           <input type="hidden" name="accent" value={draft.accent} />
           <input type="hidden" name="label" value={draft.label} />
           <input type="hidden" name="font" value={draft.font} />
