@@ -129,8 +129,8 @@ async function assertPackageDirectory(path: string) {
 }
 
 /**
- * Copy the complete package before checking its bytes. Only the verified
- * manifest and, for the runner, the verified bundle leave the private stage.
+ * Hash each file from its private copy. Return the manifest and runner bundle
+ * only after every release entry passes.
  */
 export async function copyOfficialPlugin(plugin: OfficialPlugin, store?: string) {
   let acquired = false;
