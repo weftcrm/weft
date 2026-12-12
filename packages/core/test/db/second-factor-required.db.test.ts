@@ -951,6 +951,9 @@ describe("the owner's changes against the steps of the person", () => {
   });
 
   it("are seen by the reads of the lock too: an owner deactivated after the proof is refused the thresholds and the locked accounts", async () => {
+    // An empty lock scan must still prove the session. A SQL join may skip
+    // the proof altogether when there are no candidate rows.
+    await admin.query("delete from weft_auth.account_locks");
     const id = await newPerson("Paolo Bianchi", ["owner"]);
     const reads = [
       "weft.manages_lockout()",
