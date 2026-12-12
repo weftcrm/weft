@@ -219,7 +219,10 @@ it("admits only a checked manifest and disables every declared path and the job 
 
 it("keeps the original deadline, restores at 30 days and purges one second later", async () => {
   const plugin = "com.example.retention";
-  const card = JSON.stringify({ ...saluti, id: plugin });
+  const grants = [{ resource: "core.contact", op: "read", fields: ["name"] }];
+  const installed = { ...saluti, id: plugin, data: { ...saluti.data, grants } };
+  const card = JSON.stringify(installed);
+  const updated = JSON.stringify({ ...installed, version: "1.1.0" });
   const foreign = JSON.stringify({ ...saluti, id: plugin, publisher: "another" });
   expect(await installPlugin(runtime, company, owner, card, tomorrow)).toEqual({
     answer: "installed",
@@ -246,16 +249,17 @@ it("keeps the original deadline, restores at 30 days and purges one second later
   expect(await installPlugin(runtime, company, owner, foreign, deadline)).toEqual({
     answer: "publisher_mismatch",
   });
-  expect(await installPlugin(runtime, company, owner, card, deadline)).toEqual({
+  expect(await installPlugin(runtime, company, owner, updated, deadline)).toEqual({
     answer: "restored",
   });
   expect(await search(plugin)).toEqual(greeting);
   const stored = await admin.query(
-    `select d.value, p.id from weft.plugin_data d join weft.plugins p on d.plugin = p.id
+    `select d.value, p.id, p.manifest#>'{data,grants}' as grants from weft.plugin_data d join weft.plugins p on d.plugin = p.id
       where p.plugin_id = $1 and p.company_id = $2`,
     [plugin, company],
   );
   expect(stored.rows.map((row) => row.value)).toEqual([{ language: "it" }]);
+  expect(stored.rows.map((row) => row.grants)).toEqual([grants]);
   const original = stored.rows[0]?.id;
   expect(await perform("uninstall", plugin, deadline)).toEqual({ answer: "uninstalled" });
   expect(await sweepPlugins(jobs, company, nextDay30)).toBe(0);
@@ -281,17 +285,17 @@ it("keeps the original deadline, restores at 30 days and purges one second later
   );
   expect(audit.rows).toEqual(
     [
-      ["installed", "user", owner.id, tomorrow()],
-      ["purged", "system", "plugin_retention", secondPast()],
-      ["restored", "user", owner.id, deadline()],
-      ["uninstalled", "user", owner.id, tomorrow()],
-      ["uninstalled", "user", owner.id, deadline()],
-    ].map(([event, actorKind, actorName, at]) => ({
+      ["installed", "user", owner.id, tomorrow(), "1.0.0"],
+      ["purged", "system", "plugin_retention", secondPast(), "1.1.0"],
+      ["restored", "user", owner.id, deadline(), "1.1.0"],
+      ["uninstalled", "user", owner.id, tomorrow(), "1.0.0"],
+      ["uninstalled", "user", owner.id, deadline(), "1.1.0"],
+    ].map(([event, actorKind, actorName, at, version]) => ({
       action_id: `core.plugin.${event}`,
       actor_kind: actorKind,
       actor_name: actorName,
       occurred_at: at,
-      body: { id: plugin, version: saluti.version, publisher: saluti.publisher },
+      body: { id: plugin, version, publisher: saluti.publisher },
     })),
   );
 });
