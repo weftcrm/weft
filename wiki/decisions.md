@@ -614,3 +614,32 @@ seams are outside the process RPC allow-list.
 Stop the S28 app, `work` and `retain` before applying migration
 `0036_plugin_runner`, which adds grants for `weft_business` and
 `weft_jobs`. Restart them after migration.
+
+## S31 Official plugin integrity
+
+The core release is the trust anchor. The build scans the explicit file
+inventory beside each official `release/` directory and emits a sorted
+SHA-256 inventory into the core. Builds and tests use the same local package
+reader. The runtime package contains shipped files. Workspace dependencies
+and test sources live alongside it. Vendite's placeholder becomes eligible
+once it has a release directory and its inventory. The S29 engineering
+runner discovers the compiled `plugin.mjs` entries automatically.
+
+The host copies the complete tree to a private stage whose name includes the
+package digest and verifies every copied file. The declarative host uses
+the verified manifest in memory. The runner publishes the verified bundle
+at the existing S29 content address. The launcher checks its separate
+private copy before mounting it read-only. Source reads end before
+verification. An extra file fails the inventory check on the next load.
+
+Integrity uses local bytes and the compiled digests. S25 admission and
+the S26/S28 authorization rules still apply. The verified official ID and
+publisher pair gets this check. Third-party declarative cards retain S26's
+admission path. A different uploaded card is an admission conflict when
+the bundled files pass. An invalid package yields `integrity_mismatch`.
+
+The lifecycle checks under S26's team lock. A load refusal quarantines only
+the installation revision examined by the trusted host. The update cancels
+queued jobs and preserves data. The S04 failure fact and the state change
+commit together. The owner sees the failure in the current locale. Stop the
+old app, `work` and `retain` before applying `0037_plugin_integrity`.

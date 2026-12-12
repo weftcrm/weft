@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 "use server";
 
-import { changePlugin, installPlugin } from "@weft/core";
+import { changePlugin, installOfficialPlugin, installPlugin } from "@weft/core";
 import { MAX_MANIFEST_BYTES } from "@weft/plugin-manifest";
-import saluti from "@weft/plugin-saluti/manifest.json";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { instanceCompanyId } from "../../lib/company";
 import { businessPool } from "../../lib/database";
 import { logEvent } from "../../lib/log";
+import { SALUTI } from "../../lib/saluti";
 import { refuseRestricted, requirePerson } from "../../lib/visitor";
 
 async function readManifest(file: FormDataEntryValue | null) {
@@ -38,11 +38,10 @@ export async function submitPluginAction(form: FormData): Promise<void> {
           typeof id === "string" && id.length <= 120
             ? (await changePlugin(business, companyId, person, action, id)).answer
             : "invalid";
-      } else if (action === "install" || action === "saluti") {
-        const input =
-          action === "saluti"
-            ? { text: JSON.stringify(saluti) }
-            : await readManifest(form.get("manifest"));
+      } else if (action === "saluti") {
+        answer = (await installOfficialPlugin(business, companyId, person, SALUTI.id)).answer;
+      } else if (action === "install") {
+        const input = await readManifest(form.get("manifest"));
         if (input.text === undefined) {
           answer = "manifest";
           issue = input.error;

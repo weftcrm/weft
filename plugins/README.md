@@ -8,4 +8,13 @@ Private plugins and customer-specific plugins never go here: each lives in its o
 
 | Plugin                       | Status      |
 | ---------------------------- | ----------- |
+| [`saluti`](saluti)           | demo        |
 | [`vendite`](vendite) (Sales) | placeholder |
+
+Put each official package's shipped files in its `release/` directory and
+list every relative file path in the adjacent `release-files.json`.
+The inventory includes `manifest.json`, any bundled code, and any shipped
+content. Keep workspace metadata, dependencies, and tests beside the
+release directory. A placeholder becomes a release package when both the
+directory and its inventory are present. Run `pnpm --filter @weft/core build`
+and commit the generated release manifest with any package changes.

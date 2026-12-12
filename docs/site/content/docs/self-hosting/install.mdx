@@ -234,3 +234,15 @@ To upgrade from S28 to S29, stop the S28 app, `work` and `retain` before
 applying `0036_plugin_runner` with `pnpm db:migrate`. Start the S29
 processes after migration. Code execution remains limited to dedicated
 engineering hosts.
+
+To upgrade from S29 to S31, stop the app, `work` and `retain` before applying
+`0037_plugin_integrity` with `pnpm db:migrate`. Start the new processes after
+the migration. The core build compiles the official plugin digests. Ship the
+matching `plugins/<name>/release/` directories with the app. A deployment that
+keeps these folders elsewhere can set `WEFT_OFFICIAL_PLUGIN_ROOT` to their
+absolute parent plugins directory.
+
+On an engineering host that runs S29, set `WEFT_PLUGIN_ARTEFACT_STORE` to
+the runner's existing absolute artefact store to share it with the app.
+An app without a configured store uses a private temporary directory for
+declarative verification.

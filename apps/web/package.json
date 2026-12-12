@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
+    "build": "pnpm --filter @weft/core build && next build",
     "start": "node server.ts",
     "serve:browser": "node server.ts",
     "typecheck": "next typegen && tsc --noEmit",

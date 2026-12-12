@@ -119,9 +119,27 @@ host uses the same validator and issue codes as `weft plugin check`. Install
 accepts a manifest up to 64 KiB in UTF-8. Version and publisher are part of
 the audit for every transition. Publish a stable reverse-DNS plugin ID and
 keep the same publisher identifier across releases. The publisher field is
-the manifest identifier supplied by the administrator. It is self-asserted
-until official release integrity verification in S31. Third-party publisher
-authentication belongs to general signing.
+the manifest identifier supplied by the administrator on third-party cards.
+Third-party publisher authentication belongs to general signing.
+
+### Official release integrity
+
+The core build reads each official plugin's `release-files.json` beside its
+`release/` folder. It compares the complete directory with the inventory and
+compiles a sorted SHA-256 list into the core. Put all shipped files in the
+release folder, including its `manifest.json` and any `plugin.mjs` bundle.
+Entries use relative ASCII paths with forward slashes. The build rejects
+missing and extra entries, invalid paths, symlinks, hard links and case-only
+collisions. A package can ship up to 256 files, 1 MiB per file, 16 MiB in total
+and 240 characters per path. The manifest keeps its 64 KiB limit.
+
+On installation, enable and each load, the host copies the complete package
+and verifies the copy using the compiled list. The launcher rechecks the
+content address before mounting a code bundle read-only. The check is local
+and independent of lifecycle admission, roles and grants. Verification
+failure returns `integrity_mismatch`. The S04 audit records the failed check,
+and any active installation is disabled with its data intact. The code
+runner still requires the S29 engineering environment.
 
 Installing enables the card. Use **Enable** in Settings or resubmit the
 installed manifest to re-enable a disabled plugin. Changing an installed card requires removal first.

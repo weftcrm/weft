@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { checkManifestJson } from "@weft/plugin-manifest";
 import saluti from "@weft/plugin-saluti/manifest.json" with { type: "json" };
 import type pg from "pg";
@@ -14,11 +16,14 @@ import {
   createOwner,
   createPerson,
   createSite,
+  installOfficialPlugin,
   installPlugin,
   issueInstallCode,
   issuePluginContext,
   JOBS_ROLE,
+  listPluginIntegrityFailures,
   listPlugins,
+  loadOfficialPlugin,
   MIGRATOR_ROLE,
   type PersonActor,
   type PluginContextTarget,
@@ -1476,4 +1481,103 @@ it("caps each person independently and issues without the team lock", async () =
   await releasePluginContext(business, target, last);
   expect(await projectPluginContact(business, target, last, ["name"])).toEqual(denied);
   await needToken(target);
+});
+
+it("audits the official refusal and disables an altered load without removing data", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "weft-integrity-db-"));
+  const source = new URL("../../../../plugins/saluti/release", import.meta.url);
+  const copied = join(directory, "saluti", "release");
+  await cp(source, copied, { recursive: true });
+  const manifest = join(copied, "manifest.json");
+  const original = await readFile(manifest, "utf8");
+  const altered = original.replace("Ciao da Saluti!", "Ciao da saluti!");
+  expect(altered).not.toBe(original);
+  const install = () => installOfficialPlugin(business, other, otherOwner, id);
+  const change = (operation: "enable" | "disable") =>
+    changePlugin(business, other, otherOwner, operation, id);
+  const load = () => loadOfficialPlugin(runtime, other, id, saluti.publisher);
+  vi.stubEnv("WEFT_OFFICIAL_PLUGIN_ROOT", directory);
+  try {
+    await writeFile(manifest, altered);
+    expect(await install()).toEqual({ answer: "integrity_mismatch" });
+    expect(
+      (await listPlugins(business, other, otherOwner))?.filter(({ plugin_id }) => plugin_id === id),
+    ).toEqual([]);
+    await writeFile(manifest, original);
+    expect(await install()).toEqual({ answer: "installed" });
+    const target = (
+      await admin.query<{ id: string }>(
+        "select id from weft.plugins where company_id = $1 and plugin_id = $2",
+        [other, id],
+      )
+    ).rows[0]?.id;
+    await admin.query(
+      "insert into weft.plugin_data (company_id, plugin, resource, record_key, label, value) values ($1,$2,'saluti.greeting','hello','Ciao','{}')",
+      [other, target],
+    );
+    expect(await change("disable")).toEqual({ answer: "disabled" });
+    await writeFile(manifest, altered);
+    expect(await change("enable")).toEqual({ answer: "integrity_mismatch" });
+    expect(await listPluginIntegrityFailures(business, other, otherOwner)).toEqual([id]);
+    await writeFile(manifest, original);
+    expect(await change("enable")).toEqual({ answer: "enabled" });
+    expect(await listPluginIntegrityFailures(business, other, otherOwner)).toEqual([]);
+    expect(await installPlugin(business, other, otherOwner, altered)).toEqual({
+      answer: "install_conflict",
+    });
+    const stale = await load();
+    expect(stale?.manifest.id).toBe(id);
+    expect(await change("disable")).toEqual({ answer: "disabled" });
+    expect(await change("enable")).toEqual({ answer: "enabled" });
+    await stale?.quarantine();
+    expect(await listPluginIntegrityFailures(business, other, otherOwner)).toEqual([]);
+    await withCompany(jobs, other, (client) =>
+      client.query("select weft.plugin_job_queue($1, 'daily_greeting')", [id]),
+    );
+    await writeFile(manifest, altered);
+    expect(await load()).toBeNull();
+    expect(await load()).toBeNull();
+    expect(await listPluginIntegrityFailures(business, other, otherOwner)).toEqual([id]);
+    expect(
+      (await listPlugins(business, other, otherOwner))?.find(({ plugin_id }) => plugin_id === id)
+        ?.state,
+    ).toBe("disabled");
+    expect(
+      (
+        await admin.query("select record_key, label from weft.plugin_data where plugin = $1", [
+          target,
+        ])
+      ).rows,
+    ).toEqual([{ record_key: "hello", label: "Ciao" }]);
+    expect(
+      (await admin.query("select state from weft.plugin_jobs where plugin = $1", [target])).rows,
+    ).toEqual([{ state: "cancelled" }]);
+    expect(
+      (
+        await admin.query(
+          `select actor_kind, actor_name, via, outcome from weft.audit_facts
+        where company_id = $1 and action_id = 'core.plugin.integrity_mismatch'
+        order by occurred_at`,
+          [other],
+        )
+      ).rows,
+    ).toEqual([
+      { actor_kind: "user", actor_name: otherOwner.id, via: "web", outcome: "failed" },
+      { actor_kind: "user", actor_name: otherOwner.id, via: "web", outcome: "failed" },
+      { actor_kind: "system", actor_name: "plugin_integrity", via: "cli", outcome: "failed" },
+    ]);
+    await expect(
+      asViewer(business, other, otherOwner, (client) =>
+        client.query("select weft.plugin_integrity_quarantine($1,$2,$3)", [
+          id,
+          saluti.publisher,
+          randomUUID(),
+        ]),
+      ),
+    ).rejects.toMatchObject({ code: "42501" });
+    await changePlugin(business, other, otherOwner, "uninstall", id);
+  } finally {
+    vi.unstubAllEnvs();
+    await rm(directory, { recursive: true, force: true });
+  }
 });

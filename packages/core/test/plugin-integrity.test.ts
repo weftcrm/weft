@@ -1,0 +1,153 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { link, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { generateRelease } from "../build-tools/official-plugins.ts";
+import { copyOfficialPlugin, officialPlugin } from "../src/plugin-integrity/index.ts";
+import { readPackage } from "../src/plugin-integrity/package.ts";
+import { artefactPath, sha256 } from "../src/plugin-runner/artefact-store.ts";
+import { copyArtefact } from "../src/plugin-runner/linux.ts";
+
+const root = fileURLToPath(new URL("../../../plugins", import.meta.url));
+const compiled = new URL("../src/plugin-integrity/release.ts", import.meta.url);
+const original = await readFile(join(root, "saluti/release/manifest.json"));
+const saluti = officialPlugin("com.example.saluti");
+if (!saluti) throw new Error("Missing Saluti release");
+
+let fixture: string;
+let release: string;
+let inventory: string;
+beforeEach(async () => {
+  fixture = await mkdtemp(join(tmpdir(), "weft-integrity-test-"));
+  release = join(fixture, "saluti", "release");
+  inventory = join(fixture, "saluti", "release-files.json");
+  await mkdir(release, { recursive: true });
+  await writeFile(join(release, "manifest.json"), original);
+  await writeFile(inventory, '["manifest.json"]');
+  vi.stubEnv("WEFT_OFFICIAL_PLUGIN_ROOT", fixture);
+  vi.stubEnv("WEFT_PLUGIN_ARTEFACT_STORE", undefined);
+});
+afterEach(async () => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  await rm(fixture, { recursive: true, force: true });
+});
+
+it("rebuilds the official manifest exactly and hashes all listed bytes in path order", async () => {
+  expect(await generateRelease(root)).toBe(await readFile(compiled, "utf8"));
+  expect(saluti.files).toEqual({
+    "manifest.json": "0000327a180e2807d5822c886d9dea096197c12026bd012cb1019fc25e86e5d4",
+  });
+  const extra = "hello\n";
+  await mkdir(join(release, "content"));
+  await writeFile(join(release, "content", ".sample"), extra);
+  await writeFile(inventory, '["manifest.json","content/.sample"]');
+  const first = await generateRelease(fixture);
+  expect(first).toContain(`"content/.sample": "${sha256(extra)}"`);
+  expect(first.indexOf('"content/.sample"')).toBeLessThan(first.indexOf('"manifest.json"'));
+  await writeFile(inventory, '["content/.sample","manifest.json"]');
+  expect(await generateRelease(fixture)).toBe(first);
+});
+
+it("refuses missing, extra, linked and noncanonical release entries", async () => {
+  const manifest = join(release, "manifest.json");
+  const extra = join(release, ".extra");
+  await writeFile(extra, "");
+  await expect(generateRelease(fixture)).rejects.toThrow(
+    "Unlisted or invalid official plugin entry",
+  );
+  expect(await copyOfficialPlugin(saluti)).toBeNull();
+  await rm(extra);
+  await rm(manifest);
+  await expect(generateRelease(fixture)).rejects.toThrow("Missing official plugin entry");
+  const outside = join(fixture, "original.json");
+  await writeFile(outside, original);
+  await symlink(outside, manifest);
+  await expect(generateRelease(fixture)).rejects.toThrow(
+    "Unlisted or invalid official plugin entry",
+  );
+  expect(await copyOfficialPlugin(saluti)).toBeNull();
+  await rm(manifest);
+  await link(outside, manifest);
+  await expect(generateRelease(fixture)).rejects.toThrow("Invalid artefact file");
+  expect(await copyOfficialPlugin(saluti)).toBeNull();
+  await rm(manifest);
+  await writeFile(manifest, original);
+  for (const [path, message] of [
+    ["../original.json", "Invalid official plugin path"],
+    ["/manifest.json", "Invalid official plugin path"],
+    ["content\\fake.json", "Invalid official plugin path"],
+    ["Manifest.json", "Duplicate or colliding official plugin paths"],
+  ] as const) {
+    await writeFile(inventory, JSON.stringify(["manifest.json", path]));
+    await expect(generateRelease(fixture)).rejects.toThrow(message);
+  }
+  await writeFile(inventory, '["manifest.json"]');
+  await rm(release, { recursive: true });
+  await symlink(fixture, release, "dir");
+  await expect(generateRelease(fixture)).rejects.toThrow("Invalid official plugin directory");
+  expect(await copyOfficialPlugin(saluti)).toBeNull();
+});
+
+it("checks file, package, path and count limits at the limit and one beyond", async () => {
+  await rm(join(release, "manifest.json"));
+  const bytes = 1024 * 1024;
+  const visit = vi.fn(async (_: string, _bytes: Buffer) => undefined);
+  const names = Array.from({ length: 16 }, (_, index) => `file-${index}`);
+  for (const name of names) await writeFile(join(release, name), Buffer.alloc(bytes));
+  await readPackage(release, names, visit);
+  expect(visit.mock.calls.map(([, file]) => file.length)).toEqual(Array(16).fill(1_048_576));
+  await writeFile(join(release, "past"), "x");
+  await expect(readPackage(release, [...names, "past"], visit)).rejects.toThrow(
+    "Invalid artefact file",
+  );
+  await writeFile(join(release, names[0] ?? ""), Buffer.alloc(bytes + 1));
+  await expect(readPackage(release, [...names, "past"], visit)).rejects.toThrow(
+    "Invalid artefact file",
+  );
+  await rm(release, { recursive: true });
+  await mkdir(release);
+
+  const paths = Array.from({ length: 256 }, (_, index) => String(index).padStart(240, "0"));
+  for (const path of paths) await writeFile(join(release, path), "");
+  visit.mockClear();
+  await readPackage(release, paths, visit);
+  expect(visit).toHaveBeenCalledTimes(256);
+  await expect(readPackage(release, [...paths, "past"], visit)).rejects.toThrow(
+    "Invalid release file count",
+  );
+  await expect(readPackage(release, ["x".repeat(241)], visit)).rejects.toThrow(
+    "Official plugin path is too long",
+  );
+});
+
+it("verifies offline and hands the runner only the copied bundle", async () => {
+  const fetch = vi.fn(() => {
+    throw new Error("Offline");
+  });
+  vi.stubGlobal("fetch", fetch);
+  const store = await mkdtemp(join(tmpdir(), "weft-integrity-store-"));
+  const launch = await mkdtemp(join(store, ".launch-"));
+  const source = join(release, "plugin.mjs");
+  const code = 'export const greeting = "hello";\n';
+  const digest = sha256(code);
+  const files = { ...saluti.files, "plugin.mjs": digest };
+  const plugin = { ...saluti, files, digest: sha256(JSON.stringify(files)) };
+  try {
+    await writeFile(source, code);
+    expect(await copyOfficialPlugin(plugin, store)).toMatchObject({
+      manifest: { id: "com.example.saluti", version: "1.1.0", publisher: "example" },
+      digest,
+    });
+    expect((await readdir(store)).sort()).toEqual([launch.split("/").at(-1), `${digest}.mjs`]);
+    await writeFile(source, code.replace("hello", "Hello"));
+    expect(await readFile(await copyArtefact(store, digest, launch), "utf8")).toBe(code);
+    expect(await copyOfficialPlugin(plugin, store)).toBeNull();
+    expect(await readFile(artefactPath(store, digest), "utf8")).toBe(code);
+    expect(fetch).toHaveBeenCalledTimes(0);
+  } finally {
+    await rm(store, { recursive: true, force: true });
+  }
+});

@@ -10,9 +10,19 @@ import {
   projectPluginContact,
   projectPluginEventForDispatch,
 } from "../plugin-context.ts";
+import {
+  INTEGRITY_REFUSAL,
+  officialCodePlugins,
+  officialPlugin,
+} from "../plugin-integrity/index.ts";
+import { loadOfficialPlugin } from "../plugins.ts";
 import { DIGEST } from "./linux.ts";
 import { object, RunnerError, request, TOKEN, UUID } from "./protocol.ts";
-import { type EngineeringRunnerConfig, startEngineeringSupervisor } from "./supervisor.ts";
+import {
+  type EngineeringRunnerConfig,
+  type SupervisedWork,
+  startEngineeringSupervisor,
+} from "./supervisor.ts";
 
 export interface EngineeringArtefact {
   readonly publisher: string;
@@ -53,9 +63,33 @@ export async function startEngineeringPluginRunner(
   const cards = new Map<string, EngineeringArtefact>();
   for (const [id, artefact] of Object.entries(config.artefacts)) {
     if (!isPluginId(id) || !DIGEST.test(artefact.digest)) throw new RunnerError("invalid_artefact");
+    if (officialPlugin(id, artefact.publisher)) continue;
     cards.set(id, { ...artefact });
   }
+  for (const { id, ...card } of officialCodePlugins()) cards.set(id, card);
   const supervisor = await startEngineeringSupervisor(config);
+
+  async function runVerified(
+    company: string,
+    pluginId: string,
+    publisher: string,
+    work: SupervisedWork,
+  ) {
+    const verified = await loadOfficialPlugin(
+      pools.jobs,
+      company,
+      pluginId,
+      publisher,
+      config.artefactStore,
+    );
+    if (verified === null) return INTEGRITY_REFUSAL;
+    const outcome = await supervisor.run(work);
+    if (outcome === "invalid_artefact" && verified !== undefined) {
+      await verified.quarantine();
+      return INTEGRITY_REFUSAL;
+    }
+    return outcome;
+  }
 
   async function personCard(
     target: PluginContextTarget,
@@ -126,7 +160,7 @@ export async function startEngineeringPluginRunner(
           live !== undefined && live.installation === installed.installation && sameCard(card, live)
         );
       };
-      return supervisor.run({
+      return runVerified(target.companyId, target.pluginId, card.publisher, {
         installation: installed.installation,
         digest: card.digest,
         token,
@@ -180,7 +214,7 @@ export async function startEngineeringPluginRunner(
           )) === true;
         let outcome: string;
         try {
-          outcome = await supervisor.run({
+          outcome = await runVerified(company, entry.plugin_id, card.publisher, {
             installation: entry.installation_id,
             digest: card.digest,
             token,

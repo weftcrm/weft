@@ -160,3 +160,15 @@ the probe can also observe a successful attach.
 The report records the actual errno from the write-open of
 `/proc/1/mem`. Two concurrent brokers have different UIDs and the
 kernel refuses access to a sibling's file descriptors.
+
+S31 unit tests pin the generated release manifest and exercise nested files,
+byte changes, missing and additional entries, links, traversal and
+case collisions. They check 1,048,576 bytes per file, 16,777,216 per package,
+256 files and 240 characters per path at the limit and one beyond. A local
+fixture disables fetch and passes the verified bundle through the S29
+launcher copy. The PostgreSQL suite checks the exact refusal code and S04
+facts for install, re-enable and load, the cancelled job, and the retained
+data. The browser Saluti demo adds a file after enablement, then changes one
+byte before re-enable. It checks the missing tab and the exact messages in
+English and Italian, and verifies that restoring the release files lets the
+owner enable Saluti again.

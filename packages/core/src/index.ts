@@ -381,8 +381,11 @@ export {
 } from "./plugin-context.ts";
 export {
   changePlugin,
+  installOfficialPlugin,
   installPlugin,
+  listPluginIntegrityFailures,
   listPlugins,
+  loadOfficialPlugin,
   PLUGIN_ANSWERS,
   type PluginAnswer,
   type PluginChange,
