@@ -14,6 +14,7 @@ import {
   managesContactStatuses,
   type PersonActor,
   readContactStatuses,
+  statusHue,
 } from "@weft/core";
 import type { Translate } from "../../i18n/translate";
 import { instanceCompanyId } from "../../lib/company";
@@ -92,7 +93,10 @@ function StatusItem({
         <Select
           name="colour"
           label={t("settings.statuses.colour")}
-          defaultValue={status.colour}
+          // A key from before S24b (grey, orange) selects the hue it became:
+          // a key the list lacks would select its first option, and saving
+          // the form would change the colour unasked.
+          defaultValue={statusHue(status.colour) ?? status.colour}
           options={colourOptions(t)}
         />
         <button type="submit" className="button">
@@ -208,7 +212,7 @@ export function StatusesSection({
         <Select
           name="colour"
           label={t("settings.statuses.colour")}
-          defaultValue="grey"
+          defaultValue="gray"
           options={colourOptions(t)}
         />
         <button type="submit" className="button button--primary">

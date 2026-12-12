@@ -1,0 +1,42 @@
+---
+title: Company appearance
+description: How the owner chooses the company's action colour, font, text size and corners; the ready themes; the contrast check that the editor, the server and the database all run; applying, undoing and going back to the default.
+---
+
+# Company appearance
+
+The company appearance is the action colour, the font, the text size and the corners that everyone in the company sees. Light or dark stays each person's own choice (see [Colours and keyboard](/docs/accounts/appearance)).
+
+## Who changes it
+
+For now, only the **Owner** role changes the company appearance; none of the other ready roles does. To let someone else change it, the owner gives that person the Owner role in **Settings** (see [Sites, roles and permissions](/docs/team/sites-roles-permissions)); the Owner role also requires two-step sign-in.
+
+Open **Settings**, then **Company appearance**. Everyone else sees a line saying who chooses it. A change sent by anyone else is refused by the server and by the database, with the same answer whatever it holds.
+
+## The editor
+
+- **Ready themes**: **Indigo** (Weft's default: #4F5BD5, Inter, normal size, 6 px corners), **Sober** (#3D4451, IBM Plex Sans, compact, 4 px) and **Warm** (#B4532A, Nunito, large, 10 px).
+- **Action colour**: eight suggested colours, or any colour code of six hexadecimal digits, such as `#4F5BD5`. **Text on the colour** is **Automatic**, **White** or **Dark**.
+- **Font**: Inter, Geist, IBM Plex Sans or Nunito.
+- **Text size**: **Compact**, **Normal** or **Large**.
+- **Corners**: from 0 to 14 px.
+
+The preview shows a sample of the app in the new appearance, in light or in dark: the menu with the **Contacts** screen (the list with its status labels, and a link) or the **Agenda** screen (today's calls and meetings). Above it, a line says whether every colour pair passes the contrast check; below the check, a summary counts the pairs checked and those below the minimum. Only you see the preview until you apply. A screen for deals will follow once Weft has deals. The footer counts the changes not applied; **Undo** takes back your last change in the editor, and **Back to default** returns to Indigo.
+
+## The contrast check
+
+Weft derives every colour it needs from the action colour: the fill of buttons, its text in light and in dark, links and focus rings. Each pair must meet WCAG AA: 4.5:1 for text, 3:1 for large text and the parts of a control, in light and in dark.
+
+When a colour fails, the editor names the pairs below the minimum with their ratio, cut to one decimal and never rounded up, so 4.49:1 shows as 4.4:1, and proposes the nearest shades of the same colour that pass. **Apply…**, **⌘ ↵** and the confirmation stay off until every pair passes, and while the colour code is not six hexadecimal digits. The same check runs again on the server when you apply, and once more in the database, which refuses to store a theme that fails. A theme that fails cannot be applied in any way, not only in the browser.
+
+## Applying and undoing
+
+**Apply…** shows each change as before and after, and the contrast result. **Apply to everyone** saves it: everyone sees it from their next page, and a page already open takes it at its next click in the menu.
+
+When two people change the appearance at the same time, the second to apply is refused: Weft says that someone else changed the appearance meanwhile and shows the theme now in use, so no change overwrites another unseen. Make your change again from there.
+
+Each change is in the company's action log and in the history at the bottom of the page, with who made it and when, the theme it replaced and the one it applied. **Undo** there puts back the theme it replaced, while it is still the theme in use.
+
+## For plugins
+
+Core building blocks and plugin views read the same design tokens, so they follow the company appearance and each person's light or dark choice. A plugin cannot add styles or scripts of its own.

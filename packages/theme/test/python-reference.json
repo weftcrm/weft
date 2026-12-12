@@ -1,0 +1,5313 @@
+{
+  "mix": [
+    ["#4F5BD5", "#FFFFFF", 0.0, "#4F5BD5"],
+    ["#4F5BD5", "#FFFFFF", 0.02, "#535ED6"],
+    ["#4F5BD5", "#FFFFFF", 0.04, "#5662D7"],
+    ["#4F5BD5", "#FFFFFF", 0.06, "#5A65D8"],
+    ["#4F5BD5", "#FFFFFF", 0.08, "#5D68D8"],
+    ["#4F5BD5", "#FFFFFF", 0.1, "#616BD9"],
+    ["#4F5BD5", "#FFFFFF", 0.12, "#646FDA"],
+    ["#4F5BD5", "#FFFFFF", 0.14, "#6872DB"],
+    ["#4F5BD5", "#FFFFFF", 0.16, "#6B75DC"],
+    ["#4F5BD5", "#FFFFFF", 0.18, "#6F79DD"],
+    ["#4F5BD5", "#FFFFFF", 0.2, "#727CDD"],
+    ["#4F5BD5", "#FFFFFF", 0.22, "#767FDE"],
+    ["#4F5BD5", "#FFFFFF", 0.24, "#7982DF"],
+    ["#4F5BD5", "#FFFFFF", 0.26, "#7D86E0"],
+    ["#4F5BD5", "#FFFFFF", 0.28, "#8089E1"],
+    ["#4F5BD5", "#FFFFFF", 0.3, "#848CE2"],
+    ["#4F5BD5", "#FFFFFF", 0.32, "#878FE2"],
+    ["#4F5BD5", "#FFFFFF", 0.34, "#8B93E3"],
+    ["#4F5BD5", "#FFFFFF", 0.36, "#8E96E4"],
+    ["#4F5BD5", "#FFFFFF", 0.38, "#9299E5"],
+    ["#4F5BD5", "#FFFFFF", 0.4, "#959DE6"],
+    ["#4F5BD5", "#FFFFFF", 0.42, "#99A0E7"],
+    ["#4F5BD5", "#FFFFFF", 0.44, "#9CA3E7"],
+    ["#4F5BD5", "#FFFFFF", 0.46, "#A0A6E8"],
+    ["#4F5BD5", "#FFFFFF", 0.48, "#A3AAE9"],
+    ["#4F5BD5", "#FFFFFF", 0.5, "#A7ADEA"],
+    ["#4F5BD5", "#FFFFFF", 0.52, "#ABB0EB"],
+    ["#4F5BD5", "#FFFFFF", 0.54, "#AEB4EC"],
+    ["#4F5BD5", "#FFFFFF", 0.56, "#B2B7ED"],
+    ["#4F5BD5", "#FFFFFF", 0.58, "#B5BAED"],
+    ["#4F5BD5", "#FFFFFF", 0.6, "#B9BDEE"],
+    ["#4F5BD5", "#FFFFFF", 0.62, "#BCC1EF"],
+    ["#4F5BD5", "#FFFFFF", 0.64, "#C0C4F0"],
+    ["#4F5BD5", "#FFFFFF", 0.66, "#C3C7F1"],
+    ["#4F5BD5", "#FFFFFF", 0.68, "#C7CBF2"],
+    ["#4F5BD5", "#FFFFFF", 0.7, "#CACEF2"],
+    ["#4F5BD5", "#FFFFFF", 0.72, "#CED1F3"],
+    ["#4F5BD5", "#FFFFFF", 0.74, "#D1D4F4"],
+    ["#4F5BD5", "#FFFFFF", 0.76, "#D5D8F5"],
+    ["#4F5BD5", "#FFFFFF", 0.78, "#D8DBF6"],
+    ["#4F5BD5", "#FFFFFF", 0.8, "#DCDEF7"],
+    ["#4F5BD5", "#FFFFFF", 0.82, "#DFE1F7"],
+    ["#4F5BD5", "#FFFFFF", 0.84, "#E3E5F8"],
+    ["#4F5BD5", "#FFFFFF", 0.86, "#E6E8F9"],
+    ["#4F5BD5", "#FFFFFF", 0.88, "#EAEBFA"],
+    ["#4F5BD5", "#FFFFFF", 0.9, "#EDEFFB"],
+    ["#4F5BD5", "#FFFFFF", 0.92, "#F1F2FC"],
+    ["#4F5BD5", "#FFFFFF", 0.94, "#F4F5FC"],
+    ["#4F5BD5", "#FFFFFF", 0.96, "#F8F8FD"],
+    ["#4F5BD5", "#FFFFFF", 0.98, "#FBFCFE"],
+    ["#4F5BD5", "#FFFFFF", 1.0, "#FFFFFF"],
+    ["#4F5BD5", "#FFFFFF", 0.12, "#646FDA"],
+    ["#4F5BD5", "#FFFFFF", 0.24, "#7982DF"],
+    ["#4F5BD5", "#FFFFFF", 0.1, "#616BD9"],
+    ["#4F5BD5", "#FFFFFF", 0.9, "#EDEFFB"],
+    ["#4F5BD5", "#FFFFFF", 0.8, "#DCDEF7"],
+    ["#F2B33D", "#000000", 0.0, "#F2B33D"],
+    ["#F2B33D", "#000000", 0.02, "#EDAF3C"],
+    ["#F2B33D", "#000000", 0.04, "#E8AC3B"],
+    ["#F2B33D", "#000000", 0.06, "#E3A839"],
+    ["#F2B33D", "#000000", 0.08, "#DFA538"],
+    ["#F2B33D", "#000000", 0.1, "#DAA137"],
+    ["#F2B33D", "#000000", 0.12, "#D59E36"],
+    ["#F2B33D", "#000000", 0.14, "#D09A34"],
+    ["#F2B33D", "#000000", 0.16, "#CB9633"],
+    ["#F2B33D", "#000000", 0.18, "#C69332"],
+    ["#F2B33D", "#000000", 0.2, "#C28F31"],
+    ["#F2B33D", "#000000", 0.22, "#BD8C30"],
+    ["#F2B33D", "#000000", 0.24, "#B8882E"],
+    ["#F2B33D", "#000000", 0.26, "#B3842D"],
+    ["#F2B33D", "#000000", 0.28, "#AE812C"],
+    ["#F2B33D", "#000000", 0.3, "#A97D2B"],
+    ["#F2B33D", "#000000", 0.32, "#A57A29"],
+    ["#F2B33D", "#000000", 0.34, "#A07628"],
+    ["#F2B33D", "#000000", 0.36, "#9B7327"],
+    ["#F2B33D", "#000000", 0.38, "#966F26"],
+    ["#F2B33D", "#000000", 0.4, "#916B25"],
+    ["#F2B33D", "#000000", 0.42, "#8C6823"],
+    ["#F2B33D", "#000000", 0.44, "#886422"],
+    ["#F2B33D", "#000000", 0.46, "#836121"],
+    ["#F2B33D", "#000000", 0.48, "#7E5D20"],
+    ["#F2B33D", "#000000", 0.5, "#795A1E"],
+    ["#F2B33D", "#000000", 0.52, "#74561D"],
+    ["#F2B33D", "#000000", 0.54, "#6F521C"],
+    ["#F2B33D", "#000000", 0.56, "#6A4F1B"],
+    ["#F2B33D", "#000000", 0.58, "#664B1A"],
+    ["#F2B33D", "#000000", 0.6, "#614818"],
+    ["#F2B33D", "#000000", 0.62, "#5C4417"],
+    ["#F2B33D", "#000000", 0.64, "#574016"],
+    ["#F2B33D", "#000000", 0.66, "#523D15"],
+    ["#F2B33D", "#000000", 0.68, "#4D3914"],
+    ["#F2B33D", "#000000", 0.7, "#493612"],
+    ["#F2B33D", "#000000", 0.72, "#443211"],
+    ["#F2B33D", "#000000", 0.74, "#3F2F10"],
+    ["#F2B33D", "#000000", 0.76, "#3A2B0F"],
+    ["#F2B33D", "#000000", 0.78, "#35270D"],
+    ["#F2B33D", "#000000", 0.8, "#30240C"],
+    ["#F2B33D", "#000000", 0.82, "#2C200B"],
+    ["#F2B33D", "#000000", 0.84, "#271D0A"],
+    ["#F2B33D", "#000000", 0.86, "#221909"],
+    ["#F2B33D", "#000000", 0.88, "#1D1507"],
+    ["#F2B33D", "#000000", 0.9, "#181206"],
+    ["#F2B33D", "#000000", 0.92, "#130E05"],
+    ["#F2B33D", "#000000", 0.94, "#0F0B04"],
+    ["#F2B33D", "#000000", 0.96, "#0A0702"],
+    ["#F2B33D", "#000000", 0.98, "#050401"],
+    ["#F2B33D", "#000000", 1.0, "#000000"],
+    ["#F2B33D", "#000000", 0.12, "#D59E36"],
+    ["#F2B33D", "#000000", 0.24, "#B8882E"],
+    ["#F2B33D", "#000000", 0.1, "#DAA137"],
+    ["#F2B33D", "#000000", 0.9, "#181206"],
+    ["#F2B33D", "#000000", 0.8, "#30240C"],
+    ["#010203", "#FEFDFC", 0.0, "#010203"],
+    ["#010203", "#FEFDFC", 0.02, "#060708"],
+    ["#010203", "#FEFDFC", 0.04, "#0B0C0D"],
+    ["#010203", "#FEFDFC", 0.06, "#101112"],
+    ["#010203", "#FEFDFC", 0.08, "#151617"],
+    ["#010203", "#FEFDFC", 0.1, "#1A1B1C"],
+    ["#010203", "#FEFDFC", 0.12, "#1F2021"],
+    ["#010203", "#FEFDFC", 0.14, "#242526"],
+    ["#010203", "#FEFDFC", 0.16, "#292A2B"],
+    ["#010203", "#FEFDFC", 0.18, "#2F2F30"],
+    ["#010203", "#FEFDFC", 0.2, "#343435"],
+    ["#010203", "#FEFDFC", 0.22, "#39393A"],
+    ["#010203", "#FEFDFC", 0.24, "#3E3E3F"],
+    ["#010203", "#FEFDFC", 0.26, "#434344"],
+    ["#010203", "#FEFDFC", 0.28, "#484849"],
+    ["#010203", "#FEFDFC", 0.3, "#4D4D4E"],
+    ["#010203", "#FEFDFC", 0.32, "#525253"],
+    ["#010203", "#FEFDFC", 0.34, "#575758"],
+    ["#010203", "#FEFDFC", 0.36, "#5C5C5D"],
+    ["#010203", "#FEFDFC", 0.38, "#616162"],
+    ["#010203", "#FEFDFC", 0.4, "#666667"],
+    ["#010203", "#FEFDFC", 0.42, "#6B6B6C"],
+    ["#010203", "#FEFDFC", 0.44, "#707071"],
+    ["#010203", "#FEFDFC", 0.46, "#757576"],
+    ["#010203", "#FEFDFC", 0.48, "#7A7A7B"],
+    ["#010203", "#FEFDFC", 0.5, "#808080"],
+    ["#010203", "#FEFDFC", 0.52, "#858584"],
+    ["#010203", "#FEFDFC", 0.54, "#8A8A89"],
+    ["#010203", "#FEFDFC", 0.56, "#8F8F8E"],
+    ["#010203", "#FEFDFC", 0.58, "#949493"],
+    ["#010203", "#FEFDFC", 0.6, "#999998"],
+    ["#010203", "#FEFDFC", 0.62, "#9E9E9D"],
+    ["#010203", "#FEFDFC", 0.64, "#A3A3A2"],
+    ["#010203", "#FEFDFC", 0.66, "#A8A8A7"],
+    ["#010203", "#FEFDFC", 0.68, "#ADADAC"],
+    ["#010203", "#FEFDFC", 0.7, "#B2B2B1"],
+    ["#010203", "#FEFDFC", 0.72, "#B7B7B6"],
+    ["#010203", "#FEFDFC", 0.74, "#BCBCBB"],
+    ["#010203", "#FEFDFC", 0.76, "#C1C1C0"],
+    ["#010203", "#FEFDFC", 0.78, "#C6C6C5"],
+    ["#010203", "#FEFDFC", 0.8, "#CBCBCA"],
+    ["#010203", "#FEFDFC", 0.82, "#D0D0CF"],
+    ["#010203", "#FEFDFC", 0.84, "#D6D5D4"],
+    ["#010203", "#FEFDFC", 0.86, "#DBDAD9"],
+    ["#010203", "#FEFDFC", 0.88, "#E0DFDE"],
+    ["#010203", "#FEFDFC", 0.9, "#E5E4E3"],
+    ["#010203", "#FEFDFC", 0.92, "#EAE9E8"],
+    ["#010203", "#FEFDFC", 0.94, "#EFEEED"],
+    ["#010203", "#FEFDFC", 0.96, "#F4F3F2"],
+    ["#010203", "#FEFDFC", 0.98, "#F9F8F7"],
+    ["#010203", "#FEFDFC", 1.0, "#FEFDFC"],
+    ["#010203", "#FEFDFC", 0.12, "#1F2021"],
+    ["#010203", "#FEFDFC", 0.24, "#3E3E3F"],
+    ["#010203", "#FEFDFC", 0.1, "#1A1B1C"],
+    ["#010203", "#FEFDFC", 0.9, "#E5E4E3"],
+    ["#010203", "#FEFDFC", 0.8, "#CBCBCA"],
+    ["#7F7F7F", "#808080", 0.0, "#7F7F7F"],
+    ["#7F7F7F", "#808080", 0.02, "#7F7F7F"],
+    ["#7F7F7F", "#808080", 0.04, "#7F7F7F"],
+    ["#7F7F7F", "#808080", 0.06, "#7F7F7F"],
+    ["#7F7F7F", "#808080", 0.08, "#7F7F7F"],
+    ["#7F7F7F", "#808080", 0.1, "#7F7F7F"],
+    ["#7F7F7F", "#808080", 0.12, "#7F7F7F"],
+    ["#7F7F7F", "#808080", 0.14, "#7F7F7F"],
+    ["#7F7F7F", "#808080", 0.16, "#7F7F7F"],
+    ["#7F7F7F", "#808080", 0.18, "#7F7F7F"],
+    ["#7F7F7F", "#808080", 0.2, "#7F7F7F"],
+    ["#7F7F7F", "#808080", 0.22, "#7F7F7F"],
+    ["#7F7F7F", "#808080", 0.24, "#7F7F7F"],
+    ["#7F7F7F", "#808080", 0.26, "#7F7F7F"],
+    ["#7F7F7F", "#808080", 0.28, "#7F7F7F"],
+    ["#7F7F7F", "#808080", 0.3, "#7F7F7F"],
+    ["#7F7F7F", "#808080", 0.32, "#7F7F7F"],
+    ["#7F7F7F", "#808080", 0.34, "#7F7F7F"],
+    ["#7F7F7F", "#808080", 0.36, "#7F7F7F"],
+    ["#7F7F7F", "#808080", 0.38, "#7F7F7F"],
+    ["#7F7F7F", "#808080", 0.4, "#7F7F7F"],
+    ["#7F7F7F", "#808080", 0.42, "#7F7F7F"],
+    ["#7F7F7F", "#808080", 0.44, "#7F7F7F"],
+    ["#7F7F7F", "#808080", 0.46, "#7F7F7F"],
+    ["#7F7F7F", "#808080", 0.48, "#7F7F7F"],
+    ["#7F7F7F", "#808080", 0.5, "#808080"],
+    ["#7F7F7F", "#808080", 0.52, "#808080"],
+    ["#7F7F7F", "#808080", 0.54, "#808080"],
+    ["#7F7F7F", "#808080", 0.56, "#808080"],
+    ["#7F7F7F", "#808080", 0.58, "#808080"],
+    ["#7F7F7F", "#808080", 0.6, "#808080"],
+    ["#7F7F7F", "#808080", 0.62, "#808080"],
+    ["#7F7F7F", "#808080", 0.64, "#808080"],
+    ["#7F7F7F", "#808080", 0.66, "#808080"],
+    ["#7F7F7F", "#808080", 0.68, "#808080"],
+    ["#7F7F7F", "#808080", 0.7, "#808080"],
+    ["#7F7F7F", "#808080", 0.72, "#808080"],
+    ["#7F7F7F", "#808080", 0.74, "#808080"],
+    ["#7F7F7F", "#808080", 0.76, "#808080"],
+    ["#7F7F7F", "#808080", 0.78, "#808080"],
+    ["#7F7F7F", "#808080", 0.8, "#808080"],
+    ["#7F7F7F", "#808080", 0.82, "#808080"],
+    ["#7F7F7F", "#808080", 0.84, "#808080"],
+    ["#7F7F7F", "#808080", 0.86, "#808080"],
+    ["#7F7F7F", "#808080", 0.88, "#808080"],
+    ["#7F7F7F", "#808080", 0.9, "#808080"],
+    ["#7F7F7F", "#808080", 0.92, "#808080"],
+    ["#7F7F7F", "#808080", 0.94, "#808080"],
+    ["#7F7F7F", "#808080", 0.96, "#808080"],
+    ["#7F7F7F", "#808080", 0.98, "#808080"],
+    ["#7F7F7F", "#808080", 1.0, "#808080"],
+    ["#7F7F7F", "#808080", 0.12, "#7F7F7F"],
+    ["#7F7F7F", "#808080", 0.24, "#7F7F7F"],
+    ["#7F7F7F", "#808080", 0.1, "#7F7F7F"],
+    ["#7F7F7F", "#808080", 0.9, "#808080"],
+    ["#7F7F7F", "#808080", 0.8, "#808080"]
+  ],
+  "ratio": [
+    ["#FFFFFF", "#000000", 21.0],
+    ["#FFFFFF", "#16161A", 18.0444207213745],
+    ["#FFFFFF", "#EEF0FC", 1.1348211367454177],
+    ["#FFFFFF", "#F2B33D", 1.8599092741129142],
+    ["#1B1B21", "#000000", 1.2253365992110818],
+    ["#1B1B21", "#16161A", 1.0528804343553813],
+    ["#1B1B21", "#EEF0FC", 15.102069793731323],
+    ["#1B1B21", "#F2B33D", 9.214507529516393],
+    ["#777777", "#000000", 4.68949989000882],
+    ["#777777", "#16161A", 4.029490904198028],
+    ["#777777", "#EEF0FC", 3.9460751201903403],
+    ["#777777", "#F2B33D", 2.4076924159179987],
+    ["#4F5BD5", "#000000", 3.789706364674408],
+    ["#4F5BD5", "#16161A", 3.2563360026026524],
+    ["#4F5BD5", "#EEF0FC", 4.882995425343201],
+    ["#4F5BD5", "#F2B33D", 2.9793530772911425]
+  ],
+  "default": [
+    ["light", "text/primary", "bg/surface", "text", 17.138148010530816, true],
+    ["dark", "text/primary", "bg/surface", "text", 14.496910988103908, true],
+    ["light", "text/primary", "bg/chrome", "text", 16.017678521717002, true],
+    ["dark", "text/primary", "bg/chrome", "text", 15.25101321394335, true],
+    ["light", "text/primary", "bg/subtle", "text", 15.338492166730575, true],
+    ["dark", "text/primary", "bg/subtle", "text", 13.621638430637327, true],
+    ["light", "text/primary", "bg/raised", "text", 17.138148010530816, true],
+    ["dark", "text/primary", "bg/raised", "text", 13.322477370765144, true],
+    ["light", "text/primary", "bg/select", "text", 15.102069793731323, true],
+    ["dark", "text/primary", "bg/select", "text", 12.858189982133212, true],
+    ["light", "text/secondary", "bg/surface", "text", 6.702572592490136, true],
+    ["dark", "text/secondary", "bg/surface", "text", 6.96952327231616, true],
+    ["light", "text/secondary", "bg/chrome", "text", 6.264367246041369, true],
+    ["dark", "text/secondary", "bg/chrome", "text", 7.332064852174535, true],
+    ["light", "text/secondary", "bg/subtle", "text", 5.998743688272579, true],
+    ["dark", "text/secondary", "bg/subtle", "text", 6.548727941235709, true],
+    ["light", "text/secondary", "bg/select", "text", 5.906281065325072, true],
+    ["dark", "text/secondary", "bg/select", "text", 6.181693078882662, true],
+    ["light", "text/muted", "bg/surface", "text", 5.263370110355403, true],
+    ["dark", "text/muted", "bg/surface", "text", 5.27899832894359, true],
+    ["light", "text/muted", "bg/chrome", "text", 4.919257921957682, true],
+    ["dark", "text/muted", "bg/chrome", "text", 5.5536019595601935, true],
+    ["light", "text/muted", "bg/subtle", "text", 4.710670088663197, true],
+    ["dark", "text/muted", "bg/subtle", "text", 4.9602709550894035, true],
+    ["light", "text/muted", "bg/raised", "text", 5.263370110355403, true],
+    ["dark", "text/muted", "bg/raised", "text", 4.851332524243951, true],
+    ["light", "text/muted", "bg/select", "text", 4.63806140009901, true],
+    ["dark", "text/muted", "bg/select", "text", 4.682263930889904, true],
+    ["light", "accent/on", "accent/default", "text", 5.5413264193106455, true],
+    ["dark", "accent/on", "accent/default", "text", 5.183929549479985, true],
+    ["light", "accent/on", "accent/hover", "text", 6.597078767196028, true],
+    ["dark", "accent/on", "accent/hover", "text", 4.602815399564959, true],
+    ["light", "accent/on", "accent/pressed", "text", 7.947454807306335, true],
+    ["dark", "accent/on", "accent/pressed", "text", 6.507029293674183, true],
+    ["light", "accent/text", "bg/surface", "text", 6.597078767196028, true],
+    ["dark", "accent/text", "bg/surface", "text", 6.854935321588591, true],
+    ["light", "accent/text", "bg/chrome", "text", 6.16577046775769, true],
+    ["dark", "accent/text", "bg/chrome", "text", 7.211516250328327, true],
+    ["light", "accent/text", "bg/select", "text", 5.813320314173877, true],
+    ["dark", "accent/text", "bg/select", "text", 6.080058072547349, true],
+    ["light", "accent/text", "accent/soft", "text", 5.813320314173877, true],
+    ["dark", "accent/text", "accent/soft", "text", 5.811682030037344, true],
+    ["light", "success/text", "success/soft", "text", 5.92500064372674, true],
+    ["dark", "success/text", "success/soft", "text", 8.457592383197609, true],
+    ["light", "success/text", "bg/surface", "text", 6.711756743049316, true],
+    ["dark", "success/text", "bg/surface", "text", 9.932197686393788, true],
+    ["light", "warning/text", "warning/soft", "text", 6.154309574803227, true],
+    ["dark", "warning/text", "warning/soft", "text", 8.091985991888883, true],
+    ["light", "warning/text", "bg/surface", "text", 6.940702204028328, true],
+    ["dark", "warning/text", "bg/surface", "text", 9.596010727078122, true],
+    ["light", "danger/text", "danger/soft", "text", 5.748687270229619, true],
+    ["dark", "danger/text", "danger/soft", "text", 7.057575134773314, true],
+    ["light", "danger/text", "bg/surface", "text", 6.57428861557707, true],
+    ["dark", "danger/text", "bg/surface", "text", 7.904396407013618, true],
+    ["light", "danger/on", "danger/solid", "text", 5.515029910711602, true],
+    ["dark", "danger/on", "danger/solid", "text", 5.356917422643605, true],
+    ["light", "focus/ring", "bg/surface", "ui", 5.5413264193106455, true],
+    ["dark", "focus/ring", "bg/surface", "ui", 6.854935321588591, true],
+    ["light", "focus/ring", "bg/chrome", "ui", 5.179041814429166, true],
+    ["dark", "focus/ring", "bg/chrome", "ui", 7.211516250328327, true],
+    ["light", "focus/ring", "bg/select", "ui", 4.882995425343201, true],
+    ["dark", "focus/ring", "bg/select", "ui", 6.080058072547349, true],
+    ["light", "accent/default", "bg/surface", "ui", 5.5413264193106455, true],
+    ["dark", "accent/default", "bg/surface", "ui", 3.4808383387819353, true],
+    ["light", "accent/default", "bg/select", "ui", 4.882995425343201, true],
+    ["dark", "accent/default", "bg/select", "ui", 3.087366728945131, true],
+    ["light", "success/solid", "bg/surface", "ui", 5.337008324307421, true],
+    ["dark", "success/solid", "bg/surface", "ui", 5.33728763410564, true],
+    ["light", "warning/solid", "bg/surface", "ui", 3.6406563961226364, true],
+    ["dark", "warning/solid", "bg/surface", "ui", 7.552383686831933, true],
+    ["light", "danger/solid", "bg/surface", "ui", 5.515029910711602, true],
+    ["dark", "danger/solid", "bg/surface", "ui", 3.368433615403706, true],
+    ["light", "line/control", "bg/surface", "ui", 3.648973021825792, true],
+    ["dark", "line/control", "bg/surface", "ui", 3.7966670047370235, true],
+    ["light", "line/control", "bg/chrome", "ui", 3.410407983529457, true],
+    ["dark", "line/control", "bg/chrome", "ui", 3.994162529224467, true],
+    ["light", "line/control", "bg/subtle", "ui", 3.265798852798714, true],
+    ["dark", "line/control", "bg/subtle", "ui", 3.5674375887730236, true],
+    ["light", "line/control", "bg/raised", "ui", 3.648973021825792, true],
+    ["dark", "line/control", "bg/raised", "ui", 3.4890888339209782, true],
+    ["light", "hue/gray/text", "hue/gray/bg", "text", 7.61865139463707, true],
+    ["dark", "hue/gray/text", "hue/gray/bg", "text", 7.496950693666952, true],
+    ["light", "hue/blue/text", "hue/blue/bg", "text", 7.147633669316257, true],
+    ["dark", "hue/blue/text", "hue/blue/bg", "text", 7.909643144246047, true],
+    ["light", "hue/indigo/text", "hue/indigo/bg", "text", 6.888567212939841, true],
+    ["dark", "hue/indigo/text", "hue/indigo/bg", "text", 7.208973682683296, true],
+    ["light", "hue/violet/text", "hue/violet/bg", "text", 7.237608132646362, true],
+    ["dark", "hue/violet/text", "hue/violet/bg", "text", 7.739680736177668, true],
+    ["light", "hue/teal/text", "hue/teal/bg", "text", 6.827805884092547, true],
+    ["dark", "hue/teal/text", "hue/teal/bg", "text", 8.671851009807447, true],
+    ["light", "hue/green/text", "hue/green/bg", "text", 5.92500064372674, true],
+    ["dark", "hue/green/text", "hue/green/bg", "text", 8.457592383197609, true],
+    ["light", "hue/amber/text", "hue/amber/bg", "text", 6.154309574803227, true],
+    ["dark", "hue/amber/text", "hue/amber/bg", "text", 8.091985991888883, true],
+    ["light", "hue/red/text", "hue/red/bg", "text", 6.617851457272203, true],
+    ["dark", "hue/red/text", "hue/red/bg", "text", 7.057575134773314, true]
+  ],
+  "presets": {
+    "Indigo": {
+      "accent": "#4F5BD5",
+      "font": "Inter",
+      "size": "Normal",
+      "radius": 6,
+      "tokens": {
+        "accent/default": ["#4F5BD5", "#535ED6"],
+        "accent/hover": ["#4650BB", "#4953BC"],
+        "accent/pressed": ["#3C45A2", "#3F47A3"],
+        "accent/soft": ["#EDEFFB", "#222440"],
+        "accent/text": ["#4F5BD5", "#7C85E0"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#4F5BD5", "#535ED6"]
+      },
+      "failures": 0
+    },
+    "Sober": {
+      "accent": "#3D4451",
+      "font": "IBM Plex Sans",
+      "size": "Compact",
+      "radius": 4,
+      "tokens": {
+        "accent/default": ["#3D4451", "#686D77"],
+        "accent/hover": ["#363C47", "#5C6069"],
+        "accent/pressed": ["#2E343E", "#4F535A"],
+        "accent/soft": ["#ECECEE", "#26272D"],
+        "accent/text": ["#3D4451", "#8C9098"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#3D4451", "#686D77"]
+      },
+      "failures": 0
+    },
+    "Warm": {
+      "accent": "#B4532A",
+      "font": "Nunito",
+      "size": "Large",
+      "radius": 10,
+      "tokens": {
+        "accent/default": ["#B4532A", "#B4532A"],
+        "accent/hover": ["#9E4925", "#9E4925"],
+        "accent/pressed": ["#893F20", "#893F20"],
+        "accent/soft": ["#F8EEEA", "#36221D"],
+        "accent/text": ["#B05129", "#C67C5D"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#B4532A", "#B4532A"]
+      },
+      "failures": 0
+    }
+  },
+  "yellow": {
+    "white": "#966F26",
+    "dark": "#AE812C"
+  },
+  "corrections": [
+    {
+      "accent": "#F2B33D",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#F2B33D", "#F2B33D"],
+        "accent/hover": ["#F4BC54", "#F3BB50"],
+        "accent/pressed": ["#F5C56C", "#DAA137"],
+        "accent/soft": ["#FEF7EC", "#423521"],
+        "accent/text": ["#886422", "#F2B33D"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#886422", "#F2B33D"]
+      },
+      "bad": [
+        ["light", "accent/default", "bg/surface", 1.8599092741129142],
+        ["light", "accent/default", "bg/select", 1.638944864427706]
+      ],
+      "canApply": false,
+      "proposals": [["#966F26", "#FFFFFF"], ["#AE812C", "#1B1B21"]]
+    },
+    {
+      "accent": "#F2B33D",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#F2B33D", "#F2B33D"],
+        "accent/hover": ["#D59E36", "#D59E36"],
+        "accent/pressed": ["#B8882E", "#B8882E"],
+        "accent/soft": ["#FEF7EC", "#423521"],
+        "accent/text": ["#886422", "#F2B33D"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#886422", "#F2B33D"]
+      },
+      "bad": [
+        ["light", "accent/on", "accent/default", 1.8599092741129142],
+        ["dark", "accent/on", "accent/default", 1.8599092741129142],
+        ["light", "accent/on", "accent/hover", 2.393642733136888],
+        ["dark", "accent/on", "accent/hover", 2.393642733136888],
+        ["light", "accent/on", "accent/pressed", 3.1822113472603615],
+        ["dark", "accent/on", "accent/pressed", 3.1822113472603615],
+        ["light", "accent/default", "bg/surface", 1.8599092741129142],
+        ["light", "accent/default", "bg/select", 1.638944864427706]
+      ],
+      "canApply": false,
+      "proposals": [["#966F26", "#FFFFFF"], ["#AE812C", "#1B1B21"]]
+    },
+    {
+      "accent": "#F2B33D",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#F2B33D", "#F2B33D"],
+        "accent/hover": ["#F4BC54", "#F3BB50"],
+        "accent/pressed": ["#F5C56C", "#DAA137"],
+        "accent/soft": ["#FEF7EC", "#423521"],
+        "accent/text": ["#886422", "#F2B33D"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#886422", "#F2B33D"]
+      },
+      "bad": [
+        ["light", "accent/default", "bg/surface", 1.8599092741129142],
+        ["light", "accent/default", "bg/select", 1.638944864427706]
+      ],
+      "canApply": false,
+      "proposals": [["#966F26", "#FFFFFF"], ["#AE812C", "#1B1B21"]]
+    },
+    {
+      "accent": "#777777",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#777777", "#777777"],
+        "accent/hover": ["#696969", "#696969"],
+        "accent/pressed": ["#5A5A5A", "#5A5A5A"],
+        "accent/soft": ["#F1F1F1", "#29292D"],
+        "accent/text": ["#6D6D6D", "#929292"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#777777", "#777777"]
+      },
+      "bad": [
+        ["light", "accent/on", "accent/default", 4.478089453577214],
+        ["dark", "accent/on", "accent/default", 4.478089453577214]
+      ],
+      "canApply": false,
+      "proposals": [["#757575", "#FFFFFF"], ["#858585", "#1B1B21"]]
+    },
+    {
+      "accent": "#777777",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#777777", "#777777"],
+        "accent/hover": ["#696969", "#696969"],
+        "accent/pressed": ["#5A5A5A", "#5A5A5A"],
+        "accent/soft": ["#F1F1F1", "#29292D"],
+        "accent/text": ["#6D6D6D", "#929292"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#777777", "#777777"]
+      },
+      "bad": [
+        ["light", "accent/on", "accent/default", 4.478089453577214],
+        ["dark", "accent/on", "accent/default", 4.478089453577214]
+      ],
+      "canApply": false,
+      "proposals": [["#757575", "#FFFFFF"], ["#858585", "#1B1B21"]]
+    },
+    {
+      "accent": "#777777",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#777777", "#777777"],
+        "accent/hover": ["#878787", "#878787"],
+        "accent/pressed": ["#989898", "#989898"],
+        "accent/soft": ["#F1F1F1", "#29292D"],
+        "accent/text": ["#6D6D6D", "#929292"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#777777", "#777777"]
+      },
+      "bad": [
+        ["light", "accent/on", "accent/default", 3.827111581444721],
+        ["dark", "accent/on", "accent/default", 3.827111581444721]
+      ],
+      "canApply": false,
+      "proposals": [["#757575", "#FFFFFF"], ["#858585", "#1B1B21"]]
+    },
+    {
+      "accent": "#F5F5F5",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#F5F5F5", "#F5F5F5"],
+        "accent/hover": ["#F6F6F6", "#F6F6F6"],
+        "accent/pressed": ["#F7F7F7", "#DCDCDC"],
+        "accent/soft": ["#FEFEFE", "#434346"],
+        "accent/text": ["#6C6C6C", "#F5F5F5"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#6C6C6C", "#F5F5F5"]
+      },
+      "bad": [
+        ["light", "accent/default", "bg/surface", 1.090230993517392],
+        ["light", "accent/default", "bg/select", 1.040899720786845]
+      ],
+      "canApply": false,
+      "proposals": [["#767676", "#FFFFFF"], ["#898989", "#1B1B21"]]
+    },
+    {
+      "accent": "#F5F5F5",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#F5F5F5", "#F5F5F5"],
+        "accent/hover": ["#D8D8D8", "#D8D8D8"],
+        "accent/pressed": ["#BABABA", "#BABABA"],
+        "accent/soft": ["#FEFEFE", "#434346"],
+        "accent/text": ["#6C6C6C", "#F5F5F5"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#6C6C6C", "#F5F5F5"]
+      },
+      "bad": [
+        ["light", "accent/on", "accent/default", 1.090230993517392],
+        ["dark", "accent/on", "accent/default", 1.090230993517392],
+        ["light", "accent/on", "accent/hover", 1.425303290666865],
+        ["dark", "accent/on", "accent/hover", 1.425303290666865],
+        ["light", "accent/on", "accent/pressed", 1.9407754808254007],
+        ["dark", "accent/on", "accent/pressed", 1.9407754808254007],
+        ["light", "accent/default", "bg/surface", 1.090230993517392],
+        ["light", "accent/default", "bg/select", 1.040899720786845]
+      ],
+      "canApply": false,
+      "proposals": [["#767676", "#FFFFFF"], ["#898989", "#1B1B21"]]
+    },
+    {
+      "accent": "#F5F5F5",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#F5F5F5", "#F5F5F5"],
+        "accent/hover": ["#F6F6F6", "#F6F6F6"],
+        "accent/pressed": ["#F7F7F7", "#DCDCDC"],
+        "accent/soft": ["#FEFEFE", "#434346"],
+        "accent/text": ["#6C6C6C", "#F5F5F5"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#6C6C6C", "#F5F5F5"]
+      },
+      "bad": [
+        ["light", "accent/default", "bg/surface", 1.090230993517392],
+        ["light", "accent/default", "bg/select", 1.040899720786845]
+      ],
+      "canApply": false,
+      "proposals": [["#767676", "#FFFFFF"], ["#898989", "#1B1B21"]]
+    },
+    {
+      "accent": "#FFFFFF",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#FFFFFF", "#FFFFFF"],
+        "accent/hover": ["#FFFFFF", "#FFFFFF"],
+        "accent/pressed": ["#FFFFFF", "#E6E6E6"],
+        "accent/soft": ["#FFFFFF", "#454548"],
+        "accent/text": ["#6B6B6B", "#FFFFFF"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#6B6B6B", "#FFFFFF"]
+      },
+      "bad": [
+        ["light", "accent/default", "bg/surface", 1.0],
+        ["light", "accent/default", "bg/select", 1.1348211367454177]
+      ],
+      "canApply": false,
+      "proposals": [["#757575", "#FFFFFF"], ["#8A8A8A", "#1B1B21"]]
+    },
+    {
+      "accent": "#FFFFFF",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#FFFFFF", "#FFFFFF"],
+        "accent/hover": ["#E0E0E0", "#E0E0E0"],
+        "accent/pressed": ["#C2C2C2", "#C2C2C2"],
+        "accent/soft": ["#FFFFFF", "#454548"],
+        "accent/text": ["#6B6B6B", "#FFFFFF"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#6B6B6B", "#FFFFFF"]
+      },
+      "bad": [
+        ["light", "accent/on", "accent/default", 1.0],
+        ["dark", "accent/on", "accent/default", 1.0],
+        ["light", "accent/on", "accent/hover", 1.320083534140116],
+        ["dark", "accent/on", "accent/hover", 1.320083534140116],
+        ["light", "accent/on", "accent/pressed", 1.7812324594358095],
+        ["dark", "accent/on", "accent/pressed", 1.7812324594358095],
+        ["light", "accent/default", "bg/surface", 1.0],
+        ["light", "accent/default", "bg/select", 1.1348211367454177]
+      ],
+      "canApply": false,
+      "proposals": [["#757575", "#FFFFFF"], ["#8A8A8A", "#1B1B21"]]
+    },
+    {
+      "accent": "#FFFFFF",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#FFFFFF", "#FFFFFF"],
+        "accent/hover": ["#FFFFFF", "#FFFFFF"],
+        "accent/pressed": ["#FFFFFF", "#E6E6E6"],
+        "accent/soft": ["#FFFFFF", "#454548"],
+        "accent/text": ["#6B6B6B", "#FFFFFF"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#6B6B6B", "#FFFFFF"]
+      },
+      "bad": [
+        ["light", "accent/default", "bg/surface", 1.0],
+        ["light", "accent/default", "bg/select", 1.1348211367454177]
+      ],
+      "canApply": false,
+      "proposals": [["#757575", "#FFFFFF"], ["#8A8A8A", "#1B1B21"]]
+    },
+    {
+      "accent": "#0A0A0A",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#0A0A0A", "#6C6C6C"],
+        "accent/hover": ["#090909", "#5F5F5F"],
+        "accent/pressed": ["#080808", "#525252"],
+        "accent/soft": ["#E6E6E6", "#27272A"],
+        "accent/text": ["#0A0A0A", "#8F8F8F"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#0A0A0A", "#6C6C6C"]
+      },
+      "bad": [],
+      "canApply": true,
+      "proposals": []
+    },
+    {
+      "accent": "#0A0A0A",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#0A0A0A", "#6C6C6C"],
+        "accent/hover": ["#090909", "#5F5F5F"],
+        "accent/pressed": ["#080808", "#525252"],
+        "accent/soft": ["#E6E6E6", "#27272A"],
+        "accent/text": ["#0A0A0A", "#8F8F8F"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#0A0A0A", "#6C6C6C"]
+      },
+      "bad": [],
+      "canApply": true,
+      "proposals": []
+    },
+    {
+      "accent": "#0A0A0A",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#0A0A0A", "#6C6C6C"],
+        "accent/hover": ["#272727", "#7E7E7E"],
+        "accent/pressed": ["#454545", "#8F8F8F"],
+        "accent/soft": ["#E6E6E6", "#27272A"],
+        "accent/text": ["#0A0A0A", "#8F8F8F"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#0A0A0A", "#6C6C6C"]
+      },
+      "bad": [
+        ["light", "accent/on", "accent/default", 1.1552091683628543],
+        ["dark", "accent/on", "accent/default", 3.2637528323131826],
+        ["light", "accent/on", "accent/hover", 1.1472531401070831],
+        ["dark", "accent/on", "accent/hover", 4.221482820504601],
+        ["light", "accent/on", "accent/pressed", 1.7874474366225357]
+      ],
+      "canApply": false,
+      "proposals": [["#0A0A0A", "#FFFFFF"], ["#848484", "#1B1B21"]]
+    },
+    {
+      "accent": "#000000",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#000000", "#6B6B6B"],
+        "accent/hover": ["#000000", "#5E5E5E"],
+        "accent/pressed": ["#000000", "#515151"],
+        "accent/soft": ["#E6E6E6", "#27272A"],
+        "accent/text": ["#000000", "#8F8F8F"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#000000", "#6B6B6B"]
+      },
+      "bad": [],
+      "canApply": true,
+      "proposals": []
+    },
+    {
+      "accent": "#000000",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#000000", "#6B6B6B"],
+        "accent/hover": ["#000000", "#5E5E5E"],
+        "accent/pressed": ["#000000", "#515151"],
+        "accent/soft": ["#E6E6E6", "#27272A"],
+        "accent/text": ["#000000", "#8F8F8F"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#000000", "#6B6B6B"]
+      },
+      "bad": [],
+      "canApply": true,
+      "proposals": []
+    },
+    {
+      "accent": "#000000",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#000000", "#6B6B6B"],
+        "accent/hover": ["#1F1F1F", "#7D7D7D"],
+        "accent/pressed": ["#3D3D3D", "#8F8F8F"],
+        "accent/soft": ["#E6E6E6", "#27272A"],
+        "accent/text": ["#000000", "#8F8F8F"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#000000", "#6B6B6B"]
+      },
+      "bad": [
+        ["light", "accent/on", "accent/default", 1.2253365992110818],
+        ["dark", "accent/on", "accent/default", 3.215888052710555],
+        ["light", "accent/on", "accent/hover", 1.0397483122319777],
+        ["dark", "accent/on", "accent/hover", 4.163406798663261],
+        ["light", "accent/on", "accent/pressed", 1.57777195913542]
+      ],
+      "canApply": false,
+      "proposals": [["#000000", "#FFFFFF"], ["#858585", "#1B1B21"]]
+    },
+    {
+      "accent": "#FFFF00",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#FFFF00", "#FFFF00"],
+        "accent/hover": ["#FFFF1F", "#FFFF1A"],
+        "accent/pressed": ["#FFFF3D", "#E6E600"],
+        "accent/soft": ["#FFFFE6", "#454515"],
+        "accent/text": ["#707000", "#FFFF00"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#707000", "#FFFF00"]
+      },
+      "bad": [
+        ["light", "accent/default", "bg/surface", 1.0738392309265699],
+        ["light", "accent/default", "bg/select", 1.0567886738187329]
+      ],
+      "canApply": false,
+      "proposals": [["#7A7A00", "#FFFFFF"], ["#8F8F00", "#1B1B21"]]
+    },
+    {
+      "accent": "#FFFF00",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#FFFF00", "#FFFF00"],
+        "accent/hover": ["#E0E000", "#E0E000"],
+        "accent/pressed": ["#C2C200", "#C2C200"],
+        "accent/soft": ["#FFFFE6", "#454515"],
+        "accent/text": ["#707000", "#FFFF00"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#707000", "#FFFF00"]
+      },
+      "bad": [
+        ["light", "accent/on", "accent/default", 1.0738392309265699],
+        ["dark", "accent/on", "accent/default", 1.0738392309265699],
+        ["light", "accent/on", "accent/hover", 1.415884285486752],
+        ["dark", "accent/on", "accent/hover", 1.415884285486752],
+        ["light", "accent/on", "accent/pressed", 1.907256232954898],
+        ["dark", "accent/on", "accent/pressed", 1.907256232954898],
+        ["light", "accent/default", "bg/surface", 1.0738392309265699],
+        ["light", "accent/default", "bg/select", 1.0567886738187329]
+      ],
+      "canApply": false,
+      "proposals": [["#7A7A00", "#FFFFFF"], ["#8F8F00", "#1B1B21"]]
+    },
+    {
+      "accent": "#FFFF00",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#FFFF00", "#FFFF00"],
+        "accent/hover": ["#FFFF1F", "#FFFF1A"],
+        "accent/pressed": ["#FFFF3D", "#E6E600"],
+        "accent/soft": ["#FFFFE6", "#454515"],
+        "accent/text": ["#707000", "#FFFF00"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#707000", "#FFFF00"]
+      },
+      "bad": [
+        ["light", "accent/default", "bg/surface", 1.0738392309265699],
+        ["light", "accent/default", "bg/select", 1.0567886738187329]
+      ],
+      "canApply": false,
+      "proposals": [["#7A7A00", "#FFFFFF"], ["#8F8F00", "#1B1B21"]]
+    },
+    {
+      "accent": "#FF0000",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#FF0000", "#FF0000"],
+        "accent/hover": ["#FF1F1F", "#FF1F1F"],
+        "accent/pressed": ["#FF3D3D", "#FF3D3D"],
+        "accent/soft": ["#FFE6E6", "#451215"],
+        "accent/text": ["#D60000", "#FF4242"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#FF0000", "#FF0000"]
+      },
+      "bad": [
+        ["light", "accent/on", "accent/default", 4.286169207205136],
+        ["dark", "accent/on", "accent/default", 4.286169207205136],
+        ["light", "accent/on", "accent/hover", 4.462268088090311],
+        ["dark", "accent/on", "accent/hover", 4.462268088090311]
+      ],
+      "canApply": false,
+      "proposals": [["#EB0000", "#FFFFFF"], ["#FF2424", "#1B1B21"]]
+    },
+    {
+      "accent": "#FF0000",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#FF0000", "#FF0000"],
+        "accent/hover": ["#E00000", "#E00000"],
+        "accent/pressed": ["#C20000", "#C20000"],
+        "accent/soft": ["#FFE6E6", "#451215"],
+        "accent/text": ["#D60000", "#FF4242"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#FF0000", "#FF0000"]
+      },
+      "bad": [
+        ["light", "accent/on", "accent/default", 3.9984767707539985],
+        ["dark", "accent/on", "accent/default", 3.9984767707539985]
+      ],
+      "canApply": false,
+      "proposals": [["#EB0000", "#FFFFFF"], ["#FF2424", "#1B1B21"]]
+    },
+    {
+      "accent": "#FF0000",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#FF0000", "#FF0000"],
+        "accent/hover": ["#FF1F1F", "#FF1F1F"],
+        "accent/pressed": ["#FF3D3D", "#FF3D3D"],
+        "accent/soft": ["#FFE6E6", "#451215"],
+        "accent/text": ["#D60000", "#FF4242"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#FF0000", "#FF0000"]
+      },
+      "bad": [
+        ["light", "accent/on", "accent/default", 4.286169207205136],
+        ["dark", "accent/on", "accent/default", 4.286169207205136],
+        ["light", "accent/on", "accent/hover", 4.462268088090311],
+        ["dark", "accent/on", "accent/hover", 4.462268088090311]
+      ],
+      "canApply": false,
+      "proposals": [["#EB0000", "#FFFFFF"], ["#FF2424", "#1B1B21"]]
+    },
+    {
+      "accent": "#00FF00",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#00FF00", "#00FF00"],
+        "accent/hover": ["#1FFF1F", "#1AFF1A"],
+        "accent/pressed": ["#3DFF3D", "#00E600"],
+        "accent/soft": ["#E6FFE6", "#124515"],
+        "accent/text": ["#008000", "#00FF00"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#008000", "#00FF00"]
+      },
+      "bad": [
+        ["light", "accent/default", "bg/surface", 1.3721902770517513],
+        ["light", "accent/default", "bg/select", 1.2091687690864574]
+      ],
+      "canApply": false,
+      "proposals": [["#008A00", "#FFFFFF"], ["#009E00", "#1B1B21"]]
+    },
+    {
+      "accent": "#00FF00",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#00FF00", "#00FF00"],
+        "accent/hover": ["#00E000", "#00E000"],
+        "accent/pressed": ["#00C200", "#00C200"],
+        "accent/soft": ["#E6FFE6", "#124515"],
+        "accent/text": ["#008000", "#00FF00"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#008000", "#00FF00"]
+      },
+      "bad": [
+        ["light", "accent/on", "accent/default", 1.3721902770517513],
+        ["dark", "accent/on", "accent/default", 1.3721902770517513],
+        ["light", "accent/on", "accent/hover", 1.8006798626414577],
+        ["dark", "accent/on", "accent/hover", 1.8006798626414577],
+        ["light", "accent/on", "accent/pressed", 2.409164569172739],
+        ["dark", "accent/on", "accent/pressed", 2.409164569172739],
+        ["light", "accent/default", "bg/surface", 1.3721902770517513],
+        ["light", "accent/default", "bg/select", 1.2091687690864574]
+      ],
+      "canApply": false,
+      "proposals": [["#008A00", "#FFFFFF"], ["#009E00", "#1B1B21"]]
+    },
+    {
+      "accent": "#00FF00",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#00FF00", "#00FF00"],
+        "accent/hover": ["#1FFF1F", "#1AFF1A"],
+        "accent/pressed": ["#3DFF3D", "#00E600"],
+        "accent/soft": ["#E6FFE6", "#124515"],
+        "accent/text": ["#008000", "#00FF00"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#008000", "#00FF00"]
+      },
+      "bad": [
+        ["light", "accent/default", "bg/surface", 1.3721902770517513],
+        ["light", "accent/default", "bg/select", 1.2091687690864574]
+      ],
+      "canApply": false,
+      "proposals": [["#008A00", "#FFFFFF"], ["#009E00", "#1B1B21"]]
+    },
+    {
+      "accent": "#0000FF",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#0000FF", "#5252FF"],
+        "accent/hover": ["#0000E0", "#4848E0"],
+        "accent/pressed": ["#0000C2", "#3E3EC2"],
+        "accent/soft": ["#E6E6FF", "#222248"],
+        "accent/text": ["#0000FF", "#7F7FFF"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#0000FF", "#5252FF"]
+      },
+      "bad": [],
+      "canApply": true,
+      "proposals": []
+    },
+    {
+      "accent": "#0000FF",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#0000FF", "#5252FF"],
+        "accent/hover": ["#0000E0", "#4848E0"],
+        "accent/pressed": ["#0000C2", "#3E3EC2"],
+        "accent/soft": ["#E6E6FF", "#222248"],
+        "accent/text": ["#0000FF", "#7F7FFF"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#0000FF", "#5252FF"]
+      },
+      "bad": [],
+      "canApply": true,
+      "proposals": []
+    },
+    {
+      "accent": "#0000FF",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#0000FF", "#5252FF"],
+        "accent/hover": ["#1F1FFF", "#6767FF"],
+        "accent/pressed": ["#3D3DFF", "#7C7CFF"],
+        "accent/soft": ["#E6E6FF", "#222248"],
+        "accent/text": ["#0000FF", "#7F7FFF"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#0000FF", "#5252FF"]
+      },
+      "bad": [
+        ["light", "accent/on", "accent/default", 1.9945539875113008],
+        ["dark", "accent/on", "accent/default", 3.272313080336303],
+        ["light", "accent/on", "accent/hover", 2.202052770449154],
+        ["dark", "accent/on", "accent/hover", 4.048530067800108],
+        ["light", "accent/on", "accent/pressed", 2.7012311100461677]
+      ],
+      "canApply": false,
+      "proposals": [["#0000FF", "#FFFFFF"], ["#7575FF", "#1B1B21"]]
+    },
+    {
+      "accent": "#F2B33D",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#F2B33D", "#F2B33D"],
+        "accent/hover": ["#F4BC54", "#F3BB50"],
+        "accent/pressed": ["#F5C56C", "#DAA137"],
+        "accent/soft": ["#FEF7EC", "#423521"],
+        "accent/text": ["#886422", "#F2B33D"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#886422", "#F2B33D"]
+      },
+      "bad": [
+        ["light", "accent/default", "bg/surface", 1.8599092741129142],
+        ["light", "accent/default", "bg/select", 1.638944864427706]
+      ],
+      "canApply": false,
+      "proposals": [["#966F26", "#FFFFFF"], ["#AE812C", "#1B1B21"]]
+    },
+    {
+      "accent": "#F2B33D",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#F2B33D", "#F2B33D"],
+        "accent/hover": ["#D59E36", "#D59E36"],
+        "accent/pressed": ["#B8882E", "#B8882E"],
+        "accent/soft": ["#FEF7EC", "#423521"],
+        "accent/text": ["#886422", "#F2B33D"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#886422", "#F2B33D"]
+      },
+      "bad": [
+        ["light", "accent/on", "accent/default", 1.8599092741129142],
+        ["dark", "accent/on", "accent/default", 1.8599092741129142],
+        ["light", "accent/on", "accent/hover", 2.393642733136888],
+        ["dark", "accent/on", "accent/hover", 2.393642733136888],
+        ["light", "accent/on", "accent/pressed", 3.1822113472603615],
+        ["dark", "accent/on", "accent/pressed", 3.1822113472603615],
+        ["light", "accent/default", "bg/surface", 1.8599092741129142],
+        ["light", "accent/default", "bg/select", 1.638944864427706]
+      ],
+      "canApply": false,
+      "proposals": [["#966F26", "#FFFFFF"], ["#AE812C", "#1B1B21"]]
+    },
+    {
+      "accent": "#F2B33D",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#F2B33D", "#F2B33D"],
+        "accent/hover": ["#F4BC54", "#F3BB50"],
+        "accent/pressed": ["#F5C56C", "#DAA137"],
+        "accent/soft": ["#FEF7EC", "#423521"],
+        "accent/text": ["#886422", "#F2B33D"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#886422", "#F2B33D"]
+      },
+      "bad": [
+        ["light", "accent/default", "bg/surface", 1.8599092741129142],
+        ["light", "accent/default", "bg/select", 1.638944864427706]
+      ],
+      "canApply": false,
+      "proposals": [["#966F26", "#FFFFFF"], ["#AE812C", "#1B1B21"]]
+    },
+    {
+      "accent": "#FFD43B",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#FFD43B", "#FFD43B"],
+        "accent/hover": ["#FFD953", "#FFD84F"],
+        "accent/pressed": ["#FFDE6A", "#E6BF35"],
+        "accent/soft": ["#FFFBEB", "#453C21"],
+        "accent/text": ["#806A1E", "#FFD43B"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#806A1E", "#FFD43B"]
+      },
+      "bad": [
+        ["light", "accent/default", "bg/surface", 1.4254154648088755],
+        ["light", "accent/default", "bg/select", 1.2560705988406775]
+      ],
+      "canApply": false,
+      "proposals": [["#8A7220", "#FFFFFF"], ["#A38826", "#1B1B21"]]
+    },
+    {
+      "accent": "#FFD43B",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#FFD43B", "#FFD43B"],
+        "accent/hover": ["#E0BB34", "#E0BB34"],
+        "accent/pressed": ["#C2A12D", "#C2A12D"],
+        "accent/soft": ["#FFFBEB", "#453C21"],
+        "accent/text": ["#806A1E", "#FFD43B"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#806A1E", "#FFD43B"]
+      },
+      "bad": [
+        ["light", "accent/on", "accent/default", 1.4254154648088755],
+        ["dark", "accent/on", "accent/default", 1.4254154648088755],
+        ["light", "accent/on", "accent/hover", 1.8539485890116032],
+        ["dark", "accent/on", "accent/hover", 1.8539485890116032],
+        ["light", "accent/on", "accent/pressed", 2.4911898556031637],
+        ["dark", "accent/on", "accent/pressed", 2.4911898556031637],
+        ["light", "accent/default", "bg/surface", 1.4254154648088755],
+        ["light", "accent/default", "bg/select", 1.2560705988406775]
+      ],
+      "canApply": false,
+      "proposals": [["#8A7220", "#FFFFFF"], ["#A38826", "#1B1B21"]]
+    },
+    {
+      "accent": "#FFD43B",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#FFD43B", "#FFD43B"],
+        "accent/hover": ["#FFD953", "#FFD84F"],
+        "accent/pressed": ["#FFDE6A", "#E6BF35"],
+        "accent/soft": ["#FFFBEB", "#453C21"],
+        "accent/text": ["#806A1E", "#FFD43B"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#806A1E", "#FFD43B"]
+      },
+      "bad": [
+        ["light", "accent/default", "bg/surface", 1.4254154648088755],
+        ["light", "accent/default", "bg/select", 1.2560705988406775]
+      ],
+      "canApply": false,
+      "proposals": [["#8A7220", "#FFFFFF"], ["#A38826", "#1B1B21"]]
+    },
+    {
+      "accent": "#E8C547",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#E8C547", "#E8C547"],
+        "accent/hover": ["#EBCC5D", "#EACB59"],
+        "accent/pressed": ["#EED373", "#D1B140"],
+        "accent/soft": ["#FDF9ED", "#403923"],
+        "accent/text": ["#7D6A26", "#E8C547"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#7D6A26", "#E8C547"]
+      },
+      "bad": [
+        ["light", "accent/default", "bg/surface", 1.6788384588887144],
+        ["light", "accent/default", "bg/select", 1.4793859618296303]
+      ],
+      "canApply": false,
+      "proposals": [["#877229", "#FFFFFF"], ["#9E8630", "#1B1B21"]]
+    },
+    {
+      "accent": "#E8C547",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#E8C547", "#E8C547"],
+        "accent/hover": ["#CCAD3E", "#CCAD3E"],
+        "accent/pressed": ["#B09636", "#B09636"],
+        "accent/soft": ["#FDF9ED", "#403923"],
+        "accent/text": ["#7D6A26", "#E8C547"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#7D6A26", "#E8C547"]
+      },
+      "bad": [
+        ["light", "accent/on", "accent/default", 1.6788384588887144],
+        ["dark", "accent/on", "accent/default", 1.6788384588887144],
+        ["light", "accent/on", "accent/hover", 2.184209576458642],
+        ["dark", "accent/on", "accent/hover", 2.184209576458642],
+        ["light", "accent/on", "accent/pressed", 2.89183377995266],
+        ["dark", "accent/on", "accent/pressed", 2.89183377995266],
+        ["light", "accent/default", "bg/surface", 1.6788384588887144],
+        ["light", "accent/default", "bg/select", 1.4793859618296303]
+      ],
+      "canApply": false,
+      "proposals": [["#877229", "#FFFFFF"], ["#9E8630", "#1B1B21"]]
+    },
+    {
+      "accent": "#E8C547",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#E8C547", "#E8C547"],
+        "accent/hover": ["#EBCC5D", "#EACB59"],
+        "accent/pressed": ["#EED373", "#D1B140"],
+        "accent/soft": ["#FDF9ED", "#403923"],
+        "accent/text": ["#7D6A26", "#E8C547"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#7D6A26", "#E8C547"]
+      },
+      "bad": [
+        ["light", "accent/default", "bg/surface", 1.6788384588887144],
+        ["light", "accent/default", "bg/select", 1.4793859618296303]
+      ],
+      "canApply": false,
+      "proposals": [["#877229", "#FFFFFF"], ["#9E8630", "#1B1B21"]]
+    },
+    {
+      "accent": "#FACC15",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#FACC15", "#FACC15"],
+        "accent/hover": ["#FBD231", "#FAD12C"],
+        "accent/pressed": ["#FBD84D", "#E1B813"],
+        "accent/soft": ["#FEFAE8", "#443A19"],
+        "accent/text": ["#826A0B", "#FACC15"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#826A0B", "#FACC15"]
+      },
+      "bad": [
+        ["light", "accent/default", "bg/surface", 1.5314188566852418],
+        ["light", "accent/default", "bg/select", 1.3494803780948568]
+      ],
+      "canApply": false,
+      "proposals": [["#8C720C", "#FFFFFF"], ["#A5870E", "#1B1B21"]]
+    },
+    {
+      "accent": "#FACC15",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#FACC15", "#FACC15"],
+        "accent/hover": ["#DCB412", "#DCB412"],
+        "accent/pressed": ["#BE9B10", "#BE9B10"],
+        "accent/soft": ["#FEFAE8", "#443A19"],
+        "accent/text": ["#826A0B", "#FACC15"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#826A0B", "#FACC15"]
+      },
+      "bad": [
+        ["light", "accent/on", "accent/default", 1.5314188566852418],
+        ["dark", "accent/on", "accent/default", 1.5314188566852418],
+        ["light", "accent/on", "accent/hover", 1.9848083609965204],
+        ["dark", "accent/on", "accent/hover", 1.9848083609965204],
+        ["light", "accent/on", "accent/pressed", 2.6631327527764106],
+        ["dark", "accent/on", "accent/pressed", 2.6631327527764106],
+        ["light", "accent/default", "bg/surface", 1.5314188566852418],
+        ["light", "accent/default", "bg/select", 1.3494803780948568]
+      ],
+      "canApply": false,
+      "proposals": [["#8C720C", "#FFFFFF"], ["#A5870E", "#1B1B21"]]
+    },
+    {
+      "accent": "#FACC15",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#FACC15", "#FACC15"],
+        "accent/hover": ["#FBD231", "#FAD12C"],
+        "accent/pressed": ["#FBD84D", "#E1B813"],
+        "accent/soft": ["#FEFAE8", "#443A19"],
+        "accent/text": ["#826A0B", "#FACC15"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#826A0B", "#FACC15"]
+      },
+      "bad": [
+        ["light", "accent/default", "bg/surface", 1.5314188566852418],
+        ["light", "accent/default", "bg/select", 1.3494803780948568]
+      ],
+      "canApply": false,
+      "proposals": [["#8C720C", "#FFFFFF"], ["#A5870E", "#1B1B21"]]
+    }
+  ],
+  "grid": [
+    {
+      "accent": "#000000",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#000000", "#6B6B6B"],
+        "accent/hover": ["#000000", "#5E5E5E"],
+        "accent/pressed": ["#000000", "#515151"],
+        "accent/soft": ["#E6E6E6", "#27272A"],
+        "accent/text": ["#000000", "#8F8F8F"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#000000", "#6B6B6B"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#000000",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#000000", "#6B6B6B"],
+        "accent/hover": ["#000000", "#5E5E5E"],
+        "accent/pressed": ["#000000", "#515151"],
+        "accent/soft": ["#E6E6E6", "#27272A"],
+        "accent/text": ["#000000", "#8F8F8F"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#000000", "#6B6B6B"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#000000",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#000000", "#6B6B6B"],
+        "accent/hover": ["#1F1F1F", "#7D7D7D"],
+        "accent/pressed": ["#3D3D3D", "#8F8F8F"],
+        "accent/soft": ["#E6E6E6", "#27272A"],
+        "accent/text": ["#000000", "#8F8F8F"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#000000", "#6B6B6B"]
+      },
+      "failures": 5
+    },
+    {
+      "accent": "#000055",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#000055", "#6B6B9C"],
+        "accent/hover": ["#00004B", "#5E5E89"],
+        "accent/pressed": ["#000041", "#515177"],
+        "accent/soft": ["#E6E6EE", "#272734"],
+        "accent/text": ["#000055", "#8C8CB2"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#000055", "#6B6B9C"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#000055",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#000055", "#6B6B9C"],
+        "accent/hover": ["#00004B", "#5E5E89"],
+        "accent/pressed": ["#000041", "#515177"],
+        "accent/soft": ["#E6E6EE", "#272734"],
+        "accent/text": ["#000055", "#8C8CB2"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#000055", "#6B6B9C"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#000055",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#000055", "#6B6B9C"],
+        "accent/hover": ["#1F1F69", "#7D7DA8"],
+        "accent/pressed": ["#3D3D7E", "#8F8FB4"],
+        "accent/soft": ["#E6E6EE", "#272734"],
+        "accent/text": ["#000055", "#8C8CB2"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#000055", "#6B6B9C"]
+      },
+      "failures": 5
+    },
+    {
+      "accent": "#0000AA",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#0000AA", "#6161CA"],
+        "accent/hover": ["#000096", "#5555B2"],
+        "accent/pressed": ["#000081", "#4A4A9A"],
+        "accent/soft": ["#E6E6F6", "#25253D"],
+        "accent/text": ["#0000AA", "#8787D7"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#0000AA", "#6161CA"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#0000AA",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#0000AA", "#6161CA"],
+        "accent/hover": ["#000096", "#5555B2"],
+        "accent/pressed": ["#000081", "#4A4A9A"],
+        "accent/soft": ["#E6E6F6", "#25253D"],
+        "accent/text": ["#0000AA", "#8787D7"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#0000AA", "#6161CA"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#0000AA",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#0000AA", "#6161CA"],
+        "accent/hover": ["#1F1FB4", "#7474D0"],
+        "accent/pressed": ["#3D3DBE", "#8787D7"],
+        "accent/soft": ["#E6E6F6", "#25253D"],
+        "accent/text": ["#0000AA", "#8787D7"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#0000AA", "#6161CA"]
+      },
+      "failures": 5
+    },
+    {
+      "accent": "#0000FF",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#0000FF", "#5252FF"],
+        "accent/hover": ["#0000E0", "#4848E0"],
+        "accent/pressed": ["#0000C2", "#3E3EC2"],
+        "accent/soft": ["#E6E6FF", "#222248"],
+        "accent/text": ["#0000FF", "#7F7FFF"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#0000FF", "#5252FF"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#0000FF",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#0000FF", "#5252FF"],
+        "accent/hover": ["#0000E0", "#4848E0"],
+        "accent/pressed": ["#0000C2", "#3E3EC2"],
+        "accent/soft": ["#E6E6FF", "#222248"],
+        "accent/text": ["#0000FF", "#7F7FFF"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#0000FF", "#5252FF"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#0000FF",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#0000FF", "#5252FF"],
+        "accent/hover": ["#1F1FFF", "#6767FF"],
+        "accent/pressed": ["#3D3DFF", "#7C7CFF"],
+        "accent/soft": ["#E6E6FF", "#222248"],
+        "accent/text": ["#0000FF", "#7F7FFF"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#0000FF", "#5252FF"]
+      },
+      "failures": 5
+    },
+    {
+      "accent": "#005500",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#005500", "#387A38"],
+        "accent/hover": ["#004B00", "#316B31"],
+        "accent/pressed": ["#004100", "#2B5D2B"],
+        "accent/soft": ["#E6EEE6", "#1D2A20"],
+        "accent/text": ["#005500", "#689A68"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#005500", "#387A38"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#005500",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#005500", "#387A38"],
+        "accent/hover": ["#004B00", "#316B31"],
+        "accent/pressed": ["#004100", "#2B5D2B"],
+        "accent/soft": ["#E6EEE6", "#1D2A20"],
+        "accent/text": ["#005500", "#689A68"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#005500", "#387A38"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#005500",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#005500", "#387A38"],
+        "accent/hover": ["#1F691F", "#508A50"],
+        "accent/pressed": ["#3D7E3D", "#689A68"],
+        "accent/soft": ["#E6EEE6", "#1D2A20"],
+        "accent/text": ["#005500", "#689A68"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#005500", "#387A38"]
+      },
+      "failures": 5
+    },
+    {
+      "accent": "#005555",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#005555", "#337777"],
+        "accent/hover": ["#004B4B", "#2D6969"],
+        "accent/pressed": ["#004141", "#275A5A"],
+        "accent/soft": ["#E6EEEE", "#1C292D"],
+        "accent/text": ["#005555", "#649898"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#005555", "#337777"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#005555",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#005555", "#337777"],
+        "accent/hover": ["#004B4B", "#2D6969"],
+        "accent/pressed": ["#004141", "#275A5A"],
+        "accent/soft": ["#E6EEEE", "#1C292D"],
+        "accent/text": ["#005555", "#649898"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#005555", "#337777"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#005555",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#005555", "#337777"],
+        "accent/hover": ["#1F6969", "#4B8787"],
+        "accent/pressed": ["#3D7E7E", "#649898"],
+        "accent/soft": ["#E6EEEE", "#1C292D"],
+        "accent/text": ["#005555", "#649898"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#005555", "#337777"]
+      },
+      "failures": 5
+    },
+    {
+      "accent": "#0055AA",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#0055AA", "#246DB6"],
+        "accent/hover": ["#004B96", "#2060A0"],
+        "accent/pressed": ["#004181", "#1B538A"],
+        "accent/soft": ["#E6EEF6", "#192739"],
+        "accent/text": ["#0055AA", "#5D93C9"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#0055AA", "#246DB6"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#0055AA",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#0055AA", "#246DB6"],
+        "accent/hover": ["#004B96", "#2060A0"],
+        "accent/pressed": ["#004181", "#1B538A"],
+        "accent/soft": ["#E6EEF6", "#192739"],
+        "accent/text": ["#0055AA", "#5D93C9"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#0055AA", "#246DB6"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#0055AA",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#0055AA", "#246DB6"],
+        "accent/hover": ["#1F69B4", "#3E7FBF"],
+        "accent/pressed": ["#3D7EBE", "#5990C8"],
+        "accent/soft": ["#E6EEF6", "#192739"],
+        "accent/text": ["#0055AA", "#5D93C9"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#0055AA", "#246DB6"]
+      },
+      "failures": 5
+    },
+    {
+      "accent": "#0055FF",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#0055FF", "#0A5CFF"],
+        "accent/hover": ["#004BE0", "#226CFF"],
+        "accent/pressed": ["#0041C2", "#0953E6"],
+        "accent/soft": ["#E6EEFF", "#142448"],
+        "accent/text": ["#0055FF", "#4F8AFF"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#0055FF", "#0A5CFF"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#0055FF",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#0055FF", "#0A5CFF"],
+        "accent/hover": ["#004BE0", "#226CFF"],
+        "accent/pressed": ["#0041C2", "#0953E6"],
+        "accent/soft": ["#E6EEFF", "#142448"],
+        "accent/text": ["#0055FF", "#4F8AFF"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#0055FF", "#0A5CFF"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#0055FF",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#0055FF", "#0A5CFF"],
+        "accent/hover": ["#1F69FF", "#2770FF"],
+        "accent/pressed": ["#3D7EFF", "#4583FF"],
+        "accent/soft": ["#E6EEFF", "#142448"],
+        "accent/text": ["#0055FF", "#4F8AFF"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#0055FF", "#0A5CFF"]
+      },
+      "failures": 4
+    },
+    {
+      "accent": "#00AA00",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#00AA00", "#00AA00"],
+        "accent/hover": ["#1FB41F", "#1AB21A"],
+        "accent/pressed": ["#3DBE3D", "#009900"],
+        "accent/soft": ["#E6F6E6", "#123415"],
+        "accent/text": ["#007E00", "#05AC05"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#007E00", "#00AA00"]
+      },
+      "failures": 1
+    },
+    {
+      "accent": "#00AA00",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#00AA00", "#00AA00"],
+        "accent/hover": ["#009600", "#009600"],
+        "accent/pressed": ["#008100", "#008100"],
+        "accent/soft": ["#E6F6E6", "#123415"],
+        "accent/text": ["#007E00", "#05AC05"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#007E00", "#00AA00"]
+      },
+      "failures": 5
+    },
+    {
+      "accent": "#00AA00",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#00AA00", "#00AA00"],
+        "accent/hover": ["#1FB41F", "#1AB21A"],
+        "accent/pressed": ["#3DBE3D", "#009900"],
+        "accent/soft": ["#E6F6E6", "#123415"],
+        "accent/text": ["#007E00", "#05AC05"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#007E00", "#00AA00"]
+      },
+      "failures": 1
+    },
+    {
+      "accent": "#00AA55",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#00AA55", "#00AA55"],
+        "accent/hover": ["#1FB469", "#1AB266"],
+        "accent/pressed": ["#3DBE7E", "#00994C"],
+        "accent/soft": ["#E6F6EE", "#123426"],
+        "accent/text": ["#007E3F", "#05AC58"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#007E3F", "#00AA55"]
+      },
+      "failures": 1
+    },
+    {
+      "accent": "#00AA55",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#00AA55", "#00AA55"],
+        "accent/hover": ["#00964B", "#00964B"],
+        "accent/pressed": ["#008141", "#008141"],
+        "accent/soft": ["#E6F6EE", "#123426"],
+        "accent/text": ["#007E3F", "#05AC58"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#007E3F", "#00AA55"]
+      },
+      "failures": 5
+    },
+    {
+      "accent": "#00AA55",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#00AA55", "#00AA55"],
+        "accent/hover": ["#1FB469", "#1AB266"],
+        "accent/pressed": ["#3DBE7E", "#00994C"],
+        "accent/soft": ["#E6F6EE", "#123426"],
+        "accent/text": ["#007E3F", "#05AC58"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#007E3F", "#00AA55"]
+      },
+      "failures": 1
+    },
+    {
+      "accent": "#00AAAA",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#00AAAA", "#00AAAA"],
+        "accent/hover": ["#1FB4B4", "#1AB2B2"],
+        "accent/pressed": ["#3DBEBE", "#009999"],
+        "accent/soft": ["#E6F6F6", "#123437"],
+        "accent/text": ["#007A7A", "#00AAAA"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#007A7A", "#00AAAA"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#00AAAA",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#00AAAA", "#00AAAA"],
+        "accent/hover": ["#009696", "#009696"],
+        "accent/pressed": ["#008181", "#008181"],
+        "accent/soft": ["#E6F6F6", "#123437"],
+        "accent/text": ["#007A7A", "#00AAAA"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#007A7A", "#00AAAA"]
+      },
+      "failures": 6
+    },
+    {
+      "accent": "#00AAAA",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#00AAAA", "#00AAAA"],
+        "accent/hover": ["#1FB4B4", "#1AB2B2"],
+        "accent/pressed": ["#3DBEBE", "#009999"],
+        "accent/soft": ["#E6F6F6", "#123437"],
+        "accent/text": ["#007A7A", "#00AAAA"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#007A7A", "#00AAAA"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#00AAFF",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#00AAFF", "#00AAFF"],
+        "accent/hover": ["#1FB4FF", "#1AB2FF"],
+        "accent/pressed": ["#3DBEFF", "#0099E6"],
+        "accent/soft": ["#E6F6FF", "#123448"],
+        "accent/text": ["#0074AD", "#00AAFF"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#0074AD", "#00AAFF"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#00AAFF",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#00AAFF", "#00AAFF"],
+        "accent/hover": ["#0096E0", "#0096E0"],
+        "accent/pressed": ["#0081C2", "#0081C2"],
+        "accent/soft": ["#E6F6FF", "#123448"],
+        "accent/text": ["#0074AD", "#00AAFF"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#0074AD", "#00AAFF"]
+      },
+      "failures": 8
+    },
+    {
+      "accent": "#00AAFF",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#00AAFF", "#00AAFF"],
+        "accent/hover": ["#1FB4FF", "#1AB2FF"],
+        "accent/pressed": ["#3DBEFF", "#0099E6"],
+        "accent/soft": ["#E6F6FF", "#123448"],
+        "accent/text": ["#0074AD", "#00AAFF"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#0074AD", "#00AAFF"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#00FF00",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#00FF00", "#00FF00"],
+        "accent/hover": ["#1FFF1F", "#1AFF1A"],
+        "accent/pressed": ["#3DFF3D", "#00E600"],
+        "accent/soft": ["#E6FFE6", "#124515"],
+        "accent/text": ["#008000", "#00FF00"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#008000", "#00FF00"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#00FF00",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#00FF00", "#00FF00"],
+        "accent/hover": ["#00E000", "#00E000"],
+        "accent/pressed": ["#00C200", "#00C200"],
+        "accent/soft": ["#E6FFE6", "#124515"],
+        "accent/text": ["#008000", "#00FF00"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#008000", "#00FF00"]
+      },
+      "failures": 8
+    },
+    {
+      "accent": "#00FF00",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#00FF00", "#00FF00"],
+        "accent/hover": ["#1FFF1F", "#1AFF1A"],
+        "accent/pressed": ["#3DFF3D", "#00E600"],
+        "accent/soft": ["#E6FFE6", "#124515"],
+        "accent/text": ["#008000", "#00FF00"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#008000", "#00FF00"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#00FF55",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#00FF55", "#00FF55"],
+        "accent/hover": ["#1FFF69", "#1AFF66"],
+        "accent/pressed": ["#3DFF7E", "#00E64C"],
+        "accent/soft": ["#E6FFEE", "#124526"],
+        "accent/text": ["#007A29", "#00FF55"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#007A29", "#00FF55"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#00FF55",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#00FF55", "#00FF55"],
+        "accent/hover": ["#00E04B", "#00E04B"],
+        "accent/pressed": ["#00C241", "#00C241"],
+        "accent/soft": ["#E6FFEE", "#124526"],
+        "accent/text": ["#007A29", "#00FF55"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#007A29", "#00FF55"]
+      },
+      "failures": 8
+    },
+    {
+      "accent": "#00FF55",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#00FF55", "#00FF55"],
+        "accent/hover": ["#1FFF69", "#1AFF66"],
+        "accent/pressed": ["#3DFF7E", "#00E64C"],
+        "accent/soft": ["#E6FFEE", "#124526"],
+        "accent/text": ["#007A29", "#00FF55"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#007A29", "#00FF55"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#00FFAA",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#00FFAA", "#00FFAA"],
+        "accent/hover": ["#1FFFB4", "#1AFFB2"],
+        "accent/pressed": ["#3DFFBE", "#00E699"],
+        "accent/soft": ["#E6FFF6", "#124537"],
+        "accent/text": ["#007A52", "#00FFAA"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#007A52", "#00FFAA"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#00FFAA",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#00FFAA", "#00FFAA"],
+        "accent/hover": ["#00E096", "#00E096"],
+        "accent/pressed": ["#00C281", "#00C281"],
+        "accent/soft": ["#E6FFF6", "#124537"],
+        "accent/text": ["#007A52", "#00FFAA"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#007A52", "#00FFAA"]
+      },
+      "failures": 8
+    },
+    {
+      "accent": "#00FFAA",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#00FFAA", "#00FFAA"],
+        "accent/hover": ["#1FFFB4", "#1AFFB2"],
+        "accent/pressed": ["#3DFFBE", "#00E699"],
+        "accent/soft": ["#E6FFF6", "#124537"],
+        "accent/text": ["#007A52", "#00FFAA"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#007A52", "#00FFAA"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#00FFFF",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#00FFFF", "#00FFFF"],
+        "accent/hover": ["#1FFFFF", "#1AFFFF"],
+        "accent/pressed": ["#3DFFFF", "#00E6E6"],
+        "accent/soft": ["#E6FFFF", "#124548"],
+        "accent/text": ["#007A7A", "#00FFFF"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#007A7A", "#00FFFF"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#00FFFF",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#00FFFF", "#00FFFF"],
+        "accent/hover": ["#00E0E0", "#00E0E0"],
+        "accent/pressed": ["#00C2C2", "#00C2C2"],
+        "accent/soft": ["#E6FFFF", "#124548"],
+        "accent/text": ["#007A7A", "#00FFFF"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#007A7A", "#00FFFF"]
+      },
+      "failures": 8
+    },
+    {
+      "accent": "#00FFFF",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#00FFFF", "#00FFFF"],
+        "accent/hover": ["#1FFFFF", "#1AFFFF"],
+        "accent/pressed": ["#3DFFFF", "#00E6E6"],
+        "accent/soft": ["#E6FFFF", "#124548"],
+        "accent/text": ["#007A7A", "#00FFFF"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#007A7A", "#00FFFF"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#330000",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#330000", "#856666"],
+        "accent/hover": ["#2D0000", "#755A5A"],
+        "accent/pressed": ["#270000", "#654E4E"],
+        "accent/soft": ["#EBE6E6", "#2C2629"],
+        "accent/text": ["#330000", "#A28B8B"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#330000", "#856666"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#330000",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#330000", "#856666"],
+        "accent/hover": ["#2D0000", "#755A5A"],
+        "accent/pressed": ["#270000", "#654E4E"],
+        "accent/soft": ["#EBE6E6", "#2C2629"],
+        "accent/text": ["#330000", "#A28B8B"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#330000", "#856666"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#330000",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#330000", "#856666"],
+        "accent/hover": ["#4B1F1F", "#947878"],
+        "accent/pressed": ["#643D3D", "#A28B8B"],
+        "accent/soft": ["#EBE6E6", "#2C2629"],
+        "accent/text": ["#330000", "#A28B8B"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#330000", "#856666"]
+      },
+      "failures": 5
+    },
+    {
+      "accent": "#330055",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#330055", "#816196"],
+        "accent/hover": ["#2D004B", "#725584"],
+        "accent/pressed": ["#270041", "#624A72"],
+        "accent/soft": ["#EBE6EE", "#2B2533"],
+        "accent/text": ["#330055", "#9F87AF"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#330055", "#816196"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#330055",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#330055", "#816196"],
+        "accent/hover": ["#2D004B", "#725584"],
+        "accent/pressed": ["#270041", "#624A72"],
+        "accent/soft": ["#EBE6EE", "#2B2533"],
+        "accent/text": ["#330055", "#9F87AF"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#330055", "#816196"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#330055",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#330055", "#816196"],
+        "accent/hover": ["#4B1F69", "#9074A3"],
+        "accent/pressed": ["#643D7E", "#9F87AF"],
+        "accent/soft": ["#EBE6EE", "#2B2533"],
+        "accent/text": ["#330055", "#9F87AF"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#330055", "#816196"]
+      },
+      "failures": 5
+    },
+    {
+      "accent": "#3300AA",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#3300AA", "#7857C7"],
+        "accent/hover": ["#2D0096", "#6A4DAF"],
+        "accent/pressed": ["#270081", "#5B4297"],
+        "accent/soft": ["#EBE6F6", "#2A233D"],
+        "accent/text": ["#3300AA", "#9B83D6"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#3300AA", "#7857C7"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#3300AA",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#3300AA", "#7857C7"],
+        "accent/hover": ["#2D0096", "#6A4DAF"],
+        "accent/pressed": ["#270081", "#5B4297"],
+        "accent/soft": ["#EBE6F6", "#2A233D"],
+        "accent/text": ["#3300AA", "#9B83D6"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#3300AA", "#7857C7"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#3300AA",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#3300AA", "#7857C7"],
+        "accent/hover": ["#4B1FB4", "#886BCE"],
+        "accent/pressed": ["#643DBE", "#987FD4"],
+        "accent/soft": ["#EBE6F6", "#2A233D"],
+        "accent/text": ["#3300AA", "#9B83D6"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#3300AA", "#7857C7"]
+      },
+      "failures": 5
+    },
+    {
+      "accent": "#3300FF",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#3300FF", "#6C47FF"],
+        "accent/hover": ["#2D00E0", "#5F3EE0"],
+        "accent/pressed": ["#2700C2", "#5236C2"],
+        "accent/soft": ["#EBE6FF", "#272048"],
+        "accent/text": ["#3300FF", "#9277FF"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#3300FF", "#6C47FF"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#3300FF",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#3300FF", "#6C47FF"],
+        "accent/hover": ["#2D00E0", "#5F3EE0"],
+        "accent/pressed": ["#2700C2", "#5236C2"],
+        "accent/soft": ["#EBE6FF", "#272048"],
+        "accent/text": ["#3300FF", "#9277FF"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#3300FF", "#6C47FF"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#3300FF",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#3300FF", "#6C47FF"],
+        "accent/hover": ["#4B1FFF", "#7E5DFF"],
+        "accent/pressed": ["#643DFF", "#8F73FF"],
+        "accent/soft": ["#EBE6FF", "#272048"],
+        "accent/text": ["#3300FF", "#9277FF"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#3300FF", "#6C47FF"]
+      },
+      "failures": 5
+    },
+    {
+      "accent": "#335500",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#335500", "#58742E"],
+        "accent/hover": ["#2D4B00", "#4D6628"],
+        "accent/pressed": ["#274100", "#435823"],
+        "accent/soft": ["#EBEEE6", "#23291E"],
+        "accent/text": ["#335500", "#809560"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#335500", "#58742E"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#335500",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#335500", "#58742E"],
+        "accent/hover": ["#2D4B00", "#4D6628"],
+        "accent/pressed": ["#274100", "#435823"],
+        "accent/soft": ["#EBEEE6", "#23291E"],
+        "accent/text": ["#335500", "#809560"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#335500", "#58742E"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#335500",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#335500", "#58742E"],
+        "accent/hover": ["#4B691F", "#6C8547"],
+        "accent/pressed": ["#647E3D", "#809560"],
+        "accent/soft": ["#EBEEE6", "#23291E"],
+        "accent/text": ["#335500", "#809560"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#335500", "#58742E"]
+      },
+      "failures": 5
+    },
+    {
+      "accent": "#335555",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#335555", "#587474"],
+        "accent/hover": ["#2D4B4B", "#4D6666"],
+        "accent/pressed": ["#274141", "#435858"],
+        "accent/soft": ["#EBEEEE", "#23292C"],
+        "accent/text": ["#335555", "#7D9393"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#335555", "#587474"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#335555",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#335555", "#587474"],
+        "accent/hover": ["#2D4B4B", "#4D6666"],
+        "accent/pressed": ["#274141", "#435858"],
+        "accent/soft": ["#EBEEEE", "#23292C"],
+        "accent/text": ["#335555", "#7D9393"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#335555", "#587474"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#335555",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#335555", "#587474"],
+        "accent/hover": ["#4B6969", "#6C8585"],
+        "accent/pressed": ["#647E7E", "#809595"],
+        "accent/soft": ["#EBEEEE", "#23292C"],
+        "accent/text": ["#335555", "#7D9393"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#335555", "#587474"]
+      },
+      "failures": 5
+    },
+    {
+      "accent": "#3355AA",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#3355AA", "#4B69B4"],
+        "accent/hover": ["#2D4B96", "#425C9E"],
+        "accent/pressed": ["#274181", "#395089"],
+        "accent/soft": ["#EBEEF6", "#212739"],
+        "accent/text": ["#3355AA", "#768DC6"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#3355AA", "#4B69B4"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#3355AA",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#3355AA", "#4B69B4"],
+        "accent/hover": ["#2D4B96", "#425C9E"],
+        "accent/pressed": ["#274181", "#395089"],
+        "accent/soft": ["#EBEEF6", "#212739"],
+        "accent/text": ["#3355AA", "#768DC6"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#3355AA", "#4B69B4"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#3355AA",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#3355AA", "#4B69B4"],
+        "accent/hover": ["#4B69B4", "#617BBD"],
+        "accent/pressed": ["#647EBE", "#768DC6"],
+        "accent/soft": ["#EBEEF6", "#212739"],
+        "accent/text": ["#3355AA", "#768DC6"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#3355AA", "#4B69B4"]
+      },
+      "failures": 5
+    },
+    {
+      "accent": "#3355FF",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#3355FF", "#3758FF"],
+        "accent/hover": ["#2D4BE0", "#304DE0"],
+        "accent/pressed": ["#2741C2", "#2A43C2"],
+        "accent/soft": ["#EBEEFF", "#1D2348"],
+        "accent/text": ["#3355FF", "#6B83FF"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#3355FF", "#3758FF"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#3355FF",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#3355FF", "#3758FF"],
+        "accent/hover": ["#2D4BE0", "#304DE0"],
+        "accent/pressed": ["#2741C2", "#2A43C2"],
+        "accent/soft": ["#EBEEFF", "#1D2348"],
+        "accent/text": ["#3355FF", "#6B83FF"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#3355FF", "#3758FF"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#3355FF",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#3355FF", "#3758FF"],
+        "accent/hover": ["#4B69FF", "#4F6CFF"],
+        "accent/pressed": ["#647EFF", "#6780FF"],
+        "accent/soft": ["#EBEEFF", "#1D2348"],
+        "accent/text": ["#3355FF", "#6B83FF"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#3355FF", "#3758FF"]
+      },
+      "failures": 4
+    },
+    {
+      "accent": "#33AA00",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#33AA00", "#33AA00"],
+        "accent/hover": ["#4BB41F", "#47B21A"],
+        "accent/pressed": ["#64BE3D", "#2E9900"],
+        "accent/soft": ["#EBF6E6", "#1C3415"],
+        "accent/text": ["#267E00", "#37AC05"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#267E00", "#33AA00"]
+      },
+      "failures": 1
+    },
+    {
+      "accent": "#33AA00",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#33AA00", "#33AA00"],
+        "accent/hover": ["#2D9600", "#2D9600"],
+        "accent/pressed": ["#278100", "#278100"],
+        "accent/soft": ["#EBF6E6", "#1C3415"],
+        "accent/text": ["#267E00", "#37AC05"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#267E00", "#33AA00"]
+      },
+      "failures": 5
+    },
+    {
+      "accent": "#33AA00",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#33AA00", "#33AA00"],
+        "accent/hover": ["#4BB41F", "#47B21A"],
+        "accent/pressed": ["#64BE3D", "#2E9900"],
+        "accent/soft": ["#EBF6E6", "#1C3415"],
+        "accent/text": ["#267E00", "#37AC05"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#267E00", "#33AA00"]
+      },
+      "failures": 1
+    },
+    {
+      "accent": "#33AA55",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#33AA55", "#33AA55"],
+        "accent/hover": ["#4BB469", "#47B266"],
+        "accent/pressed": ["#64BE7E", "#2E994C"],
+        "accent/soft": ["#EBF6EE", "#1C3426"],
+        "accent/text": ["#257A3D", "#37AC58"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#257A3D", "#33AA55"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#33AA55",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#33AA55", "#33AA55"],
+        "accent/hover": ["#2D964B", "#2D964B"],
+        "accent/pressed": ["#278141", "#278141"],
+        "accent/soft": ["#EBF6EE", "#1C3426"],
+        "accent/text": ["#257A3D", "#37AC58"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#257A3D", "#33AA55"]
+      },
+      "failures": 6
+    },
+    {
+      "accent": "#33AA55",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#33AA55", "#33AA55"],
+        "accent/hover": ["#4BB469", "#47B266"],
+        "accent/pressed": ["#64BE7E", "#2E994C"],
+        "accent/soft": ["#EBF6EE", "#1C3426"],
+        "accent/text": ["#257A3D", "#37AC58"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#257A3D", "#33AA55"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#33AAAA",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#33AAAA", "#33AAAA"],
+        "accent/hover": ["#4BB4B4", "#47B2B2"],
+        "accent/pressed": ["#64BEBE", "#2E9999"],
+        "accent/soft": ["#EBF6F6", "#1C3437"],
+        "accent/text": ["#247777", "#33AAAA"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#247777", "#33AAAA"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#33AAAA",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#33AAAA", "#33AAAA"],
+        "accent/hover": ["#2D9696", "#2D9696"],
+        "accent/pressed": ["#278181", "#278181"],
+        "accent/soft": ["#EBF6F6", "#1C3437"],
+        "accent/text": ["#247777", "#33AAAA"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#247777", "#33AAAA"]
+      },
+      "failures": 6
+    },
+    {
+      "accent": "#33AAAA",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#33AAAA", "#33AAAA"],
+        "accent/hover": ["#4BB4B4", "#47B2B2"],
+        "accent/pressed": ["#64BEBE", "#2E9999"],
+        "accent/soft": ["#EBF6F6", "#1C3437"],
+        "accent/text": ["#247777", "#33AAAA"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#247777", "#33AAAA"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#33AAFF",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#33AAFF", "#33AAFF"],
+        "accent/hover": ["#4BB4FF", "#47B2FF"],
+        "accent/pressed": ["#64BEFF", "#2E99E6"],
+        "accent/soft": ["#EBF6FF", "#1C3448"],
+        "accent/text": ["#2270A8", "#33AAFF"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#2270A8", "#33AAFF"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#33AAFF",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#33AAFF", "#33AAFF"],
+        "accent/hover": ["#2D96E0", "#2D96E0"],
+        "accent/pressed": ["#2781C2", "#2781C2"],
+        "accent/soft": ["#EBF6FF", "#1C3448"],
+        "accent/text": ["#2270A8", "#33AAFF"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#2270A8", "#33AAFF"]
+      },
+      "failures": 8
+    },
+    {
+      "accent": "#33AAFF",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#33AAFF", "#33AAFF"],
+        "accent/hover": ["#4BB4FF", "#47B2FF"],
+        "accent/pressed": ["#64BEFF", "#2E99E6"],
+        "accent/soft": ["#EBF6FF", "#1C3448"],
+        "accent/text": ["#2270A8", "#33AAFF"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#2270A8", "#33AAFF"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#33FF00",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#33FF00", "#33FF00"],
+        "accent/hover": ["#4BFF1F", "#47FF1A"],
+        "accent/pressed": ["#64FF3D", "#2EE600"],
+        "accent/soft": ["#EBFFE6", "#1C4515"],
+        "accent/text": ["#187A00", "#33FF00"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#187A00", "#33FF00"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#33FF00",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#33FF00", "#33FF00"],
+        "accent/hover": ["#2DE000", "#2DE000"],
+        "accent/pressed": ["#27C200", "#27C200"],
+        "accent/soft": ["#EBFFE6", "#1C4515"],
+        "accent/text": ["#187A00", "#33FF00"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#187A00", "#33FF00"]
+      },
+      "failures": 8
+    },
+    {
+      "accent": "#33FF00",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#33FF00", "#33FF00"],
+        "accent/hover": ["#4BFF1F", "#47FF1A"],
+        "accent/pressed": ["#64FF3D", "#2EE600"],
+        "accent/soft": ["#EBFFE6", "#1C4515"],
+        "accent/text": ["#187A00", "#33FF00"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#187A00", "#33FF00"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#33FF55",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#33FF55", "#33FF55"],
+        "accent/hover": ["#4BFF69", "#47FF66"],
+        "accent/pressed": ["#64FF7E", "#2EE64C"],
+        "accent/soft": ["#EBFFEE", "#1C4526"],
+        "accent/text": ["#187A29", "#33FF55"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#187A29", "#33FF55"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#33FF55",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#33FF55", "#33FF55"],
+        "accent/hover": ["#2DE04B", "#2DE04B"],
+        "accent/pressed": ["#27C241", "#27C241"],
+        "accent/soft": ["#EBFFEE", "#1C4526"],
+        "accent/text": ["#187A29", "#33FF55"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#187A29", "#33FF55"]
+      },
+      "failures": 8
+    },
+    {
+      "accent": "#33FF55",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#33FF55", "#33FF55"],
+        "accent/hover": ["#4BFF69", "#47FF66"],
+        "accent/pressed": ["#64FF7E", "#2EE64C"],
+        "accent/soft": ["#EBFFEE", "#1C4526"],
+        "accent/text": ["#187A29", "#33FF55"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#187A29", "#33FF55"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#33FFAA",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#33FFAA", "#33FFAA"],
+        "accent/hover": ["#4BFFB4", "#47FFB2"],
+        "accent/pressed": ["#64FFBE", "#2EE699"],
+        "accent/soft": ["#EBFFF6", "#1C4537"],
+        "accent/text": ["#187A52", "#33FFAA"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#187A52", "#33FFAA"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#33FFAA",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#33FFAA", "#33FFAA"],
+        "accent/hover": ["#2DE096", "#2DE096"],
+        "accent/pressed": ["#27C281", "#27C281"],
+        "accent/soft": ["#EBFFF6", "#1C4537"],
+        "accent/text": ["#187A52", "#33FFAA"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#187A52", "#33FFAA"]
+      },
+      "failures": 8
+    },
+    {
+      "accent": "#33FFAA",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#33FFAA", "#33FFAA"],
+        "accent/hover": ["#4BFFB4", "#47FFB2"],
+        "accent/pressed": ["#64FFBE", "#2EE699"],
+        "accent/soft": ["#EBFFF6", "#1C4537"],
+        "accent/text": ["#187A52", "#33FFAA"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#187A52", "#33FFAA"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#33FFFF",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#33FFFF", "#33FFFF"],
+        "accent/hover": ["#4BFFFF", "#47FFFF"],
+        "accent/pressed": ["#64FFFF", "#2EE6E6"],
+        "accent/soft": ["#EBFFFF", "#1C4548"],
+        "accent/text": ["#187A7A", "#33FFFF"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#187A7A", "#33FFFF"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#33FFFF",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#33FFFF", "#33FFFF"],
+        "accent/hover": ["#2DE0E0", "#2DE0E0"],
+        "accent/pressed": ["#27C2C2", "#27C2C2"],
+        "accent/soft": ["#EBFFFF", "#1C4548"],
+        "accent/text": ["#187A7A", "#33FFFF"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#187A7A", "#33FFFF"]
+      },
+      "failures": 8
+    },
+    {
+      "accent": "#33FFFF",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#33FFFF", "#33FFFF"],
+        "accent/hover": ["#4BFFFF", "#47FFFF"],
+        "accent/pressed": ["#64FFFF", "#2EE6E6"],
+        "accent/soft": ["#EBFFFF", "#1C4548"],
+        "accent/text": ["#187A7A", "#33FFFF"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#187A7A", "#33FFFF"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#660000",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#660000", "#9D5C5C"],
+        "accent/hover": ["#5A0000", "#8A5151"],
+        "accent/pressed": ["#4E0000", "#774646"],
+        "accent/soft": ["#F0E6E6", "#312427"],
+        "accent/text": ["#660000", "#B58383"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#660000", "#9D5C5C"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#660000",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#660000", "#9D5C5C"],
+        "accent/hover": ["#5A0000", "#8A5151"],
+        "accent/pressed": ["#4E0000", "#774646"],
+        "accent/soft": ["#F0E6E6", "#312427"],
+        "accent/text": ["#660000", "#B58383"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#660000", "#9D5C5C"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#660000",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#660000", "#9D5C5C"],
+        "accent/hover": ["#781F1F", "#A97070"],
+        "accent/pressed": ["#8B3D3D", "#B58383"],
+        "accent/soft": ["#F0E6E6", "#312427"],
+        "accent/text": ["#660000", "#B58383"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#660000", "#9D5C5C"]
+      },
+      "failures": 5
+    },
+    {
+      "accent": "#660055",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#660055", "#9A578F"],
+        "accent/hover": ["#5A004B", "#884D7E"],
+        "accent/pressed": ["#4E0041", "#75426D"],
+        "accent/soft": ["#F0E6EE", "#302331"],
+        "accent/text": ["#660055", "#B27FAA"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#660055", "#9A578F"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#660055",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#660055", "#9A578F"],
+        "accent/hover": ["#5A004B", "#884D7E"],
+        "accent/pressed": ["#4E0041", "#75426D"],
+        "accent/soft": ["#F0E6EE", "#302331"],
+        "accent/text": ["#660055", "#B27FAA"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#660055", "#9A578F"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#660055",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#660055", "#9A578F"],
+        "accent/hover": ["#781F69", "#A66B9C"],
+        "accent/pressed": ["#8B3D7E", "#B27FAA"],
+        "accent/soft": ["#F0E6EE", "#302331"],
+        "accent/text": ["#660055", "#B27FAA"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#660055", "#9A578F"]
+      },
+      "failures": 5
+    },
+    {
+      "accent": "#6600AA",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#6600AA", "#944CC4"],
+        "accent/hover": ["#5A0096", "#8243AC"],
+        "accent/pressed": ["#4E0081", "#703A95"],
+        "accent/soft": ["#F0E6F6", "#2F213C"],
+        "accent/text": ["#6600AA", "#AE77D2"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#6600AA", "#944CC4"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#6600AA",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#6600AA", "#944CC4"],
+        "accent/hover": ["#5A0096", "#8243AC"],
+        "accent/pressed": ["#4E0081", "#703A95"],
+        "accent/soft": ["#F0E6F6", "#2F213C"],
+        "accent/text": ["#6600AA", "#AE77D2"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#6600AA", "#944CC4"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#6600AA",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#6600AA", "#944CC4"],
+        "accent/hover": ["#781FB4", "#A161CB"],
+        "accent/pressed": ["#8B3DBE", "#AE77D2"],
+        "accent/soft": ["#F0E6F6", "#2F213C"],
+        "accent/text": ["#6600AA", "#AE77D2"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#6600AA", "#944CC4"]
+      },
+      "failures": 5
+    },
+    {
+      "accent": "#6600FF",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#6600FF", "#8838FF"],
+        "accent/hover": ["#5A00E0", "#7831E0"],
+        "accent/pressed": ["#4E00C2", "#672BC2"],
+        "accent/soft": ["#F0E6FF", "#2D1D48"],
+        "accent/text": ["#6600FF", "#A76CFF"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#6600FF", "#8838FF"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#6600FF",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#6600FF", "#8838FF"],
+        "accent/hover": ["#5A00E0", "#7831E0"],
+        "accent/pressed": ["#4E00C2", "#672BC2"],
+        "accent/soft": ["#F0E6FF", "#2D1D48"],
+        "accent/text": ["#6600FF", "#A76CFF"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#6600FF", "#8838FF"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#6600FF",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#6600FF", "#8838FF"],
+        "accent/hover": ["#781FFF", "#9650FF"],
+        "accent/pressed": ["#8B3DFF", "#A568FF"],
+        "accent/soft": ["#F0E6FF", "#2D1D48"],
+        "accent/text": ["#6600FF", "#A76CFF"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#6600FF", "#8838FF"]
+      },
+      "failures": 5
+    },
+    {
+      "accent": "#665500",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#665500", "#7B6D24"],
+        "accent/hover": ["#5A4B00", "#6C6020"],
+        "accent/pressed": ["#4E4100", "#5D531B"],
+        "accent/soft": ["#F0EEE6", "#2A271C"],
+        "accent/text": ["#665500", "#9B9059"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#665500", "#7B6D24"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#665500",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#665500", "#7B6D24"],
+        "accent/hover": ["#5A4B00", "#6C6020"],
+        "accent/pressed": ["#4E4100", "#5D531B"],
+        "accent/soft": ["#F0EEE6", "#2A271C"],
+        "accent/text": ["#665500", "#9B9059"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#665500", "#7B6D24"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#665500",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#665500", "#7B6D24"],
+        "accent/hover": ["#78691F", "#8B7F3E"],
+        "accent/pressed": ["#8B7E3D", "#9B9059"],
+        "accent/soft": ["#F0EEE6", "#2A271C"],
+        "accent/text": ["#665500", "#9B9059"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#665500", "#7B6D24"]
+      },
+      "failures": 5
+    },
+    {
+      "accent": "#665555",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#665555", "#786969"],
+        "accent/hover": ["#5A4B4B", "#6A5C5C"],
+        "accent/pressed": ["#4E4141", "#5B5050"],
+        "accent/soft": ["#F0EEEE", "#2A272A"],
+        "accent/text": ["#665555", "#988D8D"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#665555", "#786969"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#665555",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#665555", "#786969"],
+        "accent/hover": ["#5A4B4B", "#6A5C5C"],
+        "accent/pressed": ["#4E4141", "#5B5050"],
+        "accent/soft": ["#F0EEEE", "#2A272A"],
+        "accent/text": ["#665555", "#988D8D"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#665555", "#786969"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#665555",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#665555", "#786969"],
+        "accent/hover": ["#786969", "#887B7B"],
+        "accent/pressed": ["#8B7E7E", "#988D8D"],
+        "accent/soft": ["#F0EEEE", "#2A272A"],
+        "accent/text": ["#665555", "#988D8D"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#665555", "#786969"]
+      },
+      "failures": 5
+    },
+    {
+      "accent": "#6655AA",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#6655AA", "#7263B1"],
+        "accent/hover": ["#5A4B96", "#64579C"],
+        "accent/pressed": ["#4E4181", "#574B87"],
+        "accent/soft": ["#F0EEF6", "#282538"],
+        "accent/text": ["#6655AA", "#9488C4"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#6655AA", "#7263B1"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#6655AA",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#6655AA", "#7263B1"],
+        "accent/hover": ["#5A4B96", "#64579C"],
+        "accent/pressed": ["#4E4181", "#574B87"],
+        "accent/soft": ["#F0EEF6", "#282538"],
+        "accent/text": ["#6655AA", "#9488C4"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#6655AA", "#7263B1"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#6655AA",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#6655AA", "#7263B1"],
+        "accent/hover": ["#7869B4", "#8376BA"],
+        "accent/pressed": ["#8B7EBE", "#9488C4"],
+        "accent/soft": ["#F0EEF6", "#282538"],
+        "accent/text": ["#6655AA", "#9488C4"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#6655AA", "#7263B1"]
+      },
+      "failures": 4
+    },
+    {
+      "accent": "#6655FF",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#6655FF", "#6655FF"],
+        "accent/hover": ["#5A4BE0", "#5A4BE0"],
+        "accent/pressed": ["#4E41C2", "#4E41C2"],
+        "accent/soft": ["#F0EEFF", "#262348"],
+        "accent/text": ["#6252F5", "#8B7EFF"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#6655FF", "#6655FF"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#6655FF",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#6655FF", "#6655FF"],
+        "accent/hover": ["#5A4BE0", "#5A4BE0"],
+        "accent/pressed": ["#4E41C2", "#4E41C2"],
+        "accent/soft": ["#F0EEFF", "#262348"],
+        "accent/text": ["#6252F5", "#8B7EFF"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#6655FF", "#6655FF"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#6655FF",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#6655FF", "#6655FF"],
+        "accent/hover": ["#7869FF", "#7869FF"],
+        "accent/pressed": ["#8B7EFF", "#8B7EFF"],
+        "accent/soft": ["#F0EEFF", "#262348"],
+        "accent/text": ["#6252F5", "#8B7EFF"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#6655FF", "#6655FF"]
+      },
+      "failures": 4
+    },
+    {
+      "accent": "#66AA00",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#66AA00", "#66AA00"],
+        "accent/hover": ["#78B41F", "#75B21A"],
+        "accent/pressed": ["#8BBE3D", "#5C9900"],
+        "accent/soft": ["#F0F6E6", "#263415"],
+        "accent/text": ["#497A00", "#66AA00"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#497A00", "#66AA00"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#66AA00",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#66AA00", "#66AA00"],
+        "accent/hover": ["#5A9600", "#5A9600"],
+        "accent/pressed": ["#4E8100", "#4E8100"],
+        "accent/soft": ["#F0F6E6", "#263415"],
+        "accent/text": ["#497A00", "#66AA00"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#497A00", "#66AA00"]
+      },
+      "failures": 6
+    },
+    {
+      "accent": "#66AA00",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#66AA00", "#66AA00"],
+        "accent/hover": ["#78B41F", "#75B21A"],
+        "accent/pressed": ["#8BBE3D", "#5C9900"],
+        "accent/soft": ["#F0F6E6", "#263415"],
+        "accent/text": ["#497A00", "#66AA00"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#497A00", "#66AA00"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#66AA55",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#66AA55", "#66AA55"],
+        "accent/hover": ["#78B469", "#75B266"],
+        "accent/pressed": ["#8BBE7E", "#5C994C"],
+        "accent/soft": ["#F0F6EE", "#263426"],
+        "accent/text": ["#47773C", "#66AA55"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#47773C", "#66AA55"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#66AA55",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#66AA55", "#66AA55"],
+        "accent/hover": ["#5A964B", "#5A964B"],
+        "accent/pressed": ["#4E8141", "#4E8141"],
+        "accent/soft": ["#F0F6EE", "#263426"],
+        "accent/text": ["#47773C", "#66AA55"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#47773C", "#66AA55"]
+      },
+      "failures": 6
+    },
+    {
+      "accent": "#66AA55",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#66AA55", "#66AA55"],
+        "accent/hover": ["#78B469", "#75B266"],
+        "accent/pressed": ["#8BBE7E", "#5C994C"],
+        "accent/soft": ["#F0F6EE", "#263426"],
+        "accent/text": ["#47773C", "#66AA55"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#47773C", "#66AA55"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#66AAAA",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#66AAAA", "#66AAAA"],
+        "accent/hover": ["#78B4B4", "#75B2B2"],
+        "accent/pressed": ["#8BBEBE", "#5C9999"],
+        "accent/soft": ["#F0F6F6", "#263437"],
+        "accent/text": ["#457474", "#66AAAA"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#457474", "#66AAAA"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#66AAAA",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#66AAAA", "#66AAAA"],
+        "accent/hover": ["#5A9696", "#5A9696"],
+        "accent/pressed": ["#4E8181", "#4E8181"],
+        "accent/soft": ["#F0F6F6", "#263437"],
+        "accent/text": ["#457474", "#66AAAA"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#457474", "#66AAAA"]
+      },
+      "failures": 8
+    },
+    {
+      "accent": "#66AAAA",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#66AAAA", "#66AAAA"],
+        "accent/hover": ["#78B4B4", "#75B2B2"],
+        "accent/pressed": ["#8BBEBE", "#5C9999"],
+        "accent/soft": ["#F0F6F6", "#263437"],
+        "accent/text": ["#457474", "#66AAAA"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#457474", "#66AAAA"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#66AAFF",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#66AAFF", "#66AAFF"],
+        "accent/hover": ["#78B4FF", "#75B2FF"],
+        "accent/pressed": ["#8BBEFF", "#5C99E6"],
+        "accent/soft": ["#F0F6FF", "#263448"],
+        "accent/text": ["#416DA3", "#66AAFF"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#416DA3", "#66AAFF"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#66AAFF",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#66AAFF", "#66AAFF"],
+        "accent/hover": ["#5A96E0", "#5A96E0"],
+        "accent/pressed": ["#4E81C2", "#4E81C2"],
+        "accent/soft": ["#F0F6FF", "#263448"],
+        "accent/text": ["#416DA3", "#66AAFF"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#416DA3", "#66AAFF"]
+      },
+      "failures": 8
+    },
+    {
+      "accent": "#66AAFF",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#66AAFF", "#66AAFF"],
+        "accent/hover": ["#78B4FF", "#75B2FF"],
+        "accent/pressed": ["#8BBEFF", "#5C99E6"],
+        "accent/soft": ["#F0F6FF", "#263448"],
+        "accent/text": ["#416DA3", "#66AAFF"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#416DA3", "#66AAFF"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#66FF00",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#66FF00", "#66FF00"],
+        "accent/hover": ["#78FF1F", "#75FF1A"],
+        "accent/pressed": ["#8BFF3D", "#5CE600"],
+        "accent/soft": ["#F0FFE6", "#264515"],
+        "accent/text": ["#317A00", "#66FF00"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#317A00", "#66FF00"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#66FF00",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#66FF00", "#66FF00"],
+        "accent/hover": ["#5AE000", "#5AE000"],
+        "accent/pressed": ["#4EC200", "#4EC200"],
+        "accent/soft": ["#F0FFE6", "#264515"],
+        "accent/text": ["#317A00", "#66FF00"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#317A00", "#66FF00"]
+      },
+      "failures": 8
+    },
+    {
+      "accent": "#66FF00",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#66FF00", "#66FF00"],
+        "accent/hover": ["#78FF1F", "#75FF1A"],
+        "accent/pressed": ["#8BFF3D", "#5CE600"],
+        "accent/soft": ["#F0FFE6", "#264515"],
+        "accent/text": ["#317A00", "#66FF00"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#317A00", "#66FF00"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#66FF55",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#66FF55", "#66FF55"],
+        "accent/hover": ["#78FF69", "#75FF66"],
+        "accent/pressed": ["#8BFF7E", "#5CE64C"],
+        "accent/soft": ["#F0FFEE", "#264526"],
+        "accent/text": ["#317A29", "#66FF55"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#317A29", "#66FF55"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#66FF55",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#66FF55", "#66FF55"],
+        "accent/hover": ["#5AE04B", "#5AE04B"],
+        "accent/pressed": ["#4EC241", "#4EC241"],
+        "accent/soft": ["#F0FFEE", "#264526"],
+        "accent/text": ["#317A29", "#66FF55"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#317A29", "#66FF55"]
+      },
+      "failures": 8
+    },
+    {
+      "accent": "#66FF55",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#66FF55", "#66FF55"],
+        "accent/hover": ["#78FF69", "#75FF66"],
+        "accent/pressed": ["#8BFF7E", "#5CE64C"],
+        "accent/soft": ["#F0FFEE", "#264526"],
+        "accent/text": ["#317A29", "#66FF55"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#317A29", "#66FF55"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#66FFAA",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#66FFAA", "#66FFAA"],
+        "accent/hover": ["#78FFB4", "#75FFB2"],
+        "accent/pressed": ["#8BFFBE", "#5CE699"],
+        "accent/soft": ["#F0FFF6", "#264537"],
+        "accent/text": ["#317A52", "#66FFAA"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#317A52", "#66FFAA"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#66FFAA",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#66FFAA", "#66FFAA"],
+        "accent/hover": ["#5AE096", "#5AE096"],
+        "accent/pressed": ["#4EC281", "#4EC281"],
+        "accent/soft": ["#F0FFF6", "#264537"],
+        "accent/text": ["#317A52", "#66FFAA"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#317A52", "#66FFAA"]
+      },
+      "failures": 8
+    },
+    {
+      "accent": "#66FFAA",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#66FFAA", "#66FFAA"],
+        "accent/hover": ["#78FFB4", "#75FFB2"],
+        "accent/pressed": ["#8BFFBE", "#5CE699"],
+        "accent/soft": ["#F0FFF6", "#264537"],
+        "accent/text": ["#317A52", "#66FFAA"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#317A52", "#66FFAA"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#66FFFF",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#66FFFF", "#66FFFF"],
+        "accent/hover": ["#78FFFF", "#75FFFF"],
+        "accent/pressed": ["#8BFFFF", "#5CE6E6"],
+        "accent/soft": ["#F0FFFF", "#264548"],
+        "accent/text": ["#2F7575", "#66FFFF"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#2F7575", "#66FFFF"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#66FFFF",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#66FFFF", "#66FFFF"],
+        "accent/hover": ["#5AE0E0", "#5AE0E0"],
+        "accent/pressed": ["#4EC2C2", "#4EC2C2"],
+        "accent/soft": ["#F0FFFF", "#264548"],
+        "accent/text": ["#2F7575", "#66FFFF"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#2F7575", "#66FFFF"]
+      },
+      "failures": 8
+    },
+    {
+      "accent": "#66FFFF",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#66FFFF", "#66FFFF"],
+        "accent/hover": ["#78FFFF", "#75FFFF"],
+        "accent/pressed": ["#8BFFFF", "#5CE6E6"],
+        "accent/soft": ["#F0FFFF", "#264548"],
+        "accent/text": ["#2F7575", "#66FFFF"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#2F7575", "#66FFFF"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#990000",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#990000", "#B64747"],
+        "accent/hover": ["#870000", "#A03E3E"],
+        "accent/pressed": ["#740000", "#8A3636"],
+        "accent/soft": ["#F5E6E6", "#362023"],
+        "accent/text": ["#990000", "#C97777"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#990000", "#B64747"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#990000",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#990000", "#B64747"],
+        "accent/hover": ["#870000", "#A03E3E"],
+        "accent/pressed": ["#740000", "#8A3636"],
+        "accent/soft": ["#F5E6E6", "#362023"],
+        "accent/text": ["#990000", "#C97777"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#990000", "#B64747"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#990000",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#990000", "#B64747"],
+        "accent/hover": ["#A51F1F", "#BF5D5D"],
+        "accent/pressed": ["#B13D3D", "#C87373"],
+        "accent/soft": ["#F5E6E6", "#362023"],
+        "accent/text": ["#990000", "#C97777"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#990000", "#B64747"]
+      },
+      "failures": 5
+    },
+    {
+      "accent": "#990055",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#990055", "#B44281"],
+        "accent/hover": ["#87004B", "#9E3A72"],
+        "accent/pressed": ["#740041", "#893262"],
+        "accent/soft": ["#F5E6EE", "#361F2F"],
+        "accent/text": ["#990055", "#C873A2"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#990055", "#B44281"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#990055",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#990055", "#B44281"],
+        "accent/hover": ["#87004B", "#9E3A72"],
+        "accent/pressed": ["#740041", "#893262"],
+        "accent/soft": ["#F5E6EE", "#361F2F"],
+        "accent/text": ["#990055", "#C873A2"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#990055", "#B44281"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#990055",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#990055", "#B44281"],
+        "accent/hover": ["#A51F69", "#BD5990"],
+        "accent/pressed": ["#B13D7E", "#C66F9F"],
+        "accent/soft": ["#F5E6EE", "#361F2F"],
+        "accent/text": ["#990055", "#C873A2"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#990055", "#B44281"]
+      },
+      "failures": 5
+    },
+    {
+      "accent": "#9900AA",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#9900AA", "#AD33BB"],
+        "accent/hover": ["#870096", "#B547C2"],
+        "accent/pressed": ["#740081", "#9C2EA8"],
+        "accent/soft": ["#F5E6F6", "#341C3A"],
+        "accent/text": ["#9900AA", "#C46CCE"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#9900AA", "#AD33BB"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#9900AA",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#9900AA", "#AD33BB"],
+        "accent/hover": ["#870096", "#B547C2"],
+        "accent/pressed": ["#740081", "#9C2EA8"],
+        "accent/soft": ["#F5E6F6", "#341C3A"],
+        "accent/text": ["#9900AA", "#C46CCE"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#9900AA", "#AD33BB"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#9900AA",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#9900AA", "#AD33BB"],
+        "accent/hover": ["#A51FB4", "#B74BC3"],
+        "accent/pressed": ["#B13DBE", "#C164CB"],
+        "accent/soft": ["#F5E6F6", "#341C3A"],
+        "accent/text": ["#9900AA", "#C46CCE"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#9900AA", "#AD33BB"]
+      },
+      "failures": 5
+    },
+    {
+      "accent": "#9900FF",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#9900FF", "#9F0FFF"],
+        "accent/hover": ["#8700E0", "#A927FF"],
+        "accent/pressed": ["#7400C2", "#8F0EE6"],
+        "accent/soft": ["#F5E6FF", "#311548"],
+        "accent/text": ["#9900FF", "#BE5CFF"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#9900FF", "#9F0FFF"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#9900FF",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#9900FF", "#9F0FFF"],
+        "accent/hover": ["#8700E0", "#A927FF"],
+        "accent/pressed": ["#7400C2", "#8F0EE6"],
+        "accent/soft": ["#F5E6FF", "#311548"],
+        "accent/text": ["#9900FF", "#BE5CFF"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#9900FF", "#9F0FFF"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#9900FF",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#9900FF", "#9F0FFF"],
+        "accent/hover": ["#A51FFF", "#AB2CFF"],
+        "accent/pressed": ["#B13DFF", "#B649FF"],
+        "accent/soft": ["#F5E6FF", "#311548"],
+        "accent/text": ["#9900FF", "#BE5CFF"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#9900FF", "#9F0FFF"]
+      },
+      "failures": 6
+    },
+    {
+      "accent": "#995500",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#995500", "#9D5C0A"],
+        "accent/hover": ["#874B00", "#8A5109"],
+        "accent/pressed": ["#744100", "#774608"],
+        "accent/soft": ["#F5EEE6", "#312417"],
+        "accent/text": ["#995500", "#B58345"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#995500", "#9D5C0A"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#995500",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#995500", "#9D5C0A"],
+        "accent/hover": ["#874B00", "#8A5109"],
+        "accent/pressed": ["#744100", "#774608"],
+        "accent/soft": ["#F5EEE6", "#312417"],
+        "accent/text": ["#995500", "#B58345"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#995500", "#9D5C0A"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#995500",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#995500", "#9D5C0A"],
+        "accent/hover": ["#A5691F", "#A97027"],
+        "accent/pressed": ["#B17E3D", "#B58345"],
+        "accent/soft": ["#F5EEE6", "#312417"],
+        "accent/text": ["#995500", "#B58345"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#995500", "#9D5C0A"]
+      },
+      "failures": 4
+    },
+    {
+      "accent": "#995555",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#995555", "#9D5C5C"],
+        "accent/hover": ["#874B4B", "#8A5151"],
+        "accent/pressed": ["#744141", "#774646"],
+        "accent/soft": ["#F5EEEE", "#312427"],
+        "accent/text": ["#995555", "#B58383"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#995555", "#9D5C5C"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#995555",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#995555", "#9D5C5C"],
+        "accent/hover": ["#874B4B", "#8A5151"],
+        "accent/pressed": ["#744141", "#774646"],
+        "accent/soft": ["#F5EEEE", "#312427"],
+        "accent/text": ["#995555", "#B58383"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#995555", "#9D5C5C"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#995555",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#995555", "#9D5C5C"],
+        "accent/hover": ["#A56969", "#A97070"],
+        "accent/pressed": ["#B17E7E", "#B58383"],
+        "accent/soft": ["#F5EEEE", "#312427"],
+        "accent/text": ["#995555", "#B58383"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#995555", "#9D5C5C"]
+      },
+      "failures": 4
+    },
+    {
+      "accent": "#9955AA",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#9955AA", "#9955AA"],
+        "accent/hover": ["#874B96", "#874B96"],
+        "accent/pressed": ["#744181", "#744181"],
+        "accent/soft": ["#F5EEF6", "#302337"],
+        "accent/text": ["#9653A7", "#B17EBE"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#9955AA", "#9955AA"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#9955AA",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#9955AA", "#9955AA"],
+        "accent/hover": ["#874B96", "#874B96"],
+        "accent/pressed": ["#744181", "#744181"],
+        "accent/soft": ["#F5EEF6", "#302337"],
+        "accent/text": ["#9653A7", "#B17EBE"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#9955AA", "#9955AA"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#9955AA",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#9955AA", "#9955AA"],
+        "accent/hover": ["#A569B4", "#A569B4"],
+        "accent/pressed": ["#B17EBE", "#B17EBE"],
+        "accent/soft": ["#F5EEF6", "#302337"],
+        "accent/text": ["#9653A7", "#B17EBE"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#9955AA", "#9955AA"]
+      },
+      "failures": 4
+    },
+    {
+      "accent": "#9955FF",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#9955FF", "#9955FF"],
+        "accent/hover": ["#A569FF", "#A569FF"],
+        "accent/pressed": ["#B17EFF", "#B17EFF"],
+        "accent/soft": ["#F5EEFF", "#302348"],
+        "accent/text": ["#8449DB", "#AB74FF"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#9955FF", "#9955FF"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#9955FF",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#9955FF", "#9955FF"],
+        "accent/hover": ["#874BE0", "#874BE0"],
+        "accent/pressed": ["#7441C2", "#7441C2"],
+        "accent/soft": ["#F5EEFF", "#302348"],
+        "accent/text": ["#8449DB", "#AB74FF"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#9955FF", "#9955FF"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#9955FF",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#9955FF", "#9955FF"],
+        "accent/hover": ["#A569FF", "#A569FF"],
+        "accent/pressed": ["#B17EFF", "#B17EFF"],
+        "accent/soft": ["#F5EEFF", "#302348"],
+        "accent/text": ["#8449DB", "#AB74FF"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#9955FF", "#9955FF"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#99AA00",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#99AA00", "#99AA00"],
+        "accent/hover": ["#A5B41F", "#A3B21A"],
+        "accent/pressed": ["#B1BE3D", "#8A9900"],
+        "accent/soft": ["#F5F6E6", "#303415"],
+        "accent/text": ["#687400", "#99AA00"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#687400", "#99AA00"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#99AA00",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#99AA00", "#99AA00"],
+        "accent/hover": ["#879600", "#879600"],
+        "accent/pressed": ["#748100", "#748100"],
+        "accent/soft": ["#F5F6E6", "#303415"],
+        "accent/text": ["#687400", "#99AA00"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#687400", "#99AA00"]
+      },
+      "failures": 8
+    },
+    {
+      "accent": "#99AA00",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#99AA00", "#99AA00"],
+        "accent/hover": ["#A5B41F", "#A3B21A"],
+        "accent/pressed": ["#B1BE3D", "#8A9900"],
+        "accent/soft": ["#F5F6E6", "#303415"],
+        "accent/text": ["#687400", "#99AA00"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#687400", "#99AA00"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#99AA55",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#99AA55", "#99AA55"],
+        "accent/hover": ["#A5B469", "#A3B266"],
+        "accent/pressed": ["#B1BE7E", "#8A994C"],
+        "accent/soft": ["#F5F6EE", "#303426"],
+        "accent/text": ["#657038", "#99AA55"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#657038", "#99AA55"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#99AA55",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#99AA55", "#99AA55"],
+        "accent/hover": ["#87964B", "#87964B"],
+        "accent/pressed": ["#748141", "#748141"],
+        "accent/soft": ["#F5F6EE", "#303426"],
+        "accent/text": ["#657038", "#99AA55"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#657038", "#99AA55"]
+      },
+      "failures": 8
+    },
+    {
+      "accent": "#99AA55",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#99AA55", "#99AA55"],
+        "accent/hover": ["#A5B469", "#A3B266"],
+        "accent/pressed": ["#B1BE7E", "#8A994C"],
+        "accent/soft": ["#F5F6EE", "#303426"],
+        "accent/text": ["#657038", "#99AA55"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#657038", "#99AA55"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#99AAAA",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#99AAAA", "#99AAAA"],
+        "accent/hover": ["#A5B4B4", "#A3B2B2"],
+        "accent/pressed": ["#B1BEBE", "#8A9999"],
+        "accent/soft": ["#F5F6F6", "#303437"],
+        "accent/text": ["#657070", "#99AAAA"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#657070", "#99AAAA"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#99AAAA",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#99AAAA", "#99AAAA"],
+        "accent/hover": ["#879696", "#879696"],
+        "accent/pressed": ["#748181", "#748181"],
+        "accent/soft": ["#F5F6F6", "#303437"],
+        "accent/text": ["#657070", "#99AAAA"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#657070", "#99AAAA"]
+      },
+      "failures": 8
+    },
+    {
+      "accent": "#99AAAA",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#99AAAA", "#99AAAA"],
+        "accent/hover": ["#A5B4B4", "#A3B2B2"],
+        "accent/pressed": ["#B1BEBE", "#8A9999"],
+        "accent/soft": ["#F5F6F6", "#303437"],
+        "accent/text": ["#657070", "#99AAAA"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#657070", "#99AAAA"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#99AAFF",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#99AAFF", "#99AAFF"],
+        "accent/hover": ["#A5B4FF", "#A3B2FF"],
+        "accent/pressed": ["#B1BEFF", "#8A99E6"],
+        "accent/soft": ["#F5F6FF", "#303448"],
+        "accent/text": ["#5F699E", "#99AAFF"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#5F699E", "#99AAFF"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#99AAFF",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#99AAFF", "#99AAFF"],
+        "accent/hover": ["#8796E0", "#8796E0"],
+        "accent/pressed": ["#7481C2", "#7481C2"],
+        "accent/soft": ["#F5F6FF", "#303448"],
+        "accent/text": ["#5F699E", "#99AAFF"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#5F699E", "#99AAFF"]
+      },
+      "failures": 8
+    },
+    {
+      "accent": "#99AAFF",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#99AAFF", "#99AAFF"],
+        "accent/hover": ["#A5B4FF", "#A3B2FF"],
+        "accent/pressed": ["#B1BEFF", "#8A99E6"],
+        "accent/soft": ["#F5F6FF", "#303448"],
+        "accent/text": ["#5F699E", "#99AAFF"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#5F699E", "#99AAFF"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#99FF00",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#99FF00", "#99FF00"],
+        "accent/hover": ["#A5FF1F", "#A3FF1A"],
+        "accent/pressed": ["#B1FF3D", "#8AE600"],
+        "accent/soft": ["#F5FFE6", "#304515"],
+        "accent/text": ["#497A00", "#99FF00"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#497A00", "#99FF00"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#99FF00",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#99FF00", "#99FF00"],
+        "accent/hover": ["#87E000", "#87E000"],
+        "accent/pressed": ["#74C200", "#74C200"],
+        "accent/soft": ["#F5FFE6", "#304515"],
+        "accent/text": ["#497A00", "#99FF00"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#497A00", "#99FF00"]
+      },
+      "failures": 8
+    },
+    {
+      "accent": "#99FF00",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#99FF00", "#99FF00"],
+        "accent/hover": ["#A5FF1F", "#A3FF1A"],
+        "accent/pressed": ["#B1FF3D", "#8AE600"],
+        "accent/soft": ["#F5FFE6", "#304515"],
+        "accent/text": ["#497A00", "#99FF00"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#497A00", "#99FF00"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#99FF55",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#99FF55", "#99FF55"],
+        "accent/hover": ["#A5FF69", "#A3FF66"],
+        "accent/pressed": ["#B1FF7E", "#8AE64C"],
+        "accent/soft": ["#F5FFEE", "#304526"],
+        "accent/text": ["#497A29", "#99FF55"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#497A29", "#99FF55"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#99FF55",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#99FF55", "#99FF55"],
+        "accent/hover": ["#87E04B", "#87E04B"],
+        "accent/pressed": ["#74C241", "#74C241"],
+        "accent/soft": ["#F5FFEE", "#304526"],
+        "accent/text": ["#497A29", "#99FF55"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#497A29", "#99FF55"]
+      },
+      "failures": 8
+    },
+    {
+      "accent": "#99FF55",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#99FF55", "#99FF55"],
+        "accent/hover": ["#A5FF69", "#A3FF66"],
+        "accent/pressed": ["#B1FF7E", "#8AE64C"],
+        "accent/soft": ["#F5FFEE", "#304526"],
+        "accent/text": ["#497A29", "#99FF55"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#497A29", "#99FF55"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#99FFAA",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#99FFAA", "#99FFAA"],
+        "accent/hover": ["#A5FFB4", "#A3FFB2"],
+        "accent/pressed": ["#B1FFBE", "#8AE699"],
+        "accent/soft": ["#F5FFF6", "#304537"],
+        "accent/text": ["#46754E", "#99FFAA"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#46754E", "#99FFAA"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#99FFAA",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#99FFAA", "#99FFAA"],
+        "accent/hover": ["#87E096", "#87E096"],
+        "accent/pressed": ["#74C281", "#74C281"],
+        "accent/soft": ["#F5FFF6", "#304537"],
+        "accent/text": ["#46754E", "#99FFAA"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#46754E", "#99FFAA"]
+      },
+      "failures": 8
+    },
+    {
+      "accent": "#99FFAA",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#99FFAA", "#99FFAA"],
+        "accent/hover": ["#A5FFB4", "#A3FFB2"],
+        "accent/pressed": ["#B1FFBE", "#8AE699"],
+        "accent/soft": ["#F5FFF6", "#304537"],
+        "accent/text": ["#46754E", "#99FFAA"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#46754E", "#99FFAA"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#99FFFF",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#99FFFF", "#99FFFF"],
+        "accent/hover": ["#A5FFFF", "#A3FFFF"],
+        "accent/pressed": ["#B1FFFF", "#8AE6E6"],
+        "accent/soft": ["#F5FFFF", "#304548"],
+        "accent/text": ["#467575", "#99FFFF"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#467575", "#99FFFF"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#99FFFF",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#99FFFF", "#99FFFF"],
+        "accent/hover": ["#87E0E0", "#87E0E0"],
+        "accent/pressed": ["#74C2C2", "#74C2C2"],
+        "accent/soft": ["#F5FFFF", "#304548"],
+        "accent/text": ["#467575", "#99FFFF"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#467575", "#99FFFF"]
+      },
+      "failures": 8
+    },
+    {
+      "accent": "#99FFFF",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#99FFFF", "#99FFFF"],
+        "accent/hover": ["#A5FFFF", "#A3FFFF"],
+        "accent/pressed": ["#B1FFFF", "#8AE6E6"],
+        "accent/soft": ["#F5FFFF", "#304548"],
+        "accent/text": ["#467575", "#99FFFF"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#467575", "#99FFFF"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#CC0000",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#CC0000", "#D21F1F"],
+        "accent/hover": ["#B40000", "#D63535"],
+        "accent/pressed": ["#9B0000", "#BD1C1C"],
+        "accent/soft": ["#FAE6E6", "#3C181B"],
+        "accent/text": ["#CC0000", "#E06262"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#CC0000", "#D21F1F"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#CC0000",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#CC0000", "#D21F1F"],
+        "accent/hover": ["#B40000", "#D63535"],
+        "accent/pressed": ["#9B0000", "#BD1C1C"],
+        "accent/soft": ["#FAE6E6", "#3C181B"],
+        "accent/text": ["#CC0000", "#E06262"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#CC0000", "#D21F1F"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#CC0000",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#CC0000", "#D21F1F"],
+        "accent/hover": ["#D21F1F", "#D73A3A"],
+        "accent/pressed": ["#D83D3D", "#DD5555"],
+        "accent/soft": ["#FAE6E6", "#3C181B"],
+        "accent/text": ["#CC0000", "#E06262"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#CC0000", "#D21F1F"]
+      },
+      "failures": 6
+    },
+    {
+      "accent": "#CC0055",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#CC0055", "#D01463"],
+        "accent/hover": ["#B4004B", "#D52C73"],
+        "accent/pressed": ["#9B0041", "#BB1259"],
+        "accent/soft": ["#FAE6EE", "#3B1629"],
+        "accent/text": ["#CC0055", "#DF5F95"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#CC0055", "#D01463"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#CC0055",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#CC0055", "#D01463"],
+        "accent/hover": ["#B4004B", "#D52C73"],
+        "accent/pressed": ["#9B0041", "#BB1259"],
+        "accent/soft": ["#FAE6EE", "#3B1629"],
+        "accent/text": ["#CC0055", "#DF5F95"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#CC0055", "#D01463"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#CC0055",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#CC0055", "#D01463"],
+        "accent/hover": ["#D21F69", "#D63076"],
+        "accent/pressed": ["#D83D7E", "#DB4C88"],
+        "accent/soft": ["#FAE6EE", "#3B1629"],
+        "accent/text": ["#CC0055", "#DF5F95"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#CC0055", "#D01463"]
+      },
+      "failures": 6
+    },
+    {
+      "accent": "#CC00AA",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#CC00AA", "#CC00AA"],
+        "accent/hover": ["#B40096", "#D11AB2"],
+        "accent/pressed": ["#9B0081", "#B80099"],
+        "accent/soft": ["#FAE6F6", "#3A1237"],
+        "accent/text": ["#C400A3", "#DC52C5"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#CC00AA", "#CC00AA"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#CC00AA",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#CC00AA", "#CC00AA"],
+        "accent/hover": ["#B40096", "#D11AB2"],
+        "accent/pressed": ["#9B0081", "#B80099"],
+        "accent/soft": ["#FAE6F6", "#3A1237"],
+        "accent/text": ["#C400A3", "#DC52C5"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#CC00AA", "#CC00AA"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#CC00AA",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#CC00AA", "#CC00AA"],
+        "accent/hover": ["#D21FB4", "#D21FB4"],
+        "accent/pressed": ["#D83DBE", "#D83DBE"],
+        "accent/soft": ["#FAE6F6", "#3A1237"],
+        "accent/text": ["#C400A3", "#DC52C5"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#CC00AA", "#CC00AA"]
+      },
+      "failures": 6
+    },
+    {
+      "accent": "#CC00FF",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#CC00FF", "#CC00FF"],
+        "accent/hover": ["#B400E0", "#B400E0"],
+        "accent/pressed": ["#9B00C2", "#9B00C2"],
+        "accent/soft": ["#FAE6FF", "#3A1248"],
+        "accent/text": ["#AF00DB", "#D942FF"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#CC00FF", "#CC00FF"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#CC00FF",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#CC00FF", "#CC00FF"],
+        "accent/hover": ["#B400E0", "#B400E0"],
+        "accent/pressed": ["#9B00C2", "#9B00C2"],
+        "accent/soft": ["#FAE6FF", "#3A1248"],
+        "accent/text": ["#AF00DB", "#D942FF"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#CC00FF", "#CC00FF"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#CC00FF",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#CC00FF", "#CC00FF"],
+        "accent/hover": ["#D21FFF", "#D21FFF"],
+        "accent/pressed": ["#D83DFF", "#D83DFF"],
+        "accent/soft": ["#FAE6FF", "#3A1248"],
+        "accent/text": ["#AF00DB", "#D942FF"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#CC00FF", "#CC00FF"]
+      },
+      "failures": 4
+    },
+    {
+      "accent": "#CC5500",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#CC5500", "#CC5500"],
+        "accent/hover": ["#B44B00", "#B44B00"],
+        "accent/pressed": ["#9B4100", "#9B4100"],
+        "accent/soft": ["#FAEEE6", "#3A2315"],
+        "accent/text": ["#B84C00", "#D67733"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#CC5500", "#CC5500"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#CC5500",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#CC5500", "#CC5500"],
+        "accent/hover": ["#B44B00", "#B44B00"],
+        "accent/pressed": ["#9B4100", "#9B4100"],
+        "accent/soft": ["#FAEEE6", "#3A2315"],
+        "accent/text": ["#B84C00", "#D67733"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#CC5500", "#CC5500"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#CC5500",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#CC5500", "#CC5500"],
+        "accent/hover": ["#D2691F", "#D2691F"],
+        "accent/pressed": ["#D87E3D", "#D87E3D"],
+        "accent/soft": ["#FAEEE6", "#3A2315"],
+        "accent/text": ["#B84C00", "#D67733"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#CC5500", "#CC5500"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#CC5555",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#CC5555", "#CC5555"],
+        "accent/hover": ["#B44B4B", "#B44B4B"],
+        "accent/pressed": ["#9B4141", "#9B4141"],
+        "accent/soft": ["#FAEEEE", "#3A2326"],
+        "accent/text": ["#B44B4B", "#D57474"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#CC5555", "#CC5555"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#CC5555",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#CC5555", "#CC5555"],
+        "accent/hover": ["#B44B4B", "#B44B4B"],
+        "accent/pressed": ["#9B4141", "#9B4141"],
+        "accent/soft": ["#FAEEEE", "#3A2326"],
+        "accent/text": ["#B44B4B", "#D57474"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#CC5555", "#CC5555"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#CC5555",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#CC5555", "#CC5555"],
+        "accent/hover": ["#D26969", "#D26969"],
+        "accent/pressed": ["#D87E7E", "#D87E7E"],
+        "accent/soft": ["#FAEEEE", "#3A2326"],
+        "accent/text": ["#B44B4B", "#D57474"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#CC5555", "#CC5555"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#CC55AA",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#CC55AA", "#CC55AA"],
+        "accent/hover": ["#D269B4", "#D269B4"],
+        "accent/pressed": ["#D87EBE", "#D87EBE"],
+        "accent/soft": ["#FAEEF6", "#3A2337"],
+        "accent/text": ["#AB478F", "#D470B8"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#CC55AA", "#CC55AA"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#CC55AA",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#CC55AA", "#CC55AA"],
+        "accent/hover": ["#B44B96", "#B44B96"],
+        "accent/pressed": ["#9B4181", "#9B4181"],
+        "accent/soft": ["#FAEEF6", "#3A2337"],
+        "accent/text": ["#AB478F", "#D470B8"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#CC55AA", "#CC55AA"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#CC55AA",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#CC55AA", "#CC55AA"],
+        "accent/hover": ["#D269B4", "#D269B4"],
+        "accent/pressed": ["#D87EBE", "#D87EBE"],
+        "accent/soft": ["#FAEEF6", "#3A2337"],
+        "accent/text": ["#AB478F", "#D470B8"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#CC55AA", "#CC55AA"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#CC55FF",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#CC55FF", "#CC55FF"],
+        "accent/hover": ["#D269FF", "#D269FF"],
+        "accent/pressed": ["#D87EFF", "#D87EFF"],
+        "accent/soft": ["#FAEEFF", "#3A2348"],
+        "accent/text": ["#9F42C7", "#D063FF"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#9F42C7", "#CC55FF"]
+      },
+      "failures": 1
+    },
+    {
+      "accent": "#CC55FF",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#CC55FF", "#CC55FF"],
+        "accent/hover": ["#B44BE0", "#B44BE0"],
+        "accent/pressed": ["#9B41C2", "#9B41C2"],
+        "accent/soft": ["#FAEEFF", "#3A2348"],
+        "accent/text": ["#9F42C7", "#D063FF"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#9F42C7", "#CC55FF"]
+      },
+      "failures": 5
+    },
+    {
+      "accent": "#CC55FF",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#CC55FF", "#CC55FF"],
+        "accent/hover": ["#D269FF", "#D269FF"],
+        "accent/pressed": ["#D87EFF", "#D87EFF"],
+        "accent/soft": ["#FAEEFF", "#3A2348"],
+        "accent/text": ["#9F42C7", "#D063FF"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#9F42C7", "#CC55FF"]
+      },
+      "failures": 1
+    },
+    {
+      "accent": "#CCAA00",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#CCAA00", "#CCAA00"],
+        "accent/hover": ["#D2B41F", "#D1B21A"],
+        "accent/pressed": ["#D8BE3D", "#B89900"],
+        "accent/soft": ["#FAF6E6", "#3A3415"],
+        "accent/text": ["#7E6900", "#CCAA00"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#7E6900", "#CCAA00"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#CCAA00",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#CCAA00", "#CCAA00"],
+        "accent/hover": ["#B49600", "#B49600"],
+        "accent/pressed": ["#9B8100", "#9B8100"],
+        "accent/soft": ["#FAF6E6", "#3A3415"],
+        "accent/text": ["#7E6900", "#CCAA00"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#7E6900", "#CCAA00"]
+      },
+      "failures": 8
+    },
+    {
+      "accent": "#CCAA00",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#CCAA00", "#CCAA00"],
+        "accent/hover": ["#D2B41F", "#D1B21A"],
+        "accent/pressed": ["#D8BE3D", "#B89900"],
+        "accent/soft": ["#FAF6E6", "#3A3415"],
+        "accent/text": ["#7E6900", "#CCAA00"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#7E6900", "#CCAA00"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#CCAA55",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#CCAA55", "#CCAA55"],
+        "accent/hover": ["#D2B469", "#D1B266"],
+        "accent/pressed": ["#D8BE7E", "#B8994C"],
+        "accent/soft": ["#FAF6EE", "#3A3426"],
+        "accent/text": ["#7E6935", "#CCAA55"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#7E6935", "#CCAA55"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#CCAA55",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#CCAA55", "#CCAA55"],
+        "accent/hover": ["#B4964B", "#B4964B"],
+        "accent/pressed": ["#9B8141", "#9B8141"],
+        "accent/soft": ["#FAF6EE", "#3A3426"],
+        "accent/text": ["#7E6935", "#CCAA55"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#7E6935", "#CCAA55"]
+      },
+      "failures": 8
+    },
+    {
+      "accent": "#CCAA55",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#CCAA55", "#CCAA55"],
+        "accent/hover": ["#D2B469", "#D1B266"],
+        "accent/pressed": ["#D8BE7E", "#B8994C"],
+        "accent/soft": ["#FAF6EE", "#3A3426"],
+        "accent/text": ["#7E6935", "#CCAA55"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#7E6935", "#CCAA55"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#CCAAAA",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#CCAAAA", "#CCAAAA"],
+        "accent/hover": ["#D2B4B4", "#D1B2B2"],
+        "accent/pressed": ["#D8BEBE", "#B89999"],
+        "accent/soft": ["#FAF6F6", "#3A3437"],
+        "accent/text": ["#7E6969", "#CCAAAA"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#7E6969", "#CCAAAA"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#CCAAAA",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#CCAAAA", "#CCAAAA"],
+        "accent/hover": ["#B49696", "#B49696"],
+        "accent/pressed": ["#9B8181", "#9B8181"],
+        "accent/soft": ["#FAF6F6", "#3A3437"],
+        "accent/text": ["#7E6969", "#CCAAAA"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#7E6969", "#CCAAAA"]
+      },
+      "failures": 8
+    },
+    {
+      "accent": "#CCAAAA",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#CCAAAA", "#CCAAAA"],
+        "accent/hover": ["#D2B4B4", "#D1B2B2"],
+        "accent/pressed": ["#D8BEBE", "#B89999"],
+        "accent/soft": ["#FAF6F6", "#3A3437"],
+        "accent/text": ["#7E6969", "#CCAAAA"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#7E6969", "#CCAAAA"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#CCAAFF",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#CCAAFF", "#CCAAFF"],
+        "accent/hover": ["#D2B4FF", "#D1B2FF"],
+        "accent/pressed": ["#D8BEFF", "#B899E6"],
+        "accent/soft": ["#FAF6FF", "#3A3448"],
+        "accent/text": ["#766394", "#CCAAFF"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#766394", "#CCAAFF"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#CCAAFF",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#CCAAFF", "#CCAAFF"],
+        "accent/hover": ["#B496E0", "#B496E0"],
+        "accent/pressed": ["#9B81C2", "#9B81C2"],
+        "accent/soft": ["#FAF6FF", "#3A3448"],
+        "accent/text": ["#766394", "#CCAAFF"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#766394", "#CCAAFF"]
+      },
+      "failures": 8
+    },
+    {
+      "accent": "#CCAAFF",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#CCAAFF", "#CCAAFF"],
+        "accent/hover": ["#D2B4FF", "#D1B2FF"],
+        "accent/pressed": ["#D8BEFF", "#B899E6"],
+        "accent/soft": ["#FAF6FF", "#3A3448"],
+        "accent/text": ["#766394", "#CCAAFF"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#766394", "#CCAAFF"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#CCFF00",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#CCFF00", "#CCFF00"],
+        "accent/hover": ["#D2FF1F", "#D1FF1A"],
+        "accent/pressed": ["#D8FF3D", "#B8E600"],
+        "accent/soft": ["#FAFFE6", "#3A4515"],
+        "accent/text": ["#5E7500", "#CCFF00"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#5E7500", "#CCFF00"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#CCFF00",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#CCFF00", "#CCFF00"],
+        "accent/hover": ["#B4E000", "#B4E000"],
+        "accent/pressed": ["#9BC200", "#9BC200"],
+        "accent/soft": ["#FAFFE6", "#3A4515"],
+        "accent/text": ["#5E7500", "#CCFF00"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#5E7500", "#CCFF00"]
+      },
+      "failures": 8
+    },
+    {
+      "accent": "#CCFF00",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#CCFF00", "#CCFF00"],
+        "accent/hover": ["#D2FF1F", "#D1FF1A"],
+        "accent/pressed": ["#D8FF3D", "#B8E600"],
+        "accent/soft": ["#FAFFE6", "#3A4515"],
+        "accent/text": ["#5E7500", "#CCFF00"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#5E7500", "#CCFF00"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#CCFF55",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#CCFF55", "#CCFF55"],
+        "accent/hover": ["#D2FF69", "#D1FF66"],
+        "accent/pressed": ["#D8FF7E", "#B8E64C"],
+        "accent/soft": ["#FAFFEE", "#3A4526"],
+        "accent/text": ["#5E7527", "#CCFF55"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#5E7527", "#CCFF55"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#CCFF55",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#CCFF55", "#CCFF55"],
+        "accent/hover": ["#B4E04B", "#B4E04B"],
+        "accent/pressed": ["#9BC241", "#9BC241"],
+        "accent/soft": ["#FAFFEE", "#3A4526"],
+        "accent/text": ["#5E7527", "#CCFF55"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#5E7527", "#CCFF55"]
+      },
+      "failures": 8
+    },
+    {
+      "accent": "#CCFF55",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#CCFF55", "#CCFF55"],
+        "accent/hover": ["#D2FF69", "#D1FF66"],
+        "accent/pressed": ["#D8FF7E", "#B8E64C"],
+        "accent/soft": ["#FAFFEE", "#3A4526"],
+        "accent/text": ["#5E7527", "#CCFF55"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#5E7527", "#CCFF55"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#CCFFAA",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#CCFFAA", "#CCFFAA"],
+        "accent/hover": ["#D2FFB4", "#D1FFB2"],
+        "accent/pressed": ["#D8FFBE", "#B8E699"],
+        "accent/soft": ["#FAFFF6", "#3A4537"],
+        "accent/text": ["#5A704B", "#CCFFAA"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#5A704B", "#CCFFAA"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#CCFFAA",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#CCFFAA", "#CCFFAA"],
+        "accent/hover": ["#B4E096", "#B4E096"],
+        "accent/pressed": ["#9BC281", "#9BC281"],
+        "accent/soft": ["#FAFFF6", "#3A4537"],
+        "accent/text": ["#5A704B", "#CCFFAA"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#5A704B", "#CCFFAA"]
+      },
+      "failures": 8
+    },
+    {
+      "accent": "#CCFFAA",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#CCFFAA", "#CCFFAA"],
+        "accent/hover": ["#D2FFB4", "#D1FFB2"],
+        "accent/pressed": ["#D8FFBE", "#B8E699"],
+        "accent/soft": ["#FAFFF6", "#3A4537"],
+        "accent/text": ["#5A704B", "#CCFFAA"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#5A704B", "#CCFFAA"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#CCFFFF",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#CCFFFF", "#CCFFFF"],
+        "accent/hover": ["#D2FFFF", "#D1FFFF"],
+        "accent/pressed": ["#D8FFFF", "#B8E6E6"],
+        "accent/soft": ["#FAFFFF", "#3A4548"],
+        "accent/text": ["#5A7070", "#CCFFFF"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#5A7070", "#CCFFFF"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#CCFFFF",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#CCFFFF", "#CCFFFF"],
+        "accent/hover": ["#B4E0E0", "#B4E0E0"],
+        "accent/pressed": ["#9BC2C2", "#9BC2C2"],
+        "accent/soft": ["#FAFFFF", "#3A4548"],
+        "accent/text": ["#5A7070", "#CCFFFF"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#5A7070", "#CCFFFF"]
+      },
+      "failures": 8
+    },
+    {
+      "accent": "#CCFFFF",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#CCFFFF", "#CCFFFF"],
+        "accent/hover": ["#D2FFFF", "#D1FFFF"],
+        "accent/pressed": ["#D8FFFF", "#B8E6E6"],
+        "accent/soft": ["#FAFFFF", "#3A4548"],
+        "accent/text": ["#5A7070", "#CCFFFF"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#5A7070", "#CCFFFF"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#FF0000",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#FF0000", "#FF0000"],
+        "accent/hover": ["#FF1F1F", "#FF1F1F"],
+        "accent/pressed": ["#FF3D3D", "#FF3D3D"],
+        "accent/soft": ["#FFE6E6", "#451215"],
+        "accent/text": ["#D60000", "#FF4242"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#FF0000", "#FF0000"]
+      },
+      "failures": 4
+    },
+    {
+      "accent": "#FF0000",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#FF0000", "#FF0000"],
+        "accent/hover": ["#E00000", "#E00000"],
+        "accent/pressed": ["#C20000", "#C20000"],
+        "accent/soft": ["#FFE6E6", "#451215"],
+        "accent/text": ["#D60000", "#FF4242"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#FF0000", "#FF0000"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#FF0000",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#FF0000", "#FF0000"],
+        "accent/hover": ["#FF1F1F", "#FF1F1F"],
+        "accent/pressed": ["#FF3D3D", "#FF3D3D"],
+        "accent/soft": ["#FFE6E6", "#451215"],
+        "accent/text": ["#D60000", "#FF4242"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#FF0000", "#FF0000"]
+      },
+      "failures": 4
+    },
+    {
+      "accent": "#FF0055",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#FF0055", "#FF0055"],
+        "accent/hover": ["#FF1F69", "#FF1F69"],
+        "accent/pressed": ["#FF3D7E", "#FF3D7E"],
+        "accent/soft": ["#FFE6EE", "#451226"],
+        "accent/text": ["#D60047", "#FF3D7E"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#FF0055", "#FF0055"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#FF0055",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#FF0055", "#FF0055"],
+        "accent/hover": ["#E0004B", "#E0004B"],
+        "accent/pressed": ["#C20041", "#C20041"],
+        "accent/soft": ["#FFE6EE", "#451226"],
+        "accent/text": ["#D60047", "#FF3D7E"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#FF0055", "#FF0055"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#FF0055",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#FF0055", "#FF0055"],
+        "accent/hover": ["#FF1F69", "#FF1F69"],
+        "accent/pressed": ["#FF3D7E", "#FF3D7E"],
+        "accent/soft": ["#FFE6EE", "#451226"],
+        "accent/text": ["#D60047", "#FF3D7E"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#FF0055", "#FF0055"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#FF00AA",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#FF00AA", "#FF00AA"],
+        "accent/hover": ["#FF1FB4", "#FF1FB4"],
+        "accent/pressed": ["#FF3DBE", "#FF3DBE"],
+        "accent/soft": ["#FFE6F6", "#451237"],
+        "accent/text": ["#CC0088", "#FF2EB9"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#FF00AA", "#FF00AA"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#FF00AA",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#FF00AA", "#FF00AA"],
+        "accent/hover": ["#E00096", "#E00096"],
+        "accent/pressed": ["#C20081", "#C20081"],
+        "accent/soft": ["#FFE6F6", "#451237"],
+        "accent/text": ["#CC0088", "#FF2EB9"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#FF00AA", "#FF00AA"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#FF00AA",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#FF00AA", "#FF00AA"],
+        "accent/hover": ["#FF1FB4", "#FF1FB4"],
+        "accent/pressed": ["#FF3DBE", "#FF3DBE"],
+        "accent/soft": ["#FFE6F6", "#451237"],
+        "accent/text": ["#CC0088", "#FF2EB9"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#FF00AA", "#FF00AA"]
+      },
+      "failures": 0
+    },
+    {
+      "accent": "#FF00FF",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#FF00FF", "#FF00FF"],
+        "accent/hover": ["#FF1FFF", "#FF1FFF"],
+        "accent/pressed": ["#FF3DFF", "#FF3DFF"],
+        "accent/soft": ["#FFE6FF", "#451248"],
+        "accent/text": ["#BD00BD", "#FF00FF"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#BD00BD", "#FF00FF"]
+      },
+      "failures": 1
+    },
+    {
+      "accent": "#FF00FF",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#FF00FF", "#FF00FF"],
+        "accent/hover": ["#E000E0", "#E000E0"],
+        "accent/pressed": ["#C200C2", "#C200C2"],
+        "accent/soft": ["#FFE6FF", "#451248"],
+        "accent/text": ["#BD00BD", "#FF00FF"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#BD00BD", "#FF00FF"]
+      },
+      "failures": 5
+    },
+    {
+      "accent": "#FF00FF",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#FF00FF", "#FF00FF"],
+        "accent/hover": ["#FF1FFF", "#FF1FFF"],
+        "accent/pressed": ["#FF3DFF", "#FF3DFF"],
+        "accent/soft": ["#FFE6FF", "#451248"],
+        "accent/text": ["#BD00BD", "#FF00FF"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#BD00BD", "#FF00FF"]
+      },
+      "failures": 1
+    },
+    {
+      "accent": "#FF5500",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#FF5500", "#FF5500"],
+        "accent/hover": ["#FF691F", "#FF691F"],
+        "accent/pressed": ["#FF7E3D", "#FF7E3D"],
+        "accent/soft": ["#FFEEE6", "#452315"],
+        "accent/text": ["#C24100", "#FF5C0A"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#C24100", "#FF5500"]
+      },
+      "failures": 1
+    },
+    {
+      "accent": "#FF5500",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#FF5500", "#FF5500"],
+        "accent/hover": ["#E04B00", "#E04B00"],
+        "accent/pressed": ["#C24100", "#C24100"],
+        "accent/soft": ["#FFEEE6", "#452315"],
+        "accent/text": ["#C24100", "#FF5C0A"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#C24100", "#FF5500"]
+      },
+      "failures": 5
+    },
+    {
+      "accent": "#FF5500",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#FF5500", "#FF5500"],
+        "accent/hover": ["#FF691F", "#FF691F"],
+        "accent/pressed": ["#FF7E3D", "#FF7E3D"],
+        "accent/soft": ["#FFEEE6", "#452315"],
+        "accent/text": ["#C24100", "#FF5C0A"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#C24100", "#FF5500"]
+      },
+      "failures": 1
+    },
+    {
+      "accent": "#FF5555",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#FF5555", "#FF5555"],
+        "accent/hover": ["#FF6969", "#FF6969"],
+        "accent/pressed": ["#FF7E7E", "#FF7E7E"],
+        "accent/soft": ["#FFEEEE", "#452326"],
+        "accent/text": ["#BD3F3F", "#FF5C5C"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#BD3F3F", "#FF5555"]
+      },
+      "failures": 1
+    },
+    {
+      "accent": "#FF5555",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#FF5555", "#FF5555"],
+        "accent/hover": ["#E04B4B", "#E04B4B"],
+        "accent/pressed": ["#C24141", "#C24141"],
+        "accent/soft": ["#FFEEEE", "#452326"],
+        "accent/text": ["#BD3F3F", "#FF5C5C"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#BD3F3F", "#FF5555"]
+      },
+      "failures": 5
+    },
+    {
+      "accent": "#FF5555",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#FF5555", "#FF5555"],
+        "accent/hover": ["#FF6969", "#FF6969"],
+        "accent/pressed": ["#FF7E7E", "#FF7E7E"],
+        "accent/soft": ["#FFEEEE", "#452326"],
+        "accent/text": ["#BD3F3F", "#FF5C5C"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#BD3F3F", "#FF5555"]
+      },
+      "failures": 1
+    },
+    {
+      "accent": "#FF55AA",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#FF55AA", "#FF55AA"],
+        "accent/hover": ["#FF69B4", "#FF66B2"],
+        "accent/pressed": ["#FF7EBE", "#E64C99"],
+        "accent/soft": ["#FFEEF6", "#452337"],
+        "accent/text": ["#B83D7A", "#FF55AA"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#B83D7A", "#FF55AA"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#FF55AA",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#FF55AA", "#FF55AA"],
+        "accent/hover": ["#E04B96", "#E04B96"],
+        "accent/pressed": ["#C24181", "#C24181"],
+        "accent/soft": ["#FFEEF6", "#452337"],
+        "accent/text": ["#B83D7A", "#FF55AA"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#B83D7A", "#FF55AA"]
+      },
+      "failures": 6
+    },
+    {
+      "accent": "#FF55AA",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#FF55AA", "#FF55AA"],
+        "accent/hover": ["#FF69B4", "#FF66B2"],
+        "accent/pressed": ["#FF7EBE", "#E64C99"],
+        "accent/soft": ["#FFEEF6", "#452337"],
+        "accent/text": ["#B83D7A", "#FF55AA"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#B83D7A", "#FF55AA"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#FF55FF",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#FF55FF", "#FF55FF"],
+        "accent/hover": ["#FF69FF", "#FF66FF"],
+        "accent/pressed": ["#FF7EFF", "#E64CE6"],
+        "accent/soft": ["#FFEEFF", "#452348"],
+        "accent/text": ["#AD3AAD", "#FF55FF"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#AD3AAD", "#FF55FF"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#FF55FF",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#FF55FF", "#FF55FF"],
+        "accent/hover": ["#E04BE0", "#E04BE0"],
+        "accent/pressed": ["#C241C2", "#C241C2"],
+        "accent/soft": ["#FFEEFF", "#452348"],
+        "accent/text": ["#AD3AAD", "#FF55FF"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#AD3AAD", "#FF55FF"]
+      },
+      "failures": 8
+    },
+    {
+      "accent": "#FF55FF",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#FF55FF", "#FF55FF"],
+        "accent/hover": ["#FF69FF", "#FF66FF"],
+        "accent/pressed": ["#FF7EFF", "#E64CE6"],
+        "accent/soft": ["#FFEEFF", "#452348"],
+        "accent/text": ["#AD3AAD", "#FF55FF"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#AD3AAD", "#FF55FF"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#FFAA00",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#FFAA00", "#FFAA00"],
+        "accent/hover": ["#FFB41F", "#FFB21A"],
+        "accent/pressed": ["#FFBE3D", "#E69900"],
+        "accent/soft": ["#FFF6E6", "#453415"],
+        "accent/text": ["#946300", "#FFAA00"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#946300", "#FFAA00"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#FFAA00",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#FFAA00", "#FFAA00"],
+        "accent/hover": ["#E09600", "#E09600"],
+        "accent/pressed": ["#C28100", "#C28100"],
+        "accent/soft": ["#FFF6E6", "#453415"],
+        "accent/text": ["#946300", "#FFAA00"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#946300", "#FFAA00"]
+      },
+      "failures": 8
+    },
+    {
+      "accent": "#FFAA00",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#FFAA00", "#FFAA00"],
+        "accent/hover": ["#FFB41F", "#FFB21A"],
+        "accent/pressed": ["#FFBE3D", "#E69900"],
+        "accent/soft": ["#FFF6E6", "#453415"],
+        "accent/text": ["#946300", "#FFAA00"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#946300", "#FFAA00"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#FFAA55",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#FFAA55", "#FFAA55"],
+        "accent/hover": ["#FFB469", "#FFB266"],
+        "accent/pressed": ["#FFBE7E", "#E6994C"],
+        "accent/soft": ["#FFF6EE", "#453426"],
+        "accent/text": ["#946331", "#FFAA55"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#946331", "#FFAA55"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#FFAA55",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#FFAA55", "#FFAA55"],
+        "accent/hover": ["#E0964B", "#E0964B"],
+        "accent/pressed": ["#C28141", "#C28141"],
+        "accent/soft": ["#FFF6EE", "#453426"],
+        "accent/text": ["#946331", "#FFAA55"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#946331", "#FFAA55"]
+      },
+      "failures": 8
+    },
+    {
+      "accent": "#FFAA55",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#FFAA55", "#FFAA55"],
+        "accent/hover": ["#FFB469", "#FFB266"],
+        "accent/pressed": ["#FFBE7E", "#E6994C"],
+        "accent/soft": ["#FFF6EE", "#453426"],
+        "accent/text": ["#946331", "#FFAA55"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#946331", "#FFAA55"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#FFAAAA",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#FFAAAA", "#FFAAAA"],
+        "accent/hover": ["#FFB4B4", "#FFB2B2"],
+        "accent/pressed": ["#FFBEBE", "#E69999"],
+        "accent/soft": ["#FFF6F6", "#453437"],
+        "accent/text": ["#8F5F5F", "#FFAAAA"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#8F5F5F", "#FFAAAA"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#FFAAAA",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#FFAAAA", "#FFAAAA"],
+        "accent/hover": ["#E09696", "#E09696"],
+        "accent/pressed": ["#C28181", "#C28181"],
+        "accent/soft": ["#FFF6F6", "#453437"],
+        "accent/text": ["#8F5F5F", "#FFAAAA"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#8F5F5F", "#FFAAAA"]
+      },
+      "failures": 8
+    },
+    {
+      "accent": "#FFAAAA",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#FFAAAA", "#FFAAAA"],
+        "accent/hover": ["#FFB4B4", "#FFB2B2"],
+        "accent/pressed": ["#FFBEBE", "#E69999"],
+        "accent/soft": ["#FFF6F6", "#453437"],
+        "accent/text": ["#8F5F5F", "#FFAAAA"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#8F5F5F", "#FFAAAA"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#FFAAFF",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#FFAAFF", "#FFAAFF"],
+        "accent/hover": ["#FFB4FF", "#FFB2FF"],
+        "accent/pressed": ["#FFBEFF", "#E699E6"],
+        "accent/soft": ["#FFF6FF", "#453448"],
+        "accent/text": ["#8A5C8A", "#FFAAFF"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#8A5C8A", "#FFAAFF"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#FFAAFF",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#FFAAFF", "#FFAAFF"],
+        "accent/hover": ["#E096E0", "#E096E0"],
+        "accent/pressed": ["#C281C2", "#C281C2"],
+        "accent/soft": ["#FFF6FF", "#453448"],
+        "accent/text": ["#8A5C8A", "#FFAAFF"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#8A5C8A", "#FFAAFF"]
+      },
+      "failures": 8
+    },
+    {
+      "accent": "#FFAAFF",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#FFAAFF", "#FFAAFF"],
+        "accent/hover": ["#FFB4FF", "#FFB2FF"],
+        "accent/pressed": ["#FFBEFF", "#E699E6"],
+        "accent/soft": ["#FFF6FF", "#453448"],
+        "accent/text": ["#8A5C8A", "#FFAAFF"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#8A5C8A", "#FFAAFF"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#FFFF00",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#FFFF00", "#FFFF00"],
+        "accent/hover": ["#FFFF1F", "#FFFF1A"],
+        "accent/pressed": ["#FFFF3D", "#E6E600"],
+        "accent/soft": ["#FFFFE6", "#454515"],
+        "accent/text": ["#707000", "#FFFF00"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#707000", "#FFFF00"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#FFFF00",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#FFFF00", "#FFFF00"],
+        "accent/hover": ["#E0E000", "#E0E000"],
+        "accent/pressed": ["#C2C200", "#C2C200"],
+        "accent/soft": ["#FFFFE6", "#454515"],
+        "accent/text": ["#707000", "#FFFF00"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#707000", "#FFFF00"]
+      },
+      "failures": 8
+    },
+    {
+      "accent": "#FFFF00",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#FFFF00", "#FFFF00"],
+        "accent/hover": ["#FFFF1F", "#FFFF1A"],
+        "accent/pressed": ["#FFFF3D", "#E6E600"],
+        "accent/soft": ["#FFFFE6", "#454515"],
+        "accent/text": ["#707000", "#FFFF00"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#707000", "#FFFF00"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#FFFF55",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#FFFF55", "#FFFF55"],
+        "accent/hover": ["#FFFF69", "#FFFF66"],
+        "accent/pressed": ["#FFFF7E", "#E6E64C"],
+        "accent/soft": ["#FFFFEE", "#454526"],
+        "accent/text": ["#707025", "#FFFF55"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#707025", "#FFFF55"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#FFFF55",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#FFFF55", "#FFFF55"],
+        "accent/hover": ["#E0E04B", "#E0E04B"],
+        "accent/pressed": ["#C2C241", "#C2C241"],
+        "accent/soft": ["#FFFFEE", "#454526"],
+        "accent/text": ["#707025", "#FFFF55"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#707025", "#FFFF55"]
+      },
+      "failures": 8
+    },
+    {
+      "accent": "#FFFF55",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#FFFF55", "#FFFF55"],
+        "accent/hover": ["#FFFF69", "#FFFF66"],
+        "accent/pressed": ["#FFFF7E", "#E6E64C"],
+        "accent/soft": ["#FFFFEE", "#454526"],
+        "accent/text": ["#707025", "#FFFF55"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#707025", "#FFFF55"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#FFFFAA",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#FFFFAA", "#FFFFAA"],
+        "accent/hover": ["#FFFFB4", "#FFFFB2"],
+        "accent/pressed": ["#FFFFBE", "#E6E699"],
+        "accent/soft": ["#FFFFF6", "#454537"],
+        "accent/text": ["#70704B", "#FFFFAA"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#70704B", "#FFFFAA"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#FFFFAA",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#FFFFAA", "#FFFFAA"],
+        "accent/hover": ["#E0E096", "#E0E096"],
+        "accent/pressed": ["#C2C281", "#C2C281"],
+        "accent/soft": ["#FFFFF6", "#454537"],
+        "accent/text": ["#70704B", "#FFFFAA"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#70704B", "#FFFFAA"]
+      },
+      "failures": 8
+    },
+    {
+      "accent": "#FFFFAA",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#FFFFAA", "#FFFFAA"],
+        "accent/hover": ["#FFFFB4", "#FFFFB2"],
+        "accent/pressed": ["#FFFFBE", "#E6E699"],
+        "accent/soft": ["#FFFFF6", "#454537"],
+        "accent/text": ["#70704B", "#FFFFAA"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#70704B", "#FFFFAA"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#FFFFFF",
+      "on": null,
+      "tokens": {
+        "accent/default": ["#FFFFFF", "#FFFFFF"],
+        "accent/hover": ["#FFFFFF", "#FFFFFF"],
+        "accent/pressed": ["#FFFFFF", "#E6E6E6"],
+        "accent/soft": ["#FFFFFF", "#454548"],
+        "accent/text": ["#6B6B6B", "#FFFFFF"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#6B6B6B", "#FFFFFF"]
+      },
+      "failures": 2
+    },
+    {
+      "accent": "#FFFFFF",
+      "on": "#FFFFFF",
+      "tokens": {
+        "accent/default": ["#FFFFFF", "#FFFFFF"],
+        "accent/hover": ["#E0E0E0", "#E0E0E0"],
+        "accent/pressed": ["#C2C2C2", "#C2C2C2"],
+        "accent/soft": ["#FFFFFF", "#454548"],
+        "accent/text": ["#6B6B6B", "#FFFFFF"],
+        "accent/on": ["#FFFFFF", "#FFFFFF"],
+        "focus/ring": ["#6B6B6B", "#FFFFFF"]
+      },
+      "failures": 8
+    },
+    {
+      "accent": "#FFFFFF",
+      "on": "#1B1B21",
+      "tokens": {
+        "accent/default": ["#FFFFFF", "#FFFFFF"],
+        "accent/hover": ["#FFFFFF", "#FFFFFF"],
+        "accent/pressed": ["#FFFFFF", "#E6E6E6"],
+        "accent/soft": ["#FFFFFF", "#454548"],
+        "accent/text": ["#6B6B6B", "#FFFFFF"],
+        "accent/on": ["#1B1B21", "#1B1B21"],
+        "focus/ring": ["#6B6B6B", "#FFFFFF"]
+      },
+      "failures": 2
+    }
+  ],
+  "scaled": [
+    ["display", 24, 32, "Normal", [24.0, 32.0]],
+    ["display", 24, 32, "Compact", [22.0, 29.5]],
+    ["display", 24, 32, "Large", [27.0, 36.0]],
+    ["title-lg", 20, 28, "Normal", [20.0, 28.0]],
+    ["title-lg", 20, 28, "Compact", [18.5, 26.0]],
+    ["title-lg", 20, 28, "Large", [22.5, 31.5]],
+    ["title", 15, 22, "Normal", [15.0, 22.0]],
+    ["title", 15, 22, "Compact", [14.0, 20.0]],
+    ["title", 15, 22, "Large", [17.0, 24.5]],
+    ["heading", 13, 20, "Normal", [13.0, 20.0]],
+    ["heading", 13, 20, "Compact", [12.0, 18.5]],
+    ["heading", 13, 20, "Large", [14.5, 22.5]],
+    ["body", 13, 20, "Normal", [13.0, 20.0]],
+    ["body", 13, 20, "Compact", [12.0, 18.5]],
+    ["body", 13, 20, "Large", [14.5, 22.5]],
+    ["body-strong", 13, 20, "Normal", [13.0, 20.0]],
+    ["body-strong", 13, 20, "Compact", [12.0, 18.5]],
+    ["body-strong", 13, 20, "Large", [14.5, 22.5]],
+    ["small", 12, 16, "Normal", [12.0, 16.0]],
+    ["small", 12, 16, "Compact", [11, 14.5]],
+    ["small", 12, 16, "Large", [13.5, 18.0]],
+    ["label", 11, 16, "Normal", [11, 16.0]],
+    ["label", 11, 16, "Compact", [11, 14.5]],
+    ["label", 11, 16, "Large", [12.5, 18.0]],
+    ["amount-lg", 20, 28, "Normal", [20.0, 28.0]],
+    ["amount-lg", 20, 28, "Compact", [18.5, 26.0]],
+    ["amount-lg", 20, 28, "Large", [22.5, 31.5]],
+    ["mono", 11, 16, "Normal", [11, 16.0]],
+    ["mono", 11, 16, "Compact", [11, 14.5]],
+    ["mono", 11, 16, "Large", [12.5, 18.0]]
+  ]
+}

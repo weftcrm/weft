@@ -11,5 +11,7 @@ export function historyPath(kind: HistoryKind, id: string): string {
       return `/records?type=${id}&`;
     case "record":
       return `/records?record=${id}&`;
+    case "company_theme":
+      return "/settings/appearance?";
   }
 }

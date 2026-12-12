@@ -43,16 +43,19 @@ const CONTROLS = /[\u0000-\u001f\u007f-\u009f]/g;
 export const CONTACT_STATUS_TYPES = Object.freeze(["open", "customer", "lost"] as const);
 export type ContactStatusType = (typeof CONTACT_STATUS_TYPES)[number];
 
-/** The colours a status may have, in their order: keys the interface draws in its own tones. */
+/**
+ * The colours a status may have, in their order: the status hues of DESIGN.md,
+ * which the interface draws with --hue-<key>-bg and --hue-<key>-text.
+ */
 export const CONTACT_STATUS_COLOURS = Object.freeze([
-  "grey",
+  "gray",
   "blue",
+  "indigo",
+  "violet",
   "teal",
   "green",
   "amber",
-  "orange",
   "red",
-  "violet",
 ] as const);
 export type ContactStatusColour = (typeof CONTACT_STATUS_COLOURS)[number];
 
@@ -78,6 +81,24 @@ export function isContactStatusType(value: unknown): value is ContactStatusType 
 
 export function isContactStatusColour(value: unknown): value is ContactStatusColour {
   return typeof value === "string" && (CONTACT_STATUS_COLOURS as readonly string[]).includes(value);
+}
+
+/**
+ * The keys of the palette before S24b, and the hue each one became: migration
+ * 0030 moves the stored keys. Until 0030 is applied a status may still be
+ * stored with grey or orange, which the S24 app may also still save; the
+ * statuses are read with the key each one became, so every control and badge
+ * of S24b shows its hue of today.
+ */
+export const LEGACY_STATUS_COLOURS: Readonly<Record<string, ContactStatusColour>> = Object.freeze({
+  grey: "gray",
+  orange: "amber",
+});
+
+/** The hue to draw a stored colour key with: the key itself, or what an old key became. */
+export function statusHue(value: unknown): ContactStatusColour | null {
+  if (isContactStatusColour(value)) return value;
+  return typeof value === "string" ? (LEGACY_STATUS_COLOURS[value] ?? null) : null;
 }
 
 export function isContactStatusDirection(value: unknown): value is ContactStatusDirection {
@@ -265,7 +286,7 @@ async function statusRows(client: pg.PoolClient): Promise<ContactStatus[]> {
     type: ContactStatusType;
     ready_key: ReadyContactStatus | null;
     label: string | null;
-    colour: ContactStatusColour;
+    colour: string;
     status_position: number;
   }>(
     `select id, parent_id, type, ready_key, label, colour, status_position
@@ -277,7 +298,8 @@ async function statusRows(client: pg.PoolClient): Promise<ContactStatus[]> {
     type: row.type,
     readyKey: row.ready_key,
     label: row.label,
-    colour: row.colour,
+    // The palette's foreign key leaves a key of today or one of before S24b.
+    colour: statusHue(row.colour) ?? "gray",
     position: row.status_position,
   }));
 }

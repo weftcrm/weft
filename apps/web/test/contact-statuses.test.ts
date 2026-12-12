@@ -37,7 +37,7 @@ const STATUSES: readonly ContactStatus[] = [
     type: "lost",
     readyKey: "lost",
     label: "Non interessato",
-    colour: "grey",
+    colour: "gray",
     position: 2,
   },
   {
@@ -71,6 +71,10 @@ describe("contact status names", () => {
       { value: STATUSES[2]?.id, label: "– Troppo caro" },
     ]);
     expect(badgeClass("teal")).toBe("badge badge--teal");
+    // A key of the palette before S24b, while migration 0030 moves the rows.
+    expect(badgeClass("grey")).toBe("badge badge--gray");
+    expect(badgeClass("orange")).toBe("badge badge--amber");
+    expect(badgeClass("not-a-hue")).toBe("badge badge--gray");
   });
 });
 
@@ -99,9 +103,15 @@ describe("status forms of Settings", () => {
     ).toEqual({ ok: true, value: { type: "open", label: "Da richiamare", colour: "amber" } });
     expect(
       readNewStatusForm(
-        form({ parent: LOST.toUpperCase(), type: "open", label: "Sparito", colour: "grey" }),
+        form({ parent: LOST.toUpperCase(), type: "open", label: "Sparito", colour: "gray" }),
       ),
-    ).toEqual({ ok: true, value: { parentId: LOST, label: "Sparito", colour: "grey" } });
+    ).toEqual({ ok: true, value: { parentId: LOST, label: "Sparito", colour: "gray" } });
+    // The keys of the palette before S24b are no longer offered, nor taken.
+    for (const colour of ["grey", "orange"]) {
+      expect(
+        readNewStatusForm(form({ parent: "", type: "open", label: "Vecchio", colour })),
+      ).toEqual({ ok: false, error: "colour" });
+    }
   });
 
   it("refuse a new status with the first problem only", () => {

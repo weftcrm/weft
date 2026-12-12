@@ -1217,7 +1217,8 @@ describe("a label written straight through the registry", () => {
         via: "web",
         action: CONTACT_STATUS_EDITED_REF,
         target: { kind: "contact_status", id: ready.lost },
-        input: { label, colour: "grey" },
+        // `grey` left the palette with 0030 (S24b); `gray` is its key now.
+        input: { label, colour: "gray" },
       });
     await edit("  Perso   davvero ");
     expect((await statuses()).find((status) => status.id === ready.lost)?.label).toBe(
@@ -1228,14 +1229,14 @@ describe("a label written straight through the registry", () => {
     // The form gives the same answers.
     await editContactStatus(business, COMPANY, people.marco, ready.lost, {
       label: "  Perso   davvero ",
-      colour: "grey",
+      colour: "gray",
     });
     expect((await statuses()).find((status) => status.id === ready.lost)?.label).toBe(
       "Perso davvero",
     );
     await editContactStatus(business, COMPANY, people.marco, ready.lost, {
       label: " \t　 ",
-      colour: "grey",
+      colour: "gray",
     });
     expect((await statuses()).find((status) => status.id === ready.lost)?.label).toBeNull();
   });

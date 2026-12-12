@@ -306,5 +306,12 @@ export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Obje
     "function weft.notifications_mark_all_read(): EXECUTE",
     "function weft.notification_preferences_for(): EXECUTE",
     "function weft.notification_preferences_set(p_kind text, p_in_app boolean, p_email boolean, p_locale text): EXECUTE",
+    // 0029_appearance, granted by 0030: a person reads the appearance and
+    // saves their own mode and shortcut switch, from the proved session; the
+    // company theme changes only inside an admitted call, for a bundle that
+    // updates it.
+    "function weft.appearance_for(): EXECUTE",
+    "function weft.person_appearance_set(p_mode text, p_single_key boolean): EXECUTE",
+    "function weft.company_theme_set(p_call uuid, p_expected_revision uuid, p_accent text, p_label text, p_font text, p_size text, p_radius integer): EXECUTE",
   ]),
 });

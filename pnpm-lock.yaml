@@ -203,6 +203,9 @@ importers:
       '@weft/plugin-ui':
         specifier: workspace:*
         version: link:../../packages/plugin-ui
+      '@weft/theme':
+        specifier: workspace:*
+        version: link:../../packages/theme
       better-auth:
         specifier: 1.7.30
         version: 1.7.30(next@16.5.1(@playwright/test@1.66.0)(@types/node@26.6.12)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(pg@8.23.1)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(vitest@5.1.2(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(yaml@2.9.1)))
@@ -255,6 +258,9 @@ importers:
 
   packages/core:
     dependencies:
+      '@weft/theme':
+        specifier: workspace:*
+        version: link:../theme
       pg:
         specifier: 8.23.1
         version: 8.23.1
@@ -308,6 +314,18 @@ importers:
       typescript:
         specifier: 6.0.3
         version: 6.0.3
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(yaml@2.9.1))
+
+  packages/theme:
+    devDependencies:
+      '@types/node':
+        specifier: 26.6.12
+        version: 26.6.12
+      typescript:
+        specifier: 7.0.2
+        version: 7.0.2
       vitest:
         specifier: 5.1.2
         version: 5.1.2(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(yaml@2.9.1))

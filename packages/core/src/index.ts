@@ -71,6 +71,7 @@ export {
   isContactStatusColour,
   isContactStatusDirection,
   isContactStatusType,
+  LEGACY_STATUS_COLOURS,
   managesContactStatuses,
   markContactCustomer,
   moveContactStatus,
@@ -87,6 +88,7 @@ export {
   type StatusMoveOutput,
   setContactStatus,
   statusCreation,
+  statusHue,
   statusLabel,
 } from "./contact-statuses.ts";
 export {
@@ -515,6 +517,26 @@ export {
   type TaskChange,
   taskChangeInput,
 } from "./activities.ts";
+export {
+  APPEARANCE_MODES,
+  type Appearance,
+  AppearanceInputError,
+  type AppearanceMode,
+  appearanceAvailable,
+  CompanyThemeDeniedError,
+  CompanyThemeStaleError,
+  type CompanyThemeValues,
+  DEFAULT_APPEARANCE,
+  isAppearanceMode,
+  readAppearance,
+  setCompanyTheme,
+  setPersonAppearance,
+} from "./appearance.ts";
+export {
+  COMPANY_THEME_CHANGED_REF,
+  type CompanyThemeInput,
+  type ThemeChange,
+} from "./appearance-actions.ts";
 export {
   type ContactCustomSettings,
   type ContactCustomView,

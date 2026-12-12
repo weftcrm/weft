@@ -94,6 +94,13 @@ const S24_GRANTS: Record<string, readonly string[]> = {
   [RUNTIME_ROLE]: [],
 };
 
+/** The grants of later slices (S24b, 0030), which neither S23 nor S24 holds. */
+const LATER_GRANTS: readonly string[] = [
+  "function weft.appearance_for(): EXECUTE",
+  "function weft.person_appearance_set(p_mode text, p_single_key boolean): EXECUTE",
+  "function weft.company_theme_set(p_call uuid, p_expected_revision uuid, p_accent text, p_label text, p_font text, p_size text, p_radius integer): EXECUTE",
+];
+
 async function actor(id: string): Promise<PersonActor> {
   return { kind: "user", id, session: await openFullSession(database, id) };
 }
@@ -320,7 +327,7 @@ describe("rollout", () => {
     for (const role of [RUNTIME_ROLE, BUSINESS_ROLE, JOBS_ROLE] as const) {
       const client = await database.connect(role);
       const held = (await sessionGrants(client)).map((grant) => grant.grant).sort();
-      const added = S24_GRANTS[role] ?? [];
+      const added = [...(S24_GRANTS[role] ?? []), ...LATER_GRANTS];
       expect(held, role).toEqual(
         [...(INTENDED_GRANTS[role] ?? [])].filter((grant) => !added.includes(grant)).sort(),
       );

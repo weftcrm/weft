@@ -18,6 +18,7 @@ import {
   isContactStatusType,
   READY_CONTACT_STATUSES,
   statusCreation,
+  statusHue,
   statusLabel,
 } from "../src/index.ts";
 
@@ -55,7 +56,7 @@ const READY: readonly ContactStatus[] = [
     type: "lost",
     readyKey: "lost",
     label: null,
-    colour: "grey",
+    colour: "gray",
     position: 4,
   },
   {
@@ -86,15 +87,20 @@ describe("contact status values", () => {
   it("have three fixed types, a palette of colours, four ready statuses and two directions", () => {
     expect(CONTACT_STATUS_TYPES).toEqual(["open", "customer", "lost"]);
     expect(CONTACT_STATUS_COLOURS).toEqual([
-      "grey",
+      "gray",
       "blue",
+      "indigo",
+      "violet",
       "teal",
       "green",
       "amber",
-      "orange",
       "red",
-      "violet",
     ]);
+    expect(isContactStatusColour("grey")).toBe(false);
+    expect(statusHue("grey")).toBe("gray");
+    expect(statusHue("orange")).toBe("amber");
+    expect(statusHue("teal")).toBe("teal");
+    expect(statusHue("pink")).toBeNull();
     expect(READY_CONTACT_STATUSES).toEqual(["new", "in_contact", "customer", "lost"]);
     expect(CONTACT_STATUS_DIRECTIONS).toEqual(["up", "down"]);
     expect(isContactStatusType("customer")).toBe(true);
@@ -160,14 +166,14 @@ describe("a new contact status", () => {
   });
 
   it("under a status of the first level takes the type of its parent, and no other", () => {
-    const creation = statusCreation({ parentId: LOST, label: "Sparito", colour: "grey" }, READY);
+    const creation = statusCreation({ parentId: LOST, label: "Sparito", colour: "gray" }, READY);
     expect(creation).toMatchObject({ type: null, parentId: LOST, label: "Sparito" });
     expect(
-      statusCreation({ parentId: LOST, type: "lost", label: "Sparito", colour: "grey" }, READY),
+      statusCreation({ parentId: LOST, type: "lost", label: "Sparito", colour: "gray" }, READY),
     ).toMatchObject({ parentId: LOST });
     expect(
       problemOf(() =>
-        statusCreation({ parentId: LOST, type: "open", label: "Sparito", colour: "grey" }, READY),
+        statusCreation({ parentId: LOST, type: "open", label: "Sparito", colour: "gray" }, READY),
       ),
     ).toBe("type");
   });

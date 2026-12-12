@@ -99,3 +99,21 @@ Feather (https://feathericons.com), v4.29:
   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
   SOFTWARE.
+
+Fonts in apps/web/app/fonts/ are served by the app itself (slice S24b). Each
+is a variable font in WOFF2, subset to the Latin and Latin Extended ranges, as
+packaged by Fontsource (@fontsource-variable, version 5) from the family's own
+release, unmodified. Each is licensed under the SIL Open Font License,
+Version 1.1 (SPDX: OFL-1.1); the full licence text, with the family's
+copyright line, is beside each font as <family>.OFL.txt. The OFL allows them
+to be bundled and redistributed with software; they are not sold on their own.
+
+  Inter            Copyright 2016 The Inter Project Authors
+                   (https://github.com/rsms/inter)
+  JetBrains Mono   Copyright 2020 The JetBrains Mono Project Authors
+                   (https://github.com/JetBrains/JetBrainsMono)
+  Geist            Copyright 2024 The Geist Project Authors
+                   (https://github.com/vercel/geist-font)
+  IBM Plex Sans    Copyright 2019 IBM Corp. All rights reserved.
+  Nunito           Copyright 2014 The Nunito Project Authors
+                   (https://github.com/googlefonts/nunito)

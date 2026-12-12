@@ -39,11 +39,13 @@ import { personOf, readSession } from "../../lib/visitor";
 import { Blocks } from "../../ui/blocks";
 import { FormError, Input } from "../../ui/input";
 import { Room } from "../../ui/room";
+import { readRequestAppearance } from "../appearance/read";
 import { contactCustomSettingsFor } from "../contacts/custom/read";
 import { ContactIndexSettings, CustomFieldSettings } from "../contacts/custom/section";
 import { HistorySection } from "../history/section";
 import { changeOwnPasswordAction, changeThresholdsAction, unlockAction } from "./actions";
 import { DiskSection, readDiskFor } from "./disk";
+import { PreferencesSection } from "./preferences";
 import { readStatusesFor, StatusesSection } from "./statuses";
 import { readTeamFor, TeamSection } from "./team";
 
@@ -243,6 +245,7 @@ export default async function SettingsPage({
       : await historyFor(person, "contact_status", historyId, query.historyAfter);
   const audit = person === undefined ? false : await maySearchAuditFor(person);
   const custom = person === undefined ? null : await contactCustomSettingsFor(person);
+  const appearance = person === undefined ? undefined : await readRequestAppearance();
   const language: readonly Block<MessageKey>[] = [
     {
       component: "field",
@@ -265,6 +268,9 @@ export default async function SettingsPage({
           <Blocks t={t} blocks={language} />
         </form>
       </section>
+      {appearance === undefined ? null : (
+        <PreferencesSection t={t} appearance={appearance} answer={query.preferences} />
+      )}
       {person === undefined ? null : (
         <p>
           <a href="/records">{t("records.title")}</a>

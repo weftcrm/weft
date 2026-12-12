@@ -371,6 +371,7 @@ describe("auth acceptance gate on the web", () => {
       "/records",
       "/reset-password",
       "/settings",
+      "/settings/appearance",
       "/setup",
       "/sign-in",
       "/stato",
@@ -378,6 +379,7 @@ describe("auth acceptance gate on the web", () => {
     ]);
     expect(handlers).toEqual([
       "/api/auth/[...all]",
+      "/appearance",
       "/contacts/[id]/files",
       "/files/c/download",
       "/settings/audit",
@@ -428,6 +430,12 @@ describe("auth acceptance gate on the web", () => {
         expect(await proxied(method, path, full), `${method} ${path}`).toBe(405);
       }
     }
+    // The favicon (S24b) is a built file: every visitor gets it, as /favicon.ico;
+    // a look-alike path is not.
+    for (const visitor of [anonymous, restricted, full]) {
+      expect(await proxied("GET", "/icon.svg", visitor), "GET /icon.svg").toBe("allow");
+    }
+    expect(await proxied("GET", "/icon.svg/x", anonymous), "/icon.svg/x").toBe(303);
     // Paths that are no page are closed too: to sign in, or 403.
     for (const path of ["/nothing-here", "/sign-in/", "/Contacts", "/api/auth"]) {
       expect(await proxied("GET", path, anonymous), path).toBe(303);

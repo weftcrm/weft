@@ -1,0 +1,20 @@
+{
+  "name": "@weft/theme",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Weft's design tokens, the company theme derivation rule and the contrast validator, shared by the core, the app and the database copy.",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node ../../scripts/run-tests.mjs --class unit --require \"test/parity.test.ts::theme parity with the Python reference derives the three ready themes exactly\" --require \"test/parity.test.ts::theme parity with the Python reference proposes the same corrections for the yellow and the edge colours\" --require \"test/company.test.ts::company theme refuses a theme whose colour fails the validator\""
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  }
+}

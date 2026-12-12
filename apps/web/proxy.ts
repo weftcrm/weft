@@ -27,8 +27,8 @@ import { logEvent } from "./lib/log";
 import { refusalPage } from "./lib/refusal";
 import { readVisitor } from "./lib/visitor";
 
-/** The build's own files, which hold no data and need no session. */
-const STATIC = /^\/(?:_next\/static\/|_next\/image(?:\/|$)|favicon\.ico$)/;
+/** The build's own files and the favicon (S24b), which hold no data and need no session. */
+const STATIC = /^\/(?:_next\/static\/|_next\/image(?:\/|$)|favicon\.ico$|icon\.svg$)/;
 
 /**
  * The sign-in page as an absolute address, which the runtime requires of a
