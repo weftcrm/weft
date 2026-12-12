@@ -2,15 +2,23 @@
 "use client";
 // Keeps the root element in step with the appearance of the person (slice
 // S24b). The first paint already has the attributes: the server writes them
-// on <html>. Two things change them while a page is open, and the root layout,
-// which a navigation inside the app keeps, is not drawn again for either:
+// on <html>. Three things change them while a page is open, and the root
+// layout, which a navigation inside the app keeps, is not drawn again for any:
 //
 // - a Server Action that changes the appearance (the company theme, the
 //   person's mode or shortcut switch) renders the layout again with the new
-//   attributes, which this component then writes on the root element;
+//   attributes, which this component then writes on the root element. Those
+//   win over every read of /appearance still on its way: each new rendering
+//   starts a new generation, aborts the read in flight, and an answer of an
+//   older generation is dropped;
 // - someone else applies a company theme: at each navigation inside the app
 //   this component reads the person's appearance again (/appearance) and
-//   writes it, so the next page is drawn with the theme in use.
+//   writes it, so the next page is drawn with the theme in use. A read that
+//   is unavailable (503), and a layout drawn while the appearance was
+//   unavailable, change nothing: the page keeps the last appearance it drew;
+// - with the "system" choice, the device switches between light and dark.
+//   This component follows it itself, as MODE_SCRIPT does in the head, so the
+//   mode keeps following the device even where only that script was blocked.
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import type { rootAttributes } from "../lib/appearance";
@@ -49,21 +57,32 @@ function isAttributes(value: unknown): value is Attributes {
   );
 }
 
+/** What the layout read of the appearance (app/appearance/read.ts). */
+export type AppearanceState = "person" | "visitor" | "unavailable";
+
 export function RootAppearance({
   attributes,
-  follow,
+  state,
 }: {
   attributes: Attributes;
-  /** Whether a person's appearance is drawn, which can change while the page is open. */
-  follow: boolean;
+  /** Whether the attributes are a person's, a visitor's default, or a read that did not answer. */
+  state: AppearanceState;
 }): null {
   const rendered = JSON.stringify(attributes);
   const [live, setLive] = useState(rendered);
   const pathname = usePathname();
   const first = useRef(true);
+  const generation = useRef(0);
+  const reading = useRef<AbortController | undefined>(undefined);
 
-  // What the server rendered last wins over an older answer.
-  useEffect(() => setLive(rendered), [rendered]);
+  // What the server rendered last wins over every read still on its way, but
+  // a rendering without the appearance keeps what the page drew.
+  useEffect(() => {
+    generation.current += 1;
+    reading.current?.abort();
+    reading.current = undefined;
+    if (state !== "unavailable") setLive(rendered);
+  }, [rendered, state]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: each new page is the moment to ask again
   useEffect(() => {
@@ -71,8 +90,11 @@ export function RootAppearance({
       first.current = false;
       return;
     }
-    if (!follow) return;
+    if (state !== "person") return;
+    const started = generation.current;
     const asked = new AbortController();
+    reading.current?.abort();
+    reading.current = asked;
     fetch("/appearance", {
       cache: "no-store",
       credentials: "same-origin",
@@ -82,13 +104,27 @@ export function RootAppearance({
     })
       .then((answer) => (answer.ok ? answer.json() : undefined))
       .then((answer: { attributes?: unknown } | undefined) => {
+        if (asked.signal.aborted || started !== generation.current) return;
         if (isAttributes(answer?.attributes)) setLive(JSON.stringify(answer.attributes));
       })
       // The page keeps what it has: the next navigation asks again.
       .catch(() => undefined);
     return () => asked.abort();
-  }, [pathname, follow]);
+  }, [pathname, state]);
 
   useEffect(() => draw(JSON.parse(live) as Attributes), [live]);
+
+  // The "system" choice follows the device while the page is open.
+  useEffect(() => {
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const follow = (): void => {
+      const root = document.documentElement;
+      if (root.getAttribute("data-mode-choice") === "system") {
+        root.setAttribute("data-mode", media.matches ? "dark" : "light");
+      }
+    };
+    media.addEventListener("change", follow);
+    return () => media.removeEventListener("change", follow);
+  }, []);
   return null;
 }
