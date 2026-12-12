@@ -43,6 +43,29 @@ const deviations: Record<string, [string, string, string[]]> = {
   capabilities: ["--cap-drop", "ALL", ["--cap-drop", "ALL", "--cap-add", "NET_RAW"]],
   uid: ["--user", "65534:65534", ["--user", "0:0"]],
 };
+
+async function checkContainer(
+  name: string,
+  args: string[],
+  check: () => Promise<void>,
+  start = true,
+) {
+  await docker(args);
+  const attached = start
+    ? spawn(DOCKER, [...DOCKER_HOST, "start", "-ai", name], {
+        env: ENV,
+        stdio: ["pipe", "ignore", "ignore"],
+      })
+    : undefined;
+  attached?.on("error", () => undefined);
+  try {
+    await check();
+  } finally {
+    attached?.kill("SIGKILL");
+    await cleanContainer(name);
+  }
+}
+
 try {
   await verifyLauncherNode(node);
   const writable = join(root, "writable");
@@ -52,7 +75,25 @@ try {
   await chmod(writable, 0o755);
   await chown(writable, 65534, 65534);
   await assert.rejects(() => verifyLauncherNode(writable), { code: "invalid_launcher_node" });
+
+  const stopped = `weft-plugin-${randomUUID()}`;
+  await checkContainer(
+    stopped,
+    containerOptions(stopped, image, file, DEFAULT_LIMITS),
+    async () => {
+      await assert.rejects(() => verifyContainer(stopped, DEFAULT_LIMITS), {
+        code: "barrier_unavailable",
+        reason: "start_timeout",
+      });
+    },
+    false,
+  );
+
   for (const [label, [flag, expected, replacement]] of Object.entries(deviations)) {
+    const baseline = `weft-plugin-${randomUUID()}`;
+    await checkContainer(baseline, containerOptions(baseline, image, file, DEFAULT_LIMITS), () =>
+      verifyContainer(baseline, DEFAULT_LIMITS),
+    );
     const name = `weft-plugin-${randomUUID()}`;
     const args = containerOptions(name, image, file, DEFAULT_LIMITS);
     const offset = args.indexOf(flag);
@@ -60,22 +101,13 @@ try {
     const length = flag === expected ? 1 : 2;
     assert.equal(args[offset + length - 1], expected, label);
     args.splice(offset, length, ...replacement);
-    await docker(args);
-    const attached = spawn(DOCKER, [...DOCKER_HOST, "start", "-ai", name], {
-      env: ENV,
-      stdio: ["pipe", "ignore", "ignore"],
-    });
-    attached.on("error", () => undefined);
-    try {
+    await checkContainer(name, args, async () => {
       await assert.rejects(
         () => verifyContainer(name, DEFAULT_LIMITS),
-        { code: "barrier_unavailable" },
+        { code: "barrier_unavailable", reason: label },
         label,
       );
-    } finally {
-      attached.kill("SIGKILL");
-      await cleanContainer(name);
-    }
+    });
   }
 } finally {
   await rm(root, { force: true, recursive: true });

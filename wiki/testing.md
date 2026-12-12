@@ -143,9 +143,20 @@ setting by changing it in a control container. The report always names the
 run status and identifies the failing check when one fails.
 
 Launcher tests isolate each invalid request field and cover the
-1,024-byte limit, trailing bytes, lost replies and forged broker
-closures. Linux probes pair blocked mount, unshare, ptrace, Docker
-socket and host PID operations with allowed controls in disposable
-containers. The report records the actual errno from the write-open
-of `/proc/1/mem`. Two concurrent brokers have different UIDs and the
+1,024-byte limit, truncated broker frames, lost replies and forged
+broker closures. Each settings deviation has a passing baseline and
+must produce its own refusal reason. A container that never starts
+produces a separate timeout reason.
+
+Linux probes pair blocked mount, unshare, Docker socket and host PID
+operations with allowed controls in disposable containers. The ptrace
+probe targets the fixture's own PID 1 and records the host's
+`kernel.yama.ptrace_scope`. Its same-UID control keeps the PID
+relationship fixed and removes the container seccomp and AppArmor
+policies. If that control also returns `EPERM`, the report records
+`host_policy_not_excluded`. The privileged ptrace control shows that
+the probe can also observe a successful attach.
+
+The report records the actual errno from the write-open of
+`/proc/1/mem`. Two concurrent brokers have different UIDs and the
 kernel refuses access to a sibling's file descriptors.

@@ -147,6 +147,7 @@ export async function openSupervisor(
             return message.outcome;
           }
           if (forced) return forced;
+          broker.finish();
           if (message.outcome === "closed" || message.outcome === "broker_failed") return outcome;
           return message.outcome;
         }
@@ -187,7 +188,9 @@ export async function openSupervisor(
           terminate(error instanceof RunnerError ? error.code : "dispatch_failed");
         }
       }
-      return forced ?? "broker_failed";
+      if (forced) return forced;
+      broker.finish();
+      return "broker_failed";
     } catch (error) {
       return error instanceof RunnerError ? error.code : "broker_failed";
     } finally {

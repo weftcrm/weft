@@ -230,7 +230,6 @@ try {
       "host-signal": "ESRCH",
       mount: "EPERM",
       unshare: "EPERM",
-      ptrace: "EPERM",
       "docker-socket": "ENOENT",
     })) {
       const observed = await run({ probe, defaults, hostPid: process.pid });
@@ -239,6 +238,44 @@ try {
     expect("process_memory_probe", await run({ probe: "process-memory" }), "complete");
     assert.ok(memoryErrno === "EACCES" || memoryErrno === "EPERM");
     results.process_memory_errno = memoryErrno;
+
+    failedCheck = "ptrace_same_uid_control";
+    const yama = await readFile("/proc/sys/kernel/yama/ptrace_scope", "utf8")
+      .then((value) => value.trim())
+      .catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return "unavailable";
+        throw error;
+      });
+    assert.match(yama, /^(0|1|2|3|unavailable)$/);
+    results.ptrace_yama_scope = yama;
+    // Keep the UID, capabilities and relationship to the container's own
+    // PID 1 fixed. Remove only the container seccomp and AppArmor policies.
+    const sameUid = await docker([
+      "run",
+      "--rm",
+      "--network",
+      "none",
+      "--init",
+      "--user",
+      "65534:65534",
+      "--cap-drop",
+      "ALL",
+      "--security-opt",
+      "seccomp=unconfined",
+      "--security-opt",
+      "apparmor=unconfined",
+      "--entrypoint",
+      "/usr/local/bin/node",
+      image,
+      "-e",
+      "require('node:child_process').execFileSync('/usr/local/bin/kernel-canary', ['ptrace'], {stdio:'inherit'})",
+    ]);
+    assert.match(sameUid, /^(EPERM|allowed)$/);
+    results.ptrace_same_uid_control = sameUid;
+    const ptrace = await run({ probe: "ptrace" });
+    expect("ptrace", ptrace === "complete" ? "EPERM" : ptrace, "EPERM");
+    results.ptrace_attribution =
+      sameUid === "allowed" ? "hardened_container_policy" : "host_policy_not_excluded";
 
     failedCheck = "kernel_positive_controls";
     for (const [probe, capability] of [

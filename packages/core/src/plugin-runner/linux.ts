@@ -243,6 +243,15 @@ export function containerOptions(name: string, image: string, path: string, l: L
   ];
 }
 
+class ContainerVerificationError extends RunnerError {
+  readonly reason: string;
+
+  constructor(reason: string) {
+    super("barrier_unavailable");
+    this.reason = reason;
+  }
+}
+
 export async function verifyContainer(name: string, limits: Limits): Promise<void> {
   // The trusted bootstrap may still be starting when attach returns.
   for (let attempt = 0; attempt < 20; attempt++) {
@@ -250,37 +259,43 @@ export async function verifyContainer(name: string, limits: Limits): Promise<voi
     const [id, pid] = raw.split(" ");
     if (id && DIGEST.test(id) && pid && /^[1-9][0-9]*$/.test(pid)) {
       const scope = `docker-${id}.scope`;
-      if ((await file(`/proc/${pid}`, "cgroup")) !== `0::/${SLICE}/${scope}`) break;
+      if ((await file(`/proc/${pid}`, "cgroup")) !== `0::/${SLICE}/${scope}`) {
+        throw new ContainerVerificationError("cgroup");
+      }
       const status = await file(`/proc/${pid}`, "status");
-      if (
-        !/^Seccomp:\s+2$/m.test(status) ||
-        !/^NoNewPrivs:\s+1$/m.test(status) ||
-        !noCapabilities(status) ||
-        !/^Uid:\s+65534\s+65534\s+65534\s+65534$/m.test(status)
-      )
-        break;
+      if (!/^Seccomp:\s+2$/m.test(status)) throw new ContainerVerificationError("seccomp");
+      if (!/^NoNewPrivs:\s+1$/m.test(status))
+        throw new ContainerVerificationError("noNewPrivileges");
+      if (!noCapabilities(status)) throw new ContainerVerificationError("capabilities");
+      if (!/^Uid:\s+65534\s+65534\s+65534\s+65534$/m.test(status)) {
+        throw new ContainerVerificationError("uid");
+      }
       const host = JSON.parse(await docker(["inspect", "--format", "{{json .HostConfig}}", name]));
+      if (host.NetworkMode !== "none") throw new ContainerVerificationError("network");
+      if (host.ReadonlyRootfs !== true) throw new ContainerVerificationError("rootfs");
       const settings = await file(`/proc/${pid}`, "limits");
-      const temp = await statfs(`/proc/${pid}/root/tmp`);
       if (
-        host.NetworkMode !== "none" ||
-        host.ReadonlyRootfs !== true ||
         !new RegExp(
           `^Max cpu time[ \\t]+${limits.cpuSoftSeconds}[ \\t]+${limits.cpuHardSeconds}[ \\t]+seconds[ \\t]*$`,
           "m",
-        ).test(settings) ||
-        !/^Max open files[ \t]+64[ \t]+64[ \t]+files[ \t]*$/m.test(settings) ||
-        temp.type !== 0x01021994 ||
-        temp.bsize * temp.blocks !== limits.tmpMiB * MIB
-      )
-        break;
+        ).test(settings)
+      ) {
+        throw new ContainerVerificationError("cpu");
+      }
+      if (!/^Max open files[ \t]+64[ \t]+64[ \t]+files[ \t]*$/m.test(settings)) {
+        throw new ContainerVerificationError("nofile");
+      }
+      const temp = await statfs(`/proc/${pid}/root/tmp`);
+      if (temp.type !== 0x01021994 || temp.bsize * temp.blocks !== limits.tmpMiB * MIB) {
+        throw new ContainerVerificationError("tmpfs");
+      }
       await groupLimits(join(GROUP, scope), limits.memoryMiB, limits.tasks, limits.cpuPercent);
       await groupLimits(GROUP, limits.totalMemoryMiB, limits.totalTasks, limits.totalCpuPercent);
       return;
     }
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
-  throw new RunnerError("barrier_unavailable");
+  throw new ContainerVerificationError("start_timeout");
 }
 
 export async function killGroup(group: string): Promise<void> {
