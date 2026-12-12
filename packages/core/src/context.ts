@@ -49,6 +49,14 @@ export interface HeldConnection {
    */
   inCompany<T>(companyId: string, work: (client: pg.PoolClient) => Promise<T>): Promise<T>;
   /**
+   * Opens a transaction whose context is `companyId` and leaves it open, for
+   * statements run on `client` until `end`. `end` rolls it back, so nothing
+   * written in it stays and every lock it took ends then, and clears the
+   * company as {@link withCompany} does. Nothing else may use the connection
+   * in between.
+   */
+  open(companyId: string): Promise<{ end(): Promise<void> }>;
+  /**
    * Gives the connection back. It is discarded, not pooled, when `discard` is
    * given, when it failed, when a rollback or a clear was not answered, or when
    * the session still holds an advisory lock or cannot say. A second call does
@@ -119,6 +127,51 @@ export async function holdConnection(pool: pg.Pool): Promise<HeldConnection> {
     throw error;
   }
 
+  const clear = async (): Promise<void> => {
+    if (tainted !== undefined || failed !== undefined) return;
+    try {
+      // Outside the transaction: whatever the work set, the session keeps no company.
+      const cleared = await client.query<{ company: string }>(
+        "select pg_catalog.set_config($1, '', false) as company",
+        [COMPANY_SETTING],
+      );
+      if (cleared.rows[0]?.company !== "") tainted = new Error("the company was not cleared");
+    } catch (clearError) {
+      tainted ??= clearError as Error;
+    }
+  };
+
+  const open = async (companyId: string): Promise<{ end(): Promise<void> }> => {
+    if (!UUID.test(companyId)) throw new Error("the company id must be a uuid");
+    if (released) throw new Error("the connection was already given back");
+    const unusable = failed ?? tainted;
+    if (unusable !== undefined) throw unusable;
+    let ended = false;
+    const end = async (): Promise<void> => {
+      if (ended) return;
+      ended = true;
+      try {
+        await client.query("rollback");
+      } catch (rollbackError) {
+        tainted ??= rollbackError as Error;
+        throw rollbackError;
+      } finally {
+        await clear();
+      }
+    };
+    try {
+      await client.query("begin");
+      await client.query("select pg_catalog.set_config($1, $2, true)", [
+        COMPANY_SETTING,
+        companyId,
+      ]);
+    } catch (error) {
+      await end().catch(() => undefined);
+      throw error;
+    }
+    return { end };
+  };
+
   const inCompany = async <T>(
     companyId: string,
     work: (client: pg.PoolClient) => Promise<T>,
@@ -150,22 +203,11 @@ export async function holdConnection(pool: pg.Pool): Promise<HeldConnection> {
       }
       throw error;
     } finally {
-      if (tainted === undefined && failed === undefined) {
-        try {
-          // Outside the transaction: whatever the work set, the session keeps no company.
-          const cleared = await client.query<{ company: string }>(
-            "select pg_catalog.set_config($1, '', false) as company",
-            [COMPANY_SETTING],
-          );
-          if (cleared.rows[0]?.company !== "") tainted = new Error("the company was not cleared");
-        } catch (clearError) {
-          tainted ??= clearError as Error;
-        }
-      }
+      await clear();
     }
   };
 
-  return { client, signal: controller.signal, inCompany, release };
+  return { client, signal: controller.signal, inCompany, open, release };
 }
 
 /**

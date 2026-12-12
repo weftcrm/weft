@@ -32,6 +32,8 @@ const SHIPPED = [
   "0024_files",
   "0025_file_grants",
   "0026_file_lifecycle",
+  "0027_notifications",
+  "0028_notification_grants",
 ];
 
 const databases: TestDatabase[] = [];

@@ -7,6 +7,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   type ClaimedEffect,
   checkLinkBase,
+  type EffectGate,
   hashResetToken,
   isAllowedRecipient,
   MailConfigError,
@@ -40,6 +41,7 @@ function environment(overrides: Record<string, string | undefined> = {}): NodeJS
     WEFT_SMTP_PASSWORD: randomBytes(18).toString("base64url"),
     WEFT_SMTP_FROM: "noreply@example.test",
     WEFT_MAIL_ALLOWLIST: GIULIA,
+    WEFT_BASE_URL: "https://weft.example.test",
     ...overrides,
   };
 }
@@ -112,6 +114,28 @@ describe("mail settings", () => {
       environment({ WEFT_AUTH_SECRET: randomBytes(32).toString("base64url") }),
     );
     expect(setup.settings.allowList).toEqual([GIULIA]);
+  });
+
+  it("need the app's address in the worker, to link notifications", () => {
+    const secret = randomBytes(32).toString("base64url");
+    for (const address of [
+      undefined,
+      "",
+      "weft.example.test",
+      "ftp://weft.example.test",
+      // The app's own rule (S24, Low 1): http only on this computer, no credentials.
+      "http://weft.example.test",
+      "https://user:secret@weft.example.test",
+    ]) {
+      let error: unknown;
+      try {
+        mailFromEnvironment(environment({ WEFT_AUTH_SECRET: secret, WEFT_BASE_URL: address }));
+      } catch (caught) {
+        error = caught;
+      }
+      expect(error, String(address)).toBeInstanceOf(MailConfigError);
+      expect((error as Error).message).toMatch(/WEFT_BASE_URL/);
+    }
   });
 });
 
@@ -381,6 +405,9 @@ async function waitFor(done: () => boolean): Promise<void> {
 describe("mail adapter", () => {
   let stub: SmtpStub;
   const links = resetLinkKey(randomBytes(32).toString("base64url"));
+  const noGate: EffectGate = {
+    ask: () => Promise.reject(new Error("a reset mail asks no database")),
+  };
   const window = () => ({
     signal: new AbortController().signal,
     deadline: new Date(Date.now() + 60_000),
@@ -427,7 +454,7 @@ describe("mail adapter", () => {
       resetPayload("other@example.test"),
       resetPayload("GIULIA@example.test"),
     ].entries()) {
-      const plan = await adapter()(effect(payload), window());
+      const plan = await adapter()(effect(payload), window(), noGate);
       expect("failed" in plan && plan.failed === true, `payload ${index} fails`).toBe(true);
     }
     expect(stub.connections()).toBe(before);
@@ -435,7 +462,7 @@ describe("mail adapter", () => {
 
   it("prepares a request the delivery starts: the stub receives the link, whose token only the mail carries", async () => {
     const payload = resetPayload(GIULIA);
-    const plan = await adapter()(effect(payload), window());
+    const plan = await adapter()(effect(payload), window(), noGate);
     expect("start" in plan, "prepared").toBe(true);
     expect(stub.received.length, "messages before start").toBe(0);
     const delivery = await (plan as { start: (w: unknown) => Promise<unknown> }).start(window());
@@ -453,14 +480,14 @@ describe("mail adapter", () => {
 
   it("returns failed for a refusal and throws for a lost answer, which the delivery marks unknown", async () => {
     stub.setFault({ at: "rcpt", reply: 550 });
-    const refused = await adapter()(effect(resetPayload(GIULIA)), window());
+    const refused = await adapter()(effect(resetPayload(GIULIA)), window(), noGate);
     const outcome = await (refused as { start: (w: unknown) => Promise<unknown> }).start(window());
     expect(
       typeof outcome === "object" && outcome !== null && "failed" in outcome && outcome.failed,
       "refusal fails",
     ).toBe(true);
     stub.setFault({ at: "drop-after-message" });
-    const lost = await adapter()(effect(resetPayload(GIULIA)), window());
+    const lost = await adapter()(effect(resetPayload(GIULIA)), window(), noGate);
     await expect(
       (lost as { start: (w: unknown) => Promise<unknown> }).start(window()),
     ).rejects.toBeInstanceOf(MailOutcomeUnknownError);

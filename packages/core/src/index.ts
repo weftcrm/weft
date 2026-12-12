@@ -39,6 +39,7 @@ export {
   readInstallation,
 } from "./audit.ts";
 export type { AuthorizationContext, Decision, DenialReason } from "./authorize.ts";
+export { readAppOrigin } from "./base-url.ts";
 export {
   type ContactRelationChange,
   type ContactRelations,
@@ -254,6 +255,7 @@ export {
   deliverPendingEffects,
   type EffectAdapter,
   type EffectDelivery,
+  type EffectGate,
   type EffectOptions,
   type EffectPlan,
   type EffectWindow,
@@ -289,11 +291,15 @@ export {
   unlockAccount,
 } from "./lockout.ts";
 export {
+  isNotificationPayload,
   mailAdapter,
   mailOfEffect,
+  type NotificationMailSource,
+  notificationLink,
 } from "./mail/effects.ts";
 export {
   accountLockedMail,
+  notificationMail,
   type OutgoingMail,
   passwordResetMail,
   renderMail,
@@ -539,6 +545,35 @@ export {
   securityReason,
   undoHistory,
 } from "./history.ts";
+export {
+  isNotificationKind,
+  isNotificationLocale,
+  markAllNotificationsRead,
+  markNotificationRead,
+  NOTIFICATION_KINDS,
+  NOTIFICATION_LIMITS,
+  NOTIFICATION_LOCALES,
+  type NotificationChoice,
+  type NotificationEntry,
+  NotificationInputError,
+  type NotificationKind,
+  type NotificationLocale,
+  type NotificationMailTarget,
+  type NotificationPage,
+  type NotificationPreferenceInput,
+  type NotificationPreferences,
+  notificationId,
+  notificationPreferenceInput,
+  notificationsAvailable,
+  openNotification,
+  readNotification,
+  readNotificationMailTarget,
+  readNotificationPreferences,
+  readNotifications,
+  readUnreadNotificationCount,
+  setNotificationPreferences,
+  sweepNotifications,
+} from "./notifications.ts";
 export {
   type ContractRecord,
   listContractRecords,

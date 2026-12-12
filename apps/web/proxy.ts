@@ -15,8 +15,13 @@
 // a session cannot be checked (database down, or sign-in not configured while
 // the cookies may hold a session) the request is refused with 503, never let
 // through.
+//
+// An anonymous visitor sent to sign in from the page of one notification (the
+// link of an email, S24) keeps that path in a short-lived cookie
+// (lib/destination.ts), so sign-in and the second factor end there.
 import type { NextRequest } from "next/server";
 import { appAccess, SIGN_IN_PATH } from "./lib/access";
+import { destinationCookie } from "./lib/destination";
 import { edgeRefusal, edgeSecret, readBaseURL, throughEdge } from "./lib/edge";
 import { logEvent } from "./lib/log";
 import { refusalPage } from "./lib/refusal";
@@ -66,10 +71,15 @@ export async function proxy(request: NextRequest): Promise<Response | undefined>
   const access = appAccess(request.method, path, serverAction, visitor);
   if (access === "allow") return undefined;
   if (access === "sign-in") {
-    return new Response(null, {
+    const location = signInAddress(request);
+    const response = new Response(null, {
       status: 303,
-      headers: { location: signInAddress(request), "cache-control": "no-store" },
+      headers: { location, "cache-control": "no-store" },
     });
+    const keep =
+      verb === "GET" ? destinationCookie(path, location.startsWith("https:")) : undefined;
+    if (keep !== undefined) response.headers.append("set-cookie", keep);
+    return response;
   }
   return refusalPage(request.headers, 403, visitor);
 }

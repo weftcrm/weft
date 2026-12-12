@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// One notification as the person reads it now (slice S24), for the list of the
+// bell and for the page an email links to. Only entries that hold for the
+// person reach here: the database leaves the others out. Opening is a POST
+// (openAction), never the GET of a page. Every action is named with the text
+// of its row, its contact and its time, as the row shows them to this person,
+// so a screen reader's list of controls tells two alike rows apart. Rows of a
+// list whose names are still the same (two tasks of one title, for one
+// contact, in one minute) are numbered among themselves: "1 of 2 alike".
+import type { NotificationEntry } from "@weft/core";
+import type { Translate } from "../../i18n/translate";
+import { markReadAction, openAction } from "./actions";
+
+/** What a row shows, and the name its actions get from it. */
+function partsOf(entry: NotificationEntry, t: Translate, when: Intl.DateTimeFormat) {
+  const text = t("notifications.taskAssigned", {
+    actor: entry.actorName ?? t("notifications.someone"),
+    title: entry.title,
+  });
+  const contact = t("notifications.onContact", {
+    contact: entry.contactName ?? t("notifications.hiddenName"),
+  });
+  const time = when.format(new Date(entry.createdAt));
+  return { text, contact, time, name: ` – ${text} – ${contact} – ${time}` };
+}
+
+/** The place of a row among the rows of its list with the same name. */
+export interface Alike {
+  readonly number: number;
+  readonly count: number;
+}
+
+/** The rows of a list, each action named so that no two rows share a name. */
+export function NotificationList({
+  rows,
+  t,
+  when,
+}: {
+  rows: readonly NotificationEntry[];
+  t: Translate;
+  when: Intl.DateTimeFormat;
+}) {
+  const names = rows.map((entry) => partsOf(entry, t, when).name);
+  const seen = new Map<string, number>();
+  return (
+    <ul className="notifications">
+      {rows.map((entry, index) => {
+        const name = names[index] ?? "";
+        const count = names.filter((other) => other === name).length;
+        const number = (seen.get(name) ?? 0) + 1;
+        seen.set(name, number);
+        return (
+          <NotificationItem
+            key={entry.id}
+            entry={entry}
+            t={t}
+            when={when}
+            markRead
+            alike={count > 1 ? { number, count } : undefined}
+          />
+        );
+      })}
+    </ul>
+  );
+}
+
+export function NotificationItem({
+  entry,
+  t,
+  when,
+  markRead,
+  alike,
+}: {
+  entry: NotificationEntry;
+  t: Translate;
+  when: Intl.DateTimeFormat;
+  /** Offer "Mark as read" too (the list). */
+  markRead: boolean;
+  /** Its place among rows of the same name, in a list that has several. */
+  alike?: Alike | undefined;
+}) {
+  const { text, contact, time, name } = partsOf(entry, t, when);
+  const place = alike === undefined ? "" : ` – ${t("notifications.alike", { ...alike })}`;
+  // Read by screen readers after the visible word of each action.
+  const named = <span className="shell__hidden">{`${name}${place}`}</span>;
+  return (
+    <li className={entry.read ? "notification" : "notification notification--unread"}>
+      {entry.read ? null : <span className="notification__new">{t("notifications.new")}</span>}
+      <p className="notification__text">{text}</p>
+      <p className="notification__contact">{contact}</p>
+      <p className="notification__meta">
+        <time dateTime={entry.createdAt}>{time}</time>
+      </p>
+      <div className="form form--inline">
+        <form action={openAction}>
+          <input type="hidden" name="id" value={entry.id} />
+          <button className="button button--primary" type="submit">
+            {t("notifications.open")}
+            {named}
+          </button>
+        </form>
+        {!markRead || entry.read ? null : (
+          <form action={markReadAction}>
+            <input type="hidden" name="id" value={entry.id} />
+            <button className="button" type="submit">
+              {t("notifications.markRead")}
+              {named}
+            </button>
+          </form>
+        )}
+      </div>
+    </li>
+  );
+}

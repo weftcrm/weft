@@ -29,6 +29,7 @@ import { requestLocale } from "../../i18n/request";
 import { type Translate, translator } from "../../i18n/translate";
 import { SECOND_FACTOR_FORMS, SIGN_IN_PATH, SIGN_OUT_PATH, visitorOf } from "../../lib/access";
 import { enrolmentOfferFor, secondFactorState } from "../../lib/auth";
+import { afterSignIn, DESTINATION_COOKIE } from "../../lib/destination";
 import { errorKey } from "../../lib/forms";
 import { ENROLMENT_COOKIE, SECOND_FACTOR_ERRORS } from "../../lib/second-factor";
 import { readSession } from "../../lib/visitor";
@@ -177,7 +178,9 @@ export default async function TwoFactorPage({
   // A full session of a person who has not enrolled needs no second factor
   // (S11): the page offers enrolment by choice. Any other full session is done.
   const optional = visitorOf(session) === "full";
-  if (optional && enrolled) redirect("/");
+  // The page of the notification the person opened signed out, or home (S24).
+  const next = afterSignIn((await cookies()).get(DESTINATION_COOKIE)?.value);
+  if (optional && enrolled) redirect(next);
   const t = translator(await requestLocale());
   const code = errorKey(SECOND_FACTOR_ERRORS, (await searchParams).error);
   const error = code === undefined ? undefined : t(`twoFactor.error.${code}`);
@@ -192,7 +195,7 @@ export default async function TwoFactorPage({
       <p className="room__text">{t("twoFactor.signedInAs", { name, email })}</p>
       {optional ? (
         <p className="room__text">
-          <a href="/">{t("twoFactor.optional.skip")}</a>
+          <a href={next}>{t("twoFactor.optional.skip")}</a>
         </p>
       ) : null}
       {enrolled ? (

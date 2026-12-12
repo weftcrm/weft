@@ -354,10 +354,18 @@ measure_disk() {
 measure_disk "step 7" "nothing new was started"
 
 # 8. The app first, measured again once it is ready. The grants of 0025 land
-# only after this app is up, and retain starts after those grants.
-if [ -n "$(compose --profile mail ps --quiet work)" ]; then
-  compose --profile mail stop work
-fi
+# only after this app is up, and retain starts after those grants. So do the
+# grants and the triggers of 0028 (S24, notifications), which change what the
+# jobs role holds: every process that connects as weft_jobs (the work command
+# and the retain command) stops here, before them, and starts again after
+# them from this revision's image. An earlier one would refuse its new
+# connections once the grants changed.
+for service in work retain; do
+  if [ -n "$(compose --profile mail ps --quiet "$service")" ]; then
+    compose --profile mail stop "$service"
+    say "stopped $service, which connects as weft_jobs, before the migrations"
+  fi
+done
 compose up --detach --wait app
 measure_disk "step 8" "the edge was not started or restarted"
 WEFT_MIGRATOR_DATABASE_URL="postgres://weft_migrator:$(setting WEFT_MIGRATOR_PASSWORD)@db:5432/weft" \

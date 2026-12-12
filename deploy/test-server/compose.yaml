@@ -127,6 +127,8 @@ services:
       WEFT_INDEXER_DATABASE_URL: postgres://weft_indexer:${WEFT_INDEXER_PASSWORD:?set in weft.env}@db:5432/weft
       WEFT_COMPANY_ID: ${WEFT_COMPANY_ID:?set in weft.env}
       WEFT_AUTH_SECRET: ${WEFT_AUTH_SECRET:?set in weft.env}
+      # A notification email links back to the app (S24).
+      WEFT_BASE_URL: https://${WEFT_SITE_ADDRESS:?set in weft.env}
       WEFT_SMTP_HOST: ${WEFT_SMTP_HOST:-}
       WEFT_SMTP_PORT: ${WEFT_SMTP_PORT:-}
       WEFT_SMTP_USER: ${WEFT_SMTP_USER:-}

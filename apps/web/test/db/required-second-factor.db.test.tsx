@@ -53,6 +53,7 @@ import TwoFactorPage from "../../app/two-factor/page";
 import { POST as recoverForm } from "../../app/two-factor/recover/route";
 import { POST as verifyForm } from "../../app/two-factor/verify/route";
 import { closeBusinessPool, closeRuntimePool } from "../../lib/database";
+import { DESTINATION_COOKIE } from "../../lib/destination";
 import { ForbiddenError, readSession, readVisitor } from "../../lib/visitor";
 import { proxy } from "../../proxy";
 import { fakeRequest, resetFakeRequest } from "../fake-request";
@@ -309,6 +310,37 @@ describe("required second factor on the web", () => {
     expectHolds(owners, 'data-team="requirements"');
     expectHolds(owners, 'data-second-factor="false"');
     expectHolds(owners, 'name="current"');
+  });
+
+  it("takes a person who opened a notification link signed out back to it after signing in", async () => {
+    // The proxy kept the page of the notification (S24, lib/destination.ts).
+    const target = "/notifications/0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
+    as(undefined);
+    fakeRequest.cookies.set(DESTINATION_COOKIE, target);
+    await expectEnds(
+      signInAction(form({ email: GIULIA.email, password: GIULIA.password })),
+      { redirect: target },
+      "full",
+    );
+    expect(fakeRequest.setCookies).toContainEqual({
+      name: DESTINATION_COOKIE,
+      value: "",
+      options: { path: "/", maxAge: 0 },
+    });
+    // Anything else in that cookie is never followed.
+    for (const kept of [
+      "https://elsewhere.example.test/",
+      "//elsewhere.example.test",
+      "/contacts",
+    ]) {
+      as(undefined);
+      fakeRequest.cookies.set(DESTINATION_COOKIE, kept);
+      await expectEnds(
+        signInAction(form({ email: GIULIA.email, password: GIULIA.password })),
+        { redirect: "/" },
+        kept,
+      );
+    }
   });
 
   it("demo: Marco makes the second factor required for sales, and Giulia must enrol at her next request", async () => {
