@@ -213,7 +213,8 @@ stable error code without record data.
   The token expires within 30 seconds. Only the addressed installation
   can consume the delivery, once. Replay requires a new token and fresh
   recipient checks. Event callbacks have installation grants and cannot
-  use person-only operations.
+  use person-only operations. A recipient with active work returns `busy`.
+  The caller can retry that delivery.
 - An event handler can call `core.plugin.data.create@1` with
   `actions.call`. Pass `idempotencyKey` (UUID), `resource`, `recordKey`,
   `label` and a JSON scalar `value` in the input. Declare the record type
@@ -228,7 +229,20 @@ Run the demo in the **Linux plugin barrier** CI job. The
 without recording RPC bodies or tokens.
 
 On a dedicated Linux development VM, use the same `weftplugins.slice`
-and local Node image setup as the CI job. Call
+and local Node image setup as the CI job. Install the trusted runner
+and its dependencies where the core and broker accounts can read them
+and only the administrator can change them. Start the privileged launcher
+as a singleton systemd service. Use a dedicated broker UID and GID and a
+separate core GID for its control socket. The broker and core can run
+without Docker group membership.
+
+```sh
+/usr/bin/flock --nonblock --no-fork /run/weft-plugin-launcher.lock \
+  node packages/core/src/plugin-runner/launcher.ts development \
+  /path/to/artefact-store "$IMAGE_ID" "$CORE_GID" "$BROKER_UID" "$BROKER_GID"
+```
+
+In the unprivileged core process, call
 `startEngineeringPluginRunner` from `@weft/core/plugin-runner` with
 `mode: "development"`, the absolute artefact store path, the trusted
 image ID and an `artefacts` map keyed by plugin ID. Pass the host's

@@ -218,7 +218,9 @@ async function serve(socket: Socket) {
       if (opening || lease) throw new RunnerError("runner_busy");
       opening = true;
       try {
-        if (request.image !== runtime.image) throw new RunnerError("barrier_unavailable");
+        if (request.image !== runtime.image || request.store !== runtime.store) {
+          throw new RunnerError("barrier_unavailable");
+        }
         await probe(request.limits, runtime.image);
         await sweepOrphans();
         if (closed.signal.aborted) return;

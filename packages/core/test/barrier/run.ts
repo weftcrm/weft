@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { access, readdir, readFile, writeFile } from "node:fs/promises";
 import { createConnection, createServer } from "node:net";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import saluti from "@weft/plugin-saluti/manifest.json" with { type: "json" };
 import { asViewer } from "../../src/contacts.ts";
@@ -145,16 +146,19 @@ try {
         return [entry.slice(0, split), entry.slice(split + 1)];
       }),
     );
-    expect("environment", await run({ probe: "environment", defaults }), "complete");
-    expect(
-      "pid_namespace_and_host_signal",
-      await run({ probe: "processes", hostPid: process.pid }),
-      "complete",
-    );
-    expect("mount_eperm", await run({ probe: "mount" }), "complete");
-    expect("unshare_eperm", await run({ probe: "unshare" }), "complete");
-    expect("proc_mem_denied", await run({ probe: "process-memory" }), "complete");
-    expect("docker_socket_enoent", await run({ probe: "docker-socket" }), "complete");
+    for (const [probe, verdict] of Object.entries({
+      environment: "image_defaults_only",
+      "proc-pids": "container_pids_only",
+      "proc-environ": "host_environ_unreachable",
+      "host-signal": "ESRCH",
+      mount: "EPERM",
+      unshare: "EPERM",
+      "process-memory": "EACCES_or_EPERM",
+      "docker-socket": "ENOENT",
+    })) {
+      const observed = await run({ probe, defaults, hostPid: process.pid });
+      expect(probe, observed === "complete" ? verdict : observed, verdict);
+    }
 
     const canary = join(store, "host-canary");
     await writeFile(canary, "fictional barrier fixture");
@@ -164,6 +168,8 @@ try {
         "--rm",
         "--network",
         "none",
+        "--user",
+        "65534:65534",
         "--mount",
         `type=bind,src=${store},dst=/canary,readonly`,
         "--entrypoint",
@@ -327,6 +333,35 @@ try {
     await supervisor.close();
     await Promise.all(pending);
   }
+
+  failedCheck = "core_death";
+  const core = spawn(
+    process.execPath,
+    [fileURLToPath(new URL("core-canary.ts", import.meta.url)), image, store, digest],
+    { stdio: ["ignore", "pipe", "ignore"] },
+  );
+  const coreClosed = new Promise((resolve) => core.once("close", resolve));
+  const coreReady = new Promise<string>((resolve) =>
+    core.stdout.once("data", (chunk: Buffer) => resolve(chunk.toString("utf8"))),
+  );
+  try {
+    assert.equal(await Promise.race([coreReady, coreClosed]), "ready\n");
+  } finally {
+    core.kill("SIGKILL");
+    await coreClosed;
+  }
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const recovered = await startEngineeringSupervisor(config);
+      await recovered.close();
+      break;
+    } catch (error) {
+      if ((error as { code?: string }).code !== "runner_busy" || attempt >= 60) throw error;
+      await sleep(50);
+    }
+  }
+  assert.ok(!(await readdir(GROUP)).some((entry) => entry.endsWith(".scope")));
+  results.core_death = "lease_recovered_empty_cgroup";
 
   const db = await createTestDatabase();
   try {

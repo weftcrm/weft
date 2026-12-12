@@ -134,3 +134,10 @@ ceilings, exercises the bounded fixture and uploads `weft-plugin-barrier`
 as JSON. The fixture uses a bridged network positive control with a local
 listener. The artefact holds outcome codes only. The job has an eight-minute
 timeout and runs separately from the PostgreSQL 18 and 19 matrix.
+
+The review suite adds paired filesystem and network controls, hostile
+process and RPC probes, distinct uid and capability checks for the broker,
+malformed launcher requests, a 12-second wall timeout, broker and core
+death, and stale launcher recovery. It also checks each live container
+setting by changing it in a control container. The report always names the
+run status and identifies the failing check when one fails.

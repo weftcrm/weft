@@ -46,7 +46,12 @@ export async function startEngineeringSupervisor(config: EngineeringRunnerConfig
   engineering(config.mode);
   if (!isAbsolute(config.artefactStore)) throw new RunnerError("invalid_artefact");
   const limits = limitsFor(config.limits);
-  const control = connectLauncher({ type: "open", image: config.image, limits });
+  const control = connectLauncher({
+    type: "open",
+    image: config.image,
+    store: config.artefactStore,
+    limits,
+  });
   const controlFrames = frames(control);
   let token: string;
   try {

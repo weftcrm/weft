@@ -35,8 +35,9 @@ try {
   for (const [label, [before, after]] of Object.entries(deviations)) {
     const name = `weft-plugin-${randomUUID()}`;
     const args = containerOptions(name, image, file, DEFAULT_LIMITS);
-    const offset = args.indexOf(before ?? "");
+    const offset = label === "network" ? args.indexOf("--network") + 1 : args.indexOf(before ?? "");
     assert.ok(offset > 0, label);
+    assert.equal(args[offset], before, label);
     args.splice(offset, 1, ...(after === undefined ? [] : [after]));
     await docker(args);
     const attached = spawn(DOCKER, [...DOCKER_HOST, "start", "-ai", name], {

@@ -51,6 +51,10 @@ if (input.operation === "core.contact.created@1") {
     params: { resource: "other.greeting", recordId: "host-canary", fields: ["label"] },
   });
   const missing = await create("no-key", { idempotencyKey: null });
+  const write = await rpc("undeclared-write", {
+    method: "records.write",
+    params: { resource: "saluti.greeting", op: "create", fields: { value: "Fictional record" } },
+  });
   const crm = await rpc("another-contact", {
     method: "records.read",
     params: { resource: "core.contact", recordId: input.fact, fields: ["name"] },
@@ -61,6 +65,7 @@ if (input.operation === "core.contact.created@1") {
   if (
     outside.error?.code === "denied" &&
     outsideRead.error?.code === "denied" &&
+    write.error?.code === "denied" &&
     missing.error?.code === "idempotency_required" &&
     crm.error?.code === "denied" &&
     ["saved", "replayed"].includes(first.result) &&
@@ -110,23 +115,33 @@ if (input.operation === "core.contact.created@1") {
         done();
       break;
     }
-    case "processes": {
+    case "proc-pids": {
       const pids = (await readdir("/proc")).filter((entry) => /^[0-9]+$/.test(entry)).sort();
+      const init = await readFile("/proc/1/cmdline", "utf8");
+      if (
+        pids.join(",") === ["1", String(process.pid)].sort().join(",") &&
+        init.includes("docker-init")
+      )
+        done();
+      break;
+    }
+    case "proc-environ": {
       const init = await readFile("/proc/1/cmdline", "utf8");
       const environment = await readFile("/proc/1/environ", "utf8").catch((error) => {
         if (error.code !== "EACCES" && error.code !== "EPERM") throw error;
         return "";
       });
       if (
-        pids.join(",") === ["1", String(process.pid)].sort().join(",") &&
         init.includes("docker-init") &&
         !environment.includes("WEFT_CANARY") &&
-        !environment.includes("DATABASE_URL") &&
-        (await refused(async () => process.kill(input.hostPid, 0), ["ESRCH"]))
+        !environment.includes("DATABASE_URL")
       )
         done();
       break;
     }
+    case "host-signal":
+      if (await refused(async () => process.kill(input.hostPid, 0), ["ESRCH"])) done();
+      break;
     case "mount":
     case "unshare":
       if (

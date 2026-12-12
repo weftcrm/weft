@@ -7,7 +7,7 @@ export const MAX_LAUNCH_REQUEST = 1024;
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 export type LaunchRequest =
-  | { type: "open"; image: string; limits: Limits }
+  | { type: "open"; image: string; store: string; limits: Limits }
   | { type: "run"; lease: string; installation: string; digest: string };
 
 export function launchRequest(line: Buffer): LaunchRequest {
@@ -16,14 +16,20 @@ export function launchRequest(line: Buffer): LaunchRequest {
     const value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(line));
     if (
       value?.type === "open" &&
-      Object.keys(value).length === 3 &&
+      Object.keys(value).length === 4 &&
       typeof value.image === "string" &&
       /^sha256:[0-9a-f]{64}$/.test(value.image) &&
+      typeof value.store === "string" &&
       value.limits &&
       typeof value.limits === "object" &&
       !Array.isArray(value.limits)
     ) {
-      return { type: "open", image: value.image, limits: limitsFor(value.limits) };
+      return {
+        type: "open",
+        image: value.image,
+        store: value.store,
+        limits: limitsFor(value.limits),
+      };
     }
     if (
       value?.type === "run" &&

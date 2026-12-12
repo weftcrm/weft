@@ -555,10 +555,14 @@ The engineering entry point is `@weft/core/plugin-runner`. The app and
 standard jobs worker never start it. A dedicated Linux host must provide
 systemd, Docker with the systemd cgroup driver and built-in seccomp, unified
 cgroup v2 with `cgroup.kill`, and the configured `weftplugins.slice`.
-The runner probes the hardware limits before accepting work and verifies the
-live container's membership and ceilings before sending the token. Docker
-attaches private input and output pipes for the only RPC connection. Each
-broker runs in a separate systemd scope with 128 MiB memory, one CPU and
+The privileged launcher probes the kernel limits before accepting an
+exclusive core connection. It checks each live container's namespace,
+read-only root, temporary mount, rlimits, cgroup and privilege settings.
+Its fixed control protocol admits a lease and a validated artefact digest
+only. The launcher forwards attach pipes as bytes. The separately budgeted
+broker parses plugin frames under a dedicated unprivileged UID with no
+capabilities or access to either the Docker or launcher socket. The core
+also runs without root. The broker scope has 128 MiB memory, one CPU and
 32 tasks. The defaults for all plugin containers together are 256 MiB,
 two CPUs and 128 tasks, with swap disabled. The per-container defaults are
 128 MiB, one CPU, 64 tasks, a 16 MiB temporary mount and a 2/3-second soft/hard
@@ -566,16 +570,20 @@ CPU rlimit. Configuration can tighten the engineering defaults. A missing
 or mismatched limit stops launch.
 
 The supervisor runs at most four containers and allows one active work
-item per installation. Each invocation gets a fresh process. The broker
+item per installation. A concurrent fact for a live recipient returns
+`busy` so its dispatcher can retry. Each invocation gets a fresh process. The launcher
 verifies a private copy of the exact digest, mounts it read-only and sends
 no token until the cgroup probe passes. Per-work and per-call deadlines end
 the whole container using the kernel cgroup. The core rechecks the context
 for every request. A bounded liveness check also stops a revoked idle
-handler. The service uses no plugin network or external-effect capability.
+handler. Before issuing a new core lease, the launcher reaps orphaned
+runner containers and empty scopes. A kernel file lock protects the
+launcher socket and can be acquired again after its holder dies.
 
 Person calls keep the S28 user and session context. During a brokered
-invocation the host fixes the installed ID, publisher, version and code
-digest for its audience. The dispatcher issues a distinct 30-second
+invocation PostgreSQL binds the code digest at first use after checking the
+S28 token, installed ID, publisher and version. Subsequent use must present
+that digest. The dispatcher issues a distinct 30-second
 installation principal, with no acting user and a chain of one
 `plugin_id@digest`. PostgreSQL binds it to one committed fact, the current
 enablement sequence and the card revision. Delivery spends the token's
@@ -583,14 +591,17 @@ delivery right once. While the handler runs, callbacks present the same
 token and use installation permissions. Each replay obtains a new token
 and rechecks `plugin_event_for`. Revocation or a new enablement sequence
 invalidates earlier tokens immediately. The current allow-list has no
-cross-plugin action to delegate.
+cross-plugin action to delegate. A failed token release logs a fixed error
+and leaves the delivery outcome and subsequent recipients intact.
 
 The one mutating action creates an installation-owned S26 record under
 one explicit create bundle. Its scalar values have exact field paths.
 The idempotency receipt, record and S04 fact share a transaction. The
 receipt includes the fact and the exact input. Each retained installation
 keeps up to 2,048 receipts and then refuses new keys. S26 retention purges
-receipts with the installation. The existing management write and search
+receipts with the installation. The S04 audit body identifies the
+installation, the event fact, the resource, the record key and the acting
+person field. The latter is empty for an installation event. The existing management write and search
 seams are outside the process RPC allow-list.
 
 Stop the S28 app, `work` and `retain` before applying migration
