@@ -2,6 +2,7 @@
 import {
   chmod,
   link,
+  lstat,
   mkdir,
   mkdtemp,
   readdir,
@@ -21,7 +22,7 @@ import { generateRelease } from "../build-tools/official-plugins.ts";
 import { copyOfficialPlugin, officialPlugin } from "../src/plugin-integrity/index.ts";
 import { readPackage } from "../src/plugin-integrity/package.ts";
 import { sweepOfficialPluginStages } from "../src/plugin-integrity/stages.ts";
-import { artefactPath, sha256 } from "../src/plugin-runner/artefact-store.ts";
+import { artefactPath, readArtefactFile, sha256 } from "../src/plugin-runner/artefact-store.ts";
 import { copyArtefact } from "../src/plugin-runner/linux.ts";
 
 vi.mock("node:fs/promises", { spy: true });
@@ -304,6 +305,16 @@ it("reports an unreadable entry and still checks the rest of the package", async
     log.mockRestore();
     await chmod(manifest, 0o644);
   }
+});
+
+it("keeps complete bytes when a post-read stat loses access", async () => {
+  const cause = Object.assign(new Error("Fixture lost access"), { code: "EACCES" });
+  vi.mocked(lstat).mockRejectedValueOnce(cause);
+  await expect(readArtefactFile(join(release, "manifest.json"))).rejects.toMatchObject({
+    message: "Artefact file changed during copy",
+    completeBytes: original,
+    cause,
+  });
 });
 
 it("sweeps only abandoned private stages older than one hour", async () => {

@@ -184,7 +184,7 @@ async function visitEntry(
   } catch (error) {
     if (!(error instanceof ArtefactChanged)) throw error;
     if (inspectUnstableCopy && error.completeBytes) await visit(relative, error.completeBytes);
-    throw new PackageReadError("entry_changed", relative);
+    throw new PackageReadError("entry_changed", relative, fileErrorCode(error.cause));
   }
   await visit(relative, bytes);
   const after = await lstat(absolute, { bigint: true });

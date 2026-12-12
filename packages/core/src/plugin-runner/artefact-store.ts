@@ -10,8 +10,8 @@ export class ArtefactMismatch extends Error {}
 export class ArtefactChanged extends Error {
   readonly completeBytes: Buffer | undefined;
 
-  constructor(completeBytes?: Buffer) {
-    super("Artefact file changed during copy");
+  constructor(completeBytes?: Buffer, cause?: unknown) {
+    super("Artefact file changed during copy", { cause });
     this.completeBytes = completeBytes;
   }
 }
@@ -39,9 +39,8 @@ export async function readArtefactFile(path: string, maximum = MAX_FILE_BYTES): 
       length += bytesRead;
     }
     const complete = length < bytes.length ? bytes.subarray(0, length) : undefined;
-    const after = await lstat(path).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") throw new ArtefactChanged(complete);
-      throw error;
+    const after = await lstat(path).catch((error: unknown) => {
+      throw new ArtefactChanged(complete, error);
     });
     if (
       length !== before.size ||
