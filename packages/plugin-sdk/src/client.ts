@@ -1,17 +1,15 @@
 // SPDX-License-Identifier: MIT
 
 /**
- * RPC client for a plugin process. Every call carries the context token the
- * core issued. The token is opaque: this client does not read it, and it does
- * not check grants. The core does that on receipt.
- *
- * A reference to a core action must be `<id>@<version>`, the form from S03.
+ * Each call carries the explicitly supplied context token. Only the core
+ * decides whether the token and the actor's current grants allow the call.
  */
 import { randomUUID } from "node:crypto";
-import { isFieldPath, parseActionRef } from "@weft/plugin-manifest";
-import { PluginRpcError, type RpcMethod, type RpcRequest, type RpcTransport } from "./rpc.ts";
+import { PluginRpcError, type RpcMethod, type RpcResponse, type RpcTransport } from "./rpc.ts";
+import { checkedRequest, checkedResponse, requireToken } from "./wire.ts";
 
-const TOKEN = /^[^\s]{1,200}$/;
+export const DEFAULT_RPC_TIMEOUT_MS = 5_000;
+export const MAX_RPC_TIMEOUT_MS = 30_000;
 
 export interface PluginClient {
   readRecord(resource: string, recordId: string, fields: readonly string[]): Promise<unknown>;
@@ -24,63 +22,63 @@ export interface PluginClient {
   callAction(ref: string, input: Readonly<Record<string, unknown>>): Promise<unknown>;
 }
 
-function requireFields(fields: readonly string[]): void {
-  for (const field of fields) {
-    if (!isFieldPath(field)) {
-      throw new PluginRpcError("fields", 'Name each field. "*" is not a field.');
-    }
-  }
-}
-
-function plainInput(input: Readonly<Record<string, unknown>>): Record<string, unknown> {
-  if (typeof input !== "object" || input === null || Array.isArray(input)) {
-    throw new PluginRpcError("input", "The action input must be an object.");
-  }
-  return { ...input };
-}
-
-export function createPluginClient(transport: RpcTransport, token: string): PluginClient {
-  // The pattern would coerce a missing value to the text "undefined" and let it through.
-  if (typeof token !== "string" || !TOKEN.test(token)) {
-    throw new PluginRpcError("token", "The context token is missing.");
+export function createPluginClient(
+  transport: RpcTransport,
+  token: string,
+  options?: { readonly timeoutMs?: number },
+): PluginClient {
+  requireToken(token);
+  const timeoutMs = options?.timeoutMs ?? DEFAULT_RPC_TIMEOUT_MS;
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > MAX_RPC_TIMEOUT_MS) {
+    throw new PluginRpcError("timeout", "Invalid RPC timeout.");
   }
 
   async function send(
     method: RpcMethod,
     params: Readonly<Record<string, unknown>>,
   ): Promise<unknown> {
-    const request: RpcRequest = { id: randomUUID(), token, method, params };
-    const response = await transport.send(request);
-    if (response.id !== request.id) {
-      throw new PluginRpcError("protocol", "The reply did not match the call.");
+    const id = randomUUID();
+    const request = checkedRequest({ id, token, method, params });
+    const abort = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        reject(new PluginRpcError("timeout", "The RPC call timed out."));
+        abort.abort();
+      }, timeoutMs);
+    });
+    let raw: RpcResponse;
+    try {
+      raw = await Promise.race([
+        timeout,
+        Promise.resolve()
+          .then(() => transport.send(request, abort.signal))
+          .catch(() => {
+            throw new PluginRpcError("transport", "The RPC transport failed.");
+          }),
+      ]);
+    } finally {
+      clearTimeout(timer);
     }
+    const response = checkedResponse(raw, id);
     if (!response.ok) throw new PluginRpcError(response.error.code, response.error.message);
     return response.result;
   }
 
   return {
-    async readRecord(resource, recordId, fields) {
-      requireFields(fields);
-      return send("records.read", { resource, recordId, fields: [...fields] });
+    readRecord(resource, recordId, fields) {
+      return send("records.read", { resource, recordId, fields });
     },
-    async writeRecord(resource, op, fields, recordId) {
-      requireFields(Object.keys(fields));
-      const params: Record<string, unknown> = { resource, op, fields: { ...fields } };
-      if (recordId !== undefined) params.recordId = recordId;
-      return send("records.write", params);
-    },
-    async callAction(ref, input) {
-      const parsed = parseActionRef(ref);
-      if (parsed === undefined) {
-        throw new PluginRpcError(
-          "action_ref",
-          'A core action is named "<id>@<version>", such as "core.contact.read@1".',
-        );
-      }
-      return send("actions.call", {
-        ref: `${parsed.id}@${parsed.version}`,
-        input: plainInput(input),
+    writeRecord(resource, op, fields, recordId) {
+      return send("records.write", {
+        resource,
+        op,
+        fields,
+        ...(recordId === undefined ? {} : { recordId }),
       });
+    },
+    callAction(ref, input) {
+      return send("actions.call", { ref, input });
     },
   };
 }

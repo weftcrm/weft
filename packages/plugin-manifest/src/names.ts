@@ -44,36 +44,36 @@ export const PLUGIN_ID = /^(?:com|org|net|io|app|dev)(?:\.[a-z][a-z0-9-]*){2,}$/
  * One field. A `*` anywhere is rejected. A bracket names one line kind
  * (`lines[kind=bottega.shelf].ext`) and does not mean "every kind".
  */
-export const FIELD_PATH =
-  /^(?!.*\*)[a-z][a-z0-9_]*(?:\[kind=[a-z][a-z0-9_.]*])?(?:\.[a-z][a-z0-9_]*(?:\[kind=[a-z][a-z0-9_.]*])?)*$/;
+const LINE_KIND = DOTTED_NAME.source.slice(1, -1);
+const FIELD_SEGMENT = `[a-z][a-z0-9_]*(?:\\[kind=${LINE_KIND}\\])?`;
+export const FIELD_PATH = new RegExp(`^${FIELD_SEGMENT}(?:\\.${FIELD_SEGMENT})*$`);
 
 /** The same pattern, for the JSON Schema document. */
-export const FIELD_PATH_PATTERN =
-  "^(?!.*\\*)[a-z][a-z0-9_]*(?:\\[kind=[a-z][a-z0-9_.]*\\])?(?:\\.[a-z][a-z0-9_]*(?:\\[kind=[a-z][a-z0-9_.]*\\])?)*$";
+export const FIELD_PATH_PATTERN = FIELD_PATH.source;
 
-/** `sales.quotes`, not `com.weft.vendite`. */
-export const CAPABILITY_NAME =
-  /^(?!com\.|org\.|net\.|io\.|app\.|dev\.)[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$/;
-
-export const CAPABILITY_PATTERN =
-  "^(?!com\\.|org\\.|net\\.|io\\.|app\\.|dev\\.)[a-z][a-z0-9_]*(?:\\.[a-z][a-z0-9_]*)+$";
-
-/** Plugin version: major.minor.patch, nothing else. */
-export const SEMVER = /^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$/;
+/** Named capabilities reserved by the plan or used by the fictional contract example. */
+export const CAPABILITIES = Object.freeze([
+  "sales.products",
+  "sales.deals",
+  "sales.quotes",
+  "sales.orders",
+  "tax.regime",
+  "bottega.shelves",
+] as const);
+export type CapabilityName = (typeof CAPABILITIES)[number];
+export const CAPABILITY_PATTERN = `^(?:${CAPABILITIES.map((name) => name.replaceAll(".", "\\.")).join("|")})(?![\\s\\S])`;
 
 const NUM = "(0|[1-9][0-9]{0,8})";
 const PARTIAL = `${NUM}(?:\\.${NUM}(?:\\.${NUM})?)?`;
 const FULL = `${NUM}\\.${NUM}\\.${NUM}`;
 const COMPARATOR = `(?:>=|<=|>|<|=)${FULL}`;
 
+/** Plugin version: major.minor.patch, nothing else. */
+export const SEMVER_PATTERN = `^${FULL}$`;
+export const PROVIDED_VERSION_PATTERN = `^${PARTIAL}$`;
+
 /** `^1`, `1.0.0`, or two comparators such as `>=1.2.0 <2.0.0`. No `*`. */
 export const VERSION_RANGE_PATTERN = `^(?:\\^?${PARTIAL}|${COMPARATOR} ${COMPARATOR})$`;
-
-/** A file inside the plugin package. `..` and `*` cannot appear. */
-export const RELATIVE_FILE = /^\.\/(?:[a-z0-9][a-z0-9._-]*)(?:\/(?:[a-z0-9][a-z0-9._-]*))*$/;
-
-export const PUBLISHER = /^[a-z][a-z0-9-]{0,62}$/;
-export const SIMPLE_ID = /^[a-z][a-z0-9_]{0,62}$/;
 
 export const MANIFEST_OPS = ["read", "create", "update", "delete"] as const;
 export type ManifestOp = (typeof MANIFEST_OPS)[number];
@@ -107,60 +107,20 @@ export type EffectName = (typeof EFFECTS)[number];
 export const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"] as const;
 export type HttpMethod = (typeof METHODS)[number];
 
-const HTTPS = /^https:\/\/[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::[0-9]{1,5})?(?:\/[a-z0-9._~/-]*)?$/;
-
-export function isDottedName(value: string): boolean {
-  return value.length <= MAX_NAME_LENGTH && DOTTED_NAME.test(value);
+export function isDottedName(value: unknown): value is string {
+  return typeof value === "string" && value.length <= MAX_NAME_LENGTH && DOTTED_NAME.test(value);
 }
 
 export function isPluginId(value: string): boolean {
   return value.length <= MAX_NAME_LENGTH && PLUGIN_ID.test(value);
 }
 
-/** A capability name. A plugin id (`com.weft.vendite`) is not one. */
-export function isCapabilityName(value: string): boolean {
-  return value.length <= MAX_NAME_LENGTH && CAPABILITY_NAME.test(value) && !PLUGIN_ID.test(value);
+export function isCapabilityName(value: unknown): value is CapabilityName {
+  return includes(CAPABILITIES, value);
 }
 
-export function isFieldPath(value: string): boolean {
-  return value.length <= MAX_NAME_LENGTH && FIELD_PATH.test(value);
-}
-
-/** Version a plugin provides: `1`, `1.0` or `1.0.0`. Not a range, not `*`. */
-export function isProvidedVersion(value: string): boolean {
-  return new RegExp(`^${PARTIAL}$`).test(value);
-}
-
-/**
- * Version a plugin requires, or the Weft engine range.
- * `^1`, `1.0.0`, or two comparators such as `>=1.2.0 <2.0.0`. `*` is rejected.
- */
-export function isVersionRange(value: string): boolean {
-  return value.length <= 80 && new RegExp(VERSION_RANGE_PATTERN).test(value);
-}
-
-export function isRelativeFile(value: string): boolean {
-  const bare = value.endsWith("/") ? value.slice(0, -1) : value;
-  return bare.length <= MAX_NAME_LENGTH && RELATIVE_FILE.test(bare);
-}
-
-/** Five cron fields of a number or `*`, as in `0 16 * * *`. The star is the schedule, not a field grant. */
-export function isSchedule(value: string): boolean {
-  const fields = value.split(" ");
-  if (fields.length !== 5) return false;
-  return fields.every((field) => field === "*" || /^[0-9]{1,2}$/.test(field));
-}
-
-export function isTimeZone(value: string): boolean {
-  return value === "site" || /^[A-Za-z]+(?:\/[A-Za-z_]+)+$/.test(value);
-}
-
-export function isConnectorUrl(value: string): boolean {
-  if (value === "configured-at-install") return true;
-  if (value.length > 300 || value.includes("*") || value.includes("..") || value.includes("@")) {
-    return false;
-  }
-  return HTTPS.test(value);
+export function isFieldPath(value: unknown): value is string {
+  return typeof value === "string" && value.length <= MAX_NAME_LENGTH && FIELD_PATH.test(value);
 }
 
 export function includes<T extends string>(list: readonly T[], value: unknown): value is T {

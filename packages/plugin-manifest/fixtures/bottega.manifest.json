@@ -56,7 +56,7 @@
     }
   ],
   "jobs": [
-    { "id": "evening_reminders", "schedule": "0 16 * * *", "timezone": "site", "misfire": "skip" }
+    { "id": "evening_reminders", "schedule": "0 16 15 6 1", "timezone": "site", "misfire": "skip" }
   ],
   "migrations": { "kind": "declarative", "steps": "./migrations/" }
 }

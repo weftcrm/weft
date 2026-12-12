@@ -2,52 +2,63 @@
 
 /**
  * JSON Schema 2020-12 for manifest format 2.
- * The validator in `validate.ts` is what Weft runs. The schema uses the same
- * engine-range grammar, action-reference ceiling and connector path limit.
- * One grant per resource and operation stays in the validator: a schema cannot
- * state it.
- * Nothing fetches this document. Nested objects declare `properties` and then
- * `additionalProperties: false`, so a grant or an action is a real object.
+ * The validator walks these same rules. Identity across array members (such
+ * as one grant per resource and operation) is checked after the JSON shape.
+ * Nothing fetches this document or follows any of the paths it admits.
  */
 import {
   ACTION_REF_PATTERN,
-  CAPABILITY_PATTERN,
+  CAPABILITIES,
+  DOTTED_NAME,
   EFFECTS,
   FIELD_PATH_PATTERN,
+  MANIFEST_OPS,
+  MAX_ACTION_VERSION,
   MAX_CONNECTOR_PATHS,
+  MAX_NAME_LENGTH,
   METHODS,
+  PLUGIN_ID,
+  PROVIDED_VERSION_PATTERN,
   RISKS,
+  SEMVER_PATTERN,
   VERSION_RANGE_PATTERN,
 } from "./names.ts";
 
 export const MANIFEST_FORMAT_VERSION = 2 as const;
 
-const DOTTED = "^[a-z][a-z0-9_]*(?:\\.[a-z][a-z0-9_]*)+$";
-const SIMPLE = "^[a-z][a-z0-9_]{0,62}$";
-const RELATIVE_FILE = "^\\./(?:[a-z0-9][a-z0-9._-]*)(?:/(?:[a-z0-9][a-z0-9._-]*))*/?$";
+const SIMPLE = "^[a-z][a-z0-9_]*$";
+const RELATIVE_FILE = "^\\./[a-z0-9][a-z0-9._-]*(?:/[a-z0-9][a-z0-9._-]*)*/?$";
 const CONNECTOR_URL =
-  "^(?:configured-at-install|https://[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::[0-9]{1,5})?(?:/[a-z0-9._~/-]*)?)$";
-const CONNECTOR_PATH = "^/(?!.*(?:\\.\\.|\\*))[a-zA-Z0-9._~/-]*$";
-const SCHEDULE = "^(?:\\*|[0-9]{1,2})(?: (?:\\*|[0-9]{1,2})){4}$";
+  "^(?!.*\\.\\.)(?:configured-at-install|https://[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::[0-9]{1,5})?(?:/[a-z0-9._~/-]*)?)$";
+const CONNECTOR_PATH = "^/(?!.*\\.\\.)[a-zA-Z0-9._~/-]*$";
+const SCHEDULE =
+  "^[0-5]?[0-9] (?:[01]?[0-9]|2[0-3]) (?:0?[1-9]|[12][0-9]|3[01]) (?:0?[1-9]|1[0-2]) [0-6]$";
 const TIME_ZONE = "^(?:site|[A-Za-z]+(?:/[A-Za-z_]+)+)$";
 
-const dotted = { type: "string", minLength: 3, maxLength: 120, pattern: DOTTED } as const;
-const simple = { type: "string", minLength: 1, maxLength: 63, pattern: SIMPLE } as const;
-const relativeFile = {
-  type: "string",
-  minLength: 2,
-  maxLength: 120,
-  pattern: RELATIVE_FILE,
-} as const;
-const version = { type: "integer", minimum: 1, maximum: 2_147_483_647 } as const;
-const operation = { enum: ["read", "create", "update", "delete"] } as const;
+function text(pattern: string, maxLength: number, minLength = 1) {
+  // Require end of input even in regex engines that accept a final line break at "$".
+  return {
+    type: "string",
+    minLength,
+    maxLength,
+    pattern: pattern.replace(/\$$/, "(?![\\s\\S])"),
+  } as const;
+}
+
+const dotted = text(DOTTED_NAME.source, MAX_NAME_LENGTH, 3);
+const simple = text(SIMPLE, 63);
+const relativeFile = text(RELATIVE_FILE, MAX_NAME_LENGTH, 3);
+const version = { type: "integer", minimum: 1, maximum: MAX_ACTION_VERSION } as const;
+const operation = { enum: MANIFEST_OPS } as const;
+const range = text(VERSION_RANGE_PATTERN, 80);
+const capabilityNames = { enum: CAPABILITIES } as const;
 
 const fieldList = {
   type: "array",
   minItems: 1,
   maxItems: 64,
   uniqueItems: true,
-  items: { type: "string", maxLength: 120, pattern: FIELD_PATH_PATTERN },
+  items: text(FIELD_PATH_PATTERN, MAX_NAME_LENGTH),
 } as const;
 
 const event = {
@@ -61,7 +72,7 @@ const event = {
   },
 } as const;
 
-export const MANIFEST_SCHEMA = {
+export const MANIFEST_SCHEMA = freezeTree({
   $schema: "https://json-schema.org/draft/2020-12/schema",
   $id: "https://weftcrm.com/schemas/plugin-manifest-v2.json",
   title: "Weft plugin manifest v2",
@@ -80,39 +91,28 @@ export const MANIFEST_SCHEMA = {
   ],
   properties: {
     format: { const: MANIFEST_FORMAT_VERSION },
-    id: { type: "string", pattern: "^(?:com|org|net|io|app|dev)(?:\\.[a-z][a-z0-9-]*){2,}$" },
-    version: {
-      type: "string",
-      pattern: "^(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})$",
-    },
-    publisher: { type: "string", pattern: "^[a-z][a-z0-9-]{0,62}$" },
+    id: text(PLUGIN_ID.source, MAX_NAME_LENGTH),
+    version: text(SEMVER_PATTERN, 29),
+    publisher: text("^[a-z][a-z0-9-]*$", 63),
     engines: {
       type: "object",
       additionalProperties: false,
       required: ["weft"],
       properties: {
-        weft: { type: "string", minLength: 1, maxLength: 80, pattern: VERSION_RANGE_PATTERN },
+        weft: range,
       },
     },
     requiresCapabilities: {
       type: "object",
-      maxProperties: 64,
-      additionalProperties: {
-        type: "string",
-        minLength: 1,
-        maxLength: 80,
-        pattern: VERSION_RANGE_PATTERN,
-      },
-      propertyNames: { pattern: CAPABILITY_PATTERN },
+      maxProperties: CAPABILITIES.length,
+      additionalProperties: range,
+      propertyNames: capabilityNames,
     },
     providesCapabilities: {
       type: "object",
-      maxProperties: 64,
-      additionalProperties: {
-        type: "string",
-        pattern: "^(0|[1-9][0-9]{0,8})(?:\\.(0|[1-9][0-9]{0,8})(?:\\.(0|[1-9][0-9]{0,8}))?)?$",
-      },
-      propertyNames: { pattern: CAPABILITY_PATTERN },
+      maxProperties: CAPABILITIES.length,
+      additionalProperties: text(PROVIDED_VERSION_PATTERN, 29),
+      propertyNames: capabilityNames,
     },
     data: {
       type: "object",
@@ -123,10 +123,11 @@ export const MANIFEST_SCHEMA = {
           type: "object",
           additionalProperties: false,
           properties: {
-            recordTypes: { type: "array", maxItems: 64, items: dotted },
+            recordTypes: { type: "array", maxItems: 64, uniqueItems: true, items: dotted },
             lineKinds: {
               type: "array",
               maxItems: 64,
+              uniqueItems: true,
               items: {
                 type: "object",
                 additionalProperties: false,
@@ -143,38 +144,41 @@ export const MANIFEST_SCHEMA = {
         grants: {
           type: "array",
           maxItems: 64,
+          uniqueItems: true,
           items: {
-            oneOf: [
-              {
-                type: "object",
-                additionalProperties: false,
-                required: ["resource", "op", "fields"],
-                properties: {
-                  resource: { ...dotted, not: { const: "core.file" } },
-                  op: operation,
-                  fields: { $ref: "#/$defs/fieldList" },
-                },
+            type: "object",
+            if: { properties: { resource: { const: "core.file" } }, required: ["resource"] },
+            // biome-ignore lint/suspicious/noThenProperty: JSON Schema conditional keyword.
+            then: {
+              type: "object",
+              additionalProperties: false,
+              required: ["resource", "op", "scope"],
+              properties: {
+                resource: { const: "core.file" },
+                op: operation,
+                scope: { const: "own_plugin" },
               },
-              {
-                type: "object",
-                additionalProperties: false,
-                required: ["resource", "op", "scope"],
-                properties: {
-                  resource: { const: "core.file" },
-                  op: operation,
-                  scope: { const: "own_plugin" },
-                },
+            },
+            else: {
+              type: "object",
+              additionalProperties: false,
+              required: ["resource", "op", "fields"],
+              properties: {
+                resource: dotted,
+                op: operation,
+                fields: { $ref: "#/$defs/fieldList" },
               },
-            ],
+            },
           },
         },
         export: { type: "boolean" },
-        search: { type: "array", maxItems: 64, items: dotted },
+        search: { type: "array", maxItems: 64, uniqueItems: true, items: dotted },
       },
     },
     actions: {
       type: "array",
       maxItems: 64,
+      uniqueItems: true,
       items: {
         type: "object",
         additionalProperties: false,
@@ -193,7 +197,7 @@ export const MANIFEST_SCHEMA = {
             type: "array",
             maxItems: 64,
             uniqueItems: true,
-            items: { type: "string", maxLength: 140, pattern: ACTION_REF_PATTERN },
+            items: text(ACTION_REF_PATTERN, MAX_NAME_LENGTH + 11),
           },
         },
       },
@@ -202,13 +206,14 @@ export const MANIFEST_SCHEMA = {
       type: "object",
       additionalProperties: false,
       properties: {
-        emits: { type: "array", maxItems: 64, items: event },
-        subscribes: { type: "array", maxItems: 64, items: event },
+        emits: { type: "array", maxItems: 64, uniqueItems: true, items: event },
+        subscribes: { type: "array", maxItems: 64, uniqueItems: true, items: event },
       },
     },
     ui: {
       type: "array",
       maxItems: 64,
+      uniqueItems: true,
       items: {
         type: "object",
         additionalProperties: false,
@@ -224,17 +229,18 @@ export const MANIFEST_SCHEMA = {
     connectors: {
       type: "array",
       maxItems: 32,
+      uniqueItems: true,
       items: {
         type: "object",
         additionalProperties: false,
         required: ["id", "baseUrl", "methods", "paths", "secretRef", "maxBodyKb"],
         properties: {
           id: simple,
-          baseUrl: { type: "string", minLength: 1, maxLength: 300, pattern: CONNECTOR_URL },
+          baseUrl: text(CONNECTOR_URL, 300),
           methods: {
             type: "array",
             minItems: 1,
-            maxItems: 8,
+            maxItems: METHODS.length,
             uniqueItems: true,
             items: { enum: [...METHODS] },
           },
@@ -242,7 +248,8 @@ export const MANIFEST_SCHEMA = {
             type: "array",
             minItems: 1,
             maxItems: MAX_CONNECTOR_PATHS,
-            items: { type: "string", pattern: CONNECTOR_PATH },
+            uniqueItems: true,
+            items: text(CONNECTOR_PATH, MAX_NAME_LENGTH),
           },
           secretRef: simple,
           maxBodyKb: { type: "integer", minimum: 1, maximum: 1024 },
@@ -252,14 +259,15 @@ export const MANIFEST_SCHEMA = {
     jobs: {
       type: "array",
       maxItems: 32,
+      uniqueItems: true,
       items: {
         type: "object",
         additionalProperties: false,
         required: ["id", "schedule", "timezone", "misfire"],
         properties: {
           id: simple,
-          schedule: { type: "string", pattern: SCHEDULE },
-          timezone: { type: "string", pattern: TIME_ZONE },
+          schedule: text(SCHEDULE, 13),
+          timezone: text(TIME_ZONE, MAX_NAME_LENGTH),
           misfire: { const: "skip" },
         },
       },
@@ -275,4 +283,12 @@ export const MANIFEST_SCHEMA = {
     },
   },
   $defs: { fieldList },
-} as const;
+} as const);
+
+export function freezeTree<T>(value: T): T {
+  if (value !== null && typeof value === "object" && !Object.isFrozen(value)) {
+    for (const child of Object.values(value)) freezeTree(child);
+    Object.freeze(value);
+  }
+  return value;
+}

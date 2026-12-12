@@ -6,7 +6,7 @@
   "license": "MIT",
   "type": "module",
   "bin": {
-    "weft": "./src/cli.ts"
+    "weft": "./src/bin.ts"
   },
   "exports": {
     ".": "./src/index.ts"
@@ -19,7 +19,7 @@
   ],
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "node ../../scripts/run-tests.mjs --class unit --require \"src/manifest.test.ts::checkManifest explains the Vendite manifest in Italian\" --require \"src/manifest.test.ts::checkManifest rejects a wildcard field\" --require \"src/manifest.test.ts::checkManifest keeps one grant per operation\" --require \"src/manifest.test.ts::checkManifest rejects a plugin id used as a capability\" --require \"src/manifest.test.ts::checkManifest accepts a core action reference in id@version form and rejects a bare id\" --require \"src/manifest.test.ts::checkManifest explains export, contact search, a subscription and side effects in both languages\" --require \"src/schema.test.ts::MANIFEST_SCHEMA accepts every fixture the validator accepts\" --require \"src/schema.test.ts::MANIFEST_SCHEMA rejects a wildcard field, a framed view, an unknown property and a bare action id\" --require \"src/schema.test.ts::MANIFEST_SCHEMA agrees with the validator on an engine range, an action reference bound and a connector path limit\" --require \"src/cli.test.ts::weft plugin check prints the Italian explanation of the Vendite manifest\""
+    "test": "node ../../scripts/run-tests.mjs --class unit --require \"src/manifest.test.ts::checkManifest explains the Vendite manifest in Italian\" --require \"src/manifest.test.ts::checkManifest rejects a wildcard field\" --require \"src/manifest.test.ts::checkManifest keeps one grant per operation\" --require \"src/manifest.test.ts::checkManifest rejects a plugin id used as a capability\" --require \"src/manifest.test.ts::checkManifest accepts a core action reference in id@version form and rejects a bare id\" --require \"src/manifest.test.ts::checkManifest explains export, contact search, a subscription and side effects in both languages\" --require \"src/schema.test.ts::MANIFEST_SCHEMA accepts every fixture the validator accepts\" --require \"src/schema.test.ts::MANIFEST_SCHEMA rejects a wildcard field, a framed view, an unknown property and a bare action id\" --require \"src/schema.test.ts::MANIFEST_SCHEMA agrees with the validator on an engine range, an action reference bound and a connector path limit\" --require \"src/cli.test.ts::weft plugin check prints the Italian explanation of the Vendite manifest\" --require \"src/cli.test.ts::weft plugin check bounds the file before reading and refuses symlink files and directories\" --require \"src/manifest.test.ts::checkManifestJson bounds UTF-8 text and nesting and refuses duplicate JSON keys\" --require \"src/manifest.test.ts::checkManifestJson does not execute proxies, accessors or inherited data\" --require \"src/schema.test.ts::manifest constraints enforces string and numeric limits in both schema and validator\" --require \"src/schema.test.ts::manifest constraints enforces array limits and explicit names in both schema and validator\" --require \"src/schema.test.ts::manifest constraints refuses conflicting identities even when object contents differ\""
   },
   "devDependencies": {
     "@types/node": "26.6.12",

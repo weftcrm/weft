@@ -2,12 +2,15 @@
 import { describe, expect, it } from "vitest";
 import { createPluginClient } from "./client.ts";
 import { createTestHarness } from "./harness.ts";
-import { PluginRpcError } from "./rpc.ts";
+import { PluginRpcError, type RpcTransport } from "./rpc.ts";
 
 describe("plugin client", () => {
   it("sends the context token on every call and refuses an action id without a version", async () => {
     const harness = createTestHarness({
-      handle: (request) => ({ method: request.method, ref: request.params.ref }),
+      handle: (request) =>
+        request.method === "actions.call"
+          ? { method: request.method, ref: request.params.ref }
+          : {},
     });
     const client = createPluginClient(harness.transport, harness.token);
     await client.readRecord("core.contact", "anna", ["name", "phone"]);
@@ -75,5 +78,205 @@ describe("test harness", () => {
       code: "failed",
       message: "The test harness rejected the call.",
     });
+  });
+});
+
+describe("bounded RPC", () => {
+  const request = (id: string, token: string, text: string) => ({
+    id,
+    token,
+    method: "actions.call" as const,
+    params: { ref: "core.contact.read@1", input: { text } },
+  });
+
+  it("admits exactly 64 KiB in each direction and refuses one byte more", async () => {
+    const harness = createTestHarness();
+    const id = "a".repeat(36);
+    const overhead = Buffer.byteLength(JSON.stringify(request(id, harness.token, "")));
+    const text = "a".repeat(65_536 - overhead);
+    const client = createPluginClient(harness.transport, harness.token);
+    await expect(client.callAction("core.contact.read@1", { text })).resolves.toEqual({});
+    await expect(
+      client.callAction("core.contact.read@1", { text: `${text}a` }),
+    ).rejects.toMatchObject({ code: "size" });
+    await expect(
+      harness.transport.send(request(id, harness.token, `${text}a`)),
+    ).rejects.toMatchObject({ code: "size" });
+    expect(harness.calls).toHaveLength(1);
+    const escaped = '\n\u0000\uD800\uDC00\uDC00"\\';
+    const escapedBytes = Buffer.byteLength(JSON.stringify(escaped)) - 2;
+    const padded = escaped + "a".repeat(65_536 - overhead - escapedBytes);
+    await expect(client.callAction("core.contact.read@1", { text: padded })).resolves.toEqual({});
+    await expect(
+      client.callAction("core.contact.read@1", { text: `${padded}a` }),
+    ).rejects.toMatchObject({ code: "size" });
+
+    const responseOverhead = Buffer.byteLength(JSON.stringify({ id, ok: true, result: "" }));
+    const response =
+      "é".repeat(Math.floor((65_536 - responseOverhead) / 2)) +
+      "a".repeat((65_536 - responseOverhead) % 2);
+    let result = response;
+    const returns = createPluginClient(
+      {
+        async send(call) {
+          return { id: call.id, ok: true, result };
+        },
+      },
+      harness.token,
+    );
+    await expect(returns.callAction("core.contact.read@1", {})).resolves.toBe(response);
+    result += "a";
+    await expect(returns.callAction("core.contact.read@1", {})).rejects.toMatchObject({
+      code: "size",
+    });
+    const largeReply = createTestHarness({ handle: () => result });
+    await expect(
+      largeReply.run((rpc) => rpc.callAction("core.contact.read@1", {})),
+    ).rejects.toMatchObject({ code: "size" });
+  });
+
+  it("applies the same operation and field rules to the client and fake core", async () => {
+    const harness = createTestHarness();
+    const client = createPluginClient(harness.transport, harness.token);
+    const fields = Array.from({ length: 64 }, (_, index) => `f${index}`);
+    await expect(client.readRecord("core.contact", "contact-1", fields)).resolves.toEqual({});
+    await expect(
+      client.readRecord("core.contact", "contact-1", [...fields, "f64"]),
+    ).rejects.toMatchObject({ code: "fields" });
+    await expect(
+      client.readRecord("core.contact", "contact-1", ["name", "name"]),
+    ).rejects.toMatchObject({ code: "fields" });
+    await expect(
+      client.writeRecord("core.contact", "create", { name: "Example" }),
+    ).resolves.toEqual({});
+    await expect(
+      client.writeRecord("core.contact", "update", { name: "Example" }, "contact-1"),
+    ).resolves.toEqual({});
+    await expect(
+      client.writeRecord("core.contact", "create", { name: "Example" }, "contact-1"),
+    ).rejects.toMatchObject({ code: "protocol" });
+    await expect(
+      client.writeRecord("core.contact", "update", { name: "Example" }),
+    ).rejects.toMatchObject({ code: "protocol" });
+    await expect(
+      client.writeRecord("core.contact", "create", { "*": "Example" }),
+    ).rejects.toMatchObject({ code: "fields" });
+    await expect(
+      harness.transport.send({
+        id: "request",
+        token: harness.token,
+        method: "records.read",
+        params: { resource: "core.contact", recordId: "contact-1", fields: ["*"] },
+      }),
+    ).rejects.toMatchObject({ code: "fields" });
+    expect(harness.calls).toHaveLength(3);
+  });
+
+  it("rejects malformed, executable or overly nested RPC values", async () => {
+    const harness = createTestHarness();
+    const client = createPluginClient(harness.transport, harness.token);
+    const nested = (depth: number) =>
+      Array.from({ length: depth }).reduce<unknown>((inner) => [inner], "end");
+    await expect(client.callAction("core.contact.read@1", { data: nested(13) })).resolves.toEqual(
+      {},
+    );
+    await expect(
+      client.callAction("core.contact.read@1", { data: nested(14) }),
+    ).rejects.toMatchObject({ code: "depth" });
+    const cycle: Record<string, unknown> = {};
+    cycle.self = cycle;
+    const trap = () => {
+      throw new Error("untrusted code ran");
+    };
+    const accessor = Object.defineProperty({}, "value", { enumerable: true, get: trap });
+    const payloads = [
+      cycle,
+      accessor,
+      { data: new Proxy({}, { ownKeys: trap }) },
+      { data: NaN },
+      { data: undefined },
+      { data: Array(3) },
+      { toJSON: trap },
+    ];
+    for (const payload of payloads) {
+      await expect(client.callAction("core.contact.read@1", payload)).rejects.toMatchObject({
+        code: "protocol",
+      });
+    }
+    const bogus = createPluginClient(
+      {
+        async send() {
+          return { id: "wrong", ok: true, result: {} };
+        },
+      },
+      harness.token,
+    );
+    await expect(bogus.callAction("core.contact.read@1", {})).rejects.toMatchObject({
+      code: "protocol",
+    });
+    const broken = createPluginClient(
+      {
+        async send() {
+          throw new Error("untrusted transport details");
+        },
+      },
+      harness.token,
+    );
+    await expect(broken.callAction("core.contact.read@1", {})).rejects.toMatchObject({
+      code: "transport",
+      message: "The RPC transport failed.",
+    });
+  });
+
+  it("bounds and signals a timed out call without reusing the call's abort signal", async () => {
+    let calls = 0;
+    let firstSignal: AbortSignal | undefined;
+    const transport: RpcTransport = {
+      async send(call, signal) {
+        if (calls++ === 0) {
+          firstSignal = signal;
+          return new Promise(() => {});
+        }
+        expect(signal?.aborted).toBe(false);
+        return { id: call.id, ok: true, result: null };
+      },
+    };
+    expect(() =>
+      createPluginClient(transport, "a".repeat(200), { timeoutMs: 30_000 }),
+    ).not.toThrow();
+    expect(() => createPluginClient(transport, "a".repeat(201))).toThrow(PluginRpcError);
+    expect(() => createPluginClient(transport, "a\u001b")).toThrow(PluginRpcError);
+    expect(() => createPluginClient(transport, "token", { timeoutMs: 30_001 })).toThrow(
+      PluginRpcError,
+    );
+    expect(() => createPluginClient(transport, "token", { timeoutMs: 0 })).toThrow(PluginRpcError);
+    const client = createPluginClient(transport, "token", { timeoutMs: 1 });
+    await expect(client.callAction("core.contact.read@1", {})).rejects.toMatchObject({
+      code: "timeout",
+    });
+    expect(firstSignal?.aborted).toBe(true);
+    await expect(client.callAction("core.contact.read@1", {})).resolves.toBe(null);
+  });
+
+  it("runs a plugin handler with a manifest checked by the shared validator", async () => {
+    const manifest = {
+      format: 2,
+      id: "com.example.plugin",
+      version: "1.0.0",
+      publisher: "example",
+      engines: { weft: "^1" },
+      requiresCapabilities: {},
+      providesCapabilities: {},
+      data: { grants: [], export: false, search: [] },
+      actions: [],
+    };
+    const harness = createTestHarness({ manifest, handle: ({ params }) => params.input });
+    expect(harness.manifest?.id).toBe("com.example.plugin");
+    await expect(
+      harness.run((client) => client.callAction("core.contact.read@1", { id: "fictional" })),
+    ).resolves.toEqual({ id: "fictional" });
+    expect(() => createTestHarness({ manifest: { ...manifest, id: "*" } })).toThrow(
+      "[pattern] manifest.id",
+    );
   });
 });

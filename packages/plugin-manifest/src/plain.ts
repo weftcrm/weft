@@ -1,79 +1,162 @@
 // SPDX-License-Identifier: MIT
 
-/**
- * Reads untrusted manifest JSON without calling accessors.
- * An accessor is refused and never invoked. An array with empty slots is
- * refused before its entries are visited, so a huge `length` costs nothing.
- */
+import { isProxy } from "node:util/types";
+import type { ManifestIssue } from "./errors.ts";
+import { MANIFEST_SCHEMA } from "./schema.ts";
 
-export type Props = Record<PropertyKey, unknown>;
+type Scalar = string | number | boolean;
+type Json = Scalar | Json[] | { [key: string]: Json };
+type Schema = {
+  readonly $ref?: "#/$defs/fieldList";
+  readonly type?: "object" | "array" | "integer" | "boolean" | "string";
+  readonly const?: Scalar;
+  readonly enum?: readonly Scalar[];
+  readonly minimum?: number;
+  readonly maximum?: number;
+  readonly minLength?: number;
+  readonly maxLength?: number;
+  readonly pattern?: string;
+  readonly minItems?: number;
+  readonly maxItems?: number;
+  readonly uniqueItems?: boolean;
+  readonly items?: Schema;
+  readonly required?: readonly string[];
+  readonly properties?: Readonly<Record<string, Schema>>;
+  readonly additionalProperties?: false | Schema;
+  readonly maxProperties?: number;
+  readonly propertyNames?: Schema;
+  readonly if?: Schema;
+  readonly then?: Schema;
+  readonly else?: Schema;
+};
 
-const ARRAY_INDEX = /^(?:0|[1-9][0-9]*)$/;
+const patterns = new Map<string, RegExp>();
 
-export function isPlainObject(value: unknown): value is Props {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+function matches(pattern: string, value: string): boolean {
+  let regex = patterns.get(pattern);
+  if (!regex) {
+    regex = new RegExp(pattern);
+    patterns.set(pattern, regex);
+  }
+  return regex.test(value);
+}
+
+function issue(code: ManifestIssue["code"], path: string): ManifestIssue {
+  return { code, path };
+}
+
+function isIssue(value: unknown): value is ManifestIssue {
+  return typeof value === "object" && value !== null && Object.hasOwn(value, "code");
+}
+
+/** Copy only validated own data properties. Accessors and proxies never run. */
+function read(value: unknown, schema: Schema, path: string): { value: Json } | ManifestIssue {
+  if (schema.$ref) return read(value, MANIFEST_SCHEMA.$defs.fieldList, path);
+  if (schema.const !== undefined && schema.const !== value) return issue("value", path);
+  if (schema.enum && !schema.enum.some((item) => item === value)) return issue("value", path);
+
+  switch (schema.type) {
+    case "string":
+      if (typeof value !== "string") return issue("type", path);
+      if (value.length < (schema.minLength ?? 0) || value.length > (schema.maxLength ?? 0)) {
+        return issue("length", path);
+      }
+      if (schema.pattern && !matches(schema.pattern, value)) return issue("pattern", path);
+      return { value };
+    case "integer":
+      if (typeof value !== "number" || !Number.isInteger(value)) return issue("type", path);
+      if (value < (schema.minimum ?? 0) || value > (schema.maximum ?? 0))
+        return issue("value", path);
+      return { value };
+    case "boolean":
+      return typeof value === "boolean" ? { value } : issue("type", path);
+    case "array":
+      return readList(value, schema, path);
+    case "object":
+      return readObject(value, schema, path);
+    default:
+      // Untyped leaves are literal or enum values.
+      return { value: value as Scalar };
+  }
+}
+
+function readList(value: unknown, schema: Schema, path: string): { value: Json[] } | ManifestIssue {
+  if (isProxy(value)) return issue("plain_value", path);
+  if (!Array.isArray(value) || Object.getPrototypeOf(value) !== Array.prototype) {
+    return issue("type", path);
+  }
+  if (value.length < (schema.minItems ?? 0) || value.length > (schema.maxItems ?? 0)) {
+    return issue("length", path);
+  }
+  if (Reflect.ownKeys(value).length !== value.length + 1) return issue("plain_value", path);
+  const items: Json[] = [];
+  const seen = new Set<string>();
+  for (let index = 0; index < value.length; index++) {
+    const itemPath = `${path}[${index}]`;
+    const descriptor = Object.getOwnPropertyDescriptor(value, index);
+    if (!descriptor || !Object.hasOwn(descriptor, "value")) return issue("plain_value", itemPath);
+    // Every array in the manifest schema declares its item schema.
+    const result = read(descriptor.value, schema.items as Schema, itemPath);
+    if (isIssue(result)) return result;
+    if (schema.uniqueItems) {
+      // Objects are copied in schema order, so reordered keys compare equally.
+      const key = JSON.stringify(result.value);
+      if (seen.has(key)) return issue("duplicate", itemPath);
+      seen.add(key);
+    }
+    items.push(result.value);
+  }
+  return { value: items };
+}
+
+function readObject(
+  value: unknown,
+  schema: Schema,
+  path: string,
+): { value: Record<string, Json> } | ManifestIssue {
+  if (isProxy(value)) return issue("plain_value", path);
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    return issue("type", path);
   const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
-}
-
-/** Own data value. A getter is not called: it has no `value`, so this returns undefined. */
-export function own(props: Props, key: string): unknown {
-  return Object.getOwnPropertyDescriptor(props, key)?.value;
-}
-
-export function allowOnly(
-  props: Props,
-  allowed: readonly string[],
-  path: string,
-  errors: string[],
-): void {
-  for (const key of Reflect.ownKeys(props)) {
-    const name = String(key);
-    if (typeof key !== "string" || !allowed.includes(key)) {
-      errors.push(`${path}.${name}: unknown property`);
-    } else if (!("value" in (Object.getOwnPropertyDescriptor(props, key) ?? {}))) {
-      errors.push(`${path}.${name}: must be a plain value, not an accessor`);
+  if (prototype !== Object.prototype && prototype !== null) return issue("plain_value", path);
+  if (schema.if) {
+    // The file grant has a different shape. The discriminator only inspects an own value.
+    const resource = Object.getOwnPropertyDescriptor(value, "resource")?.value;
+    schema = (
+      resource === schema.if.properties?.resource?.const ? schema.then : schema.else
+    ) as Schema;
+  }
+  const keys = Reflect.ownKeys(value);
+  const properties = schema.properties ?? {};
+  if (schema.maxProperties !== undefined && keys.length > schema.maxProperties) {
+    return issue("length", path);
+  }
+  for (const key of keys) {
+    if (typeof key !== "string") return issue("unknown_property", path);
+    if (schema.propertyNames) {
+      if (isIssue(read(key, schema.propertyNames, path))) return issue("capability", path);
+    } else if (!Object.hasOwn(properties, key)) {
+      return issue("unknown_property", path);
     }
   }
+  for (const key of schema.required ?? []) {
+    if (!Object.hasOwn(value, key)) return issue("required", `${path}.${key}`);
+  }
+  const result: Record<string, Json> = {};
+  const orderedKeys = schema.propertyNames ? (keys as string[]) : Object.keys(properties);
+  for (const key of orderedKeys) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+    if (!descriptor) continue;
+    const itemPath = `${path}.${key}`;
+    if (!Object.hasOwn(descriptor, "value")) return issue("plain_value", itemPath);
+    const child = Object.hasOwn(properties, key) ? properties[key] : schema.additionalProperties;
+    const item = read(descriptor.value, child as Schema, itemPath);
+    if (isIssue(item)) return item;
+    result[key] = item.value;
+  }
+  return { value: result };
 }
 
-/**
- * Entries of a plain array, read through property descriptors.
- * Returns undefined after reporting `expected` when the value is not a plain array.
- */
-export function readArray(
-  props: Props,
-  key: string,
-  expected: string,
-  path: string,
-  errors: string[],
-): unknown[] | undefined {
-  const raw = own(props, key);
-  if (!Array.isArray(raw) || Object.getPrototypeOf(raw) !== Array.prototype) {
-    errors.push(`${path}.${key}: ${expected}`);
-    return undefined;
-  }
-  const length = raw.length;
-  let indices = 0;
-  for (const name of Reflect.ownKeys(raw)) {
-    if (name === "length") continue;
-    if (typeof name === "string" && ARRAY_INDEX.test(name) && Number(name) < length) {
-      indices++;
-    } else {
-      errors.push(`${path}.${key}.${String(name)}: unknown property`);
-    }
-  }
-  if (indices !== length) {
-    errors.push(`${path}.${key}: must not have empty slots`);
-    return undefined;
-  }
-  const entries: unknown[] = [];
-  for (let index = 0; index < length; index++) {
-    const descriptor = Object.getOwnPropertyDescriptor(raw, index);
-    if (descriptor !== undefined && !("value" in descriptor)) {
-      errors.push(`${path}.${key}[${index}]: must be a plain value, not an accessor`);
-    }
-    entries.push(descriptor?.value);
-  }
-  return entries;
+export function readManifestShape(input: unknown): { value: Json } | ManifestIssue {
+  return read(input, MANIFEST_SCHEMA, "manifest");
 }

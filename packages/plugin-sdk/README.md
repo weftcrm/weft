@@ -10,9 +10,11 @@ Methods:
 - `records.write` — `create` or `update`, with the fields named in the call
 - `actions.call` — a core action named `<id>@<version>`, the same form as S03
 
-`createTestHarness` is an in-process core for tests. It issues one token and answers calls that present it. It does not install a plugin, render a view or check grants.
+The caller supplies the transport and token. Requests and replies are plain JSON, up to 64 KiB each and 16 levels below the root. The client allows 5 seconds for a call by default. Set `timeoutMs` from 1 to 30,000 ms and use the abort signal passed to `transport.send(request, signal)` to stop transport work after a timeout.
 
-The manifest schema lives in `@weft/plugin-manifest`. The view blocks live in `@weft/plugin-ui`.
+`createTestHarness({ manifest, handle })` validates an optional card with `@weft/plugin-manifest` and issues an opaque token for its fake core. Use `harness.run(handler)` to give a plugin handler a client, return data from the fake core's `handle` callback and assert the resulting value and `harness.calls`. The harness uses the same RPC message rules as the client.
+
+The view blocks live in `@weft/plugin-ui`. See the [plugin developer guide](../../docs/site/content/docs/developers/plugins.mdx).
 
 ## Licence boundary
 

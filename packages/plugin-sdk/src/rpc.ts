@@ -25,7 +25,7 @@ export type RpcResponse =
   | { readonly id: string; readonly ok: false; readonly error: RpcFailure };
 
 export interface RpcTransport {
-  send(request: RpcRequest): Promise<RpcResponse>;
+  send(request: RpcRequest, signal?: AbortSignal): Promise<RpcResponse>;
 }
 
 export class PluginRpcError extends Error {

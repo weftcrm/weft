@@ -4,29 +4,22 @@ The plugin manifest (the plugin's identity card), format 2. Weft reads the card 
 
 The card says who the plugin is, which Weft versions it supports, which capabilities it needs and provides (by name, never by plugin id), the record types it adds, the fields it reads and writes (one grant per operation, never `*`), its actions and the core actions it calls (`id@version`, the same form as S03), events, declarative views, connectors, schedules and declarative migrations.
 
-`checkManifest` refuses the whole card on any unknown property, wildcard field, second grant for the same resource and operation, or plugin id used as a capability. A parent field does not include its children: both paths have to be listed. Framed UI (`kind: "frame"`) is refused until that proof exists. Effect names are a fixed list; `payments.*` is not a name.
+The JSON Schema (`MANIFEST_SCHEMA`) defines the bounded, strict shape. `checkManifest(data)` checks that shape and requires one grant per resource and operation, plus unique action, event, line-kind, slot, connector and job identities. Explicit field paths are independent: `address` does not include `address.city`. `CAPABILITIES` is the closed registry for both capability maps. Plugin versions are release triples. Schedules use five explicit cron numbers. The checker refuses unknown properties, wildcards, control characters, framed UI and duplicate entries.
 
-This slice does not install, disable or run a plugin. It does not render views or enforce grants. Those are later slices.
+Use `checkManifestJson(text)` to check a single UTF-8 JSON card, including the byte limit, nesting limit and duplicate object keys. On success both entry points return a frozen normalized manifest and the Italian and English summaries. A refusal includes `issues` with a stable `code` and `path`. `formatManifestIssue(issue, "it")` or `"en"` localizes the message. `errors` holds the English strings.
 
 ## Explain a card
 
 From the repository root:
 
 ```sh
-pnpm --filter @weft/plugin-manifest exec node src/cli.ts plugin check fixtures/vendite.manifest.json
+node packages/plugin-manifest/src/bin.ts plugin check packages/plugin-manifest/fixtures/vendite.manifest.json
+node packages/plugin-manifest/src/bin.ts plugin check packages/plugin-manifest/fixtures/vendite.manifest.json --lang en
 ```
 
-That file is also the `weft` command (`package.json` `bin`). Inside this repository, run it with `node`, the same way the other package commands run. A package that depends on this one gets `weft` on its path.
+The same command is available as `weft plugin check <path>` when the package executable is on your path. On Linux and macOS, it reads a regular file up to 64 KiB. Use a path without symlinks or parent traversal. The Vendite example explains which contact fields it reads, which quote fields it creates, which event it emits and which capabilities it provides.
 
-On the Vendite card that command prints:
-
-```text
-Aggiunge preventivi e ordini. Legge nome e telefono dei contatti.
-```
-
-`--lang en` prints the English sentence. The same text is `checkManifest(json).summary`. The schema object is `MANIFEST_SCHEMA` (JSON Schema 2020-12). It describes each nested object, including grants, actions, events and migrations. The function is the check Weft runs. It still owns the rules a schema cannot state, such as one grant per operation. The schema does not replace it.
-
-A reference to a core action, in `actions[].calls`, is `core.contact.read@1`. The core admits the call later. This package only checks the form. It does not import the core.
+A reference to a core action, in `actions[].calls`, is `core.contact.read@1`. The check validates its form, while the core will admit the call later. See the [plugin developer guide](../../docs/site/content/docs/developers/plugins.mdx).
 
 ## Licence boundary
 

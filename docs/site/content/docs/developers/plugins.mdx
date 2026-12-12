@@ -58,41 +58,48 @@ A small valid card, for an example plugin of Bottega Esempio:
 }
 ```
 
-The check refuses the whole card on any unknown property, a wildcard field, a second grant for the same resource and operation, or a plugin id used as a capability. A parent field does not include its children: list both paths. Effect names come from a fixed list.
+The check refuses the whole card on an unknown property, control character, wildcard or duplicate. A parent field does not include its children. Each resource has one grant per operation, with its own field list. The file resource uses `scope: "own_plugin"`. Effect names come from a fixed list. The capability registry contains `sales.products`, `sales.deals`, `sales.quotes`, `sales.orders`, `tax.regime` and the fictional example `bottega.shelves`.
 
-`@weft/plugin-manifest` also exports the JSON Schema of the card (`MANIFEST_SCHEMA`) and the check itself (`checkManifest`). The check also applies rules a schema cannot state, such as one grant per operation, so the schema does not replace it.
+Use a release version such as `1.2.3` for the plugin. Capabilities and engine requirements use the numeric forms shown above. A provided capability uses a numeric version such as `1` or `1.0.0`. Action and event versions are positive integers. A schedule uses five explicit numeric fields for minute, hour, day of month, month and day of week, for example `0 16 15 6 1`.
+
+`@weft/plugin-manifest` exports the JSON Schema (`MANIFEST_SCHEMA`) and the validator (`checkManifest` for data or `checkManifestJson` for raw text). The validator applies the schema and checks uniqueness by identity, such as a resource and operation pair. It returns a frozen manifest and summaries on success, or structured issues with a stable `code` and `path`. Use `formatManifestIssue(issue, "en")` or `"it"` for display. The CLI and SDK harness use the same validator.
 
 ## `weft plugin check`
 
 The command reads a card, checks it and explains in plain words what the plugin does. It never runs the file as code.
 
-From a checkout of the Weft repository, run it from `packages/plugin-manifest`:
+From the repository root, try the Vendite card in either language:
 
 ```sh
-node src/cli.ts plugin check fixtures/vendite.manifest.json --lang en
+node packages/plugin-manifest/src/bin.ts plugin check packages/plugin-manifest/fixtures/vendite.manifest.json
+node packages/plugin-manifest/src/bin.ts plugin check packages/plugin-manifest/fixtures/vendite.manifest.json --lang en
 ```
 
-The package declares the command as `weft`, so a package that depends on `@weft/plugin-manifest` can run `weft plugin check manifest.json` once `weft` is on its path. The explanation is in Italian by default; `--lang en` gives English.
+The package also provides the `weft` executable. Once it is on your path, run `weft plugin check manifest.json`. The output is Italian by default. It describes the Vendite card's contact reads, quote creation fields, draft event and named Sales capabilities. The summary attributes the declarations to the plugin and quotes its identifiers.
 
-On the card of the Sales plugin it prints:
-
-```text
-Adds quotes and orders. Reads the name and phone of contacts.
-```
-
-The command exits with 0 when the card is valid, 1 when it is not (it prints each problem) or cannot be read, and 2 when the command itself is wrong. A card may be at most 64 KiB.
+The command exits with 0 for an accepted card, 1 for a refused or unreadable card and 2 for incorrect command usage. On Linux and macOS, it accepts a single regular UTF-8 JSON file up to 64 KiB with at most eight nested containers. Use a path without symbolic links or `..` segments. The check never opens paths named inside the manifest.
 
 ## The plugin SDK
 
 `@weft/plugin-sdk` is the kit a plugin will use to talk to Weft: a plugin is to reach the core only through its client, `createPluginClient`. The process that runs a plugin is not built yet. The client attaches to every call the context token it was given; it does not read the token and does not decide grants.
 
-Its methods:
+Its methods are `readRecord(resource, recordId, fields)`, `writeRecord(resource, op, fields, recordId?)` and `callAction(ref, input)`. Read and write calls name between 1 and 64 distinct fields. Pass a record ID for `update`. A `create` names its fields and lets the core assign the ID. Action references use `id@version`.
 
-- `records.read`: one record of one resource, with the fields named in the call;
-- `records.write`: `create` or `update`, with the fields named in the call;
-- `actions.call`: a core action, named `id@version`.
+Every request and reply is plain JSON, capped at 64 KiB in UTF-8 and 16 levels below the root. The client uses only the transport and token you supply. The default call deadline is 5,000 ms. Set `timeoutMs` when creating the client to choose a deadline from 1 to 30,000 ms. On timeout, the client rejects with code `timeout` and aborts the signal it passed to the transport. A transport should observe the signal to stop its own work.
 
-`createTestHarness` is an in-process stand-in for the core, for tests. It issues one token and answers the calls that present it. It does not install a plugin, draw a view or check grants.
+Use `createTestHarness({ manifest, handle })` to validate your card and supply replies from an in-process fake core. Pass the plugin handler to `harness.run` to run it with the same client and an explicit test token. Assert the result and inspect `harness.calls`.
+
+```ts
+import { createTestHarness, type PluginClient } from "@weft/plugin-sdk";
+
+const readName = (client: PluginClient) =>
+  client.readRecord("core.contact", "contact-1", ["name"]);
+
+const harness = createTestHarness({
+  handle: () => ({ name: "Example Contact" }),
+});
+const result = await harness.run(readName);
+```
 
 ## View blocks
 

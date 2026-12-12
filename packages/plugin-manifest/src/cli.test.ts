@@ -1,36 +1,85 @@
 // SPDX-License-Identifier: MIT
 import { spawnSync } from "node:child_process";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  truncateSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { runCli } from "./cli.ts";
+import { checkManifestJson, MAX_MANIFEST_BYTES } from "./json.ts";
 
-const ITALIAN = "Aggiunge preventivi e ordini. Legge nome e telefono dei contatti.\n";
+const FILE = "fixtures/vendite.manifest.json";
+
+function check(file: string, lang: "it" | "en" = "it", bin = "src/bin.ts") {
+  return spawnSync("node", [bin, "plugin", "check", file, "--lang", lang], {
+    encoding: "utf8",
+    timeout: 5_000,
+  });
+}
 
 describe("weft plugin check", () => {
   it("prints the Italian explanation of the Vendite manifest", () => {
-    const file = "fixtures/vendite.manifest.json";
-    expect(runCli(["plugin", "check", file])).toBe(0);
-    const run = spawnSync("node", ["src/cli.ts", "plugin", "check", file], {
-      cwd: process.cwd(),
-      encoding: "utf8",
-    });
-    expect(run.status).toBe(0);
-    expect(run.stdout).toBe(ITALIAN);
-    expect(run.stderr).toBe("");
-
-    const english = spawnSync("node", ["src/cli.ts", "plugin", "check", file, "--lang", "en"], {
-      cwd: process.cwd(),
-      encoding: "utf8",
-    });
-    expect(english.stdout).toBe("Adds quotes and orders. Reads the name and phone of contacts.\n");
+    expect(runCli(["plugin", "check", FILE])).toBe(0);
+    const result = checkManifestJson(readFileSync(FILE, "utf8"));
+    if (!result.ok) throw new Error("Vendite fixture refused");
+    for (const lang of ["it", "en"] as const) {
+      const run = check(FILE, lang);
+      expect(run.status).toBe(0);
+      expect(run.stdout).toBe(`${result.summary[lang]}\n`);
+      expect(run.stderr).toBe("");
+    }
   });
 
-  it("prints field errors and does not print a summary", () => {
-    const run = spawnSync("node", ["src/cli.ts", "plugin", "check", "src/cli.test.ts"], {
-      cwd: process.cwd(),
-      encoding: "utf8",
-    });
+  it("prints stable localized issues and does not print a summary", () => {
+    const run = check("src/cli.test.ts", "en");
     expect(run.status).toBe(1);
     expect(run.stdout).toBe("");
-    expect(run.stderr).toContain("not JSON");
+    expect(run.stderr).toBe("[json] manifest: The manifest is not JSON encoded as UTF-8.\n");
+    expect(check("src/cli.test.ts").stderr).toBe(
+      "[json] manifest: Il manifesto non è JSON in UTF-8.\n",
+    );
+    expect(runCli(["plugin", "check", FILE, "--lang", "fr"])).toBe(2);
+    expect(runCli(["plugin", "check", FILE, FILE])).toBe(2);
+  });
+
+  it("bounds the file before reading and refuses symlink files and directories", () => {
+    const dir = mkdtempSync(join(realpathSync(tmpdir()), "weft-cli-"));
+    try {
+      const file = join(dir, "vendite.json");
+      const source = readFileSync(FILE, "utf8");
+      writeFileSync(file, source.padEnd(MAX_MANIFEST_BYTES, " "));
+      expect(check(file).status).toBe(0);
+      truncateSync(file, MAX_MANIFEST_BYTES + 1);
+      expect(check(file, "en").stderr).toBe("[size] manifest: The manifest exceeds 64 KiB.\n");
+      truncateSync(file, 100 * 1024 * 1024);
+      expect(check(file, "en").status).toBe(1);
+
+      const nested = join(dir, "nested");
+      mkdirSync(nested);
+      const directLink = join(nested, "outside.json");
+      symlinkSync(file, directLink);
+      expect(check(directLink, "en").stderr).toMatch(/^\[file\]/);
+      const parentLink = join(nested, "outside");
+      symlinkSync(dir, parentLink, "dir");
+      expect(check(join(parentLink, "vendite.json"), "en").stderr).toMatch(/^\[file\]/);
+      expect(check(dir, "en").stderr).toMatch(/^\[file\]/);
+
+      writeFileSync(file, Buffer.from([0xff]));
+      expect(check(file, "en").stderr).toMatch(/^\[json\]/);
+
+      const bin = join(dir, "weft");
+      symlinkSync(resolve("src/bin.ts"), bin);
+      expect(check(FILE, "it", bin).status).toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

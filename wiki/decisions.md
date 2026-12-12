@@ -119,9 +119,15 @@ The runtime pool checks every new connection. It refuses an unexpected or switch
 
 ## A plugin card is refused as a whole
 
-**2026-12-08.** [`checkManifest`](../packages/plugin-manifest/src/validate.ts) is what `weft plugin check` runs. The package also exports a JSON Schema. An unknown property, a wildcard field, or a plugin id used as a capability name refuses the whole card in the validator. A second grant for the same resource and operation is refused only by the validator: the schema cannot state that rule. Effect names are a fixed list in [`names.ts`](../packages/plugin-manifest/src/names.ts). A parent field does not imply its children. `weft plugin check` prints the Italian or English explanation and does not load the file as code.
+**2026-12-12.** S25 uses the public plan's row and the manifest and SDK contracts already in the repository. The detailed phase 2 design referenced as §I is outside the public repository. Where the public plan leaves the contract open, we kept the smaller surface:
 
-**Reason:** a card that is partly wrong must not be treated as partly allowed. Naming each field and each effect is what a later grant check can enforce. This slice does not install a plugin or enforce those grants.
+- A capability name must occur in the closed registry in [`names.ts`](../packages/plugin-manifest/src/names.ts). The registry reserves the four Sales capabilities and `tax.regime` from the plan, plus `bottega.shelves` from the fictional example. The contract still distinguishes a plugin release triple, a capability or engine version selector and an integer action or event version. Prerelease and build suffixes on the plugin release are outside this form.
+- Wildcards are refused even in schedules. A schedule is five explicit numeric cron fields. Views and connectors remain declarations. View identity is the slot and optional line kind, while connectors and jobs each have a unique ID.
+- [`checkManifest`](../packages/plugin-manifest/src/validate.ts) shares the JSON Schema's shape and adds identity checks. One resource and operation gets one grant, and each named field stands on its own. The CLI reports one structured issue at a time, with its code and path in both languages. The summary comes from the checked, frozen card, attributes claims to the plugin and quotes declared identifiers.
+- The CLI accepts one UTF-8 JSON file, at most 64 KiB and eight containers deep. On Linux it walks open directory descriptors and on macOS it opens with the kernel flag that refuses all symlinks. Parent traversal is refused. Paths and endpoints mentioned in the card are handled as text.
+- The SDK uses the existing read, create, update and action calls with an explicit token and caller-supplied transport. A create leaves record identity to the core, while an update identifies the existing record. The wire is plain JSON with size and depth limits. The deadline rejects the call and signals the transport, which controls cancellation. The in-process harness validates an optional card and provides a fake core for the author's handler. Grants take effect in the later host.
+
+**Reason:** every boundary needs the same meaning for a declared field, permission or capability. A valid card is the input to later admission, and its explanation makes its claims visible before that step.
 
 ## A job lease is committed before the handler
 

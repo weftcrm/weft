@@ -7,7 +7,12 @@
  */
 export const SDK_NAME = "@weft/plugin-sdk" as const;
 
-export { createPluginClient, type PluginClient } from "./client.ts";
+export {
+  createPluginClient,
+  DEFAULT_RPC_TIMEOUT_MS,
+  MAX_RPC_TIMEOUT_MS,
+  type PluginClient,
+} from "./client.ts";
 export { createTestHarness, type TestHarness } from "./harness.ts";
 export {
   PluginRpcError,
@@ -18,3 +23,4 @@ export {
   type RpcResponse,
   type RpcTransport,
 } from "./rpc.ts";
+export { MAX_RPC_BYTES, MAX_RPC_DEPTH } from "./wire.ts";
