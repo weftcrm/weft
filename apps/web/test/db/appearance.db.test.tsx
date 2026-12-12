@@ -26,6 +26,7 @@ import { PRESETS, themeVariables } from "@weft/theme";
 import { hashPassword } from "better-auth/crypto";
 import { NextRequest } from "next/server";
 import type pg from "pg";
+import { isValidElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST as authPost } from "../../app/api/auth/[...all]/route";
@@ -40,6 +41,7 @@ import { POST as enrolForm } from "../../app/two-factor/enrol/route";
 import TwoFactorPage from "../../app/two-factor/page";
 import { closeBusinessPool, closeRuntimePool } from "../../lib/database";
 import { ForbiddenError } from "../../lib/visitor";
+import { RootAppearance } from "../../ui/root-appearance";
 import { fakeRequest, resetFakeRequest } from "../fake-request";
 import { expectEnds, expectHolds, expectLacks } from "../secret-matchers";
 
@@ -166,6 +168,25 @@ async function root(cookie: string | undefined): Promise<string> {
   as(cookie);
   const html = renderToStaticMarkup(await RootLayout({ children: null }));
   return /^<html[^>]*>/.exec(html)?.[0] ?? "";
+}
+
+/** What the root layout tells RootAppearance it read, for the browser holding `cookie`. */
+async function rootState(cookie: string | undefined): Promise<unknown> {
+  as(cookie);
+  const find = (node: unknown): unknown => {
+    if (Array.isArray(node)) {
+      for (const each of node) {
+        const found = find(each);
+        if (found !== undefined) return found;
+      }
+      return undefined;
+    }
+    if (!isValidElement(node)) return undefined;
+    const props = node.props as { state?: unknown; children?: unknown };
+    if (node.type === RootAppearance) return props.state;
+    return find(props.children);
+  };
+  return find(await RootLayout({ children: null }));
 }
 
 async function editor(cookie: string | undefined, query: Record<string, string> = {}) {
@@ -444,5 +465,28 @@ describe("appearance on the web", () => {
     );
     expect(await stored()).toBe("#4F5BD5 auto inter normal 6");
     expectHolds(await root(full.luca), "--theme-default-light:#4f5bd5;");
+  });
+
+  it("answers that the appearance is unavailable, never the default, when it cannot be read", async () => {
+    as(full.luca);
+    const before = await appearanceRoute();
+    expect(before.status).toBe(200);
+    expect(await rootState(full.luca)).toBe("person");
+    expect(await rootState(undefined)).toBe("visitor");
+    // The read is withdrawn, as before 0030 or when a grant is missing.
+    await admin.query("revoke execute on function weft.appearance_for() from weft_business");
+    try {
+      // A page drawn now says so, and an open page keeps what it drew.
+      expect(await rootState(full.luca)).toBe("unavailable");
+      as(full.luca);
+      const answer = await appearanceRoute();
+      expect(answer.status).toBe(503);
+      expect(answer.headers.get("cache-control")).toBe("no-store");
+      expect(await answer.json()).toEqual({ unavailable: true });
+    } finally {
+      await admin.query("grant execute on function weft.appearance_for() to weft_business");
+    }
+    as(full.luca);
+    expect((await appearanceRoute()).status).toBe(200);
   });
 });

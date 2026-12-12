@@ -48,11 +48,13 @@ import { randomBytes } from "node:crypto";
 import { request as httpRequest } from "node:http";
 import { fileURLToPath } from "node:url";
 import {
+  type APIResponse,
   type Browser,
   type BrowserContext,
   expect,
   type Locator,
   type Page,
+  type Route,
   test,
 } from "@playwright/test";
 import {
@@ -2583,9 +2585,19 @@ test.describe("appearance in a real browser", () => {
       const lucaPage = await luca.newPage();
       await signInAs(lucaPage, LUCA, people.Luca);
       await expectAt(lucaPage, /\/$/);
+      // Giulia chooses light.
+      const giulia = await browser.newContext({ baseURL: baseURL ?? ORIGIN, locale: "it-IT" });
+      const giuliaPage = await giulia.newPage();
+      await signInGiulia(giuliaPage);
+      await giuliaPage.goto("/settings");
+      const preferences = giuliaPage.getByRole("region", { name: "Colori e tastiera" });
+      await preferences.getByLabel("Chiaro").check();
+      await preferences.getByRole("button", { name: "Salva le preferenze" }).click();
+      await expectAt(giuliaPage, /\/settings\?preferences=saved#settings-preferences$/);
       const sessions = {
         marco: await marco.storageState(),
         luca: await luca.storageState(),
+        giulia: await giulia.storageState(),
       };
       const surface = async (
         who: keyof typeof sessions,
@@ -2629,6 +2641,17 @@ test.describe("appearance in a real browser", () => {
         choice: "dark",
         background: "rgb(22, 22, 26)",
       });
+      // Giulia chose light: light whatever the system says.
+      expect(await surface("giulia", "dark")).toEqual({
+        mode: "light",
+        choice: "light",
+        background: "rgb(255, 255, 255)",
+      });
+      // Back to the system's, for the tests after this one.
+      await preferences.getByLabel("Sistema").check();
+      await preferences.getByRole("button", { name: "Salva le preferenze" }).click();
+      await expectAt(giuliaPage, /\/settings\?preferences=saved#settings-preferences$/);
+      await giulia.close();
     } finally {
       await luca.close();
       await marco.close();
@@ -2780,6 +2803,156 @@ test.describe("appearance in a real browser", () => {
     } finally {
       await giulia.close();
       await luca.close();
+    }
+  });
+
+  test("a read of the appearance still on its way does not draw over a theme saved after it", async ({
+    browser,
+    baseURL,
+  }) => {
+    test.setTimeout(120_000);
+    const marco = await ownerContext(browser, baseURL);
+    try {
+      const page = await marco.newPage();
+      const errors = pageErrors(page);
+      await page.goto("/contacts");
+      await expect(page.locator("html")).toHaveAttribute("data-mode", "light");
+      // The theme to apply differs from the one in use.
+      const current = await token(page, "--accent-default");
+      const [name, next] =
+        current === themeVariables(PRESETS.warm)["--theme-default-light"]
+          ? (["Sobrio", themeVariables(PRESETS.sober)] as const)
+          : (["Caldo", themeVariables(PRESETS.warm)] as const);
+      // The read of /appearance that the next navigation makes is held once
+      // the server has answered it, with the theme in use.
+      let held: { route: Route; response: APIResponse } | undefined;
+      const answered = new Promise<void>((resolve) => {
+        void page.route(
+          (url) => url.pathname === "/appearance",
+          async (route) => {
+            if (held !== undefined) return route.continue();
+            held = { route, response: await route.fetch() };
+            resolve();
+          },
+        );
+      });
+      // Marco opens the editor from the command bar: a navigation inside the app.
+      await page.keyboard.press("ControlOrMeta+k");
+      const bar = page.getByRole("dialog", { name: "Cerca o salta" });
+      await bar.getByRole("combobox").fill("Aspetto dell'azienda");
+      await page.keyboard.press("Enter");
+      await expectAt(page, /\/settings\/appearance$/);
+      await answered;
+      // He applies the other theme while that read is still on its way.
+      await page.getByRole("button", { name }).click();
+      await page.getByRole("button", { name: "Applica…" }).click();
+      await page
+        .getByRole("dialog", { name: "Applicare il nuovo aspetto?" })
+        .getByRole("button", { name: "Applica a tutti" })
+        .click();
+      await expectAt(page, /\/settings\/appearance\?theme=applied$/);
+      await expect.poll(() => token(page, "--accent-default")).toBe(next["--theme-default-light"]);
+      // The older answer arrives now: the page keeps the theme just saved.
+      const late = held as unknown as { route: Route; response: APIResponse };
+      await late.route.fulfill({ response: late.response }).catch(() => undefined);
+      await page.waitForTimeout(500);
+      expect(await token(page, "--accent-default")).toBe(next["--theme-default-light"]);
+      expect(await token(page, "--radius-base")).toBe(next["--radius-base"]);
+      await page.unroute((url) => url.pathname === "/appearance");
+      expectNoPageErrors(errors);
+    } finally {
+      await marco.close();
+    }
+  });
+
+  test("keeps the appearance it drew when the appearance cannot be read: shortcuts stay off", async ({
+    browser,
+    baseURL,
+  }) => {
+    test.setTimeout(120_000);
+    const luca = await browser.newContext({ baseURL: baseURL ?? ORIGIN, locale: "it-IT" });
+    try {
+      const page = await luca.newPage();
+      await signInAs(page, LUCA, people.Luca);
+      await expectAt(page, /\/$/);
+      await page.goto("/settings");
+      const preferences = page.getByRole("region", { name: "Colori e tastiera" });
+      await preferences.getByLabel("Scorciatoie a un tasto").uncheck();
+      await preferences.getByRole("button", { name: "Salva le preferenze" }).click();
+      await expectAt(page, /\/settings\?preferences=saved#settings-preferences$/);
+      await expect(page.locator("html")).toHaveAttribute("data-shortcuts", "off");
+      await expect(page.locator("html")).toHaveAttribute("data-mode", "dark");
+      // The appearance read stops answering, as /appearance says when it does.
+      await page.route(
+        (url) => url.pathname === "/appearance",
+        (route) =>
+          route.fulfill({
+            status: 503,
+            contentType: "application/json",
+            body: JSON.stringify({ unavailable: true }),
+          }),
+      );
+      const read = page.waitForResponse(
+        (answer) => new URL(answer.url()).pathname === "/appearance",
+      );
+      await page.locator(".shell__menu").getByRole("link", { name: "Contatti" }).click();
+      await expectAt(page, /\/contacts$/);
+      expect((await read).status()).toBe(503);
+      await page.waitForTimeout(300);
+      await expect(page.locator("html")).toHaveAttribute("data-shortcuts", "off");
+      await expect(page.locator("html")).toHaveAttribute("data-mode", "dark");
+      await page.unroute((url) => url.pathname === "/appearance");
+
+      // On again, for the tests after this one.
+      await page.goto("/settings");
+      await preferences.getByLabel("Scorciatoie a un tasto").check();
+      await preferences.getByRole("button", { name: "Salva le preferenze" }).click();
+      await expectAt(page, /\/settings\?preferences=saved#settings-preferences$/);
+    } finally {
+      await luca.close();
+    }
+  });
+
+  test("keeps following the device for the system choice when only the script in the head is blocked", async ({
+    browser,
+    baseURL,
+  }) => {
+    test.setTimeout(120_000);
+    const marco = await ownerContext(browser, baseURL);
+    try {
+      const page = await marco.newPage();
+      const errors = pageErrors(page);
+      await page.emulateMedia({ colorScheme: "dark" });
+      // Every page arrives without the script of the head; the app's scripts run.
+      let blocked = 0;
+      await page.route(
+        (url) => url.pathname === "/contacts",
+        async (route) => {
+          if (route.request().resourceType() !== "document") return route.continue();
+          const response = await route.fetch();
+          const body = (await response.text()).replace(
+            /<script[^>]*>\(function\(\)\{var d=document\.documentElement[\s\S]*?<\/script>/,
+            () => {
+              blocked += 1;
+              return "";
+            },
+          );
+          await route.fulfill({ response, body });
+        },
+      );
+      await page.goto("/contacts");
+      expect(blocked, "the head script was removed").toBe(1);
+      await expect(page.locator("html")).toHaveAttribute("data-mode-choice", "system");
+      await expect(page.locator("html")).toHaveAttribute("data-mode", "dark");
+      // The device switches to light, then back to dark: the page follows.
+      await page.emulateMedia({ colorScheme: "light" });
+      await expect(page.locator("html")).toHaveAttribute("data-mode", "light");
+      expect(await token(page, "--bg-surface")).toBe("#fff");
+      await page.emulateMedia({ colorScheme: "dark" });
+      await expect(page.locator("html")).toHaveAttribute("data-mode", "dark");
+      expectNoPageErrors(errors);
+    } finally {
+      await marco.close();
     }
   });
 });
