@@ -1,20 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { spawn } from "node:child_process";
-import { readFile, rm } from "node:fs/promises";
+import { constants } from "node:fs";
+import { access, readFile } from "node:fs/promises";
+import { Socket } from "node:net";
 import { checkedResponse } from "@weft/plugin-sdk";
-import {
-  cleanContainer,
-  containerOptions,
-  copyArtefact,
-  DOCKER,
-  DOCKER_HOST,
-  docker,
-  ENV,
-  engineering,
-  groupLimits,
-  limitsFor,
-  verifyContainer,
-} from "./linux.ts";
+import { LAUNCHER_SOCKET } from "./launcher-protocol.ts";
+import { groupLimits } from "./linux.ts";
 import {
   CALL_TIMEOUT_MS,
   encode,
@@ -27,15 +17,34 @@ import {
 } from "./protocol.ts";
 
 async function broker(): Promise<void> {
-  const [name, mode, store, directory, digest, image, config] = process.argv.slice(2);
-  if (!name || !store || !directory || !digest || !image || !config)
-    throw new RunnerError("protocol");
-  engineering(mode);
+  const [name] = process.argv.slice(2);
   const group = (await readFile("/proc/self/cgroup", "utf8")).trim();
-  if (group !== `0::/system.slice/${name}-broker.scope`)
+  const status = await readFile("/proc/self/status", "utf8");
+  if (
+    !name ||
+    !process.getuid?.() ||
+    group !== `0::/system.slice/${name}-broker.scope` ||
+    !/^NoNewPrivs:\s+1$/m.test(status) ||
+    !["CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb"].every((key) =>
+      new RegExp(`^${key}:\\s+0+$`, "m").test(status),
+    )
+  )
     throw new RunnerError("barrier_unavailable");
-  await groupLimits(`/sys/fs/cgroup/system.slice/${name}-broker.scope`, 128, 32, 100);
-  const limits = limitsFor(JSON.parse(config));
+  for (const path of [LAUNCHER_SOCKET, "/var/run/docker.sock"]) {
+    if (
+      await access(path, constants.W_OK).then(
+        () => true,
+        () => false,
+      )
+    ) {
+      throw new RunnerError("barrier_unavailable");
+    }
+  }
+  await groupLimits(`/sys/fs/cgroup/system.slice/${name}-broker.scope`, 128, 32, 100, false);
+  const fromPlugin = new Socket({ fd: 3, readable: true, writable: false });
+  const toPlugin = new Socket({ fd: 4, readable: false, writable: true });
+  fromPlugin.on("error", () => undefined);
+  toPlugin.on("error", () => fromPlugin.destroy(new RunnerError("plugin_exited")));
   // Keep the control pipe draining even when the plugin is idle. EOF means
   // the supervisor died or stopped the work, so descendants must be reaped.
   let accept: ((value: unknown) => void) | undefined;
@@ -67,26 +76,15 @@ async function broker(): Promise<void> {
       };
     });
   }
-  const path = await copyArtefact(store, digest, directory).catch(async (error) => {
-    await rm(directory, { recursive: true, force: true });
-    throw error;
-  });
-  let attached: ReturnType<typeof spawn> | undefined;
-  let outcome = "stopped";
+  let outcome = "plugin_exited";
   try {
-    await docker(containerOptions(name, image, path, limits));
-    const child = spawn(DOCKER, [...DOCKER_HOST, "start", "-ai", name], {
-      env: ENV,
-      stdio: ["pipe", "pipe", "ignore"],
-    });
-    attached = child;
-    child.stdout.on("error", () => undefined);
-    const stop = () => child.stdout.destroy(new RunnerError("stopped"));
-    disconnected.signal.addEventListener("abort", stop, { once: true });
-    child.on("error", () => child.stdout.destroy(new RunnerError("runtime_failed")));
-    child.stdin.on("error", () => child.stdout.destroy(new RunnerError("plugin_exited")));
-    await verifyContainer(name, limits);
-    if (disconnected.signal.aborted) throw new RunnerError("stopped");
+    disconnected.signal.addEventListener(
+      "abort",
+      () => {
+        fromPlugin.destroy(new RunnerError("stopped"));
+      },
+      { once: true },
+    );
     const initial = nextControl();
     process.stdout.write(encode({ type: "ready" }));
     const start = object(await initial);
@@ -94,9 +92,9 @@ async function broker(): Promise<void> {
       throw new RunnerError("context_denied");
     }
     const token = start.token;
-    child.stdin.write(`1${encode(start)}`);
+    toPlugin.write(`1${encode(start)}`);
     let remaining = MAX_REQUESTS;
-    for await (const value of frames(child.stdout)) {
+    for await (const value of frames(fromPlugin)) {
       const message = object(value);
       if (message.token === token && message.type === "done" && Object.keys(message).length === 2) {
         outcome = "complete";
@@ -116,29 +114,16 @@ async function broker(): Promise<void> {
             timeout.addEventListener("abort", abort, { once: true });
           }),
         ]);
-        child.stdin.write(encode(checkedResponse(reply, call.id)));
+        toPlugin.write(encode(checkedResponse(reply, call.id)));
       } finally {
         if (abort) timeout.removeEventListener("abort", abort);
       }
     }
-    if (outcome !== "complete") {
-      const status = await docker(["wait", name]);
-      const oom = await docker(["inspect", "--format", "{{.State.OOMKilled}}", name]);
-      outcome =
-        oom === "true"
-          ? "memory_limit"
-          : status === "152"
-            ? "cpu_limit"
-            : status === "137"
-              ? "plugin_killed"
-              : "plugin_exited";
-    }
   } catch (error) {
     outcome = error instanceof RunnerError ? error.code : "runtime_failed";
   } finally {
-    attached?.kill("SIGKILL");
-    await cleanContainer(name);
-    await rm(directory, { recursive: true, force: true });
+    fromPlugin.destroy();
+    toPlugin.destroy();
   }
   process.stdout.write(encode({ type: "end", outcome }));
 }

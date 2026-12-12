@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { TextDecoder } from "node:util";
 import { checkedRequest, MAX_RPC_BYTES, type RpcRequest } from "@weft/plugin-sdk";
+import { RunnerError } from "./errors.ts";
+
+export { RunnerError } from "./errors.ts";
 
 export const MAX_REQUESTS = 16;
 export const CALL_TIMEOUT_MS = 1_000;
@@ -8,14 +11,6 @@ export const WORK_TIMEOUT_MS = 12_000;
 export const MAX_CONCURRENT_PLUGINS = 4;
 export const TOKEN = /^[0-9a-f]{64}$/;
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-
-export class RunnerError extends Error {
-  constructor(readonlyCode: string) {
-    super(readonlyCode);
-    this.code = readonlyCode;
-  }
-  readonly code: string;
-}
 
 const decoder = new TextDecoder("utf-8", { fatal: true });
 

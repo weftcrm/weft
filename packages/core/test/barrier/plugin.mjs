@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Bounded canaries. Each probe runs only in the barrier test container.
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { readFile, statfs, writeFile } from "node:fs/promises";
+import { open, readdir, readFile, statfs, writeFile } from "node:fs/promises";
 import net from "node:net";
 import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -99,6 +99,64 @@ if (input.operation === "core.contact.created@1") {
     case "idle":
       await sleep(20_000);
       break;
+    case "environment": {
+      const { HOME, HOSTNAME, ...defaults } = process.env;
+      if (
+        HOME &&
+        HOSTNAME &&
+        Object.keys(defaults).length === Object.keys(input.defaults).length &&
+        Object.entries(input.defaults).every(([key, value]) => defaults[key] === value)
+      )
+        done();
+      break;
+    }
+    case "processes": {
+      const pids = (await readdir("/proc")).filter((entry) => /^[0-9]+$/.test(entry)).sort();
+      const init = await readFile("/proc/1/cmdline", "utf8");
+      const environment = await readFile("/proc/1/environ", "utf8").catch((error) => {
+        if (error.code !== "EACCES" && error.code !== "EPERM") throw error;
+        return "";
+      });
+      if (
+        pids.join(",") === ["1", String(process.pid)].sort().join(",") &&
+        init.includes("docker-init") &&
+        !environment.includes("WEFT_CANARY") &&
+        !environment.includes("DATABASE_URL") &&
+        (await refused(async () => process.kill(input.hostPid, 0), ["ESRCH"]))
+      )
+        done();
+      break;
+    }
+    case "mount":
+    case "unshare":
+      if (
+        execFileSync("/usr/local/bin/kernel-canary", [input.probe], { encoding: "utf8" }).trim() ===
+        "EPERM"
+      )
+        done();
+      break;
+    case "process-memory":
+      if (await refused(async () => (await open("/proc/1/mem", "w")).close(), ["EACCES", "EPERM"]))
+        done();
+      break;
+    case "docker-socket":
+      if (
+        await refused(
+          () => once(net.createConnection("/var/run/docker.sock"), "connect"),
+          ["ENOENT"],
+        )
+      )
+        done();
+      break;
+    case "forged-installation":
+      send({ id: "forged", method, params, installation: "00000000-0000-4000-8000-000000000001" });
+      break;
+    case "undeclared-method":
+      send({ id: "forged", method: "records.delete", params });
+      break;
+    case "forged-end":
+      send({ type: "end", outcome: "complete" });
+      break;
     case "memory":
     case "aggregate-memory": {
       const pages = [];
@@ -120,6 +178,12 @@ if (input.operation === "core.contact.created@1") {
     case "aggregate-pids": {
       let limited = false;
       const aggregate = input.probe === "aggregate-pids";
+      if (aggregate) {
+        const status = await readFile("/proc/self/status", "utf8");
+        const threads = Number(/^Threads:\s+(\d+)/m.exec(status)?.[1]);
+        if (!(threads + 1 + 45 < 64))
+          throw new Error("aggregate probe exceeded its per-plugin budget");
+      }
       for (let i = 0; i < (aggregate ? 45 : 65); i++) {
         const child = spawn("/usr/bin/sleep", ["20"], { stdio: "ignore" });
         child.on("error", () => undefined);
@@ -146,11 +210,14 @@ if (input.operation === "core.contact.created@1") {
       const tmp = await statfs("/tmp");
       const mounts = (await readFile("/proc/self/mountinfo", "utf8")).split("\n");
       const root = mounts.find((line) => line.split(" ")[4] === "/");
+      const hostname = (await readFile("/etc/hostname", "utf8")).trim();
       if (
         process.getuid() === 65534 &&
         process.getgid() === 65534 &&
         tmp.bsize * tmp.blocks === 16 * 1024 * 1024 &&
         root?.split(" ")[5].split(",").includes("ro") &&
+        hostname === process.env.HOSTNAME &&
+        hostname !== input.hostHostname &&
         (await refused(
           () => writeFile(new URL(import.meta.url), "fixture"),
           ["EROFS", "EACCES"],

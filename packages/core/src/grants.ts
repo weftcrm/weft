@@ -42,7 +42,7 @@ export const PLUGIN_GRANTS: Readonly<Record<string, readonly string[]>> = {
     "function weft.plugin_context_issue(p_hash bytea, p_plugin text, p_operation text, p_target uuid, p_parent bytea, p_caller text, p_publisher text): EXECUTE",
     "function weft.plugin_context_project(p_hash bytea, p_plugin text, p_operation text, p_target uuid, p_fields text[]): EXECUTE",
     "function weft.plugin_context_release(p_hash bytea): EXECUTE",
-    "function weft.plugin_runner_person(p_token bytea, p_plugin text, p_target uuid): EXECUTE",
+    "function weft.plugin_runner_person(p_token bytea, p_plugin text, p_target uuid, p_digest text, p_publisher text, p_version text): EXECUTE",
     "function weft.plugin_data_put(p_plugin_id text, p_resource text, p_key text, p_label text, p_value jsonb): EXECUTE",
     "function weft.plugin_search(p_plugin_id text, p_prefix text): EXECUTE",
   ],

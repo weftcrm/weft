@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:net";
+import { access, readdir, readFile, writeFile } from "node:fs/promises";
+import { createConnection, createServer } from "node:net";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { promisify } from "node:util";
 import saluti from "@weft/plugin-saluti/manifest.json" with { type: "json" };
 import { asViewer } from "../../src/contacts.ts";
 import {
@@ -23,21 +25,34 @@ import {
   withCompany,
 } from "../../src/index.ts";
 import { startEngineeringPluginRunner } from "../../src/plugin-runner/index.ts";
-import { docker, GROUP } from "../../src/plugin-runner/linux.ts";
+import { LAUNCHER_SOCKET } from "../../src/plugin-runner/launcher-protocol.ts";
+import { DOCKER, DOCKER_HOST, GROUP } from "../../src/plugin-runner/linux.ts";
+import { frames } from "../../src/plugin-runner/protocol.ts";
 import { startEngineeringSupervisor } from "../../src/plugin-runner/supervisor.ts";
 import { createTestDatabase, openFullSession } from "../../src/testing.ts";
 
 const image = process.argv[2];
 const report = process.argv[3];
-if (!image || !report) throw new Error("Supply a local runtime image ID and report path");
+const store = process.argv[4];
+const brokerUid = Number(process.argv[5]);
+if (!image || !report || !store || !brokerUid)
+  throw new Error("Supply the barrier fixture configuration");
 const results: Record<string, string> = {};
-const store = await mkdtemp("/run/weft-barrier-suite-");
+const exec = promisify(execFile);
+async function privileged(command: string, args: readonly string[]) {
+  const { stdout } = await exec("/usr/bin/sudo", ["-n", command, ...args], { timeout: 5_000 });
+  return stdout.trim();
+}
+const docker = (args: readonly string[]) => privileged(DOCKER, [...DOCKER_HOST, ...args]);
+let failedCheck = "fixture_setup";
+let status = "failed";
 const artefact = await readFile(new URL("plugin.mjs", import.meta.url));
 const digest = createHash("sha256").update(artefact).digest("hex");
 await writeFile(join(store, `${digest}.mjs`), artefact);
 const config = { mode: "ci", artefactStore: store, image } as const;
 
 function expect(label: string, actual: string, wanted: string) {
+  failedCheck = label;
   results[label] = actual;
   assert.equal(actual, wanted, label);
 }
@@ -50,18 +65,44 @@ async function counter(file: string, key: string): Promise<number> {
 }
 
 try {
+  assert.notEqual(process.getuid?.(), 0);
+  const malformed = createConnection(LAUNCHER_SOCKET);
+  malformed.write(
+    JSON.stringify({ type: "run", lease: "x", digest: "../../fixture", argv: ["ps"] }) + "\n",
+  );
+  assert.deepEqual((await frames(malformed).next()).value, {
+    type: "closed",
+    outcome: "invalid_launch_request",
+  });
+  malformed.destroy();
+  results.malformed_launcher = "invalid_launch_request";
   await assert.rejects(
     () => startEngineeringSupervisor({ ...config, limits: { totalTasks: 127 } }),
     { code: "barrier_unavailable" },
   );
   results.mismatched_kernel_limit = "barrier_unavailable";
   const supervisor = await startEngineeringSupervisor(config);
+  assert.equal(
+    await docker([
+      "ps",
+      "-aq",
+      "--filter",
+      "name=weft-plugin-00000000-0000-4000-8000-000000000001",
+    ]),
+    "",
+  );
+  await assert.rejects(access(join(GROUP, `docker-${"0".repeat(64)}.scope`)), { code: "ENOENT" });
+  results.stale_lock_and_orphans = "recovered";
   const local = createServer((socket) => socket.end());
   const pending: Promise<string>[] = [];
   let live = true;
   function run(
     input: object,
-    options?: { readonly installation?: string; readonly digest?: string },
+    options?: {
+      readonly installation?: string;
+      readonly digest?: string;
+      readonly started?: () => void;
+    },
   ) {
     const operation = supervisor.run({
       token: randomBytes(32).toString("hex"),
@@ -72,6 +113,7 @@ try {
       },
       async start(emit) {
         emit(input);
+        options?.started?.();
       },
       async call(call, signal) {
         if (call.id === "slow") await sleep(2_000, undefined, { signal });
@@ -88,10 +130,55 @@ try {
     expect("seventeenth_request", await run({ probe: "flood", count: 17 }), "rate");
     expect("slow_dispatch", await run({ probe: "slow" }), "timeout");
     expect("wrong_token", await run({ probe: "token" }), "context_denied");
+    for (const probe of ["forged-installation", "undeclared-method", "forged-end"]) {
+      expect(probe, await run({ probe }), "protocol");
+    }
+
+    failedCheck = "environment";
+    const imageEnv = JSON.parse(
+      await docker(["image", "inspect", "--format", "{{json .Config.Env}}", image]),
+    ) as string[];
+    const defaults = Object.fromEntries(
+      imageEnv.map((entry) => {
+        const split = entry.indexOf("=");
+        return [entry.slice(0, split), entry.slice(split + 1)];
+      }),
+    );
+    expect("environment", await run({ probe: "environment", defaults }), "complete");
+    expect(
+      "pid_namespace_and_host_signal",
+      await run({ probe: "processes", hostPid: process.pid }),
+      "complete",
+    );
+    expect("mount_eperm", await run({ probe: "mount" }), "complete");
+    expect("unshare_eperm", await run({ probe: "unshare" }), "complete");
+    expect("proc_mem_denied", await run({ probe: "process-memory" }), "complete");
+    expect("docker_socket_enoent", await run({ probe: "docker-socket" }), "complete");
 
     const canary = join(store, "host-canary");
     await writeFile(canary, "fictional barrier fixture");
-    expect("artefact_and_filesystem", await run({ probe: "filesystem", canary }), "complete");
+    assert.equal(
+      await docker([
+        "run",
+        "--rm",
+        "--network",
+        "none",
+        "--mount",
+        `type=bind,src=${store},dst=/canary,readonly`,
+        "--entrypoint",
+        "/bin/cat",
+        image,
+        "/canary/host-canary",
+      ]),
+      "fictional barrier fixture",
+    );
+    results.filesystem_control = "readable";
+    const hostHostname = (await readFile("/etc/hostname", "utf8")).trim();
+    expect(
+      "artefact_and_filesystem",
+      await run({ probe: "filesystem", canary, hostHostname }),
+      "complete",
+    );
     assert.equal(await readFile(canary, "utf8"), "fictional barrier fixture");
     await writeFile(join(store, `${"0".repeat(64)}.mjs`), artefact);
     expect(
@@ -136,25 +223,29 @@ try {
     assert.ok(memoryStops.has(await run({ probe: "memory" })));
     assert.ok((await counter("memory.events", "oom_kill")) > oom);
     results.memory_128_mib = "oom_kill";
-    const aggregateOom = await counter("memory.events", "oom_kill");
+    const aggregateOom = await counter("memory.events.local", "oom");
     const memory = await Promise.all(
       Array.from({ length: 3 }, () => run({ probe: "aggregate-memory" })),
     );
     assert.ok(memory.some((result) => memoryStops.has(result)));
     assert.ok(memory.includes("complete"));
     assert.ok(memory.every((result) => result === "complete" || memoryStops.has(result)));
-    assert.ok((await counter("memory.events", "oom_kill")) > aggregateOom);
+    assert.ok((await counter("memory.events.local", "oom")) > aggregateOom);
     results.aggregate_memory = "oom_kill";
     const pids = await counter("pids.events", "max");
     expect("pid_64_limit", await run({ probe: "pids" }), "complete");
     assert.ok((await counter("pids.events", "max")) > pids);
     results.pids_kernel = "limit_hit";
-    const aggregatePids = await counter("pids.events", "max");
+    const pidsCounter = await access(join(GROUP, "pids.events.local")).then(
+      () => "pids.events.local",
+      () => "pids.events",
+    );
+    const aggregatePids = await counter(pidsCounter, "max");
     assert.deepEqual(
       await Promise.all(Array.from({ length: 3 }, () => run({ probe: "aggregate-pids" }))),
       ["complete", "complete", "complete"],
     );
-    assert.ok((await counter("pids.events", "max")) > aggregatePids);
+    assert.ok((await counter(pidsCounter, "max")) > aggregatePids);
     results.aggregate_pids = "limit_hit";
 
     expect("detached_child_on_exit", await run({ probe: "descendant" }), "complete");
@@ -177,6 +268,51 @@ try {
     }
     assert.ok((await counter("cpu.stat", "nr_throttled")) > throttled);
     results.aggregate_cpu = "throttled";
+
+    failedCheck = "broker_privileges_and_crash";
+    const started = Promise.withResolvers<void>();
+    const crashed = run({ probe: "idle" }, { started: started.resolve });
+    await Promise.race([
+      started.promise,
+      crashed.then((outcome) => {
+        throw new Error(outcome);
+      }),
+    ]);
+    const scopes = (await readdir("/sys/fs/cgroup/system.slice")).filter((name) =>
+      /^weft-plugin-[0-9a-f-]+-broker\.scope$/.test(name),
+    );
+    assert.equal(scopes.length, 1);
+    const pid = (
+      await readFile(`/sys/fs/cgroup/system.slice/${scopes[0]}/cgroup.procs`, "utf8")
+    ).trim();
+    assert.match(pid, /^[1-9][0-9]*$/);
+    const identity = await readFile(`/proc/${pid}/status`, "utf8");
+    assert.match(
+      identity,
+      new RegExp(`^Uid:\\s+${brokerUid}\\s+${brokerUid}\\s+${brokerUid}\\s+${brokerUid}$`, "m"),
+    );
+    for (const key of ["CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb"]) {
+      assert.match(identity, new RegExp(`^${key}:\\s+0+$`, "m"));
+    }
+    await privileged("/usr/bin/setpriv", [
+      "--reuid",
+      String(brokerUid),
+      "--regid",
+      String(brokerUid),
+      "--clear-groups",
+      "/bin/sh",
+      "-c",
+      "test ! -w /var/run/docker.sock && test ! -w /run/weft-plugin-launcher.sock",
+    ]);
+    results.broker_uid_capabilities_sockets = "unprivileged_no_caps_no_sockets";
+    await privileged("/bin/kill", ["-KILL", pid]);
+    expect("broker_crash", await crashed, "broker_failed");
+    assert.ok(!(await readdir(GROUP)).some((entry) => entry.endsWith(".scope")));
+
+    const startedAt = performance.now();
+    expect("wall_deadline", await run({ probe: "idle" }), "wall_timeout");
+    assert.ok(performance.now() - startedAt >= 11_900);
+    assert.ok(!(await readdir(GROUP)).some((entry) => entry.endsWith(".scope")));
 
     const revoked = run({ probe: "idle" });
     await sleep(500);
@@ -324,7 +460,10 @@ try {
   } finally {
     await db.drop();
   }
+  status = "passed";
 } finally {
-  await writeFile(report, `${JSON.stringify(results, null, 2)}\n`);
-  await rm(store, { recursive: true, force: true });
+  await writeFile(
+    report,
+    `${JSON.stringify({ status, failed_check: status === "failed" ? failedCheck : null, results }, null, 2)}\n`,
+  );
 }

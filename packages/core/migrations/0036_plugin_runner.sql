@@ -22,37 +22,58 @@ create policy plugin_event_contexts_tenant on weft.plugin_event_contexts
   using (company_id = weft.current_company_id())
   with check (company_id = weft.current_company_id());
 
+alter table weft.plugin_contexts add column runner_digest text
+  check (runner_digest ~ '^[0-9a-f]{64}$');
+
 create function weft.plugin_runner_person(
-  p_token bytea, p_plugin text, p_target uuid
+  p_token bytea, p_plugin text, p_target uuid, p_digest text, p_publisher text, p_version text
 ) returns table (installation uuid, publisher text, version text)
-  language sql volatile security definer set search_path = ''
+  language plpgsql volatile security definer set search_path = ''
   as $$
-    select p.id, p.manifest->>'publisher', p.manifest->>'version'
-      from weft.plugins p
+  declare
+    card weft.plugins%rowtype;
+    ctx weft.plugin_contexts%rowtype;
+  begin
+    if p_digest is null or p_digest !~ '^[0-9a-f]{64}$' then return; end if;
+    select p.* into card from weft.plugins p
      where p.plugin_id = p_plugin and p.state = 'enabled'
-       and (weft.plugin_context_for(p_token, weft.require_full_person(), p_plugin,
-           'core.contact.read@1', p_target, pg_catalog.clock_timestamp())).id is not null
+       and p.manifest->>'publisher' = p_publisher and p.manifest->>'version' = p_version
+     for share;
+    if not found then return; end if;
+    ctx := weft.plugin_context_for(p_token, weft.require_full_person(), p_plugin,
+      'core.contact.read@1', p_target, pg_catalog.clock_timestamp());
+    if ctx.id is null or ctx.expires_at <= pg_catalog.clock_timestamp() then return; end if;
+    if ctx.runner_digest is null then
+      update weft.plugin_contexts as saved set runner_digest = p_digest
+       where saved.id = ctx.id and (saved.runner_digest is null or saved.runner_digest = p_digest)
+         and saved.expires_at > pg_catalog.clock_timestamp();
+      if not found then return; end if;
+    elsif ctx.runner_digest <> p_digest then
+      return;
+    end if;
+    return query select card.id, p_publisher, p_version;
+  end
   $$;
-revoke all on function weft.plugin_runner_person(bytea, text, uuid) from public;
-grant execute on function weft.plugin_runner_person(bytea, text, uuid) to weft_business;
+revoke all on function weft.plugin_runner_person(bytea, text, uuid, text, text, text) from public;
+grant execute on function weft.plugin_runner_person(bytea, text, uuid, text, text, text) to weft_business;
 
 create function weft.plugin_event_context_issue(
   p_installation uuid, p_fact uuid, p_token bytea, p_digest text, p_publisher text, p_version text
-) returns boolean
+) returns text
   language plpgsql volatile security definer set search_path = ''
   as $$
   declare
     card weft.plugins%rowtype;
   begin
     if pg_catalog.octet_length(p_token) is distinct from 32
-       or p_digest is null or p_digest !~ '^[0-9a-f]{64}$' then return false; end if;
+       or p_digest is null or p_digest !~ '^[0-9a-f]{64}$' then return 'denied'; end if;
     select p.* into card from weft.plugins p
       where p.id = p_installation and p.manifest->>'publisher' = p_publisher
         and p.manifest->>'version' = p_version
       for share;
     if not found or not exists (
       select from weft.plugin_event_for(p_fact) e where e.installation_id = card.id
-    ) then return false; end if;
+    ) then return 'denied'; end if;
     insert into weft.plugin_event_contexts as c
       (company_id, installation, token_hash, code_digest, revision, enabled_order, fact, expires_at)
     values (card.company_id, card.id, p_token, p_digest, card.context_revision,
@@ -62,7 +83,7 @@ create function weft.plugin_event_context_issue(
           revision = excluded.revision, enabled_order = excluded.enabled_order,
           fact = excluded.fact, expires_at = excluded.expires_at, consumed = false
       where c.expires_at <= pg_catalog.clock_timestamp() or c.revision <> excluded.revision;
-    return found;
+    return case when found then 'issued' else 'busy' end;
   end
   $$;
 revoke all on function weft.plugin_event_context_issue(uuid, uuid, bytea, text, text, text) from public;
@@ -148,8 +169,8 @@ create policy plugin_write_receipts_tenant on weft.plugin_write_receipts
   using (company_id = weft.current_company_id())
   with check (company_id = weft.current_company_id());
 
-insert into weft_meta.actions (action_id, action_version, target_kind, allow_system)
-values ('core.plugin.data.created', 1, 'plugin', array['plugin_runner']);
+insert into weft_meta.actions (action_id, action_version, target_kind, allow_system, keep_days)
+values ('core.plugin.data.created', 1, 'plugin', array['plugin_runner'], 365);
 
 -- The only S29 mutation creates a declared record for the event installation.
 -- The receipt, record and S04 fact all commit together. Scalar values keep
@@ -200,7 +221,9 @@ create function weft.plugin_event_create_record(
     perform weft.open_action_attempt(call_id, 'system', 'plugin_runner', 'cli',
       'core.plugin.data.created', 1, 'plugin', ctx.installation, 'plugin_runner', 30);
     perform weft.write_action_fact(call_id, 'succeeded', 'system', 'plugin_runner', 'cli',
-      'core.plugin.data.created', 1, 'plugin', ctx.installation, null);
+      'core.plugin.data.created', 1, 'plugin', ctx.installation,
+      pg_catalog.jsonb_build_object('installation', ctx.installation, 'acting_for_user', null,
+        'fact', ctx.fact, 'resource', p_resource, 'record_key', p_record_key));
     perform weft.close_attempt_row(call_id);
     return 'saved';
   end

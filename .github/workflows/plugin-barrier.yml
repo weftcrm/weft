@@ -47,10 +47,34 @@ jobs:
           sudo systemctl start weftplugins.slice
           runtime=node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8
           docker pull "$runtime"
-          image=$(docker image inspect --format '{{.Id}}' "$runtime")
-          sudo env DATABASE_URL=postgres://postgres@127.0.0.1:5432/postgres \
-            "$(command -v node)" packages/core/test/barrier/run.ts "$image" \
-            "$RUNNER_TEMP/weft-plugin-barrier.json"
+          stage=$(mktemp -d)
+          gcc -Wall -Wextra -Werror -static packages/core/test/barrier/kernel-canary.c -o "$stage/kernel-canary"
+          printf 'FROM %s\nCOPY kernel-canary /usr/local/bin/kernel-canary\n' "$runtime" >"$stage/Dockerfile"
+          docker build --network none -t weft-barrier-fixture "$stage"
+          image=$(docker image inspect --format '{{.Id}}' weft-barrier-fixture)
+          node_bin=$(command -v node)
+          sudo useradd --system --user-group --no-create-home weft-broker
+          uid=$(id -u)
+          gid=$(id -g)
+          broker_uid=$(id -u weft-broker)
+          broker_gid=$(id -g weft-broker)
+          store=/run/weft-barrier-ci
+          sudo install -d -m 755 -o "$uid" -g "$gid" "$store"
+          sudo touch /run/weft-plugin-launcher.lock
+          sudo install -d "/sys/fs/cgroup/weftplugins.slice/docker-$(printf '%064d' 0).scope"
+          docker create --name weft-plugin-00000000-0000-4000-8000-000000000001 "$image" >/dev/null
+          sudo systemd-run --quiet --unit=weft-plugin-launcher --working-directory="$GITHUB_WORKSPACE" \
+            /usr/bin/flock --nonblock --no-fork /run/weft-plugin-launcher.lock \
+            "$node_bin" packages/core/src/plugin-runner/launcher.ts ci "$store" "$image" "$gid" "$broker_uid" "$broker_gid"
+          trap 'sudo systemctl stop weft-plugin-launcher' EXIT
+          for attempt in $(seq 1 50); do
+            test -S /run/weft-plugin-launcher.sock && break
+            sleep 0.1
+          done
+          sudo env DATABASE_URL=postgres://postgres@127.0.0.1:5432/postgres WEFT_CANARY=fictional \
+            /usr/bin/setpriv --reuid "$uid" --regid "$gid" --clear-groups \
+            "$node_bin" packages/core/test/barrier/run.ts "$image" \
+            "$RUNNER_TEMP/weft-plugin-barrier.json" "$store" "$broker_uid"
       - name: Upload stable barrier results
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

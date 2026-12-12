@@ -2,10 +2,10 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { access, open, readFile, statfs, writeFile } from "node:fs/promises";
+import { access, open, readdir, readFile, rmdir, statfs, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { RunnerError } from "./protocol.ts";
+import { RunnerError } from "./errors.ts";
 
 const exec = promisify(execFile);
 export const ENV = { PATH: "/usr/bin:/bin", LANG: "C" };
@@ -14,6 +14,7 @@ export const DOCKER_HOST = ["--host", "unix:///var/run/docker.sock"];
 export const SLICE = "weftplugins.slice";
 export const GROUP = `/sys/fs/cgroup/${SLICE}`;
 export const DIGEST = /^[0-9a-f]{64}$/;
+export const NAME = /^weft-plugin-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const MAX_ARTEFACT = 1024 * 1024;
 const MIB = 1024 * 1024;
 
@@ -31,6 +32,13 @@ export const DEFAULT_LIMITS = Object.freeze({
 export type Limits = Readonly<Record<keyof typeof DEFAULT_LIMITS, number>>;
 
 export function limitsFor(config: Partial<Limits> = {}): Limits {
+  if (
+    !config ||
+    typeof config !== "object" ||
+    Object.keys(config).some((key) => !Object.hasOwn(DEFAULT_LIMITS, key))
+  ) {
+    throw new RunnerError("invalid_limits");
+  }
   const limits = { ...DEFAULT_LIMITS, ...config };
   for (const [key, maximum] of Object.entries(DEFAULT_LIMITS)) {
     const value = limits[key as keyof Limits];
@@ -68,7 +76,13 @@ async function file(group: string, name: string): Promise<string> {
   return (await readFile(join(group, name), "utf8")).trim();
 }
 
-export async function groupLimits(group: string, memory: number, tasks: number, cpu: number) {
+export async function groupLimits(
+  group: string,
+  memory: number,
+  tasks: number,
+  cpu: number,
+  requireKill = true,
+) {
   const [quota, period] = (await file(group, "cpu.max")).split(" ").map(Number);
   if (
     !quota ||
@@ -79,7 +93,7 @@ export async function groupLimits(group: string, memory: number, tasks: number, 
     (await file(group, "pids.max")) !== String(tasks)
   )
     throw new RunnerError("barrier_unavailable");
-  await access(join(group, "cgroup.kill"), constants.W_OK);
+  if (requireKill) await access(join(group, "cgroup.kill"), constants.W_OK);
 }
 
 export async function probe(limits: Limits, image: string): Promise<void> {
@@ -219,6 +233,21 @@ export async function verifyContainer(name: string, limits: Limits): Promise<voi
         !/^Uid:\s+65534\s+65534\s+65534\s+65534$/m.test(status)
       )
         break;
+      const host = JSON.parse(await docker(["inspect", "--format", "{{json .HostConfig}}", name]));
+      const settings = await file(`/proc/${pid}`, "limits");
+      const temp = await statfs(`/proc/${pid}/root/tmp`);
+      if (
+        host.NetworkMode !== "none" ||
+        host.ReadonlyRootfs !== true ||
+        !new RegExp(
+          `^Max cpu time\\s+${limits.cpuSoftSeconds}\\s+${limits.cpuHardSeconds}\\s+seconds$`,
+          "m",
+        ).test(settings) ||
+        !/^Max open files\s+64\s+64\s+files$/m.test(settings) ||
+        temp.type !== 0x01021994 ||
+        temp.bsize * temp.blocks !== limits.tmpMiB * MIB
+      )
+        break;
       await groupLimits(join(GROUP, scope), limits.memoryMiB, limits.tasks, limits.cpuPercent);
       await groupLimits(GROUP, limits.totalMemoryMiB, limits.totalTasks, limits.totalCpuPercent);
       return;
@@ -247,6 +276,7 @@ function goneGroup(error: unknown): boolean {
 }
 
 export async function cleanContainer(name: string): Promise<void> {
+  if (!NAME.test(name)) throw new RunnerError("cleanup_failed");
   const id = await docker(["ps", "-aq", "--no-trunc", "--filter", `name=^/?${name}$`]);
   if (!id) return;
   if (!DIGEST.test(id)) throw new RunnerError("cleanup_failed");
@@ -263,4 +293,31 @@ export async function cleanContainer(name: string): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
   throw new RunnerError("cleanup_failed");
+}
+
+export async function sweepOrphans(): Promise<void> {
+  const containers = await docker([
+    "ps",
+    "-a",
+    "--format",
+    "{{.Names}}",
+    "--filter",
+    "name=weft-plugin-",
+  ]);
+  for (const name of containers.split("\n").filter((name) => NAME.test(name))) {
+    await killGroup(`/sys/fs/cgroup/system.slice/${name}-broker.scope`);
+    await cleanContainer(name);
+  }
+  for (const entry of await readdir(GROUP)) {
+    if (!/^docker-[0-9a-f]{64}\.scope$/.test(entry)) continue;
+    const scope = join(GROUP, entry);
+    try {
+      if (!(await file(scope, "cgroup.events")).includes("populated 0")) {
+        await killGroup(scope);
+      }
+      await rmdir(scope);
+    } catch (error) {
+      if (!goneGroup(error)) throw error;
+    }
+  }
 }

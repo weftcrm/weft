@@ -57,7 +57,12 @@ export async function startEngineeringPluginRunner(
   }
   const supervisor = await startEngineeringSupervisor(config);
 
-  async function personCard(target: PluginContextTarget, digest: Buffer, signal: AbortSignal) {
+  async function personCard(
+    target: PluginContextTarget,
+    bearerHash: Buffer,
+    card: EngineeringArtefact,
+    signal: AbortSignal,
+  ) {
     try {
       return await asViewer(pools.business, target.companyId, target.actor, async (client) => {
         await bounded(client, signal);
@@ -65,10 +70,13 @@ export async function startEngineeringPluginRunner(
           installation: string;
           publisher: string;
           version: string;
-        }>("select * from weft.plugin_runner_person($1, $2, $3)", [
-          digest,
+        }>("select * from weft.plugin_runner_person($1, $2, $3, $4, $5, $6)", [
+          bearerHash,
           target.pluginId,
           target.targetId,
+          card.digest,
+          card.publisher,
+          card.version,
         ]);
         signal.throwIfAborted();
         return result.rows[0];
@@ -110,10 +118,10 @@ export async function startEngineeringPluginRunner(
       )
         return "context_denied";
       const bearerHash = hash(token);
-      const installed = await personCard(target, bearerHash, AbortSignal.timeout(1_000));
+      const installed = await personCard(target, bearerHash, card, AbortSignal.timeout(1_000));
       if (!installed || !sameCard(card, installed)) return "context_denied";
       const current = async (signal: AbortSignal): Promise<boolean> => {
-        const live = await personCard(target, bearerHash, signal);
+        const live = await personCard(target, bearerHash, card, signal);
         return (
           live !== undefined && live.installation === installed.installation && sameCard(card, live)
         );
@@ -155,13 +163,14 @@ export async function startEngineeringPluginRunner(
         if (!card) continue;
         const token = randomBytes(32).toString("hex");
         const args = [entry.installation_id, hash(token), card.digest] as const;
-        const issued = await eventQuery<boolean>(
+        const admission = await eventQuery<"issued" | "busy" | "denied">(
           company,
           "select weft.plugin_event_context_issue($1,$4,$2,$3,$5,$6) as result",
           [...args, fact, card.publisher, card.version],
           AbortSignal.timeout(1_000),
         );
-        if (!issued) continue;
+        if (admission === "busy") outcomes.push({ plugin: entry.plugin_id, outcome: "busy" });
+        if (admission !== "issued") continue;
         const current = async (signal: AbortSignal) =>
           (await eventQuery<boolean>(
             company,
@@ -234,7 +243,9 @@ export async function startEngineeringPluginRunner(
             "select weft.plugin_event_context_release($1,$2) as result",
             args.slice(0, 2),
             AbortSignal.timeout(1_000),
-          );
+          ).catch(() => {
+            console.error("weft plugin runner: event context release failed");
+          });
         }
         outcomes.push({ plugin: entry.plugin_id, outcome });
       }

@@ -1710,6 +1710,7 @@ const CORE = createActionRegistry([
     version: 1,
     target: "plugin",
     allow: { system: ["plugin_runner"] },
+    content: { keepDays: 365 },
     undo: { kind: "none", reason: "Plugin data is managed by its installation." },
     async run() {
       throw new Error("use the plugin runner entry point");

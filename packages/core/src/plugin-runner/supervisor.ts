@@ -1,21 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, rm, rmdir } from "node:fs/promises";
+import { createConnection, type Socket } from "node:net";
 import { isAbsolute } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
 import type { RpcRequest, RpcResponse } from "@weft/plugin-sdk";
-import {
-  cleanContainer,
-  DIGEST,
-  ENV,
-  engineering,
-  killGroup,
-  type Limits,
-  limitsFor,
-  probe,
-} from "./linux.ts";
+import { LAUNCHER_SOCKET, type LaunchRequest } from "./launcher-protocol.ts";
+import { DIGEST, engineering, type Limits, limitsFor } from "./linux.ts";
 import {
   CALL_TIMEOUT_MS,
   encode,
@@ -46,152 +35,129 @@ export interface EngineeringRunnerConfig {
   readonly limits?: Partial<Limits>;
 }
 
-const LOCK = "/run/weft-plugin-runner";
-const BROKER = fileURLToPath(new URL("broker.ts", import.meta.url));
+export function connectLauncher(request: LaunchRequest): Socket {
+  const socket = createConnection({ path: LAUNCHER_SOCKET, allowHalfOpen: true });
+  socket.on("error", () => undefined);
+  socket.write(encode(request));
+  return socket;
+}
 
 export async function startEngineeringSupervisor(config: EngineeringRunnerConfig) {
   engineering(config.mode);
   if (!isAbsolute(config.artefactStore)) throw new RunnerError("invalid_artefact");
   const limits = limitsFor(config.limits);
-  await probe(limits, config.image);
-  await mkdir(LOCK, { mode: 0o700 }).catch(() => {
-    throw new RunnerError("runner_busy");
-  });
+  const control = connectLauncher({ type: "open", image: config.image, limits });
+  const controlFrames = frames(control);
+  let token: string;
+  try {
+    const initial = object((await controlFrames.next()).value);
+    if (initial.type === "closed" && typeof initial.outcome === "string") {
+      throw new RunnerError(initial.outcome);
+    }
+    if (
+      initial.type !== "lease" ||
+      typeof initial.token !== "string" ||
+      !TOKEN.test(initial.token)
+    ) {
+      throw new RunnerError("barrier_unavailable");
+    }
+    token = initial.token;
+  } catch (error) {
+    control.destroy();
+    throw error instanceof RunnerError ? error : new RunnerError("barrier_unavailable");
+  }
+
   const active = new Map<string, { abort: AbortController; done: Promise<string> }>();
   let closed = false;
   let unhealthy = false;
 
   async function supervise(work: SupervisedWork, stop: AbortSignal): Promise<string> {
-    const name = `weft-plugin-${randomUUID()}`;
     const deadline = AbortSignal.timeout(WORK_TIMEOUT_MS);
     const signal = AbortSignal.any([stop, deadline, ...(work.signal ? [work.signal] : [])]);
     if (signal.aborted || !(await work.current(signal))) return "context_denied";
     if (signal.aborted) return "stopped";
-    const directory = await mkdtemp("/run/weft-plugin-");
-    const broker = spawn(
-      "/usr/bin/systemd-run",
-      [
-        "--scope",
-        "--quiet",
-        "--collect",
-        `--unit=${name}-broker`,
-        "--property=CPUQuota=100%",
-        "--property=MemoryMax=128M",
-        "--property=MemorySwapMax=0",
-        "--property=TasksMax=32",
-        process.execPath,
-        BROKER,
-        name,
-        config.mode,
-        config.artefactStore,
-        directory,
-        work.digest,
-        config.image,
-        JSON.stringify(limits),
-      ],
-      { env: ENV, stdio: ["pipe", "pipe", "ignore"] },
-    );
-    const exited = new Promise<void>((resolve) => broker.once("close", () => resolve()));
-    broker.stdout.on("error", () => undefined);
-    broker.on("error", () => broker.stdout.destroy(new RunnerError("broker_failed")));
-    broker.stdin.on("error", () => broker.stdout.destroy(new RunnerError("broker_failed")));
+    const channel = connectLauncher({
+      type: "run",
+      lease: token,
+      installation: work.installation,
+      digest: work.digest,
+    });
     const finish = new AbortController();
     const end = AbortSignal.any([signal, finish.signal]);
-    const terminate = () => {
-      broker.stdout.destroy(new RunnerError(deadline.aborted ? "wall_timeout" : "stopped"));
-      // Allow the broker to clean up on EOF. The supervisor kills its scope if
-      // the broker has failed or cannot finish.
-      broker.stdin.end();
-    };
-    signal.addEventListener("abort", terminate, { once: true });
+    let forced: string | undefined;
+    function terminate(code: string) {
+      forced ??= code;
+      channel.end();
+    }
+    const onAbort = () => terminate(deadline.aborted ? "wall_timeout" : "stopped");
+    signal.addEventListener("abort", onAbort, { once: true });
     const revoke = (async () => {
       try {
-        while (!end.aborted) {
+        while (!end.aborted && !forced) {
           await sleep(100, undefined, { signal: end });
           if (!(await work.current(end))) {
-            broker.stdout.destroy(new RunnerError("context_denied"));
+            terminate("context_denied");
             return;
           }
         }
       } catch {
-        if (!end.aborted) broker.stdout.destroy(new RunnerError("dispatch_failed"));
+        if (!end.aborted) terminate("dispatch_failed");
       }
     })();
     let outcome = "broker_failed";
     try {
       let ready = false;
-      for await (const value of frames(broker.stdout)) {
+      for await (const value of frames(channel)) {
         const message = object(value);
-        if (message.type === "ready" && !ready) {
-          await work.start((input) => {
-            end.throwIfAborted();
-            if (ready) throw new RunnerError("protocol");
-            broker.stdin.write(encode({ type: "start", token: work.token, input }));
-            ready = true;
-          }, end);
-          if (!ready) throw new RunnerError("context_denied");
-        } else if (typeof message.method === "string" && ready) {
-          const call = request(value, work.token);
-          const callSignal = AbortSignal.any([end, AbortSignal.timeout(CALL_TIMEOUT_MS)]);
-          // The broker owns the deadline. Deliver only results still inside it.
-          const reply = await Promise.race([
-            work.call(call, callSignal),
-            sleep(CALL_TIMEOUT_MS, undefined, { ref: false }).then(() => {
-              throw new RunnerError("timeout");
-            }),
-          ]).catch((error: unknown) => {
+        if (message.type === "closed" && typeof message.outcome === "string") {
+          if (message.outcome === "cleanup_failed") {
+            unhealthy = true;
+            return message.outcome;
+          }
+          if (forced) return forced;
+          return message.outcome === "closed" ? outcome : message.outcome;
+        }
+        if (forced) continue;
+        try {
+          if (message.type === "ready" && !ready) {
+            await work.start((input) => {
+              end.throwIfAborted();
+              if (ready) throw new RunnerError("protocol");
+              channel.write(encode({ type: "start", token: work.token, input }));
+              ready = true;
+            }, end);
+            if (!ready) throw new RunnerError("context_denied");
+          } else if (typeof message.method === "string" && ready) {
+            const call = request(value, work.token);
+            const callSignal = AbortSignal.any([end, AbortSignal.timeout(CALL_TIMEOUT_MS)]);
+            const reply = await Promise.race([
+              work.call(call, callSignal),
+              sleep(CALL_TIMEOUT_MS, undefined, { ref: false }).then(() => {
+                throw new RunnerError("timeout");
+              }),
+            ]).catch((error: unknown) => {
+              if (callSignal.aborted && !end.aborted) throw new RunnerError("timeout");
+              throw error;
+            });
             if (callSignal.aborted && !end.aborted) throw new RunnerError("timeout");
-            throw error;
-          });
-          if (callSignal.aborted && !end.aborted) throw new RunnerError("timeout");
-          end.throwIfAborted();
-          broker.stdin.write(encode(reply));
-        } else if (message.type === "end" && typeof message.outcome === "string") {
-          outcome = message.outcome;
-          break;
-        } else {
-          throw new RunnerError("protocol");
+            end.throwIfAborted();
+            if (!forced) channel.write(encode(reply));
+          } else if (message.type === "end" && typeof message.outcome === "string") {
+            outcome = message.outcome;
+          } else {
+            throw new RunnerError("protocol");
+          }
+        } catch (error) {
+          terminate(error instanceof RunnerError ? error.code : "dispatch_failed");
         }
       }
-    } catch (error) {
-      outcome =
-        error instanceof RunnerError
-          ? error.code
-          : deadline.aborted
-            ? "wall_timeout"
-            : signal.aborted
-              ? "stopped"
-              : (error as Error)?.name === "TimeoutError"
-                ? "timeout"
-                : "dispatch_failed";
+      return forced ?? "broker_failed";
     } finally {
       finish.abort();
-      signal.removeEventListener("abort", terminate);
-      broker.stdin.end();
-      const brokerClosed = await Promise.race([
-        exited.then(() => true),
-        sleep(1_500, false, { ref: false }),
-      ]);
-      if (!brokerClosed) {
-        broker.kill("SIGKILL");
-        try {
-          await killGroup(`/sys/fs/cgroup/system.slice/${name}-broker.scope`);
-        } catch {
-          unhealthy = true;
-          outcome = "cleanup_failed";
-        }
-      }
-      await exited;
-      try {
-        await cleanContainer(name);
-        await rm(directory, { recursive: true, force: true });
-      } catch {
-        unhealthy = true;
-        outcome = "cleanup_failed";
-      }
+      signal.removeEventListener("abort", onAbort);
+      channel.destroy();
       void revoke;
     }
-    return outcome;
   }
 
   return {
@@ -216,7 +182,9 @@ export async function startEngineeringSupervisor(config: EngineeringRunnerConfig
       const running = [...active.values()];
       for (const { abort } of running) abort.abort();
       await Promise.all(running.map(({ done }) => done));
-      if (!unhealthy) await rmdir(LOCK);
+      control.end();
+      await controlFrames.next().catch(() => undefined);
+      control.destroy();
     },
   };
 }
