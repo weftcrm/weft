@@ -52,46 +52,20 @@ clean_docker() {
   return "$failed"
 }
 
-pull_owned() {
-  local answer image acquired rc=0
+ensure_input_image() {
+  local answer rc=0
   answer=$(short_d image inspect --format '{{.Id}}' "$1" 2>&1) || rc=$?
   if [ "$rc" = 0 ]; then return; fi
   [ "$rc" = 1 ] && [[ "$answer" == *'No such image'* ]] || fail image_inspect_failed
-  answer=$(d pull "$1" 2>&1) || fail image_pull_failed
-  # Another pull can beat us between inspect and pull. Only a download that
-  # Docker reports as new here can claim an image for cleanup.
-  [[ "$answer" == *'Status: Downloaded newer image for '* ]] || return 0
-  answer=$(short_d image inspect --format '{{.Id}}|{{json .Metadata.LastTagTime}}' "$1") || fail image_inspect_failed
-  IFS='|' read -r image acquired <<<"$answer"
-  [[ "$image" =~ ^sha256:[a-f0-9]{64}$ ]] && [ -n "$acquired" ] || fail image_inspect_failed
-  printf '%s|%s|%s\n' "$image" "$acquired" "$1" >>"$stage/pulls"
+  d pull "$1" >/dev/null 2>&1 || fail image_pull_failed
 }
 
-# Preserve images with replacement identities, added references or users.
-# Removing by ID without force also lets Docker refuse a new reference.
+# Registry images stay in the shared cache. A concurrent pull can leave the
+# same digest and metadata, so cleanup cannot establish exclusive ownership.
 clean_images() {
-  local reference image acquired in_use rc answer expected current updated tags digests
   if [ "$(short_d image ls -q --filter "label=$label" "$candidate")" ]; then
-    short_d image rm --no-prune "$candidate" >/dev/null || return 1
+    short_d image rm --no-prune "$candidate" >/dev/null
   fi
-  [ -f "$stage/pulls" ] || return 0
-  while IFS='|' read -r image acquired reference; do
-    [[ "$image" =~ ^sha256:[a-f0-9]{64}$ ]] || continue
-    [[ "$reference" =~ ^(node|gcc|postgres):[a-zA-Z0-9._-]+@sha256:[a-f0-9]{64}$ ]] || return 1
-    rc=0
-    answer=$(short_d image inspect --format '{{.Id}}|{{json .Metadata.LastTagTime}}|{{range .RepoTags}}{{.}},{{end}}|{{range .RepoDigests}}{{.}},{{end}}' "$reference" 2>&1) || rc=$?
-    if [ "$rc" = 1 ] && [[ "$answer" == *'No such image'* ]]; then continue; fi
-    [ "$rc" = 0 ] || return 1
-    IFS='|' read -r current updated tags digests <<<"$answer"
-    [ "$current" = "$image" ] && [ "$updated" = "$acquired" ] || continue
-    expected="${reference%%:*}@${reference##*@},"
-    if [ "$digests" != "$expected" ] && [ "$digests" != "docker.io/library/$expected" ]; then continue; fi
-    # Containerd also lists the digest ref in RepoTags. Neither store may
-    # have a separate tag, a second digest, or another repository here.
-    if [ -n "$tags" ] && [ "$tags" != "$digests" ]; then continue; fi
-    in_use=$(short_d ps -aq --filter "ancestor=$image") || return 1
-    if [ -z "$in_use" ]; then short_d image rm --no-prune "$image" >/dev/null || return 1; fi
-  done <"$stage/pulls"
 }
 
 reap() {
@@ -167,13 +141,13 @@ suite() {
   core_uid=$((broker_uid + 4))
   broker_gid=$((broker_uid + 5))
   stage_status compile_canary
-  pull_owned "$compiler"
+  ensure_input_image "$compiler"
   d run --rm --name weft-plugin-barrier-compile --label "$label" --network none --log-driver none \
     --mount "type=bind,src=$stage/source/packages/core/test/barrier,dst=/source,readonly" \
     --mount "type=bind,src=$stage/image-context,dst=/output" \
     "$compiler" gcc -Wall -Wextra -Werror -static /source/kernel-canary.c -o /output/kernel-canary
   stage_status install_test_dependencies
-  pull_owned "$image_base"
+  ensure_input_image "$image_base"
   d network create --driver bridge --label "$label" weft-plugin-barrier-deps >/dev/null
   d run --rm --name weft-plugin-barrier-deps --label "$label" --log-driver none --network weft-plugin-barrier-deps \
     --mount "type=bind,src=$stage/source,dst=/source,readonly" \
@@ -216,7 +190,7 @@ suite() {
     >"$stage/settings.log" 2>&1
 
   stage_status postgres_start
-  pull_owned "$postgres"
+  ensure_input_image "$postgres"
   d run -d --name weft-plugin-barrier-db --label "$label" --network none --log-driver none \
     --tmpfs /var/lib/postgresql:rw \
     --mount "type=bind,src=$stage/db/socket,dst=/var/run/postgresql" \

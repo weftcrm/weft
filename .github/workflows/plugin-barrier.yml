@@ -64,7 +64,7 @@ jobs:
           test ! -e /run/systemd/system/weftplugins.slice
           test -z "$(docker ps -aq --filter label=org.weftcrm.weft.barrier=native)"
       - name: Verify that cleanup preserves concurrent image pulls
-        run: bash packages/core/test/barrier/pull-ledger.sh
+        run: bash packages/core/test/barrier/image-cleanup.sh
       - name: Run the native suite and verify its evidence and cleanup
         run: |
           set -euo pipefail
@@ -80,8 +80,22 @@ jobs:
           test "$status" -eq 0
           measured=$(docker image inspect --format '{{.Id}}' weft-plugin-barrier-runtime:ci-measured)
           test "$measured" = "$(jq -r '.report.image' "$report/target.json")"
-          image_list | awk '$2 != "weft-plugin-barrier-runtime" || $3 != "ci-measured"' |
-            diff -u "$RUNNER_TEMP/barrier-images-before" -
+          mapfile -t input_pins < <(
+            node packages/core/test/barrier/native.ts profile | cut -d ' ' -f 1
+            sed -nE 's/^(compiler|postgres)=(.*)$/\2/p' deploy/test-server/plugin-barrier.sh
+          )
+          test "${#input_pins[@]}" -eq 3
+          for pin in "${input_pins[@]}"; do
+            id=$(docker image inspect --format '{{.Id}}' "$pin")
+            printf '%s %s <none> %s\n' "$id" "${pin%%:*}" "${pin##*@}"
+          done >"$RUNNER_TEMP/barrier-images-cached"
+          image_list | awk '$2 != "weft-plugin-barrier-runtime" || $3 != "ci-measured"' \
+            >"$RUNNER_TEMP/barrier-images-after"
+          comm -23 "$RUNNER_TEMP/barrier-images-before" "$RUNNER_TEMP/barrier-images-after" |
+            diff -u /dev/null -
+          comm -13 "$RUNNER_TEMP/barrier-images-before" "$RUNNER_TEMP/barrier-images-after" |
+            awk 'NR == FNR { cached[$0] = 1; next } !($0 in cached)' "$RUNNER_TEMP/barrier-images-cached" - |
+            diff -u /dev/null -
           node packages/core/test/barrier/verify-report.ts --ci
           attribution=$(jq -r '.report.results.ptrace_attribution' "$report/target.json")
           grep -Fxq "Ptrace attribution: $attribution." "$report/target.md"
