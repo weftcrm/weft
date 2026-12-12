@@ -34,7 +34,7 @@ import {
   type PolicyRule,
   readNoticeMap,
 } from "./policy.ts";
-import { parseSpdx, type SpdxNode } from "./spdx.ts";
+import { isSatisfiedBy, parseSpdx, type SpdxNode } from "./spdx.ts";
 import { hasCanonicalText, verifyLicenseText } from "./texts.ts";
 
 /**
@@ -75,6 +75,7 @@ const STYLESHEET_FILE = /\.(css|scss|sass|less|styl|pcss|postcss)$/i;
 const STYLESHEET_BAN =
   "stylesheets are not allowed in MIT packages until S02 (the graphics slice), which may keep this ban";
 const DEPENDENCY_FIELDS = ["dependencies", "optionalDependencies", "peerDependencies"];
+const PERMITTED_DATA_LICENSES = ["Unicode-3.0"];
 const MIT_COMPATIBLE_FILE_POLICY = new Set([
   ...MIT_COMPATIBLE_POLICY,
   "MIT AND Unicode-3.0",
@@ -293,11 +294,18 @@ export async function checkRepository(
     }
     const expression = expressions.get(license);
     if (!expression) continue;
+    const packageLicense = matchPolicy(policy, relOf(owner.dir)).license;
+    const allowedLicenses = new Set([packageLicense, ...PERMITTED_DATA_LICENSES]);
+    if (!isSatisfiedBy(expression, allowedLicenses)) {
+      errors.push(
+        `${ruleRoot}: "${license}" is not allowed in a package licensed ${packageLicense}`,
+      );
+      continue;
+    }
     if (expression.kind === "id" && expression.exception === undefined) {
       checkLicenseText(root, licenseFile, expression.id, ruleRoot, errors);
       continue;
     }
-    const packageLicense = matchPolicy(policy, relOf(owner.dir)).license;
     if (
       expression.kind !== "and" ||
       expression.left.kind !== "id" ||

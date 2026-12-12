@@ -569,6 +569,22 @@ describe("policy bound to NOTICE, one leading SPDX tag", () => {
     );
   });
 
+  it.each(["AGPL-3.0-only", "MIT AND AGPL-3.0-only"])(
+    "rejects a file rule with %s in an MIT package",
+    async (license) => {
+      const path = "packages/sdk/src/core-copy.ts";
+      const licenseFile = "packages/sdk/AGPL.txt";
+      addRule({ path, license, licenseFile });
+      f.write(path, `// SPDX-License-Identifier: ${license}\nexport const example = 1;\n`);
+      f.write(licenseFile, AGPL_TEXT);
+      track(licenseFile);
+
+      expect(await f.errors()).toEqual([
+        `${path}: "${license}" is not allowed in a package licensed MIT`,
+      ]);
+    },
+  );
+
   it("rejects licenseFile on a directory rule even when the alternate MIT text is valid", async () => {
     const policy = loadPolicy(f.root);
     const licenseFile = "packages/sdk/OTHER-LICENSE.txt";
