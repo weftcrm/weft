@@ -11,35 +11,35 @@ The action colour, the font, the text size and the corners are the same for the 
 
 ## Light, dark or system
 
-- **Light** and **Dark** keep Weft in those colours on every page.
+- **Light** and **Dark** keep Weft in those colours while you are signed in. Signed-out pages use the default system mode.
 - **System**, the default, follows the setting of your device and changes with it, even on a page that is already open.
 
 Choose one and press **Save preferences**. The server writes your choice into every page it sends you, so a dark page is dark from its first paint, with no flash of light colours. **System** follows your device even when the page's scripts cannot run, and **Light** or **Dark** stays as you chose whatever the device says. If Weft cannot read your choices for a moment, an open page keeps them as they were: shortcuts you turned off stay off. Your choice changes nothing for anyone else.
 
-Every pair of text and background colours, in light and in dark, meets the WCAG AA contrast minimum: 4.5:1 for text, 3:1 for large text and for the parts of a control.
+The theme validator checks defined text, control and focus colour pairs against WCAG AA contrast minimums in light and dark: 4.5:1 for text, 3:1 for large text and for the parts of a control.
 
 ## Keyboard shortcuts
 
 Shortcuts with ⌘ (on a Mac) or Ctrl always work:
 
-- **⌘ K** or **Ctrl K** opens the command bar from any page. Type a section or an action, move with ↑ and ↓, open with ↵, close with Esc. The chosen line is marked, also in high contrast; when nothing matches, the bar says so.
+- **⌘ K** or **Ctrl K** opens the command bar from any page. Type a section or an action, move with ↑ and ↓, open with ↵, close with Esc. The chosen line is marked, also in high contrast; when nothing matches, the bar says so. You can also open the command bar with the search button in the header.
 
 Single-key shortcuts work only outside text fields, so typing a name or a note never triggers one:
 
-- **G** then **C** goes to Contacts; **G** then **A** to Agenda; **G** then **,** to Settings; **G** then **N** to Notifications;
+- **G** then **C** goes to Contacts; **G** then **A** to Agenda; **G** then **,** or **G** then **S** to Settings; **G** then **N** to Notifications. Press the second key within 1.5 seconds of **G**.
 - **/** moves to the search field of the page, or opens the command bar when the page has none;
 - **?** lists the shortcuts.
 
-If single keys get in your way, for example with speech input, turn off **Single-key shortcuts** and save. The ⌘ and Ctrl shortcuts stay on. This follows WCAG 2.1 success criterion 2.1.4.
+Single-key shortcuts start enabled. If single keys get in your way, for example with speech input, turn off **Single-key shortcuts** and save. The ⌘ and Ctrl shortcuts stay on. This follows WCAG 2.1 success criterion 2.1.4.
 
 ## Focus and high contrast
 
-The element that has the keyboard focus always shows a visible ring. With high contrast or forced colours on in your system, Weft uses the system's colours and the focus shows as a solid outline.
+With high contrast or forced colours on in your system, Weft uses the system's colours, and keyboard focus indicators use system colours too.
 
 ## On a phone
 
-At phone widths the menu, the contacts list and a contact's page are laid out in one column, with nothing that scrolls sideways. Everything else works as on a computer.
+On phones, the menu wraps across the top and hides shortcut hints. The contacts list and contact details stack in one column.
 
 ## Fonts
 
-Weft serves its fonts itself: Inter and JetBrains Mono, and Geist, IBM Plex Sans or Nunito when the company chooses one of them. Your browser loads no font from another site. The font licences (SIL Open Font License 1.1) are in the `NOTICE` file of the source.
+Weft serves its fonts itself: Inter and JetBrains Mono, and Geist, IBM Plex Sans or Nunito when the company chooses one of them. Your browser loads no font from another site. `NOTICE` lists the fonts and their OFL 1.1 notices in the source.
