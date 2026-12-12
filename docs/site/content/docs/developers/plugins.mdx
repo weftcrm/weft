@@ -232,6 +232,16 @@ Run the demo in the **Linux plugin barrier** CI job. The
 `weft-plugin-barrier` artefact lists the fixture's controlled outcomes
 without recording RPC bodies or tokens.
 
+On a dedicated Linux development VM, use the same `weftplugins.slice`
+and local Node image setup as the CI job. Call
+`startEngineeringPluginRunner` from `@weft/core/plugin-runner` with
+`mode: "development"`, the absolute artefact store path, the trusted
+image ID and an `artefacts` map keyed by plugin ID. Pass the host's
+`business` and `jobs` pools separately. The returned host API accepts
+`runContact(target, token)` for a proved S28 contact invocation or
+`dispatchFact(companyId, factId)` for a committed fact. Call `close()`
+when the engineering host shuts down.
+
 ## View blocks
 
 Add one declarative entry to `ui` for `contact.detail.tab`, the only slot S27

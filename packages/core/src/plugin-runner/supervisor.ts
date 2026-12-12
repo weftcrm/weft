@@ -89,6 +89,7 @@ export async function startEngineeringSupervisor(config: EngineeringRunnerConfig
       { env: ENV, stdio: ["pipe", "pipe", "ignore"] },
     );
     const exited = new Promise<void>((resolve) => broker.once("close", () => resolve()));
+    broker.stdout.on("error", () => undefined);
     broker.on("error", () => broker.stdout.destroy(new RunnerError("broker_failed")));
     broker.stdin.on("error", () => broker.stdout.destroy(new RunnerError("broker_failed")));
     const finish = new AbortController();
@@ -132,7 +133,10 @@ export async function startEngineeringSupervisor(config: EngineeringRunnerConfig
             sleep(CALL_TIMEOUT_MS, undefined, { ref: false }).then(() => {
               throw new RunnerError("timeout");
             }),
-          ]);
+          ]).catch((error: unknown) => {
+            if (callSignal.aborted && !end.aborted) throw new RunnerError("timeout");
+            throw error;
+          });
           if (callSignal.aborted && !end.aborted) throw new RunnerError("timeout");
           end.throwIfAborted();
           broker.stdin.write(encode(reply));

@@ -75,7 +75,8 @@ if (input.operation === "core.contact.created@1") {
       break;
     }
     case "flood":
-      for (let i = 0; i < input.count; i++) await rpc(String(i));
+      for (let i = 0; i < input.count; i++) send({ id: String(i), method, params });
+      for (let i = 0; i < input.count; i++) await reader.next();
       done();
       break;
     case "slow":

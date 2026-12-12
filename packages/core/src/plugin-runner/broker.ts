@@ -80,11 +80,13 @@ async function broker(): Promise<void> {
       stdio: ["pipe", "pipe", "ignore"],
     });
     attached = child;
+    child.stdout.on("error", () => undefined);
     const stop = () => child.stdout.destroy(new RunnerError("stopped"));
     disconnected.signal.addEventListener("abort", stop, { once: true });
     child.on("error", () => child.stdout.destroy(new RunnerError("runtime_failed")));
     child.stdin.on("error", () => child.stdout.destroy(new RunnerError("plugin_exited")));
     await verifyContainer(name, limits);
+    if (disconnected.signal.aborted) throw new RunnerError("stopped");
     const initial = nextControl();
     process.stdout.write(encode({ type: "ready" }));
     const start = object(await initial);

@@ -295,6 +295,7 @@ describe("action registry", () => {
       "core.person.roles_set@1",
       "core.person.second_factor_reset@1",
       "core.person.sites_set@1",
+      "core.plugin.data.created@1",
       "core.plugin.disabled@1",
       "core.plugin.enabled@1",
       "core.plugin.installed@1",
