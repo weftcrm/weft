@@ -1600,11 +1600,21 @@ it("restores a previous official card through retention without reporting tamper
   const install = () => installOfficialPlugin(business, tenant, manager, id);
   const change = (operation: "enable" | "disable" | "uninstall") =>
     changePlugin(business, tenant, manager, operation, id);
-  expect(await install()).toEqual({ answer: "installed" });
+  const previous = checkManifestJson(
+    JSON.stringify({
+      ...saluti,
+      version: "1.0.0",
+      data: { ...saluti.data, grants: [] },
+    }),
+  );
+  if (!previous.ok) throw new Error("Missing valid Saluti 1.0 fixture");
+  const admitted = await asViewer(business, tenant, manager, (client) =>
+    client.query("select weft.plugin_install($1) as answer", [JSON.stringify(previous.manifest)]),
+  );
+  expect(admitted.rows).toEqual([{ answer: "installed" }]);
   const target = (
     await admin.query<{ id: string }>(
-      `update weft.plugins set manifest = jsonb_set(manifest, '{version}', '"1.0.0"')
-        where company_id = $1 and plugin_id = $2 returning id`,
+      "select id from weft.plugins where company_id = $1 and plugin_id = $2",
       [tenant, id],
     )
   ).rows[0]?.id;
@@ -1616,6 +1626,9 @@ it("restores a previous official card through retention without reporting tamper
     answer: "release_mismatch",
   });
   expect(await install()).toEqual({ answer: "release_mismatch" });
+  expect(await installPlugin(business, tenant, manager, json)).toEqual({
+    answer: "release_mismatch",
+  });
   expect(await change("enable")).toEqual({ answer: "release_mismatch" });
   expect(await listPlugins(business, tenant, manager)).toEqual([
     { plugin_id: id, version: "1.0.0", publisher: "example", state: "enabled", retain_until: null },

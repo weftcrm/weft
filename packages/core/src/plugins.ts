@@ -90,17 +90,24 @@ export async function installPlugin(
   const official = officialPlugin(id, publisher);
   return transition(() =>
     asViewer(business, companyId, actor, async (client) => {
-      if (official && (await integrityCandidate(client, id))?.allowed) {
+      const candidate = official && (await integrityCandidate(client, id));
+      if (official && candidate?.allowed) {
         const verified = await copyOfficialPlugin(official);
         if (verified.answer === INTEGRITY_UNAVAILABLE) return answer(verified.answer);
         if (verified.answer === INTEGRITY_REFUSAL) return refuseIntegrity(client, id, publisher);
         if (!isDeepStrictEqual(checked.manifest, verified.manifest))
           return refuseIntegrity(client, id, publisher, false);
+        if (hasPreviousOfficialCard(candidate.manifest, verified.manifest))
+          return answer("release_mismatch");
         return installCard(client, verified.manifest);
       }
       return installCard(client, checked.manifest);
     }),
   );
+}
+
+function hasPreviousOfficialCard(stored: PluginManifest | null, current: PluginManifest) {
+  return stored?.publisher === current.publisher && !isDeepStrictEqual(stored, current);
 }
 
 function installCard(client: pg.PoolClient, manifest: PluginManifest) {
@@ -141,10 +148,7 @@ export async function installOfficialPlugin(
       if (verified.answer === INTEGRITY_UNAVAILABLE) return answer(verified.answer);
       if (verified.answer === INTEGRITY_REFUSAL)
         return refuseIntegrity(client, id, official.publisher);
-      if (
-        candidate.manifest?.publisher === official.publisher &&
-        !isDeepStrictEqual(candidate.manifest, verified.manifest)
-      )
+      if (hasPreviousOfficialCard(candidate.manifest, verified.manifest))
         return answer("release_mismatch");
       return installCard(client, verified.manifest);
     }),
