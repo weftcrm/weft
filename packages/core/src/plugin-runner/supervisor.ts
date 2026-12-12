@@ -19,7 +19,7 @@ import {
   UUID,
   WORK_TIMEOUT_MS,
 } from "./protocol.ts";
-import { LAUNCHER_TIMEOUT_MS } from "./target-profile.ts";
+import { LAUNCHER_TIMEOUT_MS, type TARGET_DEADLINES } from "./target-profile.ts";
 
 export interface SupervisedWork {
   readonly installation: string;
@@ -57,11 +57,11 @@ export async function startTargetSupervisor(config: {
 }) {
   if (process.platform !== "linux") throw new RunnerError("unsupported_platform");
   if (!isAbsolute(config.artefactStore)) throw new RunnerError("invalid_artefact");
-  const { image, limits } = await requireTargetBarrier(config.releaseRoot);
+  const { image, limits, deadlines } = await requireTargetBarrier(config.releaseRoot);
   return openSupervisor(
-    { artefactStore: config.artefactStore, image, limits },
+    { artefactStore: config.artefactStore, image, limits, deadlines },
     connectLauncher,
-    LAUNCHER_TIMEOUT_MS,
+    deadlines.launcherChannelMs,
   );
 }
 
@@ -72,7 +72,7 @@ function armDeadline(socket: Socket, milliseconds: number) {
 
 /** Transport seam used by the engineering entry point and the supervisor tests. */
 export async function openSupervisor(
-  config: Omit<EngineeringRunnerConfig, "mode">,
+  config: Omit<EngineeringRunnerConfig, "mode"> & { deadlines?: typeof TARGET_DEADLINES },
   connect: (request: LaunchRequest) => Socket,
   launcherTimeoutMs: number,
 ) {
@@ -113,7 +113,7 @@ export async function openSupervisor(
   let unhealthy = false;
 
   async function supervise(work: SupervisedWork, stop: AbortSignal): Promise<string> {
-    const deadline = AbortSignal.timeout(WORK_TIMEOUT_MS);
+    const deadline = AbortSignal.timeout(config.deadlines?.workMs ?? WORK_TIMEOUT_MS);
     const signal = AbortSignal.any([stop, deadline, ...(work.signal ? [work.signal] : [])]);
     if (signal.aborted || !(await work.current(signal))) return "context_denied";
     if (signal.aborted) return "stopped";
@@ -179,10 +179,11 @@ export async function openSupervisor(
               if (!ready) throw new RunnerError("context_denied");
             } else if (typeof message.method === "string" && ready) {
               const call = request(value, work.token);
-              const callSignal = AbortSignal.any([end, AbortSignal.timeout(CALL_TIMEOUT_MS)]);
+              const callMs = config.deadlines?.callMs ?? CALL_TIMEOUT_MS;
+              const callSignal = AbortSignal.any([end, AbortSignal.timeout(callMs)]);
               const reply = await Promise.race([
                 work.call(call, callSignal),
-                sleep(CALL_TIMEOUT_MS, undefined, { ref: false }).then(() => {
+                sleep(callMs, undefined, { ref: false }).then(() => {
                   throw new RunnerError("timeout");
                 }),
               ]).catch((error: unknown) => {

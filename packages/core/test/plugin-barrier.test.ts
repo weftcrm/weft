@@ -1,16 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import {
   type BarrierReport,
   MAX_REPORT_BYTES,
   openReport,
+  reportSummary,
   requireTargetBarrier,
   runnerFingerprint,
   sealReport,
   TARGET_REPORT,
+  TARGET_SUMMARY,
   targetBarrierStatus,
 } from "../src/plugin-runner/gate.ts";
 import {
@@ -34,6 +39,7 @@ beforeEach(async () => {
     "packages/core/migrations/0037_plugin_integrity.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
+    "packages/core/src/plugins.ts",
     runner,
     "packages/core/test/barrier/run.ts",
     "packages/plugin-manifest/src/index.ts",
@@ -93,6 +99,7 @@ it("opens the target gate with the measured image and limits", async () => {
     image: report.image,
     limits: report.limits,
     brokerUid: 61000,
+    deadlines: TARGET_DEADLINES,
   });
   await expect(targetBarrierStatus(root)).resolves.toBe("barrier_ready");
 });
@@ -123,6 +130,8 @@ it("detects a hand-edited target report", async () => {
 it("refuses a passing CI report and unmeasured target settings", async () => {
   await writeFile(path, sealReport({ ...report, environment: "ci" }));
   await expect(targetBarrierStatus(root)).resolves.toBe("barrier_report_mismatch");
+  await writeFile(path, sealReport({ ...report, deadlines: { ...TARGET_DEADLINES, callMs: 999 } }));
+  await expect(targetBarrierStatus(root)).resolves.toBe("barrier_report_mismatch");
   await writeFile(path, sealReport({ ...report, limits: { ...TARGET_LIMITS, tasks: 63 } }));
   await expect(targetBarrierStatus(root)).resolves.toBe("barrier_report_mismatch");
   await writeFile(path, sealReport({ ...report, runtimeBase: `sha256:${"0".repeat(64)}` }));
@@ -145,4 +154,36 @@ it("accepts a 65536 byte report and refuses byte 65537", async () => {
   expect(openReport(bytes)).toEqual(sized);
   await writeFile(path, Buffer.concat([bytes, Buffer.from(" ")]));
   await expect(targetBarrierStatus(root)).resolves.toBe("barrier_report_tampered");
+});
+
+it("verifies the reported tree and refuses a measured commit outside its history", async () => {
+  const exec = promisify(execFile);
+  const git = async (...args: string[]) => (await exec("git", args, { cwd: root })).stdout.trim();
+  const check = () =>
+    exec(
+      process.execPath,
+      [fileURLToPath(new URL("./barrier/verify-report.ts", import.meta.url))],
+      { cwd: root },
+    );
+  const publish = async (evidence: BarrierReport) => {
+    await writeFile(path, sealReport(evidence));
+    await writeFile(join(root, TARGET_SUMMARY), reportSummary(evidence));
+    await git("add", TARGET_REPORT, TARGET_SUMMARY);
+    await git("commit", "-m", "docs: add fixture evidence");
+  };
+  await git("init", "--quiet");
+  await git("config", "user.name", "Weft fixture");
+  await git("config", "user.email", "fixture@example.test");
+  await git("config", "commit.gpgsign", "false");
+  await git("config", "core.hooksPath", "/dev/null");
+  await git("add", ".");
+  await git("commit", "-m", "test: create measured fixture");
+  const measured = await git("rev-parse", "HEAD");
+  await publish({ ...report, commit: measured });
+  await expect(check()).resolves.toMatchObject({ stdout: "" });
+
+  const tree = await git("rev-parse", `${measured}^{tree}`);
+  const unrelated = await git("commit-tree", tree, "-m", "test: create unrelated measured fixture");
+  await publish({ ...report, commit: unrelated });
+  await expect(check()).rejects.toMatchObject({ code: 1 });
 });

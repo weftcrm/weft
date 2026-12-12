@@ -28,7 +28,7 @@ stage_status() { printf '%s\n' "$1" >"$stage/check"; printf 'weft barrier: %s\n'
 # Scope the cleanup to exact runner names and this run's labelled helpers.
 # User workloads cannot exist under these names while the launcher lock is held.
 clean_docker() {
-  local names name failed=0
+  local names name network_id failed=0
   names=$(short_d ps -a --format '{{.Names}}' --filter name=weft-plugin-) || return 1
   while IFS= read -r name; do
     if [[ "$name" =~ ^weft-plugin-[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$ ]]; then
@@ -40,7 +40,8 @@ clean_docker() {
     mapfile -t ids <<<"$names"
     short_d rm -fv "${ids[@]}" >/dev/null || failed=1
   fi
-  if [ "$(short_d network ls -q --filter "name=^$network$" --filter "label=$label")" ]; then
+  network_id=$(short_d network ls -q --filter "name=^$network$" --filter "label=$label") || return 1
+  if [ -n "$network_id" ]; then
     short_d network rm "$network" >/dev/null || failed=1
   fi
   return "$failed"
@@ -60,6 +61,9 @@ cleanup() {
         { printf '1\n' >"$scope/cgroup.kill"; } 2>/dev/null || [ ! -d "$scope" ] || result=1
       fi
     done
+    if [ -f "$stage/owns-slice" ] && [ -f "/sys/fs/cgroup/$slice/cgroup.kill" ]; then
+      { printf '1\n' >"/sys/fs/cgroup/$slice/cgroup.kill"; } 2>/dev/null || result=1
+    fi
     clean_docker || result=1
     if [ -f "$stage/owns-slice" ]; then
       timeout 5s systemctl stop "$slice" || result=1
@@ -67,6 +71,12 @@ cleanup() {
       timeout 5s systemctl daemon-reload || result=1
     fi
     rm -f -- /run/weft-plugin-launcher.sock
+    for scope in /run/weft-plugin-??????; do
+      [ -d "$scope" ] && [ ! -L "$scope" ] &&
+        [[ "$scope" =~ ^/run/weft-plugin-[a-zA-Z0-9]{6}$ ]] &&
+        [ "$(stat -c '%u %a' "$scope")" = '0 700' ] || continue
+      rm -rf -- "$scope" || result=1
+    done
     if [ "$result" -ne 0 ]; then status=failed; check=cleanup_failed; fi
     if [ "$status" = success ] && [ -f "$stage/target-run" ]; then
       if [ "$(short_d image ls -q "$runtime")" ] &&
@@ -76,7 +86,8 @@ cleanup() {
         local old_image=""
         old_image=$(short_d image inspect --format '{{.Id}}' "$runtime" 2>/dev/null || true)
         short_d image tag "$candidate" "$runtime" || { status=failed; check=runtime_tag; }
-        if [[ "$old_image" =~ ^sha256:[a-f0-9]{64}$ ]] && [ "$old_image" != "$(cat "$stage/image")" ]; then
+        if [ "$status" = success ] && [[ "$old_image" =~ ^sha256:[a-f0-9]{64}$ ]] &&
+          [ "$old_image" != "$(cat "$stage/image")" ]; then
           short_d image rm --no-prune "$old_image" >/dev/null 2>&1 || true
         fi
       fi

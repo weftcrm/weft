@@ -19,6 +19,7 @@ const fingerprintPaths = [
   "packages/core/migrations/0037_plugin_integrity.sql",
   "packages/core/src/plugin-context.ts",
   "packages/core/src/plugin-integrity",
+  "packages/core/src/plugins.ts",
   "packages/core/src/plugin-runner",
   "packages/core/test/barrier",
   "packages/plugin-manifest/src",
@@ -117,6 +118,16 @@ function equalNumbers(actual: object, expected: Record<string, number>): boolean
   );
 }
 
+function validDeadlines(deadlines: typeof TARGET_DEADLINES): boolean {
+  return (
+    Object.keys(deadlines).length === Object.keys(TARGET_DEADLINES).length &&
+    Object.keys(TARGET_DEADLINES).every((key) => {
+      const time = deadlines[key as keyof typeof deadlines];
+      return Number.isSafeInteger(time) && time > 0;
+    })
+  );
+}
+
 export function sealReport(report: BarrierReport): string {
   return `${JSON.stringify({ report, sha256: sha256(JSON.stringify(report)) }, null, 2)}\n`;
 }
@@ -144,7 +155,7 @@ export function openReport(bytes: Buffer): BarrierReport {
       !Number.isSafeInteger(report.brokerUid) ||
       report.brokerUid < 1000 ||
       report.brokerUid + 5 >= 65534 ||
-      !equalNumbers(report.deadlines, TARGET_DEADLINES) ||
+      !validDeadlines(report.deadlines) ||
       Object.keys(report.host).length !== hostFactNames.length ||
       !hostFactNames.every(
         (key) => typeof report.host[key] === "string" && safeFact.test(report.host[key]),
@@ -179,11 +190,12 @@ export function openReport(bytes: Buffer): BarrierReport {
 }
 
 export async function readReport(root: string): Promise<BarrierReport> {
+  return readReportFile(join(root, TARGET_REPORT));
+}
+
+export async function readReportFile(path: string): Promise<BarrierReport> {
   try {
-    const file = await open(
-      join(root, TARGET_REPORT),
-      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-    );
+    const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
       const stats = await file.stat();
       if (!stats.isFile() || stats.size > MAX_REPORT_BYTES)
@@ -219,6 +231,7 @@ export async function requireTargetBarrier(root: string) {
   if (
     report.environment !== "target" ||
     report.runtimeBase !== TARGET_BASE ||
+    !equalNumbers(report.deadlines, TARGET_DEADLINES) ||
     !report.limits ||
     !equalNumbers(report.limits, TARGET_LIMITS) ||
     !report.image
@@ -229,6 +242,7 @@ export async function requireTargetBarrier(root: string) {
     limits: report.limits,
     brokerUid: report.brokerUid,
     host: report.host,
+    deadlines: report.deadlines,
   };
 }
 

@@ -322,7 +322,7 @@ async function serve(socket: Socket) {
     if (uid === undefined || current.active.has(request.installation))
       throw new RunnerError("busy");
     const stop = new AbortController();
-    const deadline = AbortSignal.timeout(LAUNCHER_RUN_MS);
+    const deadline = AbortSignal.timeout(target?.deadlines.launcherRunMs ?? LAUNCHER_RUN_MS);
     const done = run(
       socket,
       request.digest,

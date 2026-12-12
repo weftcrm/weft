@@ -5,7 +5,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { promisify } from "node:util";
 import {
-  openReport,
+  readReportFile,
   reportSummary,
   runnerFingerprint,
   TARGET_REPORT,
@@ -25,11 +25,16 @@ async function optional(path: string) {
 }
 const reportPath = ci ? "packages/core/.test-results/native-barrier/target.json" : TARGET_REPORT;
 const summaryPath = ci ? "packages/core/.test-results/native-barrier/target.md" : TARGET_SUMMARY;
-const [bytes, summary] = await Promise.all([optional(reportPath), optional(summaryPath)]);
-if (!bytes) {
+const [report, summary] = await Promise.all([
+  readReportFile(reportPath).catch((error: { code?: string }) => {
+    if (error.code !== "barrier_report_missing") throw error;
+    return undefined;
+  }),
+  optional(summaryPath),
+]);
+if (!report) {
   assert.ok(!ci && summary === undefined, "barrier report pair is incomplete");
 } else {
-  const report = openReport(bytes);
   assert.equal(summary?.toString("utf8"), reportSummary(report));
   if (ci) {
     assert.equal(report.environment, "ci");
