@@ -511,16 +511,14 @@ jobs:
           cat >"$fixture/Dockerfile" <<'EOF'
           FROM alpine:3.23
           COPY payload /payload
-          ARG REVISION
-          LABEL fixture.revision=$REVISION
           EOF
-          docker build --tag other-project:local --build-arg REVISION=old "$fixture"
-          docker image inspect --format '{{.Id}}' other-project:local >"$RUNNER_TEMP/other-image.txt"
-          docker build --tag other-project:local --build-arg REVISION=new "$fixture"
-          docker image ls --quiet --no-trunc --filter dangling=true |
-            grep -Fx "$(cat "$RUNNER_TEMP/other-image.txt")"
+          docker build --tag other-project:local "$fixture"
           docker run --name other-project --label com.docker.compose.project=other-project \
             other-project:local sh -ec 'head -c 16777216 /dev/urandom >/other-write'
+          # An untagged commit creates a dangling image on either image store.
+          docker commit other-project >"$RUNNER_TEMP/other-image.txt"
+          docker image ls --quiet --no-trunc --filter dangling=true |
+            grep -Fx "$(cat "$RUNNER_TEMP/other-image.txt")"
           # This build exports a file, leaving its cache in the shared builder
           # without an image that could supply a cache hit on the second build.
           printf 'FROM alpine:3.23\nRUN printf other-project-cache >/cache-fixture\n' >"$fixture/Cachefile"
