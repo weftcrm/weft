@@ -5,17 +5,12 @@ description: The plugin card (format 2), the weft plugin check command, the plug
 
 # Plugins
 
-Weft plugins are designed to add to the slots the core provides, never to change the core's own screens. Each plugin declares, on its **card** (the manifest), everything it reads, writes and does. Today the card, the SDK and the view blocks are **contracts**: they define how a plugin will talk to Weft. The host that will load plugins, apply their cards and block anything a card does not declare is not built yet.
+Weft plugins are designed to add to the slots the core provides, never to change the core's own screens. Each plugin declares, on its **card** (the manifest), everything it reads, writes and does. The card, SDK and view blocks define how plugins integrate with Weft. The core installs, enables and disables plugin cards and renders their inline declarative contact tabs. The host issues context tokens for the host contact read (`core.contact.read@1`) and the person-scoped contact-created projection (`core.contact.created@1`). Live grant checks are limited to the host contact read and the contact-created projection, including the dispatcher projection.
 
 ## What is not there yet
 
-This version has the card format, the command that checks a card, and the kits a plugin is written with. It does **not** yet:
-
-- install, turn on, turn off or run a plugin;
-- enforce plugin grants in the live core; the SDK test harness can check a card;
-- issue context tokens to plugins;
-- load or draw a plugin's views in the core;
-- accept framed views (`kind: "frame"`): a card that asks for one is refused.
+- Plugin code execution, SDK transport and event delivery are pending.
+- Framed views (`kind: "frame"`) are rejected.
 
 Today the three packages, `@weft/plugin-manifest`, `@weft/plugin-sdk` and `@weft/plugin-ui`, are workspace packages of the Weft repository, not yet published to npm, used from a checkout of it. The official Sales plugin has no code yet: its card exists, as a fixture of `@weft/plugin-manifest`.
 
