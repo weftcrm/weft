@@ -12,6 +12,7 @@ import { Slot } from "./slot";
 
 type PluginTab = { pluginId: string; content: ViewContent };
 type SlotRead = "idle" | "loading" | "unavailable" | readonly PluginTab[];
+type SlotState = { read: SlotRead; updates: number };
 
 function ContactTabs({
   views,
@@ -97,11 +98,13 @@ function ContactTabs({
         >
           <p className="slot__empty">{t("contacts.slot.attribution", { plugin: pluginId })}</p>
           {selected === index ? (
-            <Blocks
-              blocks={content.blocks}
-              t={(key) => content.messages[locale][key] ?? ""}
-              passive
-            />
+            <div className="slot__blocks">
+              <Blocks
+                blocks={content.blocks}
+                t={(key) => content.messages[locale][key] ?? ""}
+                passive
+              />
+            </div>
           ) : null}
         </div>
       ))}
@@ -121,15 +124,15 @@ export function ContactPluginTabs({
   const path = usePathname();
   const query = useSearchParams()?.toString();
   const t = translator(locale);
-  const [read, setRead] = useState<SlotRead>("idle");
+  const [{ read, updates }, setSlot] = useState<SlotState>({ read: "idle", updates: 0 });
   const [selectedId, select] = useState<string>();
   const content = useRef<HTMLDivElement>(null);
   const restoreFocus = useRef<"tab" | "tabpanel" | null>(null);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: Each contact navigation renews the active-slot lookup.
   useLayoutEffect(() => {
-    // Keep declarations out of the cached RSC page. Hide the old DOM before a
-    // history snapshot or a background tab can present it again.
+    // Keep declarations out of the cached RSC page and hide the old DOM
+    // before taking a history snapshot.
     let request: AbortController | undefined;
     const hide = () => {
       request?.abort();
@@ -140,10 +143,10 @@ export function ContactPluginTabs({
         }
         content.current.hidden = true;
       }
-      setRead("loading");
+      setSlot({ read: "loading", updates: 0 });
     };
-    const load = () => {
-      hide();
+    const load = (refresh = false) => {
+      request?.abort();
       if (document.visibilityState === "hidden") return;
       const current = new AbortController();
       request = current;
@@ -155,22 +158,33 @@ export function ContactPluginTabs({
         .then(async (reply) => (reply.ok ? ((await reply.json()) as PluginTab[]) : null))
         .catch(() => null)
         .then((tabs) => {
-          if (!current.signal.aborted) setRead(tabs ?? "unavailable");
+          if (current.signal.aborted) return;
+          const next = tabs ?? "unavailable";
+          setSlot((previous) => {
+            if (JSON.stringify(previous.read) === JSON.stringify(next)) return previous;
+            const updated = refresh && previous.read !== "idle" && previous.read !== "loading";
+            return { read: next, updates: updated && tabs !== null ? previous.updates + 1 : 0 };
+          });
         });
     };
     const restore = (event: PageTransitionEvent) => {
-      if (event.persisted) load();
+      if (event.persisted) {
+        hide();
+        load();
+      }
     };
+    const revalidate = () => load(true);
+    hide();
     load();
     window.addEventListener("pagehide", hide);
     window.addEventListener("pageshow", restore);
-    document.addEventListener("visibilitychange", load);
+    document.addEventListener("visibilitychange", revalidate);
     return () => {
       request?.abort();
       restoreFocus.current = null;
       window.removeEventListener("pagehide", hide);
       window.removeEventListener("pageshow", restore);
-      document.removeEventListener("visibilitychange", load);
+      document.removeEventListener("visibilitychange", revalidate);
     };
   }, [contactId, locale, path, query]);
 
@@ -185,6 +199,7 @@ export function ContactPluginTabs({
     content.current.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true });
   }, [read]);
 
+  const status = read === "loading" || read === "unavailable" ? t(`contacts.slot.${read}`) : null;
   return (
     <Slot name={slot} heading={t("contacts.slot.heading")}>
       {read === "idle" ? (
@@ -192,11 +207,9 @@ export function ContactPluginTabs({
           <p className="slot__empty">{t("contacts.slot.unavailable")}</p>
         </noscript>
       ) : null}
-      {read === "loading" || read === "unavailable" ? (
-        <p className="slot__empty" role="status">
-          {t(`contacts.slot.${read}`)}
-        </p>
-      ) : null}
+      <p className={status ? "slot__empty" : "visually-hidden"} role="status">
+        {status ?? (updates > 0 ? <span key={updates}>{t("contacts.slot.updated")}</span> : null)}
+      </p>
       <div ref={content} hidden={typeof read === "string"}>
         {typeof read === "string" ? null : read.length === 0 ? (
           <p className="slot__empty">{t("contacts.slot.empty")}</p>

@@ -736,6 +736,7 @@ input[type="radio"] {
   border-style: dashed;
   border-color: var(--line-strong);
   min-width: 0;
+  overflow: clip;
   overflow-wrap: anywhere;
 }
 
@@ -767,6 +768,11 @@ input[type="radio"] {
 
 .slot__panel {
   margin-top: var(--space-3);
+}
+
+.slot__tab > bdi,
+.slot__blocks {
+  overflow: clip;
 }
 
 .slot__panel .field__input {

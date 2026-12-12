@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { readdirSync, readFileSync } from "node:fs";
-import { parseBlock, VIEW_LIMITS } from "@weft/plugin-ui";
+import { parseBlock, VIEW_CONTENT_SCHEMA, VIEW_LIMITS } from "@weft/plugin-ui";
 import type { AnySchema } from "ajv";
 import Ajv2020 from "ajv/dist/2020";
 import { describe, expect, it, vi } from "vitest";
@@ -124,6 +124,27 @@ it("refuses Unicode controls and invisible plugin text at admission and render",
     expect(validate({ ...vendite(), ui: [view] })).toBe(true);
     expect(checkManifestView(view)).toEqual({ ok: true, view });
   }
+});
+
+it("pins Unicode 17 text and refuses a fourth consecutive combining mark", () => {
+  expect(VIEW_CONTENT_SCHEMA.properties.title.properties.en.pattern).not.toContain("\\p{");
+  for (const mark of ["\u030D", "\u1AD0"]) {
+    const view = greeting();
+    const three = mark.repeat(3);
+    view.content.title.en = `a${three}b${three}`;
+    const card = { ...vendite(), ui: [view] };
+    expect(validate(card)).toBe(true);
+    expect(checkManifestJson(JSON.stringify(card)).ok).toBe(true);
+    expect(checkManifestView(view)).toEqual({ ok: true, view });
+
+    view.content.title.en = `a${three}${mark}`;
+    expectViewIssue(view, "pattern", ".content.title.en");
+  }
+  const view = greeting();
+  view.content.title.en = "\u{1FAEA}";
+  expect(validate({ ...vendite(), ui: [view] })).toBe(true);
+  expect(checkManifestJson(JSON.stringify({ ...vendite(), ui: [view] })).ok).toBe(true);
+  expect(checkManifestView(view)).toEqual({ ok: true, view });
 });
 
 it("checks option bounds, field names, message keys and line-kind exclusions", () => {

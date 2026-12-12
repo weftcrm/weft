@@ -147,6 +147,7 @@
   "contacts.slot.empty": "Qui i plugin possono aggiungere le loro schede a un contatto. Per ora nessuno lo fa.",
   "contacts.slot.loading": "Caricamento delle schede dei plugin…",
   "contacts.slot.unavailable": "Le schede dei plugin non sono disponibili.",
+  "contacts.slot.updated": "Le schede dei plugin sono state aggiornate.",
   "contacts.field.status": "Stato",
   "contacts.filter.status.any": "Qualsiasi stato",
   "contacts.done.status": "Lo stato è stato cambiato.",

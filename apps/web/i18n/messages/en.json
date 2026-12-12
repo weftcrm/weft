@@ -147,6 +147,7 @@
   "contacts.slot.empty": "Plugins can add their own tabs to a contact here. None does yet.",
   "contacts.slot.loading": "Loading plugin tabs…",
   "contacts.slot.unavailable": "Plugin tabs are unavailable.",
+  "contacts.slot.updated": "Plugin tabs updated.",
   "contacts.field.status": "Status",
   "contacts.filter.status.any": "Any status",
   "contacts.done.status": "The status was changed.",

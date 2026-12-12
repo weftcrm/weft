@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { BLOCK_COMPONENTS, type Block } from "./blocks.ts";
+import { MARK, SPACE, VISIBLE } from "./view-characters.ts";
 
 /** Slot names are assigned by the core and shared with its manifest validator. */
 export const CONTACT_SLOTS = Object.freeze(["contact.detail.tab"] as const);
@@ -18,10 +19,8 @@ export const VIEW_LIMITS = Object.freeze({ blocks: 8, entries: 8, text: 256, mes
 export const VIEW_SLOT_SCHEMA = { enum: CONTACT_SLOTS } as const;
 export const VIEW_COMPONENT_SCHEMA = { enum: BLOCK_COMPONENTS } as const;
 
-// Variation selectors can accompany visible text. They cannot supply the
-// visible character themselves. The Braille blank is a symbol in Unicode.
-const visibleText =
-  "(?=[\\s\\S]*[\\p{L}\\p{N}\\p{P}\\p{S}])(?:\\p{Variation_Selector}|[^\\p{Cc}\\p{Cf}\\p{Cs}\\p{Co}\\p{Cn}\\p{Zl}\\p{Zp}\\p{Default_Ignorable_Code_Point}\\u2800])+";
+// Bound each run of marks, including variation selectors, and require visible text.
+const visibleText = `(?![\\s\\S]*${MARK}{4})(?=[\\s\\S]*${VISIBLE})(?:${VISIBLE}|${MARK}|${SPACE})+`;
 const text = {
   type: "string",
   minLength: 1,

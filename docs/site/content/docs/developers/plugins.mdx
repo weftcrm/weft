@@ -190,8 +190,13 @@ inline declaration, remove it and restore it from the updated card.
 - Weft escapes plugin text. URLs and markup appear as text. Properties that
   supply HTML, links, scripts, styles or handlers are refused. Text must
   contain a letter, number, punctuation mark or symbol. The validator
-  rejects control and format characters, invisible fillers and blank text.
-  Variation selectors can accompany visible text. An empty field value is allowed.
+  uses Unicode 17.0, rejects control and format characters, invisible fillers
+  and blank text, and allows at most three consecutive combining marks.
+  Variation selectors count as marks and can accompany visible text.
+  An empty field value is allowed.
+- S27 refuses zero-width joiners and non-joiners (U+200D and U+200C). This
+  includes joined emoji and text in scripts that need these characters. A
+  later slice can revisit this limit.
 - Use `unknown_slot` and `unknown_component` to diagnose those refusals in
   `weft plugin check`. Duplicate list IDs, duplicate option values and a
   choice value outside its options report `value` at the block path.

@@ -465,11 +465,23 @@ of a conditional object are required before choosing a branch. A failed
 contract and supplies the semantic checks that JSON Schema cannot express.
 Parity fixtures pin their shared block shapes.
 
+Plugin view text uses character ranges frozen at Unicode 17.0. The CLI
+and server therefore classify newly assigned characters and combining
+marks the same way, even with different Node Unicode versions. Code
+points unassigned in that snapshot stay refused until the ranges are
+updated. A run of combining marks is limited to three. The slot clips
+glyph ink at its boundary and clips plugin text separately from its
+attribution. S27 refuses zero-width joiners and non-joiners (U+200D and
+U+200C), including joined emoji and text in scripts that require those
+characters. A later slice can revisit that limit.
+
 The browser reads the slot outside the cached contact page with a private,
 no-store request. It hides the views before history snapshots, keeps the
 selected plugin ID, and restores tab or panel focus after a successful read.
 It revalidates on navigation, history restoration and return to a visible
-document. A document left continuously visible receives the new state on its
+document. A visibility refresh keeps the current static view and focus
+while the request runs. The live region announces a changed result.
+A document left continuously visible receives the new state on its
 next such read. S28 must enforce grants on each server request independently
 of browser revalidation. The slot shows short loading and unavailable
 messages. The slot requires JavaScript. The server still renders the

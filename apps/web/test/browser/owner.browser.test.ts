@@ -3052,6 +3052,7 @@ test("renders bilingual contact tabs with keyboard access and drops Saluti on ca
     await plugins.getByRole("button", { name: "Installa Saluti" }).click();
     await expectAt(manager, /pluginAnswer=installed/);
     const text = `<b>${"x".repeat(249)}</b>`;
+    const tallText = "a\u030D\u030D\u030D";
     const [view] = saluti.ui;
     if (!view) throw new Error("Missing Saluti view fixture");
     const extra = {
@@ -3063,7 +3064,15 @@ test("renders bilingual contact tabs with keyboard access and drops Saluti on ca
           content: {
             ...view.content,
             title: { en: "Preview", it: "Anteprima" },
-            blocks: [{ ...view.content.blocks[0], items: [{ id: "long", title: text }] }],
+            blocks: [
+              {
+                ...view.content.blocks[0],
+                items: [
+                  { id: "long", title: text },
+                  { id: "tall", title: tallText },
+                ],
+              },
+            ],
           },
         },
       ],
@@ -3114,23 +3123,136 @@ test("renders bilingual contact tabs with keyboard access and drops Saluti on ca
     await expect(sample.getByText(text, { exact: true })).toBeVisible();
     await expect(sample.locator("b")).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+    const italianSlot = page.getByRole("region", { name: "Dai plugin", exact: true });
+    const tall = sample.getByText(tallText, { exact: true });
+    await expect(tall).toBeVisible();
+    // Put the rendered glyph at the edge to exercise ink clipping even
+    // though the default slot has padding around the content.
+    await italianSlot.scrollIntoViewIfNeeded();
+    const clip = await tall.evaluate((label) => {
+      const slot = label.closest<HTMLElement>(".slot");
+      if (!slot) throw new Error("Missing plugin slot");
+      const glyph = document.createElement("bdi");
+      glyph.textContent = label.textContent;
+      glyph.dataset.inkProbe = "";
+      glyph.style.cssText = "position:absolute;top:-16px;left:12px;color:magenta;font:32px/1 serif";
+      slot.style.position = "relative";
+      slot.append(glyph);
+      const rect = slot.getBoundingClientRect();
+      return {
+        x: Math.ceil(rect.left),
+        y: Math.floor(rect.top) - 24,
+        width: 80,
+        height: 56,
+      };
+    });
+    const paint = async () => {
+      const png = (await page.screenshot({ clip, scale: "css" })).toString("base64");
+      return page.evaluate(async (source) => {
+        const image = new Image();
+        image.src = `data:image/png;base64,${source}`;
+        await image.decode();
+        const canvas = document.createElement("canvas");
+        canvas.width = image.width;
+        canvas.height = image.height;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) throw new Error("Missing screenshot canvas");
+        ctx.drawImage(image, 0, 0);
+        const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+        let above = false;
+        let inside = false;
+        for (let i = 0; i < pixels.length; i += 4) {
+          if ((pixels[i] ?? 0) < 200 || (pixels[i + 1] ?? 255) > 50 || (pixels[i + 2] ?? 0) < 200)
+            continue;
+          if (i / 4 < canvas.width * 24) above = true;
+          else inside = true;
+        }
+        return { above, inside };
+      }, png);
+    };
+    try {
+      expect(await paint()).toEqual({ above: false, inside: true });
+      await italianSlot.evaluate((slot) => {
+        slot.style.overflow = "visible";
+      });
+      expect(await paint()).toEqual({ above: true, inside: true });
+    } finally {
+      await italianSlot.evaluate((slot) => {
+        slot.querySelector("[data-ink-probe]")?.remove();
+        slot.style.removeProperty("position");
+        slot.style.removeProperty("overflow");
+      });
+    }
 
     // Simulate switching away and back without another navigation or history event.
     await preview.press("Tab");
     await expect(sample).toBeFocused();
+    let releaseVisibility: () => void = () => undefined;
+    const heldVisibility = new Promise<void>((resolve) => {
+      releaseVisibility = resolve;
+    });
+    await page.route(
+      `**${contact}/plugin-tabs`,
+      async (route) => {
+        await heldVisibility;
+        await route.continue();
+      },
+      { times: 1 },
+    );
     await page.evaluate(() => {
       Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
       document.dispatchEvent(new Event("visibilitychange"));
     });
-    await expect(sample).toHaveCount(0);
+    await expect(sample).toBeVisible();
+    const visibilityRequest = page.waitForRequest(`**${contact}/plugin-tabs`);
     const visibilityRead = page.waitForResponse(`**${contact}/plugin-tabs`);
-    await page.evaluate(() => {
-      Reflect.deleteProperty(document, "visibilityState");
-      document.dispatchEvent(new Event("visibilitychange"));
-    });
+    try {
+      await page.evaluate(() => {
+        Reflect.deleteProperty(document, "visibilityState");
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await visibilityRequest;
+      await expect(sample).toBeVisible();
+      await expect(sample).toBeFocused();
+      await expect(italianSlot.getByRole("status")).toHaveText("");
+    } finally {
+      releaseVisibility();
+    }
     expect((await visibilityRead).status()).toBe(200);
     await expect(preview).toHaveAttribute("aria-selected", "true");
     await expect(sample).toBeFocused();
+
+    // A changed result updates the existing panel and the live region.
+    const [previewView] = extra.ui;
+    if (!previewView) throw new Error("Missing preview view fixture");
+    await page.route(
+      `**${contact}/plugin-tabs`,
+      (route) =>
+        route.fulfill({
+          json: [
+            { pluginId: saluti.id, content: view.content },
+            {
+              pluginId: extra.id,
+              content: {
+                ...previewView.content,
+                blocks: [
+                  {
+                    ...view.content.blocks[0],
+                    items: [{ id: "update", title: "Anteprima aggiornata" }],
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+      { times: 1 },
+    );
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await expect(sample.getByText("Anteprima aggiornata", { exact: true })).toBeVisible();
+    await expect(sample).toBeFocused();
+    await expect(italianSlot.getByRole("status")).toHaveText(
+      "Le schede dei plugin sono state aggiornate.",
+    );
 
     // A persisted history snapshot must hide old content and read again before
     // restoring the selected tab. Hold that read to check its loading message.
