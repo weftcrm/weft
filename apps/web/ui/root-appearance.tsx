@@ -9,6 +9,7 @@
 //   person's mode or shortcut switch) renders the layout again with the new
 //   attributes, which this component then writes on the root element. Those
 //   win over every read of /appearance still on its way: each new rendering
+//   (its own id, so one whose attributes repeat the previous ones counts too)
 //   starts a new generation, aborts the read in flight, and an answer of an
 //   older generation is dropped;
 // - someone else applies a company theme: at each navigation inside the app
@@ -63,10 +64,13 @@ export type AppearanceState = "person" | "visitor" | "unavailable";
 export function RootAppearance({
   attributes,
   state,
+  rendering,
 }: {
   attributes: Attributes;
   /** Whether the attributes are a person's, a visitor's default, or a read that did not answer. */
   state: AppearanceState;
+  /** A new id at each rendering of the layout on the server, whatever it holds. */
+  rendering: string;
 }): null {
   const rendered = JSON.stringify(attributes);
   const [live, setLive] = useState(rendered);
@@ -76,13 +80,15 @@ export function RootAppearance({
   const reading = useRef<AbortController | undefined>(undefined);
 
   // What the server rendered last wins over every read still on its way, but
-  // a rendering without the appearance keeps what the page drew.
+  // a rendering without the appearance keeps what the page drew. A rendering
+  // whose attributes repeat the previous ones is new all the same.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each rendering of the layout invalidates the reads before it
   useEffect(() => {
     generation.current += 1;
     reading.current?.abort();
     reading.current = undefined;
     if (state !== "unavailable") setLive(rendered);
-  }, [rendered, state]);
+  }, [rendered, state, rendering]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: each new page is the moment to ask again
   useEffect(() => {

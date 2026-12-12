@@ -3,6 +3,7 @@ import "./tokens.css";
 import "./tokens-system.css";
 import "./fonts.css";
 import "./globals.css";
+import { randomUUID } from "node:crypto";
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import { requestLocale } from "../i18n/request";
@@ -36,7 +37,11 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
         <script dangerouslySetInnerHTML={{ __html: MODE_SCRIPT }} />
       </head>
       <body>
-        <RootAppearance attributes={rootAttributes(appearance)} state={read.state} />
+        <RootAppearance
+          attributes={rootAttributes(appearance)}
+          state={read.state}
+          rendering={randomUUID()}
+        />
         <AppShell t={translator(locale)} locale={locale} bell={bell} appearance={appearance}>
           {children}
         </AppShell>
