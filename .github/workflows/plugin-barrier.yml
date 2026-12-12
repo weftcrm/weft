@@ -63,11 +63,19 @@ jobs:
           store=/run/weft-barrier-ci
           sudo install -d -m 755 -o "$uid" -g "$gid" "$store"
           sudo touch /run/weft-plugin-launcher.lock
+          launcher_code=/run/weft-launcher-code
+          sudo install -d -m 755 "$launcher_code/packages" "$launcher_code/node_modules/@weft"
+          sudo cp -R packages/core/src/plugin-runner "$launcher_code/runner"
+          for package in plugin-sdk plugin-manifest plugin-ui; do
+            sudo install -d -m 755 "$launcher_code/packages/$package"
+            sudo cp -R "packages/$package/src" "packages/$package/package.json" "$launcher_code/packages/$package/"
+            sudo ln -s "../../packages/$package" "$launcher_code/node_modules/@weft/$package"
+          done
           sudo install -d "/sys/fs/cgroup/weftplugins.slice/docker-$(printf '%064d' 0).scope"
           docker create --name weft-plugin-00000000-0000-4000-8000-000000000001 "$image" >/dev/null
-          sudo systemd-run --quiet --unit=weft-plugin-launcher --working-directory="$GITHUB_WORKSPACE" \
+          sudo systemd-run --quiet --unit=weft-plugin-launcher --working-directory="$launcher_code" \
             /usr/bin/flock --nonblock --no-fork /run/weft-plugin-launcher.lock \
-            "$node_bin" packages/core/src/plugin-runner/launcher.ts ci "$store" "$image" "$gid" "$broker_uid" "$broker_gid"
+            "$node_bin" "$launcher_code/runner/launcher.ts" ci "$store" "$image" "$gid" "$broker_uid" "$broker_gid"
           trap 'code=$?; sudo systemctl stop weft-plugin-launcher; if [ "$code" -ne 0 ]; then sudo journalctl -u weft-plugin-launcher --no-pager -n 25; fi' EXIT
           for attempt in $(seq 1 50); do
             test -S /run/weft-plugin-launcher.sock && break
