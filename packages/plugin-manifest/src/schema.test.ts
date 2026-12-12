@@ -441,8 +441,8 @@ describe("manifest constraints", () => {
       const { checkManifest: checkPinned } = await import("./validate.ts");
       const zoneSchema = pinned.properties.jobs.items.properties.timezone;
       expect(zoneSchema.description).toContain("2026f");
-      expect(zoneSchema.enum).toHaveLength(599);
-      expect(new Set(zoneSchema.enum).size).toBe(599);
+      expect(zoneSchema.enum).toHaveLength(598);
+      expect(new Set(zoneSchema.enum).size).toBe(598);
       const validatePinned = new Ajv2020({ strict: true }).compile(pinned as AnySchema);
       for (const zone of [
         "Europe/Kyiv",
@@ -461,11 +461,13 @@ describe("manifest constraints", () => {
         if (!result.ok) throw new Error(`Pinned zone refused: ${zone}`);
         expect(result.manifest.jobs[0]?.timezone).toBe(zone);
       }
-      const unknown = withValue("jobs/0/timezone", "Pacific/Example");
-      expect(validatePinned(unknown)).toBe(false);
-      expect(checkPinned(unknown)).toMatchObject({
-        issues: [{ code: "value", path: "manifest.jobs[0].timezone" }],
-      });
+      for (const zone of ["Factory", "Pacific/Example"]) {
+        const unknown = withValue("jobs/0/timezone", zone);
+        expect(validatePinned(unknown), zone).toBe(false);
+        expect(checkPinned(unknown)).toMatchObject({
+          issues: [{ code: "value", path: "manifest.jobs[0].timezone" }],
+        });
+      }
       expect(lookup).not.toHaveBeenCalled();
     } finally {
       lookup.mockRestore();

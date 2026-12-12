@@ -2,8 +2,9 @@
 
 // Names and backward links from IANA tzdata 2026f, public domain.
 // https://data.iana.org/time-zones/releases/tzdata2026f.tar.gz
-// Sources: africa antarctica asia australasia europe northamerica southamerica etcetera factory backward.
+// Sources: africa antarctica asia australasia europe northamerica southamerica etcetera backward.
 // Take field 2 of Zone lines and field 3 of Link lines. Deduplicate and sort.
+// Omit the Factory placeholder, which Intl does not support.
 // Add site for the site's configured zone. Keep this list pinned across Node upgrades.
 export const TZDATA_VERSION = "2026f";
 
@@ -499,7 +500,6 @@ export const MANIFEST_TIME_ZONES = [
   "Europe/Zagreb",
   "Europe/Zaporozhye",
   "Europe/Zurich",
-  "Factory",
   "GB",
   "GB-Eire",
   "GMT",
