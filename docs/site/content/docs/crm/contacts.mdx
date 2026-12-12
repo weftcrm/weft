@@ -65,7 +65,7 @@ Every contact has one **status**. A new contact starts at the first status of ty
 - **customer**: a contact who bought, such as **Customer**;
 - **lost**: a contact who will not buy, such as **Lost**.
 
-Every company starts with these four statuses, in this order: **New** (open, blue), **In contact** (open, teal), **Customer** (customer, green) and **Lost** (lost, grey). Their names follow the language of the interface (**Nuovo**, **In contatto**, **Cliente**, **Perso** in Italian) until the owner gives one a name of the company's own.
+Every company starts with these four statuses, in this order: **New** (open, blue), **In contact** (open, teal), **Customer** (customer, green) and **Lost** (lost, gray). Their names follow the language of the interface (**Nuovo**, **In contatto**, **Cliente**, **Perso** in Italian) until the owner gives one a name of the company's own.
 
 To change a contact's status, open its page, choose the new status under **Status** and press **Change the status**. Weft records the change in the contact's history, with your name and the time, and in the action log, in your name (`core.contact.status_changed`). Choosing the status the contact has already changes nothing and records nothing. You can change the status of a contact only when your roles let you change that contact, and also let you see its status: the same contacts, at the same sites, as for its notes (see [Who sees what](#who-sees-what)). A contact you cannot see is refused exactly as one that does not exist. When two people change the same contact's status at the same moment, Weft makes one change after the other, and the history lists them in that order.
 
@@ -76,7 +76,7 @@ For example, at Bottega Esempio, with the interface in Italian, Giulia opens Ann
 The owner manages the statuses in **Settings**, under **Contact statuses**. Only the owner sees that part. For each status, the owner can:
 
 - **rename** it: a name of one line, up to 60 characters. Weft counts characters as for a note. Leaving the name of a ready status empty gives it its translated name back; a status the company added always has a name of its own;
-- change its **colour**: grey, blue, teal, green, amber, orange, red or violet;
+- change its **colour**: gray, blue, indigo, violet, teal, green, amber or red. A status saved as grey or orange before the S24b upgrade shows as gray or amber;
 - **move it up** or **down** among the statuses at its level.
 
 **Add a status** adds a status at the end of its level: a status of the first level with the type you choose, or a **sub-status** under a status of the first level, such as **Too expensive** under **Lost**. A sub-status always has the type of the status it is under. There is one level of sub-statuses.
