@@ -11,7 +11,10 @@ This page explains which licence applies where in this repository, and what plug
 | Templates and texts of official plugins | CC0-1.0       | `plugins/<name>/content`                   |
 | Plugin SDK                              | MIT           | `packages/plugin-sdk`                      |
 | Plugin UI kit                           | MIT           | `packages/plugin-ui`                       |
+| Unicode data extract                    | Unicode-3.0   | `packages/plugin-ui/tools/ucd-17.0.0.txt`  |
 | Plugin manifest schema                  | MIT           | `packages/plugin-manifest`                 |
+
+The UI kit’s generated character table carries the [Unicode notice](../packages/plugin-ui/UNICODE-LICENSE.txt) for its source data. See [NOTICE](../NOTICE) for both Unicode-derived files.
 
 The AI builder is a separate, closed product and is not in this repository. Private plugins live in their own repositories.
 

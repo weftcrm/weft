@@ -4,6 +4,12 @@
   "rules": [
     { "path": "packages/plugin-sdk", "license": "MIT" },
     { "path": "packages/plugin-ui", "license": "MIT" },
+    {
+      "path": "packages/plugin-ui/tools/ucd-17.0.0.txt",
+      "license": "Unicode-3.0",
+      "code": false,
+      "licenseFile": "packages/plugin-ui/UNICODE-LICENSE.txt"
+    },
     { "path": "packages/plugin-manifest", "license": "MIT" },
     { "path": "plugins/*/content", "license": "CC0-1.0", "code": false }
   ]

@@ -7,6 +7,8 @@ const CANONICAL_SHA256: Record<string, string> = {
   "AGPL-3.0-only": "2cd0fb7883a3b3553dedbb0bad171646d46f51e2642951aae7c59cb5cec86c46",
   // Creative Commons CC0 1.0 Universal legal code (legalcode.txt).
   "CC0-1.0": "05d9f1a0af61535887a399e161c9d14d1f898043b61d05fe4854ed8c6460179c",
+  // Unicode License v3 (unicode.org/license.txt, 1991–2026 copyright notice).
+  "Unicode-3.0": "ff07a96ff2f6c7ab9cc0eff6ced21a63f4923f95cb7d3f40ddf01d59aa2699fc",
 };
 
 const MIT_BODY = `MIT License

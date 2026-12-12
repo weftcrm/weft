@@ -16,10 +16,11 @@ The CLA is a draft under legal review. No contribution can be merged before it i
 
 ## Licences in this repository
 
-| Folder                                                                  | Licence       |
+| Path                                                                    | Licence       |
 | ----------------------------------------------------------------------- | ------------- |
 | everything, unless listed below                                         | AGPL-3.0-only |
 | `packages/plugin-sdk`, `packages/plugin-ui`, `packages/plugin-manifest` | MIT           |
+| `packages/plugin-ui/tools/ucd-17.0.0.txt` (Unicode data extract)        | Unicode-3.0   |
 | `plugins/*/content` (templates and texts of official plugins)           | CC0-1.0       |
 
 The licence of every path is set in [license-policy.json](license-policy.json), which must match the map documented in [NOTICE](NOTICE). Changes to the policy, NOTICE, `tooling/license-check`, `tooling/test-guards` or `scripts/` need the owner's explicit review (see `.github/CODEOWNERS`). See [NOTICE](NOTICE) and [docs/licensing.md](docs/licensing.md). Rules that CI enforces (`pnpm check:licenses`):

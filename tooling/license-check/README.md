@@ -7,7 +7,7 @@ CI licence gate. Run it with `pnpm check:licenses` from the repository root. The
 It fails when:
 
 - **policy**: an expression is not valid SPDX, a rule matches no file, or the policy and the NOTICE map differ (default licence, a rule missing on either side, a different licence);
-- **licence texts**: the repository root or a rule root has no `LICENSE`, or it is not the canonical text (AGPL-3.0 and CC0-1.0 by hash, MIT by text with exactly one copyright line);
+- **licence texts**: the repository root or a rule root has no `LICENSE`, or its text is not canonical (AGPL-3.0-only, CC0-1.0 and Unicode-3.0 by hash, MIT by text with exactly one copyright line). A rule can specify a repository-relative `licenseFile` for the text, for example when it applies to a single data file;
 - **manifests**: a `package.json` declares a licence other than the policy for its path;
 - **SPDX headers**: a source or script file (`.ts .tsx .mts .cts .js .jsx .mjs .cjs .rs .sh .py .css .scss .sass .sql`) does not start (after an optional shebang) with exactly one comment containing only `SPDX-License-Identifier: <expression>` equal to the policy; a second or misplaced tag in any comment, or a non-comment imitation, also fails. For JavaScript and TypeScript the comments come from the TypeScript scanner, so string literals do not count. Other formats accept only their own comment syntax: CSS `/* */`, SCSS `/* */` or `//`, Rust `//` or `/* */`, shell and Python `#`, SQL `--` or `/* */`;
 - **symlinks**: a symlink leaves the repository, points to a path with another licence, or sits in a code-free path;

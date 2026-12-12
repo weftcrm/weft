@@ -3,9 +3,11 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 export interface PolicyRule {
-  /** Repository-relative directory; "*" matches exactly one segment. */
+  /** Repository-relative file or directory; "*" matches exactly one segment. */
   path: string;
   license: string;
+  /** Repository-relative licence text when the rule root has no LICENSE of its own. */
+  licenseFile?: string;
   /** false: no executable code may live under this rule (used for CC0 content). */
   code?: boolean;
 }
@@ -34,6 +36,9 @@ export function loadPolicy(root: string): Policy {
   for (const rule of raw.rules) {
     if (typeof rule.path !== "string" || typeof rule.license !== "string" || rule.path === "") {
       throw new Error(`${POLICY_FILE}: every rule needs a non-empty "path" and a "license"`);
+    }
+    if (rule.licenseFile !== undefined && typeof rule.licenseFile !== "string") {
+      throw new Error(`${POLICY_FILE}: "licenseFile" must be a repository-relative file path`);
     }
   }
   return { default: raw.default, rules: raw.rules };
@@ -92,8 +97,7 @@ export function isCodeFree(policy: Policy, relPath: string): boolean {
 
 /**
  * The licence map documented in NOTICE: the default licence ("(SPDX: <id>)") and one line per
- * folder ("  <path>/  <licence>  (...)") between the "These folders use a different licence"
- * line and the next blank line.
+ * path ("  <path>  <licence>  (...)") in the table after "These folders use a different licence".
  */
 export function readNoticeMap(text: string): {
   default: string | undefined;

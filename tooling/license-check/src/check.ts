@@ -216,21 +216,30 @@ export async function checkRepository(
       `license-policy.json: the rule for ${OFFICIAL_CONTENT_PATH} must keep "code": false (official plugin content never holds code)`,
     );
   }
-  const ruleRoots = new Map<string, string>(); // root -> licence
-  ruleRoots.set("", policy.default);
+  const ruleRoots = new Map<string, { license: string; licenseFile?: string }>();
+  ruleRoots.set("", { license: policy.default });
   for (const file of files) {
     const match = matchPolicy(policy, file);
-    if (match.rule) ruleRoots.set(match.root, match.license);
+    if (match.rule) ruleRoots.set(match.root, match.rule);
   }
   for (const rule of policy.rules) {
     const used = files.some((file) => matchPolicy(policy, file).rule === rule);
     if (!used) errors.push(`license-policy.json: rule "${rule.path}" matches no file`);
   }
 
-  // 2. Every rule root carries the canonical text of its licence.
-  for (const [ruleRoot, license] of ruleRoots) {
-    const licensePath = join(root, ruleRoot, "LICENSE");
-    const label = ruleRoot === "" ? "LICENSE" : `${ruleRoot}/LICENSE`;
+  // 2. Every rule root carries or points to the canonical text of its licence.
+  for (const [ruleRoot, { license, licenseFile }] of ruleRoots) {
+    const label = licenseFile ?? (ruleRoot === "" ? "LICENSE" : `${ruleRoot}/LICENSE`);
+    const licensePath = join(root, label);
+    if (
+      licenseFile !== undefined &&
+      (!files.includes(licenseFile) || !lstatSync(licensePath).isFile())
+    ) {
+      errors.push(
+        `${ruleRoot}: "licenseFile" must name a regular repository file (${licenseFile})`,
+      );
+      continue;
+    }
     if (!existsSync(licensePath)) {
       errors.push(`${label}: missing; ${license} applies to ${ruleRoot || "the repository"}`);
     } else if (!hasCanonicalText(license)) {
@@ -385,6 +394,6 @@ export async function checkRepository(
   for (const dir of mitPackages) checkMitPackageGraph(context, realpathSync(dir));
   await runRegistryChecks(context);
 
-  const mitRoots = [...ruleRoots].filter(([, license]) => license === "MIT").map(([r]) => r);
+  const mitRoots = [...ruleRoots].filter(([, { license }]) => license === "MIT").map(([r]) => r);
   return { errors: [...new Set(errors)], checkedFiles, mitRoots };
 }

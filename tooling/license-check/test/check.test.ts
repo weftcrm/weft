@@ -1,11 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { npmRegistryLookup } from "../src/deps.ts";
+import { isCodeFree, loadPolicy, matchPolicy } from "../src/policy.ts";
 import { AGPL, AGPL_TEXT, CC0_TEXT, Fixture, MIT } from "./fixture.ts";
 
 let f: Fixture;
@@ -486,6 +495,35 @@ describe("CC0 content holds only inert formats", () => {
 });
 
 describe("policy bound to NOTICE, one leading SPDX tag", () => {
+  it("applies the Unicode data rule without changing the enclosing MIT package", async () => {
+    const extract = "packages/ui/tools/ucd-17.0.0.txt";
+    const licenseFile = "packages/ui/UNICODE-LICENSE.txt";
+    f.policy([
+      { path: "packages/sdk", license: "MIT" },
+      { path: "packages/ui", license: "MIT" },
+      { path: "plugins/*/content", license: "CC0-1.0", code: false },
+      { path: extract, license: "Unicode-3.0", code: false, licenseFile },
+    ]);
+    f.notice.splice(10, 0, `  ${extract}  Unicode-3.0  (Unicode data extract)`);
+    f.write(extract, "0020;Zs\n");
+    f.write(
+      licenseFile,
+      readFileSync(new URL("../../../packages/plugin-ui/UNICODE-LICENSE.txt", import.meta.url)),
+    );
+    const policy = loadPolicy(f.root);
+    expect(matchPolicy(policy, extract).license).toBe("Unicode-3.0");
+    expect(isCodeFree(policy, extract)).toBe(true);
+    expect(matchPolicy(policy, "packages/ui/tools/other.txt").license).toBe("MIT");
+    expect(isCodeFree(policy, "packages/ui/tools/other.txt")).toBe(false);
+    const result = await f.check();
+    expect(result.errors).toEqual([]);
+    expect(result.mitRoots).toEqual(expect.arrayContaining(["packages/ui", "packages/sdk"]));
+    expect(result.mitRoots).not.toContain(extract);
+
+    f.write(licenseFile, "Unicode License v3\n");
+    await f.expectError(`${licenseFile}: text is not the canonical Unicode-3.0 licence`);
+  });
+
   it("rejects dropping an MIT rule that NOTICE documents", async () => {
     f.policy([
       { path: "packages/sdk", license: "MIT" },

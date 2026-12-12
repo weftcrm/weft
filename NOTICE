@@ -11,10 +11,12 @@ Unless a folder says otherwise, everything in this repository is licensed
 under the GNU Affero General Public License, version 3 only
 (SPDX: AGPL-3.0-only). The full text is in LICENSE.
 
-These folders use a different licence, stated in a LICENSE file inside them:
+These folders use a different licence, stated in a LICENSE file inside them.
+The Unicode extract has its own licence text listed under Third-party material.
 
   packages/plugin-sdk/        MIT      (Weft Plugin SDK)
   packages/plugin-ui/         MIT      (Weft Plugin UI Kit)
+  packages/plugin-ui/tools/ucd-17.0.0.txt  Unicode-3.0  (Unicode data extract)
   packages/plugin-manifest/   MIT      (plugin manifest format)
   plugins/*/content/          CC0-1.0  (templates and texts of official plugins)
 
@@ -117,3 +119,9 @@ to be bundled and redistributed with software; they are not sold on their own.
   IBM Plex Sans    Copyright 2019 IBM Corp. All rights reserved.
   Nunito           Copyright 2014 The Nunito Project Authors
                    (https://github.com/googlefonts/nunito)
+
+Unicode Character Database 17.0.0 (https://www.unicode.org/Public/17.0.0/ucd/):
+packages/plugin-ui/tools/ucd-17.0.0.txt and
+packages/plugin-ui/src/view-characters.ts both derive from these data.
+The Unicode data are copyright © 1991-2026 Unicode, Inc., and licensed under
+the Unicode License v3. See packages/plugin-ui/UNICODE-LICENSE.txt.
