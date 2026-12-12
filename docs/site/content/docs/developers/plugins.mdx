@@ -140,14 +140,55 @@ Consult the host at each use of a declaration. `pluginDeclarations` exposes
 only an enabled card and answers separately for UI, actions, jobs, search and
 events. The plugin-owned search and job queue also check the installation in
 the database. Disabling or removing cancels queued intents and restores none
-of them on reinstallation. S26 stores declarative data and references. S27
-adds slot rendering, S28 adds context tokens and grant and event enforcement,
-and S29 adds the isolated runner. At this stage the references do not trigger
-scripts, migrations, connectors, event delivery or scheduled execution.
+of them on reinstallation. S27 renders static view content. S28 adds context
+tokens and grant and event enforcement. S29 adds the isolated runner.
 
 ## View blocks
 
-`@weft/plugin-ui` describes screens as data, never code. A view is made of blocks, `button`, `list` and `field`, meant to be drawn by the core with its own components and styles, so a plugin cannot change how the core looks or behaves. Today the core draws its own screens with these blocks, and they inherit the company theme and the viewer's colour mode; it does not load plugin views yet. Labels and the other interface texts are translation keys, looked up in the viewer's language. Data shown as it is, such as the title and detail of a list row, is plain text.
+Add one declarative entry to `ui` for `contact.detail.tab`, the only renderable
+slot in S27. A viewer who can open the contact sees the tab under **From plugins**
+with the plugin ID. The browser requests the enabled declarations again when
+it opens or restores the contact page. The tab inherits the company theme and
+the viewer's colour mode.
+
+```json
+{
+  "slot": "contact.detail.tab",
+  "kind": "declarative",
+  "view": "./views/greeting.json",
+  "content": {
+    "title": { "en": "Greetings", "it": "Saluti" },
+    "messages": {
+      "en": { "greeting": "Hello from Saluti!" },
+      "it": { "greeting": "Ciao da Saluti!" }
+    },
+    "blocks": [
+      { "component": "list", "label": "greeting", "items": [], "empty": "greeting" }
+    ]
+  }
+}
+```
+
+`view` remains the S25 path reference. Weft draws the inline `content`. A
+path-only declaration stays valid and displays no tab. A declaration with
+`lineKind` also stays reference-only. To update an S26 installation with the
+inline declaration, remove it and restore it from the updated card.
+
+- Use the core `button`, `list` and `field` blocks from `@weft/plugin-ui`.
+  Buttons and fields are disabled in slots. List rows accept literal `title`
+  and optional `detail` text. Every label, hint, option label and empty-state
+  key needs a message in both `en` and `it`.
+- Each view has 1–8 blocks with up to 8 rows or options per block, a fixed
+  shape with no child blocks, and up to 64 messages per language. Text is
+  limited to 256 Unicode code points per value. The manifest's 64 KiB and
+  eight-container limits still apply. The slot shows up to eight plugins,
+  ordered by plugin ID.
+- Weft escapes plugin text and refuses control characters, bidi overrides,
+  markup properties, URLs, scripts, styles and event handlers. A literal
+  string resembling markup appears as text. Use `unknown_slot` and
+  `unknown_component` to diagnose those refusals in `weft plugin check`.
+- The blocks carry static content. Record bindings, interactive actions and
+  plugin grants are outside this slice.
 
 ## Licences
 

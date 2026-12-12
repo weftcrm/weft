@@ -431,3 +431,30 @@ S29 can add execution.
 The PostgreSQL 19 lockout regression was in the product read. The SQL join
 could skip the session check when no current account lock matched. Migration
 0031 proves the session before scanning locks, including on an empty scan.
+
+## S27 Declarative UI slots
+
+The public plan points to design §I.3. The public checkout contains the plan
+row, DESIGN.md and the S02 block contract. S27 uses the existing contact slot
+as the only supported slot. The core and S25 validator share its registry
+through the MIT UI package. The v2 `view` reference stays a string. An optional
+inline `content` object carries both locales and a flat list of blocks. This
+fits the single-file install flow and the existing depth limit. A path-only
+or line-kind declaration stays a reference. There is one renderable tab per
+plugin and up to eight tabs ordered by plugin ID. The UI shows the plugin ID
+with its tab label and panel.
+
+S27 renders the static blocks passively. Buttons and fields are disabled.
+There are no URLs or record bindings. The live read first uses the S14
+contact read and then discovers declarations using the S26 active projection
+under the proved session. The response carries only validated static UI
+content. The same S25 rules validate the manifest and the stored declaration.
+S28 can add context tokens and per-request grant checks at this boundary.
+S29 can add code execution through its own runner.
+
+The browser reads the slot outside the cached contact page with a private,
+no-store request. It clears the tab state before history snapshots and
+revalidates on navigation, history restoration and return to a visible
+document. A document left continuously visible receives the new state on its
+next such read. The slot requires JavaScript. The contact's existing details
+are still rendered by the server.

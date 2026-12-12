@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 import { isProxy } from "node:util/types";
+import { VIEW_COMPONENT_SCHEMA, VIEW_SLOT_SCHEMA } from "@weft/plugin-ui";
 import type { ManifestIssue } from "./errors.ts";
 import { MANIFEST_SCHEMA } from "./schema.ts";
 
@@ -35,7 +36,7 @@ const patterns = new Map<string, RegExp>();
 function matches(pattern: string, value: string): boolean {
   let regex = patterns.get(pattern);
   if (!regex) {
-    regex = new RegExp(pattern);
+    regex = new RegExp(pattern, "u");
     patterns.set(pattern, regex);
   }
   return regex.test(value);
@@ -43,6 +44,14 @@ function matches(pattern: string, value: string): boolean {
 
 function issue(code: ManifestIssue["code"], path: string): ManifestIssue {
   return { code, path };
+}
+
+function validLength(value: string, minimum: number, maximum: number): boolean {
+  if (value.length < minimum || value.length > maximum * 2) return false;
+  if (value.length >= minimum * 2 && value.length <= maximum) return true;
+  let length = 0;
+  for (const _character of value) length++;
+  return length >= minimum && length <= maximum;
 }
 
 function isIssue(value: unknown): value is ManifestIssue {
@@ -53,12 +62,16 @@ function isIssue(value: unknown): value is ManifestIssue {
 function read(value: unknown, schema: Schema, path: string): { value: Json } | ManifestIssue {
   if (schema.$ref) return read(value, MANIFEST_SCHEMA.$defs.fieldList, path);
   if (schema.const !== undefined && schema.const !== value) return issue("value", path);
-  if (schema.enum && !schema.enum.some((item) => item === value)) return issue("value", path);
+  if (schema.enum && !schema.enum.some((item) => item === value)) {
+    if (schema === VIEW_SLOT_SCHEMA) return issue("unknown_slot", path);
+    if (schema === VIEW_COMPONENT_SCHEMA) return issue("unknown_component", path);
+    return issue("value", path);
+  }
 
   switch (schema.type) {
     case "string":
       if (typeof value !== "string") return issue("type", path);
-      if (value.length < (schema.minLength ?? 0) || value.length > (schema.maxLength ?? 0)) {
+      if (!validLength(value, schema.minLength ?? 0, schema.maxLength ?? 0)) {
         return issue("length", path);
       }
       if (schema.pattern && !matches(schema.pattern, value)) return issue("pattern", path);
@@ -120,11 +133,19 @@ function readObject(
   const prototype = Object.getPrototypeOf(value);
   if (prototype !== Object.prototype && prototype !== null) return issue("plain_value", path);
   if (schema.if) {
-    // The file grant has a different shape. The discriminator only inspects an own value.
-    const resource = Object.getOwnPropertyDescriptor(value, "resource")?.value;
-    schema = (
-      resource === schema.if.properties?.resource?.const ? schema.then : schema.else
-    ) as Schema;
+    // The common constraints on a discriminator apply before choosing its shape.
+    for (const [key, property] of Object.entries(schema.properties ?? {})) {
+      const descriptor = Object.getOwnPropertyDescriptor(value, key);
+      if (!descriptor) return issue("required", `${path}.${key}`);
+      if (!("value" in descriptor)) return issue("plain_value", `${path}.${key}`);
+      const found = read(descriptor.value, property, `${path}.${key}`);
+      if (isIssue(found)) return found;
+    }
+    const [key, rule] = Object.entries(schema.if.properties ?? {})[0] ?? [];
+    const discriminator =
+      key === undefined ? undefined : Object.getOwnPropertyDescriptor(value, key);
+    const branch = discriminator?.value === rule?.const ? schema.then : schema.else;
+    return read(value, branch as Schema, path) as { value: Record<string, Json> } | ManifestIssue;
   }
   const keys = Reflect.ownKeys(value);
   const properties = schema.properties ?? {};
@@ -135,6 +156,11 @@ function readObject(
     if (typeof key !== "string") return issue("unknown_property", path);
     if (schema.propertyNames) {
       if (isIssue(read(key, schema.propertyNames, path))) {
+        if (
+          schema !== MANIFEST_SCHEMA.properties.requiresCapabilities &&
+          schema !== MANIFEST_SCHEMA.properties.providesCapabilities
+        )
+          return issue("pattern", path);
         const safePath =
           key.length <= 120 && /^[a-z][a-z0-9_.-]*$/.test(key)
             ? `${path}[${JSON.stringify(key)}]`
@@ -165,4 +191,8 @@ function readObject(
 
 export function readManifestShape(input: unknown): { value: Json } | ManifestIssue {
   return read(input, MANIFEST_SCHEMA, "manifest");
+}
+
+export function readViewShape(input: unknown, path: string): { value: Json } | ManifestIssue {
+  return read(input, MANIFEST_SCHEMA.properties.ui.items, path);
 }

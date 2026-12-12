@@ -33,6 +33,7 @@ import {
   withCompany,
 } from "@weft/core";
 import { createTestDatabase, type TestDatabase } from "@weft/core/testing";
+import saluti from "@weft/plugin-saluti/manifest.json";
 import { hashPassword } from "better-auth/crypto";
 import { NextRequest } from "next/server";
 import pg from "pg";
@@ -40,6 +41,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST as authPost } from "../../app/api/auth/[...all]/route";
 import ContactPage from "../../app/contacts/[id]/page";
+import { GET as pluginTabs } from "../../app/contacts/[id]/plugin-tabs/route";
 import {
   addNoteAction,
   checkDuplicatesAction,
@@ -61,6 +63,7 @@ import {
   setSites,
 } from "../../app/settings/actions";
 import SettingsPage from "../../app/settings/page";
+import { submitPluginAction } from "../../app/settings/plugins-actions";
 import { POST as enrolForm } from "../../app/two-factor/enrol/route";
 import TwoFactorPage from "../../app/two-factor/page";
 import { closeBusinessPool, closeRuntimePool } from "../../lib/database";
@@ -1185,4 +1188,54 @@ describe("duplicates on the web", () => {
     );
     expectLacks(limited, "Already present at another site");
   });
+});
+
+it("reads only live validated tabs on a contact the viewer may see", async () => {
+  const operation = async (value: string, answer: string) => {
+    as(full.marco);
+    await expectEnds(submitPluginAction(form({ operation: value, plugin: saluti.id })), {
+      redirect: `/settings?pluginAnswer=${answer}#settings-plugins`,
+    });
+  };
+  const lookup = (cookie: string | undefined, id = anna) => {
+    as(cookie);
+    return pluginTabs(new Request(`${BASE}/contacts/${id}/plugin-tabs`), {
+      params: Promise.resolve({ id }),
+    });
+  };
+  await operation("saluti", "installed");
+  const visible = await lookup(full.giulia);
+  expect(visible.status).toBe(200);
+  expect(visible.headers.get("cache-control")).toBe("private, no-store");
+  expect(await visible.json()).toEqual([{ pluginId: saluti.id, content: saluti.ui[0]?.content }]);
+  for (const hidden of [await lookup(full.luca), await lookup(full.giulia, randomUUID())]) {
+    expect(hidden.status).toBe(404);
+    expect(await hidden.json()).toEqual([]);
+  }
+
+  // Bypass the app validator to model a bad stored declaration.
+  const replaceComponent = (component: string) =>
+    admin.query(
+      "update weft.plugins set manifest = jsonb_set(manifest, '{ui,0,content,blocks,0,component}', to_jsonb($2::text)) where plugin_id = $1",
+      [saluti.id, component],
+    );
+  await replaceComponent("unknown");
+  const refused = await lookup(full.giulia);
+  expect(refused.status).toBe(200);
+  expect(await refused.json()).toEqual([]);
+  await replaceComponent("list");
+
+  for (const [value, answer] of [
+    ["disable", "disabled"],
+    ["uninstall", "uninstalled"],
+  ] as const) {
+    await operation(value, answer);
+    const inactive = await lookup(full.giulia);
+    expect(inactive.status).toBe(200);
+    expect(await inactive.json()).toEqual([]);
+  }
+  await operation("saluti", "restored");
+  expect(await (await lookup(full.giulia)).json()).toEqual([
+    { pluginId: saluti.id, content: saluti.ui[0]?.content },
+  ]);
 });

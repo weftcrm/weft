@@ -72,6 +72,7 @@ import {
   withCompany,
 } from "@weft/core";
 import { mailText, startSmtpStub } from "@weft/core/testing";
+import saluti from "@weft/plugin-saluti/manifest.json" with { type: "json" };
 import { PRESETS, themeVariables } from "@weft/theme";
 import { accessibilityFindings, expectAccessible, expectVisibleFocus } from "./a11y";
 import { expectAt, expectNoPageErrors, pageErrors } from "./safe-expect";
@@ -3029,4 +3030,139 @@ test.describe("appearance in a real browser", () => {
       await marco.close();
     }
   });
+});
+
+test("renders bilingual contact tabs with keyboard access and drops Saluti on cached return after disable", async ({
+  browser,
+  baseURL,
+}) => {
+  test.setTimeout(120_000);
+  const context = await ownerContext(browser, baseURL);
+  try {
+    const manager = await context.newPage();
+    await manager.goto("/settings/appearance");
+    await manager.locator("summary", { hasText: "Colore delle azioni" }).click();
+    await manager.getByLabel("Codice del colore").fill("#553A83");
+    await manager.getByRole("button", { name: "Applica…" }).click();
+    await manager.getByRole("dialog").getByRole("button", { name: "Applica a tutti" }).click();
+    await expectAt(manager, /\/settings\/appearance\?theme=applied$/);
+
+    await manager.goto("/settings");
+    const plugins = manager.getByRole("region", { name: "Plugin", exact: true });
+    await plugins.getByRole("button", { name: "Installa Saluti" }).click();
+    await expectAt(manager, /pluginAnswer=installed/);
+    const text = `<b>${"x".repeat(249)}</b>`;
+    const [view] = saluti.ui;
+    if (!view) throw new Error("Missing Saluti view fixture");
+    const extra = {
+      ...saluti,
+      id: "com.example.static-preview",
+      ui: [
+        {
+          ...view,
+          content: {
+            ...view.content,
+            title: { en: "Preview", it: "Anteprima" },
+            blocks: [{ ...view.content.blocks[0], items: [{ id: "long", title: text }] }],
+          },
+        },
+      ],
+    };
+    await plugins.locator("input[type=file]").setInputFiles({
+      name: "preview.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(extra)),
+    });
+    await plugins.getByRole("button", { name: "Installa plugin" }).click();
+    await expectAt(manager, /pluginAnswer=installed/);
+    await expect(plugins.getByText("com.example.static-preview", { exact: true })).toBeVisible();
+
+    const page = await context.newPage();
+    const errors = pageErrors(page);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
+    await page.goto("/contacts/new");
+    await page.getByLabel("Tipo").selectOption({ label: "Persona" });
+    await page.getByLabel("Nome", { exact: true }).fill("Contatto Saluti");
+    await page.getByLabel("Sede").selectOption({ label: "Milano" });
+    await page.getByLabel("Provenienza").selectOption({ label: "Sito web" });
+    await page.getByRole("button", { name: "Aggiungi il contatto" }).click();
+    await expectAt(page, new RegExp(`${CONTACT_PAGE.source}\\?done=created$`));
+    const contact = new URL(page.url()).pathname;
+    const tab = page.getByRole("tab", { name: "Saluti", exact: true });
+    const panel = page.getByRole("tabpanel", { name: "Saluti", exact: true });
+    await expect(tab).toHaveAttribute("aria-selected", "true");
+    await expect(tab).toHaveAccessibleDescription("Plugin: com.example.saluti");
+    await expect(panel.getByText("Ciao da Saluti!", { exact: true })).toBeVisible();
+    await expect(page.locator("html")).toHaveAttribute("data-mode", "light");
+    expect(
+      await page.evaluate(() =>
+        getComputedStyle(document.documentElement).getPropertyValue("--accent-default").trim(),
+      ),
+    ).toBe("#553a83");
+    await expectAccessible(page, "contact plugin tabs under the custom light theme");
+
+    await tab.focus();
+    await tab.press("ArrowRight");
+    const preview = page.getByRole("tab", { name: "Anteprima", exact: true });
+    await expect(preview).toBeFocused();
+    await expect(preview).toHaveAttribute("aria-selected", "true");
+    expect(await preview.evaluate((button) => getComputedStyle(button).boxShadow !== "none")).toBe(
+      true,
+    );
+    const sample = page.getByRole("tabpanel", { name: "Anteprima", exact: true });
+    await expect(sample.getByText(text, { exact: true })).toBeVisible();
+    await expect(sample.locator("b")).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+    await preview.press("Home");
+    await expect(tab).toBeFocused();
+    await tab.press("Tab");
+    await expect(panel).toBeFocused();
+
+    await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
+    await expect(page.locator("html")).toHaveAttribute("data-mode", "dark");
+    await expectAccessible(page, "contact plugin tabs under the custom dark theme");
+    await page.emulateMedia({ forcedColors: "active" });
+    await panel.press("Shift+Tab");
+    await expect(tab).toBeFocused();
+    expect(
+      await tab.evaluate((button) => {
+        const css = getComputedStyle(button);
+        return `${css.outlineStyle} ${css.outlineWidth}`;
+      }),
+    ).toBe("solid 2px");
+
+    await page.evaluate(() => {
+      document.documentElement.dataset.slotNavigation = "kept";
+    });
+    await page.locator(".shell__menu").getByRole("link", { name: "Impostazioni" }).click();
+    await expectAt(page, /\/settings$/);
+    const salutiRow = plugins.locator("li").filter({ hasText: "Saluti" });
+    await salutiRow.getByRole("button", { name: "Disattiva", exact: true }).click();
+    await expectAt(manager, /pluginAnswer=disabled/);
+    await page.goBack();
+    await expect(page.locator("html")).toHaveAttribute("data-slot-navigation", "kept");
+    await expect(preview).toBeVisible();
+    await expect(tab).toHaveCount(0);
+    await expect(page.getByText("Ciao da Saluti!", { exact: true })).toHaveCount(0);
+
+    await salutiRow.getByRole("button", { name: "Rimuovi", exact: true }).click();
+    await expectAt(manager, /pluginAnswer=uninstalled/);
+    await page.reload();
+    await expect(preview).toBeVisible();
+    await expect(tab).toHaveCount(0);
+
+    await plugins.getByRole("button", { name: "Ripristina Saluti" }).click();
+    await expectAt(manager, /pluginAnswer=restored/);
+    const language = manager.getByRole("region", { name: "Lingua", exact: true });
+    await language.getByLabel("Lingua dell'interfaccia").selectOption("en");
+    await language.getByRole("button", { name: "Salva", exact: true }).click();
+    await expect(manager.locator("html")).toHaveAttribute("lang", "en");
+    await page.goto(contact);
+    await expect(page.getByRole("tab", { name: "Greetings", exact: true })).toBeVisible();
+    await expect(page.getByText("Hello from Saluti!", { exact: true })).toBeVisible();
+    expectNoPageErrors(errors);
+  } finally {
+    await context.close();
+  }
 });

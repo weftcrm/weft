@@ -28,7 +28,13 @@ const result = parseBlock(JSON.parse(input));
 if (!result.ok) console.error(result.errors); // e.g. "block.style: unknown property"
 ```
 
-`parseBlock` checks that a value is exactly one building block and returns a copy. It is fail-closed: an unknown component, an unknown property, an accessor instead of a plain value (on an object or an array entry, never called), an array with empty slots or extra properties, or a value of the wrong type refuses the whole block. Rendering plugin views into the core's slots comes with S27.
+`parseBlock` checks that a value is exactly one building block and returns a copy. It is fail-closed: an unknown component, an unknown property, an accessor instead of a plain value (on an object or an array entry, never called), an array with empty slots or extra properties, or a value of the wrong type refuses the whole block.
+
+The manifest validator applies `VIEW_CONTENT_SCHEMA` to the static view in
+`ui[].content` and checks each block and its localized references. The only
+slot is `contact.detail.tab`, exported in `CONTACT_SLOTS`. In a plugin slot,
+the core displays buttons and fields in a disabled state. See the [developer
+guide](../../docs/site/content/docs/developers/plugins.mdx) for a complete entry.
 
 There are no stylesheets here: the licence gate rejects every stylesheet file in MIT paths, and the look of the blocks belongs to the core.
 

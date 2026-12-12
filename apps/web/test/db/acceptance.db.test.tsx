@@ -381,6 +381,7 @@ describe("auth acceptance gate on the web", () => {
       "/api/auth/[...all]",
       "/appearance",
       "/contacts/[id]/files",
+      "/contacts/[id]/plugin-tabs",
       "/files/c/download",
       "/settings/audit",
       "/sign-out",

@@ -143,6 +143,7 @@
   "contacts.files.download.intro": "Il file viene scaricato. Non viene mostrato nella pagina.",
   "contacts.files.download.submit": "Scarica",
   "contacts.slot.heading": "Dai plugin",
+  "contacts.slot.attribution": "Plugin: {plugin}",
   "contacts.slot.empty": "Qui i plugin possono aggiungere le loro schede a un contatto. Per ora nessuno lo fa.",
   "contacts.field.status": "Stato",
   "contacts.filter.status.any": "Qualsiasi stato",

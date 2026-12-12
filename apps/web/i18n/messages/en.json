@@ -143,6 +143,7 @@
   "contacts.files.download.intro": "The file is downloaded. It is not shown in the page.",
   "contacts.files.download.submit": "Download",
   "contacts.slot.heading": "From plugins",
+  "contacts.slot.attribution": "Plugin: {plugin}",
   "contacts.slot.empty": "Plugins can add their own tabs to a contact here. None does yet.",
   "contacts.field.status": "Status",
   "contacts.filter.status.any": "Any status",

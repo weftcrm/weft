@@ -39,6 +39,7 @@ const SHIPPED = [
   "0031_lockout_read_proof",
   "0032_plugin_lifecycle",
   "0033_plugin_lifecycle_grants",
+  "0034_plugin_slot",
 ];
 
 const databases: TestDatabase[] = [];

@@ -1,6 +1,14 @@
 // SPDX-License-Identifier: MIT
 
 const messages = {
+  unknown_slot: {
+    en: "The view names an unknown core slot.",
+    it: "La vista indica uno spazio del nucleo sconosciuto.",
+  },
+  unknown_component: {
+    en: "The view names an unknown component.",
+    it: "La vista indica un componente sconosciuto.",
+  },
   required: { en: "Required property.", it: "Proprietà obbligatoria." },
   unknown_property: { en: "Unknown property.", it: "Proprietà sconosciuta." },
   plain_value: { en: "Expected plain JSON data.", it: "Sono richiesti dati JSON semplici." },

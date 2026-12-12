@@ -7,7 +7,7 @@ import {
   type FieldBlock,
   type ListBlock,
   type ListItem,
-} from "./blocks";
+} from "./blocks.ts";
 
 /**
  * A translation key: segments of letters and digits separated by dots, the

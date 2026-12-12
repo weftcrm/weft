@@ -18,6 +18,7 @@ import {
   MIGRATOR_ROLE,
   type PersonActor,
   pluginDeclarations,
+  pluginSlot,
   RUNTIME_ROLE,
   readRoles,
   searchAuditActor,
@@ -164,11 +165,16 @@ it("admits only a checked manifest and disables every declared path and the job 
     saluti.data.search,
     saluti.events,
   ]);
+  expect(await pluginSlot(business, company, sales, "contact.detail.tab")).toEqual([
+    { plugin_id: id, declaration: saluti.ui[0] },
+  ]);
+  expect(await pluginSlot(business, other, otherOwner, "contact.detail.tab")).toEqual([]);
   expect(await keepGreeting(id)).toBe("saved");
   expect(await search(id)).toEqual(greeting);
   expect(await queued(id)).toBe("queued");
   expect(await queued(id)).toBe("unchanged");
   expect(await perform("disable")).toEqual({ answer: "disabled" });
+  expect(await pluginSlot(business, company, sales, "contact.detail.tab")).toEqual([]);
   expect(await perform("disable")).toEqual({ answer: "unchanged" });
   expect(
     await Promise.all(
@@ -682,6 +688,34 @@ it("refuses a success fact without the lifecycle team-effect receipt", async () 
     }),
   ).rejects.toMatchObject({ code: "42501" });
   expect(await facts(target)).toEqual([]);
+});
+
+it("returns the first eight enabled declarations for the proved viewer", async () => {
+  const pluginIds = Array.from({ length: 9 }, (_, index) => `com.example.tab-${index}`);
+  const slot = "contact.detail.tab";
+  const listed = async () =>
+    (await pluginSlot(business, other, otherOwner, slot)).map(({ plugin_id }) => plugin_id);
+
+  // Insert in reverse order to distinguish ordering from insertion order.
+  for (const pluginId of [...pluginIds].reverse()) {
+    expect(
+      await installPlugin(
+        business,
+        other,
+        otherOwner,
+        JSON.stringify({
+          ...saluti,
+          id: pluginId,
+        }),
+      ),
+    ).toEqual({ answer: "installed" });
+  }
+  expect(await listed()).toEqual(pluginIds.slice(0, 8));
+  const [first] = pluginIds;
+  expect(await changePlugin(business, other, otherOwner, "disable", first ?? "")).toEqual({
+    answer: "disabled",
+  });
+  expect(await listed()).toEqual(pluginIds.slice(1));
 });
 
 it("installs the normalized Vendite and Bottega fixtures", async () => {

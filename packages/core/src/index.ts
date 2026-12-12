@@ -378,6 +378,7 @@ export {
   type PluginInstallResult,
   type PluginState,
   pluginDeclarations,
+  pluginSlot,
   sweepPlugins,
 } from "./plugins.ts";
 export {

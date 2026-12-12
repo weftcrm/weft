@@ -1,13 +1,143 @@
 // SPDX-License-Identifier: MIT
 import { readdirSync, readFileSync } from "node:fs";
+import { VIEW_LIMITS } from "@weft/plugin-ui";
 import type { AnySchema } from "ajv";
 import Ajv2020 from "ajv/dist/2020";
 import { describe, expect, it, vi } from "vitest";
+import { checkManifestJson } from "./json.ts";
 import { MANIFEST_SCHEMA } from "./schema.ts";
-import { checkManifest } from "./validate.ts";
+import { checkManifest, checkManifestView } from "./validate.ts";
 
 const ajv = new Ajv2020({ allErrors: true, strict: true });
 const validate = ajv.compile(MANIFEST_SCHEMA as AnySchema);
+
+function greeting(component = "list") {
+  return {
+    slot: "contact.detail.tab",
+    kind: "declarative",
+    view: "./ui/greeting.json",
+    content: {
+      title: { en: "Greetings", it: "Saluti" },
+      messages: { en: { title: "Hi" }, it: { title: "Ciao" } },
+      blocks: [{ component, label: "title", empty: "title", items: [{ id: "one", title: "Hi" }] }],
+    },
+  };
+}
+
+it("refuses unknown slots and components with matching codes at admission and render", () => {
+  for (const [view, code, path] of [
+    [{ ...greeting(), slot: "contact.not.available" }, "unknown_slot", ".slot"],
+    [greeting("widget"), "unknown_component", ".content.blocks[0].component"],
+  ] as const) {
+    const card = { ...vendite(), ui: [view] };
+    expect(validate(card)).toBe(false);
+    expect(checkManifestJson(JSON.stringify(card))).toMatchObject({
+      ok: false,
+      issues: [{ code, path: `manifest.ui[0]${path}` }],
+    });
+    expect(checkManifestView(view)).toEqual({ ok: false, issue: { code, path: `view${path}` } });
+  }
+});
+
+it("bounds the static view at each boundary and accepts only plain text and known properties", () => {
+  const at = greeting();
+  const item = (index: number) => ({ id: `row-${index}`, title: "x".repeat(VIEW_LIMITS.text) });
+  const block = {
+    component: "list",
+    label: "title",
+    empty: "title",
+    items: Array.from({ length: VIEW_LIMITS.entries }, (_, i) => item(i)),
+  };
+  at.content.blocks = Array.from({ length: VIEW_LIMITS.blocks }, () => block);
+  const card = { ...vendite(), ui: [at] };
+  expect(validate(card)).toBe(true);
+  expect(checkManifestJson(JSON.stringify(card)).ok).toBe(true);
+  expect(checkManifestView(at).ok).toBe(true);
+
+  const bilingual = greeting();
+  const long = "🌱".repeat(VIEW_LIMITS.text);
+  bilingual.content.title.en = long;
+  const labels = Object.fromEntries(
+    Array.from({ length: VIEW_LIMITS.messages - 1 }, (_, index) => [`m${index}`, "Sample"]),
+  );
+  bilingual.content.messages.en = { ...labels, title: "Hi" };
+  expect(validate({ ...card, ui: [bilingual] })).toBe(true);
+  expect(checkManifestView(bilingual).ok).toBe(true);
+
+  const check = (view: unknown, code: string, path: string, inSchema = false) => {
+    expect(validate({ ...card, ui: [view] })).toBe(inSchema);
+    expect(checkManifest({ ...card, ui: [view] })).toMatchObject({
+      ok: false,
+      issues: [{ code, path: `manifest.ui[0]${path}` }],
+    });
+    expect(checkManifestView(view)).toEqual({ ok: false, issue: { code, path: `view${path}` } });
+  };
+  check(
+    { ...at, content: { ...at.content, blocks: [...at.content.blocks, block] } },
+    "length",
+    ".content.blocks",
+  );
+  const viewWith = (value: object) => ({ ...at, content: { ...at.content, blocks: [value] } });
+  check(
+    { ...bilingual, content: { ...bilingual.content, title: { en: `${long}🌱`, it: "Saluti" } } },
+    "length",
+    ".content.title.en",
+  );
+  check(
+    {
+      ...bilingual,
+      content: {
+        ...bilingual.content,
+        messages: {
+          ...bilingual.content.messages,
+          en: { ...bilingual.content.messages.en, extra: "One more" },
+        },
+      },
+    },
+    "length",
+    ".content.messages.en",
+  );
+  check(
+    { ...bilingual, content: { ...bilingual.content, title: { en: " ", it: "Saluti" } } },
+    "pattern",
+    ".content.title.en",
+  );
+  check(
+    viewWith({ ...block, items: [...block.items, item(VIEW_LIMITS.entries)] }),
+    "length",
+    ".content.blocks[0].items",
+  );
+  check(
+    viewWith({ ...block, items: [{ id: "one", title: "x".repeat(VIEW_LIMITS.text + 1) }] }),
+    "length",
+    ".content.blocks[0].items[0].title",
+  );
+  for (const title of ["bad\u202E", "bad\u0000", "bad\u0085", "\uD800"]) {
+    check(
+      viewWith({ ...block, items: [{ id: "one", title }] }),
+      "pattern",
+      ".content.blocks[0].items[0].title",
+    );
+  }
+  const nested = viewWith({ ...block, items: [{ id: "one", title: "Hi", child: {} }] });
+  expect(checkManifestJson(JSON.stringify({ ...card, ui: [nested] }))).toMatchObject({
+    ok: false,
+    issues: [{ code: "depth", path: "manifest" }],
+  });
+  for (const property of ["children", "style", "className", "onClick", "href", "html", "script"]) {
+    check(
+      viewWith({ ...block, [property]: "javascript:alert(1)" }),
+      "unknown_property",
+      ".content.blocks[0]",
+    );
+  }
+  check(
+    { ...at, content: { ...at.content, messages: { ...at.content.messages, it: {} } } },
+    "reference",
+    ".content.messages.it",
+    true,
+  );
+});
 
 function vendite(): Record<string, unknown> {
   return JSON.parse(readFileSync("fixtures/vendite.manifest.json", "utf8")) as Record<
@@ -216,7 +346,6 @@ describe("manifest constraints", () => {
       ["events/emits", 64, event],
       ["events/subscribes", 64, event],
       ["events/emits/0/fields", 64, field],
-      ["ui", 64, (i: number) => ({ slot: `test.s${i}`, kind: "declarative", view: "./v.json" })],
       [
         "connectors",
         32,
@@ -244,6 +373,20 @@ describe("manifest constraints", () => {
     }
 
     const search = Array.from({ length: 64 }, (_, index) => `test.r${index}`);
+    const declarations = Array.from({ length: 64 }, (_, index) => ({
+      slot: "contact.detail.tab",
+      kind: "declarative",
+      view: "./v.json",
+      lineKind: index === 0 ? "bottega.shelf" : `test.k${index}`,
+    }));
+    const uiCard = withValue(
+      "data/adds/lineKinds",
+      declarations.map(({ lineKind }) => ({ key: lineKind, schema: "./k.json" })),
+    ) as { ui: unknown[] };
+    uiCard.ui = declarations;
+    agree(uiCard, true, "64 line-kind declarations");
+    uiCard.ui = [...declarations, { ...declarations[0], lineKind: "test.extra" }];
+    agree(uiCard, false, "65 UI declarations");
     const searchCard = withValue("data/adds/recordTypes", search) as { data: { search: string[] } };
     searchCard.data.search = search;
     agree(searchCard, true, "64 searchable record types");
@@ -338,8 +481,8 @@ describe("manifest constraints", () => {
       [
         "ui",
         [
-          { slot: "test.slot", kind: "declarative", view: "./one" },
-          { slot: "test.slot", kind: "declarative", view: "./two" },
+          { slot: "contact.detail.tab", kind: "declarative", view: "./one" },
+          { slot: "contact.detail.tab", kind: "declarative", view: "./two" },
         ],
       ],
       [
