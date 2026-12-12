@@ -11,10 +11,10 @@ To install from the source instead, see [Install Weft](/docs/self-hosting/instal
 
 ## Requirements
 
-- Linux with Docker Engine and its Compose plugin, `curl`, `python3`, `openssl` and systemd, with root access.
+- Ubuntu 24.04 LTS, Ubuntu 26.04 LTS or Debian 12 with Docker Engine from [Docker's repository](https://docs.docker.com/engine/install/), its Compose and Buildx plugins, `git`, `curl`, `python3`, `openssl`, `flock` and systemd, with root access.
 - At least **5 GB free** on the disk that holds Docker's data, or the larger cap the owner authorised when the install runs again. The install refuses to start with less, before it starts or changes anything.
-- Ports 80 and 443 free and open.
-- A host name whose DNS record points at the server directly. A proxy in front of it, such as a proxied record on Cloudflare, hides the client's address from Weft and stops the edge from obtaining its certificate.
+- TCP ports 80 and 443 must be free. Docker-published ports bypass normal ufw rules. On an Internet-reachable host without an effective firewall for Docker traffic, both ports become public as soon as the edge starts. Verify the intended exposure and any firewall rules before installing.
+- A host name with a DNS-only record pointing to the server. This lets Weft's edge see the client's address and obtain its certificate. Anyone who looks up the record can see the server's address, so confirm this exposure before publishing the record and installing.
 - An email address for Let's Encrypt, which issues the edge's certificate.
 
 ## Install
@@ -33,7 +33,7 @@ The script:
 
 1. checks the tools and the free disk;
 2. writes the settings to `/opt/weft/weft.env` (a different folder with `WEFT_HOME`), readable by root only. It generates the database passwords, `WEFT_AUTH_SECRET`, `WEFT_EDGE_SECRET` and `WEFT_COMPANY_ID` as new random values, and never prints them. When it runs again, it keeps every value already there;
-3. builds the app's image from the checkout, then removes Docker's build cache and the image it replaces;
+3. builds the app's image from the checkout in a dedicated Buildx builder. It prunes that builder's cache after the build and removes unused, untagged app images carrying the installer's ownership label;
 4. starts PostgreSQL, prepares the company directory and the temporary upload directory on the file volumes, runs `provision`, sets the roles' passwords, applies migrations through `0024_files`, and loads the example company with `load-fixture`. Loading it again changes nothing: it keeps the company and its installation;
 5. starts the app, applies the remaining migrations through `0037_plugin_integrity`, starts `retain` and the edge, and checks that the app answers 403 to a request that does not come through the edge (see [Behind the edge proxy](/docs/self-hosting/install#behind-the-edge-proxy));
 6. installs a systemd timer that measures the disk every 5 minutes, and measures it once.
@@ -73,19 +73,21 @@ For the S16 to S17 upgrade, stop the S16 app service before you run the installe
 
 For the S17 to S18 upgrade, stop the S17 app and jobs worker while PostgreSQL stays up. Apply `0019_activities`, then start both at S18. The migration adds activity grants to ready merge roles. Custom merge roles need activity reads on both contacts and one update bundle covering activities and the other merge fields.
 
-Update the checkout and run the install again. It keeps the settings and the data, rebuilds the app, runs `provision` and then `migrate`. The check of the free disk applies on every run, against the cap in force, which the install reads from the running database: if the server has an instance whose database does not run or does not answer, the install refuses and asks to start the database first. The images of PostgreSQL, Caddy and Node.js are pinned by version and digest; moving a pin is a change to `compose.yaml` or the `Dockerfile`.
+Update the checkout and run the install again. It keeps the settings and the data, rebuilds the app, runs `provision` and then `migrate`. The check of the free disk applies on every run, against the cap in force, which the install reads from the running database: if the server has an instance whose database does not run or does not answer, the install refuses and asks to start the database first. The images of PostgreSQL, Caddy, Node.js and BuildKit are pinned by version and digest in `compose.yaml`, the `Dockerfile` or `install.sh`.
 
 ## Disk space
 
 Weft may use at most part of the server's disk: its **disk cap**, **5 GB** on a new instance. What Weft uses is the sum of five parts, measured by the server:
 
-- the images, and the containers' own layers;
-- Docker's build cache;
+- images configured for or used by the `weft` Compose project, installer-labelled app images and Weft's container layers;
+- the pinned BuildKit image, container layer, logs and state volume of the dedicated Buildx builder;
 - the database;
 - the files: every volume except the database, so the stored files, the temporary uploads, and the edge's certificates;
 - the logs of the containers. Each container keeps at most 3 log files of 10 MB.
 
-The measurement goes into the database, which admits or refuses each change from the latest measurement:
+Other projects and shared build cache affect host free space. Docker reports full sizes for individual images, so layers shared by different Weft images may count more than once.
+
+The timer skips a sample while the installer builds and prunes. The measurement goes into the database, which admits or refuses each change from the latest measurement:
 
 - From the **alert**, 4 GB unless the setting `WEFT_DISK_ALERT_BYTES` (in bytes, below the cap) says otherwise, the owner sees a warning in Settings.
 - At the **cap**, Weft refuses new records and uploads, with a message that says how much it uses of its cap. Reading and signing in go on, and so do the owner's deactivation of a person and reset of their two-step sign-in.
@@ -95,7 +97,7 @@ The measurement goes into the database, which admits or refuses each change from
 
 The cap is an admission policy on measurements taken every 5 minutes, not a limit the disk enforces byte by byte. Weft refuses new records, uploads and sessions from the latest measurement. It does not bound the bytes that the database (its write-ahead log included) or the logs write between two measurements, and the reserved margin does not either: it is the room past the cap in which sign-in is still admitted. The logs are bounded only per container, by Docker's rotation (3 files of 10 MB each).
 
-**The cap never grows by itself.** Only the owner raises it, that is, a person whose role may change the disk cap: the ready role "owner" may, and so does everyone who holds it. In **Settings**, under **Disk space**, they see what Weft uses, part by part, when the server last measured, and how much the disk has free, and they authorise a larger cap, in whole GB. Weft refuses a cap that is not larger than the current one, or larger than what Weft uses plus the free space by the latest measurement, less the reserved margin, which stays free on the disk. Every change of the cap goes into the action log. Freeing space (for example, deleting old images with `docker image prune`) lowers the use at the next measurement, but does not end a refusal at the cap.
+**The cap never grows by itself.** Only the owner raises it, that is, a person whose role may change the disk cap: the ready role "owner" may, and so does everyone who holds it. In **Settings**, under **Disk space**, they see what Weft uses, part by part, when the server last measured, and how much the disk has free, and they authorise a larger cap, in whole GB. Weft refuses a cap that is not larger than the current one, or larger than what Weft uses plus the free space by the latest measurement, less the reserved margin, which stays free on the disk. Every change of the cap goes into the action log. Freeing Weft space lowers its use at the next measurement, but does not end a refusal at the cap. On a shared host, remove only unused images you can identify as Weft's. List installer-labelled images with `docker image ls --filter label=org.weftcrm.weft.installer=app` and remove an individual unused image by ID with `docker image rm --no-prune IMAGE_ID`. Keep the image tagged `weft-app:local` for the installed services.
 
 Each measurement ends with a status the server can watch: 0 below the alert, 10 past the alert, 11 at the cap, 12 beyond the margin. On the server, `systemctl status weft-disk.service` shows the last one, and `sudo /opt/weft/weft-disk.sh measure` measures now.
 

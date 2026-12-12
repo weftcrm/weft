@@ -6,10 +6,11 @@
 # timer weft-disk.timer every 5 minutes and by install.sh once:
 #
 #   weft-disk.sh measure
+#   weft-disk.sh measure --wait   (the installer's required measurements)
 #
 # The use counts five parts, in bytes:
-#   images       the image layers and the containers' own layers (Docker);
-#   build cache  Docker's build cache;
+#   images       the project's images and the containers' own layers (Docker);
+#   build cache  the state volume of Weft's dedicated Buildx builder;
 #   database     the volume of PostgreSQL;
 #   files        every other volume of the instance (the files, the edge's
 #                certificates);
@@ -54,39 +55,78 @@ measure() {
   [ "$(id -u)" = 0 ] || fail "run as root: the logs and the Docker socket are root's"
   [ -f "$ENV_FILE" ] || fail "$ENV_FILE does not exist: run install.sh first"
 
-  # Images, build cache and volumes, in bytes, from the Docker Engine's own
-  # accounting (the same as "docker system df").
-  local parts
+  # A temporary peak during an installer build must not latch the cap.
+  local lock_status=0
+  exec 9<"$WEFT_HOME"
+  case "${1:-}" in
+    --wait) flock --exclusive 9 || fail "could not lock the settings directory" ;;
+    "")
+      flock --exclusive --nonblock --conflict-exit-code 75 9 || lock_status=$?
+      case "$lock_status" in
+        0) ;;
+        75) echo "weft-disk: skipped while the build or another measurement holds the disk lock"; return 0 ;;
+        *) fail "could not lock the settings directory" ;;
+      esac
+      ;;
+    *) fail "usage: weft-disk.sh measure [--wait]" ;;
+  esac
+
+  # Include the configured images even when an upgrade still runs the old
+  # containers. Resolve references to IDs so tags and replicas count once.
+  local refs configured_images parts
+  refs="$(compose --profile '*' config --images)" || fail "could not list the Compose images"
+  configured_images="$(xargs --no-run-if-empty docker image inspect --format '{{.Id}}' <<<"$refs")" ||
+    fail "could not inspect the Compose images"
+
+  # Request the per-object sizes, using the API version with the fields below.
+  # Host free space is measured separately and still reflects shared cache.
   parts="$(curl --silent --show-error --fail --unix-socket /var/run/docker.sock \
-    http://localhost/system/df | python3 -I -c '
+    'http://localhost/v1.44/system/df?type=image&type=container&type=volume' | python3 -I -c '
 import json, sys
 d = json.load(sys.stdin)
-images = (d.get("LayersSize") or 0) + sum(
-    max(c.get("SizeRw") or 0, 0) for c in d.get("Containers") or [])
-cache = sum(max(b.get("Size") or 0, 0) for b in d.get("BuildCache") or [])
-database = files = 0
-for v in d.get("Volumes") or []:
-    labels = v.get("Labels") or {}
-    if labels.get("com.docker.compose.project") != "weft":
+project = "com.docker.compose.project"
+builder = "buildx_buildkit_weft-test-server0"
+containers = [c for c in d["Containers"] or []
+              if (c.get("Labels") or {}).get(project) == "weft"
+              or "/" + builder in (c.get("Names") or [])]
+image_ids = set(sys.argv[1].split())
+image_ids.update(c["ImageID"] for c in containers)
+docker_images = d["Images"] or []
+image_ids.update(i["Id"] for i in docker_images
+                 if (i.get("Labels") or {}).get("org.weftcrm.weft.installer") == "app")
+sizes = {i["Id"]: max(i["Size"], 0) for i in docker_images}
+images = sum(sizes[image_id] for image_id in image_ids)
+images += sum(max(c.get("SizeRw") or 0, 0) for c in containers)
+cache = database = files = 0
+for v in d["Volumes"] or []:
+    usage = (v.get("UsageData") or {}).get("Size")
+    if v["Name"] == builder + "_state":
+        if usage is None or usage < 0:
+            sys.exit("Docker did not report the Weft builder volume size")
+        cache = usage
         continue
-    size = max((v.get("UsageData") or {}).get("Size") or 0, 0)
+    labels = v.get("Labels") or {}
+    if labels.get(project) != "weft":
+        continue
+    size = max(usage or 0, 0)
     if labels.get("com.docker.compose.volume") == "db":
         database += size
     else:
         files += size
-print(images, cache, database, files)
-')" || fail "Docker did not answer its disk usage"
-  local images build_cache database files
-  read -r images build_cache database files <<<"$parts"
+print(images, cache, database, files, *(c["Id"] for c in containers))
+' "$configured_images")" || fail "Docker did not answer its disk usage"
+  local images build_cache database files container_ids
+  read -r images build_cache database files container_ids <<<"$parts"
 
   # The logs of the instance's containers, with their rotated files.
-  local logs=0 path size
+  local logs=0 path size log_paths
+  log_paths="$(xargs --no-run-if-empty docker container inspect --format '{{.LogPath}}' <<<"$container_ids")" ||
+    fail "could not list the instance's container logs"
   while read -r path; do
     [ -n "$path" ] || continue
     size="$(du -cb -- "$path"* 2>/dev/null | tail -n 1 | cut -f 1)"
     logs=$((logs + ${size:-0}))
-  done < <(docker ps --all --quiet --filter label=com.docker.compose.project=weft |
-    xargs --no-run-if-empty docker inspect --format '{{.LogPath}}')
+  done <<<"$log_paths"
 
   local root free alert
   root="$(docker info --format '{{.DockerRootDir}}')"
@@ -124,6 +164,6 @@ print(images, cache, database, files)
 }
 
 case "${1:-}" in
-  measure) measure ;;
-  *) fail "usage: weft-disk.sh measure" ;;
+  measure) shift; measure "$@" ;;
+  *) fail "usage: weft-disk.sh measure [--wait]" ;;
 esac

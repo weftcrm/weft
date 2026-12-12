@@ -392,12 +392,14 @@ jobs:
         include:
           - name: Test server install
             over_earlier: false
+            runner: ubuntu-26.04
           - name: Test server install, over an earlier install
             over_earlier: true
-    runs-on: ubuntu-24.04
+            runner: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     env:
-      WEFT_SITE_ADDRESS: weft.test
+      WEFT_SITE_ADDRESS: example.test
       WEFT_EDGE_TLS: internal
       # install.sh refuses a WEFT_HOME that anyone but root may change, or
       # whose parents anyone but root may write: the runner's /opt is group
@@ -415,6 +417,11 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Name the test site on this runner
         run: echo "127.0.0.1 $WEFT_SITE_ADDRESS" | sudo tee -a /etc/hosts
+      - name: Record Docker versions
+        run: |
+          docker version --format '{{.Server.Version}}'
+          docker compose version
+          docker buildx version
       - name: Make a root-only parent for the instance
         run: sudo install -d -o root -g root -m 0755 "$(dirname "$WEFT_HOME")"
       - name: The install refuses a disk with less free space than the cap
@@ -500,7 +507,44 @@ jobs:
           test -n "$(compose ps --quiet --status running retain)"
           test -z "$(compose --profile mail ps --all --quiet work)"
           compose ps --quiet retain >"$RUNNER_TEMP/s23-retain.txt"
+          docker image inspect --format '{{.Id}}' weft-app:local >"$RUNNER_TEMP/s23-image.txt"
           git worktree remove --force "$s23"
+      - name: Put another project's images, container and build cache on the runner
+        run: |
+          set -euo pipefail
+          fixture="$RUNNER_TEMP/other-project"
+          mkdir "$fixture"
+          head -c 33554432 /dev/urandom >"$fixture/payload"
+          cat >"$fixture/Dockerfile" <<'EOF'
+          FROM alpine:3.23
+          COPY payload /payload
+          EOF
+          docker build --tag other-project:local "$fixture"
+          docker image tag other-project:local weft-app:previous
+          docker run --name other-project --label com.docker.compose.project=other-project \
+            other-project:local sh -ec 'head -c 16777216 /dev/urandom >/other-write'
+          # An untagged commit creates a dangling image on either image store.
+          docker commit other-project >"$RUNNER_TEMP/other-image.txt"
+          docker image ls --quiet --no-trunc --filter dangling=true |
+            grep -Fx "$(cat "$RUNNER_TEMP/other-image.txt")"
+          # This build exports a file, leaving its cache in the shared builder
+          # without an image that could supply a cache hit on the second build.
+          printf 'FROM alpine:3.23\nRUN printf other-project-cache >/cache-fixture\n' >"$fixture/Cachefile"
+          docker build --file "$fixture/Cachefile" --output "type=local,dest=$fixture/output" "$fixture"
+      - name: The installer refuses a foreign app tag on a fresh install
+        if: ${{ !matrix.over_earlier }}
+        run: |
+          set -euo pipefail
+          docker image tag other-project:local weft-app:local
+          code=0
+          sudo WEFT_HOME="$WEFT_HOME" WEFT_SITE_ADDRESS="$WEFT_SITE_ADDRESS" WEFT_EDGE_TLS="$WEFT_EDGE_TLS" \
+            deploy/test-server/install.sh 2>"$RUNNER_TEMP/refused-tag.txt" || code=$?
+          test "$code" -ne 0
+          grep -q 'refused: weft-app:local already belongs' "$RUNNER_TEMP/refused-tag.txt"
+          test "$(docker image inspect --format '{{.Id}}' weft-app:local)" = \
+            "$(docker image inspect --format '{{.Id}}' other-project:local)"
+          sudo test ! -e "$WEFT_HOME"
+          docker image rm --no-prune weft-app:local
       # A checkout may hold settings files that git ignores: none may reach
       # the image. Two of them, with a value made for this run, go in first.
       - name: Put settings files with a sentinel into the checkout
@@ -546,6 +590,10 @@ jobs:
               "select (extract(epoch from applied_at) * 1000000000)::bigint from weft_meta.schema_migrations where version = 28")"
             echo "S23 retain ended at $died, migration 0028 applied at $applied (ns)"
             test "$died" -lt "$applied"
+            if docker image inspect "$(cat "$RUNNER_TEMP/s23-image.txt")" >/dev/null 2>&1; then
+              echo "the installer left the legacy app image"
+              exit 1
+            fi
           else
             # A clean install on an empty instance: no earlier database.
             if grep -qE "before migration 0014|not provisioned by an earlier run" "$RUNNER_TEMP/install.txt"; then
@@ -553,6 +601,41 @@ jobs:
               exit 1
             fi
           fi
+          if grep -q 'warning: could not remove old app image' "$RUNNER_TEMP/install.txt"; then
+            echo "the installer warned while replacing an app image still in use"
+            exit 1
+          fi
+      - name: The pinned builder image, container layer and logs count
+        if: ${{ !matrix.over_earlier }}
+        run: |
+          set -euo pipefail
+          builder=buildx_buildkit_weft-test-server0
+          pin="$(sed -n 's/^BUILDKIT_IMAGE="\(.*\)"$/\1/p' deploy/test-server/install.sh)"
+          [[ "$pin" =~ ^moby/buildkit:v[0-9.]+@sha256:[0-9a-f]{64}$ ]]
+          image="$(docker container inspect --format '{{.Image}}' "$builder")"
+          test "$(docker container inspect --format '{{.Config.Image}}' "$builder")" = "$pin"
+          test "$(docker image inspect --format '{{.Id}}' "$pin")" = "$image"
+          image_size="$(sudo curl --silent --show-error --fail --unix-socket /var/run/docker.sock \
+            'http://localhost/v1.44/system/df?type=image' |
+            jq -er --arg image "$image" '.Images[] | select(.Id == $image) | .Size')"
+          test "$image_size" -gt 0
+          measure() {
+            sudo WEFT_HOME="$WEFT_HOME" "$WEFT_HOME/weft-disk.sh" measure --wait >&2
+            sudo docker exec weft-db-1 psql -U postgres -d weft -v ON_ERROR_STOP=1 -At -F ' ' \
+              -c 'select images_bytes, logs_bytes from weft_meta.disk_budget'
+          }
+          docker exec "$builder" sh -ec 'head -c 16777216 /dev/urandom >/layer-fixture'
+          measured="$(measure)"
+          read -r builder_images builder_logs <<<"$measured"
+          trap 'docker rename hidden-builder "$builder"' EXIT
+          docker rename "$builder" hidden-builder
+          measured="$(measure)"
+          read -r hidden_images hidden_logs <<<"$measured"
+          docker rename hidden-builder "$builder"
+          trap - EXIT
+          docker exec "$builder" rm /layer-fixture
+          test "$builder_images" -ge "$((hidden_images + image_size + 8388608))"
+          test "$builder_logs" -gt "$hidden_logs"
       - name: Rerun the installer on a completed S31 installation
         if: ${{ !matrix.over_earlier }}
         run: |
@@ -560,8 +643,93 @@ jobs:
           sudo docker compose --project-name weft --env-file "$WEFT_HOME/weft.env" -f "$WEFT_HOME/compose.yaml" \
             exec -T db psql -U postgres -d weft -v ON_ERROR_STOP=1 -Atqc \
             "select exists (select from weft_meta.schema_migrations where version = 37)" | grep -qx t
+          docker image inspect --format '{{index .Config.Labels "org.weftcrm.weft.installer"}}' weft-app:local |
+            grep -qx app
+          measure() {
+            local status=0
+            sudo WEFT_HOME="$WEFT_HOME" "$WEFT_HOME/weft-disk.sh" measure --wait >&2 || status=$?
+            [ "$status" -eq 0 ] || [ "$status" -eq 10 ] || return "$status"
+            sudo docker exec weft-db-1 psql -U postgres -d weft -v ON_ERROR_STOP=1 -At -F ' ' \
+              -c 'select images_bytes, build_cache_bytes from weft_meta.disk_budget'
+          }
+          measured="$(measure)"
+          read -r initial_images initial_cache <<<"$measured"
+          stale="$(docker commit --change 'LABEL org.weftcrm.weft.installer=app' other-project)"
+          fixture="$RUNNER_TEMP/other-project"
+          printf 'FROM scratch\nCOPY payload /weft-cache-fixture\n' >"$fixture/WeftCachefile"
+          sudo BUILDX_CONFIG="$WEFT_HOME/buildx" docker buildx build --builder weft-test-server \
+            --file "$fixture/WeftCachefile" --output type=cacheonly "$fixture"
+          sudo WEFT_HOME="$WEFT_HOME" flock --exclusive "$WEFT_HOME" bash -euo pipefail <<'EOF'
+          measured_at() {
+            docker exec weft-db-1 psql -U postgres -d weft -v ON_ERROR_STOP=1 -At \
+              -c 'select measured_at from weft_meta.disk_budget'
+          }
+          before="$(measured_at)"
+          "$WEFT_HOME/weft-disk.sh" measure | grep -q 'weft-disk: skipped'
+          test "$(measured_at)" = "$before"
+          EOF
+          measured="$(measure)"
+          read -r stale_images seeded_cache <<<"$measured"
+          test "$stale_images" -ge "$((initial_images + 16777216))"
+          test "$seeded_cache" -ge "$((initial_cache + 16777216))"
+          docker exec --user root weft-app-1 sh -ec 'head -c 33554432 /dev/urandom >/layer-fixture'
+          measured="$(measure)"
+          read -r layer_images _ <<<"$measured"
+          test "$layer_images" -ge "$((stale_images + 16777216))"
+          docker exec --user root weft-app-1 rm /layer-fixture
           sudo WEFT_HOME="$WEFT_HOME" WEFT_COMPOSE_EXTRA="$GITHUB_WORKSPACE/deploy/test-server/compose.ci.yaml" \
-            deploy/test-server/install.sh
+            deploy/test-server/install.sh | tee "$RUNNER_TEMP/reinstall.txt"
+          if grep -q 'warning: could not remove old app image' "$RUNNER_TEMP/reinstall.txt"; then
+            echo "the installer warned while replacing an app image still in use"
+            exit 1
+          fi
+          if docker image inspect "$stale" >/dev/null 2>&1; then
+            echo "the installer left a stale Weft image"
+            exit 1
+          fi
+          measured="$(measure)"
+          read -r _ pruned_cache <<<"$measured"
+          test "$pruned_cache" -le "$((seeded_cache - 16777216))"
+      - name: Another project's dangling image, container and build cache survive
+        run: |
+          set -euo pipefail
+          docker image inspect "$(cat "$RUNNER_TEMP/other-image.txt")" >/dev/null
+          docker image inspect other-project:local >/dev/null
+          test "$(docker image inspect --format '{{.Id}}' weft-app:previous)" = \
+            "$(docker image inspect --format '{{.Id}}' other-project:local)"
+          docker container inspect other-project >/dev/null
+          fixture="$RUNNER_TEMP/other-project"
+          docker build --progress=plain --file "$fixture/Cachefile" \
+            --output "type=local,dest=$fixture/output" "$fixture" 2>&1 | tee "$fixture/rebuild.txt"
+          awk '/^#[0-9]+ .*RUN printf other-project-cache/ {step=$1}
+               $1 == step && $2 == "CACHED" {hit=1}
+               END {exit !hit}' "$fixture/rebuild.txt"
+      - name: The disk measurement charges Weft's images and container layers only
+        run: |
+          set -euo pipefail
+          measure() {
+            # The installer also accepts a recorded measurement in alert.
+            local status=0
+            sudo WEFT_HOME="$WEFT_HOME" "$WEFT_HOME/weft-disk.sh" measure --wait >&2 || status=$?
+            [ "$status" -eq 0 ] || [ "$status" -eq 10 ] || return "$status"
+            sudo docker exec weft-db-1 psql -U postgres -d weft -v ON_ERROR_STOP=1 -At -F ' ' \
+              -c 'select images_bytes, build_cache_bytes from weft_meta.disk_budget'
+          }
+          measured="$(measure)"
+          read -r with_other cache_with_other <<<"$measured"
+          test "$with_other" -gt 0
+          builder_volume_size="$(sudo curl --silent --show-error --fail --unix-socket /var/run/docker.sock \
+            'http://localhost/v1.44/system/df?type=volume' |
+            jq -er '.Volumes[] | select(.Name == "buildx_buildkit_weft-test-server0_state") | .UsageData.Size')"
+          test "$cache_with_other" -eq "$builder_volume_size"
+          docker container rm other-project
+          docker image rm --no-prune "$(cat "$RUNNER_TEMP/other-image.txt")" weft-app:previous other-project:local
+          measured="$(measure)"
+          read -r without_other cache_without_other <<<"$measured"
+          test "$cache_with_other" -eq "$cache_without_other"
+          # Active Weft containers can write between the two measurements.
+          test "$with_other" -ge "$((without_other - 1048576))"
+          test "$with_other" -le "$((without_other + 1048576))"
       # A second guard behind the edge's log filter: GitHub hides these values
       # wherever a later step would print them.
       - name: Mask the instance's passwords and secrets
