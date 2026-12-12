@@ -166,7 +166,15 @@ export async function setCompanyTheme(
   actor: PersonActor,
   values: CompanyThemeValues,
 ): Promise<CompanyTheme> {
-  const theme = companyTheme(values);
+  let theme: CompanyTheme;
+  try {
+    theme = companyTheme(values);
+  } catch (error) {
+    // A person whose roles do not update the theme gets the same answer
+    // whatever they send: the right is checked before the settings are named.
+    if (error instanceof ThemeInputError) await requireThemeRight(pool, companyId, actor);
+    throw error;
+  }
   try {
     await performAction(pool, {
       companyId,
@@ -186,6 +194,20 @@ export async function setCompanyTheme(
     throw themeRefusal(error);
   }
   return theme;
+}
+
+/**
+ * Refuses, as CompanyThemeDeniedError, a person whose roles do not update the
+ * theme. Only a first answer for a malformed theme: the database checks the
+ * right again inside the action, under its lock.
+ */
+async function requireThemeRight(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+): Promise<void> {
+  const appearance = await readAppearance(pool, companyId, actor);
+  if (!appearance.canChangeTheme) throw new CompanyThemeDeniedError();
 }
 
 /** The controlled answer to every refusal a person can cause. */

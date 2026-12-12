@@ -359,9 +359,18 @@ describe("the company theme", () => {
 
   it("is refused to a person whose roles do not update it, with the answer of a missing target", async () => {
     expect((await readAppearance(business, company, giulia)).canChangeTheme).toBe(false);
-    await expect(setCompanyTheme(business, company, giulia, INDIGO)).rejects.toThrow(
-      CompanyThemeDeniedError,
-    );
+    // The same answer whatever she sends: a colour that fails, a malformed
+    // setting, or a valid theme.
+    for (const values of [
+      INDIGO,
+      { ...INDIGO, accent: "#F2B33D" },
+      { ...INDIGO, radius: 15 },
+      { ...INDIGO, font: "comic-sans" },
+    ]) {
+      await expect(setCompanyTheme(business, company, giulia, values)).rejects.toThrow(
+        CompanyThemeDeniedError,
+      );
+    }
     // Marco names the theme of another company, which no session of his
     // reaches: the answer is that of a target that does not exist.
     for (const target of [randomUUID(), marco.id]) {

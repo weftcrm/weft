@@ -13,6 +13,7 @@ import {
   AppearanceInputError,
   appearanceAvailable,
   CompanyThemeDeniedError,
+  readAppearance,
   setCompanyTheme,
   setPersonAppearance,
 } from "@weft/core";
@@ -72,9 +73,7 @@ export async function applyThemeAction(form: FormData): Promise<void> {
   const companyId = instanceCompanyId();
   let answer: ThemeAnswer = "applied";
   const theme = readThemeForm(form);
-  if (!theme.ok) {
-    answer = theme.error;
-  } else if (
+  if (
     pool === undefined ||
     companyId === undefined ||
     !(await appearanceAvailable(pool, companyId))
@@ -82,7 +81,15 @@ export async function applyThemeAction(form: FormData): Promise<void> {
     answer = "unavailable";
   } else {
     try {
-      await setCompanyTheme(pool, companyId, person, theme.value);
+      if (theme.ok) await setCompanyTheme(pool, companyId, person, theme.value);
+      else {
+        // The right first, as the core does: a person without it gets the
+        // same answer whatever the form holds.
+        if (!(await readAppearance(pool, companyId, person)).canChangeTheme) {
+          throw new CompanyThemeDeniedError();
+        }
+        answer = theme.error;
+      }
     } catch (error) {
       if (error instanceof CompanyThemeDeniedError) answer = "denied";
       else if (error instanceof ThemeInputError) answer = error.problem;

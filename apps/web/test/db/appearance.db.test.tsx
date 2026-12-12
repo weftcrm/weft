@@ -277,10 +277,17 @@ describe("appearance on the web", () => {
     const hers = await editor(full.giulia);
     expectHolds(hers, "A person whose role changes the company appearance chooses it.");
     expectLacks(hers, "Back to default");
-    as(full.giulia);
-    await expectEnds(applyThemeAction(themeWith("accent", "#2563EB")), {
-      redirect: "/settings/appearance?theme=denied",
-    });
+    // Denied whatever she sends: a valid theme, a colour that fails, a
+    // malformed setting, a setting sent twice.
+    for (const sent of [
+      themeWith("accent", "#2563EB"),
+      themeWith("accent", "#FFD60A"),
+      themeWith("radius", "15"),
+      form([...WARM, ["accent", "#2563EB"]]),
+    ]) {
+      as(full.giulia);
+      await expectEnds(applyThemeAction(sent), { redirect: "/settings/appearance?theme=denied" });
+    }
     // The editor would keep Apply off; the server action refuses it all the same.
     for (const [name, value, answer] of [
       ["accent", "#FFD60A", "contrast"],
