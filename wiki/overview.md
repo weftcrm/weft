@@ -22,7 +22,7 @@ A pnpm workspace in TypeScript.
 - [`packages/plugin-sdk`](../packages/plugin-sdk/README.md): RPC client and in-process test harness for plugin authors
 - [`packages/plugin-ui`](../packages/plugin-ui/README.md): declarative building blocks for plugin views
 - [`packages/plugin-manifest`](../packages/plugin-manifest/README.md): JSON Schema and checker for plugin manifest format 2
-- [`plugins`](../plugins/README.md): official plugins. [`vendite`](../plugins/vendite/README.md) (Sales) is a placeholder, with a [`content`](../plugins/vendite/content/README.md) folder for its templates and texts
+- [`plugins`](../plugins/README.md): official plugins. [`vendite`](../plugins/vendite/README.md) (Sales) is a placeholder, with a [`content`](../plugins/vendite/content/README.md) folder for its templates and texts. [`saluti`](../plugins/saluti/README.md) is the fictional example used by the plugin lifecycle demo
 - [`tooling/license-check`](../tooling/license-check/README.md): CI check of the licence boundary and SPDX headers
 - [`tooling/test-guards`](../tooling/test-guards/README.md): tests of the scripts that guard the test suites
 - [`deploy/test-server`](../deploy/test-server/README.md): installs one Linux server with Docker Compose: PostgreSQL, the app, the Caddy edge and the disk measurement

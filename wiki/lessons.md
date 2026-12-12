@@ -24,6 +24,7 @@ Each lesson comes from a gap that review or testing found. The fixes are on `mai
 - **Transaction-local is not enough on a pool.** A `SELECT` can call `set_config(..., false)` and leave a company on the connection. [`withCompany()`](../packages/core/src/context.ts) checks the connection before use and clears it afterwards.
 - **`TRUNCATE` ignores row-level security.** The action log owner gives up the privilege, and a trigger refuses a truncate.
 - **`now()` is frozen for the whole transaction.** An expiry compared with it stays visible to an open transaction; the policy uses `statement_timestamp()`.
+- **Prove the session before the scan, not inside a join.** When a lock scan finds no eligible rows, a join may never evaluate the session proof on its other side. [`0031_lockout_read_proof.sql`](../packages/core/migrations/0031_lockout_read_proof.sql) proves the session first, then reads the locks.
 
 ## Action log
 
