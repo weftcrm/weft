@@ -28,12 +28,23 @@ export const MANIFEST_FORMAT_VERSION = 2 as const;
 
 const SIMPLE = "^[a-z][a-z0-9_]*$";
 const RELATIVE_FILE = "^\\./[a-z0-9][a-z0-9._-]*(?:/[a-z0-9][a-z0-9._-]*)*/?$";
-const CONNECTOR_URL =
-  "^(?!.*\\.\\.)(?:configured-at-install|https://[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::[0-9]{1,5})?(?:/[a-z0-9._~/-]*)?)$";
-const CONNECTOR_PATH = "^/(?!.*\\.\\.)[a-zA-Z0-9._~/-]*$";
+const DNS_LABEL = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
+const TCP_PORT =
+  "(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])";
+const CONNECTOR_URL = `^(?:configured-at-install|https://(?=[a-z0-9.-]{1,253}(?::|$))(?:${DNS_LABEL}\\.)+(?!(?:arpa|internal|local|localhost|onion)(?::|$))[a-z]{2,63}(?::${TCP_PORT})?)$`;
+const PATH_SEGMENT = "[a-zA-Z0-9_-][a-zA-Z0-9._-]*";
+const CONNECTOR_PATH = `^/(?!.*\\.\\.)(?:${PATH_SEGMENT}(?:/${PATH_SEGMENT})*)?$`;
 const SCHEDULE =
-  "^[0-5]?[0-9] (?:[01]?[0-9]|2[0-3]) (?:0?[1-9]|[12][0-9]|3[01]) (?:0?[1-9]|1[0-2]) [0-6]$";
-const TIME_ZONE = "^(?:site|[A-Za-z]+(?:/[A-Za-z_]+)+)$";
+  "^(?:\\*|[0-5]?[0-9]) (?:\\*|[01]?[0-9]|2[0-3]) (?:\\*|0?[1-9]|[12][0-9]|3[01]) (?:\\*|0?[1-9]|1[0-2]) (?:\\*|[0-6])$";
+const TIME_ZONES = [
+  "site",
+  "UTC",
+  "Etc/UTC",
+  "Etc/GMT",
+  ...Intl.supportedValuesOf("timeZone"),
+  ...Array.from({ length: 12 }, (_, index) => `Etc/GMT+${index + 1}`),
+  ...Array.from({ length: 14 }, (_, index) => `Etc/GMT-${index + 1}`),
+];
 
 function text(pattern: string, maxLength: number, minLength = 1) {
   // Require end of input even in regex engines that accept a final line break at "$".
@@ -46,6 +57,7 @@ function text(pattern: string, maxLength: number, minLength = 1) {
 }
 
 const dotted = text(DOTTED_NAME.source, MAX_NAME_LENGTH, 3);
+const pluginDotted = text(DOTTED_NAME.source.replace("^", "^(?!core\\.)"), MAX_NAME_LENGTH, 3);
 const simple = text(SIMPLE, 63);
 const relativeFile = text(RELATIVE_FILE, MAX_NAME_LENGTH, 3);
 const version = { type: "integer", minimum: 1, maximum: MAX_ACTION_VERSION } as const;
@@ -123,7 +135,7 @@ export const MANIFEST_SCHEMA = freezeTree({
           type: "object",
           additionalProperties: false,
           properties: {
-            recordTypes: { type: "array", maxItems: 64, uniqueItems: true, items: dotted },
+            recordTypes: { type: "array", maxItems: 64, uniqueItems: true, items: pluginDotted },
             lineKinds: {
               type: "array",
               maxItems: 64,
@@ -133,7 +145,7 @@ export const MANIFEST_SCHEMA = freezeTree({
                 additionalProperties: false,
                 required: ["key", "schema"],
                 properties: {
-                  key: dotted,
+                  key: pluginDotted,
                   schema: relativeFile,
                   printable: { type: "boolean" },
                 },
@@ -184,7 +196,7 @@ export const MANIFEST_SCHEMA = freezeTree({
         additionalProperties: false,
         required: ["id", "version", "risk", "effects"],
         properties: {
-          id: dotted,
+          id: pluginDotted,
           version,
           risk: { enum: [...RISKS] },
           effects: {
@@ -206,7 +218,12 @@ export const MANIFEST_SCHEMA = freezeTree({
       type: "object",
       additionalProperties: false,
       properties: {
-        emits: { type: "array", maxItems: 64, uniqueItems: true, items: event },
+        emits: {
+          type: "array",
+          maxItems: 64,
+          uniqueItems: true,
+          items: { ...event, properties: { ...event.properties, id: pluginDotted } },
+        },
         subscribes: { type: "array", maxItems: 64, uniqueItems: true, items: event },
       },
     },
@@ -267,7 +284,7 @@ export const MANIFEST_SCHEMA = freezeTree({
         properties: {
           id: simple,
           schedule: text(SCHEDULE, 13),
-          timezone: text(TIME_ZONE, MAX_NAME_LENGTH),
+          timezone: { enum: TIME_ZONES },
           misfire: { const: "skip" },
         },
       },

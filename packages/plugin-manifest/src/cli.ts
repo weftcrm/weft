@@ -10,7 +10,7 @@
  */
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
 import { resolve, sep } from "node:path";
-import { formatManifestIssue } from "./errors.ts";
+import { formatManifestIssue, type ManifestErrorCode } from "./errors.ts";
 import { checkManifestJson, MAX_MANIFEST_BYTES } from "./json.ts";
 import { type CheckResult, refused } from "./validate.ts";
 
@@ -20,27 +20,58 @@ const FILE_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBL
 // Darwin fcntl.h: reject a symlink in any component. Node exposes only O_NOFOLLOW.
 const DARWIN_O_NOFOLLOW_ANY = 0x20000000;
 
+class FileRefusal extends Error {
+  readonly code: ManifestErrorCode;
+
+  constructor(code: ManifestErrorCode) {
+    super(code);
+    this.code = code;
+  }
+}
+
+function fileError(error: unknown): ManifestErrorCode {
+  if (error instanceof FileRefusal) return error.code;
+  const systemCode = (error as NodeJS.ErrnoException | undefined)?.code;
+  switch (systemCode) {
+    case "ELOOP":
+      return "file_symlink";
+    case "ENOENT":
+      return "file_missing";
+    case "EACCES":
+    case "EPERM":
+      return "file_access";
+    case "ENOTDIR":
+      return "file_type";
+    default:
+      return "file";
+  }
+}
+
 function openManifest(absolute: string): number {
   if (process.platform === "darwin") {
     return openSync(absolute, constants.O_RDONLY | constants.O_NONBLOCK | DARWIN_O_NOFOLLOW_ANY);
   }
-  if (process.platform !== "linux") throw new Error("Unsupported platform");
+  if (process.platform !== "linux") throw new FileRefusal("file_platform");
 
   // Walk from a pinned directory FD. Only the kernel's own descriptor links
   // are followed, never a link from the user-supplied path.
   const parts = absolute.split(sep).filter(Boolean);
   const name = parts.pop();
-  if (!name) throw new Error("Missing file name");
+  if (!name) throw new FileRefusal("file_type");
   const flags = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
   let dir = openSync(sep, flags);
   try {
     for (const part of parts) {
-      const next = openSync(`/proc/self/fd/${dir}/${part}`, flags);
+      const directory = `/proc/self/fd/${dir}/${part}`;
+      if (lstatSync(directory).isSymbolicLink()) throw new FileRefusal("file_symlink");
+      const next = openSync(directory, flags);
       closeSync(dir);
       dir = next;
     }
     const leaf = `/proc/self/fd/${dir}/${name}`;
-    if (!lstatSync(leaf).isFile()) throw new Error("Expected a regular file");
+    const stat = lstatSync(leaf);
+    if (stat.isSymbolicLink()) throw new FileRefusal("file_symlink");
+    if (!stat.isFile()) throw new FileRefusal("file_type");
     return openSync(leaf, FILE_FLAGS);
   } finally {
     closeSync(dir);
@@ -49,13 +80,13 @@ function openManifest(absolute: string): number {
 
 function readManifest(file: string): CheckResult {
   const path = "manifest";
-  if (file.split(sep).includes("..")) return refused({ code: "file", path });
+  if (file.split(sep).includes("..")) return refused({ code: "file_path", path });
   const absolute = resolve(file);
   let descriptor: number | undefined;
   try {
     descriptor = openManifest(absolute);
     const opened = fstatSync(descriptor, { bigint: true });
-    if (!opened.isFile()) return refused({ code: "file", path });
+    if (!opened.isFile()) return refused({ code: "file_type", path });
     if (opened.size > MAX_MANIFEST_BYTES) return refused({ code: "size", path });
 
     // Keep the bound if the file grows between fstat and read.
@@ -69,13 +100,13 @@ function readManifest(file: string): CheckResult {
     if (used > MAX_MANIFEST_BYTES) return refused({ code: "size", path });
     try {
       return checkManifestJson(
-        new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, used)),
+        new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes.subarray(0, used)),
       );
     } catch {
       return refused({ code: "json", path });
     }
-  } catch {
-    return refused({ code: "file", path });
+  } catch (error) {
+    return refused({ code: fileError(error), path });
   } finally {
     if (descriptor !== undefined) closeSync(descriptor);
   }

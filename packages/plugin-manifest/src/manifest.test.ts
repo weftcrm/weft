@@ -4,10 +4,24 @@ import { describe, expect, it } from "vitest";
 import { checkManifestJson, MAX_ACTION_VERSION, parseActionRef, summarize } from "./index.ts";
 import { checkManifest } from "./validate.ts";
 
-const VENDITE_IT =
-  'Il plugin dichiara quanto segue. Aggiunge preventivi e ordini. Legge nome e telefono dei contatti. Crea preventivi con accesso a riferimento al contatto e righe. Quando emette l\'evento di bozza del preventivo ("sales.quote.drafted@1") invia riferimento al preventivo. Dichiara azioni che scrivono record. Offre le funzionalità "sales.quotes" ("1") e "sales.orders" ("1").';
-const VENDITE_EN =
-  'The plugin declares the following. Adds quotes and orders. Reads the name and phone of contacts. Creates quotes with access to contact reference and line items. When it emits the quote drafted event ("sales.quote.drafted@1"), sends quote reference. Declares actions that write records. Provides the capabilities "sales.quotes" ("1") and "sales.orders" ("1").';
+const VENDITE_IT = [
+  'Il plugin "com.weft.vendite" ("0.1.0") dichiara come editore "weft". Il manifesto dichiara quanto segue.',
+  "Aggiunge preventivi e ordini. Legge nome e telefono dei contatti.",
+  "Crea preventivi con il riferimento al contatto e le righe.",
+  'Quando emette l\'evento di bozza del preventivo ("sales.quote.drafted@1") invia il riferimento al preventivo.',
+  'Azione "sales.quote.draft@1". Rischio dichiarato: modifica dei dati interni.',
+  'Dichiara azioni che scrivono record. Chiama le azioni del core "core.contact.read@1".',
+  'Offre le funzionalità preventivi ("sales.quotes", "1") e ordini ("sales.orders", "1").',
+].join(" ");
+const VENDITE_EN = [
+  'Plugin "com.weft.vendite" ("0.1.0") lists "weft" as its publisher. The manifest declares the following.',
+  "Adds quotes and orders. Reads the name and phone of contacts.",
+  "Creates quotes with access to contact reference and line items.",
+  'When it emits the quote drafted event ("sales.quote.drafted@1"), sends quote reference.',
+  'Action "sales.quote.draft@1". Declared risk: changing internal data.',
+  'Declares actions that write records. Calls core actions "core.contact.read@1".',
+  'Provides the capabilities quotes ("sales.quotes", "1") and orders ("sales.orders", "1").',
+].join(" ");
 
 function card(patch: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -108,6 +122,7 @@ describe("checkManifest", () => {
     const result = checkManifest(
       card({
         data: {
+          adds: { lineKinds: [{ key: "bottega.shelf", schema: "./line.json" }] },
           grants: [
             {
               resource: "sales.quote",
@@ -134,7 +149,7 @@ describe("checkManifest", () => {
     expect(byPlugin.ok).toBe(false);
     if (byPlugin.ok) return;
     expect(byPlugin.issues).toEqual([
-      { code: "capability", path: "manifest.requiresCapabilities" },
+      { code: "capability", path: 'manifest.requiresCapabilities["com.weft.vendite"]' },
     ]);
 
     const byName = checkManifest(
@@ -197,7 +212,7 @@ describe("checkManifest", () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     const italian = [
-      "Il plugin dichiara quanto segue.",
+      'Il plugin "com.example.bottega" ("1.0.0") dichiara come editore "example". Il manifesto dichiara quanto segue.',
       'Aggiunge "bottega.item", "bottega.visit" e "bottega.home_visit".',
       'Legge nome, numeri di telefono e "relations" dei contatti.',
       'Legge righe, "number" e riferimento al contatto dei preventivi.',
@@ -205,20 +220,23 @@ describe("checkManifest", () => {
       "Crea file del plugin.",
       "Legge i file del plugin.",
       'Cerca "bottega.visit".',
-      'Quando arriva "sales.quote.accepted@1" riceve riferimento al preventivo e riferimento al contatto.',
-      'Quando emette "bottega.visit.completed@1" invia "visit_id" e riferimento al contatto.',
+      'Quando arriva "sales.quote.accepted@1" riceve il riferimento al preventivo e il riferimento al contatto.',
+      'Quando emette "bottega.visit.completed@1" invia "visit_id" e il riferimento al contatto.',
+      'Azione "bottega.item.count@1". Rischio dichiarato: lettura.',
+      'Azione "bottega.visit.send_note@1". Rischio dichiarato: invio di messaggi ai clienti.',
       "Può mandare messaggi ai clienti.",
+      'Aggiunge una vista nello spazio "contact.detail.tab".',
+      'Aggiunge il tipo di riga "bottega.shelf" (stampabile).',
       "Chiama POST su un indirizzo scelto all'installazione.",
       'Può raggiungere "/v1/items".',
       "Usa una credenziale tenuta dal core.",
-      'Esegue "evening_reminders" con orario "0 16 15 6 1", nel fuso del sito.',
-      "Se manca l'orario, salta.",
+      'Esegue "evening_reminders" alle 16:00 ogni giorno, nel fuso del sito.',
+      "Un'esecuzione saltata non viene recuperata.",
       "Applica migrazioni dichiarative.",
-      'Richiede le funzionalità "sales.quotes" ("^1") e "sales.orders" ("^1").',
-      'Offre le funzionalità "bottega.shelves" ("1.0").',
+      'Richiede le funzionalità preventivi ("sales.quotes", "^1") e ordini ("sales.orders", "^1").',
     ];
     const english = [
-      "The plugin declares the following.",
+      'Plugin "com.example.bottega" ("1.0.0") lists "example" as its publisher. The manifest declares the following.',
       'Adds "bottega.item", "bottega.visit" and "bottega.home_visit".',
       'Reads the name, phone numbers and "relations" of contacts.',
       'Reads the line items, "number" and contact reference of quotes.',
@@ -228,15 +246,18 @@ describe("checkManifest", () => {
       'Searches "bottega.visit".',
       'When "sales.quote.accepted@1" arrives, receives quote reference and contact reference.',
       'When it emits "bottega.visit.completed@1", sends "visit_id" and contact reference.',
+      'Action "bottega.item.count@1". Declared risk: reading.',
+      'Action "bottega.visit.send_note@1". Declared risk: customer messages.',
       "Can send messages to customers.",
+      'Adds a view to slot "contact.detail.tab".',
+      'Adds line kind "bottega.shelf" (printable).',
       "Calls POST on an address chosen at installation.",
       'May reach "/v1/items".',
       "Uses a credential held by the core.",
-      'Runs "evening_reminders" on schedule "0 16 15 6 1", in the site\'s time zone.',
+      'Runs "evening_reminders" at 16:00 every day, in the site\'s time zone.',
       "A missed run is skipped.",
       "Applies declarative migrations.",
-      'Requires the capabilities "sales.quotes" ("^1") and "sales.orders" ("^1").',
-      'Provides the capabilities "bottega.shelves" ("1.0").',
+      'Requires the capabilities quotes ("sales.quotes", "^1") and orders ("sales.orders", "^1").',
     ];
     expect(result.summary.it).toBe(italian.join(" "));
     expect(result.summary.en).toBe(english.join(" "));
@@ -265,7 +286,7 @@ describe("checkManifest", () => {
         providesCapabilities: {},
         data: {
           adds: { recordTypes: ["sales.quote"] },
-          grants: [],
+          grants: [{ resource: "core.contact", op: "read", fields: ["name"] }],
           export: true,
           search: ["core.contact"],
         },
@@ -294,37 +315,41 @@ describe("checkManifest", () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     const italian = [
-      "Il plugin dichiara quanto segue.",
+      'Il plugin "com.weft.vendite" ("0.1.0") dichiara come editore "weft". Il manifesto dichiara quanto segue.',
       "Aggiunge preventivi.",
+      "Legge nome dei contatti.",
       "Esporta dati.",
       "Cerca i contatti.",
-      'Quando arriva "sales.quote.accepted@1" riceve riferimento al preventivo e riferimento al contatto.',
+      'Quando arriva "sales.quote.accepted@1" riceve il riferimento al preventivo e il riferimento al contatto.',
+      'Azione "sales.payment.charge@1". Rischio dichiarato: denaro o effetti esterni ad alto rischio.',
       "Può cancellare record.",
       "Può mandare messaggi ai clienti.",
       "Può cambiare i prezzi.",
       "Può addebitare un pagamento.",
       "Può rimborsare un pagamento.",
       "Può chiamare un servizio esterno.",
-      "Nessun permesso di scrittura richiesto.",
     ];
     const english = [
-      "The plugin declares the following.",
+      'Plugin "com.weft.vendite" ("0.1.0") lists "weft" as its publisher. The manifest declares the following.',
       "Adds quotes.",
+      "Reads the name of contacts.",
       "Exports data.",
       "Searches contacts.",
       'When "sales.quote.accepted@1" arrives, receives quote reference and contact reference.',
+      'Action "sales.payment.charge@1". Declared risk: money or high-risk external effects.',
       "Can delete records.",
       "Can send messages to customers.",
       "Can change prices.",
       "Can charge a payment.",
       "Can refund a payment.",
       "Can call an external service.",
-      "Requests no write grants.",
     ];
     for (const sentence of italian) expect(result.summary.it).toContain(sentence);
     for (const sentence of english) expect(result.summary.en).toContain(sentence);
     expect(result.summary.it).toBe(italian.join(" "));
     expect(result.summary.en).toBe(english.join(" "));
+    expect(result.summary.en).not.toContain("Requests no write grants");
+    expect(result.summary.it).not.toContain("Nessun permesso di scrittura");
 
     const byRisk = checkManifest(
       card({
@@ -340,10 +365,8 @@ describe("checkManifest", () => {
     );
     expect(byRisk.ok).toBe(true);
     if (!byRisk.ok) return;
-    expect(byRisk.summary.it).toContain(
-      "Dichiara un'azione a rischio di invio di messaggi ai clienti.",
-    );
-    expect(byRisk.summary.en).toContain("Declares an action with customer messaging risk.");
+    expect(byRisk.summary.it).toContain("Rischio dichiarato: invio di messaggi ai clienti.");
+    expect(byRisk.summary.en).toContain("Declared risk: customer messages.");
     expect(byRisk.summary.it).not.toContain("cancellare record");
   });
 
@@ -409,6 +432,22 @@ describe("checkManifestJson", () => {
     const trap = () => {
       throw new Error("untrusted code ran");
     };
+    const raw = card();
+    const objectProxy = new Proxy(raw, {
+      ownKeys: trap,
+      getPrototypeOf: trap,
+      getOwnPropertyDescriptor: trap,
+    });
+    expect(checkManifest(objectProxy)).toMatchObject({
+      issues: [{ code: "plain_value", path: "manifest" }],
+    });
+    const extraArrayKeys = Object.assign(
+      [{ id: "test.action", version: 1, risk: "read", effects: [] }],
+      { extra: true },
+    );
+    expect(checkManifest(card({ actions: extraArrayKeys }))).toMatchObject({
+      issues: [{ code: "plain_value", path: "manifest.actions" }],
+    });
     const proxy = Proxy.revocable([], {});
     proxy.revoke();
     expect(checkManifest(card({ actions: proxy.proxy }))).toMatchObject({
@@ -428,4 +467,75 @@ describe("checkManifestJson", () => {
       errors: ["[unknown_property] manifest: Unknown property."],
     });
   });
+});
+
+it("returns a deeply frozen manifest independent of the caller's card", () => {
+  const raw = JSON.parse(readFileSync("fixtures/vendite.manifest.json", "utf8"));
+  const result = checkManifest(raw);
+  if (!result.ok) throw new Error("Vendite fixture refused");
+  raw.data.grants[0].fields[0] = "changed";
+  expect(result.manifest.data.grants[0]).toMatchObject({ fields: ["name", "phone"] });
+  for (const value of [
+    result.manifest,
+    result.manifest.data,
+    result.manifest.data.grants,
+    result.manifest.data.grants[0],
+    result.manifest.actions[0]?.calls,
+  ])
+    expect(Object.isFrozen(value)).toBe(true);
+  expect(Reflect.set(result.manifest.data, "export", true)).toBe(false);
+});
+
+it("explains risky actions, distinct versioned calls and the line kind of a view", () => {
+  const result = checkManifest(
+    card({
+      data: {
+        adds: { lineKinds: [{ key: "test.line", schema: "./line.json", printable: false }] },
+        grants: [{ resource: "core.contact", op: "read", fields: ["name"] }],
+        export: false,
+        search: [],
+      },
+      actions: [
+        {
+          id: "test.prepare",
+          version: 1,
+          risk: "money",
+          effects: [],
+          calls: ["core.contact.deleted@1"],
+        },
+        {
+          id: "test.charge",
+          version: 2,
+          risk: "money",
+          effects: ["payments.charge"],
+          calls: ["core.contact.deleted@1", "core.contact.read@1"],
+        },
+      ],
+      ui: [
+        {
+          slot: "contact.detail.tab",
+          kind: "declarative",
+          view: "./view.json",
+          lineKind: "test.line",
+        },
+      ],
+    }),
+  );
+  if (!result.ok) throw new Error("Risk summary card refused");
+  expect(result.summary.it).toContain(
+    'Azione "test.prepare@1". Rischio dichiarato: denaro o effetti esterni ad alto rischio.',
+  );
+  expect(result.summary.en).toContain(
+    'Action "test.charge@2". Declared risk: money or high-risk external effects.',
+  );
+  expect(result.summary.it.match(/core\.contact\.deleted@1/g)).toHaveLength(1);
+  expect(result.summary.en).toContain(
+    'Calls core actions "core.contact.deleted@1" and "core.contact.read@1".',
+  );
+  expect(result.summary.it).toContain(
+    'Aggiunge una vista nello spazio "contact.detail.tab" per il tipo di riga "test.line".',
+  );
+  expect(result.summary.en).toContain('Adds line kind "test.line" (no printing declared).');
+  expect(result.summary.en).toContain("Can charge a payment.");
+  expect(result.summary.en).not.toContain("Requests no write grants");
 });

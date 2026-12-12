@@ -6,7 +6,8 @@
   "license": "MIT",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./testing": "./src/harness.ts"
   },
   "files": [
     "src",
@@ -15,7 +16,7 @@
   ],
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "node ../../scripts/run-tests.mjs --class unit --require \"src/rpc.test.ts::plugin client sends the context token on every call and refuses an action id without a version\" --require \"src/rpc.test.ts::plugin client refuses a missing or non-string context token\" --require \"src/rpc.test.ts::test harness rejects a context token it did not issue\" --require \"src/rpc.test.ts::test harness awaits an async handler and turns a rejection into an error reply\" --require \"src/rpc.test.ts::bounded RPC admits exactly 64 KiB in each direction and refuses one byte more\" --require \"src/rpc.test.ts::bounded RPC applies the same operation and field rules to the client and fake core\" --require \"src/rpc.test.ts::bounded RPC rejects malformed, executable or overly nested RPC values\" --require \"src/rpc.test.ts::bounded RPC bounds and signals a timed out call without reusing the call's abort signal\" --require \"src/rpc.test.ts::bounded RPC runs a plugin handler with a manifest checked by the shared validator\""
+    "test": "node ../../scripts/run-tests.mjs --class unit --require \"src/rpc.test.ts::plugin client sends the context token on every call and refuses an action id without a version\" --require \"src/rpc.test.ts::plugin client refuses a missing or non-string context token\" --require \"src/rpc.test.ts::test harness rejects a context token it did not issue\" --require \"src/rpc.test.ts::test harness awaits an async handler and turns a rejection into an error reply\" --require \"src/rpc.test.ts::bounded RPC admits exactly 64 KiB in each direction and refuses one byte more\" --require \"src/rpc.test.ts::bounded RPC applies the same operation and field rules to the client and fake core\" --require \"src/rpc.test.ts::bounded RPC rejects malformed, executable or overly nested RPC values\" --require \"src/rpc.test.ts::bounded RPC bounds and signals a timed out call without reusing the call's abort signal\" --require \"src/rpc.test.ts::bounded RPC runs a plugin handler with a manifest checked by the shared validator\" --require \"src/rpc.test.ts::harness grant checks applies exact field, operation, resource and action grants before handling calls\" --require \"src/rpc.test.ts::harness grant checks refuses a default fake reply and keeps delete outside the current RPC methods\" --require \"src/rpc.test.ts::RPC boundary regressions refuses extra array keys and non-enumerable properties\" --require \"src/rpc.test.ts::RPC boundary regressions checks remote error code and message before returning an RPC error\" --require \"src/rpc.test.ts::RPC boundary regressions charges six wire bytes for each unpaired high or low surrogate\" --require \"src/rpc.test.ts::RPC boundary regressions clears the deadline timer after success and transport failure\""
   },
   "dependencies": {
     "@weft/plugin-manifest": "workspace:*"

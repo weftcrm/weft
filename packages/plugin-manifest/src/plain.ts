@@ -134,7 +134,13 @@ function readObject(
   for (const key of keys) {
     if (typeof key !== "string") return issue("unknown_property", path);
     if (schema.propertyNames) {
-      if (isIssue(read(key, schema.propertyNames, path))) return issue("capability", path);
+      if (isIssue(read(key, schema.propertyNames, path))) {
+        const safePath =
+          key.length <= 120 && /^[a-z][a-z0-9_.-]*$/.test(key)
+            ? `${path}[${JSON.stringify(key)}]`
+            : path;
+        return issue("capability", safePath);
+      }
     } else if (!Object.hasOwn(properties, key)) {
       return issue("unknown_property", path);
     }

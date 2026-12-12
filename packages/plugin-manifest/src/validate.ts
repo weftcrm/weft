@@ -8,7 +8,14 @@
  * `address.city` stay two paths, and only the paths that are written are kept.
  */
 import { formatManifestIssue, type ManifestIssue } from "./errors.ts";
-import type { EffectName, HttpMethod, ManifestOp, Risk } from "./names.ts";
+import {
+  EFFECT_RISK,
+  type EffectName,
+  type HttpMethod,
+  type ManifestOp,
+  RISKS,
+  type Risk,
+} from "./names.ts";
 import { readManifestShape } from "./plain.ts";
 import { freezeTree, MANIFEST_FORMAT_VERSION } from "./schema.ts";
 import { renderCheckedSummary, type SummaryLang } from "./summary.ts";
@@ -145,6 +152,90 @@ type WireManifest = Omit<
   readonly jobs?: PluginManifest["jobs"];
 };
 
+const DAYS_BY_MONTH = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+
+function increasingBounds(selector: string): boolean {
+  const [lower, upper] = selector.split(" ");
+  if (!lower || !upper) return true;
+  const ordinal = (bound: string) =>
+    BigInt(
+      bound
+        .slice(bound[1] === "=" ? 2 : 1)
+        .split(".")
+        .map((part) => part.padStart(9, "0"))
+        .join(""),
+    );
+  const from = ordinal(lower);
+  const to = ordinal(upper);
+  const first = from + (lower[1] === "=" ? 0n : 1n);
+  const last = to - (upper[1] === "=" ? 0n : 1n);
+  return from < to && first <= last;
+}
+
+function checkLinks(manifest: PluginManifest): ManifestIssue | undefined {
+  const lineKinds = new Set(manifest.data.adds.lineKinds.map((entry) => entry.key));
+  for (const [index, view] of manifest.ui.entries()) {
+    if (view.lineKind && !lineKinds.has(view.lineKind)) {
+      return { code: "reference", path: `manifest.ui[${index}].lineKind` };
+    }
+  }
+
+  const checkFields = (fields: readonly string[], path: string): ManifestIssue | undefined => {
+    for (const [index, field] of fields.entries()) {
+      for (const [, kind] of field.matchAll(/\[kind=([^\]]+)\]/g)) {
+        if (kind && !lineKinds.has(kind)) return { code: "reference", path: `${path}[${index}]` };
+      }
+    }
+    return undefined;
+  };
+  const readable = new Set(manifest.data.adds.recordTypes);
+  for (const [index, grant] of manifest.data.grants.entries()) {
+    if (grant.op === "read") readable.add(grant.resource);
+    if ("fields" in grant) {
+      const problem = checkFields(grant.fields, `manifest.data.grants[${index}].fields`);
+      if (problem) return problem;
+    }
+  }
+  for (const [index, type] of manifest.data.search.entries()) {
+    if (!readable.has(type)) return { code: "reference", path: `manifest.data.search[${index}]` };
+  }
+  for (const kind of ["emits", "subscribes"] as const) {
+    for (const [index, event] of manifest.events[kind].entries()) {
+      const problem = checkFields(event.fields, `manifest.events.${kind}[${index}].fields`);
+      if (problem) return problem;
+    }
+  }
+  return undefined;
+}
+
+function checkRules(manifest: PluginManifest): ManifestIssue | undefined {
+  for (const [index, action] of manifest.actions.entries()) {
+    if (
+      action.effects.some(
+        (effect) => RISKS.indexOf(EFFECT_RISK[effect]) > RISKS.indexOf(action.risk),
+      )
+    ) {
+      return { code: "risk", path: `manifest.actions[${index}].risk` };
+    }
+  }
+  for (const [index, job] of manifest.jobs.entries()) {
+    const [, , day, month, weekday] = job.schedule.split(" ");
+    const maximum = DAYS_BY_MONTH[Number(month) - 1] ?? 31;
+    if (day !== "*" && (weekday !== "*" || Number(day) > maximum)) {
+      return { code: "schedule", path: `manifest.jobs[${index}].schedule` };
+    }
+  }
+  if (!increasingBounds(manifest.engines.weft)) {
+    return { code: "version_range", path: "manifest.engines.weft" };
+  }
+  for (const [name, range] of Object.entries(manifest.requiresCapabilities)) {
+    if (!increasingBounds(range)) {
+      return { code: "version_range", path: `manifest.requiresCapabilities.${name}` };
+    }
+  }
+  return checkLinks(manifest);
+}
+
 /** Checks `input` and, when it is a manifest, explains it in Italian and English. */
 export function checkManifest(input: unknown): CheckResult {
   const shape = readManifestShape(input);
@@ -184,7 +275,8 @@ export function checkManifest(input: unknown): CheckResult {
     repeated(manifest.ui, (view) => `${view.slot}/${view.lineKind ?? ""}`, "manifest.ui") ??
     repeated(manifest.connectors, (connector) => connector.id, "manifest.connectors") ??
     repeated(manifest.jobs, (job) => job.id, "manifest.jobs");
-  if (duplicate) return refused(duplicate);
+  const issue = duplicate ?? checkRules(manifest);
+  if (issue) return refused(issue);
   freezeTree(manifest);
   return { ok: true, manifest, summary: renderCheckedSummary(manifest) };
 }

@@ -12,7 +12,7 @@ Weft plugins are designed to add to the slots the core provides, never to change
 This version has the card format, the command that checks a card, and the kits a plugin is written with. It does **not** yet:
 
 - install, turn on, turn off or run a plugin;
-- enforce the grants of a card, or check grants on SDK calls;
+- enforce plugin grants in the live core; the SDK test harness can check a card;
 - issue context tokens to plugins;
 - load or draw a plugin's views in the core;
 - accept framed views (`kind: "frame"`): a card that asks for one is refused.
@@ -45,7 +45,7 @@ A small valid card, for an example plugin of Bottega Esempio:
   "publisher": "example",
   "engines": { "weft": ">=1.2.0 <2.0.0" },
   "requiresCapabilities": { "sales.quotes": "^1", "sales.orders": "^1" },
-  "providesCapabilities": { "bottega.shelves": "1.0" },
+  "providesCapabilities": {},
   "data": {
     "adds": { "recordTypes": ["bottega.item", "bottega.visit", "bottega.home_visit"] },
     "grants": [
@@ -58,9 +58,21 @@ A small valid card, for an example plugin of Bottega Esempio:
 }
 ```
 
-The check refuses the whole card on an unknown property, control character, wildcard or duplicate. A parent field does not include its children. Each resource has one grant per operation, with its own field list. The file resource uses `scope: "own_plugin"`. Effect names come from a fixed list. The capability registry contains `sales.products`, `sales.deals`, `sales.quotes`, `sales.orders`, `tax.regime` and the fictional example `bottega.shelves`.
+The validator refuses unknown properties, control characters, wildcards in permissions and duplicate entries. Each resource has one grant per operation, with its own field list. Name both a parent field and any child fields you need. The file resource uses `scope: "own_plugin"`. A view or field selector that names a line kind must use a kind declared by the card. Search requires a read grant or a record type declared by the card.
 
-Use a release version such as `1.2.3` for the plugin. Capabilities and engine requirements use the numeric forms shown above. A provided capability uses a numeric version such as `1` or `1.0.0`. Action and event versions are positive integers. A schedule uses five explicit numeric fields for minute, hour, day of month, month and day of week, for example `0 16 15 6 1`.
+Plugin IDs use reverse-DNS syntax, including country suffixes such as `it.example.bottega`. Labels cannot end in a hyphen or contain consecutive hyphens. `publisher` is the plugin's own declaration. The `core.` namespace is reserved for definitions owned by Weft. A card can request access to core resources, subscribe to core events and list core calls.
+
+Use a release version such as `1.2.3` for the plugin. A provided capability uses a numeric version such as `1` or `1.0.0`. Use a numeric selector, a caret selector or a lower bound followed by an upper bound for the engine and required capabilities. The bounds must increase and include a possible release. The registry contains `sales.products`, `sales.deals`, `sales.quotes`, `sales.orders` and `tax.regime`. Action and event versions are positive integers.
+
+An action's risk must cover its highest declared effect. The categories increase from read to internal write, customer messages, delete, pricing and money. An unclassified external effect needs the highest category. Core call references are declared separately as exact `id@version` values. Admission and the called action's own permissions belong to the live core.
+
+### Connectors
+
+A configured endpoint is a bare HTTPS origin with a dotted DNS hostname and optional port 1–65535. IP literals, single-label hosts, local-use suffixes and a base URL with a path are refused. Each route is a literal absolute path, such as `/v1/items`, with one slash between segments. Dot segments, consecutive dots, tildes and trailing slashes are refused, except for the root route `/`. A future broker will concatenate the origin and route as strings. Address resolution and network admission belong to that broker.
+
+### Schedules
+
+A job can use `*` in each of the five schedule fields only: minute, hour, day of month, month and day of week (0 is Sunday). `0 16 * * *` runs daily at 16:00. Restrict at most one of day of month and day of week. The validator refuses impossible dates such as 31 February. A job uses `site`, `UTC` or a supported IANA time zone such as `Europe/Rome` or `Etc/GMT+1`. Missed runs are skipped.
 
 `@weft/plugin-manifest` exports the JSON Schema (`MANIFEST_SCHEMA`) and the validator (`checkManifest` for data or `checkManifestJson` for raw text). The validator applies the schema and checks uniqueness by identity, such as a resource and operation pair. It returns a frozen manifest and summaries on success, or structured issues with a stable `code` and `path`. Use `formatManifestIssue(issue, "en")` or `"it"` for display. The CLI and SDK harness use the same validator.
 
@@ -75,27 +87,29 @@ node packages/plugin-manifest/src/bin.ts plugin check packages/plugin-manifest/f
 node packages/plugin-manifest/src/bin.ts plugin check packages/plugin-manifest/fixtures/vendite.manifest.json --lang en
 ```
 
-The package also provides the `weft` executable. Once it is on your path, run `weft plugin check manifest.json`. The output is Italian by default. It describes the Vendite card's contact reads, quote creation fields, draft event and named Sales capabilities. The summary attributes the declarations to the plugin and quotes its identifiers.
+The package also provides the `weft` executable. Once it is on your path, run `weft plugin check manifest.json`. The output is Italian by default. It describes the Vendite card's contact reads, quote creation fields, draft event, action risk, core call and named Sales capabilities. Cards that declare views or print line kinds explain those too. The summary attributes identity and publisher to the card and quotes its identifiers.
 
-The command exits with 0 for an accepted card, 1 for a refused or unreadable card and 2 for incorrect command usage. On Linux and macOS, it accepts a single regular UTF-8 JSON file up to 64 KiB with at most eight nested containers. Use a path without symbolic links or `..` segments. The check never opens paths named inside the manifest.
+The command exits with 0 for an accepted card, 1 for a refused or unreadable card and 2 for incorrect command usage. On Linux and macOS, it accepts a single regular UTF-8 JSON file up to 64 KiB with at most eight nested containers. Use the real path without symbolic links or `..` segments. On macOS, use the resolved path for a file under `/tmp` or `/var`. File errors identify missing paths, access failures, symbolic links and non-regular files. The check never opens paths named inside the manifest.
 
 ## The plugin SDK
 
 `@weft/plugin-sdk` is the kit a plugin will use to talk to Weft: a plugin is to reach the core only through its client, `createPluginClient`. The process that runs a plugin is not built yet. The client attaches to every call the context token it was given; it does not read the token and does not decide grants.
 
-Its methods are `readRecord(resource, recordId, fields)`, `writeRecord(resource, op, fields, recordId?)` and `callAction(ref, input)`. Read and write calls name between 1 and 64 distinct fields. Pass a record ID for `update`. A `create` names its fields and lets the core assign the ID. Action references use `id@version`.
+Its methods are `readRecord(resource, recordId, fields)`, `writeRecord(resource, op, fields, recordId?)` and `callAction(ref, input)`. Read and write calls name between 1 and 64 distinct fields. Pass a record ID for `update`. A `create` names its fields and lets the core assign the ID. The card format accepts delete grants for the future host. The SDK has no direct delete call. Action references use `id@version`.
 
 Every request and reply is plain JSON, capped at 64 KiB in UTF-8 and 16 levels below the root. The client uses only the transport and token you supply. The default call deadline is 5,000 ms. Set `timeoutMs` when creating the client to choose a deadline from 1 to 30,000 ms. On timeout, the client rejects with code `timeout` and aborts the signal it passed to the transport. A transport should observe the signal to stop its own work.
 
-Use `createTestHarness({ manifest, handle })` to validate your card and supply replies from an in-process fake core. Pass the plugin handler to `harness.run` to run it with the same client and an explicit test token. Assert the result and inspect `harness.calls`.
+Import `createTestHarness` from `@weft/plugin-sdk/testing`. Pass `{ manifest, handle }` to validate the card and supply replies from an in-process fake core. With a manifest, the harness checks the exact resource, operation and fields for reads and writes, and the declared versioned reference for core calls. A call outside the card fails with `grant` before it reaches `handle`. Omitting `manifest` gives a transport-only test. Omitting `handle` means an admitted call fails with `unhandled`. The harness models card grants. Live checks such as the actor's current access and ownership of a file are the host's responsibility.
 
 ```ts
-import { createTestHarness, type PluginClient } from "@weft/plugin-sdk";
+import type { PluginClient } from "@weft/plugin-sdk";
+import { createTestHarness } from "@weft/plugin-sdk/testing";
 
 const readName = (client: PluginClient) =>
   client.readRecord("core.contact", "contact-1", ["name"]);
 
 const harness = createTestHarness({
+  manifest: card, // The parsed card from the example above.
   handle: () => ({ name: "Example Contact" }),
 });
 const result = await harness.run(readName);

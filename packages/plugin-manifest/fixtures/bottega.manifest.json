@@ -5,7 +5,7 @@
   "publisher": "example",
   "engines": { "weft": ">=1.2.0 <2.0.0" },
   "requiresCapabilities": { "sales.quotes": "^1", "sales.orders": "^1" },
-  "providesCapabilities": { "bottega.shelves": "1.0" },
+  "providesCapabilities": {},
   "data": {
     "adds": {
       "recordTypes": ["bottega.item", "bottega.visit", "bottega.home_visit"],
@@ -56,7 +56,7 @@
     }
   ],
   "jobs": [
-    { "id": "evening_reminders", "schedule": "0 16 15 6 1", "timezone": "site", "misfire": "skip" }
+    { "id": "evening_reminders", "schedule": "0 16 * * *", "timezone": "site", "misfire": "skip" }
   ],
   "migrations": { "kind": "declarative", "steps": "./migrations/" }
 }

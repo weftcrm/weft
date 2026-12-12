@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { spawnSync } from "node:child_process";
 import {
+  chmodSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -66,11 +67,11 @@ describe("weft plugin check", () => {
       mkdirSync(nested);
       const directLink = join(nested, "outside.json");
       symlinkSync(file, directLink);
-      expect(check(directLink, "en").stderr).toMatch(/^\[file\]/);
+      expect(check(directLink, "en").stderr).toMatch(/^\[file_symlink\]/);
       const parentLink = join(nested, "outside");
       symlinkSync(dir, parentLink, "dir");
-      expect(check(join(parentLink, "vendite.json"), "en").stderr).toMatch(/^\[file\]/);
-      expect(check(dir, "en").stderr).toMatch(/^\[file\]/);
+      expect(check(join(parentLink, "vendite.json"), "en").stderr).toMatch(/^\[file_symlink\]/);
+      expect(check(dir, "en").stderr).toMatch(/^\[file_type\]/);
 
       writeFileSync(file, Buffer.from([0xff]));
       expect(check(file, "en").stderr).toMatch(/^\[json\]/);
@@ -78,6 +79,35 @@ describe("weft plugin check", () => {
       const bin = join(dir, "weft");
       symlinkSync(resolve("src/bin.ts"), bin);
       expect(check(FILE, "it", bin).status).toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+  it("diagnoses missing paths and refuses parent traversal, a FIFO and a device", () => {
+    const dir = mkdtempSync(join(realpathSync(tmpdir()), "weft-cli-"));
+    try {
+      const file = join(dir, "manifest.json");
+      expect(check(file, "en").stderr).toBe(
+        "[file_missing] manifest: The manifest or a parent directory does not exist.\n",
+      );
+      writeFileSync(file, readFileSync(FILE));
+      expect(check(`${dir}/../${dir.split("/").at(-1)}/manifest.json`, "en").stderr).toMatch(
+        /^\[file_path\]/,
+      );
+
+      chmodSync(file, 0);
+      expect(check(file, "en").stderr).toMatch(/^\[file_access\]/);
+      chmodSync(file, 0o600);
+
+      const fifo = join(dir, "input.fifo");
+      expect(spawnSync("mkfifo", [fifo]).status).toBe(0);
+      const refused = check(fifo, "en");
+      expect(refused.error).toBeUndefined();
+      expect(refused.status).toBe(1);
+      expect(refused.stderr).toBe("[file_type] manifest: Use a regular manifest file.\n");
+      expect(check("/dev/zero", "en").stderr).toMatch(/^\[file_type\]/);
+      writeFileSync(file, `\uFEFF${readFileSync(FILE, "utf8")}`);
+      expect(check(file, "en").stderr).toMatch(/^\[json\]/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

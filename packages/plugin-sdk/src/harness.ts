@@ -25,6 +25,25 @@ function sameToken(left: string, right: string): boolean {
   return timingSafeEqual(a, b);
 }
 
+function granted(manifest: PluginManifest, request: RpcRequest): boolean {
+  const { params } = request;
+  if (request.method === "actions.call") {
+    const ref = params.ref;
+    return typeof ref === "string" && manifest.actions.some((action) => action.calls.includes(ref));
+  }
+  const op = request.method === "records.read" ? "read" : params.op;
+  const fields = Array.isArray(params.fields)
+    ? params.fields
+    : Object.keys(params.fields as object);
+  return manifest.data.grants.some(
+    (grant) =>
+      grant.resource === params.resource &&
+      grant.op === op &&
+      "fields" in grant &&
+      fields.every((field) => grant.fields.includes(field)),
+  );
+}
+
 export function createTestHarness(options?: {
   readonly manifest?: unknown;
   handle?(request: RpcRequest, signal?: AbortSignal): unknown | Promise<unknown>;
@@ -34,7 +53,7 @@ export function createTestHarness(options?: {
   if (checked && !checked.ok) throw new PluginRpcError("manifest", checked.errors.join("\n"));
   const token = randomUUID();
   const calls: RpcRequest[] = [];
-  const handle = options?.handle ?? (() => ({}));
+  const handle = options?.handle;
   const transport: RpcTransport = {
     async send(raw, signal) {
       const request = checkedRequest(raw);
@@ -50,6 +69,20 @@ export function createTestHarness(options?: {
           },
         };
         return denied;
+      }
+      if (checked?.ok && !granted(checked.manifest, request)) {
+        return {
+          id,
+          ok: false,
+          error: { code: "grant", message: "The manifest does not grant this call." },
+        };
+      }
+      if (!handle) {
+        return {
+          id,
+          ok: false,
+          error: { code: "unhandled", message: "Set a fake core handler for this call." },
+        };
       }
       let result: unknown;
       try {

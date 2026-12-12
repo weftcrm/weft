@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createPluginClient } from "./client.ts";
 import { createTestHarness } from "./harness.ts";
 import { PluginRpcError, type RpcTransport } from "./rpc.ts";
@@ -90,7 +90,7 @@ describe("bounded RPC", () => {
   });
 
   it("admits exactly 64 KiB in each direction and refuses one byte more", async () => {
-    const harness = createTestHarness();
+    const harness = createTestHarness({ handle: () => ({}) });
     const id = "a".repeat(36);
     const overhead = Buffer.byteLength(JSON.stringify(request(id, harness.token, "")));
     const text = "a".repeat(65_536 - overhead);
@@ -136,7 +136,7 @@ describe("bounded RPC", () => {
   });
 
   it("applies the same operation and field rules to the client and fake core", async () => {
-    const harness = createTestHarness();
+    const harness = createTestHarness({ handle: () => ({}) });
     const client = createPluginClient(harness.transport, harness.token);
     const fields = Array.from({ length: 64 }, (_, index) => `f${index}`);
     await expect(client.readRecord("core.contact", "contact-1", fields)).resolves.toEqual({});
@@ -173,7 +173,7 @@ describe("bounded RPC", () => {
   });
 
   it("rejects malformed, executable or overly nested RPC values", async () => {
-    const harness = createTestHarness();
+    const harness = createTestHarness({ handle: () => ({}) });
     const client = createPluginClient(harness.transport, harness.token);
     const nested = (depth: number) =>
       Array.from({ length: depth }).reduce<unknown>((inner) => [inner], "end");
@@ -268,7 +268,9 @@ describe("bounded RPC", () => {
       requiresCapabilities: {},
       providesCapabilities: {},
       data: { grants: [], export: false, search: [] },
-      actions: [],
+      actions: [
+        { id: "test.read", version: 1, risk: "read", effects: [], calls: ["core.contact.read@1"] },
+      ],
     };
     const harness = createTestHarness({ manifest, handle: ({ params }) => params.input });
     expect(harness.manifest?.id).toBe("com.example.plugin");
@@ -278,5 +280,156 @@ describe("bounded RPC", () => {
     expect(() => createTestHarness({ manifest: { ...manifest, id: "*" } })).toThrow(
       "[pattern] manifest.id",
     );
+  });
+});
+
+describe("harness grant checks", () => {
+  const manifest = {
+    format: 2,
+    id: "it.example.contact",
+    version: "1.0.0",
+    publisher: "example",
+    engines: { weft: "^1" },
+    requiresCapabilities: {},
+    providesCapabilities: {},
+    data: {
+      grants: [
+        { resource: "core.contact", op: "read", fields: ["name", "address"] },
+        { resource: "core.contact", op: "update", fields: ["name"] },
+      ],
+      export: false,
+      search: [],
+    },
+    actions: [
+      { id: "test.read", version: 1, risk: "read", effects: [], calls: ["core.contact.read@1"] },
+    ],
+  };
+
+  it("applies exact field, operation, resource and action grants before handling calls", async () => {
+    const handle = vi.fn(() => ({ done: true }));
+    const harness = createTestHarness({ manifest, handle });
+    const client = createPluginClient(harness.transport, harness.token);
+    await expect(
+      client.readRecord("core.contact", "contact-1", ["name", "address"]),
+    ).resolves.toEqual({ done: true });
+    await expect(
+      client.writeRecord("core.contact", "update", { name: "Example" }, "contact-1"),
+    ).resolves.toEqual({ done: true });
+    await expect(client.callAction("core.contact.read@1", {})).resolves.toEqual({ done: true });
+    for (const call of [
+      () => client.readRecord("core.contact", "contact-1", ["name", "phone"]),
+      () => client.readRecord("core.contact", "contact-1", ["address.city"]),
+      () => client.readRecord("core.user", "user-1", ["name"]),
+      () => client.writeRecord("core.contact", "create", { name: "Example" }),
+      () => client.writeRecord("core.contact", "update", { address: "Example" }, "contact-1"),
+      () => client.callAction("core.contact.read@2", {}),
+      () => client.callAction("core.contact.deleted@1", {}),
+    ])
+      await expect(call()).rejects.toMatchObject({ code: "grant" });
+    expect(handle).toHaveBeenCalledTimes(3);
+  });
+
+  it("refuses a default fake reply and keeps delete outside the current RPC methods", async () => {
+    const harness = createTestHarness({ manifest });
+    const client = createPluginClient(harness.transport, harness.token);
+    await expect(client.readRecord("core.contact", "contact-1", ["name"])).rejects.toMatchObject({
+      code: "unhandled",
+    });
+    await expect(
+      harness.transport.send({
+        id: "direct",
+        token: harness.token,
+        method: "records.write",
+        params: {
+          resource: "core.contact",
+          op: "delete",
+          fields: { name: "Example" },
+          recordId: "contact-1",
+        },
+      }),
+    ).rejects.toMatchObject({ code: "protocol" });
+  });
+});
+
+describe("RPC boundary regressions", () => {
+  function clientWith(transport: RpcTransport) {
+    return createPluginClient(transport, "test-token");
+  }
+
+  it("refuses extra array keys and non-enumerable properties", async () => {
+    const handle = vi.fn(() => ({}));
+    const harness = createTestHarness({ handle });
+    const client = createPluginClient(harness.transport, harness.token);
+    const extraArrayKeys = Object.assign(["name"], { extra: true });
+    const hiddenKey = Object.defineProperty({}, "field", { value: "description" });
+    await expect(
+      client.readRecord("core.contact", "contact-1", extraArrayKeys),
+    ).rejects.toMatchObject({ code: "protocol" });
+    await expect(client.callAction("core.contact.read@1", hiddenKey)).rejects.toMatchObject({
+      code: "protocol",
+    });
+    expect(handle).not.toHaveBeenCalled();
+  });
+
+  it("checks remote error code and message before returning an RPC error", async () => {
+    for (const [error, code] of [
+      [{ code: "refused", message: "Permission refused." }, "refused"],
+      [{ code: "bad code", message: "Permission refused." }, "protocol"],
+      [{ code: "a".repeat(120), message: "Permission refused." }, "a".repeat(120)],
+      [{ code: "a".repeat(121), message: "Permission refused." }, "protocol"],
+      [{ code: "refused", message: "Control\u001b" }, "protocol"],
+      [{ code: "refused", message: 17 }, "protocol"],
+    ] as const) {
+      const client = clientWith({
+        async send({ id }) {
+          return { id, ok: false, error: error as { code: string; message: string } };
+        },
+      });
+      await expect(client.callAction("core.contact.read@1", {})).rejects.toMatchObject({ code });
+    }
+  });
+
+  it("charges six wire bytes for each unpaired high or low surrogate", async () => {
+    const harness = createTestHarness({ handle: () => null });
+    const client = createPluginClient(harness.transport, harness.token);
+    const fixed = Buffer.byteLength(
+      JSON.stringify({
+        id: "a".repeat(36),
+        token: harness.token,
+        method: "actions.call",
+        params: { ref: "core.contact.read@1", input: { text: "" } },
+      }),
+    );
+    for (const surrogate of ["\uD800", "\uDC00"]) {
+      const text = `${surrogate}${"x".repeat(65_536 - fixed - 6)}`;
+      await expect(client.callAction("core.contact.read@1", { text })).resolves.toBeNull();
+      await expect(
+        client.callAction("core.contact.read@1", { text: `${text}x` }),
+      ).rejects.toMatchObject({ code: "size" });
+    }
+  });
+
+  it("clears the deadline timer after success and transport failure", async () => {
+    vi.useFakeTimers();
+    try {
+      const success = clientWith({
+        async send({ id }) {
+          return { id, ok: true, result: null };
+        },
+      });
+      await expect(success.callAction("core.contact.read@1", {})).resolves.toBeNull();
+      expect(vi.getTimerCount()).toBe(0);
+      const failure = clientWith({
+        async send() {
+          throw new Error("transport fixture");
+        },
+      });
+      await expect(failure.callAction("core.contact.read@1", {})).rejects.toMatchObject({
+        code: "transport",
+      });
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

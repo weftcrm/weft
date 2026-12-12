@@ -160,14 +160,15 @@ describe("manifest constraints", () => {
   }
 
   it("enforces string and numeric limits in both schema and validator", () => {
+    const maxId = `com.${"a".repeat(63)}.${"a".repeat(52)}`;
     const cases = [
-      ["id", `com.example.${"a".repeat(108)}`, `com.example.${"a".repeat(109)}`],
+      ["id", maxId, `${maxId}a`],
       ["publisher", "a".repeat(63), "a".repeat(64)],
       ["version", "999999999.999999999.999999999", "1000000000.0.0"],
       ["version", "0.0.0", "00.0.0"],
       ["version", "1.2.3", "1.2.3-alpha"],
-      ["providesCapabilities/bottega.shelves", "999999999.999999999.999999999", "1000000000.0.0"],
-      ["engines/weft", ">=999999999.999999999.999999999 <999999999.999999999.999999999", "*"],
+      ["providesCapabilities/sales.quotes", "999999999.999999999.999999999", "1000000000.0.0"],
+      ["engines/weft", ">=999999999.999999999.999999997 <999999999.999999999.999999999", "*"],
       ["actions/0/id", `a.${"a".repeat(118)}`, `a.${"a".repeat(119)}`],
       ["actions/0/version", 2_147_483_647, 2_147_483_648],
       ["events/emits/0/version", 1, 0],
@@ -178,13 +179,13 @@ describe("manifest constraints", () => {
         "./aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       ],
       ["connectors/0/id", "a".repeat(63), "a".repeat(64)],
-      ["connectors/0/baseUrl", `https://a/${"a".repeat(290)}`, `https://a/${"a".repeat(291)}`],
+      ["connectors/0/baseUrl", `https://${"a".repeat(63)}.test`, `https://${"a".repeat(64)}.test`],
       ["connectors/0/paths/0", `/${"a".repeat(119)}`, `/${"a".repeat(120)}`],
       ["connectors/0/maxBodyKb", 1024, 1025],
       ["connectors/0/maxBodyKb", 1, 0],
-      ["jobs/0/schedule", "59 23 31 12 6", "60 23 31 12 6"],
-      ["jobs/0/schedule", "0 0 1 1 0", "0 0 * * *"],
-      ["jobs/0/timezone", `A/${"b".repeat(118)}`, `A/${"b".repeat(119)}`],
+      ["jobs/0/schedule", "59 23 31 12 *", "60 23 31 12 *"],
+      ["jobs/0/schedule", "0 0 * * 6", "0 0 * * 7"],
+      ["jobs/0/timezone", "Etc/GMT+12", "Etc/GMT+13"],
     ] as const;
     for (const [path, at, past] of cases) {
       agree(withValue(path, at), true, `${path} at limit`);
@@ -203,9 +204,13 @@ describe("manifest constraints", () => {
     const cases = [
       ["data/grants", 64, (i: number) => ({ resource: `test.r${i}`, op: "read", fields: ["id"] })],
       ["data/grants/0/fields", 64, field],
-      ["data/adds/recordTypes", 64, (i: number) => `test.r${i}`],
-      ["data/adds/lineKinds", 64, (i: number) => ({ key: `test.k${i}`, schema: "./k.json" })],
-      ["data/search", 64, (i: number) => `test.r${i}`],
+      ["data/adds/recordTypes", 64, (i: number) => (i === 0 ? "bottega.visit" : `test.r${i}`)],
+      [
+        "data/adds/lineKinds",
+        64,
+        (i: number) => ({ key: i === 0 ? "bottega.shelf" : `test.k${i}`, schema: "./k.json" }),
+      ],
+
       ["actions", 64, action],
       ["actions/0/calls", 64, (i: number) => `test.a${i}@1`],
       ["events/emits", 64, event],
@@ -228,7 +233,7 @@ describe("manifest constraints", () => {
       [
         "jobs",
         32,
-        (i: number) => ({ id: `j${i}`, schedule: "0 0 1 1 0", timezone: "site", misfire: "skip" }),
+        (i: number) => ({ id: `j${i}`, schedule: "0 0 1 1 *", timezone: "site", misfire: "skip" }),
       ],
     ] as const;
     for (const [path, limit, value] of cases) {
@@ -237,6 +242,15 @@ describe("manifest constraints", () => {
       agree(withValue(path, [...items, value(limit)]), false, `${path} above limit`);
       agree(withValue(path, [items[0], items[0]]), false, `${path} with duplicate`);
     }
+
+    const search = Array.from({ length: 64 }, (_, index) => `test.r${index}`);
+    const searchCard = withValue("data/adds/recordTypes", search) as { data: { search: string[] } };
+    searchCard.data.search = search;
+    agree(searchCard, true, "64 searchable record types");
+    searchCard.data.search = [...search, "test.extra"];
+    agree(searchCard, false, "65 searchable record types");
+    searchCard.data.search = ["test.r0", "test.r0"];
+    agree(searchCard, false, "duplicate searchable type");
 
     for (const [path, value] of [
       ["data/grants/0/op", "*"],
@@ -249,7 +263,7 @@ describe("manifest constraints", () => {
       ["events/emits/0/fields", []],
       ["requiresCapabilities", { "sales.*": "^1" }],
       ["providesCapabilities", { "sales.unknown": "1" }],
-      ["providesCapabilities/bottega.shelves", "*"],
+      ["providesCapabilities/sales.quotes", "*"],
       ["actions/0/risk", "*"],
       ["actions/0/effects", ["*"]],
       ["connectors/0/methods", []],
@@ -294,6 +308,34 @@ describe("manifest constraints", () => {
         ],
       ],
       [
+        "events/subscribes",
+        [
+          { id: "core.record.created", version: 1, fields: ["id"] },
+          { id: "core.record.created", version: 1, fields: ["title"] },
+        ],
+      ],
+      [
+        "connectors",
+        [
+          {
+            id: "feed",
+            baseUrl: "configured-at-install",
+            methods: ["GET"],
+            paths: ["/a"],
+            secretRef: "ref",
+            maxBodyKb: 1,
+          },
+          {
+            id: "feed",
+            baseUrl: "configured-at-install",
+            methods: ["POST"],
+            paths: ["/b"],
+            secretRef: "ref",
+            maxBodyKb: 1,
+          },
+        ],
+      ],
+      [
         "ui",
         [
           { slot: "test.slot", kind: "declarative", view: "./one" },
@@ -303,8 +345,8 @@ describe("manifest constraints", () => {
       [
         "jobs",
         [
-          { id: "job", schedule: "0 0 1 1 0", timezone: "site", misfire: "skip" },
-          { id: "job", schedule: "0 0 2 1 0", timezone: "site", misfire: "skip" },
+          { id: "job", schedule: "0 0 1 1 *", timezone: "site", misfire: "skip" },
+          { id: "job", schedule: "0 0 2 1 *", timezone: "site", misfire: "skip" },
         ],
       ],
     ] as const;
@@ -313,6 +355,144 @@ describe("manifest constraints", () => {
       expect(validate(raw), path).toBe(true);
       expect(checkManifest(raw), path).toMatchObject({
         issues: [{ code: "duplicate", path: `manifest.${path.replaceAll("/", ".")}[1]` }],
+      });
+    }
+  });
+  it("keeps connector paths at their origin and refuses nonpublic endpoint syntax", () => {
+    for (const path of [
+      "//other.example.test/x",
+      "/items//page",
+      "/items/../page",
+      "/items/a..b",
+      "/items/./page",
+      "/items/~me",
+      "/items/",
+    ]) {
+      agree(withValue("connectors/0/paths/0", path), false, path);
+    }
+    for (const path of ["/", "/items/page-1.json"]) {
+      agree(withValue("connectors/0/paths/0", path), true, path);
+    }
+    const host = "https://api.example.test";
+    const label = "a".repeat(63);
+    const longest = `https://${label}.${label}.${label}.${"a".repeat(61)}`;
+    agree(withValue("connectors/0/baseUrl", longest), true, "253-character host");
+    agree(withValue("connectors/0/baseUrl", `${longest}a`), false, "254-character host");
+    for (const baseUrl of [
+      `${host}:0`,
+      `${host}:65536`,
+      `${host}/v1`,
+      "https://localhost",
+      "https://example.local",
+      "https://meta.example.internal",
+      "https://example.localhost",
+      "https://127.0.0.1",
+      "https://169.254.169.254",
+      "https://10.0.0.1",
+      "https://172.16.0.1",
+      "https://192.168.0.1",
+      "https://[::1]",
+      "https://2130706433",
+      "https://127.1",
+      "https://0x7f.0x0.0x0.0x1",
+    ]) {
+      agree(withValue("connectors/0/baseUrl", baseUrl), false, baseUrl);
+    }
+    for (const baseUrl of [host, `${host}:1`, `${host}:65535`, "configured-at-install"]) {
+      agree(withValue("connectors/0/baseUrl", baseUrl), true, baseUrl);
+    }
+  });
+
+  it("reserves core declarations and accepts country suffixes and real time zones", () => {
+    const rejections = [
+      ["actions/0/id", "core.contact.created"],
+      ["events/emits/0/id", "core.record.created"],
+      ["data/adds/recordTypes/0", "core.contact"],
+      ["data/adds/lineKinds/0/key", "core.quote"],
+      ["id", "7t.example.addon"],
+      ["id", "i.example.addon"],
+      ["id", "it.example-.addon"],
+      ["id", "it.ex--ample.addon"],
+      ["id", "it.addon"],
+      ["jobs/0/timezone", "Foo/Bar"],
+      ["jobs/0/timezone", "+01:00"],
+      ["providesCapabilities", { "bottega.shelves": "1" }],
+    ] as const;
+    for (const [path, value] of rejections) agree(withValue(path, value), false, path);
+    for (const [path, value] of [
+      ["id", "it.example.add-on"],
+      ["events/subscribes/0/id", "core.record.created"],
+      ["actions/0/calls", ["core.contact.read@1"]],
+      ["jobs/0/timezone", "UTC"],
+      ["jobs/0/timezone", "Etc/GMT+1"],
+      ["jobs/0/timezone", "Europe/Rome"],
+    ] as const) {
+      agree(withValue(path, value), true, path);
+    }
+  });
+
+  it("checks calendar semantics and increasing version ranges", () => {
+    for (const schedule of ["0 16 * * *", "* * * * *", "0 0 * 2 1", "0 0 29 2 *", "0 0 31 12 *"]) {
+      agree(withValue("jobs/0/schedule", schedule), true, schedule);
+    }
+    for (const schedule of ["0 0 29 2 1", "0 0 30 2 *", "0 0 31 2 *", "0 0 31 4 *"]) {
+      const raw = withValue("jobs/0/schedule", schedule);
+      expect(checkManifest(raw), schedule).toMatchObject({
+        issues: [{ code: "schedule", path: "manifest.jobs[0].schedule" }],
+      });
+    }
+    for (const range of [">=1.2.0 <2.0.0", ">1.0.0 <=1.0.1", "^1", "1.0.0"]) {
+      agree(withValue("engines/weft", range), true, range);
+    }
+    for (const range of [">=0.0.0 >=0.0.0", "<1.0.0 >2.0.0"]) {
+      agree(withValue("engines/weft", range), false, range);
+    }
+    for (const range of [">=2.0.0 <1.0.0", ">=1.0.0 <=1.0.0", ">1.0.0 <1.0.1"]) {
+      expect(checkManifest(withValue("engines/weft", range))).toMatchObject({
+        issues: [{ code: "version_range", path: "manifest.engines.weft" }],
+      });
+      expect(checkManifest(withValue("requiresCapabilities/sales.quotes", range))).toMatchObject({
+        issues: [{ code: "version_range", path: "manifest.requiresCapabilities.sales.quotes" }],
+      });
+    }
+  });
+
+  it("matches the action risk and validates references within a manifest", () => {
+    for (const [effect, risk, tooLow] of [
+      ["records.read", "read", null],
+      ["records.write", "internal_write", "read"],
+      ["messaging.send", "customer_message", "internal_write"],
+      ["records.delete", "delete", "customer_message"],
+      ["sales.price.set", "pricing", "delete"],
+      ["payments.charge", "money", "pricing"],
+      ["payments.refund", "money", "pricing"],
+      ["external.unknown", "money", "pricing"],
+    ] as const) {
+      const action = { id: "test.action", version: 1, risk, effects: [effect] };
+      agree(withValue("actions", [action]), true, effect);
+      if (tooLow)
+        expect(checkManifest(withValue("actions", [{ ...action, risk: tooLow }]))).toMatchObject({
+          issues: [{ code: "risk", path: "manifest.actions[0].risk" }],
+        });
+    }
+    agree(withValue("ui/0/lineKind", "bottega.shelf"), true, "declared line kind");
+    agree(
+      withValue("data/search", ["core.contact", "bottega.visit"]),
+      true,
+      "readable and declared",
+    );
+    for (const [field, value, path] of [
+      ["ui/0/lineKind", "test.missing", "manifest.ui[0].lineKind"],
+      [
+        "data/grants/2/fields",
+        ["lines[kind=test.missing].ext"],
+        "manifest.data.grants[2].fields[0]",
+      ],
+      ["events/emits/0/fields", ["lines[kind=test.missing]"], "manifest.events.emits[0].fields[0]"],
+      ["data/search", ["core.user"], "manifest.data.search[0]"],
+    ] as const) {
+      expect(checkManifest(withValue(field, value))).toMatchObject({
+        issues: [{ code: "reference", path }],
       });
     }
   });

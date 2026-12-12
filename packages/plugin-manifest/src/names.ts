@@ -38,7 +38,7 @@ export const DOTTED_NAME = /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$/;
  * A plugin id is a reverse-dns name (`com.weft.vendite`): a public suffix and
  * at least two more labels. Capability names are not plugin ids.
  */
-export const PLUGIN_ID = /^(?:com|org|net|io|app|dev)(?:\.[a-z][a-z0-9-]*){2,}$/;
+export const PLUGIN_ID = /^[a-z]{2,63}(?:\.[a-z](?:[a-z0-9]|-(?=[a-z0-9])){0,62}){2,}$/;
 
 /**
  * One field. A `*` anywhere is rejected. A bracket names one line kind
@@ -51,14 +51,13 @@ export const FIELD_PATH = new RegExp(`^${FIELD_SEGMENT}(?:\\.${FIELD_SEGMENT})*$
 /** The same pattern, for the JSON Schema document. */
 export const FIELD_PATH_PATTERN = FIELD_PATH.source;
 
-/** Named capabilities reserved by the plan or used by the fictional contract example. */
+/** Named capabilities reserved by the plan. */
 export const CAPABILITIES = Object.freeze([
   "sales.products",
   "sales.deals",
   "sales.quotes",
   "sales.orders",
   "tax.regime",
-  "bottega.shelves",
 ] as const);
 export type CapabilityName = (typeof CAPABILITIES)[number];
 export const CAPABILITY_PATTERN = `^(?:${CAPABILITIES.map((name) => name.replaceAll(".", "\\.")).join("|")})(?![\\s\\S])`;
@@ -66,14 +65,15 @@ export const CAPABILITY_PATTERN = `^(?:${CAPABILITIES.map((name) => name.replace
 const NUM = "(0|[1-9][0-9]{0,8})";
 const PARTIAL = `${NUM}(?:\\.${NUM}(?:\\.${NUM})?)?`;
 const FULL = `${NUM}\\.${NUM}\\.${NUM}`;
-const COMPARATOR = `(?:>=|<=|>|<|=)${FULL}`;
+const LOWER_BOUND = `>=?${FULL}`;
+const UPPER_BOUND = `<=?${FULL}`;
 
 /** Plugin version: major.minor.patch, nothing else. */
 export const SEMVER_PATTERN = `^${FULL}$`;
 export const PROVIDED_VERSION_PATTERN = `^${PARTIAL}$`;
 
 /** `^1`, `1.0.0`, or two comparators such as `>=1.2.0 <2.0.0`. No `*`. */
-export const VERSION_RANGE_PATTERN = `^(?:\\^?${PARTIAL}|${COMPARATOR} ${COMPARATOR})$`;
+export const VERSION_RANGE_PATTERN = `^(?:\\^?${PARTIAL}|${LOWER_BOUND} ${UPPER_BOUND})$`;
 
 export const MANIFEST_OPS = ["read", "create", "update", "delete"] as const;
 export type ManifestOp = (typeof MANIFEST_OPS)[number];
@@ -103,6 +103,18 @@ export const EFFECTS = [
   "external.unknown",
 ] as const;
 export type EffectName = (typeof EFFECTS)[number];
+
+/** Minimum confirmation category by service, ordered by RISKS. */
+export const EFFECT_RISK: Readonly<Record<EffectName, Risk>> = {
+  "records.read": "read",
+  "records.write": "internal_write",
+  "records.delete": "delete",
+  "messaging.send": "customer_message",
+  "sales.price.set": "pricing",
+  "payments.charge": "money",
+  "payments.refund": "money",
+  "external.unknown": "money",
+};
 
 export const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"] as const;
 export type HttpMethod = (typeof METHODS)[number];
