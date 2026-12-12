@@ -18,6 +18,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { generateRelease } from "../build-tools/official-plugins.ts";
 import { copyOfficialPlugin, officialPlugin } from "../src/plugin-integrity/index.ts";
 import { readPackage } from "../src/plugin-integrity/package.ts";
+import { sweepOfficialPluginStages } from "../src/plugin-integrity/stages.ts";
 import { artefactPath, sha256 } from "../src/plugin-runner/artefact-store.ts";
 import { copyArtefact } from "../src/plugin-runner/linux.ts";
 
@@ -182,14 +183,18 @@ it("verifies offline and hands the runner only the copied bundle", async () => {
 
 it("reuses a verified snapshot and rehashes after a same-size edit or added file", async () => {
   const path = join(release, "manifest.json");
+  const mtime = 1_767_225_600;
+  await utimes(path, mtime, mtime);
   const first = await copyOfficialPlugin(saluti);
   expect(first).toMatchObject({ answer: "verified" });
   expect(await copyOfficialPlugin(saluti)).toBe(first);
-  const { atime, mtime } = await stat(path);
+  const before = await stat(path, { bigint: true });
   const edited = original.toString("utf8").replace("Ciao da Saluti!", "Ciao da saluti!");
   expect(Buffer.byteLength(edited)).toBe(original.length);
   await writeFile(path, edited);
-  await utimes(path, atime, mtime);
+  await utimes(path, mtime, mtime);
+  const after = await stat(path, { bigint: true });
+  expect([after.ino, after.size, after.mtimeNs]).toEqual([before.ino, before.size, before.mtimeNs]);
   expect(await copyOfficialPlugin(saluti)).toEqual({ answer: "integrity_mismatch" });
   await writeFile(path, original);
   const restored = await copyOfficialPlugin(saluti);
@@ -213,5 +218,33 @@ it("bounds concurrent package verification at four", async () => {
     expect(await copyOfficialPlugin(saluti)).toMatchObject({ answer: "verified" });
   } finally {
     log.mockRestore();
+  }
+});
+
+it("sweeps only abandoned private stages older than one hour", async () => {
+  const store = join(fixture, "store");
+  await mkdir(store);
+  const prefix = `.${saluti.digest}-`;
+  const names = [`${prefix}OLDold`, `${prefix}EDGE00`, `${prefix}NEWnew`, "unrelated"];
+  const now = 1_767_225_600_000;
+  for (const [index, name] of names.entries()) {
+    const path = join(store, name);
+    await mkdir(path, { mode: 0o700 });
+    await writeFile(join(path, "manifest.json"), original);
+    const mtime = now / 1000 - 3600 + index - 1;
+    await utimes(path, mtime, mtime);
+  }
+  const linked = `${prefix}LINK00`;
+  const artefact = `${saluti.digest}.mjs`;
+  await symlink(join(store, "unrelated"), join(store, linked));
+  await writeFile(join(store, artefact), "bundle");
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  try {
+    vi.stubEnv("WEFT_PLUGIN_ARTEFACT_STORE", store);
+    await sweepOfficialPluginStages();
+    expect((await readdir(store)).sort()).toEqual([...names.slice(1), linked, artefact].sort());
+    expect(await readFile(join(store, linked, "manifest.json"))).toEqual(original);
+  } finally {
+    clock.mockRestore();
   }
 });

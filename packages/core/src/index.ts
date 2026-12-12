@@ -379,6 +379,7 @@ export {
   projectPluginEventForDispatch,
   releasePluginContext,
 } from "./plugin-context.ts";
+export { sweepOfficialPluginStages } from "./plugin-integrity/stages.ts";
 export {
   changePlugin,
   installOfficialPlugin,

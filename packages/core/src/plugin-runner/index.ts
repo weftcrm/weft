@@ -15,6 +15,7 @@ import {
   officialCodePlugins,
   officialPlugin,
 } from "../plugin-integrity/index.ts";
+import { sweepOfficialPluginStages } from "../plugin-integrity/stages.ts";
 import { loadOfficialPlugin } from "../plugins.ts";
 import { DIGEST } from "./linux.ts";
 import { object, RunnerError, request, TOKEN, UUID } from "./protocol.ts";
@@ -68,6 +69,7 @@ export async function startEngineeringPluginRunner(
   }
   for (const { id, ...card } of officialCodePlugins()) cards.set(id, card);
   const supervisor = await startEngineeringSupervisor(config);
+  await sweepOfficialPluginStages(config.artefactStore);
 
   async function runVerified(
     company: string,

@@ -631,15 +631,25 @@ the verified manifest in memory. The runner publishes the verified bundle
 at the existing S29 content address. The launcher checks its separate
 private copy before mounting it read-only. Source reads end before
 verification. An extra file fails the inventory check on the next load.
+The host caches a successful check by the compiled digest and the source
+tree's file set, inode, size and timestamps. Every load checks this identity.
+The process accepts up to four concurrent verifications. At startup the web
+host and engineering runner sweep private stages older than one hour.
 
 Integrity uses local bytes and the compiled digests. S25 admission and
 the S26/S28 authorization rules still apply. The verified official ID and
 publisher pair gets this check. Third-party declarative cards retain S26's
 admission path. A different uploaded card is an admission conflict when
-the bundled files pass. An invalid package yields `integrity_mismatch`.
+the bundled files pass. A previous installed card yields
+`release_mismatch`. The owner removes and restores it through S26 retention.
+An actual file mismatch yields `integrity_mismatch`. A verification outage
+yields `integrity_unavailable` and does not change plugin state or audit.
 
 The lifecycle checks under S26's team lock. A load refusal quarantines only
 the installation revision examined by the trusted host. The update cancels
 queued jobs and preserves data. The S04 failure fact and the state change
 commit together. The owner sees the failure in the current locale. Stop the
 old app, `work` and `retain` before applying `0037_plugin_integrity`.
+The migrator refreshes the official identity allow-list from the compiled
+release. The verifier uses the jobs connection to report load failures.
+The sign-in connection has no verifier grants.

@@ -133,13 +133,20 @@ missing and extra entries, invalid paths, symlinks, hard links and case-only
 collisions. A package can ship up to 256 files, 1 MiB per file, 16 MiB in total
 and 240 characters per path. The manifest keeps its 64 KiB limit.
 
-On installation, enable and each load, the host copies the complete package
-and verifies the copy using the compiled list. The launcher rechecks the
-content address before mounting a code bundle read-only. The check is local
-and independent of lifecycle admission, roles and grants. Verification
-failure returns `integrity_mismatch`. The S04 audit records the failed check,
-and any active installation is disabled with its data intact. The code
-runner still requires the S29 engineering environment.
+The host verifies a complete copy on first use and whenever the source file
+set or metadata changes. Each install, enable and load checks that identity
+before reusing a verified result. A process handles up to four verifications
+at once. The launcher rechecks the content address before mounting a code
+bundle read-only. On startup the host removes private stages more than one
+hour old from the shared store.
+
+The check is local and independent of lifecycle admission, roles and
+grants. A file mismatch returns `integrity_mismatch`. S04 records the failed
+check and the host disables the active installation with its data intact.
+A local verification fault returns `integrity_unavailable` and leaves the
+installation as it was. A previous release card with intact files returns
+`release_mismatch` and can be removed and restored through retention. The
+code runner still requires the S29 engineering environment.
 
 Installing enables the card. Use **Enable** in Settings or resubmit the
 installed manifest to re-enable a disabled plugin. Changing an installed card requires removal first.

@@ -172,3 +172,12 @@ data. The browser Saluti demo adds a file after enablement, then changes one
 byte before re-enable. It checks the missing tab and the exact messages in
 English and Italian, and verifies that restoring the release files lets the
 owner enable Saluti again.
+
+The S31 review tests pin `release_mismatch` and an S26 restore with the
+original data and no integrity fact. A missing root or invalid staging
+directory returns `integrity_unavailable` at install, enable and load, with
+the exact same state and audit. The sign-in role cannot read or quarantine
+an official card and the verifier cannot quarantine a third-party ID.
+Unit tests check cache reuse, a same-size edit with the old mtime, an extra
+file, four concurrent verifications and the fifth refusal, and the one-hour
+sweep boundary with symlink and launcher artefact controls.

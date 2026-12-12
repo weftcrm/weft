@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Guard the streaming routes before Next.js parses their HTTP method or body.
 import { createServer } from "node:http";
+import { sweepOfficialPluginStages } from "@weft/core";
 import next from "next";
 import { EDGE_HEADER, edgeSecret, throughEdge } from "./lib/edge.ts";
 
@@ -9,6 +10,7 @@ const rawPort = process.env.PORT ?? "3000";
 const port = /^\d{1,5}$/.test(rawPort) ? Number(rawPort) : 0;
 if (port < 1 || port > 65_535) throw new Error("PORT must be a TCP port");
 const hostname = process.env.WEFT_LISTEN_HOST ?? "127.0.0.1";
+await sweepOfficialPluginStages();
 const app = next({ dev: false, hostname, port });
 await app.prepare();
 const handle = app.getRequestHandler();
