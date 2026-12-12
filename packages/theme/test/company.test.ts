@@ -86,6 +86,30 @@ describe("company theme", () => {
     expect(normalizeHex(null)).toBeNull();
   });
 
+  it("pins the raw-input contract: only this boundary takes a colour as typed", () => {
+    // The boundary (the editor, the form, the core) canonicalises what a
+    // person types; the validators behind it take "#RRGGBB" in capitals only:
+    // the database's answers -1 to anything else, and the Python reference
+    // is run on canonical colours only (README).
+    for (const [typed, canonical] of [
+      ["#b4532a", "#B4532A"],
+      [" #B4532A ", "#B4532A"],
+      ["#445", "#444455"],
+      ["B4532A", "#B4532A"],
+    ] as const) {
+      expect(normalizeHex(typed), typed).toBe(canonical);
+      expect(companyTheme({ ...PRESETS.warm, accent: typed }).accent, typed).toBe(
+        typed === "#445" ? "#444455" : "#B4532A",
+      );
+    }
+    for (const refused of ["#G", "#B4532", "#B4532AA", "rgb(180,83,42)", "", "#", undefined]) {
+      expect(normalizeHex(refused), String(refused)).toBeNull();
+      expect(() => companyTheme({ ...PRESETS.warm, accent: refused }), String(refused)).toThrow(
+        new ThemeInputError("accent"),
+      );
+    }
+  });
+
   it("keeps Indigo's hand-tuned tokens and derives every other colour", () => {
     expect(themeTokens("#4F5BD5", "auto")["accent/text"]).toEqual(COLOR["accent/text"]);
     expect(themeTokens("#4F5BD5", "white")["accent/default"]).toEqual(COLOR["accent/default"]);

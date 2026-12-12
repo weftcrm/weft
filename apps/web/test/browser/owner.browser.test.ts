@@ -71,7 +71,7 @@ import {
 } from "@weft/core";
 import { mailText, startSmtpStub } from "@weft/core/testing";
 import { PRESETS, themeVariables } from "@weft/theme";
-import { expectAccessible, expectVisibleFocus } from "./a11y";
+import { accessibilityFindings, expectAccessible, expectVisibleFocus } from "./a11y";
 import { expectAt, expectNoPageErrors, pageErrors } from "./safe-expect";
 import { maskSecrets, nothingMasked, secretsInBrowser } from "./secrets";
 
@@ -2393,6 +2393,343 @@ test.describe("appearance in a real browser", () => {
       expectNoPageErrors(errors);
     } finally {
       await luca.close();
+    }
+  });
+
+  /** "rgb(r, g, b)" or "rgba(...)" to its channels. */
+  const channels = (value: string): number[] =>
+    (/rgba?\(([^)]+)\)/.exec(value)?.[1] ?? "")
+      .split(/[\s,/]+/)
+      .filter(Boolean)
+      .map(Number);
+  /** The WCAG contrast ratio of two opaque colours given as rgb(). */
+  const contrast = (a: string, b: string): number => {
+    const lum = (c: number[]) =>
+      [0.2126, 0.7152, 0.0722].reduce((sum, weight, i) => {
+        const s = (c[i] ?? 0) / 255;
+        return sum + weight * (s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4);
+      }, 0);
+    const [x, y] = [lum(channels(a)), lum(channels(b))];
+    return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+  };
+
+  test("an open session takes a theme applied meanwhile at its next click in the menu", async ({
+    browser,
+    baseURL,
+  }) => {
+    test.setTimeout(120_000);
+    const marco = await ownerContext(browser, baseURL);
+    const luca = await browser.newContext({ baseURL: baseURL ?? ORIGIN, locale: "it-IT" });
+    try {
+      // Luca has Home open with the theme of before.
+      const lucaPage = await luca.newPage();
+      const errors = pageErrors(lucaPage);
+      await signInAs(lucaPage, LUCA, people.Luca);
+      await expectAt(lucaPage, /\/$/);
+      const before = await token(lucaPage, "--accent-default");
+      const sober = themeVariables(PRESETS.sober);
+      expect(before).not.toBe(sober["--theme-default-dark"]);
+      // A mark that only a full page load would remove.
+      await lucaPage.evaluate(() => {
+        (window as unknown as { weftMark?: number }).weftMark = 1;
+      });
+
+      // Marco, in his own browser, applies Sobrio from the editor.
+      const page = await marco.newPage();
+      await page.goto("/settings/appearance");
+      await page.getByRole("button", { name: "Sobrio" }).click();
+      await page.getByRole("button", { name: "Applica…" }).click();
+      await page
+        .getByRole("dialog", { name: "Applicare il nuovo aspetto?" })
+        .getByRole("button", { name: "Applica a tutti" })
+        .click();
+      await expectAt(page, /\/settings\/appearance\?theme=applied$/);
+
+      // Luca clicks Contatti in the menu: a navigation inside the app.
+      await lucaPage.locator(".shell__menu").getByRole("link", { name: "Contatti" }).click();
+      await expectAt(lucaPage, /\/contacts$/);
+      expect(
+        await lucaPage.evaluate(() => (window as unknown as { weftMark?: number }).weftMark),
+        "the page was not loaded again",
+      ).toBe(1);
+      // Luca's mode is dark (his choice): the dark value of Sobrio.
+      await expect
+        .poll(() => token(lucaPage, "--accent-default"))
+        .toBe(sober["--theme-default-dark"]);
+      expect(await token(lucaPage, "--radius-base")).toBe(sober["--radius-base"]);
+      expectNoPageErrors(errors);
+    } finally {
+      await luca.close();
+      await marco.close();
+    }
+  });
+
+  test("refuses a change made from a theme another owner applied meanwhile, and shows the theme in use", async ({
+    browser,
+    baseURL,
+  }) => {
+    test.setTimeout(150_000);
+    const marco = await ownerContext(browser, baseURL);
+    const giulia = await browser.newContext({ baseURL: baseURL ?? ORIGIN, locale: "it-IT" });
+    try {
+      // Both open the editor on the same theme.
+      const page = await giulia.newPage();
+      await signInGiulia(page);
+      await page.goto("/settings/appearance");
+      const marcoPage = await marco.newPage();
+      await marcoPage.goto("/settings/appearance");
+
+      // Marco applies text size Normal; Giulia, in her open editor, changes
+      // only the corners.
+      await marcoPage.locator("summary", { hasText: "Dimensione del testo" }).click();
+      await marcoPage.getByRole("radio", { name: "Grande" }).check({ force: true });
+      await marcoPage.getByRole("button", { name: "Applica…" }).click();
+      await marcoPage.getByRole("dialog").getByRole("button", { name: "Applica a tutti" }).click();
+      await expectAt(marcoPage, /\/settings\/appearance\?theme=applied$/);
+
+      await page.locator("summary", { hasText: "Angoli" }).click();
+      await page.getByLabel("Angoli", { exact: true }).fill("14");
+      await page.getByRole("button", { name: "Applica…" }).click();
+      const confirm = page.getByRole("dialog", { name: "Applicare il nuovo aspetto?" });
+      await expect(confirm).toContainText("Angoli:");
+      await confirm.getByRole("button", { name: "Applica a tutti" }).click();
+      await expectAt(page, /\/settings\/appearance\?theme=stale$/);
+      await expect(
+        page.getByRole("alert").filter({ hasText: "Qualcun altro ha cambiato l'aspetto" }),
+      ).toBeVisible();
+      // Nothing of hers was written: Marco's size stays, and so do the corners.
+      await expect(page.locator("summary", { hasText: "Dimensione del testo" })).toContainText(
+        "Grande",
+      );
+      expect(await token(page, "--text-scale")).toBe("1.12");
+      expect(await token(page, "--radius-base")).not.toBe("14px");
+    } finally {
+      await giulia.close();
+      await marco.close();
+    }
+  });
+
+  test("keeps Apply off while the colour code is not a colour, cuts the ratios it shows, and previews two screens with the check's summary", async ({
+    browser,
+    baseURL,
+  }) => {
+    test.setTimeout(120_000);
+    const marco = await ownerContext(browser, baseURL);
+    try {
+      const page = await marco.newPage();
+      const errors = pageErrors(page);
+      await page.goto("/settings/appearance");
+      const summary = page.getByTestId("contrast-summary");
+      const flag = page.getByTestId("preview-flag");
+      await expect(summary).toHaveText("Contrasto verificato su 96 coppie di colori");
+      await expect(flag).toHaveClass(/preview__flag--pass/);
+
+      // A ready theme, then a colour code that is not a colour: the draft
+      // keeps the last colour, and nothing may be applied.
+      await page.getByRole("button", { name: "Caldo" }).click();
+      await page.locator("summary", { hasText: "Colore delle azioni" }).click();
+      const hex = page.getByLabel("Codice del colore");
+      await hex.fill("#G");
+      await expect(hex).toHaveAttribute("aria-invalid", "true");
+      const apply = page.getByRole("button", { name: "Applica…" });
+      await expect(apply).toBeDisabled();
+      await page.keyboard.press("ControlOrMeta+Enter");
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await hex.press("ControlOrMeta+Enter");
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      // Opened anyway, the confirmation's button is off too.
+      await page.evaluate(() =>
+        document.querySelector('dialog form input[name="accent"]')?.closest("dialog")?.showModal(),
+      );
+      await expect(
+        page.getByRole("dialog").getByRole("button", { name: "Applica a tutti" }),
+      ).toBeDisabled();
+      await page.keyboard.press("Escape");
+
+      // White text on #76767F measures 4.4986:1: shown cut, as 4.4:1.
+      await hex.fill("#76767F");
+      await page.getByRole("radio", { name: "Bianco" }).check({ force: true });
+      const warning = page.getByTestId("contrast-warning");
+      await expect(warning).toBeVisible();
+      await expect(warning).toContainText("4.4:1");
+      expect(await warning.textContent()).not.toMatch(/\d\.\d\d:1/);
+      await expect(flag).toHaveClass(/preview__flag--fail/);
+      await expect(summary).toHaveText(/^\d+ verifiche sotto la soglia · \d+ su 96 superate$/);
+      await expect(apply).toBeDisabled();
+
+      // The preview draws the agenda as well as the contacts.
+      const preview = page.locator('[data-theme="preview"]');
+      await expect(preview).toHaveAttribute("data-screen", "contacts");
+      await page
+        .getByRole("group", { name: "Schermata dell'anteprima" })
+        .getByText("Agenda")
+        .click();
+      await expect(preview).toHaveAttribute("data-screen", "agenda");
+      await expect(preview).toContainText("09:30 · Anna Ferrari");
+      expectNoPageErrors(errors);
+    } finally {
+      await marco.close();
+    }
+  });
+
+  test("follows the system's dark scheme without JavaScript for the system choice, and keeps a light or dark choice", async ({
+    browser,
+    baseURL,
+  }) => {
+    test.setTimeout(120_000);
+    const marco = await ownerContext(browser, baseURL);
+    const luca = await browser.newContext({ baseURL: baseURL ?? ORIGIN, locale: "it-IT" });
+    try {
+      const lucaPage = await luca.newPage();
+      await signInAs(lucaPage, LUCA, people.Luca);
+      await expectAt(lucaPage, /\/$/);
+      const sessions = {
+        marco: await marco.storageState(),
+        luca: await luca.storageState(),
+      };
+      const surface = async (
+        who: keyof typeof sessions,
+        colorScheme: "light" | "dark",
+      ): Promise<{ mode: string | null; choice: string | null; background: string }> => {
+        const context = await browser.newContext({
+          baseURL: baseURL ?? ORIGIN,
+          locale: "it-IT",
+          storageState: sessions[who],
+          javaScriptEnabled: false,
+          colorScheme,
+        });
+        try {
+          const page = await context.newPage();
+          await page.goto("/contacts");
+          return {
+            mode: await page.locator("html").getAttribute("data-mode"),
+            choice: await page.locator("html").getAttribute("data-mode-choice"),
+            background: await page.evaluate(
+              () => getComputedStyle(document.documentElement).backgroundColor,
+            ),
+          };
+        } finally {
+          await context.close();
+        }
+      };
+      // Marco keeps the system choice: no script writes data-mode, CSS follows the system.
+      expect(await surface("marco", "dark")).toEqual({
+        mode: null,
+        choice: "system",
+        background: "rgb(22, 22, 26)",
+      });
+      expect(await surface("marco", "light")).toEqual({
+        mode: null,
+        choice: "system",
+        background: "rgb(255, 255, 255)",
+      });
+      // Luca chose dark: dark whatever the system says.
+      expect(await surface("luca", "light")).toEqual({
+        mode: "dark",
+        choice: "dark",
+        background: "rgb(22, 22, 26)",
+      });
+    } finally {
+      await luca.close();
+      await marco.close();
+    }
+  });
+
+  test("the command bar passes the ARIA checks open and empty, and a chosen option is visible in light, dark and forced colours", async ({
+    browser,
+    baseURL,
+  }) => {
+    test.setTimeout(120_000);
+    const marco = await ownerContext(browser, baseURL);
+    const luca = await browser.newContext({ baseURL: baseURL ?? ORIGIN, locale: "it-IT" });
+    try {
+      // The checker finds what it checks: an empty listbox, a listbox owning a
+      // paragraph, a name from hidden text only, faded enabled text.
+      const page = await marco.newPage();
+      await page.goto("/contacts");
+      await page.evaluate(() => {
+        const probe = document.createElement("div");
+        probe.id = "a11y-probe";
+        probe.innerHTML =
+          '<div role="listbox" aria-label="a"></div>' +
+          '<div role="listbox" aria-label="b"><p>x</p></div>' +
+          '<button type="button"><span aria-hidden="true">x</span></button>' +
+          '<p style="opacity:0.3">faded</p>' +
+          '<input role="combobox" aria-label="c" aria-expanded="true" aria-controls="missing">';
+        document.body.append(probe);
+      });
+      const caught = (await accessibilityFindings(page)).map((finding) => finding.rule);
+      for (const rule of ["aria-children", "name", "contrast", "aria-reference", "aria-combobox"]) {
+        expect(caught, rule).toContain(rule);
+      }
+      await page.reload();
+
+      for (const [current, mode] of [
+        [page, "light"],
+        [await luca.newPage(), "dark"],
+      ] as const) {
+        if (mode === "dark") {
+          await signInAs(current, LUCA, people.Luca);
+          await expectAt(current, /\/$/);
+        }
+        await current.goto("/settings");
+        // The chosen mode: a frame of 3:1 at least against what is beside it.
+        const chosen = current
+          .getByRole("region", { name: "Colori e tastiera" })
+          .locator(".segmented__option:has(input:checked)")
+          .first();
+        const drawn = await chosen.evaluate((el) => ({
+          frame: getComputedStyle(el).boxShadow,
+          inside: getComputedStyle(el).backgroundColor,
+          outside: getComputedStyle(el.parentElement as Element).backgroundColor,
+        }));
+        const frame = /rgba?\([^)]+\)/.exec(drawn.frame)?.[0] ?? "";
+        expect(frame, `the frame of the chosen mode (${mode})`).not.toBe("");
+        expect(contrast(frame, drawn.inside), `inside (${mode})`).toBeGreaterThanOrEqual(3);
+        expect(contrast(frame, drawn.outside), `outside (${mode})`).toBeGreaterThanOrEqual(3);
+
+        // The command bar, open and then with nothing found.
+        await current.keyboard.press("ControlOrMeta+k");
+        const bar = current.getByRole("dialog", { name: "Cerca o salta" });
+        await expect(bar).toBeVisible();
+        await expectAccessible(current, `the open command bar (${mode})`);
+        const input = bar.getByRole("combobox");
+        await input.fill("zzzzzz");
+        await expect(bar.getByRole("status")).toHaveText("Nessun risultato.");
+        await expect(input).toHaveAttribute("aria-expanded", "false");
+        await expect(bar.getByRole("listbox")).toHaveCount(0);
+        await expectAccessible(current, `the empty command bar (${mode})`);
+        await input.fill("");
+        await expect(input).toHaveAttribute("aria-expanded", "true");
+
+        // In forced colours the chosen command and the chosen mode take the
+        // system's selection colours; their neighbours do not.
+        await current.emulateMedia({ forcedColors: "active" });
+        await current.keyboard.press("ArrowDown");
+        const highlight = await current.evaluate(() => {
+          const probe = document.createElement("div");
+          probe.style.cssText = "forced-color-adjust:none;background:Highlight";
+          document.body.append(probe);
+          const colour = getComputedStyle(probe).backgroundColor;
+          probe.remove();
+          return colour;
+        });
+        const selected = bar.locator('[role="option"][aria-selected="true"]');
+        await expect(selected).toHaveCount(1);
+        expect(await selected.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(
+          highlight,
+        );
+        const neighbour = bar.locator('[role="option"][aria-selected="false"]').first();
+        expect(await neighbour.evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe(
+          highlight,
+        );
+        await current.keyboard.press("Escape");
+        expect(await chosen.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(highlight);
+        await current.emulateMedia({ forcedColors: "none" });
+      }
+    } finally {
+      await luca.close();
+      await marco.close();
     }
   });
 

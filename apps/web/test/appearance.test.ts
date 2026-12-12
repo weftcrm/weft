@@ -32,6 +32,28 @@ describe("the app's design tokens", () => {
     );
   });
 
+  it("give the system choice the dark tokens through CSS when the head script cannot run", () => {
+    const tokens = readFileSync(join(APP, "tokens.css"), "utf8");
+    const dark = /\n\[data-mode="dark"\] \{\n([\s\S]*?)\n\}\n/.exec(tokens)?.[1];
+    expect(dark, "the dark block of tokens.css").toBeDefined();
+    const system = readFileSync(join(APP, "tokens-system.css"), "utf8");
+    const block =
+      /@media \(prefers-color-scheme: dark\) \{\n {2}:root\[data-mode-choice="system"\]:not\(\[data-mode\]\) \{\n([\s\S]*?)\n {2}\}\n\}\n$/.exec(
+        system,
+      )?.[1];
+    expect(block).toBe(
+      (dark ?? "")
+        .split("\n")
+        .map((line) => (line === "" ? line : `  ${line}`))
+        .join("\n"),
+    );
+    // Loaded after the tokens, by the root layout.
+    const layout = readFileSync(join(APP, "layout.tsx"), "utf8");
+    expect(layout.indexOf('import "./tokens-system.css";')).toBeGreaterThan(
+      layout.indexOf('import "./tokens.css";'),
+    );
+  });
+
   it("are the only colours of the core's stylesheet: no hex value outside tokens.css", () => {
     const css = readFileSync(join(APP, "globals.css"), "utf8");
     expect(css.match(/#[0-9a-fA-F]{3,8}\b/g)).toBeNull();
@@ -165,7 +187,20 @@ describe("theme form", () => {
   ] as const;
 
   it("reads the ready theme Caldo exactly", () => {
-    expect(readThemeForm(form(warm))).toEqual({ ok: true, value: PRESETS.warm });
+    expect(readThemeForm(form(warm))).toEqual({
+      ok: true,
+      value: { ...PRESETS.warm, expectedRevision: null },
+    });
+    // With the revision of the theme the editor was opened on.
+    const revision = "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b";
+    expect(readThemeForm(form([...warm, ["revision", revision]]))).toEqual({
+      ok: true,
+      value: { ...PRESETS.warm, expectedRevision: revision },
+    });
+    expect(readThemeForm(form([...warm, ["revision", ""]]))).toEqual({
+      ok: true,
+      value: { ...PRESETS.warm, expectedRevision: null },
+    });
   });
 
   it("refuses a colour that fails the validator, as the server and the database do", () => {

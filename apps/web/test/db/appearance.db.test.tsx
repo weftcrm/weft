@@ -29,6 +29,7 @@ import type pg from "pg";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST as authPost } from "../../app/api/auth/[...all]/route";
+import { GET as appearanceRoute } from "../../app/appearance/route";
 import { undoHistoryAction } from "../../app/history/actions";
 import RootLayout from "../../app/layout";
 import { addPerson, setRoles } from "../../app/settings/actions";
@@ -92,8 +93,12 @@ function form(entries: readonly (readonly [string, string])[]): FormData {
   return data;
 }
 
+function themeEntries(name: string, value: string): [string, string][] {
+  return WARM.map(([n, v]) => [n, n === name ? value : v]);
+}
+
 function themeWith(name: string, value: string): FormData {
-  return form(WARM.map(([n, v]) => [n, n === name ? value : v]));
+  return form(themeEntries(name, value));
 }
 
 function cookieOf(response: Response): string | undefined {
@@ -277,10 +282,21 @@ describe("appearance on the web", () => {
       expectHolds(html, "--radius-base:10px;");
       expectHolds(html, "--text-scale:1.12");
     }
-    expectHolds(
-      await editor(full.marco, { theme: "applied" }),
-      "The new appearance is applied for everyone.",
+    // A page Luca opened before reads the theme in use at his next navigation.
+    as(full.luca);
+    const answer = await appearanceRoute();
+    expect(answer.headers.get("cache-control")).toBe("no-store");
+    const read = (await answer.json()) as { attributes: { style: Record<string, string> } };
+    expect(read.attributes.style["--theme-default-light"]).toBe(warm["--theme-default-light"]);
+    expect(read.attributes.style["--radius-base"]).toBe("10px");
+    const after = await editor(full.marco, { theme: "applied" });
+    expectHolds(after, "The new appearance is applied for everyone.");
+    // The editor sends back the revision of the theme it was opened on.
+    const revision = await admin.query<{ revision: string }>(
+      "select revision::text from weft.company_themes where company_id = $1",
+      [company],
     );
+    expectHolds(after, `name="revision" value="${revision.rows[0]?.revision}"`);
   });
 
   it("refuses on the server a person without the role, a colour that fails the contrast check, a malformed setting, and a visitor without a full session", async () => {
@@ -322,6 +338,26 @@ describe("appearance on the web", () => {
     await expectEnds(applyThemeAction(form([...WARM, ["accent", "#2563EB"]])), {
       redirect: "/settings/appearance?theme=accent",
     });
+    // No refusal so far draws the layout again.
+    expect(cache.revalidated).toEqual([]);
+    // A valid theme made from a revision that is no longer the theme's, or
+    // from none while the company has one: someone changed it meanwhile. The
+    // layout is drawn again, so the page shows the theme now in use.
+    for (const revision of [[["revision", "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b"]], []] as const) {
+      as(full.marco);
+      await expectEnds(
+        applyThemeAction(form([...themeEntries("accent", "#2563EB"), ...revision])),
+        {
+          redirect: "/settings/appearance?theme=stale",
+        },
+      );
+    }
+    expect(cache.revalidated).toEqual(["/ layout", "/ layout"]);
+    cache.revalidated.length = 0;
+    expectHolds(
+      await editor(full.marco, { theme: "stale" }),
+      "Someone else changed the company appearance while you were editing",
+    );
     as(undefined);
     await expect(applyThemeAction(form(WARM))).rejects.toBeInstanceOf(ForbiddenError);
     expect(cache.revalidated).toEqual([]);
