@@ -267,6 +267,9 @@ importers:
       '@weft/plugin-manifest':
         specifier: workspace:*
         version: link:../plugin-manifest
+      '@weft/plugin-sdk':
+        specifier: workspace:*
+        version: link:../plugin-sdk
       '@weft/theme':
         specifier: workspace:*
         version: link:../theme

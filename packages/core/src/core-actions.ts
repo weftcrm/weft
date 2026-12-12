@@ -1705,6 +1705,16 @@ const CORE = createActionRegistry([
       },
     }),
   ),
+  {
+    id: "core.plugin.data.created",
+    version: 1,
+    target: "plugin",
+    allow: { system: ["plugin_runner"] },
+    undo: { kind: "none", reason: "Plugin data is managed by its installation." },
+    async run() {
+      throw new Error("use the plugin runner entry point");
+    },
+  },
   ...APPEARANCE_ACTIONS,
 ]);
 

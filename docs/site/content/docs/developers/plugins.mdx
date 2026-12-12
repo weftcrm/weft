@@ -185,10 +185,52 @@ When the host projects the event for a person, their session must still
 have access to the contact. Each plugin in a delegated context must also
 satisfy both declarations.
 
-S29 adds event delivery, the runner and the RPC transport. The transport
-must supply the calling plugin's verified identity when it uses this seam.
-Contact writes, search, arbitrary UI bindings and other events require
-their own host operations.
+## Engineering code runner
+
+Code plugins run only on dedicated Linux engineering hosts and in Linux
+CI. The web app and ordinary worker do not start them. The runner refuses
+macOS, Windows, production mode and Linux hosts where it cannot verify
+the barrier. The target-host gate is S30.
+
+Bundle a single Node.js ES module, up to 1 MiB. In the engineering host's
+artefact store, name it `<sha256>.mjs` using the lowercase digest of its
+bytes. The host supplies the approved plugin ID, publisher, version and
+digest. It verifies the copy and mounts it read-only for one work item.
+The host also supplies a trusted local Node image by image ID.
+
+Read the initial newline-delimited JSON message from standard input.
+It has `type: "start"`, an opaque `token` and an `input` object. Send SDK
+requests as one UTF-8 JSON object per line on standard output and read
+replies from standard input. Echo the token on every call and send
+`{ "type": "done", "token": "…" }` when finished. Standard output is
+reserved for RPC. The broker drops standard error and container logs.
+The entire JSON frame is limited to 65,536 bytes before the newline.
+Each work item can send 16 requests with one call in flight, a 1-second
+call deadline and a 12-second work deadline. An invalid frame, mismatched
+token or expired call stops the process. A refused operation returns a
+stable error code without record data.
+
+- A person-bound invocation accepts `records.read` for the supplied
+  `core.contact` record. Its current session, row and field grants still
+  apply.
+- An event invocation has `input.operation` set to
+  `core.contact.created@1`, with `input.fact` and `input.fields.contact_id`.
+  The token expires within 30 seconds. Only the addressed installation
+  can consume the delivery, once. Replay requires a new token and fresh
+  recipient checks. Event callbacks have installation grants and cannot
+  use person-only operations.
+- An event handler can call `core.plugin.data.create@1` with
+  `actions.call`. Pass `idempotencyKey` (UUID), `resource`, `recordKey`,
+  `label` and a JSON scalar `value` in the input. Declare the record type
+  in `data.adds.recordTypes` and declare a `create` grant for that resource
+  covering `record_key`, `label` and `value` in one bundle. Retrying the
+  same fact and input with the same key returns `replayed` without creating
+  a second record or audit fact. Reusing the key with a different input
+  returns `idempotency_conflict`. Keep the key stable across retries.
+
+Run the demo in the **Linux plugin barrier** CI job. The
+`weft-plugin-barrier` artefact lists the fixture's controlled outcomes
+without recording RPC bodies or tokens.
 
 ## View blocks
 

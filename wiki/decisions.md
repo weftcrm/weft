@@ -548,3 +548,51 @@ the S27 app, `work` and `retain` before applying it. Saluti 1.0 remains
 installable with its static content
 and receives data refusals. Remove and restore it from Settings to use the
 Saluti 1.1 contact declaration.
+
+## S29 Code-plugin runner (OC2 = A)
+
+The engineering entry point is `@weft/core/plugin-runner`. The app and
+standard jobs worker never start it. A dedicated Linux host must provide
+systemd, Docker with the systemd cgroup driver and built-in seccomp, unified
+cgroup v2 with `cgroup.kill`, and the configured `weftplugins.slice`.
+The runner probes the hardware limits before accepting work and verifies the
+live container's membership and ceilings before sending the token. Docker
+attaches private input and output pipes for the only RPC connection. Each
+broker runs in a separate systemd scope with 128 MiB memory, one CPU and
+32 tasks. The defaults for all plugin containers together are 256 MiB,
+two CPUs and 128 tasks, with swap disabled. The per-container defaults are
+128 MiB, one CPU, 64 tasks, a 16 MiB temporary mount and a 2/3-second soft/hard
+CPU rlimit. Configuration can tighten the engineering defaults. A missing
+or mismatched limit stops launch.
+
+The supervisor runs at most four containers and allows one active work
+item per installation. Each invocation gets a fresh process. The broker
+verifies a private copy of the exact digest, mounts it read-only and sends
+no token until the cgroup probe passes. Per-work and per-call deadlines end
+the whole container using the kernel cgroup. The core rechecks the context
+for every request. A bounded liveness check also stops a revoked idle
+handler. The service uses no plugin network or external-effect capability.
+
+Person calls keep the S28 user and session context. During a brokered
+invocation the host fixes the installed ID, publisher, version and code
+digest for its audience. The dispatcher issues a distinct 30-second
+installation principal, with no acting user and a chain of one
+`plugin_id@digest`. PostgreSQL binds it to one committed fact, the current
+enablement sequence and the card revision. Delivery spends the token's
+delivery right once. While the handler runs, callbacks present the same
+token and use installation permissions. Each replay obtains a new token
+and rechecks `plugin_event_for`. Revocation or a new enablement sequence
+invalidates earlier tokens immediately. The current allow-list has no
+cross-plugin action to delegate.
+
+The one mutating action creates an installation-owned S26 record under
+one explicit create bundle. Its scalar values have exact field paths.
+The idempotency receipt, record and S04 fact share a transaction. The
+receipt includes the fact and the exact input. Each retained installation
+keeps up to 2,048 receipts and then refuses new keys. S26 retention purges
+receipts with the installation. The existing management write and search
+seams are outside the process RPC allow-list.
+
+Stop the S28 app, `work` and `retain` before applying migration
+`0036_plugin_runner`, which adds grants for `weft_business` and
+`weft_jobs`. Restart them after migration.

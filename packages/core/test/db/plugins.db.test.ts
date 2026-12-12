@@ -788,6 +788,90 @@ async function needToken(
   return token;
 }
 
+it("fences runner event delivery and replays one audited mutation", async () => {
+  const plugin = "com.example.runner-events";
+  const oldFact = await contactCreatedFact(await contextContact());
+  const manifest = JSON.parse(contextCard(plugin, ["contact_id"], ["contact_id"]));
+  manifest.data.grants.push({
+    resource: "saluti.greeting",
+    op: "create",
+    fields: ["record_key", "label", "value"],
+  });
+  expect(await installPlugin(business, company, owner, JSON.stringify(manifest))).toEqual({
+    answer: "installed",
+  });
+  const installed = await installation(plugin);
+  const contact = await contextContact();
+  const fact = await contactCreatedFact(contact);
+  const key = randomUUID();
+  const digest = "f".repeat(64);
+  const tokenHash = randomBytes(32);
+  async function ask(sql: string, values: readonly unknown[], tenant = company): Promise<unknown> {
+    return withCompany(jobs, tenant, async (client) => {
+      const { rows } = await client.query<{ result: unknown }>(`select ${sql} as result`, [
+        ...values,
+      ]);
+      return rows[0]?.result;
+    });
+  }
+  const issue = (event: string, token: Buffer = tokenHash, tenant = company) =>
+    ask(
+      "weft.plugin_event_context_issue($1,$2,$3,$4,$5,$6)",
+      [installed, event, token, digest, manifest.publisher, manifest.version],
+      tenant,
+    );
+  const take = (audience = digest) =>
+    ask("weft.plugin_event_context_take($1,$2,$3)", [installed, tokenHash, audience]);
+  const write = (value: string, token: Buffer = tokenHash, resource = "saluti.greeting") =>
+    ask("weft.plugin_event_create_record($1,$2,$3,$4,$5,$6,$7,$8)", [
+      installed,
+      token,
+      digest,
+      key,
+      resource,
+      "first",
+      "Example label",
+      JSON.stringify(value),
+    ]);
+  expect(await issue(oldFact)).toBe(false);
+  expect(await issue(fact, tokenHash, other)).toBe(false);
+  expect(await issue(fact, Buffer.alloc(33))).toBe(false);
+  expect(await issue(fact)).toBe(true);
+  expect(await issue(fact, randomBytes(32))).toBe(false);
+  expect(await write("First")).toBe("context_denied");
+  expect(await take("e".repeat(64))).toBeNull();
+  expect(await take()).toEqual({ contact_id: contact });
+  expect(await take()).toBeNull();
+  expect(await write("First", randomBytes(32))).toBe("context_denied");
+  expect(await write("First", tokenHash, "other.greeting")).toBe("denied");
+  expect((await Promise.all([write("First"), write("First")])).sort()).toEqual([
+    "replayed",
+    "saved",
+  ]);
+  expect(await write("Changed")).toBe("idempotency_conflict");
+  expect(
+    (
+      await admin.query(
+        "select value from weft.plugin_data where company_id = $1 and plugin = $2",
+        [company, installed],
+      )
+    ).rows,
+  ).toEqual([{ value: "First" }]);
+  expect(
+    (
+      await admin.query(
+        "select outcome from weft.audit_facts where action_id = 'core.plugin.data.created' and target_id = $1",
+        [installed],
+      )
+    ).rows,
+  ).toEqual([{ outcome: "succeeded" }]);
+  expect(await perform("disable", plugin)).toEqual({ answer: "disabled" });
+  expect(await write("First")).toBe("context_denied");
+  expect(await perform("enable", plugin)).toEqual({ answer: "enabled" });
+  expect(await issue(fact)).toBe(false);
+  expect(await take()).toBeNull();
+});
+
 it("binds contact context to tenant, user, plugin, operation and record", async () => {
   const target: PluginContextTarget = {
     companyId: company,

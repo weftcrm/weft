@@ -121,3 +121,16 @@ installation, re-enablement, restoration and a fact committed in the same
 transaction as installation. The Saluti browser test checks the Italian
 and English name, refusal and retry messages, the exact slot response,
 and a fresh server read after disabling Saluti.
+
+S29 unit tests run on macOS and Linux. They check a 65,536-byte frame and
+the next byte, invalid UTF-8, the token match, host refusal and immutable
+copies at 1 MiB and one byte past. PostgreSQL tests check the dispatcher
+enablement order, digest binding, single-use delivery and concurrent
+idempotent writes.
+
+The **Linux plugin barrier** job runs the same runner on an Ubuntu host
+with a throwaway PostgreSQL 19 service. It verifies the aggregate kernel
+ceilings, exercises the bounded fixture and uploads `weft-plugin-barrier`
+as JSON. The fixture uses a bridged network positive control with a local
+listener. The artefact holds outcome codes only. The job has an eight-minute
+timeout and runs separately from the PostgreSQL 18 and 19 matrix.

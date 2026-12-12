@@ -22,4 +22,4 @@ export {
   type RpcResponse,
   type RpcTransport,
 } from "./rpc.ts";
-export { MAX_RPC_BYTES, MAX_RPC_DEPTH } from "./wire.ts";
+export { checkedRequest, checkedResponse, MAX_RPC_BYTES, MAX_RPC_DEPTH } from "./wire.ts";
