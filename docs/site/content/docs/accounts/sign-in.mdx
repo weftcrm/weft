@@ -31,6 +31,10 @@ Open `/sign-in` and type your email and password. Then:
 
 Until you pass that step, Weft shows you only the two-step sign-in page and a way to sign out. See [Two-step sign-in](/docs/accounts/two-factor).
 
+### Back to the notification you opened
+
+When you open the page of one notification (`/notifications/<id>`, the link of a notification email) while signed out, Weft keeps that page for 15 minutes as it sends you to sign in. Once you are in, including after two-step sign-in, Weft opens that page instead of the home page, once. Only the page of a notification is kept: any other page you opened signed out, or an address that only looks like one, leads to the home page after sign-in. If the notification is no longer available to you (removed, its task no longer yours, or on a contact you can no longer see), the page says so and links back to your notifications. See [Notifications](/docs/accounts/notifications).
+
 If the email or the password is wrong, Weft says so without telling which one. After too many wrong attempts the account is blocked for a while (see [Blocked sign-ins](/docs/accounts/lockout)). A person the owner has deactivated gets the same answer as for a wrong password, until the owner reactivates them.
 
 If you forgot your password, follow **Forgot your password?** on the sign-in page (see [Reset your password](/docs/accounts/password-reset)).
