@@ -1207,7 +1207,12 @@ it("reads only live validated tabs on a contact the viewer may see", async () =>
   const visible = await lookup(full.giulia);
   expect(visible.status).toBe(200);
   expect(visible.headers.get("cache-control")).toBe("private, no-store");
-  expect(await visible.json()).toEqual([{ pluginId: saluti.id, content: saluti.ui[0]?.content }]);
+  const salutiTab = {
+    pluginId: saluti.id,
+    content: saluti.ui[0]?.content,
+    saluti: { name: "Anna", phoneDenied: true },
+  };
+  expect(await visible.json()).toEqual([salutiTab]);
   for (const hidden of [await lookup(full.luca), await lookup(full.giulia, randomUUID())]) {
     expect(hidden.status).toBe(404);
     expect(await hidden.json()).toEqual([]);
@@ -1269,7 +1274,5 @@ it("reads only live validated tabs on a contact the viewer may see", async () =>
     expect(await inactive.json()).toEqual([]);
   }
   await operation("saluti", "restored");
-  expect(await (await lookup(full.giulia)).json()).toEqual([
-    { pluginId: saluti.id, content: saluti.ui[0]?.content },
-  ]);
+  expect(await (await lookup(full.giulia)).json()).toEqual([salutiTab]);
 });

@@ -174,9 +174,10 @@ event context must satisfy both declarations. An unsubscribed or inactive
 plugin receives no event payload.
 
 S28 supplies these host operations for declarative use and future dispatch.
-Plugin code execution and the RPC transport arrive in S29. Contact writes,
-search, arbitrary UI bindings and other events require their own host
-operations.
+Plugin code execution and the RPC transport arrive in S29. The transport
+must supply the calling plugin's verified identity when it uses this seam.
+Contact writes, search, arbitrary UI bindings and other events require
+their own host operations.
 
 ## View blocks
 
