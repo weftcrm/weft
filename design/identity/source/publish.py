@@ -11,7 +11,8 @@ and 2x PNG; the SVGs get a <title> so they have an accessible name. The
 FigCraft file is copied to ../weft-identity.figcraft. Writes only under design/.
 Only the expected exports are published: screens named NN-name@2x.png and the
 four logo files in SVG and 2x PNG. Any other file in the export folder, or a
-missing logo file, stops the run before anything is written.
+missing logo file, stops the run before anything is written. Nothing is read
+or written through a symlink (paths.inside_design).
 Needs Pillow.
 """
 
@@ -31,12 +32,16 @@ LOGO = {f"{name}{ext}" for name in ("weft-logo-light", "weft-logo-dark", "weft-s
 
 def expected_exports():
     """The export files, after checking that they are exactly what a run produces."""
-    names = sorted(p.name for p in EXPORT.iterdir())
+    export = inside_design(EXPORT)   # refuses a symlinked build/ or build/export
+    names = sorted(p.name for p in export.iterdir())
     unexpected = [f for f in names if f not in LOGO and not SCREEN.match(f)]
     missing = sorted(LOGO - set(names))
     if unexpected or missing or not any(SCREEN.match(f) for f in names):
         sys.exit(f"export folder is not one clean run: unexpected {unexpected}, missing {missing}")
-    return [EXPORT / f for f in names]
+    for f in names:
+        if (export / f).is_symlink():
+            sys.exit(f"refusing to publish a symlink: {export / f}")
+    return [export / f for f in names]
 
 
 def main():
@@ -62,7 +67,7 @@ def main():
             im.quantize(256, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE).save(out, optimize=True)
         total += out.stat().st_size
     out = inside_design(IDENTITY / "weft-identity.figcraft")
-    shutil.copyfile(FIGCRAFT, out)
+    shutil.copyfile(inside_design(FIGCRAFT), out)
     total += out.stat().st_size
     print(f"{total / 1e6:.1f} MB written under {IDENTITY}")
 

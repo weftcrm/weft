@@ -125,7 +125,7 @@ python3 make.py <fonts-dir>
 
 If `figcraft-cli` is not on your `PATH`, set `FIGCRAFT_CLI` to its full path. `--any-fonts` skips the font check, for trying other versions.
 
-Every script writes only under `design/` (`paths.py`) and refuses any other destination. `build/` is ignored by Git.
+Every script writes and deletes only under `design/` (`paths.py`) and refuses any other destination. It also refuses any path that goes through a symlink below `design/`: if `build/` or `build/export/` is a link, `make.py` stops before emptying anything. `make.py` checks this on every run with a self-test that points a link at a sentinel folder under `build/` and verifies that the run stops and the sentinel survives. `build/` is ignored by Git.
 
 `<fonts-dir>` must contain:
 

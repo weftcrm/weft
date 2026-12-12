@@ -6,10 +6,12 @@ Usage: python3 make.py <fonts-dir> [--any-fonts]
 1. checks, or nothing is built: the validator on the default theme and every
    ready theme; the editor's correction flow on EDGE_COLOURS (every proposal
    passes, Apply follows the validator, the warning is complete with two, one
-   or no proposals); the icon notices in NOTICE and the README;
+   or no proposals); the icon notices in NOTICE and the README; a self-test
+   that emptying a folder through a symlink stops and deletes nothing;
 2. css.py writes ../weft-tokens.css;
 3. generate.py writes build/weft.json, which must have no text under 11 px;
-4. figcraft-cli runs it into a clean build/export/, confined to <fonts-dir> (read) and build/ (read and write),
+4. figcraft-cli runs it into build/export/, emptied first (never through a
+   symlink: if build/ or build/export is a link, the run stops), confined to <fonts-dir> (read) and build/ (read and write),
    and writes build/weft-identity.figcraft and build/export/;
 5. publish.py copies the results into ../screens, ../logo and ../weft-identity.figcraft.
 
@@ -26,7 +28,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from paths import BUILD, EXPORT, FIGCRAFT, SCRIPT, SOURCE, inside_design
+from paths import BUILD, EXPORT, FIGCRAFT, SCRIPT, SOURCE, empty_dir, inside_design
 
 FONT_SHA256 = {
     "inter/extras/ttf/Inter-Regular.ttf": "40d692fce188e4471e2b3cba937be967878f631ad3ebbbdcd587687c7ebe0c82",
@@ -122,6 +124,50 @@ def check_text_floor(script):
     return [f"text under 11 px: {t}" for t in small]
 
 
+def prepare_build(export=EXPORT):
+    """build/ exists and the export folder is empty: only this run's files can be published.
+
+    Stops, deleting nothing, if build/ or the export folder is a symlink (paths.empty_dir).
+    """
+    inside_design(BUILD).mkdir(exist_ok=True)
+    empty_dir(export)
+
+
+def self_test_symlinks():
+    """The cleanup must never delete through a symlink.
+
+    Under build/ (inside design/, ignored by git) it makes a sentinel folder
+    with a file, then a symlink to it, and asks prepare_build() to empty the
+    link, as if build/export were that link; then a path that only passes
+    through the link. Both must stop the run and leave the sentinel file in
+    place. Returns the problems found.
+    """
+    problems = []
+    base = inside_design(BUILD / f"self-test-{os.getpid()}")
+    base.mkdir(parents=True)
+    sentinel = base / "sentinel"
+    sentinel.mkdir()
+    keep = sentinel / "keep.txt"
+    keep.write_text("must survive\n")
+    link = base / "export"
+    os.symlink(sentinel, link, target_is_directory=True)
+    try:
+        for case in (link, link / "inner"):
+            try:
+                prepare_build(case)
+                problems.append(f"emptying {case.relative_to(BUILD)} through a symlink did not stop the run")
+            except SystemExit:
+                pass
+            if not keep.is_file():
+                problems.append(f"emptying {case.relative_to(BUILD)} deleted a file through a symlink")
+                break
+    finally:
+        if os.path.islink(link):
+            os.unlink(link)          # the link itself, never its target
+        shutil.rmtree(base)           # a real folder: holds the sentinel only
+    return problems
+
+
 def run(*args):
     print("$", " ".join(str(a) for a in args))
     subprocess.run([str(a) for a in args], check=True, cwd=SOURCE)
@@ -136,13 +182,10 @@ def main():
         bad = check_fonts(fonts)
         if bad:
             sys.exit("fonts do not match the pinned versions (see README, or pass --any-fonts):\n  " + "\n  ".join(bad))
-    problems = check_themes() + check_notices()
+    problems = check_themes() + check_notices() + self_test_symlinks()
     if problems:
         sys.exit("check failed:\n  " + "\n  ".join(problems))
-    inside_design(BUILD).mkdir(exist_ok=True)
-    # A clean export folder each run, so only this run's files can be published.
-    if EXPORT.exists():
-        shutil.rmtree(inside_design(EXPORT))
+    prepare_build()
     py = sys.executable
     run(py, "css.py")
     run(py, "generate.py", fonts, "all")
