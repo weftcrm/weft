@@ -5,6 +5,8 @@ import { lstat, open } from "node:fs/promises";
 import { join } from "node:path";
 
 export const MAX_FILE_BYTES = 1024 * 1024;
+export class ArtefactMismatch extends Error {}
+
 export const sha256 = (bytes: NodeJS.ArrayBufferView | string) =>
   createHash("sha256").update(bytes).digest("hex");
 
@@ -18,7 +20,7 @@ export async function readArtefactFile(path: string, maximum = MAX_FILE_BYTES): 
   try {
     const before = await fd.stat();
     if (!before.isFile() || before.nlink !== 1 || before.size > maximum) {
-      throw new Error("Invalid artefact file");
+      throw new ArtefactMismatch("Invalid artefact file");
     }
     const bytes = Buffer.alloc(before.size + 1);
     let length = 0;

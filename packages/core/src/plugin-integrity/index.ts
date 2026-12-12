@@ -3,7 +3,7 @@ import { lstat, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { checkManifestJson } from "@weft/plugin-manifest";
-import { artefactPath, sha256 } from "../plugin-runner/artefact-store.ts";
+import { ArtefactMismatch, artefactPath, sha256 } from "../plugin-runner/artefact-store.ts";
 import { readPackage } from "./package.ts";
 import { OFFICIAL_RELEASE } from "./release.ts";
 
@@ -18,6 +18,7 @@ type OfficialPlugin = {
 
 const release: readonly OfficialPlugin[] = OFFICIAL_RELEASE;
 export const INTEGRITY_REFUSAL = "integrity_mismatch";
+export const INTEGRITY_UNAVAILABLE = "integrity_unavailable";
 const ENTRY = "plugin.mjs";
 
 export function officialCodePlugins() {
@@ -48,12 +49,28 @@ async function pluginsRoot(): Promise<string> {
     if (
       await lstat(root).then(
         () => true,
-        () => false,
+        (error: NodeJS.ErrnoException) => {
+          if (error.code === "ENOENT") return false;
+          throw error;
+        },
       )
     )
       return root;
   }
   throw new Error("Official plugin root missing");
+}
+
+export function integrityUnavailable() {
+  console.error("weft plugin integrity: verification unavailable");
+  return { answer: INTEGRITY_UNAVAILABLE } as const;
+}
+
+async function assertPackageDirectory(path: string) {
+  const stat = await lstat(path).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") throw new ArtefactMismatch("Missing official plugin directory");
+    throw error;
+  });
+  if (!stat.isDirectory()) throw new ArtefactMismatch("Invalid official plugin directory");
 }
 
 /**
@@ -65,15 +82,17 @@ export async function copyOfficialPlugin(plugin: OfficialPlugin, store?: string)
   let stage: string | undefined;
   try {
     const root = await pluginsRoot();
-    if (!(await lstat(root)).isDirectory()) return null;
+    if (!(await lstat(root)).isDirectory()) return integrityUnavailable();
     const source = join(root, plugin.folder, "release");
+    await assertPackageDirectory(dirname(source));
+    await assertPackageDirectory(source);
     const paths = Object.keys(plugin.files);
     store ??= process.env.WEFT_PLUGIN_ARTEFACT_STORE;
     if (store === undefined) {
       temporaryStore = await mkdtemp(join(tmpdir(), "weft-plugin-"));
       store = temporaryStore;
     }
-    if (!isAbsolute(store) || !(await lstat(store)).isDirectory()) return null;
+    if (!isAbsolute(store) || !(await lstat(store)).isDirectory()) return integrityUnavailable();
     stage = await mkdtemp(join(store, `.${plugin.digest}-`));
     const snapshot = stage;
     await readPackage(source, paths, async (path, bytes) => {
@@ -83,20 +102,28 @@ export async function copyOfficialPlugin(plugin: OfficialPlugin, store?: string)
     });
     let text = "";
     let code: Buffer | undefined;
-    await readPackage(snapshot, paths, async (path, bytes) => {
-      if (sha256(bytes) !== plugin.files[path]) throw new Error(INTEGRITY_REFUSAL);
-      if (path === "manifest.json") {
-        text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-      }
-      if (path === ENTRY) code = bytes;
-    });
+    let mismatch = false;
+    try {
+      await readPackage(snapshot, paths, async (path, bytes) => {
+        if (sha256(bytes) !== plugin.files[path]) {
+          mismatch = true;
+          return;
+        }
+        if (path === "manifest.json")
+          text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+        if (path === ENTRY) code = bytes;
+      });
+    } catch {
+      return integrityUnavailable();
+    }
+    if (mismatch) return { answer: INTEGRITY_REFUSAL } as const;
     const checked = checkManifestJson(text);
-    if (!checked.ok) return null;
+    if (!checked.ok) return integrityUnavailable();
     const { id, publisher, version } = checked.manifest;
     if (id !== plugin.id || publisher !== plugin.publisher || version !== plugin.version)
-      return null;
+      return integrityUnavailable();
 
-    if (code !== undefined && code.length === 0) return null;
+    if (code !== undefined && code.length === 0) return integrityUnavailable();
     const digest = code === undefined ? undefined : sha256(code);
     if (digest !== undefined && code !== undefined && temporaryStore === undefined) {
       // The launcher already rechecks this same content address on every load.
@@ -107,9 +134,10 @@ export async function copyOfficialPlugin(plugin: OfficialPlugin, store?: string)
       await writeFile(pending, code, { flag: "wx", mode: 0o444 });
       await rename(pending, bundle);
     }
-    return { manifest: checked.manifest, digest };
-  } catch {
-    return null;
+    return { answer: "verified", manifest: checked.manifest, digest } as const;
+  } catch (error) {
+    if (error instanceof ArtefactMismatch) return { answer: INTEGRITY_REFUSAL } as const;
+    return integrityUnavailable();
   } finally {
     const cleanup = temporaryStore ?? stage;
     if (cleanup !== undefined)

@@ -772,6 +772,7 @@
   "settings.plugins.answer.invalid": "The plugin request is invalid.",
   "settings.plugins.answer.integrity_mismatch": "The official plugin files do not match this Weft release. The plugin is disabled. Your data is safe.",
   "settings.plugins.answer.release_mismatch": "This plugin was installed from another Weft release. Remove it, then restore it from this release within 30 days to keep its data.",
+  "settings.plugins.answer.integrity_unavailable": "Weft could not check the official plugin files. Try again or ask your administrator to check the installation.",
   "settings.plugins.answer.missing": "This plugin is no longer installed.",
   "settings.plugins.answer.denied": "Your role cannot manage plugins.",
   "settings.plugins.answer.manifest": "The manifest was refused. Check the file and try again.",

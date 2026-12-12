@@ -1628,3 +1628,45 @@ it("restores a previous official card through retention without reporting tamper
     ).rows,
   ).toEqual([]);
 });
+
+it("keeps an official installation enabled when verification is unavailable", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "weft-integrity-unavailable-"));
+  const stage = join(directory, "not-a-directory");
+  await writeFile(stage, "");
+  const install = () => installOfficialPlugin(business, other, otherOwner, id);
+  const load = () => loadOfficialPlugin(runtime, other, id, saluti.publisher);
+  const state = () => listPlugins(business, other, otherOwner);
+  const audit = () =>
+    admin.query(
+      "select id from weft.audit_facts where company_id = $1 and action_id = 'core.plugin.integrity_mismatch' order by id",
+      [other],
+    );
+  const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  try {
+    expect(await install()).toEqual({ answer: "restored" });
+    const before = await state();
+    const facts = (await audit()).rows;
+    for (const [setting, value] of [
+      ["WEFT_OFFICIAL_PLUGIN_ROOT", join(directory, "missing")],
+      ["WEFT_PLUGIN_ARTEFACT_STORE", stage],
+    ] as const) {
+      vi.stubEnv(setting, value);
+      expect(await install()).toEqual({ answer: "integrity_unavailable" });
+      expect(await changePlugin(business, other, otherOwner, "enable", id)).toEqual({
+        answer: "integrity_unavailable",
+      });
+      expect(await load()).toEqual({ answer: "integrity_unavailable" });
+      expect(await state()).toEqual(before);
+      expect((await audit()).rows).toEqual(facts);
+      vi.unstubAllEnvs();
+    }
+    expect(log.mock.calls).toEqual(
+      Array.from({ length: 6 }, () => ["weft plugin integrity: verification unavailable"]),
+    );
+    expect(await load()).toMatchObject({ answer: "verified" });
+  } finally {
+    log.mockRestore();
+    vi.unstubAllEnvs();
+    await rm(directory, { recursive: true, force: true });
+  }
+});

@@ -2,7 +2,11 @@
 import { lstat, opendir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { MAX_MANIFEST_BYTES } from "@weft/plugin-manifest";
-import { MAX_FILE_BYTES, readArtefactFile } from "../plugin-runner/artefact-store.ts";
+import {
+  ArtefactMismatch,
+  MAX_FILE_BYTES,
+  readArtefactFile,
+} from "../plugin-runner/artefact-store.ts";
 
 export const MAX_PACKAGE_BYTES = 16 * MAX_FILE_BYTES;
 export const MAX_FILES = 256;
@@ -55,13 +59,13 @@ export async function readPackage(
     const beforeParent = await lstat(parent);
     const before = await lstat(path);
     if (!beforeParent.isDirectory() || !before.isDirectory()) {
-      throw new Error("Invalid official plugin directory");
+      throw new ArtefactMismatch("Invalid official plugin directory");
     }
     const seen = new Set<string>();
     for await (const entry of await opendir(path)) {
       const directory = expected.get(entry.name);
       if (directory === undefined || (directory ? !entry.isDirectory() : !entry.isFile())) {
-        throw new Error("Unlisted or invalid official plugin entry");
+        throw new ArtefactMismatch("Unlisted or invalid official plugin entry");
       }
       seen.add(entry.name);
       if (!directory) {
@@ -75,14 +79,14 @@ export async function readPackage(
     const after = await lstat(path);
     const afterParent = await lstat(parent);
     if (
-      seen.size !== expected.size ||
       after.dev !== before.dev ||
       after.ino !== before.ino ||
       after.ctimeMs !== before.ctimeMs ||
       afterParent.dev !== beforeParent.dev ||
       afterParent.ino !== beforeParent.ino
     ) {
-      throw new Error("Missing official plugin entry or directory changed during copy");
+      throw new Error("Official plugin directory changed during copy");
     }
+    if (seen.size !== expected.size) throw new ArtefactMismatch("Missing official plugin entry");
   }
 }

@@ -12,7 +12,12 @@ import type pg from "pg";
 import type { PersonActor } from "./actions.ts";
 import { asViewer, type ContactSlot } from "./contacts.ts";
 import { withCompany } from "./context.ts";
-import { copyOfficialPlugin, INTEGRITY_REFUSAL, officialPlugin } from "./plugin-integrity/index.ts";
+import {
+  copyOfficialPlugin,
+  INTEGRITY_REFUSAL,
+  INTEGRITY_UNAVAILABLE,
+  officialPlugin,
+} from "./plugin-integrity/index.ts";
 
 export type PluginState = "enabled" | "disabled" | "uninstalled_retained";
 export type PluginChange = "enable" | "disable" | "uninstall";
@@ -31,6 +36,7 @@ export const PLUGIN_ANSWERS = [
   "missing",
   "denied",
   INTEGRITY_REFUSAL,
+  INTEGRITY_UNAVAILABLE,
   "release_mismatch",
 ] as const;
 export type PluginAnswer = (typeof PLUGIN_ANSWERS)[number];
@@ -85,9 +91,10 @@ export async function installPlugin(
     asViewer(business, companyId, actor, async (client) => {
       if (official && (await integrityCandidate(client, id))?.allowed) {
         const verified = await copyOfficialPlugin(official);
-        if (!verified || !isDeepStrictEqual(checked.manifest, verified.manifest)) {
-          return refuseIntegrity(client, id, publisher, verified === null);
-        }
+        if (verified.answer === INTEGRITY_UNAVAILABLE) return answer(verified.answer);
+        if (verified.answer === INTEGRITY_REFUSAL) return refuseIntegrity(client, id, publisher);
+        if (!isDeepStrictEqual(checked.manifest, verified.manifest))
+          return refuseIntegrity(client, id, publisher, false);
         return installCard(client, verified.manifest);
       }
       return installCard(client, checked.manifest);
@@ -130,7 +137,9 @@ export async function installOfficialPlugin(
       const candidate = await integrityCandidate(client, id);
       if (!candidate?.allowed) return answer("denied");
       const verified = await copyOfficialPlugin(official);
-      if (!verified) return refuseIntegrity(client, id, official.publisher);
+      if (verified.answer === INTEGRITY_UNAVAILABLE) return answer(verified.answer);
+      if (verified.answer === INTEGRITY_REFUSAL)
+        return refuseIntegrity(client, id, official.publisher);
       if (
         candidate.manifest?.publisher === official.publisher &&
         !isDeepStrictEqual(candidate.manifest, verified.manifest)
@@ -157,7 +166,9 @@ export async function changePlugin(
         const official = stored && officialPlugin(pluginId, stored.publisher);
         if (candidate?.allowed && official) {
           const verified = await copyOfficialPlugin(official);
-          if (!verified) return refuseIntegrity(client, pluginId, official.publisher);
+          if (verified.answer === INTEGRITY_UNAVAILABLE) return answer(verified.answer);
+          if (verified.answer === INTEGRITY_REFUSAL)
+            return refuseIntegrity(client, pluginId, official.publisher);
           if (!isDeepStrictEqual(stored, verified.manifest)) return answer("release_mismatch");
         }
       }
@@ -193,14 +204,15 @@ export async function loadOfficialPlugin(
         live.revision,
       ]),
     );
-  if (!verified) {
+  if (verified.answer === INTEGRITY_UNAVAILABLE) return verified;
+  if (verified.answer === INTEGRITY_REFUSAL) {
     await quarantine();
     return { answer: INTEGRITY_REFUSAL } as const;
   }
   if (!isDeepStrictEqual(live.manifest, verified.manifest)) {
     return { answer: "release_mismatch" } as const;
   }
-  return { answer: "verified", ...verified, quarantine } as const;
+  return { ...verified, quarantine };
 }
 
 /** Null means the proved person holds no plugin-management bundle. */

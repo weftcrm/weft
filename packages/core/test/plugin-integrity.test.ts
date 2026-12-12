@@ -58,7 +58,7 @@ it("refuses missing, extra, linked and noncanonical release entries", async () =
   await expect(generateRelease(fixture)).rejects.toThrow(
     "Unlisted or invalid official plugin entry",
   );
-  expect(await copyOfficialPlugin(saluti)).toBeNull();
+  expect(await copyOfficialPlugin(saluti)).toEqual({ answer: "integrity_mismatch" });
   await rm(extra);
   await rm(manifest);
   await expect(generateRelease(fixture)).rejects.toThrow("Missing official plugin entry");
@@ -68,11 +68,11 @@ it("refuses missing, extra, linked and noncanonical release entries", async () =
   await expect(generateRelease(fixture)).rejects.toThrow(
     "Unlisted or invalid official plugin entry",
   );
-  expect(await copyOfficialPlugin(saluti)).toBeNull();
+  expect(await copyOfficialPlugin(saluti)).toEqual({ answer: "integrity_mismatch" });
   await rm(manifest);
   await link(outside, manifest);
   await expect(generateRelease(fixture)).rejects.toThrow("Invalid artefact file");
-  expect(await copyOfficialPlugin(saluti)).toBeNull();
+  expect(await copyOfficialPlugin(saluti)).toEqual({ answer: "integrity_mismatch" });
   await rm(manifest);
   await writeFile(manifest, original);
   for (const [path, message] of [
@@ -88,7 +88,7 @@ it("refuses missing, extra, linked and noncanonical release entries", async () =
   await rm(release, { recursive: true });
   await symlink(fixture, release, "dir");
   await expect(generateRelease(fixture)).rejects.toThrow("Invalid official plugin directory");
-  expect(await copyOfficialPlugin(saluti)).toBeNull();
+  expect(await copyOfficialPlugin(saluti)).toEqual({ answer: "integrity_mismatch" });
   await rm(release);
   await rm(inventory);
   await writeFile(join(fixture, "saluti", "package.json"), "{}");
@@ -161,7 +161,7 @@ it("verifies offline and hands the runner only the copied bundle", async () => {
     expect((await readdir(store)).sort()).toEqual([launch.split("/").at(-1), `${digest}.mjs`]);
     await writeFile(source, code.replace("hello", "Hello"));
     expect(await readFile(await copyArtefact(store, digest, launch), "utf8")).toBe(code);
-    expect(await copyOfficialPlugin(plugin, store)).toBeNull();
+    expect(await copyOfficialPlugin(plugin, store)).toEqual({ answer: "integrity_mismatch" });
     expect(await readFile(artefactPath(store, digest), "utf8")).toBe(code);
     expect(fetch).toHaveBeenCalledTimes(0);
   } finally {

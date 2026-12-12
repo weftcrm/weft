@@ -11,7 +11,7 @@ import {
   projectPluginEventForDispatch,
 } from "../plugin-context.ts";
 import {
-  INTEGRITY_REFUSAL,
+  integrityUnavailable,
   officialCodePlugins,
   officialPlugin,
 } from "../plugin-integrity/index.ts";
@@ -84,10 +84,8 @@ export async function startEngineeringPluginRunner(
     );
     if (verified && verified.answer !== "verified") return verified.answer;
     const outcome = await supervisor.run(work);
-    if (outcome === "invalid_artefact" && verified !== undefined) {
-      await verified.quarantine();
-      return INTEGRITY_REFUSAL;
-    }
+    if (outcome === "invalid_artefact" && verified !== undefined)
+      return integrityUnavailable().answer;
     return outcome;
   }
 
