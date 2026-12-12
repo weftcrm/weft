@@ -243,8 +243,9 @@ keeps these folders elsewhere can set `WEFT_OFFICIAL_PLUGIN_ROOT` to their
 absolute parent plugins directory.
 
 Set `WEFT_JOBS_DATABASE_URL` on the web process so its plugin verifier can
-read the active official card and report a failed check. The migrator
-refreshes the database allow-list from the compiled release. The sign-in
+read the active official card and report a failed check. A web process with
+a configured database refuses to start if this URL is missing or malformed.
+The migrator refreshes the database allow-list from the compiled release. The sign-in
 connection has no access to these operations.
 
 On an engineering host that runs S29, set `WEFT_PLUGIN_ARTEFACT_STORE` to

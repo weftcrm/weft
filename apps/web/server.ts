@@ -9,6 +9,13 @@ const FILE_ROUTE = /^\/(?:contacts\/[^/]+\/files|files\/c\/download)\/?$/;
 const rawPort = process.env.PORT ?? "3000";
 const port = /^\d{1,5}$/.test(rawPort) ? Number(rawPort) : 0;
 if (port < 1 || port > 65_535) throw new Error("PORT must be a TCP port");
+const jobsUrl = process.env.WEFT_JOBS_DATABASE_URL?.trim();
+if (!jobsUrl && (process.env.WEFT_DATABASE_URL || process.env.WEFT_BUSINESS_DATABASE_URL)) {
+  throw new Error("WEFT_JOBS_DATABASE_URL is required for official plugin verification");
+}
+if (jobsUrl && (!/^postgres(?:ql)?:\/\//i.test(jobsUrl) || !URL.canParse(jobsUrl))) {
+  throw new Error("WEFT_JOBS_DATABASE_URL must be a PostgreSQL connection URL");
+}
 const hostname = process.env.WEFT_LISTEN_HOST ?? "127.0.0.1";
 await sweepOfficialPluginStages();
 const app = next({ dev: false, hostname, port });

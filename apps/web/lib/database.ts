@@ -24,7 +24,7 @@ const holder = globalThis as typeof globalThis & {
 
 /** The verifier uses the jobs role to record a failed official load. */
 export function pluginHostPool(): pg.Pool | undefined {
-  const url = process.env.WEFT_JOBS_DATABASE_URL;
+  const url = process.env.WEFT_JOBS_DATABASE_URL?.trim();
   if (!url) return undefined;
   holder.weftPluginHostPool ??= createPool(url, { role: JOBS_ROLE });
   return holder.weftPluginHostPool;

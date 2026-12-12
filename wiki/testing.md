@@ -179,5 +179,10 @@ directory returns `integrity_unavailable` at install, enable and load, with
 the exact same state and audit. The sign-in role cannot read or quarantine
 an official card and the verifier cannot quarantine a third-party ID.
 Unit tests check cache reuse, a same-size edit with the old mtime, an extra
-file, four concurrent verifications and the fifth refusal, and the one-hour
-sweep boundary with symlink and launcher artefact controls.
+file, four concurrent verifications, the fifth waiting, queue overflow and
+timeout, and the one-hour sweep boundary with symlink and launcher artefact
+controls. An unreadable entry logs its path and reason, and a mismatch in
+another entry still refuses the package. A database test supplies complete
+bytes from a rewrite and expects quarantine and an audit fact when they differ.
+The startup test runs the web server with a missing or malformed verifier URL
+and checks its exact diagnostic.
