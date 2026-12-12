@@ -41,7 +41,10 @@ import {
   sweepPlugins,
   withCompany,
 } from "../../src/index.ts";
+import { ArtefactChanged, readArtefactFile } from "../../src/plugin-runner/artefact-store.ts";
 import { createTestDatabase, openFullSession, type TestDatabase } from "../../src/testing.ts";
+
+vi.mock("../../src/plugin-runner/artefact-store.ts", { spy: true });
 
 const company = randomUUID();
 const other = randomUUID();
@@ -1547,6 +1550,17 @@ it("audits the official refusal and disables an altered load without removing da
       client.query("select weft.plugin_job_queue($1, 'daily_greeting')", [id]),
     );
     await writeFile(manifest, altered);
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      vi.mocked(readArtefactFile).mockRejectedValueOnce(new ArtefactChanged(Buffer.from(original)));
+      expect(await load()).toEqual({ answer: "integrity_unavailable" });
+      expect(log.mock.calls).toEqual([
+        ["weft plugin integrity: verification unavailable", "entry_changed", "manifest.json"],
+      ]);
+    } finally {
+      log.mockRestore();
+    }
+    vi.mocked(readArtefactFile).mockRejectedValueOnce(new ArtefactChanged(Buffer.from(altered)));
     expect(await load()).toEqual({ answer: "integrity_mismatch" });
     expect(await load()).toEqual({ answer: "missing" });
     expect(await listPluginIntegrityFailures(business, other, otherOwner)).toEqual([id]);
@@ -1685,9 +1699,17 @@ it("keeps an official installation enabled when verification is unavailable", as
       expect((await audit()).rows).toEqual(facts);
       vi.unstubAllEnvs();
     }
-    expect(log.mock.calls).toEqual(
-      Array.from({ length: 6 }, () => ["weft plugin integrity: verification unavailable"]),
-    );
+    expect(log.mock.calls).toEqual([
+      ...Array.from({ length: 3 }, () => [
+        "weft plugin integrity: verification unavailable",
+        "plugins_root",
+        "ENOENT",
+      ]),
+      ...Array.from({ length: 3 }, () => [
+        "weft plugin integrity: verification unavailable",
+        "store_invalid",
+      ]),
+    ]);
     expect(await load()).toMatchObject({ answer: "verified" });
   } finally {
     log.mockRestore();

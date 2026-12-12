@@ -7,6 +7,15 @@ import { join } from "node:path";
 export const MAX_FILE_BYTES = 1024 * 1024;
 export class ArtefactMismatch extends Error {}
 
+export class ArtefactChanged extends Error {
+  readonly completeBytes: Buffer | undefined;
+
+  constructor(completeBytes?: Buffer) {
+    super("Artefact file changed during copy");
+    this.completeBytes = completeBytes;
+  }
+}
+
 export const sha256 = (bytes: NodeJS.ArrayBufferView | string) =>
   createHash("sha256").update(bytes).digest("hex");
 
@@ -29,7 +38,11 @@ export async function readArtefactFile(path: string, maximum = MAX_FILE_BYTES): 
       if (bytesRead === 0) break;
       length += bytesRead;
     }
-    const after = await lstat(path);
+    const complete = length < bytes.length ? bytes.subarray(0, length) : undefined;
+    const after = await lstat(path).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") throw new ArtefactChanged(complete);
+      throw error;
+    });
     if (
       length !== before.size ||
       after.nlink !== 1 ||
@@ -39,7 +52,7 @@ export async function readArtefactFile(path: string, maximum = MAX_FILE_BYTES): 
       after.mtimeMs !== before.mtimeMs ||
       after.ctimeMs !== before.ctimeMs
     ) {
-      throw new Error("Artefact file changed during copy");
+      throw new ArtefactChanged(complete);
     }
     return bytes.subarray(0, length);
   } finally {

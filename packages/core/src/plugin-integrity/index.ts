@@ -3,8 +3,13 @@ import { lstat, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { checkManifestJson, type PluginManifest } from "@weft/plugin-manifest";
-import { ArtefactMismatch, artefactPath, sha256 } from "../plugin-runner/artefact-store.ts";
-import { fileIdentity, readPackage } from "./package.ts";
+import {
+  ArtefactMismatch,
+  artefactPath,
+  readArtefactFile,
+  sha256,
+} from "../plugin-runner/artefact-store.ts";
+import { fileErrorCode, fileIdentity, PackageReadError, readPackage } from "./package.ts";
 import { OFFICIAL_RELEASE } from "./release.ts";
 
 type OfficialPlugin = {
@@ -78,8 +83,12 @@ async function pluginsRoot(): Promise<string> {
   throw new Error("Official plugin root missing");
 }
 
-export function integrityUnavailable() {
-  console.error("weft plugin integrity: verification unavailable");
+export function integrityUnavailable(reason: string, errno?: string, path?: string) {
+  console.error(
+    "weft plugin integrity: verification unavailable",
+    reason,
+    ...[errno, path].filter((part) => part !== undefined),
+  );
   return { answer: INTEGRITY_UNAVAILABLE } as const;
 }
 
@@ -96,29 +105,39 @@ async function assertPackageDirectory(path: string) {
  * manifest and, for the runner, the verified bundle leave the private stage.
  */
 export async function copyOfficialPlugin(plugin: OfficialPlugin, store?: string) {
-  if (activeVerifications === MAX_ACTIVE_VERIFICATIONS) return integrityUnavailable();
+  if (activeVerifications === MAX_ACTIVE_VERIFICATIONS) return integrityUnavailable("capacity");
   activeVerifications++;
   let temporaryStore: string | undefined;
   let stage: string | undefined;
+  let fault: PackageReadError | undefined;
+  let phase = "plugins_root";
   try {
     const root = await pluginsRoot();
-    if (!(await lstat(root)).isDirectory()) return integrityUnavailable();
+    if (!(await lstat(root)).isDirectory()) return integrityUnavailable("plugins_root");
+    phase = "source_package";
     const source = join(root, plugin.folder, "release");
     await assertPackageDirectory(dirname(source));
     await assertPackageDirectory(source);
     const paths = Object.keys(plugin.files);
     store ??= process.env.WEFT_PLUGIN_ARTEFACT_STORE;
+    phase = "store_io";
     if (store !== undefined && (!isAbsolute(store) || !(await lstat(store)).isDirectory())) {
-      return integrityUnavailable();
+      return integrityUnavailable("store_invalid");
     }
     const key = JSON.stringify([source, plugin.digest, store]);
     const cached = verifiedPackages.get(key);
     if (cached) {
+      const current = await readPackage(source, paths).catch((error: unknown) => {
+        if (!(error instanceof PackageReadError)) throw error;
+        // A fresh pass can still verify other files and prove a mismatch.
+        return undefined;
+      });
       if (
-        cached.source === (await readPackage(source, paths)) &&
+        cached.source === current &&
         cached.bundle === (await storedBundleIdentity(store, cached.result.digest))
-      )
+      ) {
         return cached.result;
+      }
       verifiedPackages.delete(key);
     }
     if (store === undefined) {
@@ -127,35 +146,37 @@ export async function copyOfficialPlugin(plugin: OfficialPlugin, store?: string)
     }
     stage = await mkdtemp(join(store, `.${plugin.digest}-`));
     const snapshot = stage;
-    const identity = await readPackage(source, paths, async (path, bytes) => {
-      const target = join(snapshot, path);
-      await mkdir(dirname(target), { recursive: true, mode: 0o700 });
-      await writeFile(target, bytes, { flag: "wx", mode: 0o444 });
-    });
     let text = "";
     let code: Buffer | undefined;
-    let mismatch = false;
-    try {
-      await readPackage(snapshot, paths, async (path, bytes) => {
-        if (sha256(bytes) !== plugin.files[path]) {
-          mismatch = true;
-          return;
+    const identity = await readPackage(
+      source,
+      paths,
+      async (path, bytes) => {
+        const target = join(snapshot, path);
+        let copy: Buffer;
+        try {
+          await mkdir(dirname(target), { recursive: true, mode: 0o700 });
+          await writeFile(target, bytes, { flag: "wx", mode: 0o444 });
+          copy = await readArtefactFile(target, bytes.length);
+        } catch (error) {
+          throw new PackageReadError("stage_io", path, fileErrorCode(error));
         }
-        if (path === "manifest.json")
-          text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-        if (path === ENTRY) code = bytes;
-      });
-    } catch {
-      return integrityUnavailable();
-    }
-    if (mismatch) return { answer: INTEGRITY_REFUSAL } as const;
+        if (sha256(copy) !== plugin.files[path]) throw new ArtefactMismatch(INTEGRITY_REFUSAL);
+        if (path === "manifest.json") text = new TextDecoder("utf-8", { fatal: true }).decode(copy);
+        if (path === ENTRY) code = copy;
+      },
+      (error) => {
+        fault ??= error;
+      },
+    );
+    if (fault) return integrityUnavailable(fault.reason, fault.errno, fault.path);
     const checked = checkManifestJson(text);
-    if (!checked.ok) return integrityUnavailable();
+    if (!checked.ok) return integrityUnavailable("release_manifest");
     const { id, publisher, version } = checked.manifest;
     if (id !== plugin.id || publisher !== plugin.publisher || version !== plugin.version)
-      return integrityUnavailable();
+      return integrityUnavailable("release_identity");
 
-    if (code !== undefined && code.length === 0) return integrityUnavailable();
+    if (code !== undefined && code.length === 0) return integrityUnavailable("empty_entry");
     const digest = code === undefined ? undefined : sha256(code);
     let bundle: string | undefined;
     if (digest !== undefined && code !== undefined && temporaryStore === undefined) {
@@ -180,8 +201,9 @@ export async function copyOfficialPlugin(plugin: OfficialPlugin, store?: string)
     verifiedPackages.set(key, { source: identity, bundle, result });
     return result;
   } catch (error) {
+    if (fault) integrityUnavailable(fault.reason, fault.errno, fault.path);
     if (error instanceof ArtefactMismatch) return { answer: INTEGRITY_REFUSAL } as const;
-    return integrityUnavailable();
+    return integrityUnavailable(phase, fileErrorCode(error));
   } finally {
     const cleanup = temporaryStore ?? stage;
     if (cleanup !== undefined)

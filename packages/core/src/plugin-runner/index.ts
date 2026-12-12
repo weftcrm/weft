@@ -87,7 +87,7 @@ export async function startEngineeringPluginRunner(
     if (verified && verified.answer !== "verified") return verified.answer;
     const outcome = await supervisor.run(work);
     if (outcome === "invalid_artefact" && verified !== undefined)
-      return integrityUnavailable().answer;
+      return integrityUnavailable("runner_artefact").answer;
     return outcome;
   }
 

@@ -192,7 +192,7 @@ export async function loadOfficialPlugin(
 ) {
   const official = officialPlugin(id, publisher);
   if (!official) return undefined;
-  if (!host) return integrityUnavailable();
+  if (!host) return integrityUnavailable("host_not_configured");
   const live = await withCompany(host, companyId, async (client) => {
     const result = await client.query<{ manifest: PluginManifest; revision: string }>(
       "select * from weft.plugin_integrity_live($1, $2)",

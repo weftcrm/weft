@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {
+  chmod,
   link,
   mkdir,
   mkdtemp,
@@ -218,6 +219,34 @@ it("bounds concurrent package verification at four", async () => {
     expect(await copyOfficialPlugin(saluti)).toMatchObject({ answer: "verified" });
   } finally {
     log.mockRestore();
+  }
+});
+
+it("reports an unreadable entry and still checks the rest of the package", async () => {
+  const manifest = join(release, "manifest.json");
+  const extra = "content/example.txt";
+  await mkdir(join(release, "content"));
+  await writeFile(join(release, extra), "original");
+  const files = { ...saluti.files, [extra]: sha256("original") };
+  const plugin = { ...saluti, files, digest: sha256(JSON.stringify(files)) };
+  expect(await copyOfficialPlugin(plugin)).toMatchObject({ answer: "verified" });
+  const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  try {
+    await chmod(manifest, 0o000);
+    expect(await copyOfficialPlugin(plugin)).toEqual({ answer: "integrity_unavailable" });
+    const expected = [
+      "weft plugin integrity: verification unavailable",
+      "entry_unreadable",
+      "EACCES",
+      "manifest.json",
+    ];
+    expect(log.mock.calls).toEqual([expected]);
+    await writeFile(join(release, extra), "modified");
+    expect(await copyOfficialPlugin(plugin)).toEqual({ answer: "integrity_mismatch" });
+    expect(log.mock.calls).toEqual([expected, expected]);
+  } finally {
+    log.mockRestore();
+    await chmod(manifest, 0o644);
   }
 });
 

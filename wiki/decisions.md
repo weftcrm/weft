@@ -629,8 +629,11 @@ The host copies the complete tree to a private stage whose name includes the
 package digest and verifies every copied file. The declarative host uses
 the verified manifest in memory. The runner publishes the verified bundle
 at the existing S29 content address. The launcher checks its separate
-private copy before mounting it read-only. Source reads end before
-verification. An extra file fails the inventory check on the next load.
+private copy before mounting it read-only. The verifier hashes each completed
+private copy even if it cannot read another entry. A complete copy captured
+during a rewrite can prove a mismatch. When the bytes cannot prove a mismatch,
+Weft logs the stable reason and relative entry and leaves the plugin state
+as it was. An extra file fails the inventory check on the next load.
 The host caches a successful check by the compiled digest and the source
 tree's file set, inode, size and timestamps. Every load checks this identity.
 The process accepts up to four concurrent verifications. At startup the web
