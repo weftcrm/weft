@@ -8,6 +8,8 @@ Technical decisions that are on `main`, with the date each one landed and the re
 
 **Reason:** the core stays copyleft, while plugin authors get a kit, and templates and texts, that put no AGPL condition on their plugin. A path-based policy cannot be changed by editing one package manifest. See [Licences and plugins](../docs/licensing.md).
 
+**2026-12-12.** The UCD extract is Unicode-3.0. The generated `view-characters.ts` is MIT AND Unicode-3.0 because MIT covers Weft’s code and the Unicode licence covers the UCD data used to derive the ranges.
+
 ## The licence gate bans broadly instead of parsing everything
 
 **2026-12-08.** The gate rejects files with known stylesheet extensions in MIT paths. In the supported static forms, MIT code may not name a relative path that leaves MIT or CC0 folders, module targets must be static, and `import.meta.url`, `require.resolve` and similar forms are refused. Code built at run time (`eval`, `new Function`) is not analysed.

@@ -4,14 +4,18 @@ This page explains which licence applies where in this repository, and what plug
 
 ## Map
 
-| What                                    | Licence       | Where                                      |
-| --------------------------------------- | ------------- | ------------------------------------------ |
-| Weft core                               | AGPL-3.0-only | `apps/web` and everything not listed below |
-| Official plugins                        | AGPL-3.0-only | `plugins/<name>`                           |
-| Templates and texts of official plugins | CC0-1.0       | `plugins/<name>/content`                   |
-| Plugin SDK                              | MIT           | `packages/plugin-sdk`                      |
-| Plugin UI kit                           | MIT           | `packages/plugin-ui`                       |
-| Plugin manifest schema                  | MIT           | `packages/plugin-manifest`                 |
+| What                                    | Licence             | Where                                       |
+| --------------------------------------- | ------------------- | ------------------------------------------- |
+| Weft core                               | AGPL-3.0-only       | `apps/web` and everything not listed below  |
+| Official plugins                        | AGPL-3.0-only       | `plugins/<name>`                            |
+| Templates and texts of official plugins | CC0-1.0             | `plugins/<name>/content`                    |
+| Plugin SDK                              | MIT                 | `packages/plugin-sdk`                       |
+| Plugin UI kit                           | MIT                 | `packages/plugin-ui`                        |
+| Generated character table               | MIT AND Unicode-3.0 | `packages/plugin-ui/src/view-characters.ts` |
+| Unicode data extract                    | Unicode-3.0         | `packages/plugin-ui/tools/ucd-17.0.0.txt`   |
+| Plugin manifest schema                  | MIT                 | `packages/plugin-manifest`                  |
+
+The UI kit’s generated character table carries the [Unicode notice](../packages/plugin-ui/UNICODE-LICENSE.txt) for its source data. See [NOTICE](../NOTICE) for both Unicode-derived files.
 
 The AI builder is a separate, closed product and is not in this repository. Private plugins live in their own repositories.
 

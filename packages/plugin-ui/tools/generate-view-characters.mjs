@@ -100,7 +100,7 @@ function renderClass(name, points, accepts) {
 function generate(rows) {
   const points = classify(rows);
   return [
-    "// SPDX-License-Identifier: MIT",
+    "// SPDX-License-Identifier: MIT AND Unicode-3.0",
     `// Generated from Unicode ${unicodeVersion} UCD data at ${source}`,
     "// Inputs: DerivedGeneralCategory.txt, DerivedCoreProperties.txt and PropList.txt.",
     "// See UNICODE-LICENSE.txt at the package root and tools/generate-view-characters.mjs.",

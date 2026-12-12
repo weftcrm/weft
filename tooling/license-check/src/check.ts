@@ -31,9 +31,10 @@ import {
   matchPolicy,
   OFFICIAL_CONTENT_PATH,
   type Policy,
+  type PolicyRule,
   readNoticeMap,
 } from "./policy.ts";
-import { parseSpdx } from "./spdx.ts";
+import { isSatisfiedBy, parseSpdx, type SpdxNode } from "./spdx.ts";
 import { hasCanonicalText, verifyLicenseText } from "./texts.ts";
 
 /**
@@ -74,6 +75,12 @@ const STYLESHEET_FILE = /\.(css|scss|sass|less|styl|pcss|postcss)$/i;
 const STYLESHEET_BAN =
   "stylesheets are not allowed in MIT packages until S02 (the graphics slice), which may keep this ban";
 const DEPENDENCY_FIELDS = ["dependencies", "optionalDependencies", "peerDependencies"];
+const PERMITTED_DATA_LICENSES = ["Unicode-3.0"];
+const MIT_COMPATIBLE_FILE_POLICY = new Set([
+  ...MIT_COMPATIBLE_POLICY,
+  "MIT AND Unicode-3.0",
+  "Unicode-3.0 AND MIT",
+]);
 
 /** The package directory that owns a file under node_modules, and its manifest. */
 function installedPackageOf(file: string): { dir: string; manifest: Manifest } | undefined {
@@ -144,13 +151,7 @@ export function isTestFile(file: string): boolean {
 
 /** Tracked and untracked-but-not-ignored files, repository-relative with "/" separators. */
 export function listRepositoryFiles(root: string): string[] {
-  const output = execFileSync(
-    "git",
-    ["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-    { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
-  );
-  const files = new Set(output.split("\0").filter((file) => file !== ""));
-  return [...files].filter((file) => {
+  return gitFiles(root, ["--cached", "--others", "--exclude-standard"]).filter((file) => {
     try {
       lstatSync(join(root, file));
       return true;
@@ -158,6 +159,33 @@ export function listRepositoryFiles(root: string): string[] {
       return false; // deleted in the working tree
     }
   });
+}
+
+function gitFiles(root: string, flags: string[]): string[] {
+  const output = execFileSync("git", ["ls-files", "-z", ...flags], {
+    cwd: root,
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  return [...new Set(output.split("\0").filter((file) => file !== ""))];
+}
+
+function checkLicenseText(
+  root: string,
+  label: string,
+  license: string,
+  ruleRoot: string,
+  errors: string[],
+): void {
+  const path = join(root, label);
+  if (!existsSync(path)) {
+    errors.push(`${label}: missing; ${license} applies to ${ruleRoot || "the repository"}`);
+  } else if (!hasCanonicalText(license)) {
+    errors.push(`${label}: no canonical text is known for ${license}; add it to the checker`);
+  } else {
+    const reason = verifyLicenseText(license, readFileSync(path, "utf8"));
+    if (reason) errors.push(`${label}: ${reason}`);
+  }
 }
 
 function checkPolicyAgainstNotice(root: string, policy: Policy, errors: string[]): void {
@@ -202,9 +230,10 @@ export async function checkRepository(
   clearResolutionCache();
 
   // 1. The policy itself: valid expressions, agreement with NOTICE, every rule matches something.
+  const expressions = new Map<string, SpdxNode>();
   for (const license of [policy.default, ...policy.rules.map((rule) => rule.license)]) {
     try {
-      parseSpdx(license);
+      expressions.set(license, parseSpdx(license));
     } catch (error) {
       errors.push(`license-policy.json: ${(error as Error).message}`);
     }
@@ -216,29 +245,85 @@ export async function checkRepository(
       `license-policy.json: the rule for ${OFFICIAL_CONTENT_PATH} must keep "code": false (official plugin content never holds code)`,
     );
   }
-  const ruleRoots = new Map<string, string>(); // root -> licence
-  ruleRoots.set("", policy.default);
+  const ruleRoots = new Map<string, PolicyRule>();
+  ruleRoots.set("", { path: "", license: policy.default });
   for (const file of files) {
     const match = matchPolicy(policy, file);
-    if (match.rule) ruleRoots.set(match.root, match.license);
+    if (match.rule) ruleRoots.set(match.root, match.rule);
   }
   for (const rule of policy.rules) {
     const used = files.some((file) => matchPolicy(policy, file).rule === rule);
     if (!used) errors.push(`license-policy.json: rule "${rule.path}" matches no file`);
   }
 
-  // 2. Every rule root carries the canonical text of its licence.
-  for (const [ruleRoot, license] of ruleRoots) {
-    const licensePath = join(root, ruleRoot, "LICENSE");
-    const label = ruleRoot === "" ? "LICENSE" : `${ruleRoot}/LICENSE`;
-    if (!existsSync(licensePath)) {
-      errors.push(`${label}: missing; ${license} applies to ${ruleRoot || "the repository"}`);
-    } else if (!hasCanonicalText(license)) {
-      errors.push(`${label}: no canonical text is known for ${license}; add it to the checker`);
-    } else {
-      const reason = verifyLicenseText(license, readFileSync(licensePath, "utf8"));
-      if (reason) errors.push(`${label}: ${reason}`);
+  // 2. Directory rules need their own LICENSE. Exact file rules may use package licence texts.
+  const trackedFiles = new Set(gitFiles(root, ["--cached"]));
+  for (const [ruleRoot, { path, license, licenseFile }] of ruleRoots) {
+    if (licenseFile === undefined) {
+      checkLicenseText(
+        root,
+        ruleRoot ? `${ruleRoot}/LICENSE` : "LICENSE",
+        license,
+        ruleRoot,
+        errors,
+      );
+      continue;
     }
+    const rulePath = join(root, ruleRoot);
+    if (
+      path !== ruleRoot ||
+      path.includes("*") ||
+      !lstatSync(rulePath, { throwIfNoEntry: false })?.isFile()
+    ) {
+      errors.push(`${ruleRoot}: "licenseFile" is only allowed on a rule for a single file`);
+      continue;
+    }
+    const owner = owningPackage(rulePath, root);
+    const licensePath = join(root, licenseFile);
+    if (
+      !owner ||
+      dirname(licensePath) !== owner.dir ||
+      !trackedFiles.has(licenseFile) ||
+      !lstatSync(licensePath, { throwIfNoEntry: false })?.isFile() ||
+      realpathSync(licensePath) !== licensePath
+    ) {
+      errors.push(
+        `${ruleRoot}: "licenseFile" must name a tracked regular file in the nearest package root (${licenseFile})`,
+      );
+      continue;
+    }
+    const expression = expressions.get(license);
+    if (!expression) continue;
+    const packageLicense = matchPolicy(policy, relOf(owner.dir)).license;
+    const allowedLicenses = new Set([packageLicense, ...PERMITTED_DATA_LICENSES]);
+    if (!isSatisfiedBy(expression, allowedLicenses)) {
+      errors.push(
+        `${ruleRoot}: "${license}" is not allowed in a package licensed ${packageLicense}`,
+      );
+      continue;
+    }
+    if (expression.kind === "id" && expression.exception === undefined) {
+      checkLicenseText(root, licenseFile, expression.id, ruleRoot, errors);
+      continue;
+    }
+    if (
+      expression.kind !== "and" ||
+      expression.left.kind !== "id" ||
+      expression.right.kind !== "id" ||
+      expression.left.exception !== undefined ||
+      expression.right.exception !== undefined ||
+      expression.left.id === expression.right.id ||
+      ![expression.left.id, expression.right.id].includes(packageLicense)
+    ) {
+      errors.push(
+        `${ruleRoot}: expected a single licence or the package licence AND one additional licence`,
+      );
+      continue;
+    }
+    const extraLicense =
+      expression.left.id === packageLicense ? expression.right.id : expression.left.id;
+    checkLicenseText(root, relOf(join(owner.dir, "LICENSE")), packageLicense, ruleRoot, errors);
+    checkLicenseText(root, licenseFile, extraLicense, ruleRoot, errors);
   }
 
   // 3. Per file: symlinks, code-free paths, manifests, SPDX headers.
@@ -280,13 +365,19 @@ export async function checkRepository(
 
     const extension = extname(file).toLowerCase();
     if (basename(file) === "package.json") {
+      const packageLicense = matchPolicy(policy, dirname(file)).license;
+      if (match.license !== packageLicense) {
+        errors.push(
+          `${file}: the manifest must follow its package directory's ${packageLicense} licence`,
+        );
+      }
       const declared = manifestLicense(readManifest(abs));
       if (declared !== match.license) {
         errors.push(
           `${file}: "license" is ${declared ? `"${declared}"` : "missing"}, the policy says "${match.license}"`,
         );
       }
-      if (match.license === "MIT") mitPackages.push(join(root, file, ".."));
+      if (packageLicense === "MIT") mitPackages.push(join(root, file, ".."));
       continue;
     }
 
@@ -305,7 +396,11 @@ export async function checkRepository(
   //    only MIT-compatible paths or declared, verified dependencies.
   for (const file of files) {
     const abs = join(root, file);
-    if (matchPolicy(policy, file).license !== "MIT") continue;
+    if (
+      matchPolicy(policy, file).license !== "MIT" &&
+      matchPolicy(policy, dirname(file)).license !== "MIT"
+    )
+      continue;
     const extension = extname(file).toLowerCase();
     if (STYLESHEET_FILE.test(file)) {
       errors.push(`${file}: ${STYLESHEET_BAN}`);
@@ -333,7 +428,7 @@ export async function checkRepository(
           continue;
         }
         const license = matchPolicy(policy, targetRel).license;
-        if (!MIT_COMPATIBLE_POLICY.has(license)) {
+        if (!MIT_COMPATIBLE_FILE_POLICY.has(license)) {
           errors.push(
             `${where}: MIT code names the path "${specifier}", which resolves to ${targetRel} (${license})`,
           );
@@ -363,7 +458,7 @@ export async function checkRepository(
           errors.push(`${where}: "${specifier}" resolves outside the repository`);
         } else {
           const license = matchPolicy(policy, targetRel).license;
-          if (!MIT_COMPATIBLE_POLICY.has(license)) {
+          if (!MIT_COMPATIBLE_FILE_POLICY.has(license)) {
             errors.push(
               `${where}: MIT code references "${specifier}", which resolves to ${targetRel} (${license})`,
             );
@@ -385,6 +480,6 @@ export async function checkRepository(
   for (const dir of mitPackages) checkMitPackageGraph(context, realpathSync(dir));
   await runRegistryChecks(context);
 
-  const mitRoots = [...ruleRoots].filter(([, license]) => license === "MIT").map(([r]) => r);
+  const mitRoots = [...ruleRoots].filter(([, { license }]) => license === "MIT").map(([r]) => r);
   return { errors: [...new Set(errors)], checkedFiles, mitRoots };
 }

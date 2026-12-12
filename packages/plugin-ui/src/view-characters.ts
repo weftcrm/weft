@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND Unicode-3.0
 // Generated from Unicode 17.0.0 UCD data at https://www.unicode.org/Public/17.0.0/ucd/
 // Inputs: DerivedGeneralCategory.txt, DerivedCoreProperties.txt and PropList.txt.
 // See UNICODE-LICENSE.txt at the package root and tools/generate-view-characters.mjs.
