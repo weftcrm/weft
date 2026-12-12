@@ -416,6 +416,11 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Name the test site on this runner
         run: echo "127.0.0.1 $WEFT_SITE_ADDRESS" | sudo tee -a /etc/hosts
+      - name: Record Docker versions
+        run: |
+          docker version --format '{{.Server.Version}}'
+          docker compose version
+          docker buildx version
       - name: Make a root-only parent for the instance
         run: sudo install -d -o root -g root -m 0755 "$(dirname "$WEFT_HOME")"
       - name: The install refuses a disk with less free space than the cap
@@ -659,6 +664,10 @@ jobs:
           measured="$(measure)"
           read -r with_other cache_with_other <<<"$measured"
           test "$with_other" -gt 0
+          builder_volume_size="$(sudo curl --silent --show-error --fail --unix-socket /var/run/docker.sock \
+            'http://localhost/v1.44/system/df?type=volume' |
+            jq -er '.Volumes[] | select(.Name == "buildx_buildkit_weft-test-server0_state") | .UsageData.Size')"
+          test "$cache_with_other" -eq "$builder_volume_size"
           docker container rm other-project
           docker image rm --no-prune "$(cat "$RUNNER_TEMP/other-image.txt")" weft-app:previous other-project:local
           measured="$(measure)"
