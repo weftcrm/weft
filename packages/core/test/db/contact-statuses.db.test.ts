@@ -1228,14 +1228,14 @@ describe("a label written straight through the registry", () => {
     // The form gives the same answers.
     await editContactStatus(business, COMPANY, people.marco, ready.lost, {
       label: "  Perso   davvero ",
-      colour: "grey",
+      colour: "gray",
     });
     expect((await statuses()).find((status) => status.id === ready.lost)?.label).toBe(
       "Perso davvero",
     );
     await editContactStatus(business, COMPANY, people.marco, ready.lost, {
       label: " \t　 ",
-      colour: "grey",
+      colour: "gray",
     });
     expect((await statuses()).find((status) => status.id === ready.lost)?.label).toBeNull();
   });

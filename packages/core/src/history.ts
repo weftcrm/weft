@@ -12,7 +12,7 @@ import {
 } from "./core-actions.ts";
 import { FileInputError } from "./file-limits.ts";
 
-export type HistoryKind = "contact" | "contact_status" | "record" | "record_type";
+export type HistoryKind = "contact" | "contact_status" | "record" | "record_type" | "company_theme";
 
 interface HistoryFact {
   readonly id: string;
@@ -67,7 +67,8 @@ export function historyKind(value: unknown): HistoryKind | null {
   return value === "contact" ||
     value === "contact_status" ||
     value === "record" ||
-    value === "record_type"
+    value === "record_type" ||
+    value === "company_theme"
     ? value
     : null;
 }

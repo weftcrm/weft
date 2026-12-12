@@ -255,6 +255,9 @@ importers:
 
   packages/core:
     dependencies:
+      '@weft/theme':
+        specifier: workspace:*
+        version: link:../theme
       pg:
         specifier: 8.23.1
         version: 8.23.1

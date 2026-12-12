@@ -352,8 +352,10 @@ it("keeps the S16 SQL contract and undoes a populated merge after upgrading from
       .sort(),
   ).toEqual([
     "function weft.agenda_for(p_day date, p_after uuid): EXECUTE",
+    "function weft.appearance_for(): EXECUTE",
     "function weft.audit_search_actor(p_call uuid, p_actor uuid, p_reason text, p_after uuid): EXECUTE",
     "function weft.audit_search_owner(): EXECUTE",
+    "function weft.company_theme_set(p_call uuid, p_accent text, p_label text, p_font text, p_size text, p_radius integer): EXECUTE",
     "function weft.contact_activities_for(p_contact uuid, p_after uuid, p_people_prefix text): EXECUTE",
     "function weft.contact_add_activity(p_call uuid, p_contact uuid, p_kind text, p_title text, p_local text, p_assignee uuid): EXECUTE",
     "function weft.contact_change_phone(p_call uuid, p_contact uuid, p_channel uuid, p_phone text): EXECUTE",
@@ -384,6 +386,7 @@ it("keeps the S16 SQL contract and undoes a populated merge after upgrading from
     "function weft.notification_unread_count(): EXECUTE",
     "function weft.notifications_for(p_after uuid): EXECUTE",
     "function weft.notifications_mark_all_read(): EXECUTE",
+    "function weft.person_appearance_set(p_mode text, p_single_key boolean): EXECUTE",
     "function weft.prepare_history_undo(p_call uuid, p_kind text, p_anchor uuid, p_fact uuid): EXECUTE",
     "function weft.record_contract_limits(): EXECUTE",
     "function weft.record_contract_write(p_call uuid, p_action text, p_target uuid, p_input jsonb): EXECUTE",
