@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { spawn } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
 import { checkedResponse } from "@weft/plugin-sdk";
 import {
   cleanContainer,
@@ -27,8 +27,9 @@ import {
 } from "./protocol.ts";
 
 async function broker(): Promise<void> {
-  const [name, mode, store, digest, image, config] = process.argv.slice(2);
-  if (!name || !store || !digest || !image || !config) throw new RunnerError("protocol");
+  const [name, mode, store, directory, digest, image, config] = process.argv.slice(2);
+  if (!name || !store || !directory || !digest || !image || !config)
+    throw new RunnerError("protocol");
   engineering(mode);
   const group = (await readFile("/proc/self/cgroup", "utf8")).trim();
   if (group !== `0::/system.slice/${name}-broker.scope`)
@@ -66,7 +67,6 @@ async function broker(): Promise<void> {
       };
     });
   }
-  const directory = await mkdtemp("/run/weft-plugin-");
   const path = await copyArtefact(store, digest, directory).catch(async (error) => {
     await rm(directory, { recursive: true, force: true });
     throw error;

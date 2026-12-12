@@ -6,6 +6,7 @@ import { createServer } from "node:net";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import saluti from "@weft/plugin-saluti/manifest.json" with { type: "json" };
+import { asViewer } from "../../src/contacts.ts";
 import {
   BUSINESS_ROLE,
   changePlugin,
@@ -14,8 +15,11 @@ import {
   createSite,
   installPlugin,
   issueInstallCode,
+  issuePluginContext,
   JOBS_ROLE,
+  type PluginContextTarget,
   RUNTIME_ROLE,
+  releasePluginContext,
   withCompany,
 } from "../../src/index.ts";
 import { startEngineeringPluginRunner } from "../../src/plugin-runner/index.ts";
@@ -181,10 +185,15 @@ try {
   const db = await createTestDatabase();
   try {
     const company = randomUUID();
+    const otherCompany = randomUUID();
     const runtime = db.pool(RUNTIME_ROLE);
     const business = db.pool(BUSINESS_ROLE);
     const jobs = db.pool(JOBS_ROLE);
     const admin = await db.connect("admin");
+    await admin.query("drop index weft.companies_one_company");
+    await admin.query("insert into weft.companies (id, name) values ($1, 'Bottega Esempio')", [
+      otherCompany,
+    ]);
     await withCompany(runtime, company, (client) =>
       client.query("insert into weft.companies (id, name) values ($1, 'Bottega Esempio')", [
         company,
@@ -216,7 +225,7 @@ try {
       assert.equal(rows.length, 1);
       const [row] = rows;
       assert.ok(row);
-      return row.id;
+      return { fact: row.id, contact };
     }
     const oldFact = await createFact();
     const plugin = {
@@ -244,7 +253,14 @@ try {
     assert.deepEqual(await installPlugin(business, company, owner, JSON.stringify(otherPlugin)), {
       answer: "installed",
     });
-    const fact = await createFact();
+    await asViewer(business, company, owner, async (client) => {
+      const { rows } = await client.query(
+        "select weft.plugin_data_put($1, 'other.greeting', 'host-canary', 'Example label', 'null') as answer",
+        [otherPlugin.id],
+      );
+      assert.deepEqual(rows, [{ answer: "saved" }]);
+    });
+    const { fact, contact } = await createFact();
     const runner = await startEngineeringPluginRunner(
       {
         ...config,
@@ -255,9 +271,9 @@ try {
       { business, jobs },
     );
     try {
-      assert.deepEqual(await runner.dispatchFact(company, oldFact), []);
+      assert.deepEqual(await runner.dispatchFact(company, oldFact.fact), []);
       results.older_fact = "denied";
-      assert.deepEqual(await runner.dispatchFact(randomUUID(), fact), []);
+      assert.deepEqual(await runner.dispatchFact(otherCompany, fact), []);
       results.cross_tenant = "denied";
       for (let i = 0; i < 2; i++) {
         assert.deepEqual(await runner.dispatchFact(company, fact), [
@@ -272,6 +288,25 @@ try {
       results.event_person_read = "denied";
       results.missing_idempotency_key = "idempotency_required";
       results.write_retry_and_event_replay = "one_record_one_fact";
+      const target: PluginContextTarget = {
+        companyId: company,
+        actor: owner,
+        pluginId: plugin.id,
+        operation: "core.contact.read@1",
+        targetId: contact,
+      };
+      const token = await issuePluginContext(business, target);
+      assert.ok(token);
+      try {
+        expect("person_projection", await runner.runContact(target, token), "complete");
+        expect(
+          "person_cross_tenant",
+          await runner.runContact({ ...target, companyId: otherCompany }, token),
+          "context_denied",
+        );
+      } finally {
+        await releasePluginContext(business, target, token);
+      }
       assert.deepEqual(await changePlugin(business, company, owner, "disable", plugin.id), {
         answer: "disabled",
       });

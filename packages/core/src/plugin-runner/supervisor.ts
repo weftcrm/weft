@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdir, rmdir } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, rmdir } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -11,6 +11,7 @@ import {
   DIGEST,
   ENV,
   engineering,
+  killGroup,
   type Limits,
   limitsFor,
   probe,
@@ -66,6 +67,7 @@ export async function startEngineeringSupervisor(config: EngineeringRunnerConfig
     const signal = AbortSignal.any([stop, deadline, ...(work.signal ? [work.signal] : [])]);
     if (signal.aborted || !(await work.current(signal))) return "context_denied";
     if (signal.aborted) return "stopped";
+    const directory = await mkdtemp("/run/weft-plugin-");
     const broker = spawn(
       "/usr/bin/systemd-run",
       [
@@ -82,6 +84,7 @@ export async function startEngineeringSupervisor(config: EngineeringRunnerConfig
         name,
         config.mode,
         config.artefactStore,
+        directory,
         work.digest,
         config.image,
         JSON.stringify(limits),
@@ -167,9 +170,16 @@ export async function startEngineeringSupervisor(config: EngineeringRunnerConfig
       broker.stdin.end();
       await Promise.race([exited, sleep(1_500, undefined, { ref: false })]);
       broker.kill("SIGKILL");
+      try {
+        await killGroup(`/sys/fs/cgroup/system.slice/${name}-broker.scope`);
+      } catch {
+        unhealthy = true;
+        outcome = "cleanup_failed";
+      }
       await exited;
       try {
         await cleanContainer(name);
+        await rm(directory, { recursive: true, force: true });
       } catch {
         unhealthy = true;
         outcome = "cleanup_failed";

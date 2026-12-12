@@ -46,6 +46,10 @@ if (input.operation === "core.contact.created@1") {
       },
     });
   const outside = await create("another-plugin", { resource: "other.greeting" });
+  const outsideRead = await rpc("another-plugin-read", {
+    method: "records.read",
+    params: { resource: "other.greeting", recordId: "host-canary", fields: ["label"] },
+  });
   const missing = await create("no-key", { idempotencyKey: null });
   const crm = await rpc("another-contact", {
     method: "records.read",
@@ -56,6 +60,7 @@ if (input.operation === "core.contact.created@1") {
   const changed = await create("changed", { value: "Changed input" });
   if (
     outside.error?.code === "denied" &&
+    outsideRead.error?.code === "denied" &&
     missing.error?.code === "idempotency_required" &&
     crm.error?.code === "denied" &&
     ["saved", "replayed"].includes(first.result) &&
@@ -63,6 +68,15 @@ if (input.operation === "core.contact.created@1") {
     changed.error?.code === "idempotency_conflict"
   )
     done();
+} else if (input.operation === "core.contact.read@1") {
+  const read = (id, fields) =>
+    rpc(id, {
+      method: "records.read",
+      params: { resource: "core.contact", recordId: input.recordId, fields },
+    });
+  const name = await read("name", ["name"]);
+  const phone = await read("phone", ["phone"]);
+  if (name.result?.name === "Anna Bianchi" && phone.error?.code === "denied") done();
 } else {
   switch (input.probe) {
     case "frame": {

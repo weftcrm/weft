@@ -2,7 +2,7 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { access, open, readdir, readFile, statfs, writeFile } from "node:fs/promises";
+import { access, open, readFile, statfs, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { RunnerError } from "./protocol.ts";
@@ -88,6 +88,7 @@ export async function probe(limits: Limits, image: string): Promise<void> {
     if (process.getuid?.() !== 0 || (await statfs(GROUP)).type !== 0x63677270) {
       throw new RunnerError("barrier_unavailable");
     }
+    await access("/usr/bin/systemd-run", constants.X_OK);
     await groupLimits(GROUP, limits.totalMemoryMiB, limits.totalTasks, limits.totalCpuPercent);
     const info = JSON.parse(await docker(["info", "--format", "{{json .}}"]));
     if (
@@ -211,7 +212,13 @@ export async function verifyContainer(name: string, limits: Limits): Promise<voi
       const scope = `docker-${id}.scope`;
       if ((await file(`/proc/${pid}`, "cgroup")) !== `0::/${SLICE}/${scope}`) break;
       const status = await file(`/proc/${pid}`, "status");
-      if (!/^Seccomp:\s+2$/m.test(status) || !/^NoNewPrivs:\s+1$/m.test(status)) break;
+      if (
+        !/^Seccomp:\s+2$/m.test(status) ||
+        !/^NoNewPrivs:\s+1$/m.test(status) ||
+        !/^CapEff:\s+0+$/m.test(status) ||
+        !/^Uid:\s+65534\s+65534\s+65534\s+65534$/m.test(status)
+      )
+        break;
       await groupLimits(join(GROUP, scope), limits.memoryMiB, limits.tasks, limits.cpuPercent);
       await groupLimits(GROUP, limits.totalMemoryMiB, limits.totalTasks, limits.totalCpuPercent);
       return;
@@ -221,20 +228,28 @@ export async function verifyContainer(name: string, limits: Limits): Promise<voi
   throw new RunnerError("barrier_unavailable");
 }
 
+export async function killGroup(group: string): Promise<void> {
+  try {
+    await writeFile(join(group, "cgroup.kill"), "1");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+}
+
 export async function cleanContainer(name: string): Promise<void> {
   const id = await docker(["ps", "-aq", "--no-trunc", "--filter", `name=^/?${name}$`]);
   if (!id) return;
   if (!DIGEST.test(id)) throw new RunnerError("cleanup_failed");
-  const scope = `docker-${id}.scope`;
-  try {
-    await writeFile(join(GROUP, scope, "cgroup.kill"), "1");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-  }
+  const scope = join(GROUP, `docker-${id}.scope`);
+  await killGroup(scope);
   await docker(["rm", "--force", name]);
   for (let attempt = 0; attempt < 20; attempt++) {
-    if (!(await readdir(GROUP)).includes(scope)) return;
-    if ((await file(join(GROUP, scope), "cgroup.events")).includes("populated 0")) return;
+    try {
+      if ((await file(scope, "cgroup.events")).includes("populated 0")) return;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+      throw error;
+    }
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
   throw new RunnerError("cleanup_failed");
