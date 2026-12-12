@@ -110,8 +110,11 @@ S25 review round 1 adds boundary cases for connector origins and paths, reserved
 S25 review round 2 checks current and legacy IANA zone names with runtime zone enumeration disabled. It pins the English and Italian wording for repeated schedules, mixed core and plugin calls, unverified DNS names and multiple effects per action. A search with write-only grants is refused, and the SDK root exports the client while the testing subpath exports the harness.
 
 S28 unit tests check token and request bounds before connecting. The DB suite
-checks the exact contact and event projections, bindings, the eighth and
-ninth plugin, expiry, loss of a user's site right, state and card revocation,
-and the context-store limit. The Saluti browser test checks the Italian and
-English name and refusal, the exact slot response, and an immediate fresh
-server read after disabling Saluti.
+checks exact contact and dispatcher projections, session bindings,
+operation and field grants, cyclic and overlong chains, the microsecond
+expiry boundary, inherited deadlines, and state and grant revocation.
+It checks both context caps, a second user admitted while the first is
+at capacity, release, uninstall cleanup and bounded retention. The web
+tests cover the publisher match and release. The Saluti browser test checks
+the Italian and English name and refusal, the exact slot response, and a
+fresh server read after disabling Saluti.

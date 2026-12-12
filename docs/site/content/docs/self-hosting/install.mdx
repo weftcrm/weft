@@ -225,5 +225,7 @@ To upgrade from S26 to S27, keep PostgreSQL running and stop every S26 app proce
 
 To upgrade from S27 to S28, stop the S27 app and keep PostgreSQL running.
 Apply `0035_plugin_context` with `pnpm db:migrate` and start the S28 app.
-The migration adds business-role function grants that an S27 app refuses
-on its next database connection.
+The migration adds business- and jobs-role function grants. Stop the S27
+`work` and `retain` processes before migrating and start their new versions
+afterward. The old processes refuse the new grants on their next database
+connection.

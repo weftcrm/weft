@@ -144,8 +144,9 @@ of them on reinstallation.
 
 ## Context and grants
 
-The host issues an opaque context token for a proved user, company, plugin,
-versioned operation and target. The token expires after at most 30 seconds.
+The host issues an opaque context token for a proved user and session,
+company, plugin, versioned operation and target. The token expires after
+at most 30 seconds. A new session of the same user needs its own token.
 The host passes the token to the operation, and PostgreSQL evaluates the
 current session, row access and installed declarations on each request.
 Treat the token as a secret.
@@ -156,6 +157,10 @@ most the fields the parent could read. Every link must remain enabled and
 declare the requested grant. The chain accepts up to eight distinct plugin
 IDs. Disabling, removing or changing the card of any link invalidates old
 tokens, even if the earlier card is later restored.
+The host allows 32 live contexts per person and 2,048 slots per tenant.
+The Saluti route releases its context after its projections. Retention
+reclaims expired contexts, and uninstall removes contexts containing the
+installation's plugin.
 
 `core.contact.read@1` supports explicit projections of `name` and `phone`.
 Declare `data.grants` for resource `core.contact` with `op: "read"` and the
@@ -165,16 +170,18 @@ returns a fixed denial with no contact values, field details or counts.
 The Saluti card grants `name` and its tab shows the result of reading it.
 The same tab requests `phone` and shows the localized refusal.
 
-The host can project the `core.contact.created@1` event from a successful
-core action fact. The available event payload is `{ contact_id }`.
+The dispatcher can project the `core.contact.created@1` event from one
+successful S04 fact. It runs as `weft_jobs` and uses each recipient
+installation's owner-approved grants in its tenant. The available event
+payload is `{ contact_id }`.
 Declare that exact field in both the `events.subscribes` entry (ID
-`core.contact.created`, version `1`) and the `core.contact` read grant. The
-user must still be able to read the contact. Every plugin in a delegated
-event context must satisfy both declarations. An unsubscribed or inactive
-plugin receives no event payload.
+`core.contact.created`, version `1`) and the `core.contact` read grant.
+An unsubscribed or inactive installation receives no event payload.
+When the host projects the event for a person, their session must still
+have access to the contact. Each plugin in a delegated context must also
+satisfy both declarations.
 
-S28 supplies these host operations for declarative use and future dispatch.
-Plugin code execution and the RPC transport arrive in S29. The transport
+S29 adds event delivery, the runner and the RPC transport. The transport
 must supply the calling plugin's verified identity when it uses this seam.
 Contact writes, search, arbitrary UI bindings and other events require
 their own host operations.

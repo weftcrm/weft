@@ -36,7 +36,7 @@ As of 2026-12-12, through S28. The work is split into slices, numbered S01 onwar
 
 - **S26, Plugin lifecycle:** Settings installs, disables, removes and restores a declarative card. The Saluti demo runs in English and Italian. The database serializes changes, checks the plugin-management bundle and audits transitions. Disable closes all five declaration paths and cancels queued intents. Removal retains data through 30 days for the same ID and publisher. See [Decisions](./decisions.md#s26-plugin-lifecycle).
 - **S27, Declarative UI slots:** Enabled plugins can add a bounded, bilingual tab to visible contacts. The core validates declarations before storage and again before rendering. Saluti greets the viewer in English and Italian. Disabled and retained installations are omitted on navigation and history restoration. See [Decisions](./decisions.md#s27-declarative-ui-slots).
-- **S28, Context token and grants:** The core issues contact-scoped tokens and PostgreSQL intersects the viewer's rights and every active card in the chain on each use. Saluti reads the contact's name and receives a phone refusal in both locales. The event projection seam admits only the declared fields of a subscribed core contact-created event. See [Decisions](./decisions.md#s28-context-token-and-grants).
+- **S28, Context token and grants:** The core issues contact-scoped tokens and PostgreSQL intersects the viewer's rights and every active card in the chain on each use. Saluti reads the contact's name and receives a phone refusal in both locales. The dispatcher projects the committed contact-created event for enabled installations that grant and subscribe to its field. See [Decisions](./decisions.md#s28-context-token-and-grants).
 
 ## Next
 
