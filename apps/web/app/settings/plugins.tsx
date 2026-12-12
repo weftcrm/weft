@@ -28,7 +28,7 @@ function issueText(locale: Locale, value: unknown): string | undefined {
     : undefined;
 }
 
-function SalutiButton({ t, label }: { t: Translate; label: "install" | "enable" | "restore" }) {
+function SalutiButton({ t, label }: { t: Translate; label: "install" | "restore" }) {
   return (
     <form className="form form--inline" action={submitPluginAction}>
       <input type="hidden" name="operation" value="saluti" />
@@ -112,7 +112,11 @@ export function PluginsSection({
                 {plugin.state === "uninstalled_retained" ? null : (
                   <form className="form form--inline" action={submitPluginAction}>
                     <input type="hidden" name="plugin" value={plugin.plugin_id} />
-                    {plugin.state !== "enabled" ? null : (
+                    {plugin.state === "disabled" ? (
+                      <button className="button" type="submit" name="operation" value="enable">
+                        {t("settings.plugins.enable")}
+                      </button>
+                    ) : (
                       <button className="button" type="submit" name="operation" value="disable">
                         {t("settings.plugins.disable")}
                       </button>
@@ -122,8 +126,8 @@ export function PluginsSection({
                     </button>
                   </form>
                 )}
-                {demo && plugin.state !== "enabled" ? (
-                  <SalutiButton t={t} label={plugin.state === "disabled" ? "enable" : "restore"} />
+                {demo && plugin.state === "uninstalled_retained" ? (
+                  <SalutiButton t={t} label="restore" />
                 ) : null}
               </li>
             );

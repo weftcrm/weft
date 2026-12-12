@@ -124,70 +124,189 @@ create function weft.plugin_manager() returns uuid
   $$;
 revoke all on function weft.plugin_manager() from public;
 
--- Lifecycle facts use the S04 log. Identity metadata survives the installation
--- as an audit body on the same retention schedule as its fact.
-create function weft.plugin_audit(
-  p_plugin weft.plugins, p_event text, p_person uuid, p_now timestamptz
-) returns void
-  language plpgsql volatile set search_path = ''
+insert into weft_meta.actions
+  (action_id, action_version, target_kind, allow_system, keep_days, grant_resource,
+   grant_operation, grant_fields, changes_team)
+select 'core.plugin.' || event, 1, 'plugin',
+       case when event = 'purged' then array['plugin_retention'] else '{}' end,
+       365, 'plugin', 'update', '{lifecycle}', true
+  from unnest(array['installed','enabled','disabled','uninstalled','restored','purged']) event;
+
+-- The lifecycle chooses its action under the installation lock. Successful
+-- calls use S04 admission, the S23 team-effect receipt and the S04 writer.
+-- A proved person's refused request opens a failure-only attempt here. No
+-- caller can open such an attempt or supply an actor, body, outcome or time.
+create function weft.plugin_fact(p_target uuid, p_event text, p_person uuid, p_identity text[])
+  returns void language plpgsql volatile set search_path = ''
   as $$
   declare
-    fact uuid := pg_catalog.gen_random_uuid();
+    call_id uuid := pg_catalog.gen_random_uuid();
+    action text := 'core.plugin.' || p_event;
+    actor_kind text := case when p_person is null then 'system' else 'user' end;
+    actor_name text := coalesce(p_person::text, 'plugin_retention');
+    via text := case when p_person is null then 'cli' else 'web' end;
+    attempt weft.action_attempts%rowtype;
+    outcome text := case when p_identity is null then 'failed' else 'succeeded' end;
   begin
-    insert into weft.audit_facts
-      (company_id, id, occurred_at, outcome, actor_kind, actor_name, via,
-       action_id, action_version, target_kind, target_id)
-    values
-      (p_plugin.company_id, fact, p_now, 'succeeded',
-       case when p_person is null then 'system' else 'user' end,
-       coalesce(p_person::text, 'plugin_retention'),
-       case when p_person is null then 'cli' else 'web' end,
-       'core.plugin.' || p_event, 1, 'plugin', p_plugin.id);
-    insert into weft.audit_content (company_id, fact_id, body, created_at, expires_at)
-    values (p_plugin.company_id, fact,
-            pg_catalog.jsonb_build_object('id', p_plugin.plugin_id,
-              'version', p_plugin.manifest->>'version', 'publisher', p_plugin.manifest->>'publisher'),
-            p_now, ((p_now at time zone 'UTC') + interval '12 months') at time zone 'UTC');
+    if p_identity is null then
+      if p_person is null or p_person is distinct from weft.require_open_session() then
+        raise exception 'a plugin refusal needs the proved person' using errcode = '42501';
+      end if;
+      perform weft.audit_registered(actor_kind, actor_name, action, 1, 'plugin', p_target);
+      insert into weft.action_attempts
+        (company_id, id, actor_kind, actor_name, via, action_id, action_version,
+         target_kind, target_id, state, lease_owner, lease_expires_at)
+      values (weft.require_company(), call_id, actor_kind, actor_name, via, action, 1,
+              'plugin', p_target, 'pending', 'plugin_lifecycle', pg_catalog.clock_timestamp());
+    else
+      perform weft.open_action_attempt(call_id, actor_kind, actor_name, via, action, 1,
+                                       'plugin', p_target, 'plugin_lifecycle', 60);
+      if p_person is null then
+        select a.* into strict attempt from weft.action_attempts a where a.id = call_id;
+        perform weft.team_effect_begin(attempt);
+      else
+        perform weft.team_effect(call_id, action, 'plugin', p_target);
+      end if;
+      update weft.team_effects set previous = p_identity where id = call_id;
+    end if;
+    perform weft.write_action_fact(call_id, outcome, actor_kind, actor_name, via,
+                                  action, 1, 'plugin', p_target,
+                                  case when p_identity is not null then
+                                    pg_catalog.jsonb_build_object('previous', p_identity)
+                                  end);
+    perform weft.close_attempt_row(call_id);
   end
   $$;
-revoke all on function weft.plugin_audit(weft.plugins, text, uuid, timestamptz) from public;
+revoke all on function weft.plugin_fact(uuid, text, uuid, text[]) from public;
 
-create function weft.plugin_purge(p_plugin weft.plugins, p_now timestamptz) returns void
+create function weft.plugin_identity(p_plugin weft.plugins) returns text[]
+  language sql stable set search_path = ''
+  as $$
+    select array[p_plugin.plugin_id, p_plugin.manifest->>'version', p_plugin.manifest->>'publisher']
+  $$;
+revoke all on function weft.plugin_identity(weft.plugins) from public;
+
+create function weft.plugin_purge(p_plugin weft.plugins, p_person uuid) returns void
   language plpgsql volatile set search_path = ''
   as $$
   begin
     delete from weft.plugins
      where company_id = p_plugin.company_id and id = p_plugin.id
-       and state = 'uninstalled_retained' and retain_until < p_now;
+       and state = 'uninstalled_retained' and retain_until < pg_catalog.statement_timestamp();
     if found then
-      perform weft.plugin_audit(p_plugin, 'purged', null, p_now);
+      perform weft.plugin_fact(p_plugin.id, 'purged', p_person, weft.plugin_identity(p_plugin));
     end if;
   end
   $$;
-revoke all on function weft.plugin_purge(weft.plugins, timestamptz) from public;
+revoke all on function weft.plugin_purge(weft.plugins, uuid) from public;
 
--- The caller of this private transition already holds the team lock. Row locks
--- also serialize against queued intents and the retention sweep.
-create function weft.plugin_transition(
-  p_operation text, p_plugin_id text, p_manifest jsonb, p_person uuid, p_now timestamptz
-) returns text
-  language plpgsql volatile set search_path = ''
+-- Defensive storage profile for the normalized projections consumed by the
+-- host. S25 handles JSON parsing, semantic rules and stable manifest issues.
+create function weft.plugin_card_shape(p_card jsonb) returns boolean
+  language plpgsql immutable set search_path = ''
+  as $$
+  declare
+    entries jsonb;
+    entry jsonb;
+    spec record;
+    field text;
+  begin
+    if pg_catalog.jsonb_typeof(p_card) is distinct from 'object'
+       or p_card->'format' is distinct from '2'::jsonb
+       or pg_catalog.jsonb_typeof(p_card->'id') is distinct from 'string'
+       or pg_catalog.octet_length(p_card->>'id') > 120
+       or p_card->>'id' !~ '^[a-z]{2,63}(\.[a-z]([a-z0-9]|-(?=[a-z0-9])){0,62}){2,}$'
+       or pg_catalog.jsonb_typeof(p_card->'version') is distinct from 'string'
+       or p_card->>'version' !~ '^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$'
+       or pg_catalog.jsonb_typeof(p_card->'publisher') is distinct from 'string'
+       or p_card->>'publisher' !~ '^[a-z][a-z0-9-]{0,62}$'
+       or pg_catalog.jsonb_typeof(p_card->'events') is distinct from 'object'
+       or pg_catalog.jsonb_typeof(p_card->'data') is distinct from 'object'
+       or pg_catalog.jsonb_typeof(p_card#>'{data,adds}') is distinct from 'object' then
+      return false;
+    end if;
+    for spec in
+      select * from (values
+        ('{ui}', '{kind,slot,view}', '{}', '{}'),
+        ('{actions}', '{id,risk}', '{effects,calls}', '{version}'),
+        ('{jobs}', '{id,schedule,timezone,misfire}', '{}', '{}'),
+        ('{events,emits}', '{id}', '{fields}', '{version}'),
+        ('{events,subscribes}', '{id}', '{fields}', '{version}'),
+        ('{data,grants}', '{resource,op}', '{}', '{}'),
+        ('{data,search}', null, '{}', '{}'),
+        ('{data,adds,recordTypes}', null, '{}', '{}'),
+        ('{data,adds,lineKinds}', '{key,schema}', '{}', '{}')
+      ) as s(path, strings, arrays, numbers)
+    loop
+      entries := p_card #> spec.path::text[];
+      if pg_catalog.jsonb_typeof(entries) is distinct from 'array' then return false; end if;
+      for entry in select pg_catalog.jsonb_array_elements(entries) loop
+        if spec.strings is null then
+          if pg_catalog.jsonb_typeof(entry) <> 'string' then return false; end if;
+          continue;
+        end if;
+        if pg_catalog.jsonb_typeof(entry) <> 'object' then return false; end if;
+        foreach field in array spec.strings::text[] loop
+          if pg_catalog.jsonb_typeof(entry->field) is distinct from 'string' then return false; end if;
+        end loop;
+        foreach field in array spec.numbers::text[] loop
+          if pg_catalog.jsonb_typeof(entry->field) is distinct from 'number'
+             or entry->>field !~ '^[1-9][0-9]{0,9}$' then return false; end if;
+          if (entry->>field)::numeric > 2147483647 then return false; end if;
+        end loop;
+        if spec.path = '{ui}' and (entry->>'kind' <> 'declarative'
+           or (entry ? 'lineKind' and pg_catalog.jsonb_typeof(entry->'lineKind') <> 'string')) then
+          return false;
+        end if;
+        if spec.path = '{data,adds,lineKinds}' and entry ? 'printable'
+           and pg_catalog.jsonb_typeof(entry->'printable') <> 'boolean' then return false; end if;
+        if spec.path = '{data,grants}' then
+          if entry ? 'fields' then spec.arrays := '{fields}';
+          elsif entry->>'scope' is distinct from 'own_plugin' then return false;
+          else spec.arrays := '{}';
+          end if;
+        end if;
+        foreach field in array spec.arrays::text[] loop
+          if pg_catalog.jsonb_typeof(entry->field) is distinct from 'array' then return false; end if;
+          if exists (select from pg_catalog.jsonb_array_elements(entry->field) e
+                      where pg_catalog.jsonb_typeof(e) <> 'string') then return false; end if;
+        end loop;
+      end loop;
+    end loop;
+    return true;
+  end
+  $$;
+revoke all on function weft.plugin_card_shape(jsonb) from public;
+
+-- The team lock orders management changes and role revocation. The row lock
+-- also orders job insertion and the retention worker.
+create function weft.plugin_transition(p_operation text, p_plugin_id text, p_manifest jsonb)
+  returns text language plpgsql volatile set search_path = ''
   as $$
   declare
     company uuid := weft.require_company();
+    person uuid;
     plugin weft.plugins%rowtype;
     event text;
+    refusal text;
+    requested text := case p_operation when 'install' then 'installed' when 'enable' then 'enabled'
+                       when 'disable' then 'disabled' when 'uninstall' then 'uninstalled' end;
   begin
-    if p_now is null or not pg_catalog.isfinite(p_now)
-       or p_plugin_id is null or pg_catalog.octet_length(p_plugin_id) > 120 then
+    if requested is null or p_plugin_id is null or pg_catalog.octet_length(p_plugin_id) > 120 then
       return 'invalid';
+    end if;
+    perform weft.lock_team(company);
+    person := weft.require_open_session();
+    if not weft.can_manage_plugins(person) then
+      perform weft.plugin_fact(pg_catalog.gen_random_uuid(), requested, person, null);
+      return 'denied';
     end if;
     select p.* into plugin from weft.plugins p
       where p.company_id = company and p.plugin_id = p_plugin_id for update;
 
     if p_operation = 'install' then
-      if plugin.state = 'uninstalled_retained' and plugin.retain_until < p_now then
-        perform weft.plugin_purge(plugin, p_now);
+      if plugin.state = 'uninstalled_retained' and plugin.retain_until < pg_catalog.statement_timestamp() then
+        perform weft.plugin_purge(plugin, person);
         plugin := null;
       end if;
       if plugin.id is null then
@@ -195,101 +314,87 @@ create function weft.plugin_transition(
           values (company, p_plugin_id, p_manifest, 'enabled') returning * into plugin;
         event := 'installed';
       elsif plugin.manifest->>'publisher' is distinct from p_manifest->>'publisher' then
-        return 'publisher_mismatch';
+        refusal := 'publisher_mismatch';
       elsif plugin.state = 'uninstalled_retained' then
         update weft.plugins set state = 'enabled', retain_until = null, manifest = p_manifest
           where id = plugin.id returning * into plugin;
         event := 'restored';
       elsif plugin.manifest is distinct from p_manifest then
-        return 'install_conflict';
+        refusal := 'install_conflict';
       elsif plugin.state = 'enabled' then
         return 'unchanged';
       else
         update weft.plugins set state = 'enabled' where id = plugin.id returning * into plugin;
         event := 'enabled';
       end if;
-    elsif p_operation in ('disable', 'uninstall') then
-      if plugin.id is null then
-        return 'missing';
-      elsif plugin.state = 'uninstalled_retained' then
-        if p_operation = 'uninstall' then return 'unchanged'; end if;
-        return 'invalid_transition';
-      elsif p_operation = 'disable' and plugin.state = 'disabled' then
-        return 'unchanged';
-      end if;
+    elsif plugin.id is null then
+      refusal := 'missing';
+    elsif plugin.state = 'uninstalled_retained' then
+      if p_operation = 'uninstall' then return 'unchanged'; end if;
+      refusal := 'invalid_transition';
+    elsif p_operation = 'enable' then
+      if plugin.state = 'enabled' then return 'unchanged'; end if;
+      update weft.plugins set state = 'enabled' where id = plugin.id returning * into plugin;
+      event := 'enabled';
+    elsif p_operation = 'disable' and plugin.state = 'disabled' then
+      return 'unchanged';
+    else
       update weft.plugin_jobs set state = 'cancelled'
         where company_id = company and weft.plugin_jobs.plugin = plugin.id and state = 'queued';
       if p_operation = 'disable' then
         update weft.plugins set state = 'disabled' where id = plugin.id returning * into plugin;
         event := 'disabled';
       else
-        update weft.plugins set state = 'uninstalled_retained', retain_until = p_now + interval '720 hours'
+        update weft.plugins set state = 'uninstalled_retained',
+            retain_until = pg_catalog.statement_timestamp() + interval '720 hours'
           where id = plugin.id returning * into plugin;
         event := 'uninstalled';
       end if;
-    else
-      return 'invalid';
     end if;
-    perform weft.plugin_audit(plugin, event, p_person, p_now);
+    if refusal is not null then
+      perform weft.plugin_fact(coalesce(plugin.id, pg_catalog.gen_random_uuid()), requested, person, null);
+      return refusal;
+    end if;
+    perform weft.plugin_fact(plugin.id, event, person, weft.plugin_identity(plugin));
     return event;
   end
   $$;
-revoke all on function weft.plugin_transition(text, text, jsonb, uuid, timestamptz) from public;
+revoke all on function weft.plugin_transition(text, text, jsonb) from public;
 
--- Only the trusted application connection that runs the S25 validator may
--- submit a card. It still has to prove an open session with the S03 bundle.
-create function weft.plugin_install(
-  p_session text, p_actor uuid, p_card text, p_now timestamptz
-) returns text
+create function weft.plugin_install(p_card text) returns text
   language plpgsql volatile security definer set search_path = ''
   as $$
   declare
-    person uuid;
     card jsonb;
   begin
-    if weft.prove_session(p_session) is distinct from p_actor then
-      raise exception 'the session does not match the installer' using errcode = '42501';
-    end if;
-    person := weft.plugin_manager();
-    if p_card is null or pg_catalog.octet_length(p_card) > 131072 then
-      return 'invalid';
-    end if;
+    perform weft.require_full_person();
+    if p_card is null or pg_catalog.octet_length(p_card) > 131072 then return 'invalid'; end if;
     begin
       card := p_card::jsonb;
     exception when data_exception then
       return 'invalid';
     end;
-    -- The wire envelope only. The validator owns the manifest v2 rules.
-    if pg_catalog.jsonb_typeof(card) is distinct from 'object'
-       or card->'format' is distinct from '2'::jsonb
-       or pg_catalog.jsonb_typeof(card->'id') is distinct from 'string'
-       or pg_catalog.jsonb_typeof(card->'version') is distinct from 'string'
-       or pg_catalog.jsonb_typeof(card->'publisher') is distinct from 'string' then
-      return 'invalid';
-    end if;
-    return weft.plugin_transition('install', card->>'id', card, person, p_now);
+    if not weft.plugin_card_shape(card) then return 'invalid'; end if;
+    return weft.plugin_transition('install', card->>'id', card);
   end
   $$;
-revoke all on function weft.plugin_install(text, uuid, text, timestamptz) from public;
+revoke all on function weft.plugin_install(text) from public;
 
-create function weft.plugin_change(p_operation text, p_plugin_id text, p_now timestamptz)
-  returns text
+create function weft.plugin_change(p_operation text, p_plugin_id text) returns text
   language plpgsql volatile security definer set search_path = ''
   as $$
-  declare
-    person uuid := weft.plugin_manager();
   begin
-    if p_operation is null or p_operation not in ('disable', 'uninstall') then
+    if p_operation is null or p_operation not in ('enable', 'disable', 'uninstall') then
       return 'invalid';
     end if;
-    return weft.plugin_transition(p_operation, p_plugin_id, null, person, p_now);
+    return weft.plugin_transition(p_operation, p_plugin_id, null);
   end
   $$;
-revoke all on function weft.plugin_change(text, text, timestamptz) from public;
+revoke all on function weft.plugin_change(text, text) from public;
 
 -- Management view. Retained installations whose deadline has passed cannot
 -- be restored and need not be shown while a bounded sweep catches up.
-create function weft.plugins_for(p_now timestamptz)
+create function weft.plugins_for()
   returns table (plugin_id text, version text, publisher text, state text, retain_until timestamptz)
   language plpgsql stable security definer set search_path = ''
   as $$
@@ -300,11 +405,11 @@ create function weft.plugins_for(p_now timestamptz)
     return query
       select p.plugin_id, p.manifest->>'version', p.manifest->>'publisher', p.state, p.retain_until
         from weft.plugins p
-       where p.state <> 'uninstalled_retained' or p.retain_until >= p_now
+       where p.state <> 'uninstalled_retained' or p.retain_until >= pg_catalog.statement_timestamp()
        order by p.plugin_id;
   end
   $$;
-revoke all on function weft.plugins_for(timestamptz) from public;
+revoke all on function weft.plugins_for() from public;
 
 -- Shared gate for declarations. Plugins add neither views nor routines to
 -- the business schema. Every consumer asks for its own projection.
@@ -406,24 +511,23 @@ create function weft.plugin_job_queue(p_plugin_id text, p_job_key text) returns 
   $$;
 revoke all on function weft.plugin_job_queue(text, text) from public;
 
-create function weft.sweep_plugins(p_now timestamptz) returns integer
+create function weft.sweep_plugins() returns integer
   language plpgsql volatile security definer set search_path = ''
   as $$
   declare
     plugin weft.plugins%rowtype;
     removed integer := 0;
   begin
-    if p_now is null or not pg_catalog.isfinite(p_now) then return 0; end if;
     for plugin in
       select p.* from weft.plugins p
        where p.company_id = weft.require_company()
-         and p.state = 'uninstalled_retained' and p.retain_until < p_now
+         and p.state = 'uninstalled_retained' and p.retain_until < pg_catalog.statement_timestamp()
        order by p.retain_until, p.id limit 100 for update skip locked
     loop
-      perform weft.plugin_purge(plugin, p_now);
+      perform weft.plugin_purge(plugin, null);
       removed := removed + 1;
     end loop;
     return removed;
   end
   $$;
-revoke all on function weft.sweep_plugins(timestamptz) from public;
+revoke all on function weft.sweep_plugins() from public;

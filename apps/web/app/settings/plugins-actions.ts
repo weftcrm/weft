@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 "use server";
 
-import { changePlugin, installPlugin, listPlugins } from "@weft/core";
+import { changePlugin, installPlugin } from "@weft/core";
 import { MAX_MANIFEST_BYTES } from "@weft/plugin-manifest";
 import saluti from "@weft/plugin-saluti/manifest.json";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { instanceCompanyId } from "../../lib/company";
-import { businessPool, runtimePool } from "../../lib/database";
+import { businessPool } from "../../lib/database";
 import { logEvent } from "../../lib/log";
 import { refuseRestricted, requirePerson } from "../../lib/visitor";
 
@@ -26,35 +26,30 @@ export async function submitPluginAction(form: FormData): Promise<void> {
   await refuseRestricted(request);
   const person = await requirePerson(request);
   const business = businessPool();
-  const runtime = runtimePool();
   const companyId = instanceCompanyId();
   const action = form.get("operation");
   let answer = "unavailable";
   let issue: string | undefined;
   try {
-    if (business !== undefined && runtime !== undefined && companyId !== undefined) {
-      if (action === "disable" || action === "uninstall") {
+    if (business !== undefined && companyId !== undefined) {
+      if (action === "enable" || action === "disable" || action === "uninstall") {
         const id = form.get("plugin");
         answer =
           typeof id === "string" && id.length <= 120
             ? (await changePlugin(business, companyId, person, action, id)).answer
             : "invalid";
       } else if (action === "install" || action === "saluti") {
-        if ((await listPlugins(business, companyId, person)) === null) {
-          answer = "denied";
+        const input =
+          action === "saluti"
+            ? { text: JSON.stringify(saluti) }
+            : await readManifest(form.get("manifest"));
+        if (input.text === undefined) {
+          answer = "manifest";
+          issue = input.error;
         } else {
-          const input =
-            action === "saluti"
-              ? { text: JSON.stringify(saluti) }
-              : await readManifest(form.get("manifest"));
-          if (input.text === undefined) {
-            answer = "manifest";
-            issue = input.error;
-          } else {
-            const result = await installPlugin(runtime, companyId, person, input.text);
-            answer = result.answer;
-            if (result.answer === "manifest") issue = result.refusal.issues[0]?.code;
-          }
+          const result = await installPlugin(business, companyId, person, input.text);
+          answer = result.answer;
+          if (result.answer === "manifest") issue = result.refusal.issues[0]?.code;
         }
       } else {
         answer = "invalid";

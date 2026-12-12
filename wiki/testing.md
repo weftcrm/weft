@@ -41,10 +41,12 @@ S20 database tests cover the supported schema profile, decimal limits and matchi
 
 S21 database tests cover additive definitions, pinning, two-site and per-field visibility, role refusals, share revocation, exact S20 limits, merge and undo, audit retention and a revoked session waiting to save. The sealed demo has Marco add Compleanno and Giulia restore a prior value from Anna’s history.
 
-S26 covers S25 issue parity, one audit fact for concurrent installs, every
-disabled declaration path, cancelled queued intents, exact retention and
-restore boundaries, publisher mismatch, and role and tenant isolation. The
-Saluti package checks the demo manifest in its unit suite.
+S26 covers S25 issue parity, registered success and refusal facts, and exact
+database timestamps. Separate sessions race disable and queue, uninstall and
+disable, and reinstall and retention. Tests verify the retained deadline,
+publisher matching across states, tenant write isolation, and the actor of
+each purge path. The Saluti package checks the demo manifest. The web database
+suite exercises the bilingual Settings flow and audit search labels.
 
 ## Browser tests
 

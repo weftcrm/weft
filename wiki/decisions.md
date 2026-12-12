@@ -383,32 +383,49 @@ Plugins get no new surface: core view blocks inherit the company theme and the v
 
 ## S26 Plugin lifecycle
 
-Installing a validated card enables it. Replaying the same card enables a
-disabled installation or returns `unchanged` if it is already enabled. Remove
-an installation before changing its card. A removed card can be restored by
-the same plugin ID and publisher, including a different version. The host
-does not run schema migrations in this slice. Publisher is the exact
-manifest identifier; cryptographic release verification belongs to S31.
+Installing a validated card enables it. A disabled installation can be enabled
+from its stored card or by replaying the same card. Remove an installation
+before changing its card. A removed card can be restored by the same plugin ID
+and publisher, including a different version. The host does not run schema
+migrations in this slice. Publisher is a self-asserted manifest identifier.
+This is a known limit until official release verification in S31. General
+signing covers third-party publisher authentication later.
 
-Retention ends after 720 hours, including the instant exactly 720 hours
-after removal. A repeated removal leaves the deadline alone. Both the bounded
-worker sweep and a fresh install after the deadline can purge an expired
-installation. Fresh installs use a new installation ID. Purge cascades to
-owned data and cancelled intents. The audit survives with its usual retention.
+The database statement clock sets the 720-hour deadline. The instant exactly
+720 hours after removal is still eligible. Tests move the stored deadline to
+exercise both sides without waiting. The S04 writer supplies audit timestamps.
+Both the bounded worker sweep and a fresh install after the deadline can purge
+an expired installation. Fresh installs use a new installation ID. Purge
+cascades to owned data and cancelled intents. The audit survives with its usual
+retention. A purge during installation names the installing person and uses
+the web channel. The periodic sweep names the retention worker.
 
-S25 validates the UTF-8 JSON with its stable issue codes. Only the trusted
-runtime role can send the checked card to install. It gains no table grant.
-The function also proves the full session and checks the same S03 bundle as
-disable and removal. The ready Owner role holds that bundle. The installation,
-its owned data and its job intents use forced tenant policies. The 0032
-migration creates the schema and bundles, and 0033 grants the entry points.
+S25 validates and normalizes uploaded JSON with its stable issue codes. All
+person-initiated transitions use `weft_business` and an open session. SQL
+independently checks the identity envelope and the normalized object, array
+and entry shapes in declarations consumed by S27 and S28. S25 continues to
+enforce the full semantic manifest contract. The ready Owner role holds the
+S03 management bundle. All three tables use forced tenant policies. Migration
+0032 creates the schema and bundles, and 0033 grants the entry points.
+
+The six lifecycle actions are registered in SQL and the core. The transition
+chooses the registered action under lock. A successful transition uses the
+S23 team-effect receipt and the S04 writer, with the identity in
+`previous: [plugin ID, version, publisher]`. A refused request by a proved
+person opens a private failure-only attempt and writes one failed fact without
+an audit body. The caller cannot supply the attempt or its actor, outcome,
+body or time. A denied caller receives a refusal independent of whether the
+plugin exists. Its failed fact uses an opaque target. Invalid manifests are
+refused before the lifecycle runs. A replay that changes nothing creates no
+fact.
 
 The active declaration lookup is the seam for S27 slot rendering and S28
-action and event access. The search seam queries plugin-owned data for declared
-types and stays behind the management right until the grants slice. The
-worker can queue an intent only while the matching job is declared and the
-installation is enabled. S29 can implement execution. Disable and remove
-cancel queued intents under the same installation lock used by enqueue.
+action and event access. `plugin_data_put`, `plugin_search` and
+`plugin_job_queue` are seams for S27–S29 with no production caller yet.
+Search stays behind the management right until the grants slice. The worker
+can queue an intent while the job is declared and its installation is enabled.
+Disable and remove cancel queued intents under the same row lock as enqueue.
+S29 can add execution.
 
 The PostgreSQL 19 lockout regression was in the product read. The SQL join
 could skip the session check when no current account lock matched. Migration

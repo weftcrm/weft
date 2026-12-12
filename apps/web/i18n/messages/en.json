@@ -751,7 +751,6 @@
   "settings.plugins.state.disabled": "Disabled",
   "settings.plugins.state.uninstalled_retained": "Removed. Data is retained.",
   "settings.plugins.saluti.install": "Install Saluti",
-  "settings.plugins.saluti.enable": "Enable Saluti",
   "settings.plugins.saluti.restore": "Restore Saluti",
   "settings.plugins.answer.installed": "Plugin installed and enabled.",
   "settings.plugins.answer.enabled": "Plugin enabled.",
@@ -766,5 +765,12 @@
   "settings.plugins.answer.missing": "This plugin is no longer installed.",
   "settings.plugins.answer.denied": "Your role cannot manage plugins.",
   "settings.plugins.answer.manifest": "The manifest was refused. Check the file and try again.",
-  "settings.plugins.answer.unavailable": "Plugin settings are temporarily unavailable."
+  "settings.plugins.answer.unavailable": "Plugin settings are temporarily unavailable.",
+  "history.plugin.disabled": "Plugin disabled",
+  "history.plugin.enabled": "Plugin enabled",
+  "history.plugin.installed": "Plugin installed",
+  "history.plugin.purged": "Plugin permanently deleted",
+  "history.plugin.restored": "Plugin restored",
+  "history.plugin.uninstalled": "Plugin removed",
+  "settings.plugins.enable": "Enable"
 }

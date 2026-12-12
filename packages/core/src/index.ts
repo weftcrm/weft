@@ -374,7 +374,6 @@ export {
   PLUGIN_ANSWERS,
   type PluginAnswer,
   type PluginChange,
-  type PluginClock,
   type PluginInstallation,
   type PluginInstallResult,
   type PluginState,

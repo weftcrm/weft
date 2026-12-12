@@ -392,7 +392,7 @@ describe("database roles", () => {
       "the role holds function weft.sweep_effects(): EXECUTE, which no migration grants",
       "the role holds function weft.sweep_jobs(p_backoff interval): EXECUTE, which no migration grants",
       "the role holds function weft.sweep_notifications(): EXECUTE, which no migration grants",
-      "the role holds function weft.sweep_plugins(p_now timestamp with time zone): EXECUTE, which no migration grants",
+      "the role holds function weft.sweep_plugins(): EXECUTE, which no migration grants",
       "the role holds function weft.sweep_task_snapshots(): EXECUTE, which no migration grants",
       "the role holds function weft.unlock_effect(p_id uuid): EXECUTE, which no migration grants",
     ]);

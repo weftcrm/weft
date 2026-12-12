@@ -751,7 +751,6 @@
   "settings.plugins.state.disabled": "Disattivato",
   "settings.plugins.state.uninstalled_retained": "Rimosso. I dati sono conservati.",
   "settings.plugins.saluti.install": "Installa Saluti",
-  "settings.plugins.saluti.enable": "Attiva Saluti",
   "settings.plugins.saluti.restore": "Ripristina Saluti",
   "settings.plugins.answer.installed": "Plugin installato e attivato.",
   "settings.plugins.answer.enabled": "Plugin attivato.",
@@ -766,5 +765,12 @@
   "settings.plugins.answer.missing": "Il plugin non è più installato.",
   "settings.plugins.answer.denied": "Il tuo ruolo non può gestire i plugin.",
   "settings.plugins.answer.manifest": "Manifesto rifiutato. Controlla il file e riprova.",
-  "settings.plugins.answer.unavailable": "Le impostazioni dei plugin sono temporaneamente non disponibili."
+  "settings.plugins.answer.unavailable": "Le impostazioni dei plugin sono temporaneamente non disponibili.",
+  "history.plugin.disabled": "Plugin disattivato",
+  "history.plugin.enabled": "Plugin attivato",
+  "history.plugin.installed": "Plugin installato",
+  "history.plugin.purged": "Plugin eliminato definitivamente",
+  "history.plugin.restored": "Plugin ripristinato",
+  "history.plugin.uninstalled": "Plugin rimosso",
+  "settings.plugins.enable": "Attiva"
 }

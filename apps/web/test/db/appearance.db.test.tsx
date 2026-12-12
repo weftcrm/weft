@@ -36,6 +36,7 @@ import RootLayout from "../../app/layout";
 import { addPerson, setRoles } from "../../app/settings/actions";
 import { applyThemeAction, savePreferencesAction } from "../../app/settings/appearance/actions";
 import AppearancePage from "../../app/settings/appearance/page";
+import { POST as searchActorAudit } from "../../app/settings/audit/route";
 import SettingsPage from "../../app/settings/page";
 import { submitPluginAction } from "../../app/settings/plugins-actions";
 import { POST as enrolForm } from "../../app/two-factor/enrol/route";
@@ -517,6 +518,7 @@ it("installs, disables, removes and restores Saluti in bilingual Settings", asyn
   for (const [operation, answer, locale, expected] of [
     ["saluti", "installed", "it", "Plugin installato e attivato."],
     ["disable", "disabled", "en", "Plugin disabled. Queued jobs were cancelled."],
+    ["enable", "enabled", "it", "Plugin attivato."],
     ["uninstall", "uninstalled", "it", "Plugin rimosso. Puoi ripristinarne i dati per 30 giorni."],
     ["saluti", "restored", "en", "Plugin and retained data restored."],
   ] as const) {
@@ -532,6 +534,31 @@ it("installs, disables, removes and restores Saluti in bilingual Settings", asyn
     );
     const markup = await page(locale, answer);
     expectHolds(markup, expected);
+    if (answer === "disabled") expectHolds(markup, `value="enable"`);
     if (answer === "uninstalled") expectHolds(markup, "Ripristina Saluti");
+  }
+
+  const actor = await idOf(MARCO.email);
+  for (const [locale, label] of [
+    ["en", "Plugin installed"],
+    ["it", "Plugin installato"],
+  ] as const) {
+    request(locale);
+    const result = await searchActorAudit(
+      new NextRequest(`${BASE}/settings/audit`, {
+        method: "POST",
+        headers: {
+          ...Object.fromEntries(fakeRequest.headers),
+          "accept-language": locale,
+          origin: BASE,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        body: new URLSearchParams({ actor, reason: "Lifecycle audit review" }),
+      }),
+    );
+    expect(result.status).toBe(200);
+    const markup = await result.text();
+    expectHolds(markup, label);
+    expectLacks(markup, "core.plugin.installed@1");
   }
 });

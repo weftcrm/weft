@@ -124,11 +124,12 @@ host uses the same validator and issue codes as `weft plugin check`. Install
 accepts a manifest up to 64 KiB in UTF-8. Version and publisher are part of
 the audit for every transition. Publish a stable reverse-DNS plugin ID and
 keep the same publisher identifier across releases. The publisher field is
-the manifest identifier supplied by the administrator. Release integrity
-verification is a separate stage.
+the manifest identifier supplied by the administrator. It is self-asserted
+until official release integrity verification in S31. Third-party publisher
+authentication belongs to general signing.
 
-Installing enables the card. Resubmitting the installed manifest is safe and
-re-enables it if disabled. Changing an installed card requires removal first.
+Installing enables the card. Use **Enable** in Settings or resubmit the
+installed manifest to re-enable a disabled plugin. Changing an installed card requires removal first.
 The removed plugin can be restored by a valid card with the same ID and
 publisher up to and including 720 hours after removal. Restoration preserves
 the installation and its owned data. Keep subsequent cards compatible with

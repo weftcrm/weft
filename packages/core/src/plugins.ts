@@ -10,11 +10,8 @@ import type { PersonActor } from "./actions.ts";
 import { asViewer } from "./contacts.ts";
 import { withCompany } from "./context.ts";
 
-export type PluginClock = () => Date;
-const systemClock: PluginClock = () => new Date();
-
 export type PluginState = "enabled" | "disabled" | "uninstalled_retained";
-export type PluginChange = "disable" | "uninstall";
+export type PluginChange = "enable" | "disable" | "uninstall";
 
 export const PLUGIN_ANSWERS = [
   "installed",
@@ -60,22 +57,16 @@ async function transition(work: () => Promise<pg.QueryResult<{ answer: PluginAns
 
 /** Validates the original JSON before handing the trusted connection a canonical card. */
 export async function installPlugin(
-  runtime: pg.Pool,
+  business: pg.Pool,
   companyId: string,
   actor: PersonActor,
   json: string,
-  clock: PluginClock = systemClock,
 ): Promise<PluginInstallResult> {
   const checked = checkManifestJson(json);
   if (!checked.ok) return { answer: "manifest", refusal: checked };
   return transition(() =>
-    withCompany(runtime, companyId, (client) =>
-      client.query("select weft.plugin_install($1, $2, $3, $4) as answer", [
-        actor.session,
-        actor.id,
-        JSON.stringify(checked.manifest),
-        clock(),
-      ]),
+    asViewer(business, companyId, actor, (client) =>
+      client.query("select weft.plugin_install($1) as answer", [JSON.stringify(checked.manifest)]),
     ),
   );
 }
@@ -86,16 +77,11 @@ export async function changePlugin(
   actor: PersonActor,
   operation: PluginChange,
   pluginId: string,
-  clock: PluginClock = systemClock,
 ): Promise<{ answer: PluginAnswer }> {
   if (typeof pluginId !== "string" || !isPluginId(pluginId)) return { answer: "invalid" };
   return transition(() =>
     asViewer(business, companyId, actor, (client) =>
-      client.query("select weft.plugin_change($1, $2, $3) as answer", [
-        operation,
-        pluginId,
-        clock(),
-      ]),
+      client.query("select weft.plugin_change($1, $2) as answer", [operation, pluginId]),
     ),
   );
 }
@@ -105,13 +91,10 @@ export async function listPlugins(
   business: pg.Pool,
   companyId: string,
   actor: PersonActor,
-  clock: PluginClock = systemClock,
 ): Promise<readonly PluginInstallation[] | null> {
   try {
     return await asViewer(business, companyId, actor, async (client) => {
-      const result = await client.query<PluginInstallation>("select * from weft.plugins_for($1)", [
-        clock(),
-      ]);
+      const result = await client.query<PluginInstallation>("select * from weft.plugins_for()");
       return result.rows;
     });
   } catch (error) {
@@ -146,20 +129,13 @@ export async function pluginDeclarations<Surface extends keyof PluginSurfaces>(
 }
 
 /** Run one bounded pass, including on installations that run without mail. */
-export async function sweepPlugins(
-  jobs: pg.Pool,
-  companyId: string,
-  clock: PluginClock = systemClock,
-): Promise<number> {
+export async function sweepPlugins(jobs: pg.Pool, companyId: string): Promise<number> {
   return withCompany(jobs, companyId, async (client) => {
     const available = await client.query<{ permitted: boolean | null }>(
-      "select pg_catalog.has_function_privilege(pg_catalog.to_regprocedure('weft.sweep_plugins(timestamptz)'), 'EXECUTE') as permitted",
+      "select pg_catalog.has_function_privilege(pg_catalog.to_regprocedure('weft.sweep_plugins()'), 'EXECUTE') as permitted",
     );
     if (!available.rows[0]?.permitted) return 0;
-    const removed = await client.query<{ count: number }>(
-      "select weft.sweep_plugins($1) as count",
-      [clock()],
-    );
+    const removed = await client.query<{ count: number }>("select weft.sweep_plugins() as count");
     return removed.rows[0]?.count ?? 0;
   });
 }

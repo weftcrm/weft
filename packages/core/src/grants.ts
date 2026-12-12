@@ -21,16 +21,15 @@ const READ_MIGRATIONS = [
 
 export const PLUGIN_GRANTS: Readonly<Record<string, readonly string[]>> = {
   [INDEXER_ROLE]: [],
-  [RUNTIME_ROLE]: [
-    "function weft.plugin_install(p_session text, p_actor uuid, p_card text, p_now timestamp with time zone): EXECUTE",
-  ],
+  [RUNTIME_ROLE]: [],
   [JOBS_ROLE]: [
     "function weft.plugin_job_queue(p_plugin_id text, p_job_key text): EXECUTE",
-    "function weft.sweep_plugins(p_now timestamp with time zone): EXECUTE",
+    "function weft.sweep_plugins(): EXECUTE",
   ],
   [BUSINESS_ROLE]: [
-    "function weft.plugin_change(p_operation text, p_plugin_id text, p_now timestamp with time zone): EXECUTE",
-    "function weft.plugins_for(p_now timestamp with time zone): EXECUTE",
+    "function weft.plugin_install(p_card text): EXECUTE",
+    "function weft.plugin_change(p_operation text, p_plugin_id text): EXECUTE",
+    "function weft.plugins_for(): EXECUTE",
     "function weft.plugin_declarations(p_plugin_id text, p_surface text): EXECUTE",
     "function weft.plugin_data_put(p_plugin_id text, p_resource text, p_key text, p_label text, p_value jsonb): EXECUTE",
     "function weft.plugin_search(p_plugin_id text, p_prefix text): EXECUTE",
