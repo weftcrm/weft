@@ -21,6 +21,7 @@ This is an early version. Today Weft has:
 - contacts: people and companies, with a list and its filters, a page for each contact with its status and notes, a warning of possible duplicates across the company and merging two contacts, each person seeing the contacts and the fields their roles allow;
 - activities on a contact: calls, meetings and tasks, with tasks assignable to a teammate, completed, changed, reassigned or deleted, and an agenda that shows your own for any day;
 - notifications: a bell in the header when a teammate assigns you a task, and an email that links back to Weft when you turn it on;
+- appearance: light, dark or system colours for each person, keyboard shortcuts with a command bar and a switch for single-key shortcuts, a layout for phones, and a company appearance (action colour, font, text size, corners) that only the owner changes, with a contrast check that the database enforces too;
 - a disk cap, 5 GB on a new instance, that only the owner can raise, with an alert before it;
 - an install script for a test server with Docker Compose;
 - a status page, `/stato`, that shows whether the database is ready;
@@ -39,7 +40,9 @@ The interface is in English and Italian. Weft follows the language of the browse
 - [Two-step sign-in](/docs/accounts/two-factor): who must use it, the authenticator app, the recovery codes and the owner's reset.
 - [Blocked sign-ins](/docs/accounts/lockout): what blocks an account, for how long, and how the owner lifts it.
 - [Notifications](/docs/accounts/notifications): the bell, the email, your own choices, the limits and how long notifications are kept.
+- [Colours and keyboard](/docs/accounts/appearance): light, dark or system, the keyboard shortcuts and their switch, the command bar, and Weft on a phone.
 - [Sites, roles and permissions](/docs/team/sites-roles-permissions): the team, the five ready roles, what each can see and change, and deactivating a person.
+- [Company appearance](/docs/team/company-appearance): the ready themes, the action colour, font, text size and corners, the contrast check, applying and undoing.
 - [Contacts](/docs/crm/contacts): the list and its filters, adding a contact, a contact's page, its status and its notes, possible duplicates and merging two contacts, calls, meetings and tasks with the agenda, and who sees what.
 - [Record types](/docs/crm/record-types) covers the Visita demo, schema limits, additive versions and record history.
 - [Plugins](/docs/developers/plugins): the plugin card, `weft plugin check` and the plugin SDK.

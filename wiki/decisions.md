@@ -352,3 +352,17 @@ S24 takes the narrower reading of each open point of the plan row (in-app bell, 
 - **Back to the link after signing in.** A signed-out visitor sent to sign in from `/notifications/<uuid>` keeps that path in a cookie (`weft-next`, 15 minutes, HttpOnly, SameSite=Lax, Secure on https). Sign-in, the second factor and the page of recovery codes end there instead of the home page, and use it up. Only that exact path shape is written or followed, so the cookie cannot send anyone to another site or page.
 - **The app's address.** The worker reads `WEFT_BASE_URL` with the app's own rule (`readAppOrigin`, compared with the app's `readBaseURL` by a test): https, or http only on this computer, and no user name or password.
 - **Follow-ups.** First, a stable operation key for the create form of an activity (S18): a replayed request would then return the first call's answer instead of making a second task, and two deliberate creations would stay distinct. Second, the reset and lock emails of S08 and S09 still carry the address in their effect payload, which no retention removes yet.
+
+## S24b keeps one validator at every boundary and the theme with the owner
+
+The contrast validator and the derivation rule of `design/identity/source` exist three times: in Python (the reference), in `packages/theme` (editor, Server Action, core) and in SQL (`0029_appearance.sql`), where a check constraint on `weft.company_themes` runs it, so no client can store a theme that fails. Unit and database tests pin the TypeScript and SQL copies to the Python values; a change to the rule changes all three in one pull request.
+
+Only the ready role Owner gets the `company_theme` bundle. DESIGN.md says "admins"; Weft has no admin role, and the owner is the role that already sets roles and the disk cap. The browser demo has Marco give Giulia the Owner role before she applies "Caldo". A person without the right gets `denied` whatever the theme holds: the Server Action and the core check the right before naming a malformed setting, and the database checks it again inside the action.
+
+The light/dark/system mode and the single-key switch are personal state, like the notification choices of S24: not audited, changed only by the person through `weft.person_appearance_set`. The server writes `data-mode` when the choice is light or dark; for system, a small inline script reads `prefers-color-scheme` before the first paint and follows its changes.
+
+Badge colours move to the palette of DESIGN.md. `grey` and `orange` stay accepted on write while an S24 app may run and are stored as `gray` and `amber`; `0030` moves the stored keys once the S24 app is gone.
+
+No accessibility dependency was added: the licence policy would need a new entry, and the checks the slice needs (contrast of rendered text against its composited background, names of controls, focus visibility, forced colours, horizontal overflow) fit in a small helper of the browser tests. The fonts are the Fontsource variable builds, served by the app; their OFL notices are in `NOTICE`.
+
+Plugins get no new surface: core blocks and plugin views read the same CSS variables, and nothing in this slice lets a plugin add CSS or scripts (S27 keeps that rule).
