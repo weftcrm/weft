@@ -149,7 +149,7 @@ async function run(
         brokerFile,
         name,
       ],
-      { env: ENV, stdio: ["pipe", "pipe", "ignore", "pipe", "pipe"] },
+      { env: ENV, stdio: ["pipe", "pipe", "inherit", "pipe", "pipe"] },
     );
     const fromBroker = broker.stdout;
     const toBroker = broker.stdin;

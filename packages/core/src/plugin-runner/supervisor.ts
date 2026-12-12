@@ -120,7 +120,8 @@ export async function startEngineeringSupervisor(config: EngineeringRunnerConfig
             return message.outcome;
           }
           if (forced) return forced;
-          return message.outcome === "closed" ? outcome : message.outcome;
+          if (message.outcome === "closed" || message.outcome === "broker_failed") return outcome;
+          return message.outcome;
         }
         if (forced) continue;
         try {

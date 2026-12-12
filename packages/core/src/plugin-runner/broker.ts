@@ -129,6 +129,8 @@ async function broker(): Promise<void> {
 }
 
 await broker().catch((error: unknown) => {
+  const code = (error as { code?: string })?.code;
+  if (code && /^[A-Za-z0-9_]+$/.test(code)) console.error(`weft broker startup: ${code}`);
   process.stdout.write(
     encode({
       type: "end",
