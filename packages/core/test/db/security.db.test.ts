@@ -384,6 +384,7 @@ describe("database roles", () => {
       "the role holds function weft.issue_password_reset(p_job_id uuid, p_owner text, p_attempt integer, p_reset_id uuid, p_token_hash bytea, p_valid_minutes integer, p_max_age_minutes integer): EXECUTE, which no migration grants",
       "the role holds function weft.lock_effect(p_id uuid): EXECUTE, which no migration grants",
       "the role holds function weft.notification_mail_target(p_effect uuid, p_owner text, p_claim_token uuid): EXECUTE, which no migration grants",
+      "the role holds function weft.plugin_event_for(p_fact uuid): EXECUTE, which no migration grants",
       "the role holds function weft.plugin_job_queue(p_plugin_id text, p_job_key text): EXECUTE, which no migration grants",
       "the role holds function weft.reconcile_expired_attempts(): EXECUTE, which no migration grants",
       "the role holds function weft.record_ping(p_job_id uuid): EXECUTE, which no migration grants",

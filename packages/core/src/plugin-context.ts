@@ -4,6 +4,7 @@ import { isPluginId } from "@weft/plugin-manifest";
 import type pg from "pg";
 import type { PersonActor } from "./actions.ts";
 import { asViewer, ViewerMismatchError } from "./contacts.ts";
+import { withCompany } from "./context.ts";
 
 const CONTACT_READ = "core.contact.read@1";
 const CONTACT_CREATED = "core.contact.created@1";
@@ -14,6 +15,7 @@ export interface PluginContextTarget {
   readonly companyId: string;
   readonly actor: PersonActor;
   readonly pluginId: string;
+  readonly publisher?: string;
   readonly operation: typeof CONTACT_READ | typeof CONTACT_CREATED;
   /** Contact ID for a read, S04 fact ID for a contact-created event. */
   readonly targetId: string;
@@ -45,6 +47,10 @@ function validTarget(target: PluginContextTarget): boolean {
     isUuid(target.actor?.id) &&
     isUuid(target.targetId) &&
     isPlugin(target.pluginId) &&
+    (target.publisher === undefined ||
+      (typeof target.publisher === "string" &&
+        target.publisher.length <= 63 &&
+        /^[a-z][a-z0-9-]*$/.test(target.publisher))) &&
     (target.operation === CONTACT_READ || target.operation === CONTACT_CREATED)
   );
 }
@@ -84,7 +90,7 @@ export async function issuePluginContext(
   const token = randomBytes(32).toString("hex");
   const issued = await asPluginViewer(pool, target, async (client) => {
     const result = await client.query<{ issued: boolean }>(
-      "select weft.plugin_context_issue($1, $2, $3, $4, $5, $6) as issued",
+      "select weft.plugin_context_issue($1, $2, $3, $4, $5, $6, $7) as issued",
       [
         tokenDigest(token),
         target.pluginId,
@@ -92,11 +98,25 @@ export async function issuePluginContext(
         target.targetId,
         parentHash ?? null,
         parent?.pluginId ?? null,
+        target.publisher ?? null,
       ],
     );
     return result.rows[0]?.issued === true;
   });
   return issued ? token : null;
+}
+
+/** Release a host-owned token after the last projection, including a refused one. */
+export async function releasePluginContext(
+  pool: pg.Pool,
+  target: PluginContextTarget,
+  token: string,
+): Promise<void> {
+  const hash = tokenDigest(token);
+  if (!hash || !validTarget(target)) return;
+  await asPluginViewer(pool, target, (client) =>
+    client.query("select weft.plugin_context_release($1)", [hash]),
+  );
 }
 
 async function project<T>(
@@ -140,7 +160,7 @@ export async function projectPluginContact(
   return project(pool, target, token, requested);
 }
 
-/** Host delivery seam. The payload is selected from a successful core fact in PostgreSQL. */
+/** A person's projection, still subject to their current contact visibility. */
 export async function projectPluginEvent(
   pool: pg.Pool,
   target: PluginContextTarget,
@@ -148,4 +168,26 @@ export async function projectPluginEvent(
 ): Promise<Projection<EventProjection>> {
   if (target.operation !== CONTACT_CREATED) return DENIED;
   return project(pool, target, token, null);
+}
+
+export interface PluginEventProjection {
+  readonly installation_id: string;
+  readonly plugin_id: string;
+  readonly fields: EventProjection;
+}
+
+/** Dispatcher projection for one committed fact, as the recipient installation. */
+export async function projectPluginEventForDispatch(
+  jobs: pg.Pool,
+  companyId: string,
+  factId: string,
+): Promise<readonly PluginEventProjection[]> {
+  if (!isUuid(companyId) || !isUuid(factId)) return [];
+  return withCompany(jobs, companyId, async (client) => {
+    const result = await client.query<PluginEventProjection>(
+      "select * from weft.plugin_event_for($1)",
+      [factId],
+    );
+    return result.rows;
+  });
 }

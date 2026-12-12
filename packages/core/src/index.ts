@@ -372,8 +372,11 @@ export {
   issuePluginContext,
   type PluginContextParent,
   type PluginContextTarget,
+  type PluginEventProjection,
   projectPluginContact,
   projectPluginEvent,
+  projectPluginEventForDispatch,
+  releasePluginContext,
 } from "./plugin-context.ts";
 export {
   changePlugin,
@@ -387,6 +390,7 @@ export {
   type PluginState,
   pluginDeclarations,
   pluginSlot,
+  pluginSlotCards,
   sweepPlugins,
 } from "./plugins.ts";
 export {

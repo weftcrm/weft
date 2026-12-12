@@ -1216,6 +1216,7 @@ it("reads only live validated tabs on a contact the viewer may see", async () =>
   expect(isDeepStrictEqual(await visible.json(), [salutiTab]), "exact Saluti projection").toBe(
     true,
   );
+  expect(await count("select count(*)::integer as n from weft.plugin_contexts")).toBe(0);
   for (const hidden of [await lookup(full.luca), await lookup(full.giulia, randomUUID())]) {
     expect(hidden.status).toBe(404);
     expect(await hidden.json()).toEqual([]);
@@ -1224,6 +1225,25 @@ it("reads only live validated tabs on a contact the viewer may see", async () =>
   // Bypass the app validator to model a bad stored declaration.
   const storedDeclaration = saluti.ui[0];
   if (!storedDeclaration) throw new Error("Missing Saluti view fixture");
+  const replacePublisher = (publisher: string) =>
+    admin.query(
+      "update weft.plugins set manifest = jsonb_set(manifest, '{publisher}', to_jsonb($2::text)) where plugin_id = $1",
+      [saluti.id, publisher],
+    );
+  await replacePublisher("another");
+  try {
+    const sameId = await lookup(full.giulia);
+    expect(sameId.status).toBe(200);
+    expect(
+      isDeepStrictEqual(await sameId.json(), [
+        { pluginId: saluti.id, content: storedDeclaration.content },
+      ]),
+      "a different publisher receives the static tab",
+    ).toBe(true);
+    expect(await count("select count(*)::integer as n from weft.plugin_contexts")).toBe(0);
+  } finally {
+    await replacePublisher(saluti.publisher);
+  }
   const replaceDeclaration = (declaration: object) =>
     admin.query(
       "update weft.plugins set manifest = jsonb_set(manifest, '{ui,0}', $2::jsonb) where plugin_id = $1",

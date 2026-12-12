@@ -3,8 +3,9 @@ import {
   CONTACT_SLOTS,
   issuePluginContext,
   type PluginContextTarget,
-  pluginSlot,
+  pluginSlotCards,
   projectPluginContact,
+  releasePluginContext,
 } from "@weft/core";
 import { checkManifestView, isPluginId } from "@weft/plugin-manifest";
 import saluti from "@weft/plugin-saluti/manifest.json";
@@ -28,8 +29,8 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
 
     const [slot] = CONTACT_SLOTS;
     // The SQL projection already matches this slot exactly.
-    const rows = await pluginSlot(pool, company, person, slot);
-    const tabs = rows.flatMap(({ plugin_id, declaration }) => {
+    const rows = await pluginSlotCards(pool, company, person, slot);
+    const tabs = rows.flatMap(({ plugin_id, publisher, declaration }) => {
       const checked = checkManifestView(declaration);
       if (!checked.ok) {
         const code = checked.issue.code;
@@ -39,29 +40,35 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
         return [];
       }
       if (!isPluginId(plugin_id) || !checked.view.content) return [];
-      return [{ pluginId: plugin_id, content: checked.view.content }];
+      return [{ publisher, tab: { pluginId: plugin_id, content: checked.view.content } }];
     });
     const projected = await Promise.all(
-      tabs.map(async (tab) => {
-        if (tab.pluginId !== saluti.id) return tab;
+      tabs.map(async ({ publisher, tab }) => {
+        // Temporary host integration until S29 routes plugin calls.
+        if (tab.pluginId !== saluti.id || publisher !== saluti.publisher) return tab;
         const target: PluginContextTarget = {
           companyId: company,
           actor: person,
           pluginId: tab.pluginId,
+          publisher,
           operation: "core.contact.read@1",
           targetId: id,
         };
         const token = await issuePluginContext(pool, target);
         if (token === null) return { ...tab, saluti: { name: null, phoneDenied: true } };
-        const name = await projectPluginContact(pool, target, token, ["name"]);
-        const phone = await projectPluginContact(pool, target, token, ["phone"]);
-        return {
-          ...tab,
-          saluti: {
-            name: name.answer === "ok" ? (name.fields.name ?? null) : null,
-            phoneDenied: phone.answer === "denied",
-          },
-        };
+        try {
+          const name = await projectPluginContact(pool, target, token, ["name"]);
+          const phone = await projectPluginContact(pool, target, token, ["phone"]);
+          return {
+            ...tab,
+            saluti: {
+              name: name.answer === "ok" ? (name.fields.name ?? null) : null,
+              phoneDenied: phone.answer === "denied",
+            },
+          };
+        } finally {
+          await releasePluginContext(pool, target, token);
+        }
       }),
     );
     return Response.json(projected, { headers: cacheHeaders });
