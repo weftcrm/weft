@@ -149,7 +149,7 @@ async function run(
         brokerFile,
         name,
       ],
-      { env: ENV, stdio: ["pipe", "pipe", "inherit", "pipe", "pipe"] },
+      { env: ENV, stdio: ["pipe", "pipe", "pipe", "pipe", "pipe"] },
     );
     const fromBroker = broker.stdout;
     const toBroker = broker.stdin;
@@ -158,7 +158,22 @@ async function run(
     const output = broker.stdio[4] as Readable;
     for (const stream of [toBroker, fromBroker, input, output]) stream.on("error", () => undefined);
     broker.on("error", () => undefined);
-    const exit = new Promise((resolve) => broker.once("close", resolve));
+    let brokerOutput = 0;
+    let startupError = "none";
+    fromBroker.on("data", (chunk: Buffer) => {
+      brokerOutput += chunk.length;
+    });
+    broker.stderr?.on("data", (chunk: Buffer) => {
+      const code =
+        /\b(ERR_[A-Z0-9_]+|MODULE_NOT_FOUND|EACCES|EPERM|EBADF|ENOENT|barrier_unavailable)\b/.exec(
+          chunk.toString("utf8"),
+        )?.[1];
+      if (code) startupError = code;
+      else if (startupError === "none") startupError = "stderr";
+    });
+    const exit = new Promise<{ code: number | null; stoppedBy: NodeJS.Signals | null }>((resolve) =>
+      broker.once("close", (code, stoppedBy) => resolve({ code, stoppedBy })),
+    );
     const abort = () => {
       broker.kill("SIGKILL");
       void killGroup(`/sys/fs/cgroup/system.slice/${name}-broker.scope`).catch(() => undefined);
@@ -172,7 +187,10 @@ async function run(
     fromBroker.pipe(socket, { end: false });
     socket.pipe(toBroker);
     try {
-      const code = await exit;
+      const { code, stoppedBy } = await exit;
+      if (code !== 0 && !signal.aborted) {
+        console.error("weft launcher: broker exited", code, stoppedBy, brokerOutput, startupError);
+      }
       outcome = code === 0 ? "closed" : "broker_failed";
       if (plugin.stdout.readableEnded && code === 0 && !signal.aborted) {
         const status = await docker(["wait", name]);
@@ -193,6 +211,13 @@ async function run(
     }
   } catch (error) {
     outcome = error instanceof RunnerError ? error.code : "runtime_failed";
+    if (!signal.aborted && outcome === "runtime_failed") {
+      const code = (error as { code?: string })?.code;
+      console.error(
+        "weft launcher: runtime failed",
+        code && /^[A-Z0-9_]+$/.test(code) ? code : "unknown",
+      );
+    }
   } finally {
     attached?.kill("SIGKILL");
     try {
