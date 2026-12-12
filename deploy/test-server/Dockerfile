@@ -13,7 +13,7 @@ FROM node:24.22.3-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde6
 ENV CI=true \
     NEXT_TELEMETRY_DISABLED=1
 
-RUN npm install --global --no-fund --no-audit pnpm@12.26.0 \
+RUN npm install --global --no-fund --no-audit pnpm@12.29.0 \
     && npm cache clean --force
 
 WORKDIR /srv/weft
