@@ -199,10 +199,10 @@ GID, and the sixth is the broker GID.
    cleanup. The disposable PostgreSQL listens on private loopback. The core
    connects by Unix socket. The run removes its own transient resources and
    leaves the pinned compiler, Node.js and PostgreSQL images in Docker's shared
-   cache so other projects can use them. The target-mode
-   canary uses an ephemeral key and passes its evidence in memory. The enrolled
-   key signs the final verdict. The run uses no default builder cache. A passing
-   run keeps the exact measured image under `weft-plugin-barrier-runtime:measured`.
+   cache so other projects can use them. The target-mode canary uses an
+   ephemeral key and passes its evidence in memory. The enrolled key signs the
+   final verdict. The run uses no default builder cache. A passing run keeps
+   the exact measured image under `weft-plugin-barrier-runtime:measured`.
 4. Open a reviewed PR containing the generated `packages/core/barrier/target.json`
    and `packages/core/barrier/target.md`. Commit the report before running
    `install.sh` from that checkout, or deploy from a separate reviewed checkout.
@@ -231,3 +231,37 @@ codes keep coded plugins off:
 Settings can read release evidence. Only the privileged launcher can compare
 live host facts and broker identities. It refuses a changed host with
 `barrier_report_mismatch`. Declarative plugins remain available.
+
+### Shared image cache after the barrier run
+
+These are approximate Linux amd64 sizes before layer sharing. The classic
+store keeps unpacked layers. The containerd store also keeps the compressed
+registry blobs. [Docker storage details](https://docs.docker.com/engine/storage/containerd/#disk-space-usage)
+
+| Pinned input | Classic store | containerd store | Use |
+| --- | ---: | ---: | --- |
+| `gcc:14-bookworm@sha256:5e927c284bf55a7dc796262e311a0703344f62f41f5621eb56843111b1d37e15` | 1.44 GB | 1.95 GB | Compiles the barrier canary. |
+| `postgres:19.0-bookworm@sha256:f8b826440669ad283328d2ac8326682539eddd91867904ad5abf4ec19269d241` | 470 MB | 635 MB | Same pin as Weft's Compose database. |
+| `node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8` | 236 MB | 317 MB | Base layers of the measured plugin runtime. |
+
+PostgreSQL is already part of Weft's Compose disk measurement, and the measured
+plugin runtime shares its layers with the Node.js input. GCC is the main extra
+disk use and sits outside Weft's managed disk budget. A pin bump leaves the old
+pin in the shared cache until an administrator removes it the same way.
+
+After the run and its evidence PR, confirm that no project on the host needs
+the pin, including for a future deploy. Use the exact reference from that run's
+checkout. For example, check the compiler pin for both running and stopped
+containers.
+
+```sh
+pin='gcc:14-bookworm@sha256:5e927c284bf55a7dc796262e311a0703344f62f41f5621eb56843111b1d37e15'
+sudo docker ps -aq --filter "ancestor=$pin"
+```
+
+Only if the check succeeds and prints no container IDs, remove that exact
+reference in the same shell.
+
+```sh
+sudo docker image rm --no-prune "$pin"
+```
