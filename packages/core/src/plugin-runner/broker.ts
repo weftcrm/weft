@@ -122,17 +122,16 @@ async function broker(): Promise<void> {
       }
     }
     if (outcome !== "complete") {
-      const state = await docker([
-        "inspect",
-        "--format",
-        "{{.State.OOMKilled}} {{.State.ExitCode}}",
-        name,
-      ]);
-      outcome = state.startsWith("true ")
-        ? "memory_limit"
-        : state === "false 152"
-          ? "cpu_limit"
-          : "plugin_exited";
+      const status = await docker(["wait", name]);
+      const oom = await docker(["inspect", "--format", "{{.State.OOMKilled}}", name]);
+      outcome =
+        oom === "true"
+          ? "memory_limit"
+          : status === "152"
+            ? "cpu_limit"
+            : status === "137"
+              ? "plugin_killed"
+              : "plugin_exited";
     }
   } catch (error) {
     outcome = error instanceof RunnerError ? error.code : "runtime_failed";

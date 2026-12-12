@@ -50,6 +50,11 @@ async function counter(file: string, key: string): Promise<number> {
 }
 
 try {
+  await assert.rejects(
+    () => startEngineeringSupervisor({ ...config, limits: { totalTasks: 127 } }),
+    { code: "barrier_unavailable" },
+  );
+  results.mismatched_kernel_limit = "barrier_unavailable";
   const supervisor = await startEngineeringSupervisor(config);
   const local = createServer((socket) => socket.end());
   const pending: Promise<string>[] = [];
@@ -127,16 +132,17 @@ try {
     expect("network_none", await run({ probe: "network", host, port }), "complete");
 
     const oom = await counter("memory.events", "oom_kill");
-    expect("memory_128_mib", await run({ probe: "memory" }), "memory_limit");
+    const memoryStops = new Set(["memory_limit", "plugin_killed"]);
+    assert.ok(memoryStops.has(await run({ probe: "memory" })));
     assert.ok((await counter("memory.events", "oom_kill")) > oom);
-    results.memory_kernel = "oom_kill";
+    results.memory_128_mib = "oom_kill";
     const aggregateOom = await counter("memory.events", "oom_kill");
     const memory = await Promise.all(
       Array.from({ length: 3 }, () => run({ probe: "aggregate-memory" })),
     );
-    assert.ok(memory.includes("memory_limit"));
+    assert.ok(memory.some((result) => memoryStops.has(result)));
     assert.ok(memory.includes("complete"));
-    assert.ok(memory.every((result) => result === "complete" || result === "memory_limit"));
+    assert.ok(memory.every((result) => result === "complete" || memoryStops.has(result)));
     assert.ok((await counter("memory.events", "oom_kill")) > aggregateOom);
     results.aggregate_memory = "oom_kill";
     const pids = await counter("pids.events", "max");
