@@ -29,7 +29,6 @@ import {
   INTENDED_GRANTS,
   issueInstallCode,
   JOBS_ROLE,
-  MailNotSentError,
   MIGRATOR_ROLE,
   mailAdapter,
   markAllNotificationsRead,
@@ -240,8 +239,6 @@ interface DeliverOptions extends EffectOptions {
   pool?: pg.Pool;
   /** Runs inside the driver's send, before it is recorded. */
   send?: (signal: AbortSignal | undefined) => Promise<void>;
-  /** The bound of one notification send. */
-  sendMs?: number;
 }
 
 /**
@@ -252,7 +249,7 @@ async function deliverNext(
   allowList: readonly string[] = ["luca@example.test"],
   options: DeliverOptions = {},
 ) {
-  const { pool = jobs, send, sendMs, ...hooks } = options;
+  const { pool = jobs, send, ...hooks } = options;
   const sent: { to: string; text: string }[] = [];
   const driver = {
     async send(mail: { to: string; text: string }, sending: { signal?: AbortSignal } = {}) {
@@ -261,10 +258,7 @@ async function deliverNext(
       return `message-${sent.length}`;
     },
   } as never;
-  const adapter = mailAdapter({ allowList: [...allowList] }, driver, links, {
-    appUrl: APP,
-    ...(sendMs === undefined ? {} : { sendMs }),
-  });
+  const adapter = mailAdapter({ allowList: [...allowList] }, driver, links, { appUrl: APP });
   const state = await deliverOneEffect(pool, company, "notifications-test", adapter, hooks);
   return { state, sent };
 }
@@ -915,7 +909,7 @@ describe("the check before an email", () => {
     await choose(luca, true, false);
   });
 
-  it("makes an opt-out saved while the email is being sent wait until the send ends", async () => {
+  it("makes an opt-out saved between the check and the hand-over to the driver wait for that hand-over", async () => {
     await queued("Durante l'invio");
     const paused = pause();
     const order: string[] = [];
@@ -943,7 +937,7 @@ describe("the check before an email", () => {
     expect(order).toEqual(["send", "saved"]);
   });
 
-  it("makes a change of access asked while the email is being sent wait until the send ends", async () => {
+  it("makes a change of access asked between the check and the hand-over to the driver wait for that hand-over", async () => {
     await queued("Revoca durante l'invio");
     const paused = pause();
     const order: string[] = [];
@@ -971,31 +965,83 @@ describe("the check before an email", () => {
     }
   });
 
-  it("bounds the send, so a save made meanwhile waits that long at most", async () => {
-    await queued("Server lento");
-    const entered = pause();
-    // A relay that never answers: the send ends only when the bound aborts it.
-    const delivering = deliverNext(undefined, {
-      sendMs: 600,
-      send: (signal) => {
-        void entered.hold();
-        return new Promise((_resolve, reject) => {
-          signal?.addEventListener("abort", () => reject(new MailNotSentError("data")), {
-            once: true,
-          });
-        });
-      },
-    });
-    await entered.reached;
-    const began = performance.now();
-    const saving = choose(luca, true, false);
-    expect(await within(saving, 150)).toBe("waiting");
-    await saving;
-    expect(performance.now() - began).toBeLessThan(5_000);
-    expect(await delivering).toEqual({ state: "failed", sent: [] });
-    expect(await readNotificationPreferences(business, company, luca)).toMatchObject({
-      kinds: [{ email: false }],
-    });
+  it("holds no lock during the SMTP exchange: two emails for Luca go at once while a task is written and a choice saved", async () => {
+    await queued("Primo invio");
+    await assign(owner, paolo, luca, "Secondo invio");
+    expect(await emails(luca)).toHaveLength(2);
+    // Two relays that answer only when the test lets them, as two workers.
+    const first = pause();
+    const second = pause();
+    const one = deliverNext(undefined, { send: first.hold });
+    await first.reached;
+    const two = deliverNext(undefined, { send: second.hold });
+    try {
+      // The second email reached its relay while the first one is still being sent.
+      expect(await within(second.reached, 3_000)).toBe("settled");
+      // A task written for Luca and a save of his choices answer meanwhile, at once.
+      const began = performance.now();
+      const writing = Promise.all([
+        assign(owner, paolo, luca, "Scritto durante gli invii"),
+        choose(luca, true, true, "it"),
+      ]);
+      expect(await within(writing, 2_000)).toBe("settled");
+      await writing;
+      expect(performance.now() - began).toBeLessThan(2_000);
+    } finally {
+      first.resume();
+      second.resume();
+    }
+    const delivered = await Promise.all([one, two]);
+    expect(delivered.map((result) => result.state)).toEqual(["sent", "sent"]);
+    expect(delivered.flatMap((result) => result.sent.map((mail) => mail.to))).toEqual([
+      "luca@example.test",
+      "luca@example.test",
+    ]);
+  });
+
+  it("waits 2 seconds at most for the person's lock before an email, then sends nothing", async () => {
+    await queued("Lucchetto occupato");
+    const holder = await database.connect("admin");
+    try {
+      await holder.query("begin");
+      await holder.query("select weft.notification_person_lock($1, $2)", [company, luca.id]);
+      const began = performance.now();
+      const delivering = deliverNext();
+      expect(await within(delivering, 6_000)).toBe("settled");
+      const waited = performance.now() - began;
+      expect(await delivering).toEqual({ state: "failed", sent: [] });
+      expect(waited).toBeGreaterThanOrEqual(1_900);
+      expect(waited).toBeLessThan(4_000);
+    } finally {
+      await holder.query("rollback");
+      await holder.end();
+    }
+    // Failed, never sent again.
+    expect(await deliverNext()).toEqual({ state: "none", sent: [] });
+  });
+
+  it("keeps a notification from retention from the check until the email is handed to the driver", async () => {
+    await queued("Scade durante il controllo");
+    await admin.query(
+      "update weft.notifications set created_at = now() - interval '91 days' where recipient = $1",
+      [luca.id],
+    );
+    const paused = pause();
+    const delivering = deliverNext(undefined, { afterPrepare: paused.hold });
+    try {
+      await paused.reached;
+      // Checked and about to be handed over: retention skips it.
+      await sweepNotifications(jobs, company);
+      expect(await stored(luca)).toHaveLength(1);
+    } finally {
+      paused.resume();
+    }
+    const { state, sent } = await delivering;
+    expect(state).toBe("sent");
+    expect(sent).toHaveLength(1);
+    // Handed over: now it goes.
+    await sweepNotifications(jobs, company);
+    expect(await stored(luca)).toEqual([]);
   });
 
   /** Claims the next effect for `who`, as the delivery's first step does. */
@@ -1098,6 +1144,55 @@ describe("open, merge and undo", () => {
     expect((await stored(luca))[0]?.read).toBe(false);
     await admin.query("update weft.activities set contact_id = $2 where id = $1", [task, paolo]);
     expect(await openNotification(business, company, luca, notice?.id)).toBe(paolo);
+  });
+
+  it("refuses an Open whose session closed while it waited for the task", async () => {
+    await reset(luca);
+    const task = await assign(owner, paolo, luca, "Sessione chiusa in attesa");
+    const [notice] = await stored(luca);
+    const again = await actor(luca.id);
+    const writer = await database.connect("admin");
+    try {
+      await writer.query("begin");
+      // A write holds the task's row, as a reassignment does.
+      await writer.query("select 1 from weft.activities where id = $1 for update", [task]);
+      const opening = openNotification(business, company, again, notice?.id).then(
+        (contact) => contact,
+        (error: unknown) => error,
+      );
+      expect(await within(opening)).toBe("waiting");
+      // Luca signs that session out while Open waits.
+      await admin.query("update weft_auth.sessions set expires_at = now() where token = $1", [
+        again.session,
+      ]);
+      await writer.query("commit");
+      expect(await opening).toMatchObject({ code: "42501" });
+    } finally {
+      await writer.end();
+    }
+    expect((await stored(luca))[0]?.read).toBe(false);
+  });
+
+  it("answers at once, as for a missing id, an Open of a notice the person no longer reads, while its task is locked", async () => {
+    await reset(luca);
+    const task = await assign(owner, paolo, luca, "Già invisibile");
+    const [notice] = await stored(luca);
+    await setPersonSites(business, company, owner, luca.id, [milano]);
+    const writer = await database.connect("admin");
+    try {
+      await writer.query("begin");
+      await writer.query("select 1 from weft.activities where id = $1 for update", [task]);
+      for (const id of [randomUUID(), notice?.id]) {
+        const opening = openNotification(business, company, luca, id);
+        expect(await within(opening)).toBe("settled");
+        expect(await opening).toBeNull();
+      }
+    } finally {
+      await writer.query("rollback");
+      await writer.end();
+      await setPersonSites(business, company, owner, luca.id, [torino]);
+    }
+    expect((await stored(luca))[0]?.read).toBe(false);
   });
 
   it("hides a notice while its contact is merged into one the person cannot read, and shows it again on the undo", async () => {

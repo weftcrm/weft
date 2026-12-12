@@ -157,8 +157,9 @@ create policy notification_emails_tenant on weft.notification_emails
 -- the worker makes before it sends all take it, so they happen one after the
 -- other: a choice saved while an assignment is being written waits for it,
 -- and the worker's check then sees the choice. The worker holds it, after
--- the team's lock shared, until the send it checked has ended, a bounded
--- time: a save made meanwhile waits.
+-- the team's lock shared, from its check until the email has been handed to
+-- the driver, never during the SMTP exchange: a save made meanwhile waits
+-- that long.
 create function weft.notification_person_lock(p_company uuid, p_person uuid) returns void
   language plpgsql volatile set search_path = ''
   as $$
@@ -450,11 +451,13 @@ revoke all on function weft.notification_entry(uuid) from public;
 -- Opens one of the person's notifications (a POST): marks it read and
 -- answers the contact of its task. A notification that is not the person's,
 -- a missing one and one that no longer holds all answer null and change
--- nothing. The task's row is locked first, as a merge, a reassignment and a
--- removal lock it when they change it, so none of them commits in between;
--- then one statement checks that the notification holds, marks it read and
--- reads the contact, all in the same snapshot: the contact answered is the
--- one the check found readable.
+-- nothing, at once: the first read already asks whether it holds, so one
+-- that does not never waits for its task. Then the task's row is locked, as a
+-- merge, a reassignment and a removal lock it when they change it, so none of
+-- them commits in between; then one statement checks the session again (it
+-- may have closed while Open waited: that is 42501), checks that the
+-- notification still holds, marks it read and reads the contact, all in the
+-- same snapshot: the contact answered is the one the check found readable.
 create function weft.notification_open(p_id uuid) returns uuid
   language plpgsql volatile security definer set search_path = ''
   as $$
@@ -465,7 +468,8 @@ create function weft.notification_open(p_id uuid) returns uuid
     contact pg_catalog.uuid;
   begin
     select n.subject_id into subject from weft.notifications n
-     where n.company_id = company and n.recipient = person and n.id = p_id;
+     where n.company_id = company and n.recipient = person and n.id = p_id
+       and weft.notification_visible(person, n);
     if not found then
       return null;
     end if;
@@ -475,7 +479,8 @@ create function weft.notification_open(p_id uuid) returns uuid
     update weft.notifications n
        set read_at = coalesce(n.read_at, pg_catalog.statement_timestamp())
       from weft.activities a
-     where n.company_id = company and n.recipient = person and n.id = p_id
+     where weft.require_full_person() = person
+       and n.company_id = company and n.recipient = person and n.id = p_id
        and a.company_id = company and a.id = n.subject_id
        and weft.notification_visible(person, n)
     returning a.contact_id into contact;
@@ -587,23 +592,30 @@ revoke all on function weft.notification_preferences_set(text, boolean, boolean,
 -- For the worker, as it prepares the email of an effect it holds: the
 -- address, the language and the notification to link to, or no row when
 -- nothing may be sent. The worker asks it on its own delivery connection, in
--- a transaction it keeps open until the driver's send has ended, so the
--- person's lock taken here holds until that end. It answers only for the
--- claim that holds the effect now, as the fencing of S04 checks it (sending,
--- this lease owner and claim token, the lease not expired), for an effect
--- queued with a notification (weft.notification_emails) and the payload
--- weft.notify_task_assigned writes, and only when, now: the notification
--- exists and was emailed, its recipient is active, still the assignee and
--- able to read the task, and still has email on. Two locks are taken before
--- that check, in this order: the team's lock, shared (every change of the
--- team, of a record or of a task takes it alone, weft.lock_team through
--- weft.team_effect), then the person's lock (a save of the choices takes it).
--- The check is one statement, so it reads one snapshot taken after both: a
--- save of the choices or a change of access confirmed before it is seen, and
--- one asked after it waits until the send has ended, then applies.
+-- a transaction it keeps open until the email has been handed to the driver
+-- (not until the SMTP exchange ends), so the locks taken here hold until
+-- that hand-over. It answers only for the claim that holds the effect now,
+-- as the fencing of S04 checks it (sending, this lease owner and claim
+-- token, the lease not expired), for an effect queued with a notification
+-- (weft.notification_emails) and the payload weft.notify_task_assigned
+-- writes, and only when, now: the notification exists and was emailed, its
+-- recipient is active, still the assignee and able to read the task, and
+-- still has email on. Two locks are taken before that check, in this order:
+-- the team's lock, shared (every change of the team, of a record or of a
+-- task takes it alone, weft.lock_team through weft.team_effect), then the
+-- person's lock (a save of the choices takes it). The check is one
+-- statement, so it reads one snapshot taken after both, and it locks the
+-- notification's row and its link (key share), so retention, which skips a
+-- locked row, cannot remove them before the hand-over: a save of the choices
+-- or a change of access confirmed before it is seen, and one asked after it
+-- waits for the hand-over, then applies. Each lock is waited for 2 seconds at
+-- most (lock_timeout): past that the question fails with 55P03 and the
+-- worker sends nothing. A write of the company waits for a delivery the
+-- length of one check and one hand-over at most, never for the SMTP
+-- exchange, however many emails are being delivered for one person.
 create function weft.notification_mail_target(p_effect uuid, p_owner text, p_claim_token uuid)
   returns table (address text, locale text, notification uuid)
-  language plpgsql volatile security definer set search_path = ''
+  language plpgsql volatile security definer set search_path = '' set lock_timeout = '2s'
   as $$
   declare
     company pg_catalog.uuid := weft.require_company();
@@ -637,7 +649,8 @@ create function weft.notification_mail_target(p_effect uuid, p_owner text, p_cla
          and e.payload = pg_catalog.jsonb_build_object(
            'kind', 'mail', 'template', 'notification', 'event', n.kind)
          and coalesce(c.email, false)
-         and weft.notification_visible(n.recipient, n);
+         and weft.notification_visible(n.recipient, n)
+         for key share of n, m;
   end
   $$;
 revoke all on function weft.notification_mail_target(uuid, text, uuid) from public;
@@ -645,9 +658,12 @@ revoke all on function weft.notification_mail_target(uuid, text, uuid) from publ
 -- Retention for the jobs pass and the retain command: read notifications past
 -- their read window and any notification past its age, a bounded batch at a
 -- time, oldest first, and the hourly email counts older than an hour. A row
--- another transaction holds is skipped, never waited for. A removed
--- notification takes the link to its email with it, so an email still
--- queued for it is never sent. Answers the notifications removed.
+-- another transaction holds is skipped, never waited for: the worker's check
+-- before an email holds its notification's row until the email has been
+-- handed to the driver, so retention removes it only before that check (and
+-- then nothing is sent) or after the hand-over. A removed notification takes
+-- the link to its email with it, so an email still queued for it is never
+-- sent. Answers the notifications removed.
 create function weft.sweep_notifications() returns integer
   language plpgsql volatile security definer set search_path = ''
   as $$

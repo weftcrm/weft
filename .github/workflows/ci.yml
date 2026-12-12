@@ -513,10 +513,19 @@ jobs:
           OVER_EARLIER: ${{ matrix.over_earlier }}
         run: |
           set -euo pipefail
+          if [ "$OVER_EARLIER" = true ]; then
+            # When the S23 retain container ends, as the daemon reports it.
+            sudo docker events --filter "container=$(cat "$RUNNER_TEMP/s23-retain.txt")" \
+              --filter event=die --format '{{.TimeNano}}' >"$RUNNER_TEMP/s23-retain-died.txt" &
+            watching=$!
+            sleep 1
+          fi
           sudo WEFT_HOME="$WEFT_HOME" WEFT_SITE_ADDRESS="$WEFT_SITE_ADDRESS" WEFT_EDGE_TLS="$WEFT_EDGE_TLS" \
             WEFT_COMPOSE_EXTRA="$GITHUB_WORKSPACE/deploy/test-server/compose.ci.yaml" \
             deploy/test-server/install.sh 2>&1 | tee "$RUNNER_TEMP/install.txt"
           if [ "$OVER_EARLIER" = true ]; then
+            sudo kill "$watching" || true
+            wait "$watching" || true
             # It upgraded the S23 install: its retain, the one process that
             # connects as weft_jobs without mail, stopped before the
             # migrations, and runs again, a new container of this image, after
@@ -528,6 +537,14 @@ jobs:
             now="$(compose ps --quiet --status running retain)"
             test -n "$now"
             test "$now" != "$(cat "$RUNNER_TEMP/s23-retain.txt")"
+            # The S23 retain ended before migration 0028 was applied, not when
+            # the last step replaced it.
+            died="$(head -n 1 "$RUNNER_TEMP/s23-retain-died.txt")"
+            test -n "$died"
+            applied="$(compose exec -T db psql -U postgres -d weft -v ON_ERROR_STOP=1 -Atqc \
+              "select (extract(epoch from applied_at) * 1000000000)::bigint from weft_meta.schema_migrations where version = 28")"
+            echo "S23 retain ended at $died, migration 0028 applied at $applied (ns)"
+            test "$died" -lt "$applied"
           else
             # A clean install on an empty instance: no earlier database.
             if grep -qE "before migration 0014|not provisioned by an earlier run" "$RUNNER_TEMP/install.txt"; then

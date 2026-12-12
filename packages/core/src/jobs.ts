@@ -587,9 +587,10 @@ function readDelivery(answer: unknown): EffectDelivery | undefined {
  *    given closes that window.
  *    The adapter may ask the database through the gate ({@link EffectGate}), on
  *    this same connection, with the claim: that transaction stays open, its locks
- *    held, until the started request has ended (bounded by the lease and the
- *    provider's own timeouts), and is then rolled back, before the outcome is
- *    written.
+ *    held, until the request has been started (handed to the provider), and is
+ *    then rolled back while the request runs, before the outcome is written. So
+ *    what the gate checked holds up to the start, and nothing waits on the
+ *    provider's answer.
  * 5. The request's signal aborts when the connection fails or the lease ends. Its
  *    receipt, its proof that nothing left, or its throw is written on the same
  *    connection: sent, failed, or unknown. A plan of `{ failed: true }` is written
@@ -757,17 +758,34 @@ export async function deliverOneEffect(
         await endGate();
         return await abandon(row);
       }
-      // The provider is entered here, once.
+      // The provider is entered here, once. Its answer is read when it comes,
+      // so a throw is never left unhandled while the gate ends.
+      let answer: Promise<EffectDelivery | undefined>;
       try {
-        delivery = readDelivery(await Reflect.apply(step, plan, [window]));
+        answer = Promise.resolve(Reflect.apply(step, plan, [window])).then(
+          (reply) => readDelivery(reply),
+          () => undefined,
+        );
       } catch {
-        delivery = undefined;
+        answer = Promise.resolve(undefined);
       }
-      // The lock may have ended with the session: whatever the provider did
-      // stays ambiguous, and no other connection writes it.
-      if (held.signal.aborted) return "sending";
+      answer = answer.catch(() => undefined);
+      // The request is in the provider's hands: what the gate checked held up
+      // to here, and its locks end now, while the request runs.
+      let ended: unknown;
+      try {
+        await endGate();
+      } catch (error) {
+        ended = error;
+        discard ??= error;
+      }
+      delivery = await answer;
+      // The lock may have ended with the session, or the gate could not end:
+      // whatever the provider did stays ambiguous, and no other connection
+      // writes it. The row stays sending, then unknown.
+      if (held.signal.aborted || ended !== undefined) return "sending";
     }
-    // The checks made through the gate held until here: the request has ended.
+    // A plan that sends nothing: the gate ends here.
     try {
       await endGate();
     } catch (error) {

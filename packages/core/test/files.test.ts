@@ -319,9 +319,9 @@ it("file retention starts without mail settings", async () => {
   const stop = install.indexOf("for service in work retain");
   expect(stop).toBeGreaterThan(install.indexOf("migrate --through=24"));
   expect(stop).toBeLessThan(install.lastIndexOf("node src/cli.ts migrate"));
-  expect(install.indexOf('stop "$service"', stop)).toBeLessThan(
-    install.lastIndexOf("node src/cli.ts migrate"),
-  );
+  const command = install.indexOf('compose --profile mail stop "$service"', stop);
+  expect(command).toBeGreaterThan(stop);
+  expect(command).toBeLessThan(install.lastIndexOf("node src/cli.ts migrate"));
   const installed = await readFile(
     new URL("../../../apps/web/test/install/check-installed.ts", import.meta.url),
     "utf8",

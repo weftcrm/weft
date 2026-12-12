@@ -20,7 +20,7 @@ import { FormError, Select } from "../../ui/input";
 import { Room } from "../../ui/room";
 import { viewer } from "../contacts/read";
 import { markAllReadAction, savePreferencesAction } from "./actions";
-import { NotificationItem } from "./entry";
+import { NotificationList } from "./entry";
 import { readNotificationsFor } from "./read";
 
 export const dynamic = "force-dynamic";
@@ -74,23 +74,17 @@ export default async function NotificationsPage({
             {view.page.rows.length === 0 ? (
               <p className="room__text">{t("notifications.empty")}</p>
             ) : (
-              <ul className="notifications">
-                {view.page.rows.map((entry) => (
-                  <NotificationItem
-                    key={entry.id}
-                    entry={entry}
-                    t={t}
-                    markRead
-                    when={
-                      new Intl.DateTimeFormat(locale, {
-                        dateStyle: "medium",
-                        timeStyle: "short",
-                        timeZone: view.page.timeZone,
-                      })
-                    }
-                  />
-                ))}
-              </ul>
+              <NotificationList
+                rows={view.page.rows}
+                t={t}
+                when={
+                  new Intl.DateTimeFormat(locale, {
+                    dateStyle: "medium",
+                    timeStyle: "short",
+                    timeZone: view.page.timeZone,
+                  })
+                }
+              />
             )}
             {view.page.next === null ? null : (
               <a href={`${NOTIFICATIONS_PATH}?after=${view.page.next}`}>

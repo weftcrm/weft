@@ -294,7 +294,6 @@ export {
   isNotificationPayload,
   mailAdapter,
   mailOfEffect,
-  NOTIFICATION_SEND_MS,
   type NotificationMailSource,
   notificationLink,
 } from "./mail/effects.ts";

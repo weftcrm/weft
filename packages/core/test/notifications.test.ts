@@ -9,12 +9,10 @@ import {
   type EffectGate,
   isNotificationLocale,
   isNotificationPayload,
-  MailNotSentError,
   mailAdapter,
   mailOfEffect,
   mailSetup,
   NOTIFICATION_LIMITS,
-  NOTIFICATION_SEND_MS,
   NotificationInputError,
   notificationId,
   notificationLink,
@@ -239,30 +237,26 @@ describe("the notification email", () => {
     });
   });
 
-  it("bounds the send of a notification email, during which the recipient's lock is held", async () => {
-    expect(NOTIFICATION_SEND_MS).toBeLessThan(10_000);
-    // A relay that never answers: the send is aborted at the bound, nothing accepted.
-    const stuck = {
-      send(_mail: unknown, options: { signal?: AbortSignal } = {}) {
-        return new Promise<string>((_resolve, reject) => {
-          options.signal?.addEventListener("abort", () => reject(new MailNotSentError("data")), {
-            once: true,
-          });
-        });
+  it("sends a notification email under the delivery's own signal, with no bound of its own: no lock waits on the SMTP exchange", async () => {
+    const given: (AbortSignal | undefined)[] = [];
+    const recording = {
+      async send(_mail: unknown, options: { signal?: AbortSignal } = {}) {
+        given.push(options.signal);
+        return "message-1";
       },
     } as never;
-    const adapter = mailAdapter(settings, stuck, links, {
+    const adapter = mailAdapter(settings, recording, links, {
       appUrl: "https://weft.example.test",
-      sendMs: 50,
     });
     const plan = await adapter(
       effect(),
       window(),
       gateOf(async () => [{ address: "luca@example.test", locale: "it", notification: id }]),
     );
-    const began = performance.now();
-    expect("start" in plan && (await plan.start(window()))).toEqual({ failed: true });
-    expect(performance.now() - began).toBeLessThan(2_000);
+    const started = window();
+    expect("start" in plan && (await plan.start(started))).toEqual({ messageId: "message-1" });
+    expect(given).toEqual([started.signal]);
+    expect(given[0]).toBe(started.signal);
   });
 
   it("fails, in a worker without the app's address, the notification email without connecting", async () => {

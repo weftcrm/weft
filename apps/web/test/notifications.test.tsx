@@ -7,7 +7,7 @@ import { type NotificationEntry, NotificationInputError, readAppOrigin } from "@
 import { NextRequest } from "next/server";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { NotificationItem } from "../app/notifications/entry";
+import { NotificationItem, NotificationList } from "../app/notifications/entry";
 import { translator } from "../i18n/translate";
 import {
   afterSignIn,
@@ -219,5 +219,36 @@ describe("a row of the bell", () => {
       </ul>,
     );
     expect(hidden).toContain("Contatto: nome non visibile");
+  });
+
+  it("numbers the rows of the list that share every word: two tasks of one title, contact and minute", () => {
+    const twin: NotificationEntry = {
+      ...entry,
+      id: "4a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+      createdAt: "2030-05-08T08:00:40.000Z",
+    };
+    const minute = new Intl.DateTimeFormat("it", {
+      dateStyle: "medium",
+      timeStyle: "short",
+      timeZone: "Europe/Rome",
+    });
+    expect(minute.format(new Date(twin.createdAt))).toBe(minute.format(new Date(entry.createdAt)));
+    const html = renderToStaticMarkup(
+      <NotificationList rows={[entry, twin]} t={translator("it")} when={minute} />,
+    );
+    for (const action of ["Apri", "Segna come letta"]) {
+      const names = [
+        ...html.matchAll(new RegExp(`${action}<span class="shell__hidden">([^<]*)</span>`, "g")),
+      ].map((match) => match[1]);
+      expect(names).toHaveLength(2);
+      expect(new Set(names).size).toBe(2);
+      expect(names[0]).toMatch(/ – 1 di 2 uguali$/);
+      expect(names[1]).toMatch(/ – 2 di 2 uguali$/);
+    }
+    // A row whose name is its own gets no number.
+    const alone = renderToStaticMarkup(
+      <NotificationList rows={[entry]} t={translator("it")} when={minute} />,
+    );
+    expect(alone).not.toContain("uguali");
   });
 });

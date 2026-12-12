@@ -621,6 +621,7 @@
   "notifications.taskAssigned": "{actor} assigned you a task: {title}",
   "notifications.someone": "Someone",
   "notifications.onContact": "Contact: {contact}",
+  "notifications.alike": "{number} of {count} alike",
   "notifications.hiddenName": "name not shown",
   "notifications.gone": "This notification is no longer available.",
   "notifications.new": "New",

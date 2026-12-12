@@ -336,12 +336,14 @@ export async function sweepNotifications(pool: pg.Pool, companyId: string): Prom
  * The worker's question, for the notification email of the effect it holds:
  * weft.notification_mail_target, granted to the jobs role only, asked through
  * the delivery's gate, so on the delivery's own connection, with its claim,
- * in the transaction the delivery keeps open until the send has ended. It
- * answers only while that claim holds, and only when the effect was queued
- * for a notification that still exists, whose recipient is active, still the
- * assignee, still reads the task and still has email on. The person's lock it
- * takes holds until the send has ended: a choice saved, or an access taken
- * away, before the answer counts, and one made after it waits for that end.
+ * in the transaction the delivery keeps open until the mail has been handed
+ * to the driver. It answers only while that claim holds, and only when the
+ * effect was queued for a notification that still exists, whose recipient is
+ * active, still the assignee, still reads the task and still has email on.
+ * The locks it takes hold until that hand-over: a choice saved, or an access
+ * taken away, before the answer counts, and one made after it waits for the
+ * hand-over, never for the SMTP exchange. It waits 2 seconds at most for its
+ * locks; past that the question fails, and nothing is sent.
  */
 export async function readNotificationMailTarget(
   gate: EffectGate,
