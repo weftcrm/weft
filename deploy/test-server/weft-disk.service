@@ -9,5 +9,6 @@ Requires=docker.service
 
 [Service]
 Type=oneshot
+TimeoutStartSec=45s
 Environment=WEFT_HOME=@WEFT_HOME@
 ExecStart=@WEFT_HOME@/weft-disk.sh measure

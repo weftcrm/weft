@@ -334,30 +334,46 @@ else
   rm -f "$WEFT_HOME/compose.override.yaml"
 fi
 
-# 5. Keep measurements out of the transient build and prune window. Both
-# scripts lock the directory itself, so no lock file can outlive a failed run.
+# 5. The builder lock lets measurements continue during a long build. The
+# disk lock covers only builder setup, publishing the final image and pruning.
+install -d -m 700 "$BUILDX_DIR"
 (
-  flock --exclusive 9
-  if [ -n "$legacy_image" ] && [ ! -f "$LEGACY_IMAGE_FILE" ]; then
-    printf '%s\n' "$legacy_image" >"$LEGACY_IMAGE_FILE"
-  fi
-  install -d -m 700 "$BUILDX_DIR"
-  if buildx inspect "$BUILDER" >/dev/null 2>&1; then
-    current_builder_image="$(docker container inspect --format '{{.Config.Image}}' "$BUILDER_CONTAINER" 2>/dev/null || true)"
-    if [ "$current_builder_image" != "$BUILDKIT_IMAGE" ]; then
-      buildx rm --keep-state "$BUILDER" >/dev/null
+  flock --exclusive --timeout 15 8 || fail "could not lock the Weft builder"
+  archive="$WEFT_HOME/.weft-app-upgrade.tar"
+  rm -f -- "$archive"
+  trap 'rm -f -- "$archive"' EXIT
+  (
+    flock --exclusive --timeout 15 9 || fail "could not lock the disk budget"
+    if [ -n "$legacy_image" ] && [ ! -f "$LEGACY_IMAGE_FILE" ]; then
+      printf '%s\n' "$legacy_image" >"$LEGACY_IMAGE_FILE"
     fi
-  fi
-  if ! buildx inspect "$BUILDER" >/dev/null 2>&1; then
-    buildx create --name "$BUILDER" --driver docker-container --driver-opt "image=$BUILDKIT_IMAGE" \
-      unix:///var/run/docker.sock >/dev/null
-  fi
+    if buildx inspect "$BUILDER" >/dev/null 2>&1; then
+      current_builder_image="$(docker container inspect --format '{{.Config.Image}}' "$BUILDER_CONTAINER" 2>/dev/null || true)"
+      if [ "$current_builder_image" != "$BUILDKIT_IMAGE" ]; then
+        previous_builder_id="$(docker container inspect --format '{{.Image}}' "$BUILDER_CONTAINER" 2>/dev/null || true)"
+        buildx rm --keep-state "$BUILDER" >/dev/null
+        if [[ "$previous_builder_id" =~ ^sha256:[a-f0-9]{64}$ ]] &&
+          [ -z "$(docker ps --all --quiet --filter "ancestor=$previous_builder_id")" ]; then
+          docker image rm --no-prune "$previous_builder_id" >/dev/null 2>&1 || true
+        fi
+      fi
+    fi
+    if ! buildx inspect "$BUILDER" >/dev/null 2>&1; then
+      buildx create --name "$BUILDER" --driver docker-container --driver-opt "image=$BUILDKIT_IMAGE" \
+        unix:///var/run/docker.sock >/dev/null
+    fi
+  ) 9<"$WEFT_HOME"
   say "building $IMAGE"
-  buildx build --builder "$BUILDER" --load --file "$here/Dockerfile" \
+  buildx build --builder "$BUILDER" --output "type=docker,dest=$archive" --file "$here/Dockerfile" \
     --label "$IMAGE_LABEL" --tag "$IMAGE" "$repo"
-  buildx prune --builder "$BUILDER" --all --force >/dev/null
-  clean_app_images
-) 9<"$WEFT_HOME"
+  (
+    flock --exclusive --timeout 15 9 || fail "could not lock the disk budget"
+    timeout --kill-after=5s 120s docker load --input "$archive" >/dev/null
+    BUILDX_CONFIG="$BUILDX_DIR" timeout --kill-after=5s 120s docker buildx prune \
+      --builder "$BUILDER" --all --force >/dev/null
+    clean_app_images
+  ) 9<"$WEFT_HOME"
+) 8<"$BUILDX_DIR"
 
 # 6. The database, its roles and their passwords, the migrations, the fixture.
 compose up --detach --wait db

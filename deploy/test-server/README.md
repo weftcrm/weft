@@ -125,7 +125,9 @@ sudo deploy/test-server/install.sh
 
 The install keeps the settings and the data, rebuilds the app, and applies the new migrations. It refuses to start when the disk has less free space than the cap in force: 5 GB, or the larger cap the owner authorised. It reads that cap from the running database: when the server has an instance (a `weft.env` or a database volume) whose database does not run or does not answer, the install refuses and asks to start the database first, rather than assume 5 GB.
 
-The images of PostgreSQL, Caddy, Node.js and BuildKit are pinned by version and digest in `compose.yaml`, `Dockerfile` and `install.sh`. A changed BuildKit pin recreates the dedicated builder and preserves its state volume. To move a pin, take the new tag's digest from Docker Hub, change it in the file, and run the install again. The images count in the disk cap: check their size (`sudo docker system df`).
+The images of PostgreSQL, Caddy, Node.js and BuildKit are pinned by version and digest in `compose.yaml`, `Dockerfile` and `install.sh`. A changed BuildKit pin recreates the dedicated builder, preserves its state volume and removes the former image when Docker can remove it without affecting another container. To move a pin, take the new tag's digest from Docker Hub, change it in the file, and run the install again. The images count in the disk cap: check their size (`sudo docker system df`).
+
+During a long upgrade build, the disk timer keeps measuring the running instance and carries forward the last build-cache charge. The installer stores the candidate in a temporary archive, then takes the disk lock to publish the image and prune the cache. The full measurement resumes after publication. `measure --wait` stops waiting after 15 seconds.
 
 ## Stop, start, remove
 
