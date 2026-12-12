@@ -242,6 +242,11 @@ matching `plugins/<name>/release/` directories with the app. A deployment that
 keeps these folders elsewhere can set `WEFT_OFFICIAL_PLUGIN_ROOT` to their
 absolute parent plugins directory.
 
+Set `WEFT_JOBS_DATABASE_URL` on the web process so its plugin verifier can
+read the active official card and report a failed check. The migrator
+refreshes the database allow-list from the compiled release. The sign-in
+connection has no access to these operations.
+
 On an engineering host that runs S29, set `WEFT_PLUGIN_ARTEFACT_STORE` to
 the runner's existing absolute artefact store to share it with the app.
 An app without a configured store uses a private temporary directory for

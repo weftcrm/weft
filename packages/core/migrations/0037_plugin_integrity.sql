@@ -1,4 +1,12 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
+-- Refreshed by the migrator from the compiled release. Runtime roles cannot
+-- write this allow-list, even when they can report a verdict.
+create table weft_meta.official_plugins (
+  plugin_id text not null,
+  publisher text not null,
+  primary key (plugin_id, publisher)
+);
+
 alter table weft.plugins add column integrity_failed boolean not null default false;
 
 create function weft.clear_plugin_integrity_failure() returns trigger
@@ -66,6 +74,9 @@ create function weft.plugin_integrity_refuse(p_id text, p_publisher text, p_bad_
     person uuid := weft.plugin_manager();
     target uuid;
   begin
+    if not exists (
+      select from weft_meta.official_plugins p where p.plugin_id = p_id and p.publisher = p_publisher
+    ) then return 'missing'; end if;
     select p.id into target from weft.plugins p
       where p.plugin_id = p_id and p.manifest->>'publisher' = p_publisher
       for update;
@@ -88,9 +99,12 @@ create function weft.plugin_integrity_live(p_id text, p_publisher text)
   as $$
     select p.manifest, p.context_revision from weft.plugins p
      where p.plugin_id = p_id and p.manifest->>'publisher' = p_publisher and p.state = 'enabled'
+       and exists (
+         select from weft_meta.official_plugins r where r.plugin_id = p_id and r.publisher = p_publisher
+       )
   $$;
 revoke all on function weft.plugin_integrity_live(text, text) from public;
-grant execute on function weft.plugin_integrity_live(text, text) to weft_runtime, weft_jobs;
+grant execute on function weft.plugin_integrity_live(text, text) to weft_jobs;
 
 -- A load can be initiated by any viewer or by the dispatcher. Only the
 -- trusted host records the verdict, conditional on the enablement it read.
@@ -100,6 +114,9 @@ create function weft.plugin_integrity_quarantine(p_id text, p_publisher text, p_
   declare
     target uuid;
   begin
+    if not exists (
+      select from weft_meta.official_plugins p where p.plugin_id = p_id and p.publisher = p_publisher
+    ) then return; end if;
     perform weft.lock_team(weft.require_company());
     select p.id into target from weft.plugins p
       where p.plugin_id = p_id and p.manifest->>'publisher' = p_publisher
@@ -112,7 +129,7 @@ create function weft.plugin_integrity_quarantine(p_id text, p_publisher text, p_
   $$;
 revoke all on function weft.plugin_integrity_quarantine(text, text, uuid) from public;
 grant execute on function weft.plugin_integrity_quarantine(text, text, uuid)
-  to weft_runtime, weft_jobs;
+  to weft_jobs;
 
 create function weft.plugin_integrity_failures() returns setof text
   language plpgsql stable security definer set search_path = ''

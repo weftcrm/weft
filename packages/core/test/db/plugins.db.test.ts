@@ -1495,7 +1495,7 @@ it("audits the official refusal and disables an altered load without removing da
   const install = () => installOfficialPlugin(business, other, otherOwner, id);
   const change = (operation: "enable" | "disable") =>
     changePlugin(business, other, otherOwner, operation, id);
-  const load = () => loadOfficialPlugin(runtime, other, id, saluti.publisher);
+  const load = () => loadOfficialPlugin(jobs, other, id, saluti.publisher);
   vi.stubEnv("WEFT_OFFICIAL_PLUGIN_ROOT", directory);
   try {
     await writeFile(manifest, altered);
@@ -1525,11 +1525,23 @@ it("audits the official refusal and disables an altered load without removing da
     expect(await installPlugin(business, other, otherOwner, altered)).toEqual({
       answer: "install_conflict",
     });
-    const stale = await load();
-    expect(stale).toMatchObject({ answer: "verified", manifest: { id } });
+    expect(await load()).toMatchObject({ answer: "verified", manifest: { id } });
+    const revision = (
+      await admin.query<{ context_revision: string }>(
+        "select context_revision from weft.plugins where id = $1",
+        [target],
+      )
+    ).rows[0]?.context_revision;
+    expect(revision).toBeDefined();
     expect(await change("disable")).toEqual({ answer: "disabled" });
     expect(await change("enable")).toEqual({ answer: "enabled" });
-    if (stale?.answer === "verified") await stale.quarantine();
+    await withCompany(jobs, other, (client) =>
+      client.query("select weft.plugin_integrity_quarantine($1,$2,$3)", [
+        id,
+        saluti.publisher,
+        revision,
+      ]),
+    );
     expect(await listPluginIntegrityFailures(business, other, otherOwner)).toEqual([]);
     await withCompany(jobs, other, (client) =>
       client.query("select weft.plugin_job_queue($1, 'daily_greeting')", [id]),
@@ -1600,7 +1612,7 @@ it("restores a previous official card through retention without reporting tamper
     "insert into weft.plugin_data (company_id, plugin, resource, record_key, label, value) values ($1,$2,'saluti.greeting','hello','Ciao','{}')",
     [tenant, target],
   );
-  expect(await loadOfficialPlugin(runtime, tenant, id, saluti.publisher)).toEqual({
+  expect(await loadOfficialPlugin(jobs, tenant, id, saluti.publisher)).toEqual({
     answer: "release_mismatch",
   });
   expect(await install()).toEqual({ answer: "release_mismatch" });
@@ -1612,7 +1624,7 @@ it("restores a previous official card through retention without reporting tamper
   expect(await change("enable")).toEqual({ answer: "release_mismatch" });
   expect(await change("uninstall")).toEqual({ answer: "uninstalled" });
   expect(await install()).toEqual({ answer: "restored" });
-  expect(await loadOfficialPlugin(runtime, tenant, id, saluti.publisher)).toMatchObject({
+  expect(await loadOfficialPlugin(jobs, tenant, id, saluti.publisher)).toMatchObject({
     answer: "verified",
     manifest: { version: "1.1.0" },
   });
@@ -1634,7 +1646,7 @@ it("keeps an official installation enabled when verification is unavailable", as
   const stage = join(directory, "not-a-directory");
   await writeFile(stage, "");
   const install = () => installOfficialPlugin(business, other, otherOwner, id);
-  const load = () => loadOfficialPlugin(runtime, other, id, saluti.publisher);
+  const load = () => loadOfficialPlugin(jobs, other, id, saluti.publisher);
   const state = () => listPlugins(business, other, otherOwner);
   const audit = () =>
     admin.query(
@@ -1669,4 +1681,66 @@ it("keeps an official installation enabled when verification is unavailable", as
     vi.unstubAllEnvs();
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+it("lets only the verifying role quarantine a compiled official identity", async () => {
+  const generic = "com.example.integrity-control";
+  expect(
+    await installPlugin(business, other, otherOwner, JSON.stringify({ ...saluti, id: generic })),
+  ).toEqual({ answer: "installed" });
+  const revision = (
+    await admin.query<{ context_revision: string }>(
+      "select context_revision from weft.plugins where company_id = $1 and plugin_id = $2",
+      [other, generic],
+    )
+  ).rows[0]?.context_revision;
+  expect(revision).toBeDefined();
+  await expect(
+    withCompany(runtime, other, (client) =>
+      client.query("select * from weft.plugin_integrity_live($1,$2)", [id, saluti.publisher]),
+    ),
+  ).rejects.toMatchObject({ code: "42501" });
+  await expect(
+    withCompany(runtime, other, (client) =>
+      client.query("select weft.plugin_integrity_quarantine($1,$2,$3)", [
+        id,
+        saluti.publisher,
+        revision,
+      ]),
+    ),
+  ).rejects.toMatchObject({ code: "42501" });
+  await expect(
+    withCompany(jobs, other, (client) =>
+      client.query("insert into weft_meta.official_plugins values ($1,$2)", [
+        generic,
+        saluti.publisher,
+      ]),
+    ),
+  ).rejects.toMatchObject({ code: "42501" });
+  await withCompany(jobs, other, async (client) => {
+    expect(
+      (
+        await client.query("select * from weft.plugin_integrity_live($1,$2)", [
+          generic,
+          saluti.publisher,
+        ])
+      ).rows,
+    ).toEqual([]);
+    await client.query("select weft.plugin_integrity_quarantine($1,$2,$3)", [
+      generic,
+      saluti.publisher,
+      revision,
+    ]);
+  });
+  expect(
+    (
+      await admin.query(
+        "select state, integrity_failed from weft.plugins where context_revision = $1",
+        [revision],
+      )
+    ).rows,
+  ).toEqual([{ state: "enabled", integrity_failed: false }]);
+  expect(await loadOfficialPlugin(jobs, other, id, saluti.publisher)).toMatchObject({
+    answer: "verified",
+  });
 });

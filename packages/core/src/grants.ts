@@ -21,10 +21,7 @@ const READ_MIGRATIONS = [
 
 export const PLUGIN_GRANTS: Readonly<Record<string, readonly string[]>> = {
   [INDEXER_ROLE]: [],
-  [RUNTIME_ROLE]: [
-    "function weft.plugin_integrity_live(p_id text, p_publisher text): EXECUTE",
-    "function weft.plugin_integrity_quarantine(p_id text, p_publisher text, p_revision uuid): EXECUTE",
-  ],
+  [RUNTIME_ROLE]: [],
   [JOBS_ROLE]: [
     "function weft.plugin_job_queue(p_plugin_id text, p_job_key text): EXECUTE",
     "function weft.sweep_plugins(): EXECUTE",

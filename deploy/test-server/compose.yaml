@@ -47,6 +47,7 @@ services:
     environment:
       WEFT_DATABASE_URL: postgres://weft_runtime:${WEFT_RUNTIME_PASSWORD:?set in weft.env}@db:5432/weft
       WEFT_BUSINESS_DATABASE_URL: postgres://weft_business:${WEFT_BUSINESS_PASSWORD:?set in weft.env}@db:5432/weft
+      WEFT_JOBS_DATABASE_URL: postgres://weft_jobs:${WEFT_JOBS_PASSWORD:?set in weft.env}@db:5432/weft
       WEFT_COMPANY_ID: ${WEFT_COMPANY_ID:?set in weft.env}
       WEFT_AUTH_SECRET: ${WEFT_AUTH_SECRET:?set in weft.env}
       WEFT_BASE_URL: https://${WEFT_SITE_ADDRESS:?set in weft.env}

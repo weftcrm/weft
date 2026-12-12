@@ -12,7 +12,7 @@ import {
 } from "@weft/core";
 import { checkManifestView, isPluginId } from "@weft/plugin-manifest";
 import { instanceCompanyId } from "../../../../lib/company";
-import { businessPool, runtimePool } from "../../../../lib/database";
+import { businessPool, pluginHostPool } from "../../../../lib/database";
 import { logEvent } from "../../../../lib/log";
 import { SALUTI } from "../../../../lib/saluti";
 import { canReadContactFor, viewer } from "../../read";
@@ -24,10 +24,10 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
   try {
     const person = await viewer();
     const pool = businessPool();
-    const host = runtimePool();
+    const host = pluginHostPool();
     const company = instanceCompanyId();
     const { id } = await params;
-    if (!person || !pool || !host || !company || !(await canReadContactFor(person, id))) {
+    if (!person || !pool || !company || !(await canReadContactFor(person, id))) {
       return Response.json([], { status: 404, headers: cacheHeaders });
     }
 

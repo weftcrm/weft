@@ -16,6 +16,7 @@ import {
   copyOfficialPlugin,
   INTEGRITY_REFUSAL,
   INTEGRITY_UNAVAILABLE,
+  integrityUnavailable,
   officialPlugin,
 } from "./plugin-integrity/index.ts";
 
@@ -179,7 +180,7 @@ export async function changePlugin(
 
 /** Undefined leaves a non-official path to its own admission. */
 export async function loadOfficialPlugin(
-  host: pg.Pool,
+  host: pg.Pool | undefined,
   companyId: string,
   id: string,
   publisher: string,
@@ -187,6 +188,7 @@ export async function loadOfficialPlugin(
 ) {
   const official = officialPlugin(id, publisher);
   if (!official) return undefined;
+  if (!host) return integrityUnavailable();
   const live = await withCompany(host, companyId, async (client) => {
     const result = await client.query<{ manifest: PluginManifest; revision: string }>(
       "select * from weft.plugin_integrity_live($1, $2)",
@@ -196,23 +198,21 @@ export async function loadOfficialPlugin(
   });
   if (!live) return { answer: "missing" } as const;
   const verified = await copyOfficialPlugin(official, store);
-  const quarantine = () =>
-    withCompany(host, companyId, (client) =>
+  if (verified.answer === INTEGRITY_UNAVAILABLE) return verified;
+  if (verified.answer === INTEGRITY_REFUSAL) {
+    await withCompany(host, companyId, (client) =>
       client.query("select weft.plugin_integrity_quarantine($1, $2, $3)", [
         id,
         publisher,
         live.revision,
       ]),
     );
-  if (verified.answer === INTEGRITY_UNAVAILABLE) return verified;
-  if (verified.answer === INTEGRITY_REFUSAL) {
-    await quarantine();
     return { answer: INTEGRITY_REFUSAL } as const;
   }
   if (!isDeepStrictEqual(live.manifest, verified.manifest)) {
     return { answer: "release_mismatch" } as const;
   }
-  return { ...verified, quarantine };
+  return verified;
 }
 
 /** Null means the proved person holds no plugin-management bundle. */

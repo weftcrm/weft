@@ -204,6 +204,7 @@ jobs:
         run: |
           echo "WEFT_DATABASE_URL=postgres://weft_runtime@localhost:5432/weft" >> "$GITHUB_ENV"
           echo "WEFT_BUSINESS_DATABASE_URL=postgres://weft_business@localhost:5432/weft" >> "$GITHUB_ENV"
+          echo "WEFT_JOBS_DATABASE_URL=postgres://weft_jobs@localhost:5432/weft" >> "$GITHUB_ENV"
           echo "WEFT_BASE_URL=http://127.0.0.1:3100" >> "$GITHUB_ENV"
           secret="$(openssl rand -hex 32)"
           echo "::add-mask::$secret"
