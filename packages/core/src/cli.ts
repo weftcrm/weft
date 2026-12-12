@@ -49,7 +49,8 @@
 //              WEFT_BASE_URL: the app's address, for the notification links
 //   retain [--once] [--interval-ms=N]
 //              deletes stored files whose retention window has ended, and old
-//              and read notifications (S24) with the links to their emails.
+//              and read notifications (S24) with the links to their emails,
+//              and purges plugins (S26) whose restore window has ended.
 //              It needs no mail setting, so retention runs with mail off. It
 //              does not send mail and does not run the job queue. --once is a
 //              single pass and exits non-zero when that pass fails. The repeat
@@ -72,6 +73,7 @@ import { migrate } from "./migrate.ts";
 import { loadShippedMigrations } from "./migration-files.ts";
 import { sweepNotifications } from "./notifications.ts";
 import { CompanySetUpError, INSTALL_CODE_VALID_HOURS, issueInstallCode } from "./owner.ts";
+import { sweepPlugins } from "./plugins.ts";
 import { INDEXER_ROLE, JOBS_ROLE, provisionDatabase, provisionRoles, ROLES } from "./roles.ts";
 
 function requireEnv(name: string): string {
@@ -253,6 +255,12 @@ async function main(command: string | undefined): Promise<void> {
           const detail = typeof code === "string" && /^[A-Z0-9]+$/.test(code) ? ` (${code})` : "";
           console.error(`weft worker: notification retention could not finish${detail}`);
           if (once) throw new Error("notification retention could not finish");
+        }
+        try {
+          await sweepPlugins(pool, companyId);
+        } catch {
+          console.error("weft worker: plugin retention could not finish");
+          if (once) throw new Error("plugin retention could not finish");
         }
       };
       try {

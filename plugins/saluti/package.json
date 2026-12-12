@@ -1,0 +1,17 @@
+{
+  "name": "@weft/plugin-saluti",
+  "version": "1.0.0",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "exports": {
+    "./manifest.json": "./manifest.json"
+  },
+  "scripts": {
+    "test": "node ../../scripts/run-tests.mjs --class unit --require \"manifest.test.ts::Saluti ships a valid declarative manifest\""
+  },
+  "devDependencies": {
+    "@weft/plugin-manifest": "workspace:*",
+    "vitest": "5.1.2"
+  }
+}

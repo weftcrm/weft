@@ -117,6 +117,33 @@ const harness = createTestHarness({
 const result = await harness.run(readName);
 ```
 
+## Lifecycle
+
+The owner uploads a manifest in [Settings → Plugins](/docs/team/plugins). The
+host uses the same validator and issue codes as `weft plugin check`. Install
+accepts a manifest up to 64 KiB in UTF-8. Version and publisher are part of
+the audit for every transition. Publish a stable reverse-DNS plugin ID and
+keep the same publisher identifier across releases. The publisher field is
+the manifest identifier supplied by the administrator. Release integrity
+verification is a separate stage.
+
+Installing enables the card. Resubmitting the installed manifest is safe and
+re-enables it if disabled. Changing an installed card requires removal first.
+The removed plugin can be restored by a valid card with the same ID and
+publisher up to and including 720 hours after removal. Restoration preserves
+the installation and its owned data. Keep subsequent cards compatible with
+that data. An install after the deadline creates a fresh installation. The
+`work` and `retain` commands purge expired installations in bounded passes.
+
+Consult the host at each use of a declaration. `pluginDeclarations` exposes
+only an enabled card and answers separately for UI, actions, jobs, search and
+events. The plugin-owned search and job queue also check the installation in
+the database. Disabling or removing cancels queued intents and restores none
+of them on reinstallation. S26 stores declarative data and references. S27
+adds slot rendering, S28 adds context tokens and grant and event enforcement,
+and S29 adds the isolated runner. At this stage the references do not trigger
+scripts, migrations, connectors, event delivery or scheduled execution.
+
 ## View blocks
 
 `@weft/plugin-ui` describes screens as data, never code. A view is made of blocks, `button`, `list` and `field`, meant to be drawn by the core with its own components and styles, so a plugin cannot change how the core looks or behaves. Today the core draws its own screens with these blocks, and they inherit the company theme and the viewer's colour mode; it does not load plugin views yet. Labels and the other interface texts are translation keys, looked up in the viewer's language. Data shown as it is, such as the title and detail of a list row, is plain text.

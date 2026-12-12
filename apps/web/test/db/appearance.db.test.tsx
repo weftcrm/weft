@@ -37,6 +37,7 @@ import { addPerson, setRoles } from "../../app/settings/actions";
 import { applyThemeAction, savePreferencesAction } from "../../app/settings/appearance/actions";
 import AppearancePage from "../../app/settings/appearance/page";
 import SettingsPage from "../../app/settings/page";
+import { submitPluginAction } from "../../app/settings/plugins-actions";
 import { POST as enrolForm } from "../../app/two-factor/enrol/route";
 import TwoFactorPage from "../../app/two-factor/page";
 import { closeBusinessPool, closeRuntimePool } from "../../lib/database";
@@ -489,4 +490,48 @@ describe("appearance on the web", () => {
     as(full.luca);
     expect((await appearanceRoute()).status).toBe(200);
   });
+});
+
+// The two Settings features share the signed-in test fixture.
+it("installs, disables, removes and restores Saluti in bilingual Settings", async () => {
+  const request = (locale: string, cookie = full.marco) => {
+    as(cookie);
+    fakeRequest.cookies.set("weft_locale", locale);
+  };
+  const page = async (locale: string, answer?: string, cookie = full.marco) => {
+    request(locale, cookie);
+    return renderToStaticMarkup(
+      await SettingsPage({
+        searchParams: Promise.resolve({ pluginAnswer: answer }),
+      }),
+    );
+  };
+
+  expectHolds(await page("it"), "Installa Saluti");
+  expectLacks(await page("en", undefined, full.luca), "Install Saluti");
+  request("en", full.luca);
+  await expectEnds(submitPluginAction(form([["operation", "saluti"]])), {
+    redirect: "/settings?pluginAnswer=denied#settings-plugins",
+  });
+
+  for (const [operation, answer, locale, expected] of [
+    ["saluti", "installed", "it", "Plugin installato e attivato."],
+    ["disable", "disabled", "en", "Plugin disabled. Queued jobs were cancelled."],
+    ["uninstall", "uninstalled", "it", "Plugin rimosso. Puoi ripristinarne i dati per 30 giorni."],
+    ["saluti", "restored", "en", "Plugin and retained data restored."],
+  ] as const) {
+    request(locale);
+    await expectEnds(
+      submitPluginAction(
+        form([
+          ["operation", operation],
+          ["plugin", "com.example.saluti"],
+        ]),
+      ),
+      { redirect: `/settings?pluginAnswer=${answer}#settings-plugins` },
+    );
+    const markup = await page(locale, answer);
+    expectHolds(markup, expected);
+    if (answer === "uninstalled") expectHolds(markup, "Ripristina Saluti");
+  }
 });

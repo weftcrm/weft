@@ -12,6 +12,7 @@ import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadShippedMigrations, migrate } from "../../src/admin.ts";
 import { asViewer } from "../../src/contacts.ts";
+import { PLUGIN_GRANTS } from "../../src/grants.ts";
 import {
   AppearanceInputError,
   appearanceAvailable,
@@ -215,7 +216,9 @@ describe("rollout", () => {
       const held = (await sessionGrants(client)).map((grant) => grant.grant).sort();
       const added = S24B_GRANTS[role] ?? [];
       expect(held, role).toEqual(
-        [...(INTENDED_GRANTS[role] ?? [])].filter((grant) => !added.includes(grant)).sort(),
+        [...(INTENDED_GRANTS[role] ?? [])]
+          .filter((grant) => !added.includes(grant) && !PLUGIN_GRANTS[role]?.includes(grant))
+          .sort(),
       );
       expect(await runtimeConnectionProblems(client, role), role).toEqual([]);
       await client.end();
@@ -327,11 +330,12 @@ describe("rollout", () => {
   it("migrates again cleanly: a second run applies nothing", async () => {
     const migrator = await database.connect(MIGRATOR_ROLE);
     const before = await admin.query("select count(*)::int as n from weft_meta.schema_migrations");
-    await migrate(migrator, await loadShippedMigrations());
+    const shipped = await loadShippedMigrations();
+    await migrate(migrator, shipped);
     await migrator.end();
     const after = await admin.query("select count(*)::int as n from weft_meta.schema_migrations");
     expect(after.rows[0]?.n).toBe(before.rows[0]?.n);
-    expect(after.rows[0]?.n).toBe(30);
+    expect(after.rows[0]?.n).toBe(shipped.length);
   });
 });
 

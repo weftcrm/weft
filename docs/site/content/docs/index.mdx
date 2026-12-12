@@ -25,9 +25,9 @@ This is an early version. Today Weft has:
 - a disk cap, 5 GB on a new instance, that only the owner can raise, with an alert before it;
 - an install script for a test server with Docker Compose;
 - a status page, `/stato`, that shows whether the database is ready;
-- the plugin card format and the command that checks and explains a card.
+- checking and explaining plugin manifests, and installing, disabling, removing and restoring declarative plugins.
 
-Not there yet: changing or deleting a contact, fields of your own, the AI layer and MCP, and installing or running plugins.
+Not there yet: changing or deleting a contact, fields of your own, the AI layer and MCP, and running plugin code.
 
 The interface is in English and Italian. Weft follows the language of the browser, and uses English when the browser asks for neither. In **Settings**, a person can pick the language; Weft remembers that choice in that browser.
 
@@ -45,6 +45,7 @@ The interface is in English and Italian. Weft follows the language of the browse
 - [Company appearance](/docs/team/company-appearance): the ready themes, the action colour, font, text size and corners, the contrast check, applying and undoing.
 - [Contacts](/docs/crm/contacts): the list and its filters, adding a contact, a contact's page, its status and its notes, possible duplicates and merging two contacts, calls, meetings and tasks with the agenda, and who sees what.
 - [Record types](/docs/crm/record-types) covers the Visita demo, schema limits, additive versions and record history.
+- [Manage plugins](/docs/team/plugins): install, disable, remove and restore a declarative plugin.
 - [Plugins](/docs/developers/plugins): the plugin card, `weft plugin check` and the plugin SDK.
 
 The same list, for AI assistants, is in [llms.txt](/llms.txt).

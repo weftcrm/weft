@@ -1,0 +1,58 @@
+{
+  "format": 2,
+  "id": "com.example.saluti",
+  "version": "1.0.0",
+  "publisher": "example",
+  "engines": {
+    "weft": ">=0.1.0 <1.0.0"
+  },
+  "requiresCapabilities": {},
+  "providesCapabilities": {},
+  "data": {
+    "adds": {
+      "recordTypes": ["saluti.greeting"]
+    },
+    "grants": [],
+    "export": false,
+    "search": ["saluti.greeting"]
+  },
+  "actions": [
+    {
+      "id": "saluti.greeting.preview",
+      "version": 1,
+      "risk": "read",
+      "effects": []
+    }
+  ],
+  "events": {
+    "emits": [
+      {
+        "id": "saluti.greeting.prepared",
+        "version": 1,
+        "fields": ["greeting_id"]
+      }
+    ],
+    "subscribes": [
+      {
+        "id": "core.contact.created",
+        "version": 1,
+        "fields": ["contact_id"]
+      }
+    ]
+  },
+  "ui": [
+    {
+      "slot": "contact.detail.tab",
+      "kind": "declarative",
+      "view": "./views/greeting.json"
+    }
+  ],
+  "jobs": [
+    {
+      "id": "daily_greeting",
+      "schedule": "0 9 * * *",
+      "timezone": "Europe/Rome",
+      "misfire": "skip"
+    }
+  ]
+}

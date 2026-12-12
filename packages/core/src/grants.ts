@@ -19,6 +19,24 @@ const READ_MIGRATIONS = [
   "function weft.current_company_id(): EXECUTE",
 ];
 
+export const PLUGIN_GRANTS: Readonly<Record<string, readonly string[]>> = {
+  [INDEXER_ROLE]: [],
+  [RUNTIME_ROLE]: [
+    "function weft.plugin_install(p_session text, p_actor uuid, p_card text, p_now timestamp with time zone): EXECUTE",
+  ],
+  [JOBS_ROLE]: [
+    "function weft.plugin_job_queue(p_plugin_id text, p_job_key text): EXECUTE",
+    "function weft.sweep_plugins(p_now timestamp with time zone): EXECUTE",
+  ],
+  [BUSINESS_ROLE]: [
+    "function weft.plugin_change(p_operation text, p_plugin_id text, p_now timestamp with time zone): EXECUTE",
+    "function weft.plugins_for(p_now timestamp with time zone): EXECUTE",
+    "function weft.plugin_declarations(p_plugin_id text, p_surface text): EXECUTE",
+    "function weft.plugin_data_put(p_plugin_id text, p_resource text, p_key text, p_label text, p_value jsonb): EXECUTE",
+    "function weft.plugin_search(p_plugin_id text, p_prefix text): EXECUTE",
+  ],
+};
+
 export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Object.freeze({
   [INDEXER_ROLE]: Object.freeze([
     "function weft.contact_index_batch(p_job uuid, p_owner text, p_attempt integer, p_after uuid): EXECUTE",
@@ -124,6 +142,7 @@ export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Obje
     "function weft.file_publish(p_file uuid): EXECUTE",
     "function weft.file_publish_hold(p_file uuid): EXECUTE",
     "function weft.file_abandon(p_file uuid): EXECUTE",
+    ...(PLUGIN_GRANTS[RUNTIME_ROLE] ?? []),
   ]),
   [JOBS_ROLE]: Object.freeze([
     ...READ_MIGRATIONS,
@@ -176,6 +195,7 @@ export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Obje
     // its disk cap before it is admitted.
     "function weft.disk_admits(p_kind text): EXECUTE",
     "function weft.disk_admits_action(p_action_id text): EXECUTE",
+    ...(PLUGIN_GRANTS[JOBS_ROLE] ?? []),
   ]),
   // 0011_grants: what the app reads and changes for a person. No table: the
   // role proves the person's session, reads only through the functions that
@@ -313,5 +333,6 @@ export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Obje
     "function weft.appearance_for(): EXECUTE",
     "function weft.person_appearance_set(p_mode text, p_single_key boolean): EXECUTE",
     "function weft.company_theme_set(p_call uuid, p_expected_revision uuid, p_accent text, p_label text, p_font text, p_size text, p_radius integer): EXECUTE",
+    ...(PLUGIN_GRANTS[BUSINESS_ROLE] ?? []),
   ]),
 });

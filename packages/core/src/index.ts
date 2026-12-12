@@ -368,6 +368,20 @@ export {
   resetToken,
 } from "./password-reset.ts";
 export {
+  changePlugin,
+  installPlugin,
+  listPlugins,
+  PLUGIN_ANSWERS,
+  type PluginAnswer,
+  type PluginChange,
+  type PluginClock,
+  type PluginInstallation,
+  type PluginInstallResult,
+  type PluginState,
+  pluginDeclarations,
+  sweepPlugins,
+} from "./plugins.ts";
+export {
   AUTH_SCHEMA,
   BUSINESS_ROLE,
   INDEXER_ROLE,
