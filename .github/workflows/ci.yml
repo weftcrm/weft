@@ -506,6 +506,7 @@ jobs:
           test -n "$(compose ps --quiet --status running retain)"
           test -z "$(compose --profile mail ps --all --quiet work)"
           compose ps --quiet retain >"$RUNNER_TEMP/s23-retain.txt"
+          docker image inspect --format '{{.Id}}' weft-app:local >"$RUNNER_TEMP/s23-image.txt"
           git worktree remove --force "$s23"
       - name: Put another project's images, container and build cache on the runner
         run: |
@@ -588,6 +589,10 @@ jobs:
               "select (extract(epoch from applied_at) * 1000000000)::bigint from weft_meta.schema_migrations where version = 28")"
             echo "S23 retain ended at $died, migration 0028 applied at $applied (ns)"
             test "$died" -lt "$applied"
+            if docker image inspect "$(cat "$RUNNER_TEMP/s23-image.txt")" >/dev/null 2>&1; then
+              echo "the installer left the legacy app image"
+              exit 1
+            fi
           else
             # A clean install on an empty instance: no earlier database.
             if grep -qE "before migration 0014|not provisioned by an earlier run" "$RUNNER_TEMP/install.txt"; then
@@ -595,6 +600,41 @@ jobs:
               exit 1
             fi
           fi
+          if grep -q 'warning: could not remove old app image' "$RUNNER_TEMP/install.txt"; then
+            echo "the installer warned while replacing an app image still in use"
+            exit 1
+          fi
+      - name: The pinned builder image, container layer and logs count
+        if: ${{ !matrix.over_earlier }}
+        run: |
+          set -euo pipefail
+          builder=buildx_buildkit_weft-test-server0
+          pin="$(sed -n 's/^BUILDKIT_IMAGE="\(.*\)"$/\1/p' deploy/test-server/install.sh)"
+          [[ "$pin" =~ ^moby/buildkit:v[0-9.]+@sha256:[0-9a-f]{64}$ ]]
+          image="$(docker container inspect --format '{{.Image}}' "$builder")"
+          test "$(docker container inspect --format '{{.Config.Image}}' "$builder")" = "$pin"
+          test "$(docker image inspect --format '{{.Id}}' "$pin")" = "$image"
+          image_size="$(sudo curl --silent --show-error --fail --unix-socket /var/run/docker.sock \
+            'http://localhost/v1.44/system/df?type=image' |
+            jq -er --arg image "$image" '.Images[] | select(.Id == $image) | .Size')"
+          test "$image_size" -gt 0
+          measure() {
+            sudo WEFT_HOME="$WEFT_HOME" "$WEFT_HOME/weft-disk.sh" measure --wait >&2
+            sudo docker exec weft-db-1 psql -U postgres -d weft -v ON_ERROR_STOP=1 -At -F ' ' \
+              -c 'select images_bytes, logs_bytes from weft_meta.disk_budget'
+          }
+          docker exec "$builder" sh -ec 'head -c 16777216 /dev/urandom >/layer-fixture'
+          measured="$(measure)"
+          read -r builder_images builder_logs <<<"$measured"
+          trap 'docker rename hidden-builder "$builder"' EXIT
+          docker rename "$builder" hidden-builder
+          measured="$(measure)"
+          read -r hidden_images hidden_logs <<<"$measured"
+          docker rename hidden-builder "$builder"
+          trap - EXIT
+          docker exec "$builder" rm /layer-fixture
+          test "$builder_images" -ge "$((hidden_images + image_size + 8388608))"
+          test "$builder_logs" -gt "$hidden_logs"
       - name: Rerun the installer on a completed S29 installation
         if: ${{ !matrix.over_earlier }}
         run: |
@@ -606,7 +646,7 @@ jobs:
             grep -qx app
           measure() {
             local status=0
-            sudo WEFT_HOME="$WEFT_HOME" "$WEFT_HOME/weft-disk.sh" measure >&2 || status=$?
+            sudo WEFT_HOME="$WEFT_HOME" "$WEFT_HOME/weft-disk.sh" measure --wait >&2 || status=$?
             [ "$status" -eq 0 ] || [ "$status" -eq 10 ] || return "$status"
             sudo docker exec weft-db-1 psql -U postgres -d weft -v ON_ERROR_STOP=1 -At -F ' ' \
               -c 'select images_bytes, build_cache_bytes from weft_meta.disk_budget'
@@ -618,6 +658,15 @@ jobs:
           printf 'FROM scratch\nCOPY payload /weft-cache-fixture\n' >"$fixture/WeftCachefile"
           sudo BUILDX_CONFIG="$WEFT_HOME/buildx" docker buildx build --builder weft-test-server \
             --file "$fixture/WeftCachefile" --output type=cacheonly "$fixture"
+          sudo WEFT_HOME="$WEFT_HOME" flock --exclusive "$WEFT_HOME" bash -euo pipefail <<'EOF'
+          measured_at() {
+            docker exec weft-db-1 psql -U postgres -d weft -v ON_ERROR_STOP=1 -At \
+              -c 'select measured_at from weft_meta.disk_budget'
+          }
+          before="$(measured_at)"
+          "$WEFT_HOME/weft-disk.sh" measure | grep -q 'weft-disk: skipped'
+          test "$(measured_at)" = "$before"
+          EOF
           measured="$(measure)"
           read -r stale_images seeded_cache <<<"$measured"
           test "$stale_images" -ge "$((initial_images + 16777216))"
@@ -628,7 +677,11 @@ jobs:
           test "$layer_images" -ge "$((stale_images + 16777216))"
           docker exec --user root weft-app-1 rm /layer-fixture
           sudo WEFT_HOME="$WEFT_HOME" WEFT_COMPOSE_EXTRA="$GITHUB_WORKSPACE/deploy/test-server/compose.ci.yaml" \
-            deploy/test-server/install.sh
+            deploy/test-server/install.sh | tee "$RUNNER_TEMP/reinstall.txt"
+          if grep -q 'warning: could not remove old app image' "$RUNNER_TEMP/reinstall.txt"; then
+            echo "the installer warned while replacing an app image still in use"
+            exit 1
+          fi
           if docker image inspect "$stale" >/dev/null 2>&1; then
             echo "the installer left a stale Weft image"
             exit 1
@@ -656,7 +709,7 @@ jobs:
           measure() {
             # The installer also accepts a recorded measurement in alert.
             local status=0
-            sudo WEFT_HOME="$WEFT_HOME" "$WEFT_HOME/weft-disk.sh" measure >&2 || status=$?
+            sudo WEFT_HOME="$WEFT_HOME" "$WEFT_HOME/weft-disk.sh" measure --wait >&2 || status=$?
             [ "$status" -eq 0 ] || [ "$status" -eq 10 ] || return "$status"
             sudo docker exec weft-db-1 psql -U postgres -d weft -v ON_ERROR_STOP=1 -At -F ' ' \
               -c 'select images_bytes, build_cache_bytes from weft_meta.disk_budget'
