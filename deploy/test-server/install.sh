@@ -43,6 +43,10 @@ umask 077
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
 IMAGE="weft-app:local"
+IMAGE_LABEL="org.weftcrm.weft.installer=app"
+BUILDER="weft-test-server"
+BUILDKIT_IMAGE="moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c"
+BUILDER_CONTAINER="buildx_buildkit_${BUILDER}0"
 
 # The settings this run takes from the environment, read once.
 WEFT_HOME_DIR="${WEFT_HOME:-/opt/weft}"
@@ -56,6 +60,8 @@ while IFS= read -r name; do
 done < <(compgen -e | grep -E '^(WEFT_|POSTGRES_)' || true)
 WEFT_HOME="$WEFT_HOME_DIR"
 ENV_FILE="$WEFT_HOME/weft.env"
+BUILDX_DIR="$WEFT_HOME/buildx"
+LEGACY_IMAGE_FILE="$WEFT_HOME/legacy-app-image"
 
 # The disk cap a new instance starts with: the default of migration 0014.
 readonly DISK_CAP_BYTES=5000000000
@@ -101,6 +107,30 @@ compose() {
   docker compose --project-name weft --env-file "$ENV_FILE" "${files[@]}" "$@"
 }
 
+buildx() {
+  BUILDX_CONFIG="$BUILDX_DIR" docker buildx "$@"
+}
+
+# Clean dangling app images Docker can remove without force or parent pruning.
+# The legacy ID was recorded while a Weft container still used it.
+clean_app_images() {
+  local images image in_use dangling
+  images="$(docker image ls --quiet --no-trunc --filter dangling=true --filter "label=$IMAGE_LABEL")" || return 1
+  if [ -n "$legacy_image" ]; then
+    dangling="$(docker image ls --quiet --no-trunc --filter dangling=true)" || return 1
+    if grep -Fxq "$legacy_image" <<<"$dangling"; then
+      images+=$'\n'"$legacy_image"
+    fi
+  fi
+  [ -n "$images" ] || return 0
+  in_use="$(docker ps --all --quiet | xargs --no-run-if-empty docker container inspect --format '{{.Image}}')" || return 1
+  for image in $images; do
+    grep -Fxq "$image" <<<"$in_use" && continue
+    docker image rm --no-prune "$image" >/dev/null ||
+      say "warning: could not remove old app image $image"
+  done
+}
+
 # Runs a command of @weft/core in a one-off container of the app's image.
 core() {
   compose run --rm --no-deps -T --workdir /srv/weft/packages/core "$@"
@@ -108,11 +138,12 @@ core() {
 
 # 1. What the server needs.
 [ "$(id -u)" = 0 ] || fail "run as root (sudo): it writes $WEFT_HOME and the systemd units"
-for tool in docker curl python3 openssl awk df systemctl; do
+for tool in docker curl python3 openssl awk df flock systemctl; do
   command -v "$tool" >/dev/null || fail "$tool is missing; install it first"
 done
 docker info >/dev/null 2>&1 || fail "the Docker daemon does not answer"
 docker compose version >/dev/null 2>&1 || fail "the Docker Compose plugin is missing"
+docker buildx version >/dev/null 2>&1 || fail "the Docker Buildx plugin is missing"
 
 # WEFT_HOME holds root's secrets and the command systemd runs as root: a plain
 # absolute path, and every part of it that exists a real directory (no
@@ -130,16 +161,46 @@ for name in "" "${parts[@]}"; do
   [ "$(stat -c %u "$path")" = 0 ] || fail "refused: $path is not owned by root"
   [ $((0$(stat -c %a "$path") & 022)) = 0 ] || fail "refused: others than root may write $path"
 done
+if [ -e "$BUILDX_DIR" ] || [ -L "$BUILDX_DIR" ]; then
+  [ ! -L "$BUILDX_DIR" ] && [ -d "$BUILDX_DIR" ] && [ "$(stat -c %u "$BUILDX_DIR")" = 0 ] &&
+    [ $((0$(stat -c %a "$BUILDX_DIR") & 022)) = 0 ] ||
+    fail "refused: $BUILDX_DIR must be a plain directory that only root may write"
+fi
+
+# Accept a legacy unlabelled app only when a Weft container already uses it.
+# On a shared host this avoids overwriting another project's image tag.
+current_image="$(docker image ls --quiet --no-trunc "$IMAGE")"
+accepted_legacy_image=""
+if [ -n "$current_image" ] &&
+  [ "$(docker image inspect --format '{{index .Config.Labels "org.weftcrm.weft.installer"}}' "$IMAGE")" != app ]; then
+  weft_images="$(docker ps --all --quiet --filter label=com.docker.compose.project=weft |
+    xargs --no-run-if-empty docker container inspect --format '{{.Image}}')"
+  grep -Fxq "$current_image" <<<"$weft_images" ||
+    fail "refused: $IMAGE already belongs to another installation"
+  accepted_legacy_image="$current_image"
+fi
+if [ ! -d "$BUILDX_DIR" ] || ! buildx inspect "$BUILDER" >/dev/null 2>&1; then
+  builder_container="$(docker ps --all --quiet --filter "name=^/$BUILDER_CONTAINER$")"
+  builder_volume="$(docker volume ls --quiet --filter "name=^${BUILDER_CONTAINER}_state$")"
+  [ -z "$builder_container$builder_volume" ] ||
+    fail "refused: the name reserved for the Weft builder is already in use"
+fi
 # Every file of WEFT_HOME that root reads or runs: a plain file owned by root
 # that nobody else may write.
 for file in "$ENV_FILE" "$WEFT_HOME/compose.yaml" "$WEFT_HOME/compose.override.yaml" \
-  "$WEFT_HOME/Caddyfile" "$WEFT_HOME/weft-disk.sh"; do
+  "$WEFT_HOME/Caddyfile" "$WEFT_HOME/weft-disk.sh" "$LEGACY_IMAGE_FILE"; do
   if [ -e "$file" ] || [ -L "$file" ]; then
     [ ! -L "$file" ] && [ -f "$file" ] && [ "$(stat -c %u "$file")" = 0 ] &&
       [ $((0$(stat -c %a "$file") & 022)) = 0 ] ||
       fail "refused: $file must be a plain file owned by root that nobody else may write"
   fi
 done
+legacy_image="$accepted_legacy_image"
+if [ -f "$LEGACY_IMAGE_FILE" ]; then
+  legacy_image="$(cat "$LEGACY_IMAGE_FILE")"
+  [[ "$legacy_image" =~ ^sha256:[0-9a-f]{64}$ ]] ||
+    fail "refused: $LEGACY_IMAGE_FILE does not contain a Docker image ID"
+fi
 # weft.env has one format, which this script, weft-disk.sh and Docker Compose
 # all read the same way: lines KEY=value, comments starting with #, and empty
 # lines. A value has no space, quote, #, $, backslash, backquote or square
@@ -273,13 +334,30 @@ else
   rm -f "$WEFT_HOME/compose.override.yaml"
 fi
 
-# 5. The app's image, built from this checkout.
-say "building $IMAGE"
-docker build --file "$here/Dockerfile" --tag "$IMAGE" "$repo"
-# The build cache and the image an upgrade replaces count in the disk cap:
-# drop them once the new image is there.
-docker builder prune --all --force >/dev/null
-docker image prune --force >/dev/null
+# 5. Keep measurements out of the transient build and prune window. Both
+# scripts lock the directory itself, so no lock file can outlive a failed run.
+(
+  flock --exclusive 9
+  if [ -n "$legacy_image" ] && [ ! -f "$LEGACY_IMAGE_FILE" ]; then
+    printf '%s\n' "$legacy_image" >"$LEGACY_IMAGE_FILE"
+  fi
+  install -d -m 700 "$BUILDX_DIR"
+  if buildx inspect "$BUILDER" >/dev/null 2>&1; then
+    current_builder_image="$(docker container inspect --format '{{.Config.Image}}' "$BUILDER_CONTAINER" 2>/dev/null || true)"
+    if [ "$current_builder_image" != "$BUILDKIT_IMAGE" ]; then
+      buildx rm --keep-state "$BUILDER" >/dev/null
+    fi
+  fi
+  if ! buildx inspect "$BUILDER" >/dev/null 2>&1; then
+    buildx create --name "$BUILDER" --driver docker-container --driver-opt "image=$BUILDKIT_IMAGE" \
+      unix:///var/run/docker.sock >/dev/null
+  fi
+  say "building $IMAGE"
+  buildx build --builder "$BUILDER" --load --file "$here/Dockerfile" \
+    --label "$IMAGE_LABEL" --tag "$IMAGE" "$repo"
+  buildx prune --builder "$BUILDER" --all --force >/dev/null
+  clean_app_images
+) 9<"$WEFT_HOME"
 
 # 6. The database, its roles and their passwords, the migrations, the fixture.
 compose up --detach --wait db
@@ -343,7 +421,7 @@ measure_disk() {
   local status=0
   # The script reads WEFT_HOME as the unit gives it; this run removed it from
   # the environment above, so it is passed again here.
-  WEFT_HOME="$WEFT_HOME" "$WEFT_HOME/weft-disk.sh" measure || status=$?
+  WEFT_HOME="$WEFT_HOME" "$WEFT_HOME/weft-disk.sh" measure --wait || status=$?
   case "$status" in
     0) ;;
     10) say "warning: Weft is past its disk alert already" ;;
@@ -386,6 +464,12 @@ fi
 direct="$(compose exec -T edge wget -S -q -O /dev/null http://app:3000/stato 2>&1 || true)"
 grep -q " 403 " <<<"$direct" || fail "the app answered a request that bypassed the edge without 403"
 say "the app refuses a request that bypasses the edge (403)"
+
+# The replaced app may only become removable after its containers are gone.
+clean_app_images
+if [ -n "$legacy_image" ] && ! docker image inspect "$legacy_image" >/dev/null 2>&1; then
+  unlink "$LEGACY_IMAGE_FILE"
+fi
 
 say "Weft runs at https://$(setting WEFT_SITE_ADDRESS)"
 say "next: create the first owner with an install code (see deploy/test-server/README.md)"
