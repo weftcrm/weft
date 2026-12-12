@@ -8,7 +8,7 @@
 // the validator gives the same answers as packages/theme.
 import { randomUUID } from "node:crypto";
 import { derive, failures, PRESETS, SWATCHES, ThemeInputError, themeTokens } from "@weft/theme";
-import pg from "pg";
+import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadShippedMigrations, migrate } from "../../src/admin.ts";
 import { asViewer } from "../../src/contacts.ts";
@@ -121,8 +121,8 @@ beforeAll(async () => {
   // A database as S24 left it.
   await migrate(migrator, migrations.slice(0, 28));
   await migrator.end();
-  runtime = new pg.Pool({ connectionString: database.urlFor(RUNTIME_ROLE) });
-  business = new pg.Pool({ connectionString: database.urlFor(BUSINESS_ROLE) });
+  runtime = database.pool(RUNTIME_ROLE);
+  business = database.pool(BUSINESS_ROLE);
   admin = await database.connect("admin");
   marco = await newCompany(company, "Bottega Esempio", "Marco");
   milano = await createSite(business, company, marco, "Milano");
@@ -153,8 +153,6 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await admin?.end();
-  await runtime?.end();
-  await business?.end();
   await database?.drop();
 });
 
@@ -782,7 +780,7 @@ describe("isolation", () => {
   });
 
   it("keeps the tables and the internal functions out of reach of the runtime, jobs and business roles", async () => {
-    const jobs = new pg.Pool({ connectionString: database.urlFor(JOBS_ROLE) });
+    const jobs = database.pool(JOBS_ROLE);
     for (const pool of [runtime, jobs, business]) {
       for (const sql of [
         "select * from weft.company_themes",
@@ -807,6 +805,5 @@ describe("isolation", () => {
       );
       expect(refused).toBe("42501");
     }
-    await jobs.end();
   });
 });

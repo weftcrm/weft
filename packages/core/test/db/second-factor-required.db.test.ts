@@ -954,6 +954,7 @@ describe("the owner's changes against the steps of the person", () => {
     // An empty lock scan must still prove the session. A SQL join may skip
     // the proof altogether when there are no candidate rows.
     await admin.query("delete from weft_auth.account_locks");
+    await admin.query("analyze weft_auth.account_locks, weft_auth.users");
     const id = await newPerson("Paolo Bianchi", ["owner"]);
     const reads = [
       "weft.manages_lockout()",

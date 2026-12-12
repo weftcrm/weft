@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { randomUUID } from "node:crypto";
 import saluti from "@weft/plugin-saluti/manifest.json" with { type: "json" };
-import pg from "pg";
+import type pg from "pg";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { asViewer } from "../../src/contacts.ts";
 import {
@@ -67,9 +67,9 @@ async function newCompany(companyId: string, name: string) {
 
 beforeAll(async () => {
   db = await createTestDatabase();
-  runtime = new pg.Pool({ connectionString: db.urlFor(RUNTIME_ROLE) });
-  business = new pg.Pool({ connectionString: db.urlFor(BUSINESS_ROLE) });
-  jobs = new pg.Pool({ connectionString: db.urlFor(JOBS_ROLE) });
+  runtime = db.pool(RUNTIME_ROLE);
+  business = db.pool(BUSINESS_ROLE);
+  jobs = db.pool(JOBS_ROLE);
   admin = await db.connect("admin");
   owner = await newCompany(company, "Marco");
   // Production allows one company. Exercise RLS with a real second tenant.
@@ -89,7 +89,6 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await Promise.all([runtime?.end(), business?.end(), jobs?.end()]);
   await db?.drop();
 });
 
@@ -364,32 +363,28 @@ it("checks plugin-management rights and forces tenant policies on all three tabl
       ]),
     ),
   ).rejects.toMatchObject({ code: "42501" });
-  const migrator = new pg.Pool({ connectionString: db.urlFor(MIGRATOR_ROLE) });
-  try {
-    const visible = (tenant: string) =>
-      withCompany(
-        migrator,
-        tenant,
-        async (client) =>
-          (
-            await client.query(
-              `select (select count(*)::int from weft.plugins) as plugins,
+  const migrator = db.pool(MIGRATOR_ROLE);
+  const visible = (tenant: string) =>
+    withCompany(
+      migrator,
+      tenant,
+      async (client) =>
+        (
+          await client.query(
+            `select (select count(*)::int from weft.plugins) as plugins,
                 (select count(*)::int from weft.plugin_data) as data,
                 (select count(*)::int from weft.plugin_jobs) as jobs`,
-            )
-          ).rows,
-      );
-    expect(await visible(company)).toEqual([{ plugins: 4, data: 2, jobs: 2 }]);
-    expect(await visible(other)).toEqual([{ plugins: 0, data: 0, jobs: 0 }]);
-    await expect(
-      withCompany(migrator, other, (client) =>
-        client.query(
-          "insert into weft.plugins (company_id, plugin_id, manifest, state) values ($1, $2, $3, 'enabled')",
-          [company, "com.example.blocked", '{"id":"com.example.blocked"}'],
-        ),
+          )
+        ).rows,
+    );
+  expect(await visible(company)).toEqual([{ plugins: 4, data: 2, jobs: 2 }]);
+  expect(await visible(other)).toEqual([{ plugins: 0, data: 0, jobs: 0 }]);
+  await expect(
+    withCompany(migrator, other, (client) =>
+      client.query(
+        "insert into weft.plugins (company_id, plugin_id, manifest, state) values ($1, $2, $3, 'enabled')",
+        [company, "com.example.blocked", '{"id":"com.example.blocked"}'],
       ),
-    ).rejects.toMatchObject({ code: "42501" });
-  } finally {
-    await migrator.end();
-  }
+    ),
+  ).rejects.toMatchObject({ code: "42501" });
 });
