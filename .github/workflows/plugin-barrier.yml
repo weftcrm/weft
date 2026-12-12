@@ -33,7 +33,19 @@ jobs:
           sudo install -m 755 "$(command -v node)" /usr/local/bin/weft-barrier-ci-node
           docker version --format '{{.Server.Version}}' | grep -Eq '^29[.]'
           docker compose version --short | grep -Eq '^v?5[.]'
+          touch deploy/test-server/plugin-barrier.sh
+          index=$(stat -c '%u:%i:%Y' .git/index)
           sudo deploy/test-server/plugin-barrier.sh --ci --broker-uid 61000 --dry-run
+          test "$(stat -c '%u:%i:%Y' .git/index)" = "$index"
+          if output=$(sudo flock --exclusive /run/weft-plugin-barrier.lock \
+            deploy/test-server/plugin-barrier.sh --ci --broker-uid 61000 --dry-run 2>&1); then exit 1; fi
+          grep -Fxq 'weft barrier: launcher_busy' <<<"$output"
+          sudo touch /run/systemd/system/weftplugins.slice
+          status=0
+          output=$(sudo deploy/test-server/plugin-barrier.sh --ci --broker-uid 61000 --dry-run 2>&1) || status=$?
+          sudo rm /run/systemd/system/weftplugins.slice
+          test "$status" -eq 1
+          grep -Fxq 'weft barrier: slice_in_use' <<<"$output"
           sudo stat -c '%u %a' /run/weft-barrier-ci-keys/report.key | grep -Fxq '0 600'
           for uid in 999 65529; do
             if output=$(sudo deploy/test-server/plugin-barrier.sh --ci --broker-uid "$uid" --dry-run 2>&1); then exit 1; fi
@@ -64,7 +76,10 @@ jobs:
             if [ -f "$report/$path" ]; then cp "$report/$path" "$RUNNER_TEMP/native-evidence/$path"; fi
           done
           test "$status" -eq 0
-          image_list | diff -u "$RUNNER_TEMP/barrier-images-before" -
+          measured=$(docker image inspect --format '{{.Id}}' weft-plugin-barrier-runtime:ci-measured)
+          test "$measured" = "$(jq -r '.report.image' "$report/target.json")"
+          image_list | awk '$2 != "weft-plugin-barrier-runtime" || $3 != "ci-measured"' |
+            diff -u "$RUNNER_TEMP/barrier-images-before" -
           node packages/core/test/barrier/verify-report.ts --ci
           jq -e '.report as $report | $report.results | .ptrace == "EPERM"
             and .ptrace_yama_scope == $report.host.yama
@@ -92,6 +107,7 @@ jobs:
             sudo systemctl stop weft-plugin-barrier.service || true
             wait "$job" || true
             docker rm -v "$unrelated" >/dev/null
+            docker image rm --no-prune weft-plugin-barrier-runtime:ci-measured >/dev/null
           }
           trap cleanup EXIT
           for attempt in $(seq 1 240); do
@@ -101,11 +117,13 @@ jobs:
             sleep 0.5
           done
           test "$attempt" -lt 240
+          test "$(systemctl show --property Transient --value weftplugins.slice)" = yes
           test "$(systemctl show --property RuntimeMaxUSec --value weft-plugin-barrier.service)" = '9min'
           test "$(systemctl show --property TimeoutStopUSec --value weft-plugin-barrier.service)" = '45s'
           sudo systemctl kill --signal=KILL --kill-whom=main weft-plugin-barrier.service
           if wait "$job"; then exit 1; fi
           jq -e '.report | .status == "failed" and .failed_check == "run_probes"' "$report/target.json" >/dev/null
+          node packages/core/test/barrier/verify-report.ts --ci failed
           cp "$report/target.json" "$RUNNER_TEMP/native-evidence/crash.json"
           test ! -e /run/weft-plugin-barrier
           test ! -S /run/weft-plugin-launcher.sock

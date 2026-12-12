@@ -102,8 +102,9 @@ reap() {
       [ "$(stat -c '%u %a' "$scope")" = '0 700' ] || continue
     rm -rf -- "$scope" || result=1
   done
-  if [ "$result" = 0 ] && [ "${1:-failed}" = success ] && [ -f "$stage/target-run" ]; then
+  if [ "$result" = 0 ] && [ "${1:-failed}" = success ]; then
     local old_image=""
+    if [ ! -f "$stage/target-run" ]; then runtime=weft-plugin-barrier-runtime:ci-measured; fi
     if [ "$(short_d image ls -q "$runtime")" ]; then
       [ "$(short_d image inspect --format '{{index .Config.Labels "org.weftcrm.weft.barrier"}}' "$runtime")" = native ] || return 1
       old_image=$(short_d image inspect --format '{{.Id}}' "$runtime") || return 1
@@ -164,9 +165,12 @@ suite() {
     >/dev/null 2>&1
   short_d network rm weft-plugin-barrier-deps >/dev/null
   diff -qr --no-dereference --exclude=node_modules "$stage/source" "$stage/dependencies" >/dev/null || fail dependency_source_changed
-  find "$stage/source" -name node_modules -prune -o -type d -print0 | while IFS= read -r -d '' directory; do
-    modules="$stage/dependencies${directory#"$stage/source"}/node_modules"
-    if [ -d "$modules" ] && [ ! -L "$modules" ]; then mv -- "$modules" "$directory/node_modules"; fi
+  # Only the unprivileged test core uses npm output. The root launcher
+  # resolves its three workspace packages directly from the reviewed snapshot.
+  install -d -m 755 "$stage/source/node_modules/@weft"
+  local package
+  for package in plugin-sdk plugin-manifest plugin-ui; do
+    ln -s "../../packages/$package" "$stage/source/node_modules/@weft/$package"
   done
   stage_status prepare_test_runtime
   if [ "$(short_d image ls -q "$candidate")" ]; then
@@ -225,7 +229,7 @@ suite() {
   run_node target-canary
   start_launcher target "$stage/source" "$core_uid" "$broker_uid" "$broker_gid"
   /usr/bin/setpriv --reuid "$core_uid" --regid "$core_uid" --clear-groups --no-new-privs \
-    "$(cat "$stage/node-path")" packages/core/test/barrier/target-canary.ts "$stage/source" "$stage/store"
+    "$(cat "$stage/node-path")" "$stage/dependencies/packages/core/test/barrier/target-canary.ts" "$stage/source" "$stage/store"
   stage_status passed
 }
 
@@ -319,7 +323,7 @@ if [ "$dry" = yes ]; then
   [ ! -e "$stage" ] && [ ! -L "$stage" ] || fail previous_cleanup_incomplete
   [ ! -e "$slice_file" ] && ! systemctl is-active --quiet "$slice" || fail slice_in_use
   for lock in "$native_lock" "$launcher_lock"; do
-    if [ -e "$lock" ]; then flock --shared --nonblock "$lock" true || fail launcher_busy; fi
+    if [ -e "$lock" ]; then ( exec 7<"$lock"; flock --shared --nonblock 7 ) || fail launcher_busy; fi
   done
   "$node_bin" "$repo/packages/core/test/barrier/native.ts" key-init "$environment"
   printf '%s\n' 'weft barrier: prerequisites passed; only the root signing key may have been created' \

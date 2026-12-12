@@ -45,7 +45,7 @@ if (!verified) {
   assert.equal(summary?.toString("utf8"), reportSummary(report));
   if (ci) {
     assert.equal(report.environment, "ci");
-    assert.equal(report.status, "passed");
+    assert.equal(report.status, process.argv[3] === "failed" ? "failed" : "passed");
     assert.equal(report.commit, await git("rev-parse", "HEAD"));
     assert.equal(report.fingerprint, await runnerFingerprint(process.cwd()));
   } else {

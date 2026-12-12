@@ -60,7 +60,7 @@ async function run(image: string, brokerUid: number) {
       "--clear-groups",
       "--no-new-privs",
       process.execPath,
-      "packages/core/test/barrier/run.ts",
+      `${stage}/dependencies/packages/core/test/barrier/run.ts`,
       image,
       `${stage}/test/outcomes.json`,
       store,
@@ -201,7 +201,12 @@ switch (mode) {
   }
   case "key-check": {
     const chunks: Buffer[] = [];
-    for await (const chunk of process.stdin) chunks.push(chunk);
+    let size = 0;
+    for await (const chunk of process.stdin) {
+      size += chunk.length;
+      if (size > 4096) throw new Error("target_public_key_mismatch");
+      chunks.push(chunk);
+    }
     const reviewed = parseReportKeys(Buffer.concat(chunks).toString("utf8"));
     if (
       keyFingerprint(reviewed.active) !==
