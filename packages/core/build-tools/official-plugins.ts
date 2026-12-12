@@ -30,7 +30,15 @@ export async function generateRelease(root: string) {
           throw error;
         },
       );
-    if (!(await present(directory)) && !(await present(inventory))) continue;
+    if (!(await present(directory)) && !(await present(inventory))) {
+      if (
+        (await present(join(root, folder, "package.json"))) ||
+        (await present(join(root, folder, "manifest.json")))
+      ) {
+        throw new Error("Official plugin release and inventory required");
+      }
+      continue;
+    }
     const bytes = await readArtefactFile(inventory, MAX_MANIFEST_BYTES);
     let paths: unknown;
     try {

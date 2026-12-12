@@ -89,9 +89,26 @@ it("refuses missing, extra, linked and noncanonical release entries", async () =
   await symlink(fixture, release, "dir");
   await expect(generateRelease(fixture)).rejects.toThrow("Invalid official plugin directory");
   expect(await copyOfficialPlugin(saluti)).toBeNull();
+  await rm(release);
+  await rm(inventory);
+  await writeFile(join(fixture, "saluti", "package.json"), "{}");
+  await expect(generateRelease(fixture)).rejects.toThrow(
+    "Official plugin release and inventory required",
+  );
 });
 
 it("checks file, package, path and count limits at the limit and one beyond", async () => {
+  const manifest = join(release, "manifest.json");
+  await writeFile(manifest, Buffer.alloc(65_536));
+  const manifestBytes: number[] = [];
+  await readPackage(release, ["manifest.json"], async (_path, data) => {
+    manifestBytes.push(data.length);
+  });
+  expect(manifestBytes).toEqual([65_536]);
+  await writeFile(manifest, Buffer.alloc(65_537));
+  await expect(readPackage(release, ["manifest.json"], async () => {})).rejects.toThrow(
+    "Invalid artefact file",
+  );
   await rm(join(release, "manifest.json"));
   const bytes = 1024 * 1024;
   const visit = vi.fn(async (_: string, _bytes: Buffer) => undefined);

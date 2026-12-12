@@ -2,7 +2,7 @@
 import { lstat, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
-import { checkManifestJson, MAX_MANIFEST_BYTES } from "@weft/plugin-manifest";
+import { checkManifestJson } from "@weft/plugin-manifest";
 import { artefactPath, sha256 } from "../plugin-runner/artefact-store.ts";
 import { readPackage } from "./package.ts";
 import { OFFICIAL_RELEASE } from "./release.ts";
@@ -86,7 +86,6 @@ export async function copyOfficialPlugin(plugin: OfficialPlugin, store?: string)
     await readPackage(snapshot, paths, async (path, bytes) => {
       if (sha256(bytes) !== plugin.files[path]) throw new Error(INTEGRITY_REFUSAL);
       if (path === "manifest.json") {
-        if (bytes.length > MAX_MANIFEST_BYTES) throw new Error(INTEGRITY_REFUSAL);
         text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
       }
       if (path === ENTRY) code = bytes;

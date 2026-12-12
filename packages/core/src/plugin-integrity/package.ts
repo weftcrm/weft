@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { lstat, opendir } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { MAX_MANIFEST_BYTES } from "@weft/plugin-manifest";
 import { MAX_FILE_BYTES, readArtefactFile } from "../plugin-runner/artefact-store.ts";
 
 export const MAX_PACKAGE_BYTES = 16 * MAX_FILE_BYTES;
@@ -64,12 +65,11 @@ export async function readPackage(
       }
       seen.add(entry.name);
       if (!directory) {
-        const bytes = await readArtefactFile(
-          join(path, entry.name),
-          Math.min(remaining, MAX_FILE_BYTES),
-        );
+        const file = relative ? `${relative}/${entry.name}` : entry.name;
+        const limit = file === "manifest.json" ? MAX_MANIFEST_BYTES : MAX_FILE_BYTES;
+        const bytes = await readArtefactFile(join(path, entry.name), Math.min(remaining, limit));
         remaining -= bytes.length;
-        await visit(relative ? `${relative}/${entry.name}` : entry.name, bytes);
+        await visit(file, bytes);
       }
     }
     const after = await lstat(path);
