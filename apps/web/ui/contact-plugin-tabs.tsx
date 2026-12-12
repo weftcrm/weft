@@ -13,7 +13,7 @@ import { Slot } from "./slot";
 type PluginTab = {
   pluginId: string;
   content: ViewContent;
-  saluti?: { name: string | null; phoneDenied: boolean };
+  saluti?: { status: "plugin_context_contended" } | { name: string | null; phoneDenied: boolean };
 };
 type SlotRead = "idle" | "loading" | "unavailable" | readonly PluginTab[];
 type SlotState = { read: SlotRead; updates: number };
@@ -108,7 +108,9 @@ function ContactTabs({
                 t={(key) => content.messages[locale][key] ?? ""}
                 passive
               />
-              {saluti ? (
+              {saluti && "status" in saluti ? (
+                <p>{t("contacts.slot.salutiTryAgain")}</p>
+              ) : saluti ? (
                 <>
                   <p>
                     {saluti.name === null

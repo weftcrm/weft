@@ -151,6 +151,7 @@
   "contacts.slot.salutiName": "Nome del contatto: {name}",
   "contacts.slot.salutiNameDenied": "Accesso al nome del contatto negato.",
   "contacts.slot.salutiPhoneDenied": "Accesso al telefono negato.",
+  "contacts.slot.salutiTryAgain": "Riprova tra poco.",
   "contacts.field.status": "Stato",
   "contacts.filter.status.any": "Qualsiasi stato",
   "contacts.done.status": "Lo stato è stato cambiato.",

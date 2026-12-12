@@ -2,6 +2,7 @@
 import {
   CONTACT_SLOTS,
   issuePluginContext,
+  PluginContextContendedError,
   type PluginContextTarget,
   pluginSlotCards,
   projectPluginContact,
@@ -54,7 +55,13 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
           operation: "core.contact.read@1",
           targetId: id,
         };
-        const token = await issuePluginContext(pool, target);
+        const token = await issuePluginContext(pool, target).catch((error: unknown) => {
+          if (error instanceof PluginContextContendedError) return error;
+          throw error;
+        });
+        if (token instanceof PluginContextContendedError) {
+          return { ...tab, saluti: { status: token.code } };
+        }
         if (token === null) return { ...tab, saluti: { name: null, phoneDenied: true } };
         try {
           const name = await projectPluginContact(pool, target, token, ["name"]);
@@ -67,7 +74,11 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
             },
           };
         } finally {
-          await releasePluginContext(pool, target, token);
+          try {
+            await releasePluginContext(pool, target, token);
+          } catch (error) {
+            logEvent("plugin_slot.context-release-failed", error);
+          }
         }
       }),
     );

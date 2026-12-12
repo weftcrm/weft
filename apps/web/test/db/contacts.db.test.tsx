@@ -657,12 +657,16 @@ describe("contacts on the web", () => {
     // Dora's form passes the check of the caller; Marco deactivates her before
     // the database is first asked about her new contact.
     as(full.dora);
-    const adding = beforeStatement(
-      "weft.prove_session($1) as person",
-      async () => {
-        as(full.marco);
-        await deactivateAction(form({ person: doraId })).catch(() => undefined);
-      },
+    const adding = beforeStatements(
+      [
+        {
+          marker: "weft.prove_session($1) as person",
+          run: async () => {
+            as(full.marco);
+            await deactivateAction(form({ person: doraId })).catch(() => undefined);
+          },
+        },
+      ],
       () =>
         createContactAction(
           form({ kind: "person", name: "Dopo la fine", site: sites.Milano as string }),
@@ -888,32 +892,30 @@ describe("contact status on the web", () => {
 });
 
 /**
- * Runs `work`; once, right before a statement whose text holds `marker` goes
- * to the database, runs `run` first: something another person does between
- * two steps of the app.
+ * Runs each hook before its matching statement reaches PostgreSQL.
+ * A hook can hold or release a lock, or simulate a rejected database request.
  */
-async function beforeStatement<T>(
-  marker: string,
-  run: () => Promise<void>,
+async function beforeStatements<T>(
+  hooks: readonly { marker: string; occurrence?: number; run: () => Promise<void> }[],
   work: () => Promise<T>,
 ): Promise<T> {
   const original = pg.Client.prototype.query;
-  let pending = true;
+  const pending = hooks.map((hook) => ({ ...hook, remaining: hook.occurrence ?? 1 }));
   const spy = vi.spyOn(pg.Client.prototype, "query").mockImplementation(function (
     this: pg.Client,
     ...args: unknown[]
   ) {
     const first = args[0];
     const text = typeof first === "string" ? first : String((first as { text?: unknown }).text);
-    if (pending && text.includes(marker)) {
-      pending = false;
+    const hook = pending.find((each) => each.remaining > 0 && text.includes(each.marker));
+    if (hook && --hook.remaining === 0) {
       const apply = () => (original as (...given: unknown[]) => unknown).apply(this, args);
       const last = args.at(-1);
       if (typeof last === "function") {
-        run().then(apply, (failure: unknown) => (last as (error: unknown) => void)(failure));
+        hook.run().then(apply, (failure: unknown) => (last as (error: unknown) => void)(failure));
         return undefined;
       }
-      return run().then(apply);
+      return hook.run().then(apply);
     }
     return (original as (...given: unknown[]) => unknown).apply(this, args);
   } as never);
@@ -1191,6 +1193,19 @@ describe("duplicates on the web", () => {
   });
 });
 
+function lookupPluginTabs(cookie: string | undefined, id = anna) {
+  as(cookie);
+  return pluginTabs(new Request(`${BASE}/contacts/${id}/plugin-tabs`), {
+    params: Promise.resolve({ id }),
+  });
+}
+
+const salutiTab = {
+  pluginId: saluti.id,
+  content: saluti.ui[0]?.content,
+  saluti: { name: "Anna", phoneDenied: true },
+};
+
 it("reads only live validated tabs on a contact the viewer may see", async () => {
   const operation = async (value: string, answer: string) => {
     as(full.marco);
@@ -1198,21 +1213,11 @@ it("reads only live validated tabs on a contact the viewer may see", async () =>
       redirect: `/settings?pluginAnswer=${answer}#settings-plugins`,
     });
   };
-  const lookup = (cookie: string | undefined, id = anna) => {
-    as(cookie);
-    return pluginTabs(new Request(`${BASE}/contacts/${id}/plugin-tabs`), {
-      params: Promise.resolve({ id }),
-    });
-  };
+  const lookup = lookupPluginTabs;
   await operation("saluti", "installed");
   const visible = await lookup(full.giulia);
   expect(visible.status).toBe(200);
   expect(visible.headers.get("cache-control")).toBe("private, no-store");
-  const salutiTab = {
-    pluginId: saluti.id,
-    content: saluti.ui[0]?.content,
-    saluti: { name: "Anna", phoneDenied: true },
-  };
   expect(isDeepStrictEqual(await visible.json(), [salutiTab]), "exact Saluti projection").toBe(
     true,
   );
@@ -1301,4 +1306,90 @@ it("reads only live validated tabs on a contact the viewer may see", async () =>
     isDeepStrictEqual(await (await lookup(full.giulia)).json(), [salutiTab]),
     "exact restored Saluti projection",
   ).toBe(true);
+});
+
+it("retries plugin context contention once and keeps it distinct from denial", async () => {
+  const lookup = () => lookupPluginTabs(full.giulia);
+  const marker = "weft.plugin_context_issue";
+  await admin.query("begin");
+  try {
+    await admin.query("select id from weft.plugins where plugin_id = $1 for update", [saluti.id]);
+    const busy = await beforeStatements(
+      [
+        {
+          marker,
+          occurrence: 3,
+          run: async () => {
+            throw new Error("Unexpected third attempt");
+          },
+        },
+      ],
+      lookup,
+    );
+    expect(busy.status).toBe(200);
+    expect(
+      isDeepStrictEqual(await busy.json(), [
+        { ...salutiTab, saluti: { status: "plugin_context_contended" } },
+      ]),
+      "contended tab has its own status and no projected fields",
+    ).toBe(true);
+
+    const recovered = await beforeStatements(
+      [
+        {
+          marker,
+          occurrence: 2,
+          run: async () => {
+            await admin.query("rollback");
+          },
+        },
+      ],
+      lookup,
+    );
+    expect(recovered.status).toBe(200);
+    expect(isDeepStrictEqual(await recovered.json(), [salutiTab]), "retry projects Saluti").toBe(
+      true,
+    );
+  } finally {
+    await admin.query("rollback");
+  }
+});
+
+it("logs plugin context release failure without replacing the projection result", async () => {
+  const lookup = () => lookupPluginTabs(full.giulia);
+  const release = {
+    marker: "weft.plugin_context_release",
+    run: async () => {
+      throw Object.assign(new Error("Fixture release failure"), { code: "08006" });
+    },
+  };
+  const projection = {
+    marker: "weft.plugin_context_project",
+    run: async () => {
+      throw Object.assign(new Error("Fixture projection failure"), { code: "57014" });
+    },
+  };
+  const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  try {
+    const visible = await beforeStatements([release], lookup);
+    expect(visible.status).toBe(200);
+    expect(
+      isDeepStrictEqual(await visible.json(), [salutiTab]),
+      "projection survives cleanup failure",
+    ).toBe(true);
+    expect(log.mock.calls).toEqual([
+      ["weft: plugin_slot.context-release-failed name=Error code=08006"],
+    ]);
+
+    log.mockClear();
+    const unavailable = await beforeStatements([projection, release], lookup);
+    expect(unavailable.status).toBe(503);
+    expect(await unavailable.json()).toEqual([]);
+    expect(log.mock.calls).toEqual([
+      ["weft: plugin_slot.context-release-failed name=Error code=08006"],
+      ["weft: plugin_slot.unavailable name=Error code=57014"],
+    ]);
+  } finally {
+    log.mockRestore();
+  }
 });

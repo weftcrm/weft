@@ -1,6 +1,33 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
 alter table weft.plugins add column context_revision uuid not null default pg_catalog.gen_random_uuid();
 
+-- Contact creation and plugin lifecycle transitions hold the same tenant team
+-- lock through commit. An ordinal orders them without trusting a wall clock.
+create sequence weft.plugin_event_order;
+-- Existing enabled cards qualify for new facts. Earlier facts have no ordinal.
+alter table weft.plugins
+  add column event_enabled_order bigint default 0,
+  add column event_enabled_xact xid8;
+alter table weft.plugins alter column event_enabled_order drop default;
+alter table weft.audit_facts
+  add column plugin_event_order bigint,
+  add column plugin_event_xact xid8;
+
+create function weft.mark_plugin_event_order() returns trigger
+  language plpgsql set search_path = ''
+  as $$
+  begin
+    new.plugin_event_order := pg_catalog.nextval('weft.plugin_event_order');
+    new.plugin_event_xact := pg_catalog.pg_current_xact_id();
+    return new;
+  end
+  $$;
+revoke all on function weft.mark_plugin_event_order() from public;
+create trigger mark_plugin_event_order before insert on weft.audit_facts
+  for each row when (new.outcome = 'succeeded' and new.target_kind = 'contact'
+    and new.action_id = 'core.contact.created' and new.action_version = 1)
+  execute function weft.mark_plugin_event_order();
+
 -- The host holds the random bearer. PostgreSQL stores and receives only its digest.
 create table weft.plugin_contexts (
   company_id uuid not null references weft.companies (id),
@@ -34,15 +61,28 @@ create function weft.rotate_plugin_context() returns trigger
   language plpgsql set search_path = ''
   as $$
   begin
-    if new.state = 'uninstalled_retained' and old.state <> new.state then
-      delete from weft.plugin_contexts c
-       where c.company_id = old.company_id and old.plugin_id = any (c.plugin_chain);
+    if tg_op = 'INSERT' or old.state <> new.state then
+      if new.state = 'enabled' then
+        new.event_enabled_order := pg_catalog.nextval('weft.plugin_event_order');
+        new.event_enabled_xact := pg_catalog.pg_current_xact_id();
+      else
+        new.event_enabled_order := null;
+        new.event_enabled_xact := null;
+      end if;
     end if;
-    new.context_revision := pg_catalog.gen_random_uuid();
+    if tg_op = 'UPDATE' then
+      if new.state = 'uninstalled_retained' and old.state <> new.state then
+        delete from weft.plugin_contexts c
+         where c.company_id = old.company_id and old.plugin_id = any (c.plugin_chain);
+      end if;
+      new.context_revision := pg_catalog.gen_random_uuid();
+    end if;
     return new;
   end
   $$;
 revoke all on function weft.rotate_plugin_context() from public;
+create trigger mark_plugin_enabled before insert on weft.plugins
+  for each row execute function weft.rotate_plugin_context();
 create trigger rotate_plugin_context before update on weft.plugins
   for each row when (old.state is distinct from new.state or old.manifest is distinct from new.manifest)
   execute function weft.rotate_plugin_context();
@@ -101,8 +141,10 @@ create function weft.plugin_event_for(p_fact uuid)
     if contact is null then return; end if;
     return query
       select p.id, p.plugin_id, pg_catalog.jsonb_build_object('contact_id', contact)
-        from weft.plugins p
+        from weft.plugins p join weft.audit_facts f on f.company_id = p.company_id and f.id = p_fact
        where p.company_id = company and p.state = 'enabled'
+         and p.event_enabled_order < f.plugin_event_order
+         and p.event_enabled_xact is distinct from f.plugin_event_xact
          and weft.plugin_contact_created_declared(p.manifest)
        order by p.plugin_id collate "C";
   end
@@ -203,6 +245,7 @@ create function weft.plugin_context_issue(
     rights record;
     deadline timestamptz := issued + interval '30 seconds';
     candidate record;
+    contended boolean := false;
   begin
     if pg_catalog.octet_length(p_hash) is distinct from 32
        or p_plugin is null or pg_catalog.octet_length(p_plugin) > 120
@@ -215,8 +258,11 @@ create function weft.plugin_context_issue(
     -- without waiting or entering the team lock.
     if not pg_catalog.pg_try_advisory_xact_lock(
       pg_catalog.hashtextextended('weft.plugin-person:' || company::text || ':' || actor_id::text, 0)
-    ) or (select count(*) from weft.plugin_contexts c
-          where c.company_id = company and c.person = actor_id and c.expires_at > issued) >= 32 then
+    ) then
+      raise exception 'plugin context issuance contended' using errcode = '55P03';
+    end if;
+    if (select count(*) from weft.plugin_contexts c
+        where c.company_id = company and c.person = actor_id and c.expires_at > issued) >= 32 then
       return false;
     end if;
     if p_parent is not null then
@@ -231,12 +277,8 @@ create function weft.plugin_context_issue(
 
     -- Order issuance with uninstall's row cleanup, without waiting behind
     -- lifecycle changes. Projection still checks all revisions on every use.
-    begin
-      perform p.id from weft.plugins p where p.plugin_id = any (chain)
-        order by p.plugin_id collate "C" for share nowait;
-    exception when lock_not_available then
-      return false;
-    end;
+    perform p.id from weft.plugins p where p.plugin_id = any (chain)
+      order by p.plugin_id collate "C" for share nowait;
     if p_publisher is not null and not exists (
       select from weft.plugins p where p.plugin_id = p_plugin and p.manifest->>'publisher' = p_publisher
     ) then return false; end if;
@@ -257,13 +299,19 @@ create function weft.plugin_context_issue(
       if deadline <= pg_catalog.clock_timestamp() then return false; end if;
       if not pg_catalog.pg_try_advisory_xact_lock(
         pg_catalog.hashtextextended('weft.plugin-slot:' || company::text || ':' || candidate.slot::text, 0)
-      ) then continue; end if;
+      ) then
+        contended := true;
+        continue;
+      end if;
       if candidate.id is not null then
         delete from weft.plugin_contexts c where c.id = (
           select expired.id from weft.plugin_contexts expired
            where expired.id = candidate.id and expired.expires_at <= issued for update skip locked
         );
-        if not found then continue; end if;
+        if not found then
+          contended := true;
+          continue;
+        end if;
       end if;
       insert into weft.plugin_contexts
         (company_id, token_hash, person, session_id, slot, plugin_chain, revisions, operation, target,
@@ -272,7 +320,11 @@ create function weft.plugin_context_issue(
               p_operation, p_target, rights.fields, issued, deadline)
       on conflict do nothing;
       if found then return true; end if;
+      contended := true;
     end loop;
+    if contended then
+      raise exception 'plugin context issuance contended' using errcode = '55P03';
+    end if;
     return false;
   end
   $$;

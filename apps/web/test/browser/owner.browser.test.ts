@@ -3124,6 +3124,21 @@ test("renders bilingual contact tabs with keyboard access and drops Saluti on ca
       "Saluti's slot contains exactly the name and phone refusal",
     ).toBe(true);
     expect((await pluginRead.text()).includes(phone)).toBe(false);
+    async function checkContendedTab(tabPanel: Locator, message: string, refusal: string) {
+      await page.route(
+        `**${contact}/plugin-tabs`,
+        (route) =>
+          route.fulfill({
+            json: [{ ...salutiTab, saluti: { status: "plugin_context_contended" } }],
+          }),
+        { times: 1 },
+      );
+      await page.reload();
+      await expect(tabPanel.getByText(message, { exact: true })).toBeVisible();
+      await expect(tabPanel.getByText(refusal, { exact: true })).toHaveCount(0);
+      await page.reload();
+    }
+    await checkContendedTab(panel, "Riprova tra poco.", "Accesso al nome del contatto negato.");
     await expect(page.locator("html")).toHaveAttribute("data-mode", "light");
     expect(
       await page.evaluate(() =>
@@ -3413,6 +3428,7 @@ test("renders bilingual contact tabs with keyboard access and drops Saluti on ca
     await expect(english.getByText("Hello from Saluti!", { exact: true })).toBeVisible();
     await expect(english.getByText("Contact name: Contatto Saluti", { exact: true })).toBeVisible();
     await expect(english.getByText("Phone access denied.", { exact: true })).toBeVisible();
+    await checkContendedTab(english, "Please try again.", "Contact name access denied.");
     await page.route(`**${contact}/plugin-tabs`, (route) => route.fulfill({ status: 503 }), {
       times: 1,
     });

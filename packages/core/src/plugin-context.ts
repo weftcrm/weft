@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createHash, randomBytes } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { isPluginId } from "@weft/plugin-manifest";
 import type pg from "pg";
 import type { PersonActor } from "./actions.ts";
@@ -24,6 +25,15 @@ export interface PluginContextTarget {
 export interface PluginContextParent {
   readonly pluginId: string;
   readonly token: string;
+}
+
+export class PluginContextContendedError extends Error {
+  readonly code = "plugin_context_contended";
+
+  constructor() {
+    super("plugin context issuance contended");
+    this.name = "PluginContextContendedError";
+  }
 }
 
 type ContactField = "name" | "phone";
@@ -88,22 +98,32 @@ export async function issuePluginContext(
   const parentHash = tokenDigest(parent?.token);
   if (parent !== undefined && (!parentHash || !isPlugin(parent?.pluginId))) return null;
   const token = randomBytes(32).toString("hex");
-  const issued = await asPluginViewer(pool, target, async (client) => {
-    const result = await client.query<{ issued: boolean }>(
-      "select weft.plugin_context_issue($1, $2, $3, $4, $5, $6, $7) as issued",
-      [
-        tokenDigest(token),
-        target.pluginId,
-        target.operation,
-        target.targetId,
-        parentHash ?? null,
-        parent?.pluginId ?? null,
-        target.publisher ?? null,
-      ],
-    );
-    return result.rows[0]?.issued === true;
-  });
-  return issued ? token : null;
+  const hash = tokenDigest(token);
+  const issue = () =>
+    asPluginViewer(pool, target, async (client) => {
+      const result = await client.query<{ issued: boolean }>(
+        "select weft.plugin_context_issue($1, $2, $3, $4, $5, $6, $7) as issued",
+        [
+          hash,
+          target.pluginId,
+          target.operation,
+          target.targetId,
+          parentHash ?? null,
+          parent?.pluginId ?? null,
+          target.publisher ?? null,
+        ],
+      );
+      return result.rows[0]?.issued === true;
+    });
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return (await issue()) ? token : null;
+    } catch (error) {
+      if ((error as { code?: string } | null)?.code !== "55P03") throw error;
+      if (attempt === 1) throw new PluginContextContendedError();
+      await delay(20);
+    }
+  }
 }
 
 /** Release a host-owned token after the last projection, including a refused one. */
@@ -114,7 +134,7 @@ export async function releasePluginContext(
 ): Promise<void> {
   const hash = tokenDigest(token);
   if (!hash || !validTarget(target)) return;
-  await asPluginViewer(pool, target, (client) =>
+  await asViewer(pool, target.companyId, target.actor, (client) =>
     client.query("select weft.plugin_context_release($1)", [hash]),
   );
 }

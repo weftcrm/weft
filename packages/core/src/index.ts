@@ -370,6 +370,7 @@ export {
 } from "./password-reset.ts";
 export {
   issuePluginContext,
+  PluginContextContendedError,
   type PluginContextParent,
   type PluginContextTarget,
   type PluginEventProjection,

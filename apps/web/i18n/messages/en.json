@@ -151,6 +151,7 @@
   "contacts.slot.salutiName": "Contact name: {name}",
   "contacts.slot.salutiNameDenied": "Contact name access denied.",
   "contacts.slot.salutiPhoneDenied": "Phone access denied.",
+  "contacts.slot.salutiTryAgain": "Please try again.",
   "contacts.field.status": "Status",
   "contacts.filter.status.any": "Any status",
   "contacts.done.status": "The status was changed.",
