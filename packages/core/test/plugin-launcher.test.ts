@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createConnection, createServer, type Socket } from "node:net";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import {
   configuredLimits,
   type LaunchRequest,
@@ -9,7 +9,7 @@ import {
 } from "../src/plugin-runner/launcher-protocol.ts";
 import { brokerPacket, launcherPacket } from "../src/plugin-runner/launcher-transport.ts";
 import { DEFAULT_LIMITS, limitsFor } from "../src/plugin-runner/linux.ts";
-import { encode } from "../src/plugin-runner/protocol.ts";
+import { encode, WORK_TIMEOUT_MS } from "../src/plugin-runner/protocol.ts";
 import { openSupervisor, type SupervisedWork } from "../src/plugin-runner/supervisor.ts";
 
 const image = `sha256:${"5".repeat(64)}`;
@@ -213,6 +213,75 @@ it("refuses a partial broker frame at launcher close and at EOF", async () => {
     try {
       await expect(supervisor.run(work)).resolves.toBe("protocol");
       await expect(supervisor.run(work)).resolves.toBe("protocol");
+    } finally {
+      await supervisor.close();
+    }
+  } finally {
+    await fake.close();
+  }
+});
+
+it.each(["stopped", "wall_timeout"])(
+  "preserves %s with a partial broker frame at launcher close and at EOF",
+  async (outcome) => {
+    const partial = brokerPacket(Buffer.concat([wire({ type: "ready" }), Buffer.from('{"id":')]));
+    const fake = await fakeLauncher([
+      leased,
+      (socket) => {
+        socket.prependOnceListener("end", () => {
+          socket.write(launcherPacket({ type: "closed", outcome: "closed" }));
+        });
+        socket.write(partial);
+      },
+      (socket) => socket.write(partial),
+    ]);
+    try {
+      const supervisor = await openSupervisor(config, fake.connect, 1_000);
+      try {
+        for (const boundary of ["launcher close", "EOF"]) {
+          const abort = new AbortController();
+          const deadline =
+            outcome === "wall_timeout"
+              ? vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(abort.signal)
+              : undefined;
+          try {
+            const result = await supervisor.run({
+              ...work,
+              ...(deadline ? {} : { signal: abort.signal }),
+              async start(emit) {
+                emit({});
+                // Let the reader buffer the rest of the packet before interrupting the run.
+                setImmediate(() => abort.abort());
+              },
+            });
+            expect(result, boundary).toBe(outcome);
+            if (deadline) expect(deadline).toHaveBeenCalledWith(WORK_TIMEOUT_MS);
+          } finally {
+            deadline?.mockRestore();
+          }
+        }
+      } finally {
+        await supervisor.close();
+      }
+    } finally {
+      await fake.close();
+    }
+  },
+);
+
+it("preserves cleanup_failed with a partial broker frame and refuses another run", async () => {
+  const fake = await fakeLauncher([
+    leased,
+    (socket) => {
+      socket.write(brokerPacket(Buffer.from('{"id":')));
+      socket.end(launcherPacket({ type: "closed", outcome: "cleanup_failed" }));
+    },
+  ]);
+  try {
+    const supervisor = await openSupervisor(config, fake.connect, 1_000);
+    try {
+      await expect(supervisor.run(work)).resolves.toBe("cleanup_failed");
+      await expect(supervisor.run(work)).resolves.toBe("runner_unavailable");
     } finally {
       await supervisor.close();
     }
