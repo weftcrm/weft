@@ -396,7 +396,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
-      WEFT_SITE_ADDRESS: weft.test
+      WEFT_SITE_ADDRESS: example.test
       WEFT_EDGE_TLS: internal
       # install.sh refuses a WEFT_HOME that anyone but root may change, or
       # whose parents anyone but root may write: the runner's /opt is group
@@ -500,6 +500,29 @@ jobs:
           test -z "$(compose --profile mail ps --all --quiet work)"
           compose ps --quiet retain >"$RUNNER_TEMP/s23-retain.txt"
           git worktree remove --force "$s23"
+      - name: Put another project's images, container and build cache on the runner
+        run: |
+          set -euo pipefail
+          fixture="$RUNNER_TEMP/other-project"
+          mkdir "$fixture"
+          head -c 33554432 /dev/urandom >"$fixture/payload"
+          cat >"$fixture/Dockerfile" <<'EOF'
+          FROM alpine:3.23
+          COPY payload /payload
+          ARG REVISION
+          LABEL fixture.revision=$REVISION
+          EOF
+          docker build --tag other-project:local --build-arg REVISION=old "$fixture"
+          docker image inspect --format '{{.Id}}' other-project:local >"$RUNNER_TEMP/other-image.txt"
+          docker build --tag other-project:local --build-arg REVISION=new "$fixture"
+          docker image ls --quiet --no-trunc --filter dangling=true |
+            grep -Fx "$(cat "$RUNNER_TEMP/other-image.txt")"
+          docker run --name other-project --label com.docker.compose.project=other-project \
+            other-project:local sh -ec 'head -c 16777216 /dev/urandom >/other-write'
+          # This build exports a file, leaving its cache in the shared builder
+          # without an image that could supply a cache hit on the second build.
+          printf 'FROM alpine:3.23\nRUN printf other-project-cache >/cache-fixture\n' >"$fixture/Cachefile"
+          docker build --file "$fixture/Cachefile" --output "type=local,dest=$fixture/output" "$fixture"
       # A checkout may hold settings files that git ignores: none may reach
       # the image. Two of them, with a value made for this run, go in first.
       - name: Put settings files with a sentinel into the checkout
@@ -561,6 +584,34 @@ jobs:
             "select exists (select from weft_meta.schema_migrations where version = 36)" | grep -qx t
           sudo WEFT_HOME="$WEFT_HOME" WEFT_COMPOSE_EXTRA="$GITHUB_WORKSPACE/deploy/test-server/compose.ci.yaml" \
             deploy/test-server/install.sh
+      - name: Another project's dangling image, container and build cache survive
+        run: |
+          set -euo pipefail
+          docker image inspect "$(cat "$RUNNER_TEMP/other-image.txt")" >/dev/null
+          docker image inspect other-project:local >/dev/null
+          docker container inspect other-project >/dev/null
+          fixture="$RUNNER_TEMP/other-project"
+          docker build --progress=plain --file "$fixture/Cachefile" \
+            --output "type=local,dest=$fixture/output" "$fixture" 2>&1 | tee "$fixture/rebuild.txt"
+          awk '/^#[0-9]+ .*RUN printf other-project-cache/ {step=$1}
+               $1 == step && $2 == "CACHED" {hit=1}
+               END {exit !hit}' "$fixture/rebuild.txt"
+      - name: The disk measurement charges Weft's images and container layers only
+        run: |
+          set -euo pipefail
+          sudo WEFT_HOME="$WEFT_HOME" "$WEFT_HOME/weft-disk.sh" measure
+          read -r measured cache < <(sudo docker exec weft-db-1 psql -U postgres -d weft \
+            -v ON_ERROR_STOP=1 -At -F ' ' -c 'select images_bytes, build_cache_bytes from weft_meta.disk_budget')
+          test "$cache" -eq 0
+          containers="$(docker ps --all --quiet --filter label=com.docker.compose.project=weft)"
+          parts="$(xargs docker container inspect --size --format '{{.Image}} {{.SizeRw}}' <<<"$containers")"
+          layers="$(awk '{sum += $2} END {printf "%.0f", sum}' <<<"$parts")"
+          images="$(awk '{print $1}' <<<"$parts" | sort -u |
+            xargs docker image inspect --format '{{.Size}}' | awk '{sum += $1} END {printf "%.0f", sum}')"
+          expected=$((images + layers))
+          # Active Weft containers can write between the two measurements.
+          test "$measured" -ge "$((expected - 1048576))"
+          test "$measured" -le "$((expected + 1048576))"
       # A second guard behind the edge's log filter: GitHub hides these values
       # wherever a later step would print them.
       - name: Mask the instance's passwords and secrets

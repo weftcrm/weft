@@ -43,6 +43,7 @@ umask 077
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
 IMAGE="weft-app:local"
+PREVIOUS_IMAGE="weft-app:previous"
 
 # The settings this run takes from the environment, read once.
 WEFT_HOME_DIR="${WEFT_HOME:-/opt/weft}"
@@ -274,12 +275,12 @@ else
 fi
 
 # 5. The app's image, built from this checkout.
+# Keep an exact reference to the image this upgrade replaces for cleanup.
+if docker image inspect "$IMAGE" >/dev/null 2>&1; then
+  docker image tag "$IMAGE" "$PREVIOUS_IMAGE"
+fi
 say "building $IMAGE"
 docker build --file "$here/Dockerfile" --tag "$IMAGE" "$repo"
-# The build cache and the image an upgrade replaces count in the disk cap:
-# drop them once the new image is there.
-docker builder prune --all --force >/dev/null
-docker image prune --force >/dev/null
 
 # 6. The database, its roles and their passwords, the migrations, the fixture.
 compose up --detach --wait db
@@ -386,6 +387,13 @@ fi
 direct="$(compose exec -T edge wget -S -q -O /dev/null http://app:3000/stato 2>&1 || true)"
 grep -q " 403 " <<<"$direct" || fail "the app answered a request that bypassed the edge without 403"
 say "the app refuses a request that bypasses the edge (403)"
+
+# Remove only the installer's previous app tag after replacing its containers.
+# Docker keeps any image still referenced elsewhere. Shared cache is untouched.
+if docker image inspect "$PREVIOUS_IMAGE" >/dev/null 2>&1; then
+  docker image rm --no-prune "$PREVIOUS_IMAGE" >/dev/null ||
+    say "warning: could not remove $PREVIOUS_IMAGE"
+fi
 
 say "Weft runs at https://$(setting WEFT_SITE_ADDRESS)"
 say "next: create the first owner with an install code (see deploy/test-server/README.md)"

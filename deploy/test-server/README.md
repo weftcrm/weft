@@ -18,11 +18,11 @@ The public page [Install with Docker Compose](../../docs/site/content/docs/self-
 
 Check each point. Stop and ask the owner when one fails.
 
-1. **The server.** Ubuntu 24.04 or Debian 12, with root access (sudo). One server for one Weft instance.
-2. **The tools.** Docker Engine with the Compose plugin (`docker compose version` answers), plus `git`, `curl`, `python3` and `openssl`. Install them from the distribution or from Docker's own repository.
+1. **The server.** Ubuntu 24.04 LTS, Ubuntu 26.04 LTS or Debian 12, with root access (sudo). Use one Weft instance per server.
+2. **The tools.** Docker Engine with the Compose plugin (`docker compose version` answers), plus `git`, `curl`, `python3` and `openssl`. The disk timer uses systemd. The installer uses the same host tools on all three releases. Node.js, PostgreSQL and Caddy run in pinned container images. Install the host tools from the distribution or from Docker's own repository.
 3. **Free disk.** At least 5 GB free on the disk that holds Docker's data (`docker info --format '{{.DockerRootDir}}'`, usually `/var/lib/docker`). Check with `df -h /var/lib/docker`. The install refuses to start with less, and changes nothing.
-4. **Ports.** Ports 80 and 443 are free on the server (`ss -ltn 'sport = :80 or sport = :443'` prints no listener) and open in the firewall, for TCP.
-5. **The host name.** A DNS record (A, and AAAA if the server has IPv6) points the host name at the server's address. If the domain is on Cloudflare, the record must be **DNS only**, not proxied (grey cloud). The edge needs the client's real address and must obtain its own certificate from Let's Encrypt.
+4. **Ports.** Check that TCP ports 80 and 443 are free (`ss -ltn 'sport = :80 or sport = :443'` prints no listener). Docker-published ports bypass normal ufw rules. On an Internet-reachable host without an effective firewall for Docker traffic, both ports become public as soon as the edge starts. Verify the intended exposure and any firewall rules before running the installer.
+5. **The host name.** A DNS record (A, and AAAA if the server has IPv6) points the host name at the server's address. Use a **DNS-only** record so the edge sees the client's real address and can obtain its own certificate from Let's Encrypt. Anyone who looks up the record can see the server's address. Confirm this exposure before publishing the record and running the installer.
 6. **An email address for Let's Encrypt.** The owner chooses it. Let's Encrypt sends notices about the certificate there.
 
 ## Install
@@ -44,7 +44,7 @@ The install:
 1. checks the tools, the settings folder and its files, `weft.env` when it exists, and the values given on the command line, before it writes anything;
 2. checks the free disk, and refuses before it starts anything when the disk has less free space than the cap: 5 GB on a new install, or the cap read from the database on a later run (the larger cap the owner authorised). An earlier run that stopped part way is taken up again: with no database yet, or a database before migration 0014, the cap is 5 GB;
 3. writes the settings to `/opt/weft/weft.env`, readable by root only, with new random database passwords, `WEFT_AUTH_SECRET`, `WEFT_EDGE_SECRET` and a new `WEFT_COMPANY_ID`. A later run keeps every value already there. No value is printed;
-4. builds the app's image, then removes the build cache and the image it replaces, which would count in the disk cap;
+4. builds the app's image. After a successful upgrade it removes the previous app image by its installer-owned tag. Docker can keep an image that is still in use;
 5. starts PostgreSQL, creates the five roles and the database (`provision`), sets the roles' passwords, applies the migrations (`migrate`) and loads the test fixture, the example company "Bottega Esempio" (`load-fixture`). Loading it again keeps the company and its installation;
 6. marks the disk budget as managed, pulls the edge's image and creates the containers and volumes of the app and the edge without starting them, installs the systemd timer `weft-disk.timer`, and records a first disk measurement. If it fails, the install stops: on a new install nothing else starts; on an upgrade, the app and the edge that ran before keep running as they were;
 7. starts the app, measures again once it is ready, and only then starts the edge. If that measurement fails, the install stops before it starts or restarts the edge;
@@ -88,7 +88,9 @@ Take the host, port, user and password from the mail provider's SMTP settings; f
 
 ## Disk space
 
-Weft may use at most **5 GB** of the disk: its cap. What counts is the images and the containers' own layers, Docker's build cache, the database volume, the files volume (with the edge's certificates) and the container logs. The timer measures them every 5 minutes and records them in the database, which admits or refuses growth from the latest measurement:
+Weft's disk cap starts at **5 GB**. The measurement counts the images configured for the Compose project `weft` and the images used by its containers. Each image ID counts once. Docker reports each image's full size, so layers shared by different Weft images may count more than once. Weft's container layers, volumes and rotated logs also count. Docker does not reliably attribute shared build cache to a Compose project, so the installer leaves it alone and the measurement records zero cache bytes. The free-space check still sees the space used by the cache and other projects.
+
+The timer measures Weft's usage every 5 minutes and records it in the database, which admits or refuses growth from the latest measurement:
 
 - from the **alert** (the setting `WEFT_DISK_ALERT_BYTES` in `weft.env`, 4 GB unless changed), the owner sees a warning in Settings, under Disk space;
 - at the **cap**, Weft refuses new records and uploads with a clear message. Reading and signing in go on, and so do the owner's deactivation of a person and reset of their two-step sign-in;

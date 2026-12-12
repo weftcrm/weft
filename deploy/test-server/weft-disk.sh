@@ -8,8 +8,8 @@
 #   weft-disk.sh measure
 #
 # The use counts five parts, in bytes:
-#   images       the image layers and the containers' own layers (Docker);
-#   build cache  Docker's build cache;
+#   images       the project's images and the containers' own layers (Docker);
+#   build cache  always zero, since shared cache has no reliable project owner;
 #   database     the volume of PostgreSQL;
 #   files        every other volume of the instance (the files, the edge's
 #                certificates);
@@ -54,28 +54,38 @@ measure() {
   [ "$(id -u)" = 0 ] || fail "run as root: the logs and the Docker socket are root's"
   [ -f "$ENV_FILE" ] || fail "$ENV_FILE does not exist: run install.sh first"
 
-  # Images, build cache and volumes, in bytes, from the Docker Engine's own
-  # accounting (the same as "docker system df").
-  local parts
+  # Include the configured images even when an upgrade still runs the old
+  # containers. Resolve references to IDs so tags and replicas count once.
+  local refs configured_images parts
+  refs="$(compose --profile '*' config --images)" || fail "could not list the Compose images"
+  configured_images="$(xargs --no-run-if-empty docker image inspect --format '{{.Id}}' <<<"$refs")" ||
+    fail "could not inspect the Compose images"
+
+  # Request the per-object sizes, using the API version with the fields below.
+  # Host free space is measured separately and still reflects shared cache.
   parts="$(curl --silent --show-error --fail --unix-socket /var/run/docker.sock \
-    http://localhost/system/df | python3 -I -c '
+    'http://localhost/v1.44/system/df?type=image&type=container&type=volume' | python3 -I -c '
 import json, sys
 d = json.load(sys.stdin)
-images = (d.get("LayersSize") or 0) + sum(
-    max(c.get("SizeRw") or 0, 0) for c in d.get("Containers") or [])
-cache = sum(max(b.get("Size") or 0, 0) for b in d.get("BuildCache") or [])
+project = "com.docker.compose.project"
+containers = [c for c in d["Containers"] or [] if (c.get("Labels") or {}).get(project) == "weft"]
+image_ids = set(sys.argv[1].split())
+image_ids.update(c["ImageID"] for c in containers)
+sizes = {i["Id"]: max(i["Size"], 0) for i in d["Images"] or []}
+images = sum(sizes[image_id] for image_id in image_ids)
+images += sum(max(c.get("SizeRw") or 0, 0) for c in containers)
 database = files = 0
-for v in d.get("Volumes") or []:
+for v in d["Volumes"] or []:
     labels = v.get("Labels") or {}
-    if labels.get("com.docker.compose.project") != "weft":
+    if labels.get(project) != "weft":
         continue
     size = max((v.get("UsageData") or {}).get("Size") or 0, 0)
     if labels.get("com.docker.compose.volume") == "db":
         database += size
     else:
         files += size
-print(images, cache, database, files)
-')" || fail "Docker did not answer its disk usage"
+print(images, 0, database, files)
+' "$configured_images")" || fail "Docker did not answer its disk usage"
   local images build_cache database files
   read -r images build_cache database files <<<"$parts"
 
