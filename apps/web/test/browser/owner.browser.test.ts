@@ -3137,6 +3137,8 @@ test("renders bilingual contact tabs with keyboard access and drops Saluti on ca
       await expect(tabPanel.getByText(message, { exact: true })).toBeVisible();
       await expect(tabPanel.getByText(refusal, { exact: true })).toHaveCount(0);
       await page.reload();
+      await expect(tabPanel).toBeVisible();
+      await expect(tabPanel.getByText(message, { exact: true })).toHaveCount(0);
     }
     await checkContendedTab(panel, "Riprova tra poco.", "Accesso al nome del contatto negato.");
     await expect(page.locator("html")).toHaveAttribute("data-mode", "light");
