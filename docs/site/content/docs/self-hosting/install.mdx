@@ -23,7 +23,7 @@ Weft creates five PostgreSQL roles. None is a superuser, and none can bypass row
 | --------------- | --------------------------------------------- | ----------------------------------------------------------------- |
 | `weft_migrator` | `pnpm db:migrate`                             | owns the database and business objects; applies migrations    |
 | `weft_runtime`  | the app, for sign-in and setup                | only what the migrations grant it, row by row                     |
-| `weft_jobs`     | the `work` and `retain` commands              | only what the migrations grant it, row by row                     |
+| `weft_jobs`     | the `work` and `retain` commands, and the app for official plugin verification | only what the migrations grant it, row by row                     |
 | `weft_business` | the app, for the data of the signed-in person | functions that answer for that one person |
 | `weft_indexer` | the `work` command, for index builds | owns the disposable build table and its indexes |
 
@@ -48,6 +48,7 @@ Weft reads its settings from the environment only. Keep the secrets out of the r
 
 - `WEFT_DATABASE_URL`: a connection as `weft_runtime`.
 - `WEFT_BUSINESS_DATABASE_URL`: a connection as `weft_business`.
+- `WEFT_JOBS_DATABASE_URL`: a connection as `weft_jobs`, used by official plugin verification. When `WEFT_DATABASE_URL` or `WEFT_BUSINESS_DATABASE_URL` is set, the app refuses to start if this setting is missing. A value that is not a PostgreSQL connection URL is refused whether or not those settings are set.
 - `WEFT_COMPANY_ID`: the uuid of the company this instance serves. It is not a secret.
 - `WEFT_AUTH_SECRET`: the key that signs sessions and protects the second factor and the password reset links, at least 32 characters. Generate it on the server as random characters, for example with `openssl rand -hex 32`. It is a secret. Changing it:
   - signs everyone out;

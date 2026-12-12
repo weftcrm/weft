@@ -63,7 +63,7 @@ Browser tests (`*.browser.test.ts(x)`) run with Playwright in Chromium, with the
 
 The S17 sealed browser demo has Marco link Paolo in Torino with Anna in Milano as **Famiglia**, open the link from either contact, verify that Luca sees no link to Anna, then change the type and remove the relation.
 
-The browsers are installed in CI only: `pnpm install` never downloads one, and no required local step needs one. To run the tests on your computer anyway, install Chromium once, build the app, then run them. The suite needs a freshly migrated database and `WEFT_DATABASE_URL` (as `weft_runtime`), `WEFT_BUSINESS_DATABASE_URL` (as `weft_business`), `WEFT_COMPANY_ID`, `WEFT_AUTH_SECRET` and `WEFT_BASE_URL`, as [CONTRIBUTING](../CONTRIBUTING.md) describes. The reset test rewrites `WEFT_DATABASE_URL` to use `weft_jobs` and clears its password. That role must be able to connect through the rewritten URL.
+The browsers are installed in CI only: `pnpm install` never downloads one, and no required local step needs one. To run the tests on your computer anyway, install Chromium once, build the app, then run them. The suite needs a freshly migrated database and `WEFT_DATABASE_URL` (as `weft_runtime`), `WEFT_BUSINESS_DATABASE_URL` (as `weft_business`), `WEFT_JOBS_DATABASE_URL` (as `weft_jobs`), `WEFT_COMPANY_ID`, `WEFT_AUTH_SECRET` and `WEFT_BASE_URL`, as [CONTRIBUTING](../CONTRIBUTING.md) describes. The reset test rewrites `WEFT_DATABASE_URL` to use `weft_jobs` and clears its password. That role must be able to connect through the rewritten URL.
 
 ```sh
 pnpm --filter @weft/web exec playwright install chromium
