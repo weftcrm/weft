@@ -436,10 +436,12 @@ could skip the session check when no current account lock matched. Migration
 
 The public plan points to design §I.3. The public checkout contains the plan
 row, DESIGN.md and the S02 block contract. S27 uses the existing contact slot
-as the only supported slot. The core and S25 validator share its registry
-through the MIT UI package. The v2 `view` reference stays a string. An optional
-inline `content` object carries both locales and a flat list of blocks. This
-fits the single-file install flow and the existing depth limit. A path-only
+as the only accepted slot, including for path-only declarations. A card
+accepted in S25 or S26 with another slot must be edited before upload or
+restore. The core and S25 validator share the registry through the MIT UI
+package. The v2 `view` reference stays a required string and the host never
+reads the file. Optional inline `content` carries both locales and a flat
+list of blocks within the single-file flow and the depth limit. A path-only
 or line-kind declaration stays a reference. There is one renderable tab per
 plugin and up to eight tabs ordered by plugin ID. The UI shows the plugin ID
 with its tab label and panel.
@@ -449,12 +451,26 @@ There are no URLs or record bindings. The live read first uses the S14
 contact read and then discovers declarations using the S26 active projection
 under the proved session. The response carries only validated static UI
 content. The same S25 rules validate the manifest and the stored declaration.
-S28 can add context tokens and per-request grant checks at this boundary.
+The SQL projection matches the requested slot exactly. A stored declaration
+with another slot is omitted before rendering, and an uploaded card naming
+an unknown slot receives `unknown_slot`. S28 can add context tokens and
+per-request grant checks at this boundary.
 S29 can add code execution through its own runner.
 
+The format-2 validator now uses the Unicode `u` flag for patterns and counts
+string lengths in code points. Both follow JSON Schema. The outer properties
+of a conditional object are required before choosing a branch. A failed
+`propertyNames` check returns `pattern` outside capability maps and
+`capability` within those maps. The standalone S02 block parser retains its
+contract and supplies the semantic checks that JSON Schema cannot express.
+Parity fixtures pin their shared block shapes.
+
 The browser reads the slot outside the cached contact page with a private,
-no-store request. It clears the tab state before history snapshots and
-revalidates on navigation, history restoration and return to a visible
+no-store request. It hides the views before history snapshots, keeps the
+selected plugin ID, and restores tab or panel focus after a successful read.
+It revalidates on navigation, history restoration and return to a visible
 document. A document left continuously visible receives the new state on its
-next such read. The slot requires JavaScript. The contact's existing details
-are still rendered by the server.
+next such read. S28 must enforce grants on each server request independently
+of browser revalidation. The slot shows short loading and unavailable
+messages. The slot requires JavaScript. The server still renders the
+contact's existing details.

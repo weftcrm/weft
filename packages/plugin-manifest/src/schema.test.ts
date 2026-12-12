@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 import { readdirSync, readFileSync } from "node:fs";
-import { VIEW_LIMITS } from "@weft/plugin-ui";
+import { parseBlock, VIEW_LIMITS } from "@weft/plugin-ui";
 import type { AnySchema } from "ajv";
 import Ajv2020 from "ajv/dist/2020";
 import { describe, expect, it, vi } from "vitest";
+import { formatManifestIssue } from "./errors.ts";
 import { checkManifestJson } from "./json.ts";
 import { MANIFEST_SCHEMA } from "./schema.ts";
 import { checkManifest, checkManifestView } from "./validate.ts";
@@ -36,6 +37,180 @@ it("refuses unknown slots and components with matching codes at admission and re
       issues: [{ code, path: `manifest.ui[0]${path}` }],
     });
     expect(checkManifestView(view)).toEqual({ ok: false, issue: { code, path: `view${path}` } });
+  }
+  expect(formatManifestIssue({ code: "unknown_slot", path: "manifest.ui[0].slot" }, "it")).toBe(
+    "[unknown_slot] manifest.ui[0].slot: La vista indica uno spazio di Weft sconosciuto.",
+  );
+});
+
+function expectViewIssue(view: unknown, code: string, path: string, schemaAccepts = false) {
+  const card = { ...vendite(), ui: [view] };
+  expect(validate(card)).toBe(schemaAccepts);
+  expect(checkManifestJson(JSON.stringify(card))).toMatchObject({
+    ok: false,
+    issues: [{ code, path: `manifest.ui[0]${path}` }],
+  });
+  expect(checkManifestView(view)).toEqual({ ok: false, issue: { code, path: `view${path}` } });
+}
+
+it("refuses Unicode controls and invisible plugin text at admission and render", () => {
+  const tagCharacters = Array.from({ length: 0x80 }, (_, i) => 0xe0000 + i);
+  for (const point of [
+    0x0000,
+    0x0009,
+    0x000a,
+    0x001f,
+    0x007f,
+    0x0080,
+    0x0085,
+    0x009f,
+    0x061c,
+    0x200e,
+    0x200f,
+    0x202a,
+    0x202b,
+    0x202c,
+    0x202d,
+    0x202e,
+    0x2066,
+    0x2067,
+    0x2068,
+    0x2069,
+    0x206a,
+    0x206b,
+    0x206c,
+    0x206d,
+    0x206e,
+    0x206f,
+    0x00ad,
+    0x034f,
+    0x180e,
+    0x200b,
+    0x200c,
+    0x200d,
+    0x2060,
+    0x2061,
+    0x2062,
+    0x2063,
+    0x2064,
+    0xfeff,
+    0xfff9,
+    0xfffa,
+    0xfffb,
+    0x115f,
+    0x1160,
+    0x3164,
+    0xffa0,
+    0x2800,
+    0x2028,
+    0x2029,
+    0xd800,
+    0xe000,
+    0x0378,
+    ...tagCharacters,
+  ]) {
+    const view = greeting();
+    view.content.title.en = `Sample${String.fromCodePoint(point)}text`;
+    expectViewIssue(view, "pattern", ".content.title.en");
+  }
+  for (const title of ["\u00A0 ", "\u0301", "\uFE0E", "\uFE0F", " \u{E0100}", "\u{E01EF} "]) {
+    const view = greeting();
+    view.content.title.en = title;
+    expectViewIssue(view, "pattern", ".content.title.en");
+  }
+  for (const title of ["✈\uFE0F", "文字\u{E0100}", "مرحبا"]) {
+    const view = greeting();
+    view.content.title.en = title;
+    expect(validate({ ...vendite(), ui: [view] })).toBe(true);
+    expect(checkManifestView(view)).toEqual({ ok: true, view });
+  }
+});
+
+it("checks option bounds, field names, message keys and line-kind exclusions", () => {
+  const view = greeting();
+  const choice = {
+    component: "field",
+    input: "choice",
+    label: "title",
+    name: "test_field",
+    options: Array.from({ length: 8 }, (_, i) => ({ value: `item-${i}`, label: "title" })),
+  };
+  const withBlock = (block: object) => ({ ...view, content: { ...view.content, blocks: [block] } });
+  const atLimit = withBlock(choice);
+  expect(validate({ ...vendite(), ui: [atLimit] })).toBe(true);
+  expect(checkManifestView(atLimit)).toEqual({ ok: true, view: atLimit });
+  for (const options of [[], [...choice.options, { value: "item-8", label: "title" }]]) {
+    expectViewIssue(withBlock({ ...choice, options }), "length", ".content.blocks[0].options");
+  }
+  expectViewIssue(
+    withBlock({ ...choice, name: "Test-field" }),
+    "pattern",
+    ".content.blocks[0].name",
+  );
+  expectViewIssue(
+    withBlock({ ...choice, label: "title..key" }),
+    "pattern",
+    ".content.blocks[0].label",
+  );
+  expectViewIssue(
+    {
+      ...view,
+      content: {
+        ...view.content,
+        messages: { ...view.content.messages, en: { "bad-key": "Sample" } },
+      },
+    },
+    "pattern",
+    ".content.messages.en",
+  );
+  expectViewIssue({ ...view, lineKind: "sample.line" }, "value", ".lineKind", true);
+});
+
+it("keeps the manifest block schema and the standalone parser aligned on shared shapes", () => {
+  const view = greeting();
+  const option = { label: "title", value: "one" };
+  const item = { id: "one", title: "Hi" };
+  const button = { component: "button", label: "title", variant: "secondary", submit: true };
+  const list = { component: "list", label: "title", empty: "title", items: [item] };
+  const field = {
+    component: "field",
+    input: "text",
+    name: "sample",
+    label: "title",
+    hint: "title",
+    required: false,
+    value: "",
+  };
+  const choice = { ...field, input: "choice", options: [option], value: "one" };
+  const withBlock = (block: object) => ({ ...view, content: { ...view.content, blocks: [block] } });
+  for (const [block, accepted] of [
+    [button, true],
+    [list, true],
+    [field, true],
+    [choice, true],
+    [{ ...button, label: "bad-key" }, false],
+    [{ ...button, variant: "custom" }, false],
+    [{ ...button, submit: "yes" }, false],
+    [{ ...list, items: [{ ...item, style: "custom" }] }, false],
+    [{ ...list, items: [{ id: "one" }] }, false],
+    [{ ...field, options: [] }, false],
+    [{ ...field, name: "bad-name" }, false],
+    [{ ...choice, input: "other" }, false],
+    [{ ...choice, options: [] }, false],
+    [{ ...choice, options: [{ ...option, className: "custom" }] }, false],
+    [{ ...choice, options: [{ value: "one" }] }, false],
+  ] as const) {
+    expect(parseBlock(block).ok).toBe(accepted);
+    expect(validate({ ...vendite(), ui: [withBlock(block)] })).toBe(accepted);
+    expect(checkManifestView(withBlock(block)).ok).toBe(accepted);
+  }
+  for (const block of [
+    { ...list, items: [item, item] },
+    { ...choice, options: [option, option] },
+    { ...choice, value: "missing" },
+  ]) {
+    expect(parseBlock(block).ok).toBe(false);
+    expectViewIssue(withBlock(block), "value", ".content.blocks[0]", true);
   }
 });
 

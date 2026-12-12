@@ -8,6 +8,13 @@ The JSON Schema (`MANIFEST_SCHEMA`) defines the bounded, strict shape. `checkMan
 
 Use `checkManifestJson(text)` to check a single UTF-8 JSON card, including the byte limit, nesting limit and duplicate object keys. On success both entry points return a frozen normalized manifest and the Italian and English summaries. A refusal includes `issues` with a stable `code` and `path`. `formatManifestIssue(issue, "it")` or `"en"` localizes the message. `errors` holds the English strings.
 
+Declare static bilingual blocks in `ui[].content`. The closed slot registry
+currently accepts only `contact.detail.tab`. The `view` path remains required
+for format-2 cards. The core never reads that file. Unknown slots and
+components report `unknown_slot` and `unknown_component`, respectively.
+`checkManifestView(declaration)` applies the same view rules to a stored
+declaration before rendering.
+
 ## Explain a card
 
 From the repository root:

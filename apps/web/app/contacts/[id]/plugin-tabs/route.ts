@@ -20,19 +20,18 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
     }
 
     const [slot] = CONTACT_SLOTS;
+    // The SQL projection already matches this slot exactly.
     const rows = await pluginSlot(pool, company, person, slot);
     const tabs = rows.flatMap(({ plugin_id, declaration }) => {
       const checked = checkManifestView(declaration);
       if (!checked.ok) {
         const code = checked.issue.code;
         logEvent(
-          code === "unknown_slot" || code === "unknown_component"
-            ? `plugin_slot.${code}`
-            : "plugin_slot.invalid",
+          code === "unknown_component" ? "plugin_slot.unknown_component" : "plugin_slot.invalid",
         );
         return [];
       }
-      if (checked.view.slot !== slot || !isPluginId(plugin_id) || !checked.view.content) return [];
+      if (!isPluginId(plugin_id) || !checked.view.content) return [];
       return [{ pluginId: plugin_id, content: checked.view.content }];
     });
     return Response.json(tabs, { headers: cacheHeaders });

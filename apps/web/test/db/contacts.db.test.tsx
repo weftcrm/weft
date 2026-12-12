@@ -1214,16 +1214,50 @@ it("reads only live validated tabs on a contact the viewer may see", async () =>
   }
 
   // Bypass the app validator to model a bad stored declaration.
-  const replaceComponent = (component: string) =>
+  const storedDeclaration = saluti.ui[0];
+  if (!storedDeclaration) throw new Error("Missing Saluti view fixture");
+  const replaceDeclaration = (declaration: object) =>
     admin.query(
-      "update weft.plugins set manifest = jsonb_set(manifest, '{ui,0,content,blocks,0,component}', to_jsonb($2::text)) where plugin_id = $1",
-      [saluti.id, component],
+      "update weft.plugins set manifest = jsonb_set(manifest, '{ui,0}', $2::jsonb) where plugin_id = $1",
+      [saluti.id, JSON.stringify(declaration)],
     );
-  await replaceComponent("unknown");
-  const refused = await lookup(full.giulia);
-  expect(refused.status).toBe(200);
-  expect(await refused.json()).toEqual([]);
-  await replaceComponent("list");
+  const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  try {
+    for (const [declaration, message] of [
+      [
+        {
+          ...storedDeclaration,
+          content: {
+            ...storedDeclaration.content,
+            blocks: [{ ...storedDeclaration.content.blocks[0], component: "unknown" }],
+          },
+        },
+        "weft: plugin_slot.unknown_component",
+      ],
+      [
+        {
+          ...storedDeclaration,
+          content: {
+            ...storedDeclaration.content,
+            title: { en: "Sample\u2061text", it: "Esempio" },
+          },
+        },
+        "weft: plugin_slot.invalid",
+      ],
+      [{ ...storedDeclaration, slot: "contact.not.available" }, undefined],
+      [{ ...storedDeclaration, lineKind: "sample.line" }, undefined],
+    ] as const) {
+      log.mockClear();
+      await replaceDeclaration(declaration);
+      const refused = await lookup(full.giulia);
+      expect(refused.status).toBe(200);
+      expect(await refused.json()).toEqual([]);
+      expect(log.mock.calls).toEqual(message ? [[message]] : []);
+    }
+  } finally {
+    log.mockRestore();
+    await replaceDeclaration(storedDeclaration);
+  }
 
   for (const [value, answer] of [
     ["disable", "disabled"],

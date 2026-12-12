@@ -29,7 +29,6 @@ export const LOG_EVENTS = [
   "plugin_slot.invalid",
   "plugin_slot.unavailable",
   "plugin_slot.unknown_component",
-  "plugin_slot.unknown_slot",
   "plugins.failed",
   "plugins.unavailable",
   "proxy.edge-unconfigured",

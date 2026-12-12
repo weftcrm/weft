@@ -3114,6 +3114,59 @@ test("renders bilingual contact tabs with keyboard access and drops Saluti on ca
     await expect(sample.getByText(text, { exact: true })).toBeVisible();
     await expect(sample.locator("b")).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+
+    // Simulate switching away and back without another navigation or history event.
+    await preview.press("Tab");
+    await expect(sample).toBeFocused();
+    await page.evaluate(() => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await expect(sample).toHaveCount(0);
+    const visibilityRead = page.waitForResponse(`**${contact}/plugin-tabs`);
+    await page.evaluate(() => {
+      Reflect.deleteProperty(document, "visibilityState");
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect((await visibilityRead).status()).toBe(200);
+    await expect(preview).toHaveAttribute("aria-selected", "true");
+    await expect(sample).toBeFocused();
+
+    // A persisted history snapshot must hide old content and read again before
+    // restoring the selected tab. Hold that read to check its loading message.
+    await sample.press("Shift+Tab");
+    await expect(preview).toBeFocused();
+    let releaseRead: () => void = () => undefined;
+    const heldRead = new Promise<void>((resolve) => {
+      releaseRead = resolve;
+    });
+    await page.route(
+      `**${contact}/plugin-tabs`,
+      async (route) => {
+        await heldRead;
+        await route.continue();
+      },
+      { times: 1 },
+    );
+    await page.evaluate(() =>
+      window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })),
+    );
+    await expect(preview).toHaveCount(0);
+    const historyRead = page.waitForResponse(`**${contact}/plugin-tabs`);
+    try {
+      await page.evaluate(() =>
+        window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })),
+      );
+      const slot = page.getByRole("region", { name: "Dai plugin", exact: true });
+      await expect(slot.getByRole("status")).toHaveText("Caricamento delle schede dei plugin…");
+      await expect(preview).toHaveCount(0);
+    } finally {
+      releaseRead();
+    }
+    expect((await historyRead).status()).toBe(200);
+    await expect(preview).toHaveAttribute("aria-selected", "true");
+    await expect(preview).toBeFocused();
+
     await preview.press("Home");
     await expect(tab).toBeFocused();
     await tab.press("Tab");
@@ -3161,6 +3214,15 @@ test("renders bilingual contact tabs with keyboard access and drops Saluti on ca
     await page.goto(contact);
     await expect(page.getByRole("tab", { name: "Greetings", exact: true })).toBeVisible();
     await expect(page.getByText("Hello from Saluti!", { exact: true })).toBeVisible();
+    await page.route(`**${contact}/plugin-tabs`, (route) => route.fulfill({ status: 503 }), {
+      times: 1,
+    });
+    await page.evaluate(() =>
+      window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })),
+    );
+    const slot = page.getByRole("region", { name: "From plugins", exact: true });
+    await expect(slot.getByRole("status")).toHaveText("Plugin tabs are unavailable.");
+    await expect(slot.getByRole("tab")).toHaveCount(0);
     expectNoPageErrors(errors);
   } finally {
     await context.close();

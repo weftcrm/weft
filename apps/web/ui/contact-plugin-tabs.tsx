@@ -11,11 +11,21 @@ import { Blocks } from "./blocks";
 import { Slot } from "./slot";
 
 type PluginTab = { pluginId: string; content: ViewContent };
+type SlotRead = "idle" | "loading" | "unavailable" | readonly PluginTab[];
 
-function ContactTabs({ views, locale }: { views: readonly PluginTab[]; locale: Locale }) {
+function ContactTabs({
+  views,
+  locale,
+  selectedId,
+  select,
+}: {
+  views: readonly PluginTab[];
+  locale: Locale;
+  selectedId: string | undefined;
+  select: (id: string | undefined) => void;
+}) {
   const id = useId();
   const t = translator(locale);
-  const [selectedId, select] = useState<string>();
   const selected = Math.max(
     0,
     views.findIndex(({ pluginId }) => pluginId === selectedId),
@@ -111,8 +121,10 @@ export function ContactPluginTabs({
   const path = usePathname();
   const query = useSearchParams()?.toString();
   const t = translator(locale);
-  const [views, setViews] = useState<readonly PluginTab[] | null>(null);
+  const [read, setRead] = useState<SlotRead>("idle");
+  const [selectedId, select] = useState<string>();
   const content = useRef<HTMLDivElement>(null);
+  const restoreFocus = useRef<"tab" | "tabpanel" | null>(null);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: Each contact navigation renews the active-slot lookup.
   useLayoutEffect(() => {
@@ -121,8 +133,14 @@ export function ContactPluginTabs({
     let request: AbortController | undefined;
     const hide = () => {
       request?.abort();
-      if (content.current) content.current.hidden = true;
-      setViews(null);
+      if (content.current) {
+        const active = document.activeElement;
+        if (content.current.contains(active)) {
+          restoreFocus.current = active?.getAttribute("role") === "tabpanel" ? "tabpanel" : "tab";
+        }
+        content.current.hidden = true;
+      }
+      setRead("loading");
     };
     const load = () => {
       hide();
@@ -137,7 +155,7 @@ export function ContactPluginTabs({
         .then(async (reply) => (reply.ok ? ((await reply.json()) as PluginTab[]) : null))
         .catch(() => null)
         .then((tabs) => {
-          if (!current.signal.aborted) setViews(tabs);
+          if (!current.signal.aborted) setRead(tabs ?? "unavailable");
         });
     };
     const restore = (event: PageTransitionEvent) => {
@@ -149,6 +167,7 @@ export function ContactPluginTabs({
     document.addEventListener("visibilitychange", load);
     return () => {
       request?.abort();
+      restoreFocus.current = null;
       window.removeEventListener("pagehide", hide);
       window.removeEventListener("pageshow", restore);
       document.removeEventListener("visibilitychange", load);
@@ -156,14 +175,34 @@ export function ContactPluginTabs({
   }, [contactId, locale, path, query]);
 
   useLayoutEffect(() => {
-    if (content.current) content.current.hidden = views === null;
-  }, [views]);
+    if (typeof read === "string" || !content.current) return;
+    content.current.hidden = false;
+    const role = restoreFocus.current;
+    restoreFocus.current = null;
+    if (!role || document.activeElement !== document.body) return;
+    const selector =
+      role === "tab" ? '[role="tab"][aria-selected="true"]' : '[role="tabpanel"]:not([hidden])';
+    content.current.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true });
+  }, [read]);
 
   return (
     <Slot name={slot} heading={t("contacts.slot.heading")}>
-      <div ref={content} hidden={views === null}>
-        {views?.length ? <ContactTabs views={views} locale={locale} /> : null}
-        {views?.length === 0 ? <p className="slot__empty">{t("contacts.slot.empty")}</p> : null}
+      {read === "idle" ? (
+        <noscript>
+          <p className="slot__empty">{t("contacts.slot.unavailable")}</p>
+        </noscript>
+      ) : null}
+      {read === "loading" || read === "unavailable" ? (
+        <p className="slot__empty" role="status">
+          {t(`contacts.slot.${read}`)}
+        </p>
+      ) : null}
+      <div ref={content} hidden={typeof read === "string"}>
+        {typeof read === "string" ? null : read.length === 0 ? (
+          <p className="slot__empty">{t("contacts.slot.empty")}</p>
+        ) : (
+          <ContactTabs views={read} locale={locale} selectedId={selectedId} select={select} />
+        )}
       </div>
     </Slot>
   );

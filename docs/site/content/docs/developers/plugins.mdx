@@ -145,8 +145,11 @@ tokens and grant and event enforcement. S29 adds the isolated runner.
 
 ## View blocks
 
-Add one declarative entry to `ui` for `contact.detail.tab`, the only renderable
-slot in S27. A viewer who can open the contact sees the tab under **From plugins**
+Add one declarative entry to `ui` for `contact.detail.tab`, the only slot S27
+accepts. This also applies to path-only declarations and uploads that restore
+an earlier installation. Check any format-2 card from S25 or S26 before
+re-uploading it. Replace an unsupported slot with an accepted declaration
+or remove the entry. A viewer who can open the contact sees the tab under **From plugins**
 with the plugin ID. The browser requests the enabled declarations again when
 it opens or restores the contact page. The tab inherits the company theme and
 the viewer's colour mode.
@@ -169,8 +172,9 @@ the viewer's colour mode.
 }
 ```
 
-`view` remains the S25 path reference. Weft draws the inline `content`. A
-path-only declaration stays valid and displays no tab. A declaration with
+`view` remains a required S25 path reference. Weft never opens or reads the
+referenced file. Weft draws the inline `content`. A path-only declaration
+for an accepted slot stays valid and displays no tab. A declaration with
 `lineKind` also stays reference-only. To update an S26 installation with the
 inline declaration, remove it and restore it from the updated card.
 
@@ -183,12 +187,22 @@ inline declaration, remove it and restore it from the updated card.
   limited to 256 Unicode code points per value. The manifest's 64 KiB and
   eight-container limits still apply. The slot shows up to eight plugins,
   ordered by plugin ID.
-- Weft escapes plugin text and refuses control characters, bidi overrides,
-  markup properties, URLs, scripts, styles and event handlers. A literal
-  string resembling markup appears as text. Use `unknown_slot` and
-  `unknown_component` to diagnose those refusals in `weft plugin check`.
+- Weft escapes plugin text. URLs and markup appear as text. Properties that
+  supply HTML, links, scripts, styles or handlers are refused. Text must
+  contain a letter, number, punctuation mark or symbol. The validator
+  rejects control and format characters, invisible fillers and blank text.
+  Variation selectors can accompany visible text. An empty field value is allowed.
+- Use `unknown_slot` and `unknown_component` to diagnose those refusals in
+  `weft plugin check`. Duplicate list IDs, duplicate option values and a
+  choice value outside its options report `value` at the block path.
 - The blocks carry static content. Record bindings, interactive actions and
   plugin grants are outside this slice.
+
+The shared format-2 validator now uses Unicode (`u`) patterns and counts
+string lengths in code points. All properties declared on a conditional
+object outside its branches are required before the branch is checked.
+Invalid property names return `pattern` outside capability maps. Capability
+maps continue to return `capability`.
 
 ## Licences
 

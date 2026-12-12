@@ -689,7 +689,12 @@ export default async function ContactPage({
           />
         )}
         {CONTACT_SLOTS.map((slot) => (
-          <ContactPluginTabs key={slot} contactId={contact.id} slot={slot} locale={locale} />
+          <ContactPluginTabs
+            key={`${contact.id}:${slot}`}
+            contactId={contact.id}
+            slot={slot}
+            locale={locale}
+          />
         ))}
       </div>
     </Room>

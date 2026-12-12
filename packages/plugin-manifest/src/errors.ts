@@ -3,7 +3,7 @@
 const messages = {
   unknown_slot: {
     en: "The view names an unknown core slot.",
-    it: "La vista indica uno spazio del nucleo sconosciuto.",
+    it: "La vista indica uno spazio di Weft sconosciuto.",
   },
   unknown_component: {
     en: "The view names an unknown component.",
