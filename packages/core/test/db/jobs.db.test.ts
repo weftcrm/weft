@@ -1141,7 +1141,7 @@ async function terminateGuard(): Promise<void> {
 const CORE = fileURLToPath(new URL("../..", import.meta.url));
 
 /**
- * The mail settings `work` needs at startup (S08), made for this run. The allow-list is left out, so
+ * The mail settings `work` needs at startup (S08, and the app's address of S24), made for this run. The allow-list is left out, so
  * the driver refuses every send before it connects: no mail can leave the test.
  */
 const MAIL_ENV = {
@@ -1151,6 +1151,7 @@ const MAIL_ENV = {
   WEFT_SMTP_PASSWORD: randomBytes(24).toString("base64url"),
   WEFT_SMTP_FROM: "noreply@example.test",
   WEFT_AUTH_SECRET: randomBytes(32).toString("base64url"),
+  WEFT_BASE_URL: "https://weft.example.test",
 };
 
 function shell(command: string): Promise<{ code: number | null; stdout: string; stderr: string }> {

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// The mails Weft writes (S08: the reset link; S09: the notice of a lock) and
-// their wire form: plain
+// The mails Weft writes (S08: the reset link; S09: the notice of a lock; S24:
+// a notification) and their wire form: plain
 // text in UTF-8, the body in base64, the subject as an RFC 2047 encoded word.
 // Every header value is either fixed here or a bare address checked by the
 // settings and the allow-list, so no value can add a header.
 import { randomUUID } from "node:crypto";
+import type { NotificationLocale } from "../notifications.ts";
 import { RESET_LINK_VALID_MINUTES, type ResetMailLocale } from "../password-reset.ts";
 
 /** A mail ready for the driver: one recipient, a subject and a plain-text body. */
@@ -77,6 +78,60 @@ export function accountLockedMail(to: string, minutes: number): OutgoingMail {
     "Weft",
   ].join("\n");
   return Object.freeze({ to, subject: "Accesso bloccato / Sign-in blocked · Weft", text });
+}
+
+const NOTIFICATION_TEXTS: Record<
+  NotificationLocale,
+  { subject: string; body: (link: string) => string }
+> = {
+  en: {
+    subject: "A task was assigned to you · Weft",
+    body: (link) =>
+      [
+        "A task in Weft was assigned to you.",
+        "",
+        "Open it in Weft. You may be asked to sign in first:",
+        "",
+        link,
+        "",
+        "This email carries no details of the task: Weft shows them only to people who may see them.",
+        "",
+        "You receive it because you turned on email for assigned tasks. You can turn it off in Weft, under Notifications.",
+        "",
+        "Weft",
+      ].join("\n"),
+  },
+  it: {
+    subject: "Ti è stato assegnato un compito · Weft",
+    body: (link) =>
+      [
+        "In Weft ti è stato assegnato un compito.",
+        "",
+        "Aprilo in Weft. Potrebbe esserti chiesto di entrare prima:",
+        "",
+        link,
+        "",
+        "Questa email non contiene dettagli del compito: Weft li mostra solo a chi può vederli.",
+        "",
+        "La ricevi perché hai attivato le email per i compiti assegnati. Puoi disattivarle in Weft, in Notifiche.",
+        "",
+        "Weft",
+      ].join("\n"),
+  },
+};
+
+/**
+ * The email of a notification (S24), in the recipient's language. It names
+ * no record value: only the link back to the notification in Weft, where the
+ * text is read through the visibility of the record.
+ */
+export function notificationMail(
+  to: string,
+  locale: NotificationLocale,
+  link: string,
+): OutgoingMail {
+  const texts = NOTIFICATION_TEXTS[locale];
+  return Object.freeze({ to, subject: texts.subject, text: texts.body(link) });
 }
 
 /** `text` in base64, in lines of 76 characters. */

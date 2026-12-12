@@ -26,6 +26,7 @@ import { type NextRequest, NextResponse } from "next/server";
 import { translator } from "../i18n/translate";
 import { ENROLMENT_PATH, SIGN_IN_PATH, sameOrigin } from "./access";
 import { authSettings, type StepForm, type StepReply } from "./auth";
+import { afterSignIn, DESTINATION_COOKIE } from "./destination";
 import { logEvent } from "./log";
 import { escapeHtml, localeOf } from "./refusal";
 
@@ -59,9 +60,14 @@ function keepOffer(response: NextResponse, origin: string, ticket: string | unde
 /**
  * The page that shows the recovery codes, once, right after the enrolment
  * succeeded: plain HTML in the visitor's language, with no script, and a link
- * that takes the person home.
+ * that takes the person home, or to `next` when it is the page of the
+ * notification they opened signed out (lib/destination.ts).
  */
-export function recoveryCodesPage(headers: Headers, codes: readonly string[]): string {
+export function recoveryCodesPage(
+  headers: Headers,
+  codes: readonly string[],
+  next?: string,
+): string {
   const locale = localeOf(headers);
   const t = translator(locale);
   const title = t("twoFactor.codes.title");
@@ -82,7 +88,7 @@ export function recoveryCodesPage(headers: Headers, codes: readonly string[]): s
     `<p>${escapeHtml(t("twoFactor.codes.text"))}</p>` +
     `<ul data-secret="recovery-codes">${items}</ul>` +
     `<p>${escapeHtml(t("twoFactor.codes.warning"))}</p>` +
-    `<p><a href="/">${escapeHtml(t("twoFactor.codes.continue"))}</a></p></main></body></html>`;
+    `<p><a href="${escapeHtml(afterSignIn(next))}">${escapeHtml(t("twoFactor.codes.continue"))}</a></p></main></body></html>`;
   return html;
 }
 
@@ -159,14 +165,18 @@ export async function handleStep(
     return back("unavailable");
   }
   if (result.outcome !== "ok") return back(result.outcome);
+  // The page of the notification the person opened signed out, kept by the
+  // proxy, or home; used up here.
+  const kept = request.cookies.get(DESTINATION_COOKIE)?.value;
   const response =
     enrolling && result.recoveryCodes !== undefined
-      ? new NextResponse(recoveryCodesPage(request.headers, result.recoveryCodes), {
+      ? new NextResponse(recoveryCodesPage(request.headers, result.recoveryCodes, kept), {
           status: 200,
           headers: RECOVERY_CODES_HEADERS,
         })
-      : NextResponse.redirect(new URL("/", origin), 303);
+      : NextResponse.redirect(new URL(afterSignIn(kept), origin), 303);
   response.headers.set("cache-control", "no-store");
+  if (kept !== undefined) response.cookies.set(DESTINATION_COOKIE, "", { path: "/", maxAge: 0 });
   if (enrolling) keepOffer(response, origin, undefined);
   for (const cookie of result.headers.getSetCookie()) response.headers.append("set-cookie", cookie);
   return response;

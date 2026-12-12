@@ -2,6 +2,8 @@
 // What the worker needs to send mail: the settings, checked when it starts, the
 // adapter its delivery of effects calls, and the handler of the reset-request
 // jobs, which issues the links that mail carries.
+
+import { readAppOrigin } from "../base-url.ts";
 import type { EffectAdapter, JobHandlers } from "../jobs.ts";
 import { passwordResetJobs, resetLinkKey } from "../password-reset.ts";
 import { mailAdapter } from "./effects.ts";
@@ -21,9 +23,11 @@ export interface MailSetup {
 }
 
 /**
- * The worker's mail, from the environment: the SMTP settings (settings.ts) and
- * WEFT_AUTH_SECRET, from which the tokens of reset links are derived. Throws
- * MailConfigError naming the first missing or wrong setting, never a value.
+ * The worker's mail, from the environment: the SMTP settings (settings.ts),
+ * WEFT_AUTH_SECRET, from which the tokens of reset links are derived, and
+ * WEFT_BASE_URL, the app's address that a notification email links to (S24),
+ * read with the app's own rule (base-url.ts). Throws MailConfigError
+ * naming the first missing or wrong setting, never a value.
  */
 export function mailFromEnvironment(
   env: NodeJS.ProcessEnv = process.env,
@@ -36,18 +40,33 @@ export function mailFromEnvironment(
       `WEFT_AUTH_SECRET must be set, with at least ${MIN_SECRET_LENGTH} characters, to write reset links`,
     );
   }
-  return mailSetup(settings, secret, options);
+  const app = readAppOrigin(env.WEFT_BASE_URL);
+  if (!("origin" in app)) {
+    throw new MailConfigError(`${app.problem}, to link notifications`);
+  }
+  return mailSetup(settings, secret, options, app.origin);
 }
 
-/** The worker's mail for `settings` and the sign-in secret `authSecret`. */
+/**
+ * The worker's mail for `settings` and the sign-in secret `authSecret`.
+ * Without `appUrl` a notification email is not written, and its effect
+ * fails. Whether and to whom one may go, the adapter asks the database through
+ * the delivery's gate, on the delivery's own connection.
+ */
 export function mailSetup(
   settings: MailSettings,
   authSecret: string,
   options: DriverOptions = {},
+  appUrl?: string,
 ): MailSetup {
   // The delivery of effects (S04) starts the prepared request itself, once,
   // before the deadline; the adapter starts nothing.
   const links = resetLinkKey(authSecret);
-  const deliver: EffectAdapter = mailAdapter(settings, smtpDriver(settings, options), links);
+  const deliver: EffectAdapter = mailAdapter(
+    settings,
+    smtpDriver(settings, options),
+    links,
+    appUrl === undefined ? undefined : { appUrl },
+  );
   return Object.freeze({ settings, deliver, handlers: passwordResetJobs(links) });
 }

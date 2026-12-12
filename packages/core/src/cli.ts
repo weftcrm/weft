@@ -36,7 +36,9 @@
 //              is available at once. A transient database error does not end
 //              the repeating worker. After each pass it sends the pending mail
 //              (S08); it refuses to start when a mail setting is missing,
-//              naming the setting and never printing a value.
+//              naming the setting and never printing a value. A notification
+//              email (S24) is sent only when the database answers, just
+//              before it, that it still may go (weft.notification_mail_target).
 //              WEFT_JOBS_DATABASE_URL: weft_jobs
 //              WEFT_INDEXER_DATABASE_URL: weft_indexer
 //              WEFT_COMPANY_ID: the company
@@ -44,9 +46,12 @@
 //              WEFT_SMTP_FROM: the mail server (src/mail/settings.ts)
 //              WEFT_MAIL_ALLOWLIST: the exact addresses mail may go to
 //              WEFT_AUTH_SECRET: the sign-in secret, for the reset links
+//              WEFT_BASE_URL: the app's address, for the notification links
 //   retain [--once] [--interval-ms=N]
-//              deletes stored files whose retention window has ended. It does
-//              not send mail and does not run the job queue. --once is a
+//              deletes stored files whose retention window has ended, and old
+//              and read notifications (S24) with the links to their emails.
+//              It needs no mail setting, so retention runs with mail off. It
+//              does not send mail and does not run the job queue. --once is a
 //              single pass and exits non-zero when that pass fails. The repeat
 //              waits 60000 ms unless --interval-ms sets another pause from 50
 //              to 600000, and a failed pass does not stop it.
@@ -65,6 +70,7 @@ import { deliverPendingEffects, enqueuePing, runOnce, runWorker } from "./jobs.t
 import { mailFromEnvironment } from "./mail/worker.ts";
 import { migrate } from "./migrate.ts";
 import { loadShippedMigrations } from "./migration-files.ts";
+import { sweepNotifications } from "./notifications.ts";
 import { CompanySetUpError, INSTALL_CODE_VALID_HOURS, issueInstallCode } from "./owner.ts";
 import { INDEXER_ROLE, JOBS_ROLE, provisionDatabase, provisionRoles, ROLES } from "./roles.ts";
 
@@ -167,7 +173,7 @@ async function main(command: string | undefined): Promise<void> {
     }
     case "work": {
       // Before anything else: a worker that cannot send mail does not start.
-      const mail = mailFromEnvironment();
+      const mail = mailFromEnvironment(process.env);
       const args = process.argv.slice(3);
       const leaseArg = args.find((arg) => arg.startsWith("--lease-seconds="));
       const leaseSeconds =
@@ -237,6 +243,16 @@ async function main(command: string | undefined): Promise<void> {
           const detail = typeof code === "string" && /^[A-Z0-9]+$/.test(code) ? ` (${code})` : "";
           console.error(`weft worker: file retention could not finish${detail}`);
           if (once) throw new Error("file retention could not finish");
+        }
+        // Old and read notifications (S24), with mail on or off. A no-op
+        // until migration 0028 grants it.
+        try {
+          await sweepNotifications(pool, companyId);
+        } catch (error) {
+          const code = (error as { code?: unknown }).code;
+          const detail = typeof code === "string" && /^[A-Z0-9]+$/.test(code) ? ` (${code})` : "";
+          console.error(`weft worker: notification retention could not finish${detail}`);
+          if (once) throw new Error("notification retention could not finish");
         }
       };
       try {

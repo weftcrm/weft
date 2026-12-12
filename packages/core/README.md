@@ -82,7 +82,7 @@ WEFT_JOBS_DATABASE_URL=postgres://weft_jobs@localhost:5432/weft WEFT_INDEXER_DAT
 WEFT_JOBS_DATABASE_URL=postgres://weft_jobs@localhost:5432/weft WEFT_INDEXER_DATABASE_URL=postgres://weft_indexer@localhost:5432/weft WEFT_COMPANY_ID=<company> node src/cli.ts work --once --backoff='0 seconds'
 ```
 
-`work` also needs the mail settings of S08 in its environment (`WEFT_SMTP_*` and `WEFT_AUTH_SECRET`, see "Password reset and mail"): it refuses to start without them. The first `work` claims the ping and stops. The second finishes it once: `--backoff='0 seconds'` makes the swept job available immediately. A third `work --once --backoff='0 seconds'` does not record another ping. The status page shows that one time. `node src/cli.ts work` without `--once` repeats the pass until SIGINT or SIGTERM. `--once` is the single pass.
+`work` also needs the mail settings of S08 in its environment (`WEFT_SMTP_*` and `WEFT_AUTH_SECRET`, see "Password reset and mail") and, from S24, `WEFT_BASE_URL`, the app's address that a notification email links to: it refuses to start without them. The first `work` claims the ping and stops. The second finishes it once: `--backoff='0 seconds'` makes the swept job available immediately. A third `work --once --backoff='0 seconds'` does not record another ping. The status page shows that one time. `node src/cli.ts work` without `--once` repeats the pass until SIGINT or SIGTERM. `--once` is the single pass.
 
 ## The first owner (S06)
 

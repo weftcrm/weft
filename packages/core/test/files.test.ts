@@ -314,8 +314,14 @@ it("file retention starts without mail settings", async () => {
   );
   expect(install.includes("migrate --through=24")).toBe(true);
   expect(install.includes("services=(app edge retain)")).toBe(true);
-  expect(install.indexOf("stop work")).toBeGreaterThan(install.indexOf("migrate --through=24"));
-  expect(install.indexOf("stop work")).toBeLessThan(install.lastIndexOf("node src/cli.ts migrate"));
+  // Every process that connects as weft_jobs (work and, since S23, retain)
+  // stops after the partial migration and before the last one.
+  const stop = install.indexOf("for service in work retain");
+  expect(stop).toBeGreaterThan(install.indexOf("migrate --through=24"));
+  expect(stop).toBeLessThan(install.lastIndexOf("node src/cli.ts migrate"));
+  const command = install.indexOf('compose --profile mail stop "$service"', stop);
+  expect(command).toBeGreaterThan(stop);
+  expect(command).toBeLessThan(install.lastIndexOf("node src/cli.ts migrate"));
   const installed = await readFile(
     new URL("../../../apps/web/test/install/check-installed.ts", import.meta.url),
     "utf8",

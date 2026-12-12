@@ -4,13 +4,16 @@
 // second factor. When it needs one (the person enrolled one, or a role of
 // theirs requires it, S11), the person goes to the second-factor page next: to
 // enrol the code of an authenticator app, or to type its code (S07). Otherwise
-// the session is a full one and the person goes to the home page.
+// the session is a full one and the person goes to the home page, or to the
+// page of the notification whose link they opened signed out (S24,
+// lib/destination.ts).
 // Every refusal reads the same, so the form does not tell which accounts exist.
 import { isAPIError } from "better-auth/api";
-import { headers } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { ENROLMENT_PATH, SIGN_IN_PATH } from "../../lib/access";
 import { signInWithPassword } from "../../lib/auth";
+import { afterSignIn, DESTINATION_COOKIE } from "../../lib/destination";
 import { readSignInForm, type SignInError } from "../../lib/forms";
 import { logEvent } from "../../lib/log";
 import { refuseRestricted } from "../../lib/visitor";
@@ -33,5 +36,10 @@ export async function signIn(form: FormData): Promise<void> {
     logEvent("sign-in.unavailable", error);
     return refused("unavailable");
   }
-  redirect(full ? "/" : ENROLMENT_PATH);
+  if (!full) redirect(ENROLMENT_PATH);
+  // The second factor, when one follows, reads the destination; here it is used up.
+  const jar = await cookies();
+  const kept = jar.get(DESTINATION_COOKIE)?.value;
+  if (kept !== undefined) jar.set(DESTINATION_COOKIE, "", { path: "/", maxAge: 0 });
+  redirect(afterSignIn(kept));
 }
