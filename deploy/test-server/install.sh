@@ -43,7 +43,8 @@ umask 077
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
 IMAGE="weft-app:local"
-PREVIOUS_IMAGE="weft-app:previous"
+IMAGE_LABEL="org.weftcrm.weft.installer=app"
+BUILDER="weft-test-server"
 
 # The settings this run takes from the environment, read once.
 WEFT_HOME_DIR="${WEFT_HOME:-/opt/weft}"
@@ -57,6 +58,7 @@ while IFS= read -r name; do
 done < <(compgen -e | grep -E '^(WEFT_|POSTGRES_)' || true)
 WEFT_HOME="$WEFT_HOME_DIR"
 ENV_FILE="$WEFT_HOME/weft.env"
+BUILDX_DIR="$WEFT_HOME/buildx"
 
 # The disk cap a new instance starts with: the default of migration 0014.
 readonly DISK_CAP_BYTES=5000000000
@@ -102,6 +104,21 @@ compose() {
   docker compose --project-name weft --env-file "$ENV_FILE" "${files[@]}" "$@"
 }
 
+buildx() {
+  BUILDX_CONFIG="$BUILDX_DIR" docker buildx "$@"
+}
+
+# Each candidate is untagged and carries the installer's ownership label.
+# Without --force, Docker also protects images still used by a container.
+clean_app_images() {
+  local images image
+  images="$(docker image ls --quiet --no-trunc --filter dangling=true --filter "label=$IMAGE_LABEL")"
+  for image in $images; do
+    docker image rm --no-prune "$image" >/dev/null ||
+      say "warning: could not remove old app image $image"
+  done
+}
+
 # Runs a command of @weft/core in a one-off container of the app's image.
 core() {
   compose run --rm --no-deps -T --workdir /srv/weft/packages/core "$@"
@@ -114,6 +131,7 @@ for tool in docker curl python3 openssl awk df systemctl; do
 done
 docker info >/dev/null 2>&1 || fail "the Docker daemon does not answer"
 docker compose version >/dev/null 2>&1 || fail "the Docker Compose plugin is missing"
+docker buildx version >/dev/null 2>&1 || fail "the Docker Buildx plugin is missing"
 
 # WEFT_HOME holds root's secrets and the command systemd runs as root: a plain
 # absolute path, and every part of it that exists a real directory (no
@@ -131,6 +149,28 @@ for name in "" "${parts[@]}"; do
   [ "$(stat -c %u "$path")" = 0 ] || fail "refused: $path is not owned by root"
   [ $((0$(stat -c %a "$path") & 022)) = 0 ] || fail "refused: others than root may write $path"
 done
+if [ -e "$BUILDX_DIR" ] || [ -L "$BUILDX_DIR" ]; then
+  [ ! -L "$BUILDX_DIR" ] && [ -d "$BUILDX_DIR" ] && [ "$(stat -c %u "$BUILDX_DIR")" = 0 ] &&
+    [ $((0$(stat -c %a "$BUILDX_DIR") & 022)) = 0 ] ||
+    fail "refused: $BUILDX_DIR must be a plain directory that only root may write"
+fi
+
+# Accept a legacy unlabelled app only when a Weft container already uses it.
+# On a shared host this avoids overwriting another project's image tag.
+current_image="$(docker image ls --quiet --no-trunc "$IMAGE")"
+if [ -n "$current_image" ] &&
+  [ "$(docker image inspect --format '{{index .Config.Labels "org.weftcrm.weft.installer"}}' "$IMAGE")" != app ]; then
+  weft_images="$(docker ps --all --quiet --filter label=com.docker.compose.project=weft |
+    xargs --no-run-if-empty docker container inspect --format '{{.Image}}')"
+  grep -Fxq "$current_image" <<<"$weft_images" ||
+    fail "refused: $IMAGE already belongs to another installation"
+fi
+if [ ! -d "$BUILDX_DIR" ] || ! buildx inspect "$BUILDER" >/dev/null 2>&1; then
+  builder_container="$(docker ps --all --quiet --filter "name=^/buildx_buildkit_${BUILDER}0$")"
+  builder_volume="$(docker volume ls --quiet --filter "name=^buildx_buildkit_${BUILDER}0_state$")"
+  [ -z "$builder_container$builder_volume" ] ||
+    fail "refused: the name reserved for the Weft builder is already in use"
+fi
 # Every file of WEFT_HOME that root reads or runs: a plain file owned by root
 # that nobody else may write.
 for file in "$ENV_FILE" "$WEFT_HOME/compose.yaml" "$WEFT_HOME/compose.override.yaml" \
@@ -274,13 +314,16 @@ else
   rm -f "$WEFT_HOME/compose.override.yaml"
 fi
 
-# 5. The app's image, built from this checkout.
-# Keep an exact reference to the image this upgrade replaces for cleanup.
-if docker image inspect "$IMAGE" >/dev/null 2>&1; then
-  docker image tag "$IMAGE" "$PREVIOUS_IMAGE"
+# 5. Build the app in the installer's own builder and clean only its cache.
+install -d -m 700 "$BUILDX_DIR"
+if ! buildx inspect "$BUILDER" >/dev/null 2>&1; then
+  buildx create --name "$BUILDER" --driver docker-container unix:///var/run/docker.sock >/dev/null
 fi
 say "building $IMAGE"
-docker build --file "$here/Dockerfile" --tag "$IMAGE" "$repo"
+buildx build --builder "$BUILDER" --load --file "$here/Dockerfile" \
+  --label "$IMAGE_LABEL" --tag "$IMAGE" "$repo"
+buildx prune --builder "$BUILDER" --all --force >/dev/null
+clean_app_images
 
 # 6. The database, its roles and their passwords, the migrations, the fixture.
 compose up --detach --wait db
@@ -388,12 +431,8 @@ direct="$(compose exec -T edge wget -S -q -O /dev/null http://app:3000/stato 2>&
 grep -q " 403 " <<<"$direct" || fail "the app answered a request that bypassed the edge without 403"
 say "the app refuses a request that bypasses the edge (403)"
 
-# Remove only the installer's previous app tag after replacing its containers.
-# Docker keeps any image still referenced elsewhere. Shared cache is untouched.
-if docker image inspect "$PREVIOUS_IMAGE" >/dev/null 2>&1; then
-  docker image rm --no-prune "$PREVIOUS_IMAGE" >/dev/null ||
-    say "warning: could not remove $PREVIOUS_IMAGE"
-fi
+# The replaced app may only become removable after its containers are gone.
+clean_app_images
 
 say "Weft runs at https://$(setting WEFT_SITE_ADDRESS)"
 say "next: create the first owner with an install code (see deploy/test-server/README.md)"

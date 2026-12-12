@@ -9,7 +9,7 @@
 #
 # The use counts five parts, in bytes:
 #   images       the project's images and the containers' own layers (Docker);
-#   build cache  always zero, since shared cache has no reliable project owner;
+#   build cache  the state volume of Weft's dedicated Buildx builder;
 #   database     the volume of PostgreSQL;
 #   files        every other volume of the instance (the files, the edge's
 #                certificates);
@@ -71,20 +71,29 @@ project = "com.docker.compose.project"
 containers = [c for c in d["Containers"] or [] if (c.get("Labels") or {}).get(project) == "weft"]
 image_ids = set(sys.argv[1].split())
 image_ids.update(c["ImageID"] for c in containers)
-sizes = {i["Id"]: max(i["Size"], 0) for i in d["Images"] or []}
+docker_images = d["Images"] or []
+image_ids.update(i["Id"] for i in docker_images
+                 if (i.get("Labels") or {}).get("org.weftcrm.weft.installer") == "app")
+sizes = {i["Id"]: max(i["Size"], 0) for i in docker_images}
 images = sum(sizes[image_id] for image_id in image_ids)
 images += sum(max(c.get("SizeRw") or 0, 0) for c in containers)
-database = files = 0
+cache = database = files = 0
 for v in d["Volumes"] or []:
+    usage = (v.get("UsageData") or {}).get("Size")
+    if v["Name"] == "buildx_buildkit_weft-test-server0_state":
+        if usage is None or usage < 0:
+            sys.exit("Docker did not report the Weft builder volume size")
+        cache = usage
+        continue
     labels = v.get("Labels") or {}
     if labels.get(project) != "weft":
         continue
-    size = max((v.get("UsageData") or {}).get("Size") or 0, 0)
+    size = max(usage or 0, 0)
     if labels.get("com.docker.compose.volume") == "db":
         database += size
     else:
         files += size
-print(images, 0, database, files)
+print(images, cache, database, files)
 ' "$configured_images")" || fail "Docker did not answer its disk usage"
   local images build_cache database files
   read -r images build_cache database files <<<"$parts"
