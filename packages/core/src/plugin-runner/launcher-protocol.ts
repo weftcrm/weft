@@ -10,10 +10,14 @@ export type LaunchRequest =
   | { type: "open"; image: string; store: string; limits: Limits }
   | { type: "run"; lease: string; installation: string; digest: string };
 
-export function launchRequest(line: Buffer): LaunchRequest {
+export function launchRequest(frame: Buffer): LaunchRequest {
   try {
-    if (line.length > MAX_LAUNCH_REQUEST) throw new Error();
-    const value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(line));
+    const newline = frame.indexOf(10);
+    if (newline < 0 || newline > MAX_LAUNCH_REQUEST || newline !== frame.length - 1)
+      throw new Error();
+    const value = JSON.parse(
+      new TextDecoder("utf-8", { fatal: true }).decode(frame.subarray(0, newline)),
+    );
     if (
       value?.type === "open" &&
       Object.keys(value).length === 4 &&
@@ -52,4 +56,22 @@ export function launchRequest(line: Buffer): LaunchRequest {
     // The launcher sends only a fixed refusal to the control client.
   }
   throw new RunnerError("invalid_launch_request");
+}
+
+export function configuredLimits(
+  request: Extract<LaunchRequest, { type: "open" }>,
+  configured: { readonly image: string; readonly store: string },
+): Limits {
+  if (request.image !== configured.image || request.store !== configured.store) {
+    throw new RunnerError("barrier_unavailable");
+  }
+  return request.limits;
+}
+
+export function requireLease<T extends { readonly token: string }>(
+  request: Extract<LaunchRequest, { type: "run" }>,
+  active: T | undefined,
+): T {
+  if (!active || request.lease !== active.token) throw new RunnerError("invalid_launch_request");
+  return active;
 }

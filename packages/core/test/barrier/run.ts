@@ -27,8 +27,9 @@ import {
 } from "../../src/index.ts";
 import { startEngineeringPluginRunner } from "../../src/plugin-runner/index.ts";
 import { LAUNCHER_SOCKET } from "../../src/plugin-runner/launcher-protocol.ts";
-import { DOCKER, DOCKER_HOST, GROUP } from "../../src/plugin-runner/linux.ts";
-import { frames } from "../../src/plugin-runner/protocol.ts";
+import { launcherPackets } from "../../src/plugin-runner/launcher-transport.ts";
+import { DEFAULT_LIMITS, DOCKER, DOCKER_HOST, GROUP } from "../../src/plugin-runner/linux.ts";
+import { encode, object, TOKEN } from "../../src/plugin-runner/protocol.ts";
 import { startEngineeringSupervisor } from "../../src/plugin-runner/supervisor.ts";
 import { createTestDatabase, openFullSession } from "../../src/testing.ts";
 
@@ -66,23 +67,93 @@ async function counter(file: string, key: string): Promise<number> {
   return Number(line.split(" ")[1]);
 }
 
+function launcherConnection(request: Buffer | string) {
+  const socket = createConnection(LAUNCHER_SOCKET);
+  socket.on("error", () => undefined);
+  socket.write(request);
+  return { socket, packets: launcherPackets(socket) };
+}
+
+async function launcherReply(connection: ReturnType<typeof launcherConnection>) {
+  const first = (await connection.packets.next()).value;
+  assert.equal(first?.source, "launcher");
+  return object(JSON.parse(first.body.toString("utf8")));
+}
+
+async function launchOutcome(request: string | Buffer): Promise<string> {
+  const conn = launcherConnection(request);
+  try {
+    const reply = await launcherReply(conn);
+    assert.equal(reply.type, "closed");
+    assert.equal(typeof reply.outcome, "string");
+    return String(reply.outcome);
+  } finally {
+    conn.socket.destroy();
+  }
+}
+
 try {
   assert.notEqual(process.getuid?.(), 0);
-  const malformed = createConnection(LAUNCHER_SOCKET);
-  malformed.write(
-    `${JSON.stringify({ type: "run", lease: "x", digest: "../../fixture", argv: ["ps"] })}\n`,
+  const open = { type: "open", image, store, limits: DEFAULT_LIMITS };
+  const absentDigest = "3".repeat(64);
+  const before = {
+    type: "run",
+    lease: "4".repeat(64),
+    installation: randomUUID(),
+    digest: absentDigest,
+  };
+  expect("launch_before_open", await launchOutcome(encode(before)), "invalid_launch_request");
+  const differentImage = `sha256:${"5".repeat(64)}`;
+  expect(
+    "launch_other_image",
+    await launchOutcome(encode({ ...open, image: differentImage })),
+    "barrier_unavailable",
   );
-  assert.deepEqual((await frames(malformed).next()).value, {
-    type: "closed",
-    outcome: "invalid_launch_request",
-  });
-  malformed.destroy();
-  results.malformed_launcher = "invalid_launch_request";
+  expect(
+    "launch_other_store",
+    await launchOutcome(encode({ ...open, store: `${store}-other` })),
+    "barrier_unavailable",
+  );
   await assert.rejects(
     () => startEngineeringSupervisor({ ...config, limits: { totalTasks: 127 } }),
     { code: "barrier_unavailable" },
   );
   results.mismatched_kernel_limit = "barrier_unavailable";
+  // The workflow also runs this fixture with a deliberately incorrect image.
+  const admission = launcherConnection(encode(open));
+  try {
+    const reply = await launcherReply(admission);
+    assert.equal(reply.type, "lease");
+    assert.equal(typeof reply.token, "string");
+    const token = String(reply.token);
+    assert.ok(TOKEN.test(token));
+    const valid = { ...before, lease: token };
+    const wire = JSON.stringify(valid);
+    expect(
+      "launcher_1024_request_bytes",
+      await launchOutcome(`${wire.padEnd(1024)}\n`),
+      "invalid_artefact",
+    );
+    const invalidUtf8 = Buffer.from(encode(valid));
+    invalidUtf8[invalidUtf8.indexOf(absentDigest)] = 0xff;
+    for (const [label, raw] of Object.entries({
+      launcher_1025_request_bytes: `${wire.padEnd(1025)}\n`,
+      launcher_trailing: `${wire}\n `,
+      launcher_missing_newline: wire,
+      launcher_utf8: invalidUtf8,
+      launcher_stale_lease: encode(before),
+      launcher_lease_shape: encode({ ...valid, lease: "x" }),
+      launcher_installation: encode({ ...valid, installation: "x" }),
+      launcher_digest: encode({ ...valid, digest: "../fixture" }),
+      launcher_extra_key: encode({ ...valid, argv: [] }),
+    })) {
+      expect(label, await launchOutcome(raw), "invalid_launch_request");
+    }
+  } finally {
+    admission.socket.end();
+    await admission.packets.next();
+    admission.socket.destroy();
+  }
   const supervisor = await startEngineeringSupervisor(config);
   assert.equal(
     await docker([
@@ -98,18 +169,21 @@ try {
   const local = createServer((socket) => socket.end());
   const pending: Promise<string>[] = [];
   let live = true;
+  let memoryErrno: string | undefined;
   function run(
     input: object,
     options?: {
       readonly installation?: string;
       readonly digest?: string;
       readonly started?: () => void;
+      readonly signal?: AbortSignal;
     },
   ) {
     const operation = supervisor.run({
       token: randomBytes(32).toString("hex"),
       installation: options?.installation ?? randomUUID(),
       digest: options?.digest ?? digest,
+      ...(options?.signal ? { signal: options.signal } : {}),
       async current() {
         return live;
       },
@@ -119,6 +193,9 @@ try {
       },
       async call(call, signal) {
         if (call.id === "slow") await sleep(2_000, undefined, { signal });
+        if (call.id === "process-memory-EACCES" || call.id === "process-memory-EPERM") {
+          memoryErrno = call.id.slice("process-memory-".length);
+        }
         return { id: call.id, ok: true, result: null };
       },
     });
@@ -153,12 +230,82 @@ try {
       "host-signal": "ESRCH",
       mount: "EPERM",
       unshare: "EPERM",
-      "process-memory": "EACCES_or_EPERM",
+      ptrace: "EPERM",
       "docker-socket": "ENOENT",
     })) {
       const observed = await run({ probe, defaults, hostPid: process.pid });
       expect(probe, observed === "complete" ? verdict : observed, verdict);
     }
+    expect("process_memory_probe", await run({ probe: "process-memory" }), "complete");
+    assert.ok(memoryErrno === "EACCES" || memoryErrno === "EPERM");
+    results.process_memory_errno = memoryErrno;
+
+    failedCheck = "kernel_positive_controls";
+    for (const [probe, capability] of [
+      ["mount", "SYS_ADMIN"],
+      ["unshare", "SYS_ADMIN"],
+      ["ptrace", "SYS_PTRACE"],
+    ] as const) {
+      assert.equal(
+        await docker([
+          "run",
+          "--rm",
+          "--network",
+          "none",
+          "--init",
+          "--user",
+          "0:0",
+          "--cap-add",
+          capability,
+          "--security-opt",
+          "seccomp=unconfined",
+          "--security-opt",
+          "apparmor=unconfined",
+          "--entrypoint",
+          "/usr/local/bin/kernel-canary",
+          image,
+          probe,
+        ]),
+        "allowed",
+        probe,
+      );
+      results[`${probe}_control`] = "allowed";
+    }
+    assert.equal(
+      await docker([
+        "run",
+        "--rm",
+        "--network",
+        "none",
+        "--pid",
+        "host",
+        "--entrypoint",
+        "/usr/local/bin/node",
+        image,
+        "-e",
+        "process.kill(Number(process.argv[1]),0); console.log('visible');",
+        String(process.pid),
+      ]),
+      "visible",
+    );
+    results.host_signal_control = "visible";
+    assert.equal(
+      await docker([
+        "run",
+        "--rm",
+        "--network",
+        "none",
+        "--mount",
+        "type=bind,src=/var/run/docker.sock,dst=/var/run/docker.sock,readonly",
+        "--entrypoint",
+        "/usr/local/bin/node",
+        image,
+        "-e",
+        "const s=require('node:net').connect('/var/run/docker.sock'); s.once('connect',()=>{s.end(); console.log('connected')});",
+      ]),
+      "connected",
+    );
+    results.docker_socket_control = "connected";
 
     const canary = join(store, "host-canary");
     await writeFile(canary, "fictional barrier fixture");
@@ -288,22 +435,67 @@ try {
         throw new Error(outcome);
       }),
     ]);
-    const scopes = (await readdir("/sys/fs/cgroup/system.slice")).filter((name) =>
-      /^weft-plugin-[0-9a-f-]+-broker\.scope$/.test(name),
-    );
-    assert.equal(scopes.length, 1);
-    const pid = (
-      await readFile(`/sys/fs/cgroup/system.slice/${scopes[0]}/cgroup.procs`, "utf8")
-    ).trim();
-    assert.match(pid, /^[1-9][0-9]*$/);
-    const identity = await readFile(`/proc/${pid}/status`, "utf8");
-    assert.match(
-      identity,
-      new RegExp(`^Uid:\\s+${brokerUid}\\s+${brokerUid}\\s+${brokerUid}\\s+${brokerUid}$`, "m"),
-    );
-    for (const key of ["CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb"]) {
-      assert.match(identity, new RegExp(`^${key}:\\s+0+$`, "m"));
+    let siblingStart = () => {};
+    const siblingReady = new Promise<void>((resolve) => {
+      siblingStart = resolve;
+    });
+    const siblingStop = new AbortController();
+    const sibling = run({ probe: "idle" }, { started: siblingStart, signal: siblingStop.signal });
+    await Promise.race([
+      siblingReady,
+      sibling.then((outcome) => {
+        throw new Error(outcome);
+      }),
+    ]);
+    const identities = new Map<number, string>();
+    for (const name of await readdir("/sys/fs/cgroup/system.slice")) {
+      if (!/^weft-plugin-[0-9a-f-]+-broker\.scope$/.test(name)) continue;
+      const pid = (
+        await readFile(`/sys/fs/cgroup/system.slice/${name}/cgroup.procs`, "utf8")
+      ).trim();
+      if (pid === "") continue;
+      assert.match(pid, /^[1-9][0-9]*$/);
+      const identity = await readFile(`/proc/${pid}/status`, "utf8");
+      const uid = Number(/^Uid:[ \t]+([0-9]+)/m.exec(identity)?.[1]);
+      assert.ok(uid >= brokerUid && uid < brokerUid + 4);
+      assert.match(
+        identity,
+        new RegExp(`^Uid:[ \\t]+${uid}[ \\t]+${uid}[ \\t]+${uid}[ \\t]+${uid}$`, "m"),
+      );
+      assert.match(
+        identity,
+        new RegExp(
+          `^Gid:[ \\t]+${brokerGroup}[ \\t]+${brokerGroup}[ \\t]+${brokerGroup}[ \\t]+${brokerGroup}$`,
+          "m",
+        ),
+      );
+      assert.match(identity, /^Groups:[ \t]*$/m);
+      for (const key of ["CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb"]) {
+        assert.match(identity, new RegExp(`^${key}:\\s+0+$`, "m"));
+      }
+      identities.set(uid, pid);
     }
+    assert.equal(identities.size, 2);
+    const pid = identities.get(brokerUid);
+    const siblingPid = identities.get(brokerUid + 1);
+    assert.ok(pid && siblingPid);
+    const fd = (uid: number, target: string) =>
+      privileged("/usr/bin/setpriv", [
+        "--reuid",
+        String(uid),
+        "--regid",
+        String(brokerGroup),
+        "--clear-groups",
+        process.execPath,
+        "-e",
+        "try { require('node:fs').readlinkSync('/proc/'+process.argv[1]+'/fd/0'); console.log('visible'); } catch (e) { console.log(e.code); }",
+        target,
+      ]);
+    assert.equal(await fd(brokerUid, pid), "visible");
+    const deniedFd = await fd(brokerUid, siblingPid);
+    assert.match(deniedFd, /^(EACCES|EPERM)$/);
+    results.sibling_broker_fd = deniedFd;
+    results.broker_gid_and_groups = "dedicated_gid_no_supplementary_groups";
     await privileged("/usr/bin/setpriv", [
       "--reuid",
       String(brokerUid),
@@ -317,6 +509,8 @@ try {
     results.broker_uid_capabilities_sockets = "unprivileged_no_caps_no_sockets";
     await privileged("/bin/kill", ["-KILL", pid]);
     expect("broker_crash", await crashed, "broker_failed");
+    siblingStop.abort();
+    expect("sibling_stop", await sibling, "stopped");
     assert.ok(!(await readdir(GROUP)).some((entry) => entry.endsWith(".scope")));
 
     const startedAt = performance.now();

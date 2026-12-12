@@ -141,3 +141,11 @@ malformed launcher requests, a 12-second wall timeout, broker and core
 death, and stale launcher recovery. It also checks each live container
 setting by changing it in a control container. The report always names the
 run status and identifies the failing check when one fails.
+
+Launcher tests isolate each invalid request field and cover the
+1,024-byte limit, trailing bytes, lost replies and forged broker
+closures. Linux probes pair blocked mount, unshare, ptrace, Docker
+socket and host PID operations with allowed controls in disposable
+containers. The report records the actual errno from the write-open
+of `/proc/1/mem`. Two concurrent brokers have different UIDs and the
+kernel refuses access to a sibling's file descriptors.

@@ -4,11 +4,12 @@ import { isAbsolute } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { RpcRequest, RpcResponse } from "@weft/plugin-sdk";
 import { LAUNCHER_SOCKET, type LaunchRequest } from "./launcher-protocol.ts";
+import { launcherPackets } from "./launcher-transport.ts";
 import { DIGEST, engineering, type Limits, limitsFor } from "./linux.ts";
 import {
   CALL_TIMEOUT_MS,
   encode,
-  frames,
+  JsonFrames,
   MAX_CONCURRENT_PLUGINS,
   object,
   RunnerError,
@@ -17,6 +18,8 @@ import {
   UUID,
   WORK_TIMEOUT_MS,
 } from "./protocol.ts";
+
+const LAUNCHER_TIMEOUT_MS = 20_000;
 
 export interface SupervisedWork {
   readonly installation: string;
@@ -45,17 +48,34 @@ export function connectLauncher(request: LaunchRequest): Socket {
 export async function startEngineeringSupervisor(config: EngineeringRunnerConfig) {
   engineering(config.mode);
   if (!isAbsolute(config.artefactStore)) throw new RunnerError("invalid_artefact");
+  return openSupervisor(config, connectLauncher, LAUNCHER_TIMEOUT_MS);
+}
+
+function armDeadline(socket: Socket, milliseconds: number) {
+  const timer = setTimeout(() => socket.destroy(new RunnerError("launcher_timeout")), milliseconds);
+  return () => clearTimeout(timer);
+}
+
+/** Transport seam used by the engineering entry point and the supervisor tests. */
+export async function openSupervisor(
+  config: EngineeringRunnerConfig,
+  connect: (request: LaunchRequest) => Socket,
+  launcherTimeoutMs: number,
+) {
   const limits = limitsFor(config.limits);
-  const control = connectLauncher({
+  const control = connect({
     type: "open",
     image: config.image,
     store: config.artefactStore,
     limits,
   });
-  const controlFrames = frames(control);
+  const controlFrames = launcherPackets(control);
+  const cancelHandshake = armDeadline(control, launcherTimeoutMs);
   let token: string;
   try {
-    const initial = object((await controlFrames.next()).value);
+    const packet = (await controlFrames.next()).value;
+    if (packet?.source !== "launcher") throw new RunnerError("barrier_unavailable");
+    const initial = object(JSON.parse(packet.body.toString("utf8")));
     if (initial.type === "closed" && typeof initial.outcome === "string") {
       throw new RunnerError(initial.outcome);
     }
@@ -70,6 +90,8 @@ export async function startEngineeringSupervisor(config: EngineeringRunnerConfig
   } catch (error) {
     control.destroy();
     throw error instanceof RunnerError ? error : new RunnerError("barrier_unavailable");
+  } finally {
+    cancelHandshake();
   }
 
   const active = new Map<string, { abort: AbortController; done: Promise<string> }>();
@@ -81,12 +103,13 @@ export async function startEngineeringSupervisor(config: EngineeringRunnerConfig
     const signal = AbortSignal.any([stop, deadline, ...(work.signal ? [work.signal] : [])]);
     if (signal.aborted || !(await work.current(signal))) return "context_denied";
     if (signal.aborted) return "stopped";
-    const channel = connectLauncher({
+    const channel = connect({
       type: "run",
       lease: token,
       installation: work.installation,
       digest: work.digest,
     });
+    const cancelLauncher = armDeadline(channel, launcherTimeoutMs);
     const finish = new AbortController();
     const end = AbortSignal.any([signal, finish.signal]);
     let forced: string | undefined;
@@ -112,9 +135,13 @@ export async function startEngineeringSupervisor(config: EngineeringRunnerConfig
     let outcome = "broker_failed";
     try {
       let ready = false;
-      for await (const value of frames(channel)) {
-        const message = object(value);
-        if (message.type === "closed" && typeof message.outcome === "string") {
+      const broker = new JsonFrames();
+      for await (const packet of launcherPackets(channel)) {
+        if (packet.source === "launcher") {
+          const message = object(JSON.parse(packet.body.toString("utf8")));
+          if (message.type !== "closed" || typeof message.outcome !== "string") {
+            throw new RunnerError("protocol");
+          }
           if (message.outcome === "cleanup_failed") {
             unhealthy = true;
             return message.outcome;
@@ -125,40 +152,46 @@ export async function startEngineeringSupervisor(config: EngineeringRunnerConfig
         }
         if (forced) continue;
         try {
-          if (message.type === "ready" && !ready) {
-            await work.start((input) => {
-              end.throwIfAborted();
-              if (ready) throw new RunnerError("protocol");
-              channel.write(encode({ type: "start", token: work.token, input }));
-              ready = true;
-            }, end);
-            if (!ready) throw new RunnerError("context_denied");
-          } else if (typeof message.method === "string" && ready) {
-            const call = request(value, work.token);
-            const callSignal = AbortSignal.any([end, AbortSignal.timeout(CALL_TIMEOUT_MS)]);
-            const reply = await Promise.race([
-              work.call(call, callSignal),
-              sleep(CALL_TIMEOUT_MS, undefined, { ref: false }).then(() => {
-                throw new RunnerError("timeout");
-              }),
-            ]).catch((error: unknown) => {
+          for (const value of broker.push(packet.body)) {
+            const message = object(value);
+            if (message.type === "ready" && !ready) {
+              await work.start((input) => {
+                end.throwIfAborted();
+                if (ready) throw new RunnerError("protocol");
+                channel.write(encode({ type: "start", token: work.token, input }));
+                ready = true;
+              }, end);
+              if (!ready) throw new RunnerError("context_denied");
+            } else if (typeof message.method === "string" && ready) {
+              const call = request(value, work.token);
+              const callSignal = AbortSignal.any([end, AbortSignal.timeout(CALL_TIMEOUT_MS)]);
+              const reply = await Promise.race([
+                work.call(call, callSignal),
+                sleep(CALL_TIMEOUT_MS, undefined, { ref: false }).then(() => {
+                  throw new RunnerError("timeout");
+                }),
+              ]).catch((error: unknown) => {
+                if (callSignal.aborted && !end.aborted) throw new RunnerError("timeout");
+                throw error;
+              });
               if (callSignal.aborted && !end.aborted) throw new RunnerError("timeout");
-              throw error;
-            });
-            if (callSignal.aborted && !end.aborted) throw new RunnerError("timeout");
-            end.throwIfAborted();
-            if (!forced) channel.write(encode(reply));
-          } else if (message.type === "end" && typeof message.outcome === "string") {
-            outcome = message.outcome;
-          } else {
-            throw new RunnerError("protocol");
+              end.throwIfAborted();
+              if (!forced) channel.write(encode(reply));
+            } else if (message.type === "end" && typeof message.outcome === "string") {
+              outcome = message.outcome;
+            } else {
+              throw new RunnerError("protocol");
+            }
           }
         } catch (error) {
           terminate(error instanceof RunnerError ? error.code : "dispatch_failed");
         }
       }
       return forced ?? "broker_failed";
+    } catch (error) {
+      return error instanceof RunnerError ? error.code : "broker_failed";
     } finally {
+      cancelLauncher();
       finish.abort();
       signal.removeEventListener("abort", onAbort);
       channel.destroy();
@@ -189,8 +222,13 @@ export async function startEngineeringSupervisor(config: EngineeringRunnerConfig
       for (const { abort } of running) abort.abort();
       await Promise.all(running.map(({ done }) => done));
       control.end();
-      await controlFrames.next().catch(() => undefined);
-      control.destroy();
+      const cancel = armDeadline(control, launcherTimeoutMs);
+      try {
+        await controlFrames.next().catch(() => undefined);
+      } finally {
+        cancel();
+        control.destroy();
+      }
     },
   };
 }

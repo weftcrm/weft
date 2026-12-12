@@ -2,7 +2,7 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { access, open, readdir, readFile, rmdir, statfs, writeFile } from "node:fs/promises";
+import { access, open, readdir, readFile, rmdir, stat, statfs, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { RunnerError } from "./errors.ts";
@@ -15,6 +15,8 @@ export const SLICE = "weftplugins.slice";
 export const GROUP = `/sys/fs/cgroup/${SLICE}`;
 export const DIGEST = /^[0-9a-f]{64}$/;
 export const NAME = /^weft-plugin-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const BROKER_SCOPE = /^weft-plugin-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}-broker\.scope$/;
+export const BROKER_TASKS = 4;
 const MAX_ARTEFACT = 1024 * 1024;
 const MIB = 1024 * 1024;
 
@@ -70,6 +72,30 @@ export async function docker(args: readonly string[]): Promise<string> {
     timeout: 5_000,
   });
   return stdout.trim();
+}
+
+export async function verifyLauncherNode(path: string): Promise<void> {
+  const identity = await stat(path);
+  if (!identity.isFile() || identity.uid !== 0 || (identity.mode & 0o022) !== 0) {
+    throw new RunnerError("invalid_launcher_node");
+  }
+}
+
+export async function reservedBrokerUids(first: number): Promise<number[]> {
+  if (!Number.isSafeInteger(first) || first < 1_000 || first + BROKER_TASKS > 65_534) {
+    throw new RunnerError("invalid_broker_uid_range");
+  }
+  const { stdout } = await exec("/usr/bin/getent", ["passwd"], { env: ENV, timeout: 1_000 });
+  const assigned = new Set(stdout.split("\n").map((line) => Number(line.split(":")[2])));
+  const uids = Array.from({ length: BROKER_TASKS }, (_, offset) => first + offset);
+  if (uids.some((uid) => assigned.has(uid))) throw new RunnerError("invalid_broker_uid_range");
+  return uids;
+}
+
+export function noCapabilities(status: string): boolean {
+  return ["CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb"].every((key) =>
+    new RegExp(`^${key}:[ \\t]+0+$`, "m").test(status),
+  );
 }
 
 async function file(group: string, name: string): Promise<string> {
@@ -229,7 +255,7 @@ export async function verifyContainer(name: string, limits: Limits): Promise<voi
       if (
         !/^Seccomp:\s+2$/m.test(status) ||
         !/^NoNewPrivs:\s+1$/m.test(status) ||
-        !/^CapEff:\s+0+$/m.test(status) ||
+        !noCapabilities(status) ||
         !/^Uid:\s+65534\s+65534\s+65534\s+65534$/m.test(status)
       )
         break;
@@ -283,6 +309,10 @@ export async function cleanContainer(name: string): Promise<void> {
   const scope = join(GROUP, `docker-${id}.scope`);
   await killGroup(scope);
   await docker(["rm", "--force", name]);
+  await waitForEmptyGroup(scope);
+}
+
+export async function waitForEmptyGroup(scope: string): Promise<void> {
   for (let attempt = 0; attempt < 20; attempt++) {
     try {
       if ((await file(scope, "cgroup.events")).includes("populated 0")) return;
@@ -296,6 +326,12 @@ export async function cleanContainer(name: string): Promise<void> {
 }
 
 export async function sweepOrphans(): Promise<void> {
+  const system = "/sys/fs/cgroup/system.slice";
+  for (const entry of (await readdir(system)).filter((name) => BROKER_SCOPE.test(name))) {
+    const scope = join(system, entry);
+    await killGroup(scope);
+    await waitForEmptyGroup(scope);
+  }
   const containers = await docker([
     "ps",
     "-a",
@@ -305,7 +341,6 @@ export async function sweepOrphans(): Promise<void> {
     "name=weft-plugin-",
   ]);
   for (const name of containers.split("\n").filter((name) => NAME.test(name))) {
-    await killGroup(`/sys/fs/cgroup/system.slice/${name}-broker.scope`);
     await cleanContainer(name);
   }
   for (const entry of await readdir(GROUP)) {

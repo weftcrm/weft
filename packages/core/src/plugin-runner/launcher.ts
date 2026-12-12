@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { chmod, chown, mkdtemp, rm } from "node:fs/promises";
 import { createServer, type Socket } from "node:net";
 import { isAbsolute } from "node:path";
@@ -9,11 +10,14 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { RunnerError } from "./errors.ts";
 import {
+  configuredLimits,
   LAUNCHER_SOCKET,
   type LaunchRequest,
   launchRequest,
   MAX_LAUNCH_REQUEST,
+  requireLease,
 } from "./launcher-protocol.ts";
+import { brokerPacket, launcherPacket, MAX_PACKET_BYTES } from "./launcher-transport.ts";
 import {
   cleanContainer,
   containerOptions,
@@ -26,11 +30,14 @@ import {
   killGroup,
   type Limits,
   probe,
+  reservedBrokerUids,
   sweepOrphans,
   verifyContainer,
+  verifyLauncherNode,
+  waitForEmptyGroup,
 } from "./linux.ts";
 
-const [mode, store, image, coreGroup, brokerUid, brokerGroup] = process.argv.slice(2);
+const [mode, store, image, coreGroup, firstBrokerUid, brokerGroup] = process.argv.slice(2);
 const account = (value: string | undefined): value is string =>
   typeof value === "string" && /^[1-9][0-9]{0,8}$/.test(value);
 engineering(mode);
@@ -40,31 +47,33 @@ if (
   !isAbsolute(store) ||
   !image ||
   !account(coreGroup) ||
-  !account(brokerUid) ||
+  !account(firstBrokerUid) ||
   !account(brokerGroup) ||
   coreGroup === brokerGroup
 ) {
   throw new Error("invalid_launcher_configuration");
 }
-const runtime = { store, image, brokerUid, brokerGroup };
+await verifyLauncherNode(process.execPath);
+const brokerUids = await reservedBrokerUids(Number(firstBrokerUid));
+const runtime = { store, image, brokerGroup };
 const brokerFile = fileURLToPath(new URL("broker.ts", import.meta.url));
 
 interface Lease {
   readonly token: string;
   readonly limits: Limits;
-  readonly active: Map<string, { stop(): void; done: Promise<string> }>;
+  readonly active: Map<string, { uid: number; stop(): void; done: Promise<string> }>;
 }
 let lease: Lease | undefined;
 let opening = false;
 let unhealthy = false;
 
 function frame(socket: Socket, type: string, value: Record<string, string>) {
-  if (!socket.destroyed) socket.write(`${JSON.stringify({ type, ...value })}\n`);
+  if (!socket.destroyed) socket.write(launcherPacket({ type, ...value }));
 }
 
 function first(socket: Socket): Promise<LaunchRequest> {
   return new Promise((resolve, reject) => {
-    const buffer = Buffer.alloc(MAX_LAUNCH_REQUEST);
+    const buffer = Buffer.alloc(MAX_LAUNCH_REQUEST + 1);
     let used = 0;
     const timer = setTimeout(() => fail(), 1_000);
     const closed = () => fail();
@@ -80,10 +89,8 @@ function first(socket: Socket): Promise<LaunchRequest> {
     }
     function data(chunk: Buffer) {
       const newline = chunk.indexOf(10);
-      const end = newline < 0 ? chunk.length : newline;
-      if (end > buffer.length - used || (newline >= 0 && newline !== chunk.length - 1))
-        return fail();
-      used += chunk.copy(buffer, used, 0, end);
+      if (chunk.length > buffer.length - used) return fail();
+      used += chunk.copy(buffer, used);
       if (newline < 0) return;
       socket.pause();
       remove();
@@ -99,9 +106,23 @@ function first(socket: Socket): Promise<LaunchRequest> {
   });
 }
 
+async function relayBroker(out: Readable, socket: Socket, signal: AbortSignal) {
+  let bytes = 0;
+  for await (const chunk of out) {
+    if (signal.aborted || socket.destroyed) break;
+    for (let offset = 0; offset < chunk.length; offset += MAX_PACKET_BYTES) {
+      const piece = Buffer.from(chunk.subarray(offset, offset + MAX_PACKET_BYTES));
+      bytes += piece.length;
+      if (!socket.write(brokerPacket(piece))) await once(socket, "drain", { signal });
+    }
+  }
+  return bytes;
+}
+
 async function run(
   socket: Socket,
   digest: string,
+  uid: number,
   limits: Limits,
   signal: AbortSignal,
 ): Promise<string> {
@@ -123,6 +144,7 @@ async function run(
     plugin.stdin.on("error", () => undefined);
     await verifyContainer(name, limits);
     signal.throwIfAborted();
+    const brokerScope = `/sys/fs/cgroup/system.slice/${name}-broker.scope`;
 
     const broker = spawn(
       "/usr/bin/systemd-run",
@@ -137,7 +159,7 @@ async function run(
         "--property=TasksMax=32",
         "/usr/bin/setpriv",
         "--reuid",
-        runtime.brokerUid,
+        String(uid),
         "--regid",
         runtime.brokerGroup,
         "--clear-groups",
@@ -148,6 +170,8 @@ async function run(
         process.execPath,
         brokerFile,
         name,
+        String(uid),
+        runtime.brokerGroup,
       ],
       { env: ENV, stdio: ["pipe", "pipe", "pipe", "pipe", "pipe"] },
     );
@@ -158,11 +182,7 @@ async function run(
     const output = broker.stdio[4] as Readable;
     for (const stream of [toBroker, fromBroker, input, output]) stream.on("error", () => undefined);
     broker.on("error", () => undefined);
-    let brokerOutput = 0;
     let startupError = "none";
-    fromBroker.on("data", (chunk: Buffer) => {
-      brokerOutput += chunk.length;
-    });
     broker.stderr?.on("data", (chunk: Buffer) => {
       const code =
         /\b(ERR_[A-Z0-9_]+|MODULE_NOT_FOUND|EACCES|EPERM|EBADF|ENOENT|barrier_unavailable)\b/.exec(
@@ -176,7 +196,7 @@ async function run(
     );
     const abort = () => {
       broker.kill("SIGKILL");
-      void killGroup(`/sys/fs/cgroup/system.slice/${name}-broker.scope`).catch(() => undefined);
+      void killGroup(brokerScope).catch(() => undefined);
     };
     signal.addEventListener("abort", abort, { once: true });
     if (signal.aborted) abort();
@@ -184,10 +204,11 @@ async function run(
     // plugin output, and only the core parses the broker's output.
     plugin.stdout.pipe(input);
     output.pipe(plugin.stdin, { end: false });
-    fromBroker.pipe(socket, { end: false });
+    const relayed = relayBroker(fromBroker, socket, signal).catch(() => 0);
     socket.pipe(toBroker);
     try {
       const { code, stoppedBy } = await exit;
+      const brokerOutput = await relayed;
       if (code !== 0 && !signal.aborted) {
         console.error("weft launcher: broker exited", code, stoppedBy, brokerOutput, startupError);
       }
@@ -207,10 +228,17 @@ async function run(
     } finally {
       signal.removeEventListener("abort", abort);
       socket.unpipe(toBroker);
-      await killGroup(`/sys/fs/cgroup/system.slice/${name}-broker.scope`);
+      try {
+        await killGroup(brokerScope);
+        await waitForEmptyGroup(brokerScope);
+      } catch {
+        unhealthy = true;
+        outcome = "cleanup_failed";
+      }
     }
   } catch (error) {
-    outcome = error instanceof RunnerError ? error.code : "runtime_failed";
+    if (outcome !== "cleanup_failed")
+      outcome = error instanceof RunnerError ? error.code : "runtime_failed";
     if (!signal.aborted && outcome === "runtime_failed") {
       const code = (error as { code?: string })?.code;
       console.error(
@@ -243,15 +271,13 @@ async function serve(socket: Socket) {
       if (opening || lease) throw new RunnerError("runner_busy");
       opening = true;
       try {
-        if (request.image !== runtime.image || request.store !== runtime.store) {
-          throw new RunnerError("barrier_unavailable");
-        }
-        await probe(request.limits, runtime.image);
+        const limits = configuredLimits(request, runtime);
+        await probe(limits, runtime.image);
         await sweepOrphans();
         if (closed.signal.aborted) return;
         const current: Lease = {
           token: randomBytes(32).toString("hex"),
-          limits: request.limits,
+          limits,
           active: new Map(),
         };
         lease = current;
@@ -269,20 +295,21 @@ async function serve(socket: Socket) {
         opening = false;
       }
     }
-    const current = lease;
-    if (!current || request.lease !== current.token)
-      throw new RunnerError("invalid_launch_request");
-    if (current.active.size >= 4 || current.active.has(request.installation))
+    const current = requireLease(request, lease);
+    const used = new Set([...current.active.values()].map(({ uid }) => uid));
+    const uid = brokerUids.find((candidate) => !used.has(candidate));
+    if (uid === undefined || current.active.has(request.installation))
       throw new RunnerError("busy");
     const stop = new AbortController();
     const deadline = AbortSignal.timeout(16_000);
     const done = run(
       socket,
       request.digest,
+      uid,
       current.limits,
       AbortSignal.any([closed.signal, stop.signal, deadline]),
     );
-    current.active.set(request.installation, { stop: () => stop.abort(), done });
+    current.active.set(request.installation, { uid, stop: () => stop.abort(), done });
     try {
       const outcome = await done;
       frame(socket, "closed", { outcome: deadline.aborted ? "launcher_timeout" : outcome });
@@ -294,7 +321,7 @@ async function serve(socket: Socket) {
       outcome: error instanceof RunnerError ? error.code : "runtime_failed",
     });
   } finally {
-    socket.end();
+    socket.end(() => socket.destroy());
   }
 }
 

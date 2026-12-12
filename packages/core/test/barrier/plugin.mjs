@@ -144,6 +144,7 @@ if (input.operation === "core.contact.created@1") {
       break;
     case "mount":
     case "unshare":
+    case "ptrace":
       if (
         execFileSync("/usr/local/bin/kernel-canary", [input.probe], { encoding: "utf8" }).trim() ===
         "EPERM"
@@ -151,8 +152,15 @@ if (input.operation === "core.contact.created@1") {
         done();
       break;
     case "process-memory":
-      if (await refused(async () => (await open("/proc/1/mem", "w")).close(), ["EACCES", "EPERM"]))
-        done();
+      try {
+        await (await open("/proc/1/mem", "w")).close();
+      } catch (error) {
+        if (
+          (error.code === "EPERM" || error.code === "EACCES") &&
+          (await rpc(`process-memory-${error.code}`)).ok
+        )
+          done();
+      }
       break;
     case "docker-socket":
       if (

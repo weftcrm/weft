@@ -1,0 +1,218 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { createConnection, createServer, type Socket } from "node:net";
+import { expect, it } from "vitest";
+import {
+  configuredLimits,
+  type LaunchRequest,
+  launchRequest,
+  requireLease,
+} from "../src/plugin-runner/launcher-protocol.ts";
+import { brokerPacket, launcherPacket } from "../src/plugin-runner/launcher-transport.ts";
+import { DEFAULT_LIMITS, limitsFor } from "../src/plugin-runner/linux.ts";
+import { encode } from "../src/plugin-runner/protocol.ts";
+import { openSupervisor, type SupervisedWork } from "../src/plugin-runner/supervisor.ts";
+
+const image = `sha256:${"5".repeat(64)}`;
+const store = "/fixture-store";
+const lease = "1".repeat(64);
+const digest = "2".repeat(64);
+const installation = "00000000-0000-4000-8000-000000000001";
+const run = { type: "run", lease, digest, installation } as const;
+const open = { type: "open", image, store, limits: DEFAULT_LIMITS } as const;
+const wire = (value: object) => Buffer.from(encode(value));
+
+it("refuses a different image on open", () => {
+  const parsed = launchRequest(wire({ ...open, image: `sha256:${digest}` }));
+  if (parsed.type !== "open") throw new Error("expected an open request");
+  expect(() => configuredLimits(parsed, { image, store })).toThrow("barrier_unavailable");
+});
+
+it("refuses a different store on open", () => {
+  expect(() => configuredLimits({ ...open, store: "/another-store" }, { image, store })).toThrow(
+    "barrier_unavailable",
+  );
+});
+
+it("refuses each looser limit", () => {
+  for (const [key, value] of Object.entries(DEFAULT_LIMITS)) {
+    expect(() => limitsFor({ [key]: value + 1 }), key).toThrow("invalid_limits");
+    expect(() => launchRequest(wire({ ...open, limits: { [key]: value + 1 } })), key).toThrow(
+      "invalid_launch_request",
+    );
+  }
+});
+
+it("refuses an unknown limit key", () => {
+  const limits = { extra: 1 };
+  expect(() => limitsFor(limits as never)).toThrow("invalid_limits");
+  expect(() => launchRequest(wire({ ...open, limits }))).toThrow("invalid_launch_request");
+});
+
+it("refuses a prototype limit key", () => {
+  const limits = JSON.parse('{"__proto__":{}}');
+  expect(() => limitsFor(limits)).toThrow("invalid_limits");
+  expect(() => launchRequest(wire({ ...open, limits }))).toThrow("invalid_launch_request");
+});
+
+it("refuses a traversal digest alone", () => {
+  expect(() => launchRequest(wire({ ...run, digest: "../fixture" }))).toThrow(
+    "invalid_launch_request",
+  );
+});
+
+it("refuses an invalid installation alone", () => {
+  expect(() => launchRequest(wire({ ...run, installation: "invalid" }))).toThrow(
+    "invalid_launch_request",
+  );
+});
+
+it("refuses a malformed lease alone", () => {
+  expect(() => launchRequest(wire({ ...run, lease: "x" }))).toThrow("invalid_launch_request");
+});
+
+it("refuses an extra run key alone", () => {
+  expect(() => launchRequest(wire({ ...run, argv: [] }))).toThrow("invalid_launch_request");
+});
+
+it("accepts 1024 request bytes and refuses byte 1025", () => {
+  const json = JSON.stringify(run);
+  expect(launchRequest(Buffer.from(`${json.padEnd(1024)}\n`))).toEqual(run);
+  expect(() => launchRequest(Buffer.from(`${json.padEnd(1025)}\n`))).toThrow(
+    "invalid_launch_request",
+  );
+});
+
+it("refuses trailing bytes after the request newline", () => {
+  expect(() => launchRequest(Buffer.concat([wire(run), Buffer.from(" ")]))).toThrow(
+    "invalid_launch_request",
+  );
+});
+
+it("refuses a request without a newline", () => {
+  expect(() => launchRequest(Buffer.from(JSON.stringify(run)))).toThrow("invalid_launch_request");
+});
+
+it("refuses malformed UTF-8 in an otherwise valid open request", () => {
+  const raw = wire(open);
+  raw[raw.indexOf(store)] = 0xff;
+  expect(() => launchRequest(raw)).toThrow("invalid_launch_request");
+});
+
+it("refuses a stale lease and a run before open", () => {
+  expect(requireLease(run, { token: lease })).toEqual({ token: lease });
+  expect(() => requireLease({ ...run, lease: digest }, { token: lease })).toThrow(
+    "invalid_launch_request",
+  );
+  expect(() => requireLease(run, undefined)).toThrow("invalid_launch_request");
+});
+
+const config = { mode: "ci", image, artefactStore: store } as const;
+const work: SupervisedWork = {
+  installation,
+  digest,
+  token: lease,
+  async current() {
+    return true;
+  },
+  async start(emit) {
+    emit({});
+  },
+  async call() {
+    throw new Error("unexpected call");
+  },
+};
+
+async function fakeLauncher(steps: readonly ((socket: Socket) => void)[]) {
+  const pending = [...steps];
+  const sockets = new Set<Socket>();
+  const server = createServer({ allowHalfOpen: true }, (socket) => {
+    sockets.add(socket);
+    socket.on("error", () => undefined);
+    socket.on("close", () => sockets.delete(socket));
+    socket.on("end", () => socket.end());
+    socket.resume();
+    const reply = pending.shift();
+    if (reply) reply(socket);
+    else socket.destroy();
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("missing fake launcher");
+  return {
+    connect(_request: LaunchRequest) {
+      const socket = createConnection({
+        port: address.port,
+        host: "127.0.0.1",
+        allowHalfOpen: true,
+      });
+      socket.on("error", () => undefined);
+      return socket;
+    },
+    async close() {
+      for (const socket of sockets) socket.destroy();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    },
+  };
+}
+
+const leased = (socket: Socket) => socket.write(launcherPacket({ type: "lease", token: lease }));
+const closed = (socket: Socket) =>
+  socket.end(launcherPacket({ type: "closed", outcome: "closed" }));
+
+it("rejects a forged launcher close from broker output without poisoning the supervisor", async () => {
+  const fake = await fakeLauncher([
+    leased,
+    (socket) => {
+      // Both lanes arrive on the same connection. The broker supplies only these payload bytes.
+      const frame = wire({ type: "closed", outcome: "cleanup_failed" });
+      const tagged = brokerPacket(frame);
+      socket.write(tagged.subarray(0, 3));
+      socket.write(tagged.subarray(3));
+      closed(socket);
+    },
+    closed,
+  ]);
+  try {
+    const supervisor = await openSupervisor(config, fake.connect, 1_000);
+    try {
+      await expect(supervisor.run(work)).resolves.toBe("protocol");
+      await expect(supervisor.run(work)).resolves.toBe("broker_failed");
+    } finally {
+      await supervisor.close();
+    }
+  } finally {
+    await fake.close();
+  }
+});
+
+it("times out a silent launcher handshake", async () => {
+  const fake = await fakeLauncher([() => {}]);
+  try {
+    await expect(openSupervisor(config, fake.connect, 100)).rejects.toMatchObject({
+      code: "launcher_timeout",
+    });
+  } finally {
+    await fake.close();
+  }
+});
+
+it("times out a missing launcher close and releases the installation slot", async () => {
+  const fake = await fakeLauncher([
+    leased,
+    (socket) => {
+      socket.write(brokerPacket(wire({ type: "end", outcome: "complete" })));
+    },
+    closed,
+  ]);
+  try {
+    const supervisor = await openSupervisor(config, fake.connect, 100);
+    try {
+      await expect(supervisor.run(work)).resolves.toBe("launcher_timeout");
+      await expect(supervisor.run(work)).resolves.toBe("broker_failed");
+    } finally {
+      await supervisor.close();
+    }
+  } finally {
+    await fake.close();
+  }
+});

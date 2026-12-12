@@ -559,9 +559,11 @@ The privileged launcher probes the kernel limits before accepting an
 exclusive core connection. It checks each live container's namespace,
 read-only root, temporary mount, rlimits, cgroup and privilege settings.
 Its fixed control protocol admits a lease and a validated artefact digest
-only. The launcher forwards attach pipes as bytes. The separately budgeted
-broker parses plugin frames under a dedicated unprivileged UID with no
-capabilities or access to either the Docker or launcher socket. The core
+only. The launcher forwards attach pipes as bytes and labels the broker
+stream separately from launcher messages. Each active broker parses
+plugin frames under its own UID from a range of four reserved UIDs. It
+has no capabilities, supplementary groups, or access to either socket.
+The launcher waits for the broker scope to empty before reusing its UID. The core
 also runs without root. The broker scope has 128 MiB memory, one CPU and
 32 tasks. The defaults for all plugin containers together are 256 MiB,
 two CPUs and 128 tasks, with swap disabled. The per-container defaults are
@@ -576,9 +578,14 @@ verifies a private copy of the exact digest, mounts it read-only and sends
 no token until the cgroup probe passes. Per-work and per-call deadlines end
 the whole container using the kernel cgroup. The core rechecks the context
 for every request. A bounded liveness check also stops a revoked idle
-handler. Before issuing a new core lease, the launcher reaps orphaned
+handler. The core closes a silent launcher channel after 20 seconds and
+returns `launcher_timeout`. Before issuing a new core lease, the launcher reaps orphaned
 runner containers and empty scopes. A kernel file lock protects the
 launcher socket and can be acquired again after its holder dies.
+
+The host broker currently shares the engineering host's network
+namespace. S30 must assess the broker's access to loopback and other
+host services before user-facing execution.
 
 Person calls keep the S28 user and session context. During a brokered
 invocation PostgreSQL binds the code digest at first use after checking the

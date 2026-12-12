@@ -15,29 +15,39 @@ export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1
 const decoder = new TextDecoder("utf-8", { fatal: true });
 
 /** Newline framing, with one fixed-size buffer and no unbounded readline queue. */
-export async function* frames(source: AsyncIterable<Buffer>): AsyncGenerator<unknown> {
-  const buffer = Buffer.alloc(MAX_RPC_BYTES);
-  let length = 0;
-  for await (const chunk of source) {
+export class JsonFrames {
+  readonly #buffer = Buffer.alloc(MAX_RPC_BYTES);
+  #length = 0;
+
+  *push(chunk: Buffer): Generator<unknown> {
     let start = 0;
     while (start < chunk.length) {
       const newline = chunk.indexOf(10, start);
       const end = newline === -1 ? chunk.length : newline;
-      if (end - start > buffer.length - length) throw new RunnerError("size");
-      length += chunk.copy(buffer, length, start, end);
+      if (end - start > this.#buffer.length - this.#length) throw new RunnerError("size");
+      this.#length += chunk.copy(this.#buffer, this.#length, start, end);
       start = end + 1;
       if (newline === -1) continue;
       let value: unknown;
       try {
-        value = JSON.parse(decoder.decode(buffer.subarray(0, length)));
+        value = JSON.parse(decoder.decode(this.#buffer.subarray(0, this.#length)));
       } catch {
         throw new RunnerError("protocol");
       }
-      length = 0;
+      this.#length = 0;
       yield value;
     }
   }
-  if (length !== 0) throw new RunnerError("protocol");
+
+  finish() {
+    if (this.#length !== 0) throw new RunnerError("protocol");
+  }
+}
+
+export async function* frames(source: AsyncIterable<Buffer>): AsyncGenerator<unknown> {
+  const parser = new JsonFrames();
+  for await (const chunk of source) yield* parser.push(chunk);
+  parser.finish();
 }
 
 export function encode(value: unknown): string {

@@ -4,7 +4,7 @@ import { access, readFile } from "node:fs/promises";
 import { Socket } from "node:net";
 import { checkedResponse } from "@weft/plugin-sdk";
 import { LAUNCHER_SOCKET } from "./launcher-protocol.ts";
-import { groupLimits } from "./linux.ts";
+import { groupLimits, noCapabilities } from "./linux.ts";
 import {
   CALL_TIMEOUT_MS,
   encode,
@@ -17,17 +17,22 @@ import {
 } from "./protocol.ts";
 
 async function broker(): Promise<void> {
-  const [name] = process.argv.slice(2);
+  const [name, uid, gid] = process.argv.slice(2);
   const group = (await readFile("/proc/self/cgroup", "utf8")).trim();
   const status = await readFile("/proc/self/status", "utf8");
   if (
     !name ||
+    !uid ||
+    !gid ||
     !process.getuid?.() ||
+    process.getuid() !== Number(uid) ||
+    process.getgid?.() !== Number(gid) ||
     group !== `0::/system.slice/${name}-broker.scope` ||
     !/^NoNewPrivs:\s+1$/m.test(status) ||
-    !["CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb"].every((key) =>
-      new RegExp(`^${key}:\\s+0+$`, "m").test(status),
-    )
+    !new RegExp(`^Uid:[ \\t]+${uid}[ \\t]+${uid}[ \\t]+${uid}[ \\t]+${uid}$`, "m").test(status) ||
+    !new RegExp(`^Gid:[ \\t]+${gid}[ \\t]+${gid}[ \\t]+${gid}[ \\t]+${gid}$`, "m").test(status) ||
+    !/^Groups:[ \t]*$/m.test(status) ||
+    !noCapabilities(status)
   )
     throw new RunnerError("barrier_unavailable");
   for (const path of [LAUNCHER_SOCKET, "/var/run/docker.sock"]) {

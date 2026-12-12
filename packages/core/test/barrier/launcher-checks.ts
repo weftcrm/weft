@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, chown, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   cleanContainer,
@@ -13,32 +13,53 @@ import {
   docker,
   ENV,
   verifyContainer,
+  verifyLauncherNode,
 } from "../../src/plugin-runner/linux.ts";
 
 const image = process.argv[2];
+const node = process.argv[3];
 assert.ok(image && /^sha256:[0-9a-f]{64}$/.test(image));
+assert.ok(node);
 const root = await mkdtemp("/run/weft-barrier-settings-");
 const file = join(root, "fixture.mjs");
 await writeFile(file, "// The trusted bootstrap never imports this control.\n");
 
-const deviations = {
-  network: ["none", "bridge"],
-  rootfs: ["--read-only"],
-  cpu: ["cpu=2:3", "cpu=1:3"],
-  nofile: ["nofile=64:64", "nofile=65:65"],
+const deviations: Record<string, [string, string, string[]]> = {
+  network: ["--network", "none", ["--network", "bridge"]],
+  rootfs: ["--read-only", "--read-only", []],
+  cpu: ["cpu=2:3", "cpu=2:3", ["cpu=1:3"]],
+  nofile: ["nofile=64:64", "nofile=64:64", ["nofile=65:65"]],
   tmpfs: [
     "/tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777",
-    "/tmp:rw,noexec,nosuid,nodev,size=17m,mode=1777",
+    "/tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777",
+    ["/tmp:rw,noexec,nosuid,nodev,size=17m,mode=1777"],
   ],
+  seccomp: [
+    "--security-opt",
+    "no-new-privileges",
+    ["--security-opt", "no-new-privileges", "--security-opt", "seccomp=unconfined"],
+  ],
+  noNewPrivileges: ["--security-opt", "no-new-privileges", []],
+  capabilities: ["--cap-drop", "ALL", ["--cap-drop", "ALL", "--cap-add", "NET_RAW"]],
+  uid: ["--user", "65534:65534", ["--user", "0:0"]],
 };
 try {
-  for (const [label, [before, after]] of Object.entries(deviations)) {
+  await verifyLauncherNode(node);
+  const writable = join(root, "writable");
+  await writeFile(writable, "");
+  await chmod(writable, 0o777);
+  await assert.rejects(() => verifyLauncherNode(writable), { code: "invalid_launcher_node" });
+  await chmod(writable, 0o755);
+  await chown(writable, 65534, 65534);
+  await assert.rejects(() => verifyLauncherNode(writable), { code: "invalid_launcher_node" });
+  for (const [label, [flag, expected, replacement]] of Object.entries(deviations)) {
     const name = `weft-plugin-${randomUUID()}`;
     const args = containerOptions(name, image, file, DEFAULT_LIMITS);
-    const offset = label === "network" ? args.indexOf("--network") + 1 : args.indexOf(before ?? "");
+    const offset = args.indexOf(flag);
     assert.ok(offset > 0, label);
-    assert.equal(args[offset], before, label);
-    args.splice(offset, 1, ...(after === undefined ? [] : [after]));
+    const length = flag === expected ? 1 : 2;
+    assert.equal(args[offset + length - 1], expected, label);
+    args.splice(offset, length, ...replacement);
     await docker(args);
     const attached = spawn(DOCKER, [...DOCKER_HOST, "start", "-ai", name], {
       env: ENV,
