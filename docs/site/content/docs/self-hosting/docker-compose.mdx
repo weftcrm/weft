@@ -11,7 +11,7 @@ To install from the source instead, see [Install Weft](/docs/self-hosting/instal
 
 ## Requirements
 
-- Ubuntu 24.04 LTS, Ubuntu 26.04 LTS or Debian 12 with Docker Engine from [Docker's repository](https://docs.docker.com/engine/install/), its Compose and Buildx plugins, `git`, `curl`, `python3`, `openssl` and systemd, with root access.
+- Ubuntu 24.04 LTS, Ubuntu 26.04 LTS or Debian 12 with Docker Engine from [Docker's repository](https://docs.docker.com/engine/install/), its Compose and Buildx plugins, `git`, `curl`, `python3`, `openssl`, `flock` and systemd, with root access.
 - At least **5 GB free** on the disk that holds Docker's data, or the larger cap the owner authorised when the install runs again. The install refuses to start with less, before it starts or changes anything.
 - TCP ports 80 and 443 must be free. Docker-published ports bypass normal ufw rules. On an Internet-reachable host without an effective firewall for Docker traffic, both ports become public as soon as the edge starts. Verify the intended exposure and any firewall rules before installing.
 - A host name with a DNS-only record pointing to the server. This lets Weft's edge see the client's address and obtain its certificate. Anyone who looks up the record can see the server's address, so confirm this exposure before publishing the record and installing.
@@ -73,21 +73,21 @@ For the S16 to S17 upgrade, stop the S16 app service before you run the installe
 
 For the S17 to S18 upgrade, stop the S17 app and jobs worker while PostgreSQL stays up. Apply `0019_activities`, then start both at S18. The migration adds activity grants to ready merge roles. Custom merge roles need activity reads on both contacts and one update bundle covering activities and the other merge fields.
 
-Update the checkout and run the install again. It keeps the settings and the data, rebuilds the app, runs `provision` and then `migrate`. The check of the free disk applies on every run, against the cap in force, which the install reads from the running database: if the server has an instance whose database does not run or does not answer, the install refuses and asks to start the database first. The images of PostgreSQL, Caddy and Node.js are pinned by version and digest; moving a pin is a change to `compose.yaml` or the `Dockerfile`.
+Update the checkout and run the install again. It keeps the settings and the data, rebuilds the app, runs `provision` and then `migrate`. The check of the free disk applies on every run, against the cap in force, which the install reads from the running database: if the server has an instance whose database does not run or does not answer, the install refuses and asks to start the database first. The images of PostgreSQL, Caddy, Node.js and BuildKit are pinned by version and digest in `compose.yaml`, the `Dockerfile` or `install.sh`.
 
 ## Disk space
 
 Weft may use at most part of the server's disk: its **disk cap**, **5 GB** on a new instance. What Weft uses is the sum of five parts, measured by the server:
 
 - images configured for or used by the `weft` Compose project, installer-labelled app images and Weft's container layers;
-- the state volume of Weft's dedicated Buildx builder;
+- the pinned BuildKit image, container layer, logs and state volume of the dedicated Buildx builder;
 - the database;
 - the files: every volume except the database, so the stored files, the temporary uploads, and the edge's certificates;
 - the logs of the containers. Each container keeps at most 3 log files of 10 MB.
 
 Other projects and shared build cache affect host free space. Docker reports full sizes for individual images, so layers shared by different Weft images may count more than once.
 
-The measurement goes into the database, which admits or refuses each change from the latest measurement:
+The timer skips a sample while the installer builds and prunes. The measurement goes into the database, which admits or refuses each change from the latest measurement:
 
 - From the **alert**, 4 GB unless the setting `WEFT_DISK_ALERT_BYTES` (in bytes, below the cap) says otherwise, the owner sees a warning in Settings.
 - At the **cap**, Weft refuses new records and uploads, with a message that says how much it uses of its cap. Reading and signing in go on, and so do the owner's deactivation of a person and reset of their two-step sign-in.
