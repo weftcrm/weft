@@ -53,31 +53,39 @@ clean_docker() {
 }
 
 pull_owned() {
-  local answer rc=0
+  local answer image rc=0
   answer=$(short_d image inspect --format '{{.Id}}' "$1" 2>&1) || rc=$?
   if [ "$rc" = 0 ]; then return; fi
   [ "$rc" = 1 ] && [[ "$answer" == *'No such image'* ]] || fail image_inspect_failed
-  printf '%s\n' "$1" >>"$stage/pulls"
-  d pull "$1" >/dev/null 2>&1
+  answer=$(d pull "$1" 2>&1) || fail image_pull_failed
+  # Another pull can beat us between inspect and pull. Only a download that
+  # Docker reports as new here can claim an image for cleanup.
+  [[ "$answer" == *'Status: Downloaded newer image for '* ]] || return 0
+  image=$(short_d image inspect --format '{{.Id}}' "$1") || fail image_inspect_failed
+  [[ "$image" =~ ^sha256:[a-f0-9]{64}$ ]] || fail image_inspect_failed
+  printf '%s %s\n' "$image" "$1" >>"$stage/pulls"
 }
 
-# Remove only references whose absence was observed before we pulled them.
-# An unrelated container may have started using one in the meantime.
+# Preserve images with replacement identities, added references or users.
+# Removing by ID without force also lets Docker refuse a new reference.
 clean_images() {
-  local reference image in_use rc answer
+  local reference image in_use rc answer expected
   if [ "$(short_d image ls -q --filter "label=$label" "$candidate")" ]; then
     short_d image rm --no-prune "$candidate" >/dev/null || return 1
   fi
   [ -f "$stage/pulls" ] || return 0
-  while IFS= read -r reference; do
+  while read -r image reference; do
+    [[ "$image" =~ ^sha256:[a-f0-9]{64}$ ]] || continue
     [[ "$reference" =~ ^(node|gcc|postgres):[a-zA-Z0-9._-]+@sha256:[a-f0-9]{64}$ ]] || return 1
     rc=0
-    answer=$(short_d image inspect --format '{{.Id}}' "$reference" 2>&1) || rc=$?
+    answer=$(short_d image inspect --format '{{.Id}} {{len .RepoTags}} {{len .RepoDigests}} {{range .RepoDigests}}{{.}}{{end}}' "$reference" 2>&1) || rc=$?
     if [ "$rc" = 1 ] && [[ "$answer" == *'No such image'* ]]; then continue; fi
     [ "$rc" = 0 ] || return 1
-    image=$answer
+    expected="${reference%%:*}@${reference##*@}"
+    if [ "$answer" != "$image 0 1 $expected" ] &&
+      [ "$answer" != "$image 0 1 docker.io/library/$expected" ]; then continue; fi
     in_use=$(short_d ps -aq --filter "ancestor=$image") || return 1
-    if [ -z "$in_use" ]; then short_d image rm --no-prune "$reference" >/dev/null || return 1; fi
+    if [ -z "$in_use" ]; then short_d image rm --no-prune "$image" >/dev/null || return 1; fi
   done <"$stage/pulls"
 }
 
@@ -231,9 +239,7 @@ suite() {
   wait "$launcher"
   rm -f /run/weft-plugin-launcher.sock
   run_node target-canary
-  start_launcher target "$stage/source" "$core_uid" "$broker_uid" "$broker_gid"
-  /usr/bin/setpriv --reuid "$core_uid" --regid "$core_uid" --clear-groups --no-new-privs \
-    "$(cat "$stage/node-path")" "$stage/dependencies/packages/core/test/barrier/target-canary.ts" "$stage/source" "$stage/store"
+  [ ! -e "$stage/source/packages/core/barrier/target.json" ] || fail canary_report_on_disk
   stage_status passed
 }
 
@@ -351,7 +357,8 @@ install -d -m 750 -g "$((broker_uid + 4))" "$stage/db"
 install -d -m 755 "$stage/db/socket"
 chown "$((broker_uid + 4)):$((broker_uid + 4))" "$stage/store"
 printf '%s\n' "$node_bin" >"$stage/node-path"
-"${git[@]}" archive "$commit" | tar -x --no-same-owner -C "$stage/source"
+"${git[@]}" archive "$commit" | tar -x --no-same-owner \
+  --exclude=packages/core/barrier/target.json --exclude=packages/core/barrier/target.md -C "$stage/source"
 node_exec "$stage/source/packages/core/test/barrier/native.ts" facts >"$stage/facts.json"
 printf '{"commit":"%s","environment":"%s","brokerUid":%s}\n' "$commit" "$environment" "$broker_uid" >"$stage/config.json"
 printf '%s\n' "$broker_uid" >"$stage/uid"

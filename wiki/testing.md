@@ -165,8 +165,11 @@ kernel refuses access to a sibling's file descriptors.
 
 The Linux plugin barrier job runs the native dry run, full suite, target-mode
 launcher and crash-cleanup control on Ubuntu 26.04 with Docker 29 and Compose
-5. It compares image inventories before and after the runs. CI uses a fixture
-key. In production the target signs with its root-only Ed25519 key, and a
+5. It compares image inventories before and after the runs and tests a competing
+pull. The target-mode canary uses a private pipe and a throwaway key. The test
+checks that its evidence cannot verify against the enrolled key or reach disk.
+CI uses a fixture key. In production the target signs the verdict only after
+cleanup succeeds or a failure is reported. The Ed25519 key is root-only, and a
 reviewed PR enrols just its public key before the full run. CI checks that the
 report is signed by an approved key active at the measured Git ancestor and
 that the generated summary matches. Unit tests cover exact UID and report size

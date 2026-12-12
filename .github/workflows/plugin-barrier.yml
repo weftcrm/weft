@@ -63,6 +63,8 @@ jobs:
           test ! -e /run/weft-plugin-barrier
           test ! -e /run/systemd/system/weftplugins.slice
           test -z "$(docker ps -aq --filter label=org.weftcrm.weft.barrier=native)"
+      - name: Verify that cleanup preserves concurrent image pulls
+        run: bash packages/core/test/barrier/pull-ledger.sh
       - name: Run the native suite and verify its evidence and cleanup
         run: |
           set -euo pipefail

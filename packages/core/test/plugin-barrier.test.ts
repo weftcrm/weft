@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { execFile } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { createPublicKey, generateKeyPairSync, type KeyObject } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -30,6 +30,7 @@ import {
   TARGET_DEADLINES,
   TARGET_LIMITS,
 } from "../src/plugin-runner/target-profile.ts";
+import { canaryEvidence } from "./barrier/canary-evidence.ts";
 import { allowedDocker } from "./barrier/native-controls.ts";
 import { publicConfig, signReport } from "./barrier/sign-report.ts";
 
@@ -185,6 +186,48 @@ it("refuses a resealed failure and a report signed by a foreign key", async () =
   await writeFile(path, signReport(report, other));
   await expect(targetBarrierStatus(root)).resolves.toBe("barrier_report_tampered");
   await rm(join(root, TARGET_KEY));
+  await expect(targetBarrierStatus(root)).resolves.toBe("barrier_report_tampered");
+});
+
+it("keeps target canary evidence off disk and outside the enrolled key", async () => {
+  const evidence = canaryEvidence(root, report);
+  expect(
+    openReport(Buffer.from(evidence.report), parseReportKeys(evidence.publicKey)).report,
+  ).toEqual(report);
+  expect(() =>
+    openReport(Buffer.from(evidence.report), parseReportKeys(publicConfig(key))),
+  ).toThrow("barrier_report_tampered");
+  const preload = fileURLToPath(new URL("./barrier/canary-input.ts", import.meta.url));
+  const gate = new URL("../src/plugin-runner/gate.ts", import.meta.url).href;
+  const probe = spawnSync(
+    process.execPath,
+    [
+      "--import",
+      preload,
+      "--input-type=module",
+      "-e",
+      `import { targetBarrierStatus } from ${JSON.stringify(gate)}; console.log(await targetBarrierStatus(process.argv[1]))`,
+      root,
+    ],
+    { input: JSON.stringify(evidence), encoding: "utf8", timeout: 5000 },
+  );
+  expect({ status: probe.status, stderr: probe.stderr, stdout: probe.stdout }).toEqual({
+    status: 0,
+    stderr: "",
+    stdout: "barrier_ready\n",
+  });
+  await expect(targetBarrierStatus(root)).resolves.toBe("barrier_report_missing");
+  await expect(readFile(join(root, TARGET_KEY), "utf8")).resolves.toBe(publicConfig(key));
+});
+
+it("refuses a signature with noncanonical base64 padding bits", async () => {
+  const { signature, key: id, sha256 } = JSON.parse(sealReport(report));
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  const last = alphabet.indexOf(signature[85]);
+  expect(last % 16).toBe(0);
+  const alternate = `${signature.slice(0, 85)}${alphabet[last + 1]}==`;
+  expect(Buffer.from(alternate, "base64")).toEqual(Buffer.from(signature, "base64"));
+  await writeFile(path, encodeEnvelope(report, sha256, id, alternate));
   await expect(targetBarrierStatus(root)).resolves.toBe("barrier_report_tampered");
 });
 

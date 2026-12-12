@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { createPublicKey } from "node:crypto";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, stat, writeFile } from "node:fs/promises";
+import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import {
   type BarrierReport,
   openReport,
   reportSummary,
   runnerFingerprint,
-  TARGET_REPORT,
 } from "../../src/plugin-runner/gate.ts";
 import { readHostFacts } from "../../src/plugin-runner/host.ts";
+import { LAUNCHER_SOCKET } from "../../src/plugin-runner/launcher-protocol.ts";
 import { DOCKER, DOCKER_HOST, ENV } from "../../src/plugin-runner/linux.ts";
 import {
   keyFingerprint,
@@ -20,6 +22,7 @@ import {
   TARGET_KEY,
 } from "../../src/plugin-runner/report-key.ts";
 import { TARGET_BASE, TARGET_DEADLINES } from "../../src/plugin-runner/target-profile.ts";
+import { canaryEvidence } from "./canary-evidence.ts";
 import {
   allowedDocker,
   controlNetwork as controls,
@@ -175,6 +178,113 @@ async function run(image: string, brokerUid: number) {
   if (code !== 0) process.exitCode = 1;
 }
 
+async function measuredReport(first?: string, second?: string) {
+  const config = JSON.parse(await readFile(`${stage}/config.json`, "utf8"));
+  const settings = await readFile(`${stage}/settings.json`, "utf8").then(
+    JSON.parse,
+    () => undefined,
+  );
+  const outcome = await readFile(`${stage}/test/outcomes.json`, "utf8").then(
+    JSON.parse,
+    () => undefined,
+  );
+  const image = await readFile(`${stage}/image`, "utf8").then(
+    (raw) => raw.trim(),
+    () => null,
+  );
+  const passed = first === "success" && outcome?.status === "passed" && settings !== undefined;
+  const report: BarrierReport = {
+    schema: 1,
+    environment: config.environment,
+    commit: config.commit,
+    fingerprint: await runnerFingerprint(process.cwd()),
+    host: JSON.parse(await readFile(`${stage}/facts.json`, "utf8")),
+    runtimeBase: TARGET_BASE,
+    image,
+    brokerUid: config.brokerUid,
+    limits: settings?.limits ?? null,
+    deadlines: TARGET_DEADLINES,
+    status: passed ? "passed" : "failed",
+    failed_check: passed ? null : (outcome?.failed_check ?? second ?? "native_setup"),
+    results: { ...settings?.results, ...outcome?.results },
+  };
+  return report;
+}
+
+function canaryProcess(command: string, args: string[], input: string) {
+  const child = spawn(command, args, { env: ENV, stdio: ["pipe", "inherit", "inherit"] });
+  const done = new Promise<number | null>((resolve) => {
+    child.once("error", () => resolve(null));
+    child.once("exit", resolve);
+  });
+  child.stdin.on("error", () => undefined);
+  child.stdin.end(input);
+  return { child, done };
+}
+
+async function runTargetCanary() {
+  const report = await measuredReport("success");
+  assert.equal(report.status, "passed");
+  const root = process.cwd();
+  const evidence = canaryEvidence(root, report);
+  if (report.environment === "target") {
+    const enrolled = await readReportKeys(TARGET_KEY);
+    assert.throws(() => openReport(Buffer.from(evidence.report), enrolled), {
+      code: "barrier_report_tampered",
+    });
+  }
+  const input = JSON.stringify(evidence);
+  const uid = String(report.brokerUid + 4);
+  const preload = "packages/core/test/barrier/canary-input.ts";
+  const launcher = canaryProcess(
+    process.execPath,
+    [
+      "--import",
+      `./${preload}`,
+      "packages/core/src/plugin-runner/launcher.ts",
+      "target",
+      store,
+      root,
+      uid,
+      String(report.brokerUid),
+      String(report.brokerUid + 5),
+    ],
+    input,
+  );
+  try {
+    for (let attempt = 0; ; attempt++) {
+      const socket = await stat(LAUNCHER_SOCKET).catch(() => undefined);
+      if (socket?.isSocket() && socket.gid === Number(uid) && (socket.mode & 0o777) === 0o660)
+        break;
+      if (attempt === 49 || launcher.child.exitCode !== null)
+        throw new Error("target_canary_launcher_unavailable");
+      await sleep(100);
+    }
+    const harness = canaryProcess(
+      setpriv,
+      [
+        "--reuid",
+        uid,
+        "--regid",
+        uid,
+        "--clear-groups",
+        "--no-new-privs",
+        process.execPath,
+        "--import",
+        `${stage}/dependencies/${preload}`,
+        `${stage}/dependencies/packages/core/test/barrier/target-canary.ts`,
+        root,
+        store,
+      ],
+      input,
+    );
+    assert.equal(await harness.done, 0, "target_canary_failed");
+  } finally {
+    launcher.child.kill("SIGTERM");
+    await launcher.done;
+  }
+}
+
 const [mode, first, second] = process.argv.slice(2);
 switch (mode) {
   case "profile": {
@@ -217,56 +327,26 @@ switch (mode) {
     break;
   }
   case "target-canary":
+    await runTargetCanary();
+    break;
   case "report": {
-    const config = JSON.parse(await readFile(`${stage}/config.json`, "utf8"));
-    const settings = await readFile(`${stage}/settings.json`, "utf8").then(
-      JSON.parse,
-      () => undefined,
-    );
-    const outcome = await readFile(`${stage}/test/outcomes.json`, "utf8").then(
-      JSON.parse,
-      () => undefined,
-    );
-    const image = await readFile(`${stage}/image`, "utf8").then(
-      (raw) => raw.trim(),
-      () => null,
-    );
-    const fixture = mode === "target-canary";
-    const passed =
-      (fixture || first === "success") && outcome?.status === "passed" && settings !== undefined;
-    const report: BarrierReport = {
-      schema: 1,
-      environment: fixture ? "target" : config.environment,
-      commit: config.commit,
-      fingerprint: await runnerFingerprint(process.cwd()),
-      host: JSON.parse(await readFile(`${stage}/facts.json`, "utf8")),
-      runtimeBase: TARGET_BASE,
-      image,
-      brokerUid: config.brokerUid,
-      limits: settings?.limits ?? null,
-      deadlines: TARGET_DEADLINES,
-      status: passed ? "passed" : "failed",
-      failed_check: passed ? null : (outcome?.failed_check ?? second ?? "native_setup"),
-      results: { ...settings?.results, ...outcome?.results },
-    };
-    const key = await privateKey(config.environment === "ci" ? ciPrivatePath : targetPrivatePath);
+    const complete =
+      first === "success" &&
+      (await stat(`${stage}/cleanup-complete`).catch(() => undefined))?.uid === 0 &&
+      (await readFile(`${stage}/check`, "utf8").catch(() => "")).trim() === "passed";
+    const report = await measuredReport(complete ? "success" : "failed", second);
+    const ci = report.environment === "ci";
+    const key = await privateKey(ci ? ciPrivatePath : targetPrivatePath);
     const publicFile = publicConfig(key);
     const signed = signReport(report, key);
-    const keys =
-      config.environment === "ci" ? parseReportKeys(publicFile) : await readReportKeys(TARGET_KEY);
+    const keys = ci ? parseReportKeys(publicFile) : await readReportKeys(TARGET_KEY);
     if (keyFingerprint(keys.active) !== keyFingerprint(createPublicKey(key)))
       throw new Error("target_public_key_mismatch");
     openReport(Buffer.from(signed), keys);
-    if (fixture) {
-      if (config.environment === "ci") await writeFile(TARGET_KEY, publicFile, { mode: 0o644 });
-      await writeFile(TARGET_REPORT, signed, { mode: 0o644 });
-    } else {
-      if (config.environment === "ci")
-        await writeFile(`${stage}/target-key.json`, publicFile, { mode: 0o644 });
-      await writeFile(`${stage}/target.json`, signed, { mode: 0o644 });
-      await writeFile(`${stage}/target.md`, reportSummary(report), { mode: 0o644 });
-    }
-    if (!passed) process.exitCode = 1;
+    if (ci) await writeFile(`${stage}/target-key.json`, publicFile, { mode: 0o644 });
+    await writeFile(`${stage}/target.json`, signed, { mode: 0o600 });
+    await writeFile(`${stage}/target.md`, reportSummary(report), { mode: 0o600 });
+    if (report.status !== "passed") process.exitCode = 1;
     break;
   }
   default:

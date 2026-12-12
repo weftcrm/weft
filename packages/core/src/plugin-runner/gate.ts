@@ -162,13 +162,14 @@ export function openReport(
       ? keys.active
       : keys.retired.find((candidate) => keyFingerprint(candidate) === key);
     const payload = reportBytes(report);
+    const signatureBytes = typeof signature === "string" ? Buffer.from(signature, "base64") : null;
     if (
       !signer ||
-      typeof signature !== "string" ||
-      !/^[a-zA-Z0-9+/]{86}==$/.test(signature) ||
+      signatureBytes?.length !== 64 ||
+      signatureBytes.toString("base64") !== signature ||
       checksum !== digest(payload) ||
       !bytes.equals(Buffer.from(encodeEnvelope(report, checksum, key, signature))) ||
-      !verify(null, payload, signer, Buffer.from(signature, "base64"))
+      !verify(null, payload, signer, signatureBytes)
     )
       throw new Error();
     if (
