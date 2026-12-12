@@ -104,7 +104,10 @@ export const EFFECTS = [
 ] as const;
 export type EffectName = (typeof EFFECTS)[number];
 
-/** Minimum confirmation category by service, ordered by RISKS. */
+/**
+ * Minimum risk category by service, ordered by RISKS. The label is a lower
+ * bound. A confirmation must also use the action's complete effect list.
+ */
 export const EFFECT_RISK: Readonly<Record<EffectName, Risk>> = {
   "records.read": "read",
   "records.write": "internal_write",

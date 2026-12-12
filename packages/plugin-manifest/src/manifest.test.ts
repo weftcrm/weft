@@ -539,3 +539,110 @@ it("explains risky actions, distinct versioned calls and the line kind of a view
   expect(result.summary.en).toContain("Can charge a payment.");
   expect(result.summary.en).not.toContain("Requests no write grants");
 });
+
+it("labels only core-prefixed calls as core actions", () => {
+  const result = checkManifest(
+    card({
+      actions: [
+        {
+          id: "test.availability",
+          version: 1,
+          risk: "read",
+          effects: [],
+          calls: ["core.contact.read@1", "sales.quote.approve@2"],
+        },
+      ],
+    }),
+  );
+  if (!result.ok) throw new Error("Action reference card refused");
+  expect(result.summary.en).toContain(
+    'Calls core actions "core.contact.read@1". Calls actions "sales.quote.approve@2".',
+  );
+  expect(result.summary.it).toContain(
+    'Chiama le azioni del core "core.contact.read@1". Chiama le azioni "sales.quote.approve@2".',
+  );
+});
+
+it("spells out repeating weekdays and months and skips missing calendar dates", () => {
+  for (const [schedule, en, it] of [
+    ["0 3 * 6 *", "at 03:00 every day in June", "alle 03:00 ogni giorno a giugno"],
+    ["0 3 * * 1", "at 03:00 every Monday", "alle 03:00 ogni lunedì"],
+    [
+      "* 3 * * *",
+      "every minute from 03:00 to 03:59 every day",
+      "ogni minuto dalle 03:00 alle 03:59 ogni giorno",
+    ],
+    [
+      "0 3 31 * *",
+      "at 03:00 on day 31 of the month when that date exists",
+      "alle 03:00 il giorno 31 del mese quando quella data esiste",
+    ],
+    [
+      "0 3 29 2 *",
+      "at 03:00 on day 29 of the month in February when that date exists",
+      "alle 03:00 il giorno 29 del mese a febbraio quando quella data esiste",
+    ],
+  ] as const) {
+    const result = checkManifest(
+      card({
+        jobs: [{ id: "reminder", schedule, timezone: "site", misfire: "skip" }],
+      }),
+    );
+    if (!result.ok) throw new Error(`Schedule refused: ${schedule}`);
+    expect(result.summary.en).toContain(`Runs "reminder" ${en}, in the site's time zone.`);
+    expect(result.summary.it).toContain(`Esegue "reminder" ${it}, nel fuso del sito.`);
+  }
+});
+
+it("describes declared host syntax separately from network checks", () => {
+  for (const baseUrl of [
+    "https://127.0.0.1.example.test",
+    "https://device.example.lan",
+    "https://xn--bcher-kva.example.test",
+  ]) {
+    const result = checkManifest(
+      card({
+        connectors: [
+          {
+            id: "feed",
+            baseUrl,
+            methods: ["GET"],
+            paths: ["/items"],
+            secretRef: "ref",
+            maxBodyKb: 1,
+          },
+        ],
+      }),
+    );
+    if (!result.ok) throw new Error("Syntactically valid host refused");
+    expect(result.summary.it).toContain(
+      `Chiama GET su "${baseUrl}". Il manifesto dichiara il nome host. Una connessione richiede una verifica separata degli indirizzi di rete.`,
+    );
+    expect(result.summary.en).toContain(
+      `Calls GET on "${baseUrl}". The manifest declares the host name. A connection requires a separate network address check.`,
+    );
+  }
+});
+
+it("keeps all effects alongside each action's declared risk", () => {
+  const result = checkManifest(
+    card({
+      actions: [
+        { id: "test.remove", version: 1, risk: "delete", effects: ["messaging.send"] },
+        {
+          id: "test.reprice",
+          version: 1,
+          risk: "pricing",
+          effects: ["messaging.send", "records.delete", "sales.price.set"],
+        },
+      ],
+    }),
+  );
+  if (!result.ok) throw new Error("Mixed risk card refused");
+  expect(result.summary.en).toContain(
+    'Action "test.remove@1". Declared risk: deletion. Can send messages to customers. Action "test.reprice@1". Declared risk: price changes. Can send messages to customers. Can delete records. Can change prices.',
+  );
+  expect(result.summary.it).toContain(
+    'Azione "test.remove@1". Rischio dichiarato: cancellazione. Può mandare messaggi ai clienti. Azione "test.reprice@1". Rischio dichiarato: modifica dei prezzi. Può mandare messaggi ai clienti. Può cancellare record. Può cambiare i prezzi.',
+  );
+});

@@ -170,7 +170,7 @@ export function checkedRequest(input: unknown): RpcRequest {
     case "actions.call":
       exactKeys(params, ["ref", "input"]);
       if (!parseActionRef(params.ref)) {
-        throw new PluginRpcError("action_ref", 'Name a core action as "<id>@<version>".');
+        throw new PluginRpcError("action_ref", 'Name an action as "<id>@<version>".');
       }
       object(params.input);
       break;

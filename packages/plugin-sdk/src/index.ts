@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 /**
- * Kit for plugin authors: the RPC client and an in-process test harness.
+ * Kit for plugin authors: the RPC client. The in-process harness is in the testing subpath.
  * The manifest schema lives in `@weft/plugin-manifest`. The view blocks live
  * in `@weft/plugin-ui`. The process that runs a plugin is not part of this package.
  */
@@ -13,7 +13,6 @@ export {
   MAX_RPC_TIMEOUT_MS,
   type PluginClient,
 } from "./client.ts";
-export { createTestHarness, type TestHarness } from "./harness.ts";
 export {
   PluginRpcError,
   RPC_METHODS,

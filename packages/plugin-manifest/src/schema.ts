@@ -23,6 +23,7 @@ import {
   SEMVER_PATTERN,
   VERSION_RANGE_PATTERN,
 } from "./names.ts";
+import { MANIFEST_TIME_ZONES, TZDATA_VERSION } from "./time-zones.ts";
 
 export const MANIFEST_FORMAT_VERSION = 2 as const;
 
@@ -36,16 +37,6 @@ const PATH_SEGMENT = "[a-zA-Z0-9_-][a-zA-Z0-9._-]*";
 const CONNECTOR_PATH = `^/(?!.*\\.\\.)(?:${PATH_SEGMENT}(?:/${PATH_SEGMENT})*)?$`;
 const SCHEDULE =
   "^(?:\\*|[0-5]?[0-9]) (?:\\*|[01]?[0-9]|2[0-3]) (?:\\*|0?[1-9]|[12][0-9]|3[01]) (?:\\*|0?[1-9]|1[0-2]) (?:\\*|[0-6])$";
-const TIME_ZONES = [
-  "site",
-  "UTC",
-  "Etc/UTC",
-  "Etc/GMT",
-  ...Intl.supportedValuesOf("timeZone"),
-  ...Array.from({ length: 12 }, (_, index) => `Etc/GMT+${index + 1}`),
-  ...Array.from({ length: 14 }, (_, index) => `Etc/GMT-${index + 1}`),
-];
-
 function text(pattern: string, maxLength: number, minLength = 1) {
   // Require end of input even in regex engines that accept a final line break at "$".
   return {
@@ -284,7 +275,10 @@ export const MANIFEST_SCHEMA = freezeTree({
         properties: {
           id: simple,
           schedule: text(SCHEDULE, 13),
-          timezone: { enum: TIME_ZONES },
+          timezone: {
+            description: `Site time or a name or backward link from IANA tzdata ${TZDATA_VERSION}.`,
+            enum: MANIFEST_TIME_ZONES,
+          },
           misfire: { const: "skip" },
         },
       },

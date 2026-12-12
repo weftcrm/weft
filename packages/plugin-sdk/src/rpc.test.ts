@@ -23,6 +23,7 @@ describe("plugin client", () => {
 
     await expect(client.callAction("core.contact.read", {})).rejects.toMatchObject({
       code: "action_ref",
+      message: 'Name an action as "<id>@<version>".',
     });
     await expect(client.readRecord("core.contact", "anna", ["*"])).rejects.toMatchObject({
       code: "fields",

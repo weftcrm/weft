@@ -32,7 +32,7 @@ A card is a JSON file. It says:
 - who the plugin is: `id`, `version`, `publisher`, and the Weft versions it supports (`engines`);
 - the capabilities it needs and provides, by name, never by plugin id;
 - the record types it adds, and the fields it reads and writes, with one grant per resource and operation and never `*`;
-- its actions, each with a risk and its effects, and the core actions it calls, written `id@version`, for example `core.contact.read@1` (an illustration of the form: the core has no such action yet, and the check verifies only the form);
+- its actions, each with a risk and its effects, and the actions it calls, written `id@version`, for example `core.contact.read@1` (an illustration of the form: the core has no such action yet, and the check verifies only the form);
 - the events it emits and subscribes to, its declarative views, its connectors, its schedules and its declarative migrations.
 
 A small valid card, for an example plugin of Bottega Esempio:
@@ -64,15 +64,17 @@ Plugin IDs use reverse-DNS syntax, including country suffixes such as `it.exampl
 
 Use a release version such as `1.2.3` for the plugin. A provided capability uses a numeric version such as `1` or `1.0.0`. Use a numeric selector, a caret selector or a lower bound followed by an upper bound for the engine and required capabilities. The bounds must increase and include a possible release. The registry contains `sales.products`, `sales.deals`, `sales.quotes`, `sales.orders` and `tax.regime`. Action and event versions are positive integers.
 
-An action's risk must cover its highest declared effect. The categories increase from read to internal write, customer messages, delete, pricing and money. An unclassified external effect needs the highest category. Core call references are declared separately as exact `id@version` values. Admission and the called action's own permissions belong to the live core.
+An action's risk must cover its highest declared effect. The categories increase from read to internal write, customer messages, delete, pricing and money. An unclassified external effect needs the highest category. Declare each action reference as an exact `id@version`. The summary labels references with a `core.` prefix as core calls. The risk label is a minimum classification. The summary shows every effect alongside its action, and a future confirmation must use that effect list. Admission and the called action's permissions belong to the live core.
 
 ### Connectors
 
-A configured endpoint is a bare HTTPS origin with a dotted DNS hostname and optional port 1–65535. IP literals, single-label hosts, local-use suffixes and a base URL with a path are refused. Each route is a literal absolute path, such as `/v1/items`, with one slash between segments. Dot segments, consecutive dots, tildes and trailing slashes are refused, except for the root route `/`. A future broker will concatenate the origin and route as strings. Address resolution and network admission belong to that broker.
+A configured endpoint is a bare HTTPS origin with a dotted DNS hostname and optional port 1–65535. The syntax rejects IP literals, single-label hosts, origins with a path and the suffixes `.arpa`, `.internal`, `.local`, `.localhost` and `.onion`. Each route is a literal absolute path, such as `/v1/items`, with one slash between segments. Dot segments, consecutive dots, tildes and trailing slashes are refused, except for the root route `/`. A future broker will concatenate the origin and route as strings.
+
+The manifest check is syntactic. A DNS name can resolve to a private or loopback address, including names under a service such as `nip.io` or suffixes such as `.lan`. An accepted `xn--` label also gives no assurance about the name it resembles. Weft displays the ASCII name written in the card. The runtime egress check is authoritative in the later connector broker. It must check resolved addresses before connecting, including after a redirect.
 
 ### Schedules
 
-A job can use `*` in each of the five schedule fields only: minute, hour, day of month, month and day of week (0 is Sunday). `0 16 * * *` runs daily at 16:00. Restrict at most one of day of month and day of week. The validator refuses impossible dates such as 31 February. A job uses `site`, `UTC` or a supported IANA time zone such as `Europe/Rome` or `Etc/GMT+1`. Missed runs are skipped.
+A job can use `*` in each of the five schedule fields only: minute, hour, day of month, month and day of week (0 is Sunday). `0 16 * * *` runs daily at 16:00. Restrict at most one of day of month and day of week. The validator refuses impossible dates such as 31 February. A job uses `site` or a name in the pinned [IANA tzdata 2026f](https://data.iana.org/time-zones/tzdb-2026f/) list, including `UTC`, `Etc/GMT+1`, `Europe/Kyiv`, `Europe/Kiev` and `Asia/Kolkata`. Current and backward-link spellings are kept as declared. Months without the requested date have no run. Missed runs are skipped.
 
 `@weft/plugin-manifest` exports the JSON Schema (`MANIFEST_SCHEMA`) and the validator (`checkManifest` for data or `checkManifestJson` for raw text). The validator applies the schema and checks uniqueness by identity, such as a resource and operation pair. It returns a frozen manifest and summaries on success, or structured issues with a stable `code` and `path`. Use `formatManifestIssue(issue, "en")` or `"it"` for display. The CLI and SDK harness use the same validator.
 
@@ -99,7 +101,7 @@ Its methods are `readRecord(resource, recordId, fields)`, `writeRecord(resource,
 
 Every request and reply is plain JSON, capped at 64 KiB in UTF-8 and 16 levels below the root. The client uses only the transport and token you supply. The default call deadline is 5,000 ms. Set `timeoutMs` when creating the client to choose a deadline from 1 to 30,000 ms. On timeout, the client rejects with code `timeout` and aborts the signal it passed to the transport. A transport should observe the signal to stop its own work.
 
-Import `createTestHarness` from `@weft/plugin-sdk/testing`. Pass `{ manifest, handle }` to validate the card and supply replies from an in-process fake core. With a manifest, the harness checks the exact resource, operation and fields for reads and writes, and the declared versioned reference for core calls. A call outside the card fails with `grant` before it reaches `handle`. Omitting `manifest` gives a transport-only test. Omitting `handle` means an admitted call fails with `unhandled`. The harness models card grants. Live checks such as the actor's current access and ownership of a file are the host's responsibility.
+Import `createTestHarness` from `@weft/plugin-sdk/testing`. Pass `{ manifest, handle }` to validate the card and supply replies from an in-process fake core. With a manifest, the harness checks the exact resource, operation and fields for reads and writes, and the declared versioned reference for action calls. A call outside the card fails with `grant` before it reaches `handle`. Omitting `manifest` gives a transport-only test. Omitting `handle` means an admitted call fails with `unhandled`. The harness models card grants. Live checks such as the actor's current access and ownership of a file are the host's responsibility.
 
 ```ts
 import type { PluginClient } from "@weft/plugin-sdk";

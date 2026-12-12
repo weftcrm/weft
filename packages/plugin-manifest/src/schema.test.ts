@@ -2,7 +2,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import type { AnySchema } from "ajv";
 import Ajv2020 from "ajv/dist/2020";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { MANIFEST_SCHEMA } from "./schema.ts";
 import { checkManifest } from "./validate.ts";
 
@@ -429,6 +429,62 @@ describe("manifest constraints", () => {
     ] as const) {
       agree(withValue(path, value), true, path);
     }
+  });
+
+  it("pins current and legacy IANA zone names independently of ICU", async () => {
+    const lookup = vi.spyOn(Intl, "supportedValuesOf").mockImplementation(() => {
+      throw new Error("Runtime zone enumeration must not run");
+    });
+    try {
+      vi.resetModules();
+      const { MANIFEST_SCHEMA: pinned } = await import("./schema.ts");
+      const { checkManifest: checkPinned } = await import("./validate.ts");
+      const zoneSchema = pinned.properties.jobs.items.properties.timezone;
+      expect(zoneSchema.description).toContain("2026f");
+      expect(zoneSchema.enum).toHaveLength(599);
+      expect(new Set(zoneSchema.enum).size).toBe(599);
+      const validatePinned = new Ajv2020({ strict: true }).compile(pinned as AnySchema);
+      for (const zone of [
+        "Europe/Kyiv",
+        "Europe/Kiev",
+        "Asia/Kolkata",
+        "Asia/Calcutta",
+        "Asia/Ho_Chi_Minh",
+        "America/Nuuk",
+        "Etc/GMT+1",
+        "UTC",
+        "site",
+      ]) {
+        const input = withValue("jobs/0/timezone", zone);
+        expect(validatePinned(input), zone).toBe(true);
+        const result = checkPinned(input);
+        if (!result.ok) throw new Error(`Pinned zone refused: ${zone}`);
+        expect(result.manifest.jobs[0]?.timezone).toBe(zone);
+      }
+      const unknown = withValue("jobs/0/timezone", "Pacific/Example");
+      expect(validatePinned(unknown)).toBe(false);
+      expect(checkPinned(unknown)).toMatchObject({
+        issues: [{ code: "value", path: "manifest.jobs[0].timezone" }],
+      });
+      expect(lookup).not.toHaveBeenCalled();
+    } finally {
+      lookup.mockRestore();
+    }
+  });
+
+  it("requires a read grant to search a type the plugin does not add", () => {
+    const raw = withValue("data/grants", [
+      { resource: "core.contact", op: "create", fields: ["name"] },
+      { resource: "core.contact", op: "update", fields: ["name"] },
+    ]) as {
+      data: { grants: { resource: string; op: string; fields: string[] }[]; search: string[] };
+    };
+    raw.data.search = ["core.contact"];
+    expect(checkManifest(raw)).toMatchObject({
+      issues: [{ code: "reference", path: "manifest.data.search[0]" }],
+    });
+    raw.data.grants.push({ resource: "core.contact", op: "read", fields: ["name"] });
+    agree(raw, true, "the same search with explicit read");
   });
 
   it("checks calendar semantics and increasing version ranges", () => {

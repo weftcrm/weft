@@ -183,6 +183,7 @@ function grantSentence(grant: SummaryGrant, lang: SummaryLang): string {
 
 /** Declared action effects stay distinct from field grants. */
 const SIDE_EFFECT: Record<string, Record<SummaryLang, string>> = {
+  "records.read": { it: "Può leggere record.", en: "Can read records." },
   "records.write": {
     it: "Dichiara azioni che scrivono record.",
     en: "Declares actions that write records.",
@@ -233,18 +234,23 @@ function connectorSentences(
   lang: SummaryLang,
 ): string[] {
   const methods = joinList([...connector.methods], lang);
-  const target =
-    connector.baseUrl === "configured-at-install"
-      ? lang === "it"
-        ? "un indirizzo scelto all'installazione"
-        : "an address chosen at installation"
-      : declared(connector.baseUrl);
+  const configured = connector.baseUrl === "configured-at-install";
+  const target = configured
+    ? lang === "it"
+      ? "un indirizzo scelto all'installazione"
+      : "an address chosen at installation"
+    : declared(connector.baseUrl);
   const call = lang === "it" ? `Chiama ${methods} su ${target}.` : `Calls ${methods} on ${target}.`;
   const routes = joinList(connector.paths.map(declared), lang);
   const reach = lang === "it" ? `Può raggiungere ${routes}.` : `May reach ${routes}.`;
   const secret =
     lang === "it" ? "Usa una credenziale tenuta dal core." : "Uses a credential held by the core.";
-  return [call, reach, secret];
+  if (configured) return [call, reach, secret];
+  const host =
+    lang === "it"
+      ? "Il manifesto dichiara il nome host. Una connessione richiede una verifica separata degli indirizzi di rete."
+      : "The manifest declares the host name. A connection requires a separate network address check.";
+  return [call, host, reach, secret];
 }
 
 const RISK_LABELS: Record<Risk, Record<SummaryLang, string>> = {
@@ -266,34 +272,41 @@ function scheduleLabel(schedule: string, lang: SummaryLang): string {
   const parts: string[] = [];
   if (hour !== "*" && minute !== "*") {
     parts.push(it ? `alle ${pad(hour)}:${pad(minute)}` : `at ${pad(hour)}:${pad(minute)}`);
+  } else if (hour !== "*") {
+    const start = `${pad(hour)}:00`;
+    const end = `${pad(hour)}:59`;
+    parts.push(
+      it ? `ogni minuto dalle ${start} alle ${end}` : `every minute from ${start} to ${end}`,
+    );
   } else {
-    if (hour !== "*") parts.push(it ? `durante le ore ${pad(hour)}` : `during hour ${pad(hour)}`);
     parts.push(
       minute === "*"
         ? it
           ? "ogni minuto"
           : "every minute"
         : it
-          ? `al minuto ${minute} di ogni ora`
-          : `at minute ${minute} of each hour`,
+          ? `al minuto ${Number(minute)} di ogni ora`
+          : `at minute ${Number(minute)} of every hour`,
     );
   }
-  if (day !== "*")
+  if (weekday !== "*") {
+    const name = new Intl.DateTimeFormat(lang, { weekday: "long", timeZone: "UTC" }).format(
+      Date.UTC(2024, 0, 7 + Number(weekday)),
+    );
+    parts.push(it ? `ogni ${name}` : `every ${name}`);
+  } else if (day !== "*") {
     parts.push(it ? `il giorno ${Number(day)} del mese` : `on day ${Number(day)} of the month`);
+  } else {
+    parts.push(it ? "ogni giorno" : "every day");
+  }
   if (month !== "*") {
     const name = new Intl.DateTimeFormat(lang, { month: "long", timeZone: "UTC" }).format(
       Date.UTC(2024, Number(month) - 1, 1),
     );
     parts.push(it ? `a ${name}` : `in ${name}`);
   }
-  if (weekday !== "*") {
-    const name = new Intl.DateTimeFormat(lang, { weekday: "long", timeZone: "UTC" }).format(
-      Date.UTC(2024, 0, 7 + Number(weekday)),
-    );
-    parts.push(it ? `di ${name}` : `on ${name}`);
-  }
-  if (day === "*" && month === "*" && weekday === "*" && hour !== "*" && minute !== "*") {
-    parts.push(it ? "ogni giorno" : "every day");
+  if (Number(day) >= 29 && (month === "*" || Number(month) === 2)) {
+    parts.push(it ? "quando quella data esiste" : "when that date exists");
   }
   return parts.join(" ");
 }
@@ -375,8 +388,8 @@ export function summarize(source: SummarySource, lang: SummaryLang): string {
   for (const event of manifest.events.emits) {
     sentences.push(eventSentence("emit", event, lang));
   }
-  const effects = new Set<string>();
-  const calls = new Set<string>();
+  const coreCalls = new Set<string>();
+  const otherCalls = new Set<string>();
   for (const action of manifest.actions) {
     const reference = declared(`${action.id}@${action.version}`);
     const risk = RISK_LABELS[action.risk][lang];
@@ -385,18 +398,21 @@ export function summarize(source: SummarySource, lang: SummaryLang): string {
         ? `Azione ${reference}. Rischio dichiarato: ${risk}.`
         : `Action ${reference}. Declared risk: ${risk}.`,
     );
-    for (const effect of action.effects) effects.add(effect);
-    for (const ref of action.calls) calls.add(ref);
+    for (const effect of action.effects) {
+      const sentence = SIDE_EFFECT[effect]?.[lang];
+      if (sentence) sentences.push(sentence);
+    }
+    for (const ref of action.calls) (ref.startsWith("core.") ? coreCalls : otherCalls).add(ref);
   }
-  for (const effect of effects) {
-    const sentence = SIDE_EFFECT[effect]?.[lang];
-    if (sentence) sentences.push(sentence);
-  }
-  if (calls.size > 0) {
-    const refs = joinList([...calls].map(declared), lang);
+  if (coreCalls.size > 0) {
+    const refs = joinList([...coreCalls].map(declared), lang);
     sentences.push(
       lang === "it" ? `Chiama le azioni del core ${refs}.` : `Calls core actions ${refs}.`,
     );
+  }
+  if (otherCalls.size > 0) {
+    const refs = joinList([...otherCalls].map(declared), lang);
+    sentences.push(lang === "it" ? `Chiama le azioni ${refs}.` : `Calls actions ${refs}.`);
   }
   for (const view of manifest.ui) {
     const slot = declared(view.slot);
