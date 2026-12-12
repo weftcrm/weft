@@ -25,9 +25,12 @@ This is an early version. Today Weft has:
 - a disk cap, 5 GB on a new instance, that only the owner can raise, with an alert before it;
 - an install script for a test server with Docker Compose;
 - a status page, `/stato`, that shows whether the database is ready;
-- checking and explaining plugin manifests, installing, disabling, removing and restoring declarative plugins, and displaying tabs from enabled plugins on contact pages.
+- checking and explaining plugin manifests, installing, disabling, removing and restoring declarative plugins, and displaying tabs from enabled plugins on contact pages;
+- editing contact phone numbers and defining and editing custom fields on contacts.
 
-Not there yet: changing or deleting a contact, fields of your own, the AI layer and MCP, and running plugin code.
+Plugin code runs only on dedicated Linux engineering hosts and in Linux CI. Code execution is unavailable in the web app, in the ordinary worker and on user-facing hosts.
+
+Editing other basic contact details, deleting contacts, the AI layer and MCP are still to come.
 
 The interface is in English and Italian. Weft follows the language of the browser, and uses English when the browser asks for neither. In **Settings**, a person can pick the language; Weft remembers that choice in that browser.
 
