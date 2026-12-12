@@ -28,6 +28,7 @@ import {
   createOwner,
   createPool,
   issueInstallCode,
+  JOBS_ROLE,
   RUNTIME_ROLE,
   recordInstallation,
   totpCode,
@@ -67,7 +68,7 @@ import SettingsPage from "../../app/settings/page";
 import { submitPluginAction } from "../../app/settings/plugins-actions";
 import { POST as enrolForm } from "../../app/two-factor/enrol/route";
 import TwoFactorPage from "../../app/two-factor/page";
-import { closeBusinessPool, closeRuntimePool } from "../../lib/database";
+import { closeBusinessPool, closePluginHostPool, closeRuntimePool } from "../../lib/database";
 import { ForbiddenError } from "../../lib/visitor";
 import { fakeRequest, resetFakeRequest } from "../fake-request";
 import { expectEnds, expectHolds, expectLacks } from "../secret-matchers";
@@ -104,6 +105,7 @@ const full: Record<string, string> = {};
 const saved = {
   url: process.env.WEFT_DATABASE_URL,
   business: process.env.WEFT_BUSINESS_DATABASE_URL,
+  jobs: process.env.WEFT_JOBS_DATABASE_URL,
   company: process.env.WEFT_COMPANY_ID,
   secret: process.env.WEFT_AUTH_SECRET,
   base: process.env.WEFT_BASE_URL,
@@ -273,6 +275,7 @@ beforeAll(async () => {
   await closeBusinessPool();
   process.env.WEFT_DATABASE_URL = database.urlFor(RUNTIME_ROLE);
   process.env.WEFT_BUSINESS_DATABASE_URL = database.urlFor(BUSINESS_ROLE);
+  process.env.WEFT_JOBS_DATABASE_URL = database.urlFor(JOBS_ROLE);
   process.env.WEFT_AUTH_SECRET = randomBytes(32).toString("hex");
   process.env.WEFT_BASE_URL = BASE;
   company = randomUUID();
@@ -324,12 +327,14 @@ beforeAll(async () => {
 }, 60_000);
 
 afterAll(async () => {
+  await closePluginHostPool();
   await runtime?.end();
   await closeRuntimePool();
   await closeBusinessPool();
   for (const [name, value] of [
     ["WEFT_DATABASE_URL", saved.url],
     ["WEFT_BUSINESS_DATABASE_URL", saved.business],
+    ["WEFT_JOBS_DATABASE_URL", saved.jobs],
     ["WEFT_COMPANY_ID", saved.company],
     ["WEFT_AUTH_SECRET", saved.secret],
     ["WEFT_BASE_URL", saved.base],

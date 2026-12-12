@@ -12,6 +12,7 @@
 // statements that cannot run in a transaction (create index concurrently).
 import { createHash } from "node:crypto";
 import type pg from "pg";
+import { OFFICIAL_RELEASE } from "./plugin-integrity/release.ts";
 import { MIGRATOR_ROLE, withAdvisoryLock } from "./roles.ts";
 
 export interface Migration {
@@ -118,6 +119,19 @@ export async function migrate(
         );
       }
       applied.push(migration.name);
+    }
+    if (through >= 37 && migrations[36]?.name === "0037_plugin_integrity") {
+      await client.query(
+        `with release as (
+           select * from pg_catalog.jsonb_to_recordset($1::jsonb) as r(id text, publisher text)
+         ), removed as (
+           delete from weft_meta.official_plugins p
+            where not exists (select from release r where (r.id, r.publisher) = (p.plugin_id, p.publisher))
+         )
+         insert into weft_meta.official_plugins (plugin_id, publisher)
+           select id, publisher from release on conflict do nothing`,
+        [JSON.stringify(OFFICIAL_RELEASE.map(({ id, publisher }) => ({ id, publisher })))],
+      );
     }
     return { applied, alreadyApplied: recorded.rows.length };
   });

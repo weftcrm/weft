@@ -204,6 +204,7 @@ jobs:
         run: |
           echo "WEFT_DATABASE_URL=postgres://weft_runtime@localhost:5432/weft" >> "$GITHUB_ENV"
           echo "WEFT_BUSINESS_DATABASE_URL=postgres://weft_business@localhost:5432/weft" >> "$GITHUB_ENV"
+          echo "WEFT_JOBS_DATABASE_URL=postgres://weft_jobs@localhost:5432/weft" >> "$GITHUB_ENV"
           echo "WEFT_BASE_URL=http://127.0.0.1:3100" >> "$GITHUB_ENV"
           secret="$(openssl rand -hex 32)"
           echo "::add-mask::$secret"
@@ -573,11 +574,11 @@ jobs:
             # It upgraded the S23 install: its retain, the one process that
             # connects as weft_jobs without mail, stopped before the
             # migrations, and runs again, a new container of this image, after
-            # migration 0028, and the later grants through 0036 (S29).
+            # migration 0028, and the later grants through 0037 (S31).
             grep -q "stopped retain, which connects as weft_jobs, before the migrations" "$RUNNER_TEMP/install.txt"
             compose() { sudo docker compose --project-name weft --env-file "$WEFT_HOME/weft.env" -f "$WEFT_HOME/compose.yaml" "$@"; }
             test "$(compose exec -T db psql -U postgres -d weft -v ON_ERROR_STOP=1 -Atqc \
-              'select max(version) from weft_meta.schema_migrations')" = 36
+              'select max(version) from weft_meta.schema_migrations')" = 37
             now="$(compose ps --quiet --status running retain)"
             test -n "$now"
             test "$now" != "$(cat "$RUNNER_TEMP/s23-retain.txt")"
@@ -635,13 +636,13 @@ jobs:
           docker exec "$builder" rm /layer-fixture
           test "$builder_images" -ge "$((hidden_images + image_size + 8388608))"
           test "$builder_logs" -gt "$hidden_logs"
-      - name: Rerun the installer on a completed S29 installation
+      - name: Rerun the installer on a completed S31 installation
         if: ${{ !matrix.over_earlier }}
         run: |
           set -euo pipefail
           sudo docker compose --project-name weft --env-file "$WEFT_HOME/weft.env" -f "$WEFT_HOME/compose.yaml" \
             exec -T db psql -U postgres -d weft -v ON_ERROR_STOP=1 -Atqc \
-            "select exists (select from weft_meta.schema_migrations where version = 36)" | grep -qx t
+            "select exists (select from weft_meta.schema_migrations where version = 37)" | grep -qx t
           docker image inspect --format '{{index .Config.Labels "org.weftcrm.weft.installer"}}' weft-app:local |
             grep -qx app
           measure() {

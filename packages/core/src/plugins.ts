@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { isDeepStrictEqual } from "node:util";
 import {
   type CheckResult,
   CONTACT_SLOTS,
@@ -11,6 +12,13 @@ import type pg from "pg";
 import type { PersonActor } from "./actions.ts";
 import { asViewer, type ContactSlot } from "./contacts.ts";
 import { withCompany } from "./context.ts";
+import {
+  copyOfficialPlugin,
+  INTEGRITY_REFUSAL,
+  INTEGRITY_UNAVAILABLE,
+  integrityUnavailable,
+  officialPlugin,
+} from "./plugin-integrity/index.ts";
 
 export type PluginState = "enabled" | "disabled" | "uninstalled_retained";
 export type PluginChange = "enable" | "disable" | "uninstall";
@@ -28,6 +36,9 @@ export const PLUGIN_ANSWERS = [
   "invalid",
   "missing",
   "denied",
+  INTEGRITY_REFUSAL,
+  INTEGRITY_UNAVAILABLE,
+  "release_mismatch",
 ] as const;
 export type PluginAnswer = (typeof PLUGIN_ANSWERS)[number];
 export type PluginInstallResult =
@@ -42,11 +53,20 @@ export interface PluginInstallation {
   readonly retain_until: Date | null;
 }
 
+export function pluginNeedsReleaseRestore(plugin: PluginInstallation): boolean {
+  const release = officialPlugin(plugin.plugin_id, plugin.publisher);
+  return release !== undefined && release.version !== plugin.version;
+}
+
+function answer(answer: PluginAnswer) {
+  return { rows: [{ answer }] };
+}
+
 function code(error: unknown): unknown {
   return typeof error === "object" && error !== null && "code" in error ? error.code : null;
 }
 
-async function transition(work: () => Promise<pg.QueryResult<{ answer: PluginAnswer }>>) {
+async function transition(work: () => Promise<{ rows: { answer: PluginAnswer }[] }>) {
   try {
     const answer = (await work()).rows[0]?.answer;
     if (answer === undefined) throw new Error("the plugin transition did not answer");
@@ -66,10 +86,72 @@ export async function installPlugin(
 ): Promise<PluginInstallResult> {
   const checked = checkManifestJson(json);
   if (!checked.ok) return { answer: "manifest", refusal: checked };
+  const { id, publisher } = checked.manifest;
+  const official = officialPlugin(id, publisher);
   return transition(() =>
-    asViewer(business, companyId, actor, (client) =>
-      client.query("select weft.plugin_install($1) as answer", [JSON.stringify(checked.manifest)]),
-    ),
+    asViewer(business, companyId, actor, async (client) => {
+      const candidate = official && (await integrityCandidate(client, id));
+      if (official && candidate?.allowed) {
+        const verified = await copyOfficialPlugin(official);
+        if (verified.answer === INTEGRITY_UNAVAILABLE) return answer(verified.answer);
+        if (verified.answer === INTEGRITY_REFUSAL) return refuseIntegrity(client, id, publisher);
+        if (!isDeepStrictEqual(checked.manifest, verified.manifest))
+          return refuseIntegrity(client, id, publisher, false);
+        if (hasPreviousOfficialCard(candidate.manifest, verified.manifest))
+          return answer("release_mismatch");
+        return installCard(client, verified.manifest);
+      }
+      return installCard(client, checked.manifest);
+    }),
+  );
+}
+
+function hasPreviousOfficialCard(stored: PluginManifest | null, current: PluginManifest) {
+  return stored?.publisher === current.publisher && !isDeepStrictEqual(stored, current);
+}
+
+function installCard(client: pg.PoolClient, manifest: PluginManifest) {
+  return client.query<{ answer: PluginAnswer }>("select weft.plugin_install($1) as answer", [
+    JSON.stringify(manifest),
+  ]);
+}
+
+async function integrityCandidate(client: pg.PoolClient, id: string) {
+  const result = await client.query<{ allowed: boolean; manifest: PluginManifest | null }>(
+    "select * from weft.plugin_integrity_candidate($1)",
+    [id],
+  );
+  return result.rows[0];
+}
+
+function refuseIntegrity(client: pg.PoolClient, id: string, publisher: string, badPackage = true) {
+  return client.query<{ answer: PluginAnswer }>(
+    "select weft.plugin_integrity_refuse($1, $2, $3) as answer",
+    [id, publisher, badPackage],
+  );
+}
+
+/** Install the release card by its compiled identity. */
+export async function installOfficialPlugin(
+  business: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  id: string,
+): Promise<{ answer: PluginAnswer }> {
+  const official = officialPlugin(id);
+  if (!official) return { answer: "missing" };
+  return transition(() =>
+    asViewer(business, companyId, actor, async (client) => {
+      const candidate = await integrityCandidate(client, id);
+      if (!candidate?.allowed) return answer("denied");
+      const verified = await copyOfficialPlugin(official);
+      if (verified.answer === INTEGRITY_UNAVAILABLE) return answer(verified.answer);
+      if (verified.answer === INTEGRITY_REFUSAL)
+        return refuseIntegrity(client, id, official.publisher);
+      if (hasPreviousOfficialCard(candidate.manifest, verified.manifest))
+        return answer("release_mismatch");
+      return installCard(client, verified.manifest);
+    }),
   );
 }
 
@@ -82,10 +164,59 @@ export async function changePlugin(
 ): Promise<{ answer: PluginAnswer }> {
   if (typeof pluginId !== "string" || !isPluginId(pluginId)) return { answer: "invalid" };
   return transition(() =>
-    asViewer(business, companyId, actor, (client) =>
-      client.query("select weft.plugin_change($1, $2) as answer", [operation, pluginId]),
-    ),
+    asViewer(business, companyId, actor, async (client) => {
+      if (operation === "enable" && officialPlugin(pluginId)) {
+        const candidate = await integrityCandidate(client, pluginId);
+        const stored = candidate?.manifest;
+        const official = stored && officialPlugin(pluginId, stored.publisher);
+        if (candidate?.allowed && official) {
+          const verified = await copyOfficialPlugin(official);
+          if (verified.answer === INTEGRITY_UNAVAILABLE) return answer(verified.answer);
+          if (verified.answer === INTEGRITY_REFUSAL)
+            return refuseIntegrity(client, pluginId, official.publisher);
+          if (!isDeepStrictEqual(stored, verified.manifest)) return answer("release_mismatch");
+        }
+      }
+      return client.query("select weft.plugin_change($1, $2) as answer", [operation, pluginId]);
+    }),
   );
+}
+
+/** Undefined leaves a non-official path to its own admission. */
+export async function loadOfficialPlugin(
+  host: pg.Pool | undefined,
+  companyId: string,
+  id: string,
+  publisher: string,
+  store?: string,
+) {
+  const official = officialPlugin(id, publisher);
+  if (!official) return undefined;
+  if (!host) return integrityUnavailable("host_not_configured");
+  const live = await withCompany(host, companyId, async (client) => {
+    const result = await client.query<{ manifest: PluginManifest; revision: string }>(
+      "select * from weft.plugin_integrity_live($1, $2)",
+      [id, publisher],
+    );
+    return result.rows[0];
+  });
+  if (!live) return { answer: "missing" } as const;
+  const verified = await copyOfficialPlugin(official, store);
+  if (verified.answer === INTEGRITY_UNAVAILABLE) return verified;
+  if (verified.answer === INTEGRITY_REFUSAL) {
+    await withCompany(host, companyId, (client) =>
+      client.query("select weft.plugin_integrity_quarantine($1, $2, $3)", [
+        id,
+        publisher,
+        live.revision,
+      ]),
+    );
+    return { answer: INTEGRITY_REFUSAL } as const;
+  }
+  if (!isDeepStrictEqual(live.manifest, verified.manifest)) {
+    return { answer: "release_mismatch" } as const;
+  }
+  return verified;
 }
 
 /** Null means the proved person holds no plugin-management bundle. */
@@ -103,6 +234,19 @@ export async function listPlugins(
     if (code(error) === "42501") return null;
     throw error;
   }
+}
+
+export async function listPluginIntegrityFailures(
+  business: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+): Promise<readonly string[]> {
+  return asViewer(business, companyId, actor, async (client) => {
+    const result = await client.query<{ id: string }>(
+      "select weft.plugin_integrity_failures() as id",
+    );
+    return result.rows.map(({ id }) => id);
+  });
 }
 
 interface PluginSurfaces {

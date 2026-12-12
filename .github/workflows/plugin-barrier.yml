@@ -62,7 +62,9 @@ jobs:
           store=/run/weft-barrier-ci
           sudo install -d -m 755 -o "$uid" -g "$gid" "$store"
           sudo touch /run/weft-plugin-launcher.lock
-          launcher_code=/run/weft-launcher-code
+          # Some runner images mount /run noexec. Keep the executable copy
+          # root-owned under /opt and leave the runtime state under /run.
+          launcher_code=/opt/weft-launcher-code
           sudo install -d -m 755 "$launcher_code/packages" "$launcher_code/node_modules/@weft"
           sudo install -o root -g root -m 755 "$node_bin" "$launcher_code/node"
           sudo "$launcher_code/node" packages/core/test/barrier/launcher-checks.ts "$image" "$launcher_code/node"

@@ -392,6 +392,8 @@ describe("database roles", () => {
       "the role holds function weft.plugin_event_context_take(p_installation uuid, p_token bytea, p_digest text): EXECUTE, which no migration grants",
       "the role holds function weft.plugin_event_create_record(p_installation uuid, p_token bytea, p_digest text, p_key uuid, p_resource text, p_record_key text, p_label text, p_value jsonb): EXECUTE, which no migration grants",
       "the role holds function weft.plugin_event_for(p_fact uuid): EXECUTE, which no migration grants",
+      "the role holds function weft.plugin_integrity_live(p_id text, p_publisher text): EXECUTE, which no migration grants",
+      "the role holds function weft.plugin_integrity_quarantine(p_id text, p_publisher text, p_revision uuid): EXECUTE, which no migration grants",
       "the role holds function weft.plugin_job_queue(p_plugin_id text, p_job_key text): EXECUTE, which no migration grants",
       "the role holds function weft.reconcile_expired_attempts(): EXECUTE, which no migration grants",
       "the role holds function weft.record_ping(p_job_id uuid): EXECUTE, which no migration grants",

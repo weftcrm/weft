@@ -27,8 +27,19 @@ included with Weft.
 Use **Enable** on any disabled plugin, including one you uploaded. Weft uses
 the installed manifest. Upload the same manifest if you prefer to enable it
 that way. A removed plugin needs a new upload from the original publisher
-to restore its data. Until S31 adds official plugin verification, Weft compares
-the publisher text in the two manifests. Upload cards you trust.
+to restore its data. For uploaded third-party cards, the publisher is the text
+in the manifest. Upload cards you trust.
+
+Weft checks the files of built-in plugins such as Saluti against its own
+release when you enable them and each time it loads them. It can do this
+offline. If a file changed, went missing, or was added, Weft refuses the
+package. The plugin stays disabled, queued jobs are cancelled, and its data
+stays saved. Settings shows the refusal in your language and Weft records it
+in the audit. Restore the official files from the same Weft release and
+select **Enable**.
+
+If Settings says verification is unavailable, the installation keeps its
+current state. Try again or ask your administrator to check the installation.
 
 The deadline is 30 days after removal, inclusive. After it passes, Weft
 purges the saved data. A later installation starts with empty data, even when
@@ -37,5 +48,6 @@ months. The Settings messages are available in English and Italian.
 
 For manifest format and checks, see [Plugins for developers](/docs/developers/plugins).
 
-If Saluti 1.0 is installed, remove it and select **Restore Saluti** to install
-the current card with its contact grants.
+If Settings says the card is from another release, remove the plugin and
+restore it from the current Weft release within 30 days. For Saluti, select
+**Restore Saluti**. This keeps the plugin's data and installs the current card.

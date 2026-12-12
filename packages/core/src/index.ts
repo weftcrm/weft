@@ -379,10 +379,14 @@ export {
   projectPluginEventForDispatch,
   releasePluginContext,
 } from "./plugin-context.ts";
+export { sweepOfficialPluginStages } from "./plugin-integrity/stages.ts";
 export {
   changePlugin,
+  installOfficialPlugin,
   installPlugin,
+  listPluginIntegrityFailures,
   listPlugins,
+  loadOfficialPlugin,
   PLUGIN_ANSWERS,
   type PluginAnswer,
   type PluginChange,
@@ -390,6 +394,7 @@ export {
   type PluginInstallResult,
   type PluginState,
   pluginDeclarations,
+  pluginNeedsReleaseRestore,
   pluginSlot,
   pluginSlotCards,
   sweepPlugins,

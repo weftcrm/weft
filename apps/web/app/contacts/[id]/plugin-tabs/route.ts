@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { isDeepStrictEqual } from "node:util";
 import {
   CONTACT_SLOTS,
   issuePluginContext,
+  loadOfficialPlugin,
   PluginContextContendedError,
   type PluginContextTarget,
   pluginSlotCards,
@@ -9,10 +11,10 @@ import {
   releasePluginContext,
 } from "@weft/core";
 import { checkManifestView, isPluginId } from "@weft/plugin-manifest";
-import saluti from "@weft/plugin-saluti/manifest.json";
 import { instanceCompanyId } from "../../../../lib/company";
-import { businessPool } from "../../../../lib/database";
+import { businessPool, pluginHostPool } from "../../../../lib/database";
 import { logEvent } from "../../../../lib/log";
+import { SALUTI } from "../../../../lib/saluti";
 import { canReadContactFor, viewer } from "../../read";
 
 export const dynamic = "force-dynamic";
@@ -22,6 +24,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
   try {
     const person = await viewer();
     const pool = businessPool();
+    const host = pluginHostPool();
     const company = instanceCompanyId();
     const { id } = await params;
     if (!person || !pool || !company || !(await canReadContactFor(person, id))) {
@@ -45,8 +48,15 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
     });
     const projected = await Promise.all(
       tabs.map(async ({ publisher, tab }) => {
+        const verified = await loadOfficialPlugin(host, company, tab.pluginId, publisher);
+        if (verified && verified.answer !== "verified") return null;
+        if (verified !== undefined) {
+          const view = verified.manifest.ui.find(({ slot: declared }) => declared === slot);
+          if (!view?.content || !isDeepStrictEqual(tab.content, view.content)) return null;
+          tab = { ...tab, content: view.content };
+        }
         // Temporary host integration until S29 routes plugin calls.
-        if (tab.pluginId !== saluti.id || publisher !== saluti.publisher) return tab;
+        if (tab.pluginId !== SALUTI.id || publisher !== SALUTI.publisher) return tab;
         const target: PluginContextTarget = {
           companyId: company,
           actor: person,
@@ -82,7 +92,10 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
         }
       }),
     );
-    return Response.json(projected, { headers: cacheHeaders });
+    return Response.json(
+      projected.filter((tab) => tab !== null),
+      { headers: cacheHeaders },
+    );
   } catch (error) {
     logEvent("plugin_slot.unavailable", error);
     return Response.json([], { status: 503, headers: cacheHeaders });

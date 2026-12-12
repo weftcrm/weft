@@ -26,6 +26,7 @@ const LABELS = {
   "core.plugin.disabled": "history.plugin.disabled",
   "core.plugin.enabled": "history.plugin.enabled",
   "core.plugin.installed": "history.plugin.installed",
+  "core.plugin.integrity_mismatch": "history.plugin.integrityMismatch",
   "core.plugin.purged": "history.plugin.purged",
   "core.plugin.restored": "history.plugin.restored",
   "core.plugin.uninstalled": "history.plugin.uninstalled",

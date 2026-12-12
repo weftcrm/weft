@@ -13,13 +13,28 @@
 // development. createPool refuses every connection that is not a plain
 // connection of its role, bounds every wait, and logs and replaces a connection
 // that fails while idle.
-import { BUSINESS_ROLE, createPool } from "@weft/core";
+import { BUSINESS_ROLE, createPool, JOBS_ROLE } from "@weft/core";
 import type pg from "pg";
 
 const holder = globalThis as typeof globalThis & {
   weftRuntimePool?: pg.Pool;
   weftBusinessPool?: pg.Pool;
+  weftPluginHostPool?: pg.Pool;
 };
+
+/** The verifier uses the jobs role to record a failed official load. */
+export function pluginHostPool(): pg.Pool | undefined {
+  const url = process.env.WEFT_JOBS_DATABASE_URL?.trim();
+  if (!url) return undefined;
+  holder.weftPluginHostPool ??= createPool(url, { role: JOBS_ROLE });
+  return holder.weftPluginHostPool;
+}
+
+export async function closePluginHostPool(): Promise<void> {
+  const pool = holder.weftPluginHostPool;
+  delete holder.weftPluginHostPool;
+  await pool?.end();
+}
 
 /** The runtime pool, or undefined when WEFT_DATABASE_URL is not set. */
 export function runtimePool(): pg.Pool | undefined {
