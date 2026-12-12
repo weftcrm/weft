@@ -312,6 +312,6 @@ export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Obje
     // updates it.
     "function weft.appearance_for(): EXECUTE",
     "function weft.person_appearance_set(p_mode text, p_single_key boolean): EXECUTE",
-    "function weft.company_theme_set(p_call uuid, p_accent text, p_label text, p_font text, p_size text, p_radius integer): EXECUTE",
+    "function weft.company_theme_set(p_call uuid, p_expected_revision uuid, p_accent text, p_label text, p_font text, p_size text, p_radius integer): EXECUTE",
   ]),
 });

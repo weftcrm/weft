@@ -18,6 +18,8 @@ import {
   BUSINESS_ROLE,
   CONTACT_STATUS_EDITED_REF,
   CompanyThemeDeniedError,
+  CompanyThemeStaleError,
+  type CompanyThemeValues,
   createOwner,
   createPerson,
   createSite,
@@ -62,7 +64,7 @@ const S24B_GRANTS: Record<string, readonly string[]> = {
   [BUSINESS_ROLE]: [
     "function weft.appearance_for(): EXECUTE",
     "function weft.person_appearance_set(p_mode text, p_single_key boolean): EXECUTE",
-    "function weft.company_theme_set(p_call uuid, p_accent text, p_label text, p_font text, p_size text, p_radius integer): EXECUTE",
+    "function weft.company_theme_set(p_call uuid, p_expected_revision uuid, p_accent text, p_label text, p_font text, p_size text, p_radius integer): EXECUTE",
   ],
   [JOBS_ROLE]: [],
   [RUNTIME_ROLE]: [],
@@ -88,6 +90,19 @@ async function newCompany(id: string, name: string, owner: string): Promise<Pers
       passwordHash,
     ),
   );
+}
+
+/** The revision of the theme as `person` reads it now. */
+async function revision(person: PersonActor): Promise<string | null> {
+  return (await readAppearance(business, company, person)).themeRevision;
+}
+
+/** `person` applies `values`, made from the theme as they read it now. */
+async function apply(person: PersonActor, values: object) {
+  return setCompanyTheme(business, company, person, {
+    ...(values as CompanyThemeValues),
+    expectedRevision: await revision(person),
+  });
 }
 
 async function stored(id: string): Promise<unknown[]> {
@@ -151,8 +166,46 @@ async function colours(id: string): Promise<Record<string, string>> {
   return Object.fromEntries(result.rows.map((row) => [row.ready_key, row.colour]));
 }
 
+/** The id of the ready status `key` of the company. */
+async function readyStatus(key: string): Promise<string> {
+  const result = await admin.query<{ id: string }>(
+    "select id::text from weft.contact_statuses where company_id = $1 and ready_key = $2",
+    [company, key],
+  );
+  return result.rows[0]?.id ?? "";
+}
+
+/** Marco recolours status `id`, as the S24 app and S24b both do. */
+async function recolour(id: string, colour: string, label: string | null = null): Promise<void> {
+  await performAction(business, {
+    companyId: company,
+    actor: marco,
+    via: "web",
+    action: CONTACT_STATUS_EDITED_REF,
+    target: { kind: "contact_status", id },
+    input: { label, colour },
+  });
+}
+
+/** Whether Marco may undo the last change of status `id`, and that change. */
+async function lastChange(id: string): Promise<{ fact: string; canUndo: boolean }> {
+  const history = await readRecordHistory(business, company, marco, "contact_status", id);
+  const row = history?.rows[0];
+  return { fact: row?.id ?? "", canUndo: row?.canUndo === true };
+}
+
 describe("rollout", () => {
   it("keeps an S24 process working after 0029 and grants the appearance with 0030", async () => {
+    // Changes made on S24, with keys of its palette: to orange, to grey, and
+    // from grey to amber, a key both palettes have.
+    const fresh = await readyStatus("new");
+    const customer = await readyStatus("customer");
+    const lost = await readyStatus("lost");
+    const inContact = await readyStatus("in_contact");
+    await recolour(fresh, "orange");
+    await recolour(customer, "grey");
+    await recolour(lost, "amber");
+
     const migrator = await database.connect(MIGRATOR_ROLE);
     const migrations = await loadShippedMigrations();
     await migrate(migrator, migrations.slice(0, 29));
@@ -167,25 +220,27 @@ describe("rollout", () => {
       await client.end();
     }
     expect(await appearanceAvailable(business, company)).toBe(false);
-    // The S24 app still saves a status with a key of the old palette: it is
-    // kept as the hue it became.
-    const lost = (await readContactStatuses(business, company, marco)).find(
-      (status) => status.readyKey === "lost",
-    );
-    await performAction(business, {
-      companyId: company,
-      actor: marco,
-      via: "web",
-      action: CONTACT_STATUS_EDITED_REF,
-      target: { kind: "contact_status", id: lost?.id ?? "" },
-      input: { label: null, colour: "grey" },
-    });
+    // The S24 app still saves a status with a key of its palette, and reads
+    // back the key it saved: it knows no other.
+    await recolour(inContact, "grey");
     expect(await colours(company)).toEqual({
-      customer: "green",
-      in_contact: "orange",
-      lost: "gray",
-      new: "blue",
+      customer: "grey",
+      in_contact: "grey",
+      lost: "amber",
+      new: "orange",
     });
+    // S24b reads every status with the hue its key became, for its badges and
+    // the select of its form.
+    const read = await readContactStatuses(business, company, marco);
+    expect(Object.fromEntries(read.map((status) => [status.readyKey, status.colour]))).toEqual({
+      customer: "gray",
+      in_contact: "gray",
+      lost: "amber",
+      new: "amber",
+    });
+    for (const id of [fresh, customer, lost, inContact]) {
+      expect((await lastChange(id)).canUndo, id).toBe(true);
+    }
 
     await migrate(migrator, migrations);
     await migrator.end();
@@ -197,10 +252,10 @@ describe("rollout", () => {
     }
     // 0030 moved every stored key to the palette of DESIGN.md.
     expect(await colours(company)).toEqual({
-      customer: "green",
-      in_contact: "amber",
-      lost: "gray",
-      new: "blue",
+      customer: "gray",
+      in_contact: "gray",
+      lost: "amber",
+      new: "amber",
     });
     const palette = await admin.query(
       "select colour from weft_meta.contact_status_colours order by position",
@@ -224,6 +279,33 @@ describe("rollout", () => {
       { status_key: "customer", colour: "green" },
       { status_key: "lost", colour: "gray" },
     ]);
+
+    // Nobody changed a status since: every change is still undoable, those
+    // made with orange and grey included.
+    const changes = await Promise.all([fresh, customer, lost, inContact].map(lastChange));
+    expect(changes.map((change) => change.canUndo)).toEqual([true, true, true, true]);
+    // Undoing applies the replaced colour under its key of today.
+    await undoHistory(business, company, marco, "contact_status", fresh, changes[0]?.fact ?? "");
+    await undoHistory(business, company, marco, "contact_status", lost, changes[2]?.fact ?? "");
+    await undoHistory(
+      business,
+      company,
+      marco,
+      "contact_status",
+      inContact,
+      changes[3]?.fact ?? "",
+    );
+    expect(await colours(company)).toEqual({
+      customer: "gray",
+      in_contact: "amber",
+      lost: "gray",
+      new: "blue",
+    });
+    // A status changed after the change keeps refusing its undo: Marco renames
+    // the customers' status, its colour staying.
+    await recolour(customer, "gray", "Clienti");
+    const renamed = await readRecordHistory(business, company, marco, "contact_status", customer);
+    expect(renamed?.rows.map((row) => row.canUndo)).toEqual([true, false]);
   });
 
   it("migrates again cleanly: a second run applies nothing", async () => {
@@ -330,8 +412,8 @@ describe("the company theme", () => {
     expect(await stored(company)).toEqual([]);
   });
 
-  it("is applied by the owner, audited with the theme it replaced, and seen by everyone", async () => {
-    expect(await setCompanyTheme(business, company, marco, WARM)).toEqual(WARM);
+  it("is applied by the owner, audited with the theme it replaced and the one it applied, and seen by everyone", async () => {
+    expect(await apply(marco, WARM)).toEqual(WARM);
     expect(await stored(company)).toEqual([
       { accent: "#B4532A", label: "auto", font: "nunito", size: "large", radius: 10 },
     ]);
@@ -352,7 +434,14 @@ describe("the company theme", () => {
         target_kind: "company_theme",
         target_id: company,
         outcome: "succeeded",
-        body: { previous: ["#4F5BD5", "auto", "inter", "normal", "6"] },
+        // What the change replaced, then what the write stored, both in the
+        // fact of the change itself.
+        body: {
+          previous: [
+            ...["#4F5BD5", "auto", "inter", "normal", "6"],
+            ...["#B4532A", "auto", "nunito", "large", "10"],
+          ],
+        },
       },
     ]);
   });
@@ -367,9 +456,7 @@ describe("the company theme", () => {
       { ...INDIGO, radius: 15 },
       { ...INDIGO, font: "comic-sans" },
     ]) {
-      await expect(setCompanyTheme(business, company, giulia, values)).rejects.toThrow(
-        CompanyThemeDeniedError,
-      );
+      await expect(apply(giulia, values)).rejects.toThrow(CompanyThemeDeniedError);
     }
     // Marco names the theme of another company, which no session of his
     // reaches: the answer is that of a target that does not exist.
@@ -389,15 +476,19 @@ describe("the company theme", () => {
   });
 
   it("refuses a colour that fails the validator in the form, the function and the table", async () => {
-    await expect(
-      setCompanyTheme(business, company, marco, { ...WARM, accent: "#F2B33D" }),
-    ).rejects.toThrow(new ThemeInputError("contrast"));
-    await expect(
-      setCompanyTheme(business, company, marco, { ...WARM, radius: 15 }),
-    ).rejects.toThrow(new ThemeInputError("radius"));
+    await expect(apply(marco, { ...WARM, accent: "#F2B33D" })).rejects.toThrow(
+      new ThemeInputError("contrast"),
+    );
+    await expect(apply(marco, { ...WARM, radius: 15 })).rejects.toThrow(
+      new ThemeInputError("radius"),
+    );
     // The function, inside a call admitted for Marco, as a client that skipped
     // the form's check would reach it.
-    async function direct(values: unknown[]): Promise<unknown> {
+    async function direct(
+      values: unknown[],
+      expected: string | null | undefined = undefined,
+    ): Promise<unknown> {
+      const made = expected === undefined ? await revision(marco) : expected;
       return asViewer(business, company, marco, async (client) => {
         const call = randomUUID();
         await client.query("select weft.admit_person_action($1, 1, 'company_theme', $2)", [
@@ -409,8 +500,9 @@ describe("the company theme", () => {
                                            'company_theme', $2, 'appearance-test', 60)`,
           [call, company],
         );
-        await client.query("select weft.company_theme_set($1, $2, $3, $4, $5, $6)", [
+        await client.query("select weft.company_theme_set($1, $2, $3, $4, $5, $6, $7)", [
           call,
+          made,
           ...values,
         ]);
       }).then(
@@ -425,6 +517,19 @@ describe("the company theme", () => {
     expect(await direct(["#B4532A", "auto", "inter", "huge", 6])).toBe("22023");
     expect(await direct(["#B4532A", "auto", "inter", "normal", 15])).toBe("22023");
     expect(await direct(["#B4532A", "auto", "inter", "normal", null])).toBe("22023");
+    // The validator takes canonical input only, "#RRGGBB" in capitals: the
+    // form and the core canonicalise first (packages/theme, normalizeHex).
+    for (const raw of ["#b4532a", " #B4532A ", "#445", "B4532A"]) {
+      expect(await direct([raw, "auto", "inter", "normal", 6]), raw).toBe("22023");
+      const verdict = await admin.query<{ n: number }>(
+        "select weft.theme_failure_count($1, 'auto') as n",
+        [raw],
+      );
+      expect(verdict.rows[0]?.n, raw).toBe(-1);
+    }
+    // A change made from a theme that is no longer the company's.
+    expect(await direct(["#B4532A", "auto", "inter", "normal", 6], randomUUID())).toBe("WFT01");
+    expect(await direct(["#B4532A", "auto", "inter", "normal", 6], null)).toBe("WFT01");
     // The table refuses it to anyone, the owner of the schema included.
     for (const role of [MIGRATOR_ROLE, "admin"] as const) {
       const client = role === "admin" ? admin : await database.connect(role);
@@ -469,7 +574,7 @@ describe("the company theme", () => {
     giulia = await actor(giulia.id);
     expect((await readAppearance(business, company, giulia)).canChangeTheme).toBe(true);
     const custom = { accent: "#0F766E", label: "auto", font: "geist", size: "normal", radius: 4 };
-    await setCompanyTheme(business, company, giulia, custom);
+    await apply(giulia, custom);
     expect((await readAppearance(business, company, luca)).theme).toEqual(custom);
     await setPersonRoles(business, company, marco, giulia.id, [salesRole]);
     giulia = await actor(giulia.id);
@@ -507,9 +612,44 @@ describe("the company theme", () => {
       [true, "Marco"],
     ]);
     // Back to the default is a change like any other, and undoable.
-    await setCompanyTheme(business, company, marco, INDIGO);
+    await apply(marco, INDIGO);
     expect((await readAppearance(business, company, luca)).theme).toEqual(INDIGO);
-    await setCompanyTheme(business, company, marco, WARM);
+    await apply(marco, WARM);
+  });
+
+  it("refuses a change made from a theme another owner has changed since", async () => {
+    await setPersonRoles(business, company, marco, giulia.id, [ownerRole]);
+    giulia = await actor(giulia.id);
+    // Both open the editor on Warm: size large, corners 10.
+    const seen = await revision(giulia);
+    expect(await revision(marco)).toBe(seen);
+    // Marco applies size normal; Giulia, still on the Warm she opened,
+    // changes the corners only. Her change would put size large back.
+    await apply(marco, { ...WARM, size: "normal" });
+    await expect(
+      setCompanyTheme(business, company, giulia, { ...WARM, radius: 14, expectedRevision: seen }),
+    ).rejects.toThrow(CompanyThemeStaleError);
+    // A revision that is no revision, or none at all, is refused the same.
+    for (const expectedRevision of ["not-a-revision", "", undefined]) {
+      await expect(
+        setCompanyTheme(business, company, giulia, { ...WARM, radius: 14, expectedRevision }),
+      ).rejects.toThrow(CompanyThemeStaleError);
+    }
+    expect(await stored(company)).toEqual([
+      { accent: "#B4532A", label: "auto", font: "nunito", size: "normal", radius: 10 },
+    ]);
+    // Once she sees Marco's change, hers applies on top of it.
+    await apply(giulia, { ...WARM, size: "normal", radius: 14 });
+    expect(await stored(company)).toEqual([
+      { accent: "#B4532A", label: "auto", font: "nunito", size: "normal", radius: 14 },
+    ]);
+    // The colour is canonicalised before it reaches the database.
+    await apply(marco, { ...WARM, accent: " #b4532a " });
+    expect(await stored(company)).toEqual([
+      { accent: "#B4532A", label: "auto", font: "nunito", size: "large", radius: 10 },
+    ]);
+    await setPersonRoles(business, company, marco, giulia.id, [salesRole]);
+    giulia = await actor(giulia.id);
   });
 });
 

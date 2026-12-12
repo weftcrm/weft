@@ -524,6 +524,7 @@ export {
   type AppearanceMode,
   appearanceAvailable,
   CompanyThemeDeniedError,
+  CompanyThemeStaleError,
   type CompanyThemeValues,
   DEFAULT_APPEARANCE,
   isAppearanceMode,
@@ -534,7 +535,7 @@ export {
 export {
   COMPANY_THEME_CHANGED_REF,
   type CompanyThemeInput,
-  type ReplacedTheme,
+  type ThemeChange,
 } from "./appearance-actions.ts";
 export {
   type ContactCustomSettings,

@@ -85,8 +85,10 @@ export function isContactStatusColour(value: unknown): value is ContactStatusCol
 
 /**
  * The keys of the palette before S24b, and the hue each one became: migration
- * 0030 moves the stored keys, and the database stores either as the new one.
- * Until 0030 is applied a status may still read grey or orange.
+ * 0030 moves the stored keys. Until 0030 is applied a status may still be
+ * stored with grey or orange, which the S24 app may also still save; the
+ * statuses are read with the key each one became, so every control and badge
+ * of S24b shows its hue of today.
  */
 export const LEGACY_STATUS_COLOURS: Readonly<Record<string, ContactStatusColour>> = Object.freeze({
   grey: "gray",
@@ -284,7 +286,7 @@ async function statusRows(client: pg.PoolClient): Promise<ContactStatus[]> {
     type: ContactStatusType;
     ready_key: ReadyContactStatus | null;
     label: string | null;
-    colour: ContactStatusColour;
+    colour: string;
     status_position: number;
   }>(
     `select id, parent_id, type, ready_key, label, colour, status_position
@@ -296,7 +298,8 @@ async function statusRows(client: pg.PoolClient): Promise<ContactStatus[]> {
     type: row.type,
     readyKey: row.ready_key,
     label: row.label,
-    colour: row.colour,
+    // The palette's foreign key leaves a key of today or one of before S24b.
+    colour: statusHue(row.colour) ?? "gray",
     position: row.status_position,
   }));
 }

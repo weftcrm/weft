@@ -10,7 +10,7 @@
 -- admitted call, which only a bundle that updates the theme may do.
 grant execute on function weft.appearance_for() to weft_business;
 grant execute on function weft.person_appearance_set(text, boolean) to weft_business;
-grant execute on function weft.company_theme_set(uuid, text, text, text, text, integer)
+grant execute on function weft.company_theme_set(uuid, uuid, text, text, text, text, integer)
   to weft_business;
 
 -- The badges' palette of DESIGN.md: gray, blue, indigo, violet, teal, green,

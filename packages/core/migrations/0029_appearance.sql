@@ -13,16 +13,20 @@
 --    audited, as the notification choices of S24.
 -- 4. The resource company_theme, which the ready role owner reads and updates,
 --    and the audited action core.company_theme.changed@1, which is its own
---    inverse and is undone through the record history of S19.
+--    inverse and is undone through the record history of S19. Every change
+--    names the revision of the theme it was made from, and a change made
+--    from an older one is refused, so no owner overwrites a change they have
+--    not seen. Its fact keeps the theme it replaced and the theme it stored.
 -- 5. The colour keys of the status badges move to the palette of DESIGN.md:
---    gray and indigo join; grey and orange become gray and amber on write.
+--    gray and indigo join. The undo of a status change made with grey or
+--    orange keeps working once 0030 has stored them as gray and amber.
 --
 -- This file grants nothing: a process built for S24 checks, on every new
 -- connection, that it holds only the grants it already lists. The grants and
 -- the move of the stored colour keys are in 0030_appearance_grants.sql, applied
 -- after the S24 app and worker have been replaced. Until then the S24 app keeps
 -- working: the functions it calls keep their signatures, and a status it saves
--- with grey or orange is stored as gray or amber.
+-- with grey or orange is stored and read back as it saved it.
 
 -- 1. The validator.
 
@@ -274,6 +278,8 @@ create table weft.company_themes (
   font text not null,
   size text not null,
   radius integer not null,
+  -- Renewed by every change: a change names the revision it was made from.
+  revision uuid not null default pg_catalog.gen_random_uuid(),
   updated_at timestamptz not null default pg_catalog.statement_timestamp(),
   updated_by uuid not null references weft_auth.users (id),
   constraint company_themes_company_id_id_key unique (company_id, id),
@@ -371,12 +377,19 @@ values
 -- Applies a theme to the company of the session, inside its admitted call
 -- p_call, whose target is that company. The grant is checked again under the
 -- team's lock; a person without it is refused (42501), as is a call whose
--- target is another company. A setting out of range is 22023; a colour whose
--- set fails the validator is 23514, as the check constraint would answer.
--- Answers the theme it replaced, which the fact of the call keeps as its body
--- (the inverse applies it back).
+-- target is another company. The change is made from revision
+-- p_expected_revision of the theme (null: the company has no theme of its
+-- own yet); when the theme has changed since, it is refused (WFT01), under
+-- the same lock, so the person sees the other change before making theirs. A
+-- setting out of range is 22023; a colour whose set fails the validator is
+-- 23514, as the check constraint would answer. Answers the theme it replaced
+-- and then the theme the write stored, [accent, label, font, size, radius,
+-- accent, label, font, size, radius], which the fact of the call keeps as its
+-- body: one fact holds both, the second read back from the row written (the
+-- inverse applies the first back).
 create function weft.company_theme_set(
-  p_call uuid, p_accent text, p_label text, p_font text, p_size text, p_radius integer
+  p_call uuid, p_expected_revision uuid, p_accent text, p_label text, p_font text, p_size text,
+  p_radius integer
 ) returns text[]
   language plpgsql volatile security definer set search_path = ''
   as $$
@@ -384,12 +397,20 @@ create function weft.company_theme_set(
     company pg_catalog.uuid := weft.team_effect(
       p_call, 'core.company_theme.changed', 'company_theme', weft.require_company());
     person pg_catalog.uuid := weft.require_full_person();
+    current_revision pg_catalog.uuid;
     replaced pg_catalog.text[];
+    applied pg_catalog.text[];
   begin
     if not weft.grant_covers(person, 'company_theme', 'update', '{accent,label,font,size,radius}',
                              company, null, null) then
       raise exception 'no single bundle of the person''s roles updates the company theme'
         using errcode = '42501';
+    end if;
+    select t.revision into current_revision
+      from weft.company_themes t where t.company_id = company for update;
+    if current_revision is distinct from p_expected_revision then
+      raise exception 'the company theme changed after this change was made from it'
+        using errcode = 'WFT01';
     end if;
     if p_accent is null or p_label is null or p_font is null or p_size is null or p_radius is null
        or p_accent !~ '^#[0-9A-F]{6}$' or p_label not in ('auto', 'white', 'dark')
@@ -403,22 +424,24 @@ create function weft.company_theme_set(
     end if;
     replaced := weft.company_theme_values(company);
     insert into weft.company_themes as t
-      (company_id, accent, label, font, size, radius, updated_at, updated_by)
-    values (company, p_accent, p_label, p_font, p_size, p_radius,
+      (company_id, accent, label, font, size, radius, revision, updated_at, updated_by)
+    values (company, p_accent, p_label, p_font, p_size, p_radius, pg_catalog.gen_random_uuid(),
             pg_catalog.statement_timestamp(), person)
     on conflict (company_id) do update
       set accent = excluded.accent, label = excluded.label, font = excluded.font,
-          size = excluded.size, radius = excluded.radius, updated_at = excluded.updated_at,
-          updated_by = excluded.updated_by;
-    update weft.team_effects e set previous = replaced where e.id = p_call;
-    return replaced;
+          size = excluded.size, radius = excluded.radius, revision = excluded.revision,
+          updated_at = excluded.updated_at, updated_by = excluded.updated_by
+    returning array[t.accent, t.label, t.font, t.size, t.radius::pg_catalog.text] into applied;
+    update weft.team_effects e set previous = replaced || applied where e.id = p_call;
+    return replaced || applied;
   end
   $$;
-revoke all on function weft.company_theme_set(uuid, text, text, text, text, integer) from public;
+revoke all on function weft.company_theme_set(uuid, uuid, text, text, text, text, integer) from public;
 
 -- What every page needs to draw itself for the proved person: the company's
--- theme, their own mode and shortcut switch, and whether they may change the
--- theme (the editor asks it to decide what to show; every change is checked
+-- theme and its revision (null while the company has no theme of its own),
+-- their own mode and shortcut switch, and whether they may change the theme
+-- (the editor asks it to decide what to show; every change is checked
 -- again).
 create function weft.appearance_for() returns jsonb
   language plpgsql stable security definer set search_path = ''
@@ -429,13 +452,16 @@ create function weft.appearance_for() returns jsonb
     theme pg_catalog.text[] := weft.company_theme_values(company);
     found_mode pg_catalog.text;
     found_single_key pg_catalog.bool;
+    found_revision pg_catalog.uuid;
   begin
     select a.mode, a.single_key into found_mode, found_single_key
       from weft.person_appearance a where a.company_id = company and a.person = me;
+    select t.revision into found_revision from weft.company_themes t where t.company_id = company;
     return pg_catalog.jsonb_build_object(
       'theme', pg_catalog.jsonb_build_object(
         'accent', theme[1], 'label', theme[2], 'font', theme[3], 'size', theme[4],
         'radius', theme[5]::pg_catalog.int4),
+      'revision', found_revision,
       'mode', coalesce(found_mode, 'system'),
       'singleKey', coalesce(found_single_key, true),
       'canChangeTheme', weft.grant_covers(
@@ -546,12 +572,41 @@ create or replace function weft.capture_history_inverse() returns trigger
   end
   $$;
 
+-- The colour key of a status badge in the palette of DESIGN.md: grey and
+-- orange, the keys before S24b, are gray and amber (0030 moves the stored
+-- ones); every other key is itself.
+create function weft.contact_status_colour_key(p_colour text) returns text
+  language sql immutable set search_path = ''
+  as $$
+    select case p_colour when 'grey' then 'gray' when 'orange' then 'amber' else p_colour end
+  $$;
+revoke all on function weft.contact_status_colour_key(text) from public;
+
+-- The key before S24b that became colour key p_colour, or null.
+create function weft.contact_status_colour_legacy(p_colour text) returns text
+  language sql immutable set search_path = ''
+  as $$
+    select case p_colour when 'gray' then 'grey' when 'amber' then 'orange' end
+  $$;
+revoke all on function weft.contact_status_colour_legacy(text) from public;
+
 alter function weft.history_inverse(uuid, weft.audit_facts) rename to history_inverse_s24;
 
+-- Two inverses change here.
+--
+-- A status change (core.contact_status.changed) recorded before 0030 keeps a
+-- digest of the label and the colour key it stored, grey or orange included,
+-- and 0030 stores those as gray and amber. Its undo is offered while the
+-- status still has that label and that colour under either key, as before
+-- 0030 while it had them under the same key; it is not offered when it would
+-- change nothing, the two keys counting as one colour; and it applies the
+-- replaced colour under its key of today.
+--
 -- The inverse of a theme change applies the theme it replaced, through the
 -- same action and the same admission: only while the theme is still the one
 -- that change applied, the replaced one differs from it and still passes the
--- validator, and the person reads and updates the theme.
+-- validator, and the person reads and updates the theme. It is made from the
+-- theme's revision of the moment.
 create function weft.history_inverse(p_person uuid, f weft.audit_facts) returns jsonb
   language plpgsql stable set search_path = ''
   as $$
@@ -559,12 +614,58 @@ create function weft.history_inverse(p_person uuid, f weft.audit_facts) returns 
     ac weft.audit_content%rowtype;
     present pg_catalog.text[];
     before pg_catalog.jsonb;
+    revision pg_catalog.uuid;
+    status weft.contact_statuses%rowtype;
+    legacy pg_catalog.text;
   begin
-    if f.id is null or f.action_id <> 'core.company_theme.changed' then
+    if f.id is null
+       or f.action_id not in ('core.company_theme.changed', 'core.contact_status.changed') then
       return weft.history_inverse_s24(p_person, f);
     end if;
     if f.outcome <> 'succeeded' or f.action_version <> 1
-       or f.retain_until <= pg_catalog.statement_timestamp() or f.target_id <> f.company_id then
+       or f.retain_until <= pg_catalog.statement_timestamp() then
+      return null;
+    end if;
+
+    if f.action_id = 'core.contact_status.changed' then
+      if not (weft.history_record_fields(p_person, f.target_kind, f.target_id, false)
+              operator(pg_catalog.@>) '{label,colour}'::pg_catalog.text[]) then
+        return null;
+      end if;
+      select a.* into ac
+        from weft.audit_content a
+       where a.company_id = f.company_id
+         and a.fact_id = f.id;
+      if ac.id is null or ac.undo_digest is null then
+        return null;
+      end if;
+      select s.* into status from weft.contact_statuses s where s.id = f.target_id;
+      legacy := weft.contact_status_colour_legacy(status.colour);
+      before := ac.body->'previous';
+      if (weft.history_digest(pg_catalog.jsonb_build_array(status.label, status.colour))
+            is distinct from ac.undo_digest
+          and (legacy is null
+               or weft.history_digest(pg_catalog.jsonb_build_array(status.label, legacy))
+                    is distinct from ac.undo_digest))
+         or pg_catalog.jsonb_build_array(
+              coalesce(status.label, ''), weft.contact_status_colour_key(status.colour))
+            = pg_catalog.jsonb_build_array(
+                before->0, weft.contact_status_colour_key(before->>1)) then
+        return null;
+      end if;
+      perform weft.audit_admitted('user', p_person::pg_catalog.text, 'core.contact_status.changed', 1,
+                                  f.target_kind, f.target_id);
+      return pg_catalog.jsonb_build_object(
+        'source', f.action_id || '@' || f.action_version,
+        'action', 'core.contact_status.changed@1',
+        'kind', f.target_kind,
+        'id', f.target_id,
+        'input', pg_catalog.jsonb_build_object(
+          'label', nullif(before->>0, ''),
+          'colour', weft.contact_status_colour_key(before->>1)));
+    end if;
+
+    if f.target_id <> f.company_id then
       return null;
     end if;
     if not (weft.history_record_fields(p_person, 'company_theme', f.target_id, false)
@@ -580,15 +681,21 @@ create function weft.history_inverse(p_person uuid, f weft.audit_facts) returns 
       return null;
     end if;
     present := weft.company_theme_values(f.company_id);
-    before := ac.body->'previous';
+    -- The body holds the replaced theme, then the applied one.
+    if pg_catalog.jsonb_typeof(ac.body->'previous') is distinct from 'array'
+       or pg_catalog.jsonb_array_length(ac.body->'previous') <> 10 then
+      return null;
+    end if;
+    before := pg_catalog.jsonb_build_array(
+      ac.body->'previous'->0, ac.body->'previous'->1, ac.body->'previous'->2,
+      ac.body->'previous'->3, ac.body->'previous'->4);
     if weft.history_digest(pg_catalog.to_jsonb(present)) <> ac.undo_digest
        or pg_catalog.to_jsonb(present) = before
-       or pg_catalog.jsonb_typeof(before) is distinct from 'array'
-       or pg_catalog.jsonb_array_length(before) <> 5
        or before->>4 !~ '^[0-9]{1,2}$'
        or weft.theme_failure_count(before->>0, before->>1) <> 0 then
       return null;
     end if;
+    select t.revision into revision from weft.company_themes t where t.company_id = f.company_id;
     perform weft.audit_admitted('user', p_person::pg_catalog.text, 'core.company_theme.changed', 1,
                                 'company_theme', f.target_id);
     return pg_catalog.jsonb_build_object(
@@ -597,6 +704,7 @@ create function weft.history_inverse(p_person uuid, f weft.audit_facts) returns 
       'kind', 'company_theme',
       'id', f.target_id,
       'input', pg_catalog.jsonb_build_object(
+        'expectedRevision', revision,
         'accent', before->>0, 'label', before->>1, 'font', before->>2, 'size', before->>3,
         'radius', (before->>4)::pg_catalog.int4));
   exception when insufficient_privilege then return null;
@@ -606,21 +714,7 @@ revoke all on function weft.history_inverse(uuid, weft.audit_facts) from public;
 
 -- 5. The palette of the status badges (DESIGN.md, section 10): gray and
 -- indigo join it now; 0030 moves the stored grey and orange to gray and amber
--- and removes them. From now on a status saved with grey or orange, by the
--- S24 app still running or by the undo of an older change, is stored as gray
--- or amber.
+-- and removes them. Until then a status keeps the key it is saved with, so
+-- the S24 app, which knows only its own keys, reads back what it saved.
 insert into weft_meta.contact_status_colours (colour, position)
 values ('gray', 9), ('indigo', 10);
-
-create function weft.contact_statuses_palette() returns trigger
-  language plpgsql set search_path = ''
-  as $$
-  begin
-    new.colour := case new.colour when 'grey' then 'gray' when 'orange' then 'amber' else new.colour end;
-    return new;
-  end
-  $$;
-revoke all on function weft.contact_statuses_palette() from public;
-create trigger contact_statuses_palette
-  before insert or update of colour on weft.contact_statuses
-  for each row execute function weft.contact_statuses_palette();

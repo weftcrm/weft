@@ -33,6 +33,11 @@ export function isAppearanceMode(value: unknown): value is AppearanceMode {
 /** What every page needs to draw itself for a person. */
 export interface Appearance {
   readonly theme: CompanyTheme;
+  /**
+   * The revision of the company theme; null while the company has no theme of
+   * its own. A change names the revision it was made from.
+   */
+  readonly themeRevision: string | null;
   readonly mode: AppearanceMode;
   /** Single-key shortcuts (G C, /, ?) on; modifier shortcuts are always on. */
   readonly singleKey: boolean;
@@ -43,6 +48,7 @@ export interface Appearance {
 /** The appearance of a person before migration 0030, or without a session. */
 export const DEFAULT_APPEARANCE: Appearance = Object.freeze({
   theme: DEFAULT_THEME,
+  themeRevision: null,
   mode: "system",
   singleKey: true,
   canChangeTheme: false,
@@ -56,6 +62,18 @@ export class AppearanceInputError extends Error {
     super(`invalid appearance: ${field}`);
     this.name = "AppearanceInputError";
     this.field = field;
+  }
+}
+
+/**
+ * A change of the company theme made from a revision that is no longer the
+ * theme's: someone changed it in the meantime. Nothing was written; the
+ * person sees the theme as it is now before changing it again.
+ */
+export class CompanyThemeStaleError extends Error {
+  constructor() {
+    super("the company theme changed after this change was made from it");
+    this.name = "CompanyThemeStaleError";
   }
 }
 
@@ -95,6 +113,7 @@ export async function appearanceAvailable(pool: pg.Pool, companyId: string): Pro
 
 interface StoredAppearance {
   theme: { accent: string; label: string; font: string; size: string; radius: number };
+  revision: string | null;
   mode: string;
   singleKey: boolean;
   canChangeTheme: boolean;
@@ -116,6 +135,7 @@ export async function readAppearance(
   return Object.freeze({
     // The database refuses an invalid theme; reading one back would be a bug.
     theme: companyTheme(stored.theme),
+    themeRevision: typeof stored.revision === "string" ? stored.revision : null,
     mode: isAppearanceMode(stored.mode) ? stored.mode : "system",
     singleKey: stored.singleKey !== false,
     canChangeTheme: stored.canChangeTheme === true,
@@ -146,6 +166,8 @@ export async function setPersonAppearance(
 
 /** The settings of a theme as an untrusted form gives them. */
 export interface CompanyThemeValues {
+  /** The revision of the theme the change was made from (Appearance.themeRevision). */
+  readonly expectedRevision: unknown;
   readonly accent: unknown;
   readonly label: unknown;
   readonly font: unknown;
@@ -155,10 +177,12 @@ export interface CompanyThemeValues {
 
 /**
  * `actor` applies a theme to their company, through the audited action
- * core.company_theme.changed@1. A malformed setting or a colour that fails
- * the validator is a ThemeInputError, here or from the database (22023,
- * 23514); a person whose roles do not update the theme gets
- * CompanyThemeDeniedError. Answers the theme now applied.
+ * core.company_theme.changed@1, made from revision `expectedRevision` of the
+ * theme. A malformed setting or a colour that fails the validator is a
+ * ThemeInputError, here or from the database (22023, 23514); a person whose
+ * roles do not update the theme gets CompanyThemeDeniedError; a theme changed
+ * since that revision gets CompanyThemeStaleError (WFT01, checked under the
+ * team's lock). Answers the theme now applied.
  */
 export async function setCompanyTheme(
   pool: pg.Pool,
@@ -183,6 +207,10 @@ export async function setCompanyTheme(
       action: COMPANY_THEME_CHANGED_REF,
       target: { kind: "company_theme", id: companyId },
       input: {
+        expectedRevision:
+          typeof values.expectedRevision === "string" && values.expectedRevision !== ""
+            ? values.expectedRevision
+            : null,
         accent: theme.accent,
         label: theme.label as LabelKey,
         font: theme.font as FontKey,
@@ -218,6 +246,7 @@ function themeRefusal(error: unknown): unknown {
     if (cause instanceof ThemeInputError) return cause;
     const sqlstate = code(cause);
     if (sqlstate === "42501") return new CompanyThemeDeniedError();
+    if (sqlstate === "WFT01") return new CompanyThemeStaleError();
     if (sqlstate === "23514") return new ThemeInputError("contrast");
     if (sqlstate === "22023") return new ThemeInputError("accent");
   }
