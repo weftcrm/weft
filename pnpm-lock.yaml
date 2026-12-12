@@ -200,6 +200,12 @@ importers:
       '@weft/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@weft/plugin-manifest':
+        specifier: workspace:*
+        version: link:../../packages/plugin-manifest
+      '@weft/plugin-saluti':
+        specifier: workspace:*
+        version: link:../../plugins/saluti
       '@weft/plugin-ui':
         specifier: workspace:*
         version: link:../../packages/plugin-ui
@@ -258,6 +264,9 @@ importers:
 
   packages/core:
     dependencies:
+      '@weft/plugin-manifest':
+        specifier: workspace:*
+        version: link:../plugin-manifest
       '@weft/theme':
         specifier: workspace:*
         version: link:../theme
@@ -271,6 +280,9 @@ importers:
       '@types/pg':
         specifier: 8.23.1
         version: 8.23.1
+      '@weft/plugin-saluti':
+        specifier: workspace:*
+        version: link:../../plugins/saluti
       typescript:
         specifier: 7.0.2
         version: 7.0.2
@@ -326,6 +338,15 @@ importers:
       typescript:
         specifier: 7.0.2
         version: 7.0.2
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(yaml@2.9.1))
+
+  plugins/saluti:
+    devDependencies:
+      '@weft/plugin-manifest':
+        specifier: workspace:*
+        version: link:../../packages/plugin-manifest
       vitest:
         specifier: 5.1.2
         version: 5.1.2(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(yaml@2.9.1))

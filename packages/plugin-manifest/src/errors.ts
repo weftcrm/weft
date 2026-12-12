@@ -74,6 +74,11 @@ const messages = {
 } as const;
 
 export type ManifestErrorCode = keyof typeof messages;
+
+export function isManifestErrorCode(value: unknown): value is ManifestErrorCode {
+  return typeof value === "string" && Object.hasOwn(messages, value);
+}
+
 export interface ManifestIssue {
   readonly code: ManifestErrorCode;
   readonly path: string;

@@ -1,0 +1,35 @@
+---
+title: Manage plugins
+description: Install, disable, remove and restore a declarative Weft plugin.
+---
+
+# Manage plugins
+
+Go to **Settings → Plugins** as the owner. Choose a manifest JSON file and select
+**Install plugin**. Weft checks the file and enables the plugin if it passes.
+A rejected manifest leaves the installation unchanged.
+
+Try the lifecycle with **Install Saluti**. Saluti is a fictional example
+included with Weft.
+
+1. Select **Install Saluti**. Its status becomes **Enabled**.
+2. Select **Disable**. Weft hides its declarations and cancels its queued jobs.
+   The plugin's data stays saved. Select **Enable** to turn it on again.
+3. Select **Remove**. Weft shows the date and time through which you can restore
+   the data.
+4. Select **Restore Saluti** by that deadline. For other plugins, upload a
+   manifest with the same plugin ID and publisher. Restoring opens the
+   plugin's declarations again. Old jobs stay cancelled.
+
+Use **Enable** on any disabled plugin, including one you uploaded. Weft uses
+the installed manifest. Upload the same manifest if you prefer to enable it
+that way. A removed plugin needs a new upload from the original publisher
+to restore its data. Until S31 adds official plugin verification, Weft compares
+the publisher text in the two manifests. Upload cards you trust.
+
+The deadline is 30 days after removal, inclusive. After it passes, Weft
+purges the saved data. A later installation starts with empty data, even when
+the ID and publisher are the same. Weft keeps the lifecycle audit for twelve
+months. The Settings messages are available in English and Italian.
+
+For manifest format and checks, see [Plugins for developers](/docs/developers/plugins).

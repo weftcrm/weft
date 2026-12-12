@@ -8,10 +8,11 @@
 // the validator gives the same answers as packages/theme.
 import { randomUUID } from "node:crypto";
 import { derive, failures, PRESETS, SWATCHES, ThemeInputError, themeTokens } from "@weft/theme";
-import pg from "pg";
+import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadShippedMigrations, migrate } from "../../src/admin.ts";
 import { asViewer } from "../../src/contacts.ts";
+import { PLUGIN_GRANTS } from "../../src/grants.ts";
 import {
   AppearanceInputError,
   appearanceAvailable,
@@ -120,8 +121,8 @@ beforeAll(async () => {
   // A database as S24 left it.
   await migrate(migrator, migrations.slice(0, 28));
   await migrator.end();
-  runtime = new pg.Pool({ connectionString: database.urlFor(RUNTIME_ROLE) });
-  business = new pg.Pool({ connectionString: database.urlFor(BUSINESS_ROLE) });
+  runtime = database.pool(RUNTIME_ROLE);
+  business = database.pool(BUSINESS_ROLE);
   admin = await database.connect("admin");
   marco = await newCompany(company, "Bottega Esempio", "Marco");
   milano = await createSite(business, company, marco, "Milano");
@@ -152,8 +153,6 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await admin?.end();
-  await runtime?.end();
-  await business?.end();
   await database?.drop();
 });
 
@@ -215,7 +214,9 @@ describe("rollout", () => {
       const held = (await sessionGrants(client)).map((grant) => grant.grant).sort();
       const added = S24B_GRANTS[role] ?? [];
       expect(held, role).toEqual(
-        [...(INTENDED_GRANTS[role] ?? [])].filter((grant) => !added.includes(grant)).sort(),
+        [...(INTENDED_GRANTS[role] ?? [])]
+          .filter((grant) => !added.includes(grant) && !PLUGIN_GRANTS[role]?.includes(grant))
+          .sort(),
       );
       expect(await runtimeConnectionProblems(client, role), role).toEqual([]);
       await client.end();
@@ -327,11 +328,12 @@ describe("rollout", () => {
   it("migrates again cleanly: a second run applies nothing", async () => {
     const migrator = await database.connect(MIGRATOR_ROLE);
     const before = await admin.query("select count(*)::int as n from weft_meta.schema_migrations");
-    await migrate(migrator, await loadShippedMigrations());
+    const shipped = await loadShippedMigrations();
+    await migrate(migrator, shipped);
     await migrator.end();
     const after = await admin.query("select count(*)::int as n from weft_meta.schema_migrations");
     expect(after.rows[0]?.n).toBe(before.rows[0]?.n);
-    expect(after.rows[0]?.n).toBe(30);
+    expect(after.rows[0]?.n).toBe(shipped.length);
   });
 });
 
@@ -778,7 +780,7 @@ describe("isolation", () => {
   });
 
   it("keeps the tables and the internal functions out of reach of the runtime, jobs and business roles", async () => {
-    const jobs = new pg.Pool({ connectionString: database.urlFor(JOBS_ROLE) });
+    const jobs = database.pool(JOBS_ROLE);
     for (const pool of [runtime, jobs, business]) {
       for (const sql of [
         "select * from weft.company_themes",
@@ -803,6 +805,5 @@ describe("isolation", () => {
       );
       expect(refused).toBe("42501");
     }
-    await jobs.end();
   });
 });

@@ -45,6 +45,7 @@ import { ContactIndexSettings, CustomFieldSettings } from "../contacts/custom/se
 import { HistorySection } from "../history/section";
 import { changeOwnPasswordAction, changeThresholdsAction, unlockAction } from "./actions";
 import { DiskSection, readDiskFor } from "./disk";
+import { PluginsSection, readPluginsFor } from "./plugins";
 import { PreferencesSection } from "./preferences";
 import { readStatusesFor, StatusesSection } from "./statuses";
 import { readTeamFor, TeamSection } from "./team";
@@ -246,6 +247,7 @@ export default async function SettingsPage({
   const audit = person === undefined ? false : await maySearchAuditFor(person);
   const custom = person === undefined ? null : await contactCustomSettingsFor(person);
   const appearance = person === undefined ? undefined : await readRequestAppearance();
+  const plugins = person === undefined ? null : await readPluginsFor(person);
   const language: readonly Block<MessageKey>[] = [
     {
       component: "field",
@@ -283,6 +285,15 @@ export default async function SettingsPage({
           <PasswordHint t={t} />
         )
       ) : null}
+      {plugins === null ? null : (
+        <PluginsSection
+          t={t}
+          locale={locale}
+          plugins={plugins}
+          answer={query.pluginAnswer}
+          issue={query.pluginIssue}
+        />
+      )}
       {overview === undefined ? null : (
         <LockoutSection
           t={t}

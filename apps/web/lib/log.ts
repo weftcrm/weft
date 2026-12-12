@@ -26,6 +26,8 @@ export const LOG_EVENTS = [
   "notifications.unavailable",
   "password-reset.request-unavailable",
   "password-reset.unavailable",
+  "plugins.failed",
+  "plugins.unavailable",
   "proxy.edge-unconfigured",
   "proxy.session-unchecked",
   "settings.disk-unavailable",

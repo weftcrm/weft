@@ -14,6 +14,7 @@ import { authSettings } from "../../../lib/auth";
 import { historyContext, maySearchAuditFor } from "../../../lib/history";
 import { escapeHtml, localeOf } from "../../../lib/refusal";
 import { ForbiddenError, requirePerson } from "../../../lib/visitor";
+import { historyActionLabel } from "../../history/labels";
 
 export const dynamic = "force-dynamic";
 const PATH = "/settings/audit";
@@ -39,7 +40,7 @@ function searchPage(request: NextRequest, actor: string, view?: ActorHistory, in
         : `<ul>${view.rows
             .map(
               (r) =>
-                `<li><strong>${esc(r.action)}@${r.version}</strong> · ${esc(r.kind)} · ${esc(r.target)} · ${esc(r.outcome)} · <time datetime="${esc(r.occurredAt)}">${esc(format?.format(new Date(r.occurredAt)) ?? "")}</time></li>`,
+                `<li><strong>${esc((r.kind === "plugin" ? historyActionLabel(t, r.action) : undefined) ?? `${r.action}@${r.version}`)}</strong> · ${esc(r.kind)} · ${esc(r.target)} · ${esc(r.outcome)} · <time datetime="${esc(r.occurredAt)}">${esc(format?.format(new Date(r.occurredAt)) ?? "")}</time></li>`,
             )
             .join("")}</ul>`;
   const html = `<!doctype html><html lang="${locale}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(t("history.audit.heading"))} · Weft</title><style>body{font:1rem system-ui;max-width:48rem;margin:3rem auto;padding:0 1rem}form,label{display:grid;gap:.5rem}form{max-width:28rem}input,textarea,button{font:inherit;padding:.45rem}button{justify-self:start}li{margin-block:.5rem}</style></head><body><main>

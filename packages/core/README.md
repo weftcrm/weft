@@ -63,6 +63,12 @@ The log lives in two tables (`migrations/0004_audit.sql`), both with `company_id
 
 No runtime role holds a privilege on either table. The one way in is the audit writer, `weft.record_action()`: it runs as the owner, accepts a fact only for a call the actions registered in the database (`weft_meta.actions`, which mirrors `CORE_ACTIONS`) allow, and sets every time itself. When a `failed` write meets a fact already stored under its call id, it changes nothing and returns that fact's outcome, one word, only when the stored company, action, version, actor, target and `via` all match the write; otherwise it refuses (`42501`) and the stored fact stays as it is. `weft.admit_action()` applies the same rules, writes nothing and returns nothing but a refusal. Code holding a runtime connection can still call it with such a call; within one database role the database cannot tell the dispatcher from other code, so the runtime role stays the trust boundary until people and grants (S06, S10). No grant or policy lets a Weft role change or delete a fact; the owner gave up `TRUNCATE` on both tables, and a trigger refuses a truncate even if it takes the privilege back. The app cannot read the log, so no route can list audit rows yet: the only thing it may learn is when Weft was installed, through `weft.installed_at()` (a `SECURITY DEFINER` function that forced row-level security still binds to the current company; it counts only successful installs). `recordInstallation(pool, companyId)` writes that system event as the installer.
 
+Successful `core.plugin.*` facts use the S04 receipt key `previous` for the
+identity recorded after the transition, in the order plugin ID, version,
+publisher. A restore records the version it installs. A purge identifies the
+installation it removed. History readers should treat this tuple as the
+identity attached to the event.
+
 These protections bind the Weft roles. The schema owner can still change the schema (drop the trigger, grant itself a privilege back, disable row-level security), and a superuser bypasses all of it: protecting the log against them takes a separate trust boundary, such as a copy outside this database.
 
 ## Jobs, events and effects

@@ -1686,6 +1686,25 @@ const CORE = createActionRegistry([
   ...RECORD_ACTIONS,
   ...CONTACT_CUSTOM_ACTIONS,
   ...FILE_ACTIONS,
+  // For core.plugin.* facts, the S04 previous body holds the identity recorded
+  // after the change. A restore records the version it installs.
+  ...(["disabled", "enabled", "installed", "purged", "restored", "uninstalled"] as const).map(
+    (event): ActionDef => ({
+      id: `core.plugin.${event}`,
+      version: 1,
+      target: "plugin",
+      allow: {
+        system: event === "purged" ? ["plugin_retention"] : [],
+        grant: { resource: "plugin", operation: "update", fields: ["lifecycle"] },
+      },
+      content: { keepDays: 365 },
+      undo: { kind: "none", reason: "Use the plugin lifecycle controls in Settings." },
+      async run() {
+        // The lifecycle selects its event and target together under the SQL lock.
+        throw new Error("use the plugin lifecycle entry point");
+      },
+    }),
+  ),
   ...APPEARANCE_ACTIONS,
 ]);
 

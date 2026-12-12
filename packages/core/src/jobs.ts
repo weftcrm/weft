@@ -45,6 +45,7 @@ import {
   withIndexDdlLock,
 } from "./index-build-worker.ts";
 import { sweepNotifications } from "./notifications.ts";
+import { sweepPlugins } from "./plugins.ts";
 
 const LIMIT = 100;
 const OWNER = /^[A-Za-z0-9_.:-]{1,80}$/;
@@ -342,6 +343,7 @@ export async function runOnce(
   // Old and read notifications (S24), a bounded batch in its own transaction.
   // A no-op until migration 0028 grants it.
   await sweepNotifications(pool, companyId);
+  await sweepPlugins(pool, companyId);
   // File bytes past their retention window (S23). Its own transaction, and a
   // no-op until migration 0024 is applied. One file that cannot be deleted
   // must not stop the jobs of this pass.

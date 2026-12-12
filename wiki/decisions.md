@@ -380,3 +380,54 @@ The editor previews two sample screens, Contacts and Agenda, with the result of 
 No accessibility dependency was added. `axe-core` (MPL-2.0) would pass the licence check of `apps/web` without a change to `license-policy.json`, but the rule is to prefer no new dependency, and the checks the slice needs fit in a small helper of the browser tests: contrast of rendered text against its composited background (opacity included), names of controls, focus visibility, forced colours, horizontal overflow, and the ARIA structure (required children and parents of `listbox`, `menu`, `tablist`, `radiogroup`, `list` and `tree`, ids named by `aria-controls`, `aria-labelledby`, `aria-describedby`, `aria-owns` and `aria-activedescendant`, and a combobox that says it is expanded must control a list that is shown). A probe test injects one broken example of each and checks that the helper names it. The command bar's empty answer is a status message outside the list; the list is hidden while it has no option. The fonts are the Fontsource variable builds, served by the app; their OFL notices are in `NOTICE`.
 
 Plugins get no new surface: core view blocks inherit the company theme and the viewer's colour mode, plugin views use the same declarative block contract for future rendering by the core, and nothing in this slice lets a plugin add CSS or scripts (S27 keeps that rule).
+
+## S26 Plugin lifecycle
+
+Installing a validated card enables it. A disabled installation can be enabled
+from its stored card or by replaying the same card. Remove an installation
+before changing its card. A removed card can be restored by the same plugin ID
+and publisher, including a different version. The host does not run schema
+migrations in this slice. Publisher is a self-asserted manifest identifier.
+This is a known limit until official release verification in S31. General
+signing covers third-party publisher authentication later.
+
+The database statement clock sets the 720-hour deadline. The instant exactly
+720 hours after removal is still eligible. Tests move the stored deadline to
+exercise both sides without waiting. The S04 writer supplies audit timestamps.
+Both the bounded worker sweep and a fresh install after the deadline can purge
+an expired installation. Fresh installs use a new installation ID. Purge
+cascades to owned data and cancelled intents. The audit survives with its usual
+retention. A purge during installation names the installing person and uses
+the web channel. The periodic sweep names the retention worker.
+
+S25 validates and normalizes uploaded JSON with its stable issue codes. All
+person-initiated transitions use `weft_business` and an open session. SQL
+independently checks the identity envelope and the normalized object, array
+and entry shapes in declarations consumed by S27 and S28. S25 continues to
+enforce the full semantic manifest contract. The ready Owner role holds the
+S03 management bundle. All three tables use forced tenant policies. Migration
+0032 creates the schema and bundles, and 0033 grants the entry points.
+
+The six lifecycle actions are registered in SQL and the core. The transition
+chooses the registered action under lock. A successful transition uses the
+S23 team-effect receipt and the S04 writer, with the identity in
+`previous: [plugin ID, version, publisher]`. The tuple holds the identity
+recorded after the transition. A restore records the version it installs.
+A refused request by a proved person opens a private failure-only attempt and
+writes one failed fact without an audit body. The caller cannot supply the attempt or its actor, outcome,
+body or time. A denied caller receives a refusal independent of whether the
+plugin exists. Its failed fact uses an opaque target. Invalid manifests are
+refused before the lifecycle runs. A replay that changes nothing creates no
+fact.
+
+The active declaration lookup is the seam for S27 slot rendering and S28
+action and event access. `plugin_data_put`, `plugin_search` and
+`plugin_job_queue` are seams for S27–S29 with no production caller yet.
+Search stays behind the management right until the grants slice. The worker
+can queue an intent while the job is declared and its installation is enabled.
+Disable and remove cancel queued intents under the same row lock as enqueue.
+S29 can add execution.
+
+The PostgreSQL 19 lockout regression was in the product read. The SQL join
+could skip the session check when no current account lock matched. Migration
+0031 proves the session before scanning locks, including on an empty scan.

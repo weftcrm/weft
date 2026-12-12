@@ -31,7 +31,9 @@ export interface TestDatabase {
   urlFor(role: WeftRole): string;
   /** Opens a connected client as `role` (or as the admin); `drop()` closes it. */
   connect(role: WeftRole | "admin"): Promise<pg.Client>;
-  /** Closes every client opened by `connect()` and drops the database. */
+  /** Opens a test pool whose connections drop() waits to close. */
+  pool(role: WeftRole): pg.Pool;
+  /** Closes every test pool and client, then drops the database. */
   drop(): Promise<void>;
 }
 
@@ -65,6 +67,7 @@ export async function createTestDatabase(
   }
 
   const clients: pg.Client[] = [];
+  const pools: { pool: pg.Pool; connections: Set<Promise<void>> }[] = [];
   const database: TestDatabase = {
     name,
     adminUrl: withDatabase(adminUrl(), name),
@@ -81,7 +84,26 @@ export async function createTestDatabase(
       clients.push(client);
       return client;
     },
+    pool(role) {
+      const pool = new pg.Pool({ connectionString: database.urlFor(role) });
+      const connections = new Set<Promise<void>>();
+      pool.on("connect", (client) => {
+        const closed = new Promise<void>((resolve) => client.once("end", resolve));
+        connections.add(closed);
+        void closed.then(() => connections.delete(closed));
+      });
+      pools.push({ pool, connections });
+      return pool;
+    },
     async drop() {
+      await Promise.all(
+        pools.splice(0).map(async ({ pool, connections }) => {
+          await pool.end();
+          // pg resolves Pool.end() after removing clients from the pool. Their
+          // sockets can still be closing. Wait before FORCE can terminate them.
+          await Promise.all(connections);
+        }),
+      );
       await Promise.all(clients.splice(0).map((client) => client.end().catch(() => undefined)));
       const dropper = new pg.Client({ connectionString: adminUrl() });
       await dropper.connect();
