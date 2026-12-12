@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { chmod, chown, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   cleanContainer,
   containerOptions,
@@ -24,7 +24,7 @@ const evidence = process.argv[4];
 const limits = evidence ? TARGET_LIMITS : DEFAULT_LIMITS;
 assert.ok(image && /^sha256:[0-9a-f]{64}$/.test(image));
 assert.ok(node);
-const root = await mkdtemp("/run/weft-barrier-settings-");
+const root = await mkdtemp(join(evidence ? dirname(evidence) : "/run", "weft-barrier-settings-"));
 const file = join(root, "fixture.mjs");
 await writeFile(file, "// The trusted bootstrap never imports this control.\n");
 

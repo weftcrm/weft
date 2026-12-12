@@ -59,7 +59,7 @@ export async function startTargetSupervisor(config: {
   if (!isAbsolute(config.artefactStore)) throw new RunnerError("invalid_artefact");
   const { image, limits } = await requireTargetBarrier(config.releaseRoot);
   return openSupervisor(
-    { ...config, mode: "ci", image, limits },
+    { artefactStore: config.artefactStore, image, limits },
     connectLauncher,
     LAUNCHER_TIMEOUT_MS,
   );
@@ -72,7 +72,7 @@ function armDeadline(socket: Socket, milliseconds: number) {
 
 /** Transport seam used by the engineering entry point and the supervisor tests. */
 export async function openSupervisor(
-  config: EngineeringRunnerConfig,
+  config: Omit<EngineeringRunnerConfig, "mode">,
   connect: (request: LaunchRequest) => Socket,
   launcherTimeoutMs: number,
 ) {

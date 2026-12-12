@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { execFile, spawn } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
-import { arch, release } from "node:os";
 import { promisify } from "node:util";
 import {
   type BarrierReport,
-  type HostFacts,
   reportSummary,
   runnerFingerprint,
   sealReport,
 } from "../../src/plugin-runner/gate.ts";
+import { readHostFacts } from "../../src/plugin-runner/host.ts";
 import { DOCKER, DOCKER_HOST, ENV } from "../../src/plugin-runner/linux.ts";
 import { TARGET_BASE, TARGET_DEADLINES } from "../../src/plugin-runner/target-profile.ts";
 
@@ -24,39 +23,6 @@ const controls = "weft-plugin-barrier-net";
 
 async function docker(args: readonly string[]) {
   return (await exec(DOCKER, [...DOCKER_HOST, ...args], limits)).stdout.trim();
-}
-
-async function facts(): Promise<HostFacts> {
-  const version = (value: string) =>
-    /\b[0-9]+\.[0-9]+(?:\.[0-9]+)?\b/.exec(value)?.[0] ?? "unavailable";
-  const sysctl = async (path: string) => {
-    const value = (await readFile(`/proc/sys/kernel/${path}`, "utf8").catch(() => "")).trim();
-    return /^[0-3]$/.test(value) ? value : "unavailable";
-  };
-  const os = /^PRETTY_NAME="([a-zA-Z0-9 .()]+)"$/m.exec(await readFile("/etc/os-release", "utf8"));
-  const info = JSON.parse(await docker(["info", "--format", "{{json .}}"]));
-  const security: string[] = info.SecurityOptions ?? [];
-  const available = (await readFile("/sys/fs/cgroup/cgroup.controllers", "utf8")).trim().split(" ");
-  return {
-    os: os?.[1] ?? "Linux",
-    kernel: version(release()),
-    arch: arch(),
-    docker: version(info.ServerVersion ?? ""),
-    compose: version(await docker(["compose", "version", "--short"])),
-    cgroup:
-      info.CgroupVersion === "2" && info.CgroupDriver === "systemd" ? "v2 systemd" : "unsupported",
-    controllers:
-      ["cpu", "memory", "pids"].filter((entry) => available.includes(entry)).join(" ") ||
-      "unavailable",
-    apparmor: security.includes("name=apparmor") ? "enabled" : "unavailable",
-    seccomp: security.includes("name=seccomp,profile=builtin") ? "builtin" : "unsupported",
-    noNewPrivileges: security.includes("name=no-new-privileges")
-      ? "daemon default"
-      : "per container",
-    yama: await sysctl("yama/ptrace_scope"),
-    unprivilegedUserns: await sysctl("apparmor_restrict_unprivileged_userns"),
-    node: version(process.version),
-  };
 }
 
 async function run(image: string, brokerUid: number) {
@@ -180,7 +146,7 @@ switch (mode) {
     break;
   }
   case "facts":
-    console.log(JSON.stringify(await facts()));
+    console.log(JSON.stringify(await readHostFacts()));
     break;
   case "run":
     if (!first || !second) throw new Error("missing_suite_configuration");

@@ -23,7 +23,9 @@ async function optional(path: string) {
     throw error;
   }
 }
-const [bytes, summary] = await Promise.all([optional(TARGET_REPORT), optional(TARGET_SUMMARY)]);
+const reportPath = ci ? "packages/core/.test-results/native-barrier/target.json" : TARGET_REPORT;
+const summaryPath = ci ? "packages/core/.test-results/native-barrier/target.md" : TARGET_SUMMARY;
+const [bytes, summary] = await Promise.all([optional(reportPath), optional(summaryPath)]);
 if (!bytes) {
   assert.ok(!ci && summary === undefined, "barrier report pair is incomplete");
 } else {

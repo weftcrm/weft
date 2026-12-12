@@ -191,7 +191,7 @@ the same command with `--ci` and removes its candidate image.
 The command writes `packages/core/barrier/target.json` and `target.md`.
 Commit both generated files together in a PR on top of the measured commit.
 Keep the review and CI checks on that PR. A failed, missing, stale or
-modified report leaves coded plugins off and shows the reason under Settings
-> Plugins. CI evidence alone cannot open the target gate. Declarative
+modified report leaves coded plugins off and shows the reason in the Plugins
+section of Settings. CI evidence alone cannot open the target gate. Declarative
 plugins remain available. No connector or user-facing coded plugin is
 installed by this command.

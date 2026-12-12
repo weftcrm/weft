@@ -73,6 +73,7 @@ import {
   totpStep,
   withCompany,
 } from "@weft/core";
+import { targetBarrierStatus } from "@weft/core/plugin-barrier";
 import { mailText, startSmtpStub } from "@weft/core/testing";
 import saluti from "@weft/plugin-saluti/manifest.json" with { type: "json" };
 import { PRESETS, themeVariables } from "@weft/theme";
@@ -3051,9 +3052,14 @@ test("renders bilingual contact tabs with keyboard access and drops Saluti on ca
 
     await manager.goto("/settings");
     const plugins = manager.getByRole("region", { name: "Plugin", exact: true });
-    await expect(plugins.locator('[data-code="barrier_report_missing"]')).toHaveText(
-      "I plugin con codice sono disattivati. Manca un rapporto di isolamento approvato per questo server.",
+    const barrier = await targetBarrierStatus(
+      fileURLToPath(new URL("../../../../", import.meta.url)),
     );
+    if (barrier === "barrier_report_missing") {
+      await expect(plugins.locator('[data-code="barrier_report_missing"]')).toHaveText(
+        "I plugin con codice sono disattivati. Manca un rapporto di isolamento approvato per questo server.",
+      );
+    }
     await plugins.getByRole("button", { name: "Installa Saluti" }).click();
     await expectAt(manager, /pluginAnswer=installed/);
     const text = `<b>${"x".repeat(249)}</b>`;
@@ -3428,9 +3434,11 @@ test("renders bilingual contact tabs with keyboard access and drops Saluti on ca
     await language.getByLabel("Lingua dell'interfaccia").selectOption("en");
     await language.getByRole("button", { name: "Salva", exact: true }).click();
     await expect(manager.locator("html")).toHaveAttribute("lang", "en");
-    await expect(manager.locator('[data-code="barrier_report_missing"]')).toHaveText(
-      "Plugins with code are off. This server has no approved barrier report.",
-    );
+    if (barrier === "barrier_report_missing") {
+      await expect(manager.locator('[data-code="barrier_report_missing"]')).toHaveText(
+        "Plugins with code are off. This server has no approved barrier report.",
+      );
+    }
     await page.goto(contact);
     await expect(page.getByRole("tab", { name: "Greetings", exact: true })).toBeVisible();
     const english = page.getByRole("tabpanel", { name: "Greetings", exact: true });

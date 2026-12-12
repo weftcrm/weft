@@ -259,12 +259,17 @@ systemd-run --quiet --wait --pipe --collect --unit="$unit" \
   --property=Type=exec --property=RuntimeMaxSec=540s --property=TimeoutStopSec=45s \
   --property="ExecStopPost=/bin/bash $native_script --cleanup" \
   /bin/bash "$native_script" --suite || status=$?
+output="$repo/packages/core/barrier"
+if [ "$environment" = ci ]; then
+  output="$repo/packages/core/.test-results/native-barrier"
+  install -d -m 755 -o "$(stat -c %u "$repo")" -g "$(stat -c %g "$repo")" "$output"
+fi
 if [ -f "$stage/target.json" ] && [ -f "$stage/target.md" ]; then
-  install -m 644 -o "$(stat -c %u "$repo")" -g "$(stat -c %g "$repo")" "$stage/target.json" "$repo/packages/core/barrier/target.json"
-  install -m 644 -o "$(stat -c %u "$repo")" -g "$(stat -c %g "$repo")" "$stage/target.md" "$repo/packages/core/barrier/target.md"
+  install -m 644 -o "$(stat -c %u "$repo")" -g "$(stat -c %g "$repo")" "$stage/target.json" "$output/target.json"
+  install -m 644 -o "$(stat -c %u "$repo")" -g "$(stat -c %g "$repo")" "$stage/target.md" "$output/target.md"
 else
   status=1
 fi
 rm -rf -- "$stage"
 [ "$status" = 0 ] || fail native_barrier_failed
-printf '%s\n' 'weft barrier: evidence written to packages/core/barrier/target.json and target.md'
+printf '%s\n' 'weft barrier: evidence written'

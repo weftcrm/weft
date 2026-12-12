@@ -8,7 +8,7 @@ import {
   type PluginInstallation,
   pluginNeedsReleaseRestore,
 } from "@weft/core";
-import { targetBarrierStatus } from "@weft/core/plugin-barrier";
+import { type BarrierCode, targetBarrierStatus } from "@weft/core/plugin-barrier";
 import { formatManifestIssue, isManifestErrorCode } from "@weft/plugin-manifest";
 import type { Locale } from "../../i18n/locale";
 import type { Translate } from "../../i18n/translate";
@@ -26,7 +26,11 @@ export async function readPluginsFor(person: PersonActor) {
   try {
     const plugins = await listPlugins(pool, companyId, person);
     if (plugins === null) return null;
-    return { plugins, failures: await listPluginIntegrityFailures(pool, companyId, person) };
+    const [failures, barrier] = await Promise.all([
+      listPluginIntegrityFailures(pool, companyId, person),
+      targetBarrierStatus(resolve(process.cwd(), "../..")),
+    ]);
+    return { plugins, failures, barrier };
   } catch (error) {
     logEvent("plugins.unavailable", error);
     return null;
@@ -50,11 +54,12 @@ function SalutiButton({ t, label }: { t: Translate; label: "install" | "restore"
   );
 }
 
-export async function PluginsSection({
+export function PluginsSection({
   t,
   locale,
   plugins,
   failures,
+  barrier,
   answer,
   issue,
 }: {
@@ -62,6 +67,7 @@ export async function PluginsSection({
   locale: Locale;
   plugins: readonly PluginInstallation[];
   failures: readonly string[];
+  barrier: BarrierCode;
   answer: unknown;
   issue: unknown;
 }) {
@@ -75,7 +81,6 @@ export async function PluginsSection({
     timeZone: "UTC",
   });
   const hasSaluti = plugins.some((plugin) => plugin.plugin_id === SALUTI.id);
-  const barrier = await targetBarrierStatus(resolve(process.cwd(), "../.."));
   return (
     <section className="room__section" aria-labelledby="settings-plugins">
       <h2 className="room__heading" id="settings-plugins">

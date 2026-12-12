@@ -69,6 +69,22 @@ export interface HostFacts {
   readonly node: string;
 }
 
+const hostFactNames: readonly (keyof HostFacts)[] = [
+  "os",
+  "kernel",
+  "arch",
+  "docker",
+  "compose",
+  "cgroup",
+  "controllers",
+  "apparmor",
+  "seccomp",
+  "noNewPrivileges",
+  "yama",
+  "unprivilegedUserns",
+  "node",
+];
+
 export interface BarrierReport {
   readonly schema: 1;
   readonly environment: "target" | "ci";
@@ -129,8 +145,9 @@ export function openReport(bytes: Buffer): BarrierReport {
       report.brokerUid < 1000 ||
       report.brokerUid + 5 >= 65534 ||
       !equalNumbers(report.deadlines, TARGET_DEADLINES) ||
-      !Object.values(report.host).every(
-        (value) => typeof value === "string" && safeFact.test(value),
+      Object.keys(report.host).length !== hostFactNames.length ||
+      !hostFactNames.every(
+        (key) => typeof report.host[key] === "string" && safeFact.test(report.host[key]),
       ) ||
       !Object.entries(report.results).every(
         ([key, value]) => safeFact.test(key) && typeof value === "string" && safeFact.test(value),

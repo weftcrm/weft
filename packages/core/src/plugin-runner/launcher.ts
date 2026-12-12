@@ -10,6 +10,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { RunnerError } from "./errors.ts";
 import { requireTargetBarrier } from "./gate.ts";
+import { readHostFacts } from "./host.ts";
 import {
   configuredLimits,
   LAUNCHER_SOCKET,
@@ -58,8 +59,16 @@ if (
 await verifyLauncherNode(process.execPath);
 const brokerUids = await reservedBrokerUids(Number(firstBrokerUid));
 const target = mode === "target" ? await requireTargetBarrier(imageOrRelease) : undefined;
-if (target && target.brokerUid !== Number(firstBrokerUid))
-  throw new RunnerError("barrier_report_mismatch");
+if (target) {
+  const host = await readHostFacts().catch(() => undefined);
+  if (
+    !host ||
+    target.brokerUid !== Number(firstBrokerUid) ||
+    Object.entries(host).some(([key, value]) => target.host[key as keyof typeof host] !== value)
+  ) {
+    throw new RunnerError("barrier_report_mismatch");
+  }
+}
 const runtime = {
   store,
   image: target?.image ?? imageOrRelease,
