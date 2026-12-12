@@ -13,6 +13,7 @@ import {
   isContactStatusDirection,
   isContactStatusType,
   type NewContactStatus,
+  statusHue,
   statusLabel,
 } from "@weft/core";
 import type { Translate } from "../i18n/translate";
@@ -88,9 +89,13 @@ export function statusOptions(
   }));
 }
 
-/** The class of the badge of a status, by its colour. */
-export function badgeClass(colour: ContactStatusColour): string {
-  return `badge badge--${colour}`;
+/**
+ * The class of the badge of a status, by its colour. A key of the palette
+ * before S24b (grey, orange), which a row may still hold while migration 0030
+ * runs, is drawn in its new hue (gray, amber).
+ */
+export function badgeClass(colour: string): string {
+  return `badge badge--${statusHue(colour) ?? "gray"}`;
 }
 
 /** The contact and the status a form of a contact's page names; or "status" or "failed". */

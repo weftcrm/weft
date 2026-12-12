@@ -70,6 +70,8 @@ import {
   withCompany,
 } from "@weft/core";
 import { mailText, startSmtpStub } from "@weft/core/testing";
+import { PRESETS, themeVariables } from "@weft/theme";
+import { expectAccessible, expectVisibleFocus } from "./a11y";
 import { expectAt, expectNoPageErrors, pageErrors } from "./safe-expect";
 import { maskSecrets, nothingMasked, secretsInBrowser } from "./secrets";
 
@@ -2135,6 +2137,311 @@ test.describe("contacts in a real browser", () => {
       ).toBeVisible();
     } finally {
       await marco.close();
+      await luca.close();
+    }
+  });
+});
+
+// The demo of S24b, after the demos above: Marco, Giulia (sales, Milano, with
+// the code of an app) and Luca (sales, Torino) exist, and Anna is on Giulia's
+// list. Only a role that updates the company theme changes it: the ready owner
+// role. Marco gives Giulia that role too; she applies the ready theme "Caldo"
+// from Settings → Company appearance, and Luca, in his own session, sees it at
+// his next page. A colour that fails the contrast check cannot be applied: the
+// editor keeps Apply off, and the server refuses it when the form is sent
+// anyway. Luca switches his own colours to dark; nobody else's change.
+test.describe("appearance in a real browser", () => {
+  test.use({ locale: "it-IT" });
+
+  /** The value of a token on the root element, as the browser computes it. */
+  const token = (page: Page, name: string) =>
+    page.evaluate(
+      (property) => getComputedStyle(document.documentElement).getPropertyValue(property).trim(),
+      name,
+    );
+
+  test("demo: Giulia applies Caldo and Luca's session sees it; a colour that fails the contrast check cannot be applied", async ({
+    browser,
+    baseURL,
+  }) => {
+    test.setTimeout(180_000);
+    const marco = await ownerContext(browser, baseURL);
+    const giulia = await browser.newContext({ baseURL: baseURL ?? ORIGIN, locale: "it-IT" });
+    const luca = await browser.newContext({ baseURL: baseURL ?? ORIGIN, locale: "it-IT" });
+    try {
+      // Before: Weft's default, Indigo, for everyone; Luca may not change it.
+      const lucaPage = await luca.newPage();
+      const lucaErrors = pageErrors(lucaPage);
+      await signInAs(lucaPage, LUCA, people.Luca);
+      await expectAt(lucaPage, /\/$/);
+      expect(await token(lucaPage, "--accent-default")).toBe("#4f5bd5");
+      await lucaPage.goto("/settings/appearance");
+      await expect(
+        lucaPage.getByText("L'aspetto dell'azienda lo sceglie una persona il cui ruolo"),
+      ).toBeVisible();
+      await expect(lucaPage.getByRole("button", { name: "Applica…" })).toHaveCount(0);
+
+      // Marco gives Giulia the owner role as well.
+      const marcoPage = await marco.newPage();
+      await marcoPage.goto("/settings");
+      const team = marcoPage.locator("section", {
+        has: marcoPage.getByRole("heading", { name: "Squadra" }),
+      });
+      const person = team.locator("li[data-person]").filter({ hasText: "Giulia" });
+      await person.getByLabel("Titolare", { exact: true }).check();
+      await person.getByRole("button", { name: "Salva i ruoli" }).click();
+      await expectAt(marcoPage, /\/settings\?done=roles(#team)?$/);
+
+      const page = await giulia.newPage();
+      const errors = pageErrors(page);
+      await signInGiulia(page);
+      await page.goto("/settings");
+      await page.getByRole("link", { name: "Aspetto dell'azienda" }).click();
+      await expectAt(page, /\/settings\/appearance$/);
+      await expect(
+        page.getByRole("heading", { name: "Aspetto dell'azienda", level: 1 }),
+      ).toBeVisible();
+      await expectAccessible(page, "the theme editor, light");
+
+      // The ready theme Caldo, previewed only on the editor's own element.
+      await page.getByRole("button", { name: "Caldo" }).click();
+      await expect(page.getByRole("button", { name: "Caldo" })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+      const preview = page.locator('[data-theme="preview"]');
+      await expect(preview).toHaveAttribute("style", /--radius-base:\s*10px/);
+      expect(await token(page, "--accent-default")).toBe("#4f5bd5");
+      await expect(
+        page.getByRole("status").filter({ hasText: "Modifiche non applicate: 4" }),
+      ).toBeVisible();
+
+      // The confirmation: old → new, the check, who sees it.
+      await page.getByRole("button", { name: "Applica…" }).click();
+      const confirm = page.getByRole("dialog", { name: "Applicare il nuovo aspetto?" });
+      await expect(confirm).toBeVisible();
+      await expect(confirm).toContainText(
+        "Colore delle azioni: #4F5BD5 · Automatico → #B4532A · Automatico",
+      );
+      await expect(confirm).toContainText("Carattere: Inter → Nunito");
+      await expect(confirm).toContainText("Angoli: 6 px → 10 px");
+      await expect(confirm).toContainText("ogni coppia passa");
+      await confirm.getByRole("button", { name: "Applica a tutti" }).click();
+      await expectAt(page, /\/settings\/appearance\?theme=applied$/);
+      await expect(
+        page.getByRole("status").filter({ hasText: "Il nuovo aspetto è applicato per tutti." }),
+      ).toBeVisible();
+      const warm = themeVariables(PRESETS.warm);
+      expect(await token(page, "--accent-default")).toBe(warm["--theme-default-light"]);
+      // The change is in the history, with Giulia's name, and can be undone there.
+      const history = page.getByRole("region", { name: "Cronologia della scheda" });
+      await expect(history.getByTestId("history-entries").locator("li").first()).toContainText(
+        "Aspetto dell'azienda cambiato · Giulia",
+      );
+
+      // Luca's own session sees it at his next page: colour, corners, font.
+      await lucaPage.goto("/contacts");
+      expect(await token(lucaPage, "--accent-default")).toBe(warm["--theme-default-light"]);
+      expect(await token(lucaPage, "--radius-sm")).toBe("10px");
+      expect(await lucaPage.evaluate(() => getComputedStyle(document.body).fontFamily)).toContain(
+        "Nunito",
+      );
+
+      // A yellow that fails the contrast check: the warning and its proposals; Apply stays off.
+      await page.locator("summary", { hasText: "Colore delle azioni" }).click();
+      const hex = page.getByLabel("Codice del colore");
+      await hex.fill("#FFD60A");
+      const warning = page.getByTestId("contrast-warning");
+      await expect(warning).toBeVisible();
+      await expect(warning).toContainText("Questo colore non è abbastanza leggibile.");
+      await expect(warning.getByRole("button", { name: /^Usa #/ }).first()).toBeVisible();
+      await expect(page.getByRole("button", { name: "Applica…" })).toBeDisabled();
+      await page.keyboard.press("ControlOrMeta+Enter");
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+
+      // Sent anyway, the server refuses it with the same rule, and nothing changes.
+      await page.evaluate(() => {
+        const accent = document.querySelector<HTMLInputElement>('dialog form input[name="accent"]');
+        const dialog = accent?.closest("dialog");
+        for (const button of dialog?.querySelectorAll("button") ?? []) button.disabled = false;
+        dialog?.showModal();
+      });
+      await page.getByRole("dialog").getByRole("button", { name: "Applica a tutti" }).click();
+      await expectAt(page, /\/settings\/appearance\?theme=contrast$/);
+      await expect(
+        page.getByRole("alert").filter({ hasText: "non passa il controllo del contrasto" }),
+      ).toBeVisible();
+      await lucaPage.reload();
+      expect(await token(lucaPage, "--accent-default")).toBe(warm["--theme-default-light"]);
+
+      // A proposal passes: the editor offers Apply again.
+      await page.locator("summary", { hasText: "Colore delle azioni" }).click();
+      await page.getByLabel("Codice del colore").fill("#FFD60A");
+      await page
+        .getByTestId("contrast-warning")
+        .getByRole("button", { name: /^Usa #/ })
+        .first()
+        .click();
+      await expect(page.getByTestId("contrast-warning")).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Applica…" })).toBeEnabled();
+
+      expectNoPageErrors(errors);
+      expectNoPageErrors(lucaErrors);
+    } finally {
+      await giulia.close();
+      await luca.close();
+      await marco.close();
+    }
+  });
+
+  test("demo: Luca switches to dark: his pages are dark from the first paint, the others' are not", async ({
+    browser,
+    baseURL,
+  }) => {
+    test.setTimeout(120_000);
+    const luca = await browser.newContext({ baseURL: baseURL ?? ORIGIN, locale: "it-IT" });
+    const marco = await ownerContext(browser, baseURL);
+    try {
+      const page = await luca.newPage();
+      const errors = pageErrors(page);
+      await signInAs(page, LUCA, people.Luca);
+      await expectAt(page, /\/$/);
+      // System by default: the browser's light scheme, then its dark one, at once.
+      await expect(page.locator("html")).toHaveAttribute("data-mode", "light");
+      await page.emulateMedia({ colorScheme: "dark" });
+      await expect(page.locator("html")).toHaveAttribute("data-mode", "dark");
+      await page.emulateMedia({ colorScheme: "light" });
+
+      await page.goto("/settings");
+      const preferences = page.getByRole("region", { name: "Colori e tastiera" });
+      await preferences.getByLabel("Scuro").check();
+      await preferences.getByRole("button", { name: "Salva le preferenze" }).click();
+      await expectAt(page, /\/settings\?preferences=saved#settings-preferences$/);
+      await expect(
+        page.getByRole("status").filter({ hasText: "Preferenze salvate." }),
+      ).toBeVisible();
+      await expect(page.locator("html")).toHaveAttribute("data-mode", "dark");
+      // The server writes it: dark before any script runs, so no light flash.
+      const html = await (await page.request.get("/contacts")).text();
+      expect(html).toMatch(/<html[^>]* data-mode="dark"/);
+      // His choice wins over the system's.
+      await page.goto("/contacts");
+      await expect(page.locator("html")).toHaveAttribute("data-mode", "dark");
+      expect(await token(page, "--bg-surface")).toBe("#16161a");
+
+      // Marco's pages keep his own choice (the system's, light here).
+      const marcoPage = await marco.newPage();
+      await marcoPage.goto("/contacts");
+      await expect(marcoPage.locator("html")).toHaveAttribute("data-mode", "light");
+      expectNoPageErrors(errors);
+    } finally {
+      await luca.close();
+      await marco.close();
+    }
+  });
+
+  test("single-key shortcuts work outside text fields and only while on; ⌘K stays on", async ({
+    browser,
+    baseURL,
+  }) => {
+    test.setTimeout(120_000);
+    const luca = await browser.newContext({ baseURL: baseURL ?? ORIGIN, locale: "it-IT" });
+    try {
+      const page = await luca.newPage();
+      const errors = pageErrors(page);
+      await signInAs(page, LUCA, people.Luca);
+      await expectAt(page, /\/$/);
+      await page.keyboard.press("g");
+      await page.keyboard.press("c");
+      await expectAt(page, /\/contacts$/);
+      // In a text field the keys are typed, not shortcuts.
+      const search = page.locator("form.contacts__filters input").first();
+      await search.focus();
+      await page.keyboard.type("gc");
+      await expect(search).toHaveValue("gc");
+      await expectAt(page, /\/contacts$/);
+      await search.fill("");
+      await page.locator("body").click({ position: { x: 1, y: 1 } });
+      await page.keyboard.press("?");
+      await expect(page.getByRole("dialog", { name: "Scorciatoie da tastiera" })).toBeVisible();
+      await page.keyboard.press("Escape");
+
+      // Off in his preferences: letters do nothing, the command bar still opens.
+      await page.goto("/settings");
+      const preferences = page.getByRole("region", { name: "Colori e tastiera" });
+      await preferences.getByLabel("Scorciatoie a un tasto").uncheck();
+      await preferences.getByRole("button", { name: "Salva le preferenze" }).click();
+      await expectAt(page, /\/settings\?preferences=saved#settings-preferences$/);
+      await expect(page.locator("html")).toHaveAttribute("data-shortcuts", "off");
+      await page.locator("body").click({ position: { x: 1, y: 1 } });
+      await page.keyboard.press("g");
+      await page.keyboard.press("a");
+      await page.waitForTimeout(500);
+      await expectAt(page, /\/settings\?preferences=saved#settings-preferences$/);
+      await page.keyboard.press("ControlOrMeta+k");
+      const bar = page.getByRole("dialog", { name: "Cerca o salta" });
+      await expect(bar).toBeVisible();
+      await bar.getByRole("combobox").fill("agenda");
+      await page.keyboard.press("Enter");
+      await expectAt(page, /\/agenda$/);
+
+      // On again, for the people after him.
+      await page.goto("/settings");
+      await preferences.getByLabel("Scorciatoie a un tasto").check();
+      await preferences.getByRole("button", { name: "Salva le preferenze" }).click();
+      await expectAt(page, /\/settings\?preferences=saved#settings-preferences$/);
+      expectNoPageErrors(errors);
+    } finally {
+      await luca.close();
+    }
+  });
+
+  test("the main pages pass the accessibility checks in light and dark, with visible focus in forced colours too", async ({
+    browser,
+    baseURL,
+  }) => {
+    test.setTimeout(180_000);
+    const giulia = await browser.newContext({ baseURL: baseURL ?? ORIGIN, locale: "it-IT" });
+    const luca = await browser.newContext({ baseURL: baseURL ?? ORIGIN, locale: "it-IT" });
+    try {
+      const light = await giulia.newPage();
+      await signInGiulia(light);
+      const dark = await luca.newPage();
+      await signInAs(dark, LUCA, people.Luca);
+      await expectAt(dark, /\/$/);
+      await expect(dark.locator("html")).toHaveAttribute("data-mode", "dark");
+      for (const [page, mode] of [
+        [light, "light"],
+        [dark, "dark"],
+      ] as const) {
+        for (const path of ["/", "/contacts", "/agenda", "/settings", "/notifications"]) {
+          await page.goto(path);
+          await expectAccessible(page, `${path} (${mode})`);
+        }
+        await page.goto("/contacts");
+        const anna = page.getByRole("link", { name: /^Anna/ }).first();
+        if ((await anna.count()) > 0) {
+          await anna.click();
+          await expectAt(page, CONTACT_PAGE);
+          await expectAccessible(page, `a contact's page (${mode})`);
+        }
+        await page.goto("/contacts");
+        await expectVisibleFocus(page, `contacts (${mode})`);
+        await page.emulateMedia({ forcedColors: "active" });
+        await expectVisibleFocus(page, `contacts in forced colours (${mode})`);
+        await page.emulateMedia({ forcedColors: "none" });
+        // The phone layout: one column at 390 px, nothing wider than the screen.
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.goto("/contacts");
+        expect(
+          await page.evaluate(() => document.documentElement.scrollWidth),
+          `contacts at 390 px (${mode})`,
+        ).toBeLessThanOrEqual(390);
+        await expectAccessible(page, `contacts at 390 px (${mode})`);
+        await page.setViewportSize({ width: 1280, height: 800 });
+      }
+    } finally {
+      await giulia.close();
       await luca.close();
     }
   });

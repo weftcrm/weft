@@ -208,7 +208,7 @@ export function StatusesSection({
         <Select
           name="colour"
           label={t("settings.statuses.colour")}
-          defaultValue="grey"
+          defaultValue="gray"
           options={colourOptions(t)}
         />
         <button type="submit" className="button button--primary">

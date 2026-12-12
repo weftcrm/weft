@@ -26,6 +26,7 @@ const LABELS = {
   "core.contact_status.created": "history.action.statusCreated",
   "core.contact_status.changed": "history.action.statusEdited",
   "core.contact_status.moved": "history.action.statusMoved",
+  "core.company_theme.changed": "history.action.themeChanged",
   "core.record_type.defined": "records.history.defined",
   "core.record_type.versioned": "records.history.versioned",
   "core.record.created": "records.history.created",

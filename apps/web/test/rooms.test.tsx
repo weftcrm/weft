@@ -12,7 +12,10 @@ import { resetFakeRequest } from "./fake-request";
 
 vi.mock("next/headers", () => import("./fake-request"));
 const navigation = vi.hoisted(() => ({ pathname: "/" }));
-vi.mock("next/navigation", () => ({ usePathname: () => navigation.pathname }));
+vi.mock("next/navigation", () => ({
+  usePathname: () => navigation.pathname,
+  useRouter: () => ({ push: () => undefined }),
+}));
 
 const LANGUAGES = [
   {
@@ -57,11 +60,17 @@ describe.each(LANGUAGES)("the app in $language", (expected) => {
 
   it("renders the shell with the main menu", async () => {
     const html = await render(RootLayout({ children: <p>page</p> }));
-    expect(html).toMatch(new RegExp(`^<html lang="${expected.locale}">`));
+    // Without a session: Weft's default appearance, the mode left to the system (S24b).
+    expect(html).toMatch(
+      new RegExp(
+        `^<html lang="${expected.locale}" data-mode-choice="system" data-theme="company" data-shortcuts="on" style="--theme-default-light:#4f5bd5;`,
+      ),
+    );
+    expect(html).not.toMatch(/^<html[^>]* data-mode="/);
     expect(html).toContain(`<nav class="shell__nav" aria-label="${expected.menuName}">`);
     expect(html).toContain(`<a class="shell__skip" href="#content">${expected.skip}</a>`);
     const links = [
-      ...html.matchAll(/<a class="shell__link"[^>]*href="([^"]+)"[^>]*>([^<]+)<\/a>/g),
+      ...html.matchAll(/<a class="shell__link"[^>]*href="([^"]+)"[^>]*><span>([^<]+)<\/span>/g),
     ];
     expect(links.map(([, href, label]) => [href, label])).toEqual([
       ["/contacts", expected.menu[0]],
@@ -74,7 +83,9 @@ describe.each(LANGUAGES)("the app in $language", (expected) => {
   it("marks the current section in the menu", async () => {
     navigation.pathname = "/settings";
     const html = await render(RootLayout({ children: null }));
-    const current = [...html.matchAll(/<a class="shell__link" aria-current="page"[^>]*>([^<]+)</g)];
+    const current = [
+      ...html.matchAll(/<a class="shell__link" aria-current="page"[^>]*><span>([^<]+)</g),
+    ];
     expect(current.map(([, label]) => label)).toEqual([expected.menu[2]]);
   });
 
@@ -145,7 +156,7 @@ describe("the interface language", () => {
   it("follows the choice made in Settings over the browser", async () => {
     resetFakeRequest({ cookie: "en", acceptLanguage: "it-IT,it;q=0.9" });
     const html = await render(RootLayout({ children: await ContactsPage() }));
-    expect(html).toMatch(/^<html lang="en">/);
+    expect(html).toMatch(/^<html lang="en" /);
     expect(html).toContain("No contacts yet.");
   });
 });
