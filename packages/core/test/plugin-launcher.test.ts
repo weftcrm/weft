@@ -196,6 +196,31 @@ it("times out a silent launcher handshake", async () => {
   }
 });
 
+it("refuses a partial broker frame at launcher close and at EOF", async () => {
+  const partial = brokerPacket(
+    Buffer.concat([wire({ type: "end", outcome: "complete" }), Buffer.from('{"id":')]),
+  );
+  const fake = await fakeLauncher([
+    leased,
+    (socket) => {
+      socket.write(partial);
+      closed(socket);
+    },
+    (socket) => socket.end(partial),
+  ]);
+  try {
+    const supervisor = await openSupervisor(config, fake.connect, 1_000);
+    try {
+      await expect(supervisor.run(work)).resolves.toBe("protocol");
+      await expect(supervisor.run(work)).resolves.toBe("protocol");
+    } finally {
+      await supervisor.close();
+    }
+  } finally {
+    await fake.close();
+  }
+});
+
 it("times out a missing launcher close and releases the installation slot", async () => {
   const fake = await fakeLauncher([
     leased,

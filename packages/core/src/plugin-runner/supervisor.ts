@@ -142,10 +142,9 @@ export async function openSupervisor(
           if (message.type !== "closed" || typeof message.outcome !== "string") {
             throw new RunnerError("protocol");
           }
-          if (message.outcome === "cleanup_failed") {
-            unhealthy = true;
-            return message.outcome;
-          }
+          if (message.outcome === "cleanup_failed") unhealthy = true;
+          broker.finish();
+          if (message.outcome === "cleanup_failed") return message.outcome;
           if (forced) return forced;
           if (message.outcome === "closed" || message.outcome === "broker_failed") return outcome;
           return message.outcome;
@@ -187,6 +186,7 @@ export async function openSupervisor(
           terminate(error instanceof RunnerError ? error.code : "dispatch_failed");
         }
       }
+      broker.finish();
       return forced ?? "broker_failed";
     } catch (error) {
       return error instanceof RunnerError ? error.code : "broker_failed";
