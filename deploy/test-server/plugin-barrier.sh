@@ -60,6 +60,7 @@ pull_owned() {
   answer=$(d pull "$1" 2>&1) || fail image_pull_failed
   # Another pull can beat us between inspect and pull. Only a download that
   # Docker reports as new here can claim an image for cleanup.
+  if [ ! -f "$stage/target-run" ]; then printf '%s\n' "$answer" | awk '/^Status: / { print $1, $2, $3, $4 }'; fi
   [[ "$answer" == *'Status: Downloaded newer image for '* ]] || return 0
   image=$(short_d image inspect --format '{{.Id}}' "$1") || fail image_inspect_failed
   [[ "$image" =~ ^sha256:[a-f0-9]{64}$ ]] || fail image_inspect_failed
@@ -82,6 +83,7 @@ clean_images() {
     if [ "$rc" = 1 ] && [[ "$answer" == *'No such image'* ]]; then continue; fi
     [ "$rc" = 0 ] || return 1
     expected="${reference%%:*}@${reference##*@}"
+    if [ ! -f "$stage/target-run" ]; then printf 'weft barrier: diagnostic expected %s observed %s\n' "$image 0 1 $expected" "$answer"; fi
     if [ "$answer" != "$image 0 1 $expected" ] &&
       [ "$answer" != "$image 0 1 docker.io/library/$expected" ]; then continue; fi
     in_use=$(short_d ps -aq --filter "ancestor=$image") || return 1
