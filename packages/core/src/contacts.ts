@@ -463,10 +463,16 @@ export async function asViewer<T>(
       [viewer.session],
     );
     if (proved.rows[0]?.person !== String(viewer.id).toLowerCase()) {
-      throw new Error("the session is not the viewer's");
+      throw new ViewerMismatchError();
     }
     return work(client);
   });
+}
+
+export class ViewerMismatchError extends Error {
+  constructor() {
+    super("the session is not the viewer's");
+  }
 }
 
 function listSize(limit: number | undefined): number {
@@ -660,6 +666,24 @@ export async function readContact(
         createdAt: note.created_at,
       })),
     };
+  });
+}
+
+/** Read only the visibility decision for a contact, without returning its values. */
+export async function canReadContact(
+  pool: pg.Pool,
+  companyId: string,
+  viewer: PersonActor,
+  contactId: string,
+): Promise<boolean> {
+  if (typeof contactId !== "string" || contactId.length !== 36 || !UUID.test(contactId))
+    return false;
+  return asViewer(pool, companyId, viewer, async (client) => {
+    const result = await client.query<{ visible: boolean }>(
+      "select exists (select from weft.contact_for($1)) as visible",
+      [contactId],
+    );
+    return result.rows[0]?.visible === true;
   });
 }
 

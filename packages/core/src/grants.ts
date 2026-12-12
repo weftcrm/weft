@@ -25,6 +25,7 @@ export const PLUGIN_GRANTS: Readonly<Record<string, readonly string[]>> = {
   [JOBS_ROLE]: [
     "function weft.plugin_job_queue(p_plugin_id text, p_job_key text): EXECUTE",
     "function weft.sweep_plugins(): EXECUTE",
+    "function weft.plugin_event_for(p_fact uuid): EXECUTE",
   ],
   [BUSINESS_ROLE]: [
     "function weft.plugin_install(p_card text): EXECUTE",
@@ -32,6 +33,10 @@ export const PLUGIN_GRANTS: Readonly<Record<string, readonly string[]>> = {
     "function weft.plugins_for(): EXECUTE",
     "function weft.plugin_declarations(p_plugin_id text, p_surface text): EXECUTE",
     "function weft.plugin_slot(p_slot text, p_byte_limit integer): EXECUTE",
+    "function weft.plugin_slot_cards(p_slot text, p_byte_limit integer): EXECUTE",
+    "function weft.plugin_context_issue(p_hash bytea, p_plugin text, p_operation text, p_target uuid, p_parent bytea, p_caller text, p_publisher text): EXECUTE",
+    "function weft.plugin_context_project(p_hash bytea, p_plugin text, p_operation text, p_target uuid, p_fields text[]): EXECUTE",
+    "function weft.plugin_context_release(p_hash bytea): EXECUTE",
     "function weft.plugin_data_put(p_plugin_id text, p_resource text, p_key text, p_label text, p_value jsonb): EXECUTE",
     "function weft.plugin_search(p_plugin_id text, p_prefix text): EXECUTE",
   ],

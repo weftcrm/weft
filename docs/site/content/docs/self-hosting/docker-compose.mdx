@@ -35,7 +35,7 @@ The script:
 2. writes the settings to `/opt/weft/weft.env` (a different folder with `WEFT_HOME`), readable by root only. It generates the database passwords, `WEFT_AUTH_SECRET`, `WEFT_EDGE_SECRET` and `WEFT_COMPANY_ID` as new random values, and never prints them. When it runs again, it keeps every value already there;
 3. builds the app's image from the checkout, then removes Docker's build cache and the image it replaces;
 4. starts PostgreSQL, prepares the company directory and the temporary upload directory on the file volumes, runs `provision`, sets the roles' passwords, applies migrations through `0024_files`, and loads the example company with `load-fixture`. Loading it again changes nothing: it keeps the company and its installation;
-5. starts the app, applies the remaining migrations through `0034_plugin_slot`, starts `retain` and the edge, and checks that the app answers 403 to a request that does not come through the edge (see [Behind the edge proxy](/docs/self-hosting/install#behind-the-edge-proxy));
+5. starts the app, applies the remaining migrations through `0035_plugin_context`, starts `retain` and the edge, and checks that the app answers 403 to a request that does not come through the edge (see [Behind the edge proxy](/docs/self-hosting/install#behind-the-edge-proxy));
 6. installs a systemd timer that measures the disk every 5 minutes, and measures it once.
 
 Only the edge has open ports. The database and the app are on a network of their own, with no published port and no way out.
@@ -118,3 +118,9 @@ For the S24 to S24b upgrade, run the install again. It stops running `work` and 
 For the upgrade from S25, run the install again. It stops `work` and `retain` if they are running, starts the new app, then applies `0031_lockout_read_proof`, which makes the list of blocked accounts check the session before it reads them, `0032_plugin_lifecycle`, which adds the plugin tables and functions and grants none of them, and `0033_plugin_lifecycle_grants`, which grants each role only its entry points: six functions to `weft_business`, for the app, and two to `weft_jobs`. The internal helper functions stay ungranted. `retain` starts again from the new image after those migrations, and `work` starts again only when `WEFT_SMTP_PASSWORD` is set. Plugin management does not work until `0033_plugin_lifecycle_grants` finishes. Both commands then purge removed plugins whose 30-day restore deadline has passed, 100 per pass.
 
 To upgrade from S26 to S27, update the checkout and rerun the installer with PostgreSQL running. It stops `work` and `retain` if running, replaces the S26 app with the S27 app, and then applies `0034_plugin_slot`. This migration creates `weft.plugin_slot` and grants `weft_business` permission to execute it. The S26 app rejects new business connections once that grant exists. Plugin contact tabs become available after the migration. The installer then starts `retain` and starts `work` if mail is configured.
+
+To upgrade from S27 to S28, rerun the installer. It stops the old `work`
+and `retain` services and replaces the app before applying
+`0035_plugin_context`. The migration grants the dispatcher projection to
+`weft_jobs` and the context operations to `weft_business`. The installer
+then starts `retain` and, when mail is configured, `work`.

@@ -108,3 +108,16 @@ S25 unit tests run the same fixtures through the JSON Schema and the manifest va
 S25 review round 1 adds boundary cases for connector origins and paths, reserved core declarations, scope links, risk and effects, calendar dates and zone names. Tests pin distinct duplicate action, subscriber and connector identities, deep freeze, plain JSON descriptors, and bounded CLI refusals for traversal, symlinks, FIFOs and devices. SDK tests pin exact card grants, reply error fields, lone-surrogate byte accounting and deadline cleanup.
 
 S25 review round 2 checks current and legacy IANA zone names with runtime zone enumeration disabled. It pins the English and Italian wording for repeated schedules, mixed core and plugin calls, unverified DNS names and multiple effects per action. A search with write-only grants is refused, and the SDK root exports the client while the testing subpath exports the harness.
+
+S28 unit tests check token and request bounds before connecting. The DB suite
+checks exact contact and dispatcher projections, session bindings,
+operation and field grants, cyclic and overlong chains, the microsecond
+expiry boundary, inherited deadlines, and state and grant revocation.
+It checks both context caps, a second user admitted while the first is
+at capacity, release, uninstall cleanup and bounded retention. The web
+tests cover the publisher match, one contention retry, and independent
+logging for release and projection failures. Dispatcher tests exercise
+installation, re-enablement, restoration and a fact committed in the same
+transaction as installation. The Saluti browser test checks the Italian
+and English name, refusal and retry messages, the exact slot response,
+and a fresh server read after disabling Saluti.
