@@ -289,7 +289,8 @@ export default async function SettingsPage({
         <PluginsSection
           t={t}
           locale={locale}
-          plugins={plugins}
+          plugins={plugins.plugins}
+          failures={plugins.failures}
           answer={query.pluginAnswer}
           issue={query.pluginIssue}
         />

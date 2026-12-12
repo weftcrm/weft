@@ -31,6 +31,8 @@ export const PLUGIN_GRANTS: Readonly<Record<string, readonly string[]>> = {
     "function weft.plugin_event_context_take(p_installation uuid, p_token bytea, p_digest text): EXECUTE",
     "function weft.plugin_event_context_release(p_installation uuid, p_token bytea): EXECUTE",
     "function weft.plugin_event_create_record(p_installation uuid, p_token bytea, p_digest text, p_key uuid, p_resource text, p_record_key text, p_label text, p_value jsonb): EXECUTE",
+    "function weft.plugin_integrity_live(p_id text, p_publisher text): EXECUTE",
+    "function weft.plugin_integrity_quarantine(p_id text, p_publisher text, p_revision uuid): EXECUTE",
   ],
   [BUSINESS_ROLE]: [
     "function weft.plugin_install(p_card text): EXECUTE",
@@ -45,6 +47,9 @@ export const PLUGIN_GRANTS: Readonly<Record<string, readonly string[]>> = {
     "function weft.plugin_runner_person(p_token bytea, p_plugin text, p_target uuid, p_digest text, p_publisher text, p_version text): EXECUTE",
     "function weft.plugin_data_put(p_plugin_id text, p_resource text, p_key text, p_label text, p_value jsonb): EXECUTE",
     "function weft.plugin_search(p_plugin_id text, p_prefix text): EXECUTE",
+    "function weft.plugin_integrity_candidate(p_id text): EXECUTE",
+    "function weft.plugin_integrity_refuse(p_id text, p_publisher text, p_bad_package boolean): EXECUTE",
+    "function weft.plugin_integrity_failures(): EXECUTE",
   ],
 };
 

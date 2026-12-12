@@ -1706,6 +1706,19 @@ const CORE = createActionRegistry([
     }),
   ),
   {
+    id: "core.plugin.integrity_mismatch",
+    version: 1,
+    target: "plugin",
+    allow: {
+      system: ["plugin_integrity"],
+      grant: { resource: "plugin", operation: "update", fields: ["lifecycle"] },
+    },
+    undo: { kind: "none", reason: "Use a verified plugin release before enabling again." },
+    async run() {
+      throw new Error("use the official plugin host");
+    },
+  },
+  {
     id: "core.plugin.data.created",
     version: 1,
     target: "plugin",

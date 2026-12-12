@@ -631,3 +631,50 @@ lowered. It has only the loopback interface and the inherited pipes. The
 native probes verify the brokers' network namespaces differ from each
 other and from the host. The production launcher also retains the live
 kernel checks from S29.
+
+## S31 Official plugin integrity
+
+The core release is the trust anchor. The build scans the explicit file
+inventory beside each official `release/` directory and emits a sorted
+SHA-256 inventory into the core. Builds and tests use the same local package
+reader. The runtime package contains shipped files. Workspace dependencies
+and test sources live alongside it. Vendite's placeholder becomes eligible
+once it has a release directory and its inventory. The S29 engineering
+runner discovers the compiled `plugin.mjs` entries automatically.
+
+The host copies the complete tree to a private stage whose name includes the
+package digest and verifies every copied file. The declarative host uses
+the verified manifest in memory. The runner publishes the verified bundle
+at the existing S29 content address. The launcher checks its separate
+private copy before mounting it read-only. The verifier hashes each completed
+private copy even if it cannot read another entry. A complete copy captured
+during a rewrite can prove a mismatch. When the bytes cannot prove a mismatch,
+Weft logs the stable reason and relative entry and leaves the plugin state
+as it was. An extra file fails the inventory check on the next load.
+The host caches a successful check by the compiled digest and the source
+tree's file set, inode, size and timestamps. Every load checks this identity.
+Four fresh verifications can run per process, with eight slots in the
+500 ms waiting queue. Cache hits use only the metadata check. At startup the web
+host and engineering runner sweep private stages older than one hour.
+
+Integrity uses local bytes and the compiled digests. S25 admission and
+the S26/S28 authorization rules still apply. The verified official ID and
+publisher pair gets this check. Third-party declarative cards retain S26's
+admission path. A different uploaded card is an admission conflict when
+the bundled files pass. A previous installed card yields
+`release_mismatch`. The owner removes and restores it through S26 retention.
+An actual file mismatch yields `integrity_mismatch`. A verification outage
+yields `integrity_unavailable` and does not change plugin state or audit.
+
+The lifecycle checks under S26's team lock. A load refusal quarantines only
+the installation revision examined by the trusted host. The update cancels
+queued jobs and preserves data. The S04 failure fact and the state change
+commit together. The owner sees the failure in the current locale. Stop the
+old app, `work` and `retain` before applying `0037_plugin_integrity`.
+The migrator refreshes the official identity allow-list from the compiled
+release. S31 reuses `weft_jobs` for the verifier's official card lookup and
+quarantine. This keeps those grants out of the sign-in role and uses the
+existing provisioning for the jobs role. The web now holds a jobs credential
+that can also claim and finish jobs and effects. A separate verifier role
+would narrow that access and require its own provisioning and deployment.
+The database-backed web process checks `WEFT_JOBS_DATABASE_URL` before listening.

@@ -21,7 +21,8 @@ postgres=postgres:19.0-bookworm@sha256:f8b826440669ad283328d2ac8326682539eddd918
 fail() { printf 'weft barrier: %s\n' "$1" >&2; exit 1; }
 d() { timeout --kill-after=2s 120s /usr/bin/docker --host unix:///var/run/docker.sock "$@"; }
 short_d() { timeout --kill-after=2s 5s /usr/bin/docker --host unix:///var/run/docker.sock "$@"; }
-run_node() { "$stage/node" packages/core/test/barrier/native.ts "$@"; }
+node_exec() { "$(cat "$stage/node-path")" "$@"; }
+run_node() { node_exec packages/core/test/barrier/native.ts "$@"; }
 stage_status() { printf '%s\n' "$1" >"$stage/check"; printf 'weft barrier: %s\n' "$1"; }
 
 # Scope the cleanup to exact runner names and this run's labelled helpers.
@@ -133,7 +134,7 @@ suite() {
   systemctl daemon-reload
   systemctl start "$slice"
   stage_status verify_container_settings
-  "$stage/node" packages/core/test/barrier/launcher-checks.ts "$image" "$stage/node" "$stage/settings.json" \
+  node_exec packages/core/test/barrier/launcher-checks.ts "$image" "$(cat "$stage/node-path")" "$stage/settings.json" \
     >"$stage/settings.log" 2>&1
 
   stage_status postgres_start
@@ -154,7 +155,7 @@ suite() {
   local orphan=weft-plugin-00000000-0000-4000-8000-000000000001
   mkdir "/sys/fs/cgroup/$slice/docker-$(printf '%064d' 0).scope"
   short_d create --name "$orphan" "$image" >/dev/null
-  "$stage/node" packages/core/src/plugin-runner/launcher.ts ci "$stage/store" "$image" \
+  node_exec packages/core/src/plugin-runner/launcher.ts ci "$stage/store" "$image" \
     "$core_uid" "$broker_uid" "$broker_gid" >"$stage/launcher.log" 2>&1 &
   local launcher=$!
   for attempt in $(seq 1 50); do
@@ -168,7 +169,7 @@ suite() {
     stage_status invalid_runtime_control
     if run_node run "sha256:$(printf '%064d' 0)" "$broker_uid"; then fail wrong_runtime_passed; fi
     mv "$stage/test/outcomes.json" "$stage/invalid-runtime.json"
-    "$stage/node" -e 'const r = require(process.argv[1]); if (r.status !== "failed" || !r.failed_check) process.exit(1)' "$stage/invalid-runtime.json"
+    node_exec -e 'const r = require(process.argv[1]); if (r.status !== "failed" || !r.failed_check) process.exit(1)' "$stage/invalid-runtime.json"
   fi
   stage_status run_probes
   run_node run "$image" "$broker_uid"
@@ -245,9 +246,9 @@ install -d -m 700 -o "$((broker_uid + 4))" -g "$((broker_uid + 4))" "$stage/test
 install -d -m 750 -g "$((broker_uid + 4))" "$stage/db"
 install -d -m 755 "$stage/db/socket"
 chown "$((broker_uid + 4)):$((broker_uid + 4))" "$stage/store"
-install -m 755 "$node_bin" "$stage/node"
+printf '%s\n' "$node_bin" >"$stage/node-path"
 "${git[@]}" archive "$commit" | tar -x --no-same-owner -C "$stage/source"
-"$stage/node" "$stage/source/packages/core/test/barrier/native.ts" facts >"$stage/facts.json"
+node_exec "$stage/source/packages/core/test/barrier/native.ts" facts >"$stage/facts.json"
 printf '{"commit":"%s","environment":"%s","brokerUid":%s}\n' "$commit" "$environment" "$broker_uid" >"$stage/config.json"
 printf '%s\n' "$broker_uid" >"$stage/uid"
 if [ "$environment" = target ]; then touch "$stage/target-run"; fi

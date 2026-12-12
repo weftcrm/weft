@@ -1,14 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { resolve } from "node:path";
-import { listPlugins, type PersonActor, PLUGIN_ANSWERS, type PluginInstallation } from "@weft/core";
+import {
+  listPluginIntegrityFailures,
+  listPlugins,
+  type PersonActor,
+  PLUGIN_ANSWERS,
+  type PluginInstallation,
+  pluginNeedsReleaseRestore,
+} from "@weft/core";
 import { targetBarrierStatus } from "@weft/core/plugin-barrier";
 import { formatManifestIssue, isManifestErrorCode } from "@weft/plugin-manifest";
-import saluti from "@weft/plugin-saluti/manifest.json";
 import type { Locale } from "../../i18n/locale";
 import type { Translate } from "../../i18n/translate";
 import { instanceCompanyId } from "../../lib/company";
 import { businessPool } from "../../lib/database";
 import { logEvent } from "../../lib/log";
+import { SALUTI } from "../../lib/saluti";
 import { FormError } from "../../ui/input";
 import { submitPluginAction } from "./plugins-actions";
 
@@ -17,7 +24,9 @@ export async function readPluginsFor(person: PersonActor) {
   const companyId = instanceCompanyId();
   if (pool === undefined || companyId === undefined) return null;
   try {
-    return await listPlugins(pool, companyId, person);
+    const plugins = await listPlugins(pool, companyId, person);
+    if (plugins === null) return null;
+    return { plugins, failures: await listPluginIntegrityFailures(pool, companyId, person) };
   } catch (error) {
     logEvent("plugins.unavailable", error);
     return null;
@@ -45,12 +54,14 @@ export async function PluginsSection({
   t,
   locale,
   plugins,
+  failures,
   answer,
   issue,
 }: {
   t: Translate;
   locale: Locale;
   plugins: readonly PluginInstallation[];
+  failures: readonly string[];
   answer: unknown;
   issue: unknown;
 }) {
@@ -63,7 +74,7 @@ export async function PluginsSection({
     timeStyle: "short",
     timeZone: "UTC",
   });
-  const hasSaluti = plugins.some((plugin) => plugin.plugin_id === saluti.id);
+  const hasSaluti = plugins.some((plugin) => plugin.plugin_id === SALUTI.id);
   const barrier = await targetBarrierStatus(resolve(process.cwd(), "../.."));
   return (
     <section className="room__section" aria-labelledby="settings-plugins">
@@ -101,7 +112,7 @@ export async function PluginsSection({
       {plugins.length === 0 ? null : (
         <ul className="room__list">
           {plugins.map((plugin) => {
-            const demo = plugin.plugin_id === saluti.id && plugin.publisher === saluti.publisher;
+            const demo = plugin.plugin_id === SALUTI.id && plugin.publisher === SALUTI.publisher;
             return (
               <li key={plugin.plugin_id}>
                 <p>
@@ -112,6 +123,14 @@ export async function PluginsSection({
                   })}
                 </p>
                 <p>{t(`settings.plugins.state.${plugin.state}`)}</p>
+                {feedback !== "release_mismatch" &&
+                plugin.state !== "uninstalled_retained" &&
+                pluginNeedsReleaseRestore(plugin) ? (
+                  <FormError text={t("settings.plugins.answer.release_mismatch")} />
+                ) : null}
+                {feedback !== "integrity_mismatch" && failures.includes(plugin.plugin_id) ? (
+                  <FormError text={t("settings.plugins.answer.integrity_mismatch")} />
+                ) : null}
                 {plugin.state === "uninstalled_retained" && plugin.retain_until !== null ? (
                   <p>
                     {t("settings.plugins.deadline", { date: time.format(plugin.retain_until) })}

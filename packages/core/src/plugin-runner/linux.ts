@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { access, open, readdir, readFile, rmdir, stat, statfs, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { artefactPath, readArtefactFile, sha256 } from "./artefact-store.ts";
 import { RunnerError } from "./errors.ts";
 import type { Limits } from "./limits.ts";
 
@@ -20,7 +20,6 @@ export const DIGEST = /^[0-9a-f]{64}$/;
 export const NAME = /^weft-plugin-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const BROKER_SCOPE = /^weft-plugin-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}-broker\.scope$/;
 export const BROKER_TASKS = 4;
-const MAX_ARTEFACT = 1024 * 1024;
 const MIB = 1024 * 1024;
 
 export function engineering(mode: unknown): void {
@@ -124,32 +123,13 @@ export async function probe(limits: Limits, image: string): Promise<void> {
 export async function copyArtefact(store: string, digest: string, directory: string) {
   if (!DIGEST.test(digest)) throw new RunnerError("invalid_artefact");
   try {
-    const source = await open(
-      join(store, `${digest}.mjs`),
-      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-    );
-    try {
-      const { size, mode } = await source.stat();
-      if ((mode & constants.S_IFMT) !== constants.S_IFREG || size < 1 || size > MAX_ARTEFACT) {
-        throw new RunnerError("invalid_artefact");
-      }
-      const bytes = Buffer.alloc(size + 1);
-      let length = 0;
-      while (length < bytes.length) {
-        const { bytesRead } = await source.read(bytes, length, bytes.length - length);
-        if (!bytesRead) break;
-        length += bytesRead;
-      }
-      const content = bytes.subarray(0, length);
-      if (length !== size || createHash("sha256").update(content).digest("hex") !== digest) {
-        throw new RunnerError("invalid_artefact");
-      }
-      const path = join(directory, `${digest}.mjs`);
-      await writeFile(path, content, { mode: 0o444, flag: "wx" });
-      return path;
-    } finally {
-      await source.close();
+    const bytes = await readArtefactFile(artefactPath(store, digest));
+    const path = artefactPath(directory, digest);
+    await writeFile(path, bytes, { mode: 0o444, flag: "wx" });
+    if (bytes.length === 0 || sha256(await readArtefactFile(path)) !== digest) {
+      throw new RunnerError("invalid_artefact");
     }
+    return path;
   } catch {
     throw new RunnerError("invalid_artefact");
   }

@@ -646,6 +646,7 @@ try {
   assert.ok(!(await readdir(GROUP)).some((entry) => entry.endsWith(".scope")));
   results.core_death = "lease_recovered_empty_cgroup";
 
+  failedCheck = "runner_admission";
   const db = await createTestDatabase();
   try {
     const company = randomUUID();
@@ -694,6 +695,7 @@ try {
     const oldFact = await createFact();
     const plugin = {
       ...saluti,
+      id: "com.example.barrier-test",
       data: {
         ...saluti.data,
         grants: [

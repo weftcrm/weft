@@ -45,6 +45,7 @@
 //   what a failing matcher prints.
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
@@ -3447,6 +3448,56 @@ test("renders bilingual contact tabs with keyboard access and drops Saluti on ca
     await expect(slot.getByRole("status")).toHaveText("Plugin tabs are unavailable.");
     await expect(slot.getByRole("tab")).toHaveCount(0);
     expectNoPageErrors(errors);
+
+    const release = new URL("../../../../plugins/saluti/release/", import.meta.url);
+    const source = new URL("manifest.json", release);
+    const added = new URL(".extra", release);
+    const original = await readFile(source, "utf8");
+    const altered = original.replace("Ciao da Saluti!", "Ciao da saluti!");
+    expect(altered).not.toBe(original);
+    try {
+      await writeFile(added, "unexpected", { flag: "wx" });
+      const afterAddition = await context.request.get(`${contact}/plugin-tabs`);
+      expect(afterAddition.status()).toBe(200);
+      expect(await afterAddition.json()).toEqual([
+        { pluginId: extra.id, content: previewView.content },
+      ]);
+      await manager.goto("/settings");
+      const englishPlugins = manager.getByRole("region", { name: "Plugins", exact: true });
+      const englishRow = englishPlugins.locator("li").filter({ hasText: "Saluti" });
+      await expect(englishRow.getByText("Disabled", { exact: true })).toBeVisible();
+      await expect(
+        englishRow.getByText(
+          "The official plugin files do not match this Weft release. The plugin is disabled. Your data is safe.",
+          { exact: true },
+        ),
+      ).toBeVisible();
+    } finally {
+      await rm(added, { force: true });
+    }
+
+    const englishLanguage = manager.getByRole("region", { name: "Language", exact: true });
+    await englishLanguage.getByLabel("Interface language").selectOption("it");
+    await englishLanguage.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(manager.locator("html")).toHaveAttribute("lang", "it");
+    try {
+      await writeFile(source, altered);
+      await salutiRow.getByRole("button", { name: "Attiva", exact: true }).click();
+      await expectAt(manager, /pluginAnswer=integrity_mismatch/);
+      await expect(
+        plugins.getByText(
+          "I file del plugin ufficiale non corrispondono a questa versione di Weft. Il plugin è disattivato. I tuoi dati sono al sicuro.",
+          { exact: true },
+        ),
+      ).toBeVisible();
+      await expect(salutiRow.getByText("Disattivato", { exact: true })).toBeVisible();
+    } finally {
+      await writeFile(source, original);
+    }
+    await salutiRow.getByRole("button", { name: "Attiva", exact: true }).click();
+    await expectAt(manager, /pluginAnswer=enabled/);
+    await page.goto(contact);
+    await expect(page.getByRole("tab", { name: "Saluti", exact: true })).toBeVisible();
   } finally {
     await context.close();
   }

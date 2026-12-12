@@ -10,10 +10,18 @@ import {
   projectPluginContact,
   projectPluginEventForDispatch,
 } from "../plugin-context.ts";
+import {
+  integrityUnavailable,
+  officialCodePlugins,
+  officialPlugin,
+} from "../plugin-integrity/index.ts";
+import { sweepOfficialPluginStages } from "../plugin-integrity/stages.ts";
+import { loadOfficialPlugin } from "../plugins.ts";
 import { DIGEST } from "./linux.ts";
 import { object, RunnerError, request, TOKEN, UUID } from "./protocol.ts";
 import {
   type EngineeringRunnerConfig,
+  type SupervisedWork,
   startEngineeringSupervisor,
   startTargetSupervisor,
 } from "./supervisor.ts";
@@ -56,7 +64,9 @@ export async function startEngineeringPluginRunner(
   },
   pools: Pools,
 ) {
-  return startPluginRunner(config.artefacts, pools, () => startEngineeringSupervisor(config));
+  return startPluginRunner(config.artefacts, config.artefactStore, pools, () =>
+    startEngineeringSupervisor(config),
+  );
 }
 
 export async function startTargetPluginRunner(
@@ -67,20 +77,46 @@ export async function startTargetPluginRunner(
   },
   pools: Pools,
 ) {
-  return startPluginRunner(config.artefacts, pools, () => startTargetSupervisor(config));
+  return startPluginRunner(config.artefacts, config.artefactStore, pools, () =>
+    startTargetSupervisor(config),
+  );
 }
 
 async function startPluginRunner(
   artefacts: Artefacts,
+  artefactStore: string,
   pools: Pools,
   start: () => ReturnType<typeof startEngineeringSupervisor>,
 ) {
   const cards = new Map<string, EngineeringArtefact>();
   for (const [id, artefact] of Object.entries(artefacts)) {
     if (!isPluginId(id) || !DIGEST.test(artefact.digest)) throw new RunnerError("invalid_artefact");
+    if (officialPlugin(id, artefact.publisher)) continue;
     cards.set(id, { ...artefact });
   }
+  for (const { id, ...card } of officialCodePlugins()) cards.set(id, card);
   const supervisor = await start();
+  await sweepOfficialPluginStages(artefactStore);
+
+  async function runVerified(
+    company: string,
+    pluginId: string,
+    publisher: string,
+    work: SupervisedWork,
+  ) {
+    const verified = await loadOfficialPlugin(
+      pools.jobs,
+      company,
+      pluginId,
+      publisher,
+      artefactStore,
+    );
+    if (verified && verified.answer !== "verified") return verified.answer;
+    const outcome = await supervisor.run(work);
+    if (outcome === "invalid_artefact" && verified !== undefined)
+      return integrityUnavailable("runner_artefact").answer;
+    return outcome;
+  }
 
   async function personCard(
     target: PluginContextTarget,
@@ -151,7 +187,7 @@ async function startPluginRunner(
           live !== undefined && live.installation === installed.installation && sameCard(card, live)
         );
       };
-      return supervisor.run({
+      return runVerified(target.companyId, target.pluginId, card.publisher, {
         installation: installed.installation,
         digest: card.digest,
         token,
@@ -205,7 +241,7 @@ async function startPluginRunner(
           )) === true;
         let outcome: string;
         try {
-          outcome = await supervisor.run({
+          outcome = await runVerified(company, entry.plugin_id, card.publisher, {
             installation: entry.installation_id,
             digest: card.digest,
             token,

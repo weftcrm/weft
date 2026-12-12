@@ -5,7 +5,7 @@
   "license": "AGPL-3.0-only",
   "type": "module",
   "exports": {
-    "./manifest.json": "./manifest.json"
+    "./manifest.json": "./release/manifest.json"
   },
   "scripts": {
     "test": "node ../../scripts/run-tests.mjs --class unit --require \"manifest.test.ts::Saluti ships a valid declarative manifest\""

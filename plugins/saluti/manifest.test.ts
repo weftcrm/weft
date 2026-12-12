@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { checkManifest } from "@weft/plugin-manifest";
 import { expect, it } from "vitest";
-import manifest from "./manifest.json" with { type: "json" };
+import manifest from "./release/manifest.json" with { type: "json" };
 
 it("Saluti ships a valid declarative manifest", () => {
   expect(checkManifest(manifest)).toMatchObject({
