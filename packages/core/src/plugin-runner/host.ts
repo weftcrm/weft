@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { readFile } from "node:fs/promises";
 import { arch, release } from "node:os";
-import type { HostFacts } from "./gate.ts";
+import { type HostFacts, hostFactNames, type requireTargetBarrier } from "./gate.ts";
 import { docker } from "./linux.ts";
+import { validBrokerUid } from "./target-profile.ts";
 
 export async function readHostFacts(): Promise<HostFacts> {
   const version = (value: string) =>
@@ -35,4 +36,21 @@ export async function readHostFacts(): Promise<HostFacts> {
     unprivilegedUserns: await sysctl("apparmor_restrict_unprivileged_userns"),
     node: process.versions.node,
   };
+}
+
+export function checkTargetConfiguration(
+  report: Awaited<ReturnType<typeof requireTargetBarrier>>,
+  host: HostFacts | undefined,
+  identities: { brokerUid: number; coreGroup: number; brokerGroup: number },
+) {
+  if (
+    !host ||
+    !validBrokerUid(identities.brokerUid) ||
+    identities.brokerUid !== report.brokerUid ||
+    identities.coreGroup !== report.brokerUid + 4 ||
+    identities.brokerGroup !== report.brokerUid + 5 ||
+    hostFactNames.some((fact) => host[fact] !== report.host[fact])
+  )
+    return "barrier_report_mismatch" as const;
+  return report.limits;
 }

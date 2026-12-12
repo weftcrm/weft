@@ -10,7 +10,6 @@
 **/.env*
 **/*.env
 deploy/**
-!deploy/test-server/
 !deploy/test-server/plugin-barrier.sh
 docs
 wiki

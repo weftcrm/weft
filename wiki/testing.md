@@ -163,15 +163,16 @@ kernel refuses access to a sibling's file descriptors.
 
 ### S30 native target evidence
 
-The Linux plugin barrier job checks the native command's dry-run and runs it
-on the CI host with a temporary PostgreSQL. It verifies clean-up, the source
-fingerprint, the report digest and the generated summary. The production
-report must name a Git ancestor of the commit that introduces the report.
-The host's report contains generic version and kernel facts, read-back
-kernel ceilings, RPC deadlines, result codes and paired controls. The owner
-sees a bilingual refusal until a matching target report passes. Unit tests
-exercise missing, failed, stale, tampered, different-configuration and
-passing evidence. The target run happens after S30 merges.
+The Linux plugin barrier job runs the native dry run, full suite, target-mode
+launcher and crash-cleanup control on Ubuntu 26.04 with Docker 29 and Compose
+5. It compares image inventories before and after the runs. CI uses a fixture
+key. In production the target signs with its root-only Ed25519 key, and a
+reviewed PR enrols just its public key before the full run. CI checks that the
+report is signed by an approved key active at the measured Git ancestor and
+that the generated summary matches. Unit tests cover exact UID and report size
+bounds, each changed host fact and group, missing and extra probe keys, a
+resealed failure, a foreign signature, retired keys and edited runner source.
+The summary shows ptrace attribution.
 
 S31 unit tests pin the generated release manifest and exercise nested files,
 byte changes, missing and additional entries, links, traversal and

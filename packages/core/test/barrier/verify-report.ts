@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { promisify } from "node:util";
 import {
   readReportFile,
@@ -11,6 +12,8 @@ import {
   TARGET_REPORT,
   TARGET_SUMMARY,
 } from "../../src/plugin-runner/gate.ts";
+
+import { TARGET_KEY } from "../../src/plugin-runner/report-key.ts";
 
 const exec = promisify(execFile);
 const git = async (...args: string[]) => (await exec("git", args)).stdout.trim();
@@ -25,16 +28,20 @@ async function optional(path: string) {
 }
 const reportPath = ci ? "packages/core/.test-results/native-barrier/target.json" : TARGET_REPORT;
 const summaryPath = ci ? "packages/core/.test-results/native-barrier/target.md" : TARGET_SUMMARY;
-const [report, summary] = await Promise.all([
-  readReportFile(reportPath).catch((error: { code?: string }) => {
+const [verified, summary] = await Promise.all([
+  readReportFile(
+    reportPath,
+    ci ? "packages/core/.test-results/native-barrier/target-key.json" : TARGET_KEY,
+  ).catch((error: { code?: string }) => {
     if (error.code !== "barrier_report_missing") throw error;
     return undefined;
   }),
   optional(summaryPath),
 ]);
-if (!report) {
+if (!verified) {
   assert.ok(!ci && summary === undefined, "barrier report pair is incomplete");
 } else {
+  const { report } = verified;
   assert.equal(summary?.toString("utf8"), reportSummary(report));
   if (ci) {
     assert.equal(report.environment, "ci");
@@ -62,6 +69,8 @@ if (!report) {
       archive.stdout.pipe(unpack.stdin);
       assert.deepEqual(await Promise.all([exit(archive), exit(unpack)]), [0, 0]);
       assert.equal(report.fingerprint, await runnerFingerprint(directory));
+      const historical = await readReportFile(reportPath, join(directory, TARGET_KEY));
+      assert.equal(historical.retired, false, "the key was not active at the measured revision");
     } finally {
       await rm(directory, { recursive: true, force: true });
     }

@@ -61,6 +61,7 @@ done < <(compgen -e | grep -E '^(WEFT_|POSTGRES_)' || true)
 WEFT_HOME="$WEFT_HOME_DIR"
 ENV_FILE="$WEFT_HOME/weft.env"
 BUILDX_DIR="$WEFT_HOME/buildx"
+BUILDKIT_OWNED="$WEFT_HOME/buildkit-owned"
 LEGACY_IMAGE_FILE="$WEFT_HOME/legacy-app-image"
 
 # The disk cap a new instance starts with: the default of migration 0014.
@@ -131,6 +132,27 @@ clean_app_images() {
   done
 }
 
+# Only pins that this installer acquired can be retired. Keep their records
+# when the former builder is gone or another container still uses the image.
+clean_buildkit_images() {
+  local record ref id current used rc
+  current="$(docker image inspect --format '{{.Id}}' "$BUILDKIT_IMAGE")" || return 1
+  for record in "$BUILDKIT_OWNED"/*; do
+    [ -e "$record" ] || continue
+    [ -f "$record" ] && [ ! -L "$record" ] && [[ "${record##*/}" =~ ^[a-f0-9]{64}$ ]] || return 1
+    ref="$(cat "$record")"
+    [[ "$ref" =~ ^(moby/buildkit:v[0-9.]+@)?sha256:[a-f0-9]{64}$ ]] || return 1
+    [ "$ref" != "$BUILDKIT_IMAGE" ] || continue
+    rc=0
+    id="$(docker image inspect --format '{{.Id}}' "$ref" 2>&1)" || rc=$?
+    if [ "$rc" = 1 ] && [[ "$id" == *'No such image'* ]]; then rm -- "$record"; continue; fi
+    [ "$rc" = 0 ] && [[ "$id" =~ ^sha256:[a-f0-9]{64}$ ]] || return 1
+    [ "$id" != "$current" ] || continue
+    used="$(docker ps --all --quiet --filter "ancestor=$id")" || return 1
+    if [ -z "$used" ] && docker image rm --no-prune "$ref" >/dev/null 2>&1; then rm -- "$record"; fi
+  done
+}
+
 # Runs a command of @weft/core in a one-off container of the app's image.
 core() {
   compose run --rm --no-deps -T --workdir /srv/weft/packages/core "$@"
@@ -161,11 +183,13 @@ for name in "" "${parts[@]}"; do
   [ "$(stat -c %u "$path")" = 0 ] || fail "refused: $path is not owned by root"
   [ $((0$(stat -c %a "$path") & 022)) = 0 ] || fail "refused: others than root may write $path"
 done
-if [ -e "$BUILDX_DIR" ] || [ -L "$BUILDX_DIR" ]; then
-  [ ! -L "$BUILDX_DIR" ] && [ -d "$BUILDX_DIR" ] && [ "$(stat -c %u "$BUILDX_DIR")" = 0 ] &&
-    [ $((0$(stat -c %a "$BUILDX_DIR") & 022)) = 0 ] ||
-    fail "refused: $BUILDX_DIR must be a plain directory that only root may write"
-fi
+for directory in "$BUILDX_DIR" "$BUILDKIT_OWNED"; do
+  if [ -e "$directory" ] || [ -L "$directory" ]; then
+    [ ! -L "$directory" ] && [ -d "$directory" ] && [ "$(stat -c %u "$directory")" = 0 ] &&
+      [ $((0$(stat -c %a "$directory") & 022)) = 0 ] ||
+      fail "refused: $directory must be a plain directory that only root may write"
+  fi
+done
 
 # Accept a legacy unlabelled app only when a Weft container already uses it.
 # On a shared host this avoids overwriting another project's image tag.
@@ -336,26 +360,21 @@ fi
 
 # 5. The builder lock lets measurements continue during a long build. The
 # disk lock covers only builder setup, publishing the final image and pruning.
-install -d -m 700 "$BUILDX_DIR"
+install -d -m 700 "$BUILDX_DIR" "$BUILDKIT_OWNED"
 (
-  flock --exclusive --timeout 15 8 || fail "could not lock the Weft builder"
+  flock --exclusive --timeout 105 8 || fail "could not lock the Weft builder"
   archive="$WEFT_HOME/.weft-app-upgrade.tar"
   rm -f -- "$archive"
   trap 'rm -f -- "$archive"' EXIT
   (
-    flock --exclusive --timeout 15 9 || fail "could not lock the disk budget"
+    flock --exclusive --timeout 105 9 || fail "could not lock the disk budget"
     if [ -n "$legacy_image" ] && [ ! -f "$LEGACY_IMAGE_FILE" ]; then
       printf '%s\n' "$legacy_image" >"$LEGACY_IMAGE_FILE"
     fi
     if buildx inspect "$BUILDER" >/dev/null 2>&1; then
       current_builder_image="$(docker container inspect --format '{{.Config.Image}}' "$BUILDER_CONTAINER" 2>/dev/null || true)"
       if [ "$current_builder_image" != "$BUILDKIT_IMAGE" ]; then
-        previous_builder_id="$(docker container inspect --format '{{.Image}}' "$BUILDER_CONTAINER" 2>/dev/null || true)"
         buildx rm --keep-state "$BUILDER" >/dev/null
-        if [[ "$previous_builder_id" =~ ^sha256:[a-f0-9]{64}$ ]] &&
-          [ -z "$(docker ps --all --quiet --filter "ancestor=$previous_builder_id")" ]; then
-          docker image rm --no-prune "$previous_builder_id" >/dev/null 2>&1 || true
-        fi
       fi
     fi
     if ! buildx inspect "$BUILDER" >/dev/null 2>&1; then
@@ -363,15 +382,23 @@ install -d -m 700 "$BUILDX_DIR"
         unix:///var/run/docker.sock >/dev/null
     fi
   ) 9<"$WEFT_HOME"
+  # Record a missing pin before Buildx pulls it, so a crash cannot lose ownership.
+  pin_status=0
+  pin_result="$(docker image inspect --format '{{.Id}}' "$BUILDKIT_IMAGE" 2>&1)" || pin_status=$?
+  if [ "$pin_status" != 0 ]; then
+    [ "$pin_status" = 1 ] && [[ "$pin_result" == *'No such image'* ]] || fail "could not inspect the BuildKit pin"
+    printf '%s\n' "$BUILDKIT_IMAGE" >"$BUILDKIT_OWNED/${BUILDKIT_IMAGE##*@sha256:}"
+  fi
   say "building $IMAGE"
   buildx build --builder "$BUILDER" --output "type=docker,dest=$archive" --file "$here/Dockerfile" \
     --label "$IMAGE_LABEL" --tag "$IMAGE" "$repo"
   (
-    flock --exclusive --timeout 15 9 || fail "could not lock the disk budget"
+    flock --exclusive --timeout 105 9 || fail "could not lock the disk budget"
     timeout --kill-after=5s 120s docker load --input "$archive" >/dev/null
     BUILDX_CONFIG="$BUILDX_DIR" timeout --kill-after=5s 120s docker buildx prune \
       --builder "$BUILDER" --all --force >/dev/null
     clean_app_images
+    clean_buildkit_images
   ) 9<"$WEFT_HOME"
 ) 8<"$BUILDX_DIR"
 

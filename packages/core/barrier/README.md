@@ -2,7 +2,8 @@
 
 The target has no approved report yet. Coded plugins stay off for users.
 
-The native run writes `target.json` and `target.md` here. Commit both together
-from a descendant of the tested commit. CI checks the digest, generated
-summary, source fingerprint and Git ancestry. A report from CI is evidence
-about the native command and cannot open the target gate.
+First enrol the target's Ed25519 public key in `target-key.json` through its
+own reviewed PR. After that PR merges, the full target run writes the signed
+`target.json` and generated `target.md`. Commit both together from a descendant
+of the tested commit. The private key stays on the target. Evidence signed by
+a CI fixture key cannot open the production gate.

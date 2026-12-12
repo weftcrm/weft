@@ -621,10 +621,14 @@ Stop the S28 app, `work` and `retain` before applying migration
 
 Production takes the image ID and resource ceilings from the approved report.
 The runner fingerprint covers the execution boundary, context SQL, protocol,
-fixture, native command and lockfile. The report checksum detects changed
-bytes. The protected report PR supplies provenance and CI checks that it
-follows the exact measured source tree. CI measurements cannot approve a
-target. No target report is committed in the implementation PR.
+fixture, native command and lockfile. Trust comes from the target's root-only
+Ed25519 private key and the reviewed PR enrolling its public key before the
+run. The signed evidence provides the full result set. CI checks the measured
+source and ancestry, including that the signing key was active at the tested
+commit. Rotation retains the former public key as retired and makes older
+evidence stale. CI uses a separate fixture key. No target key or report is
+committed by the implementation PR. The launcher checks live host facts, UID
+range and both groups. Settings shows the release-evidence result.
 
 The broker opens in its own network namespace before credentials are
 lowered. It has only the loopback interface and the inherited pipes. The

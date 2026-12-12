@@ -34,6 +34,8 @@ import { startEngineeringSupervisor } from "../../src/plugin-runner/supervisor.t
 import { TARGET_LIMITS } from "../../src/plugin-runner/target-profile.ts";
 import { createTestDatabase, openFullSession } from "../../src/testing.ts";
 
+import { siblingFd, socketAccess } from "./native-controls.ts";
+
 const image = process.argv[2];
 const report = process.argv[3];
 const store = process.argv[4];
@@ -575,7 +577,7 @@ try {
         "--clear-groups",
         process.execPath,
         "-e",
-        "try { require('node:fs').readlinkSync('/proc/'+process.argv[1]+'/fd/0'); console.log('visible'); } catch (e) { console.log(e.code); }",
+        siblingFd,
         target,
       ]);
     assert.equal(await fd(brokerUid, pid), "visible");
@@ -591,7 +593,7 @@ try {
       "--clear-groups",
       "/bin/sh",
       "-c",
-      "test ! -w /var/run/docker.sock && test ! -w /run/weft-plugin-launcher.sock",
+      socketAccess,
     ]);
     results.broker_uid_capabilities_sockets = "unprivileged_no_caps_no_sockets";
     await privileged("/bin/kill", ["-KILL", pid]);

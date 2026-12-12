@@ -59,7 +59,7 @@ measure() {
   local lock_status=0
   exec 9<"$WEFT_HOME"
   case "${1:-}" in
-    --wait) flock --exclusive --timeout 15 9 || fail "timed out waiting for the disk lock" ;;
+    --wait) flock --exclusive --timeout 105 9 || fail "timed out waiting for the disk lock" ;;
     "")
       flock --exclusive --nonblock --conflict-exit-code 75 9 || lock_status=$?
       case "$lock_status" in
@@ -78,6 +78,7 @@ measure() {
   if [ -d "$WEFT_HOME/buildx" ]; then
     exec 8<"$WEFT_HOME/buildx"
     flock --shared --nonblock --conflict-exit-code 75 8 || builder_lock_status=$?
+    exec 8<&-
     if [ "$builder_lock_status" = 75 ]; then
       cache_baseline="$(compose exec -T db psql -U postgres -d weft -v ON_ERROR_STOP=1 -Atq -c \
         'select coalesce(build_cache_bytes, 0) from weft_meta.disk_budget')" ||

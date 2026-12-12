@@ -29,3 +29,7 @@ export const TARGET_DEADLINES = {
   launcherRunMs: LAUNCHER_RUN_MS,
   launcherChannelMs: LAUNCHER_TIMEOUT_MS,
 };
+
+export function validBrokerUid(uid: number): boolean {
+  return Number.isSafeInteger(uid) && uid >= 1000 && uid <= 65528;
+}

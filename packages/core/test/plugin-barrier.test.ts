@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+
 import { execFile } from "node:child_process";
+import { createPublicKey, generateKeyPairSync, type KeyObject } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -8,22 +10,31 @@ import { promisify } from "node:util";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import {
   type BarrierReport,
+  encodeEnvelope,
+  hostFactNames,
   MAX_REPORT_BYTES,
   openReport,
+  reportBytes,
   reportSummary,
   requireTargetBarrier,
   runnerFingerprint,
-  sealReport,
   TARGET_REPORT,
   TARGET_SUMMARY,
   targetBarrierStatus,
 } from "../src/plugin-runner/gate.ts";
+import { checkTargetConfiguration } from "../src/plugin-runner/host.ts";
+import { digest, parseReportKeys, publicDer, TARGET_KEY } from "../src/plugin-runner/report-key.ts";
+import { REPORT_PROBES } from "../src/plugin-runner/report-probes.ts";
 import {
   TARGET_BASE,
   TARGET_DEADLINES,
   TARGET_LIMITS,
 } from "../src/plugin-runner/target-profile.ts";
+import { allowedDocker } from "./barrier/native-controls.ts";
+import { publicConfig, signReport } from "./barrier/sign-report.ts";
 
+let key: KeyObject;
+const sealReport = (evidence: BarrierReport) => signReport(evidence, key);
 const runner = "packages/core/src/plugin-runner/broker.ts";
 let root: string;
 let report: BarrierReport;
@@ -32,6 +43,7 @@ let path: string;
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "weft-target-report-"));
   path = join(root, TARGET_REPORT);
+  key = generateKeyPairSync("ed25519").privateKey;
   for (const entry of [
     "deploy/test-server/plugin-barrier.sh",
     "packages/core/migrations/0035_plugin_context.sql",
@@ -50,6 +62,7 @@ beforeEach(async () => {
     await writeFile(join(root, entry), "fixture\n");
   }
   await mkdir(dirname(path), { recursive: true });
+  await writeFile(join(root, TARGET_KEY), publicConfig(key));
   report = {
     schema: 1,
     environment: "target",
@@ -78,6 +91,7 @@ beforeEach(async () => {
     status: "passed",
     failed_check: null,
     results: {
+      ...Object.fromEntries(REPORT_PROBES.map((probe) => [probe, "recorded"])),
       wall_deadline: "wall_timeout",
       aggregate_memory: "oom_kill",
       aggregate_pids: "limit_hit",
@@ -140,7 +154,7 @@ it("refuses a passing CI report and unmeasured target settings", async () => {
 
 it("accepts a 65536 byte report and refuses byte 65537", async () => {
   const results: Record<string, string> = { ...report.results, padding: "" };
-  const sized = { ...report, results };
+  const sized = { ...report, status: "failed", failed_check: "network", results } as const;
   for (let index = 0; ; index++) {
     const gap = MAX_REPORT_BYTES - Buffer.byteLength(sealReport(sized));
     if (gap <= 120) {
@@ -151,9 +165,115 @@ it("accepts a 65536 byte report and refuses byte 65537", async () => {
   }
   const bytes = Buffer.from(sealReport(sized));
   expect(bytes.byteLength).toBe(MAX_REPORT_BYTES);
-  expect(openReport(bytes)).toEqual(sized);
+  expect(openReport(bytes, parseReportKeys(publicConfig(key))).report).toEqual(sized);
   await writeFile(path, Buffer.concat([bytes, Buffer.from(" ")]));
   await expect(targetBarrierStatus(root)).resolves.toBe("barrier_report_tampered");
+});
+
+it("refuses a resealed failure and a report signed by a foreign key", async () => {
+  const failed = {
+    ...report,
+    environment: "ci",
+    status: "failed",
+    failed_check: "run_probes",
+    results: {},
+  } as const;
+  const { signature, key: id } = JSON.parse(sealReport(failed));
+  await writeFile(path, encodeEnvelope(report, digest(reportBytes(report)), id, signature));
+  await expect(targetBarrierStatus(root)).resolves.toBe("barrier_report_tampered");
+  const other = generateKeyPairSync("ed25519").privateKey;
+  await writeFile(path, signReport(report, other));
+  await expect(targetBarrierStatus(root)).resolves.toBe("barrier_report_tampered");
+  await rm(join(root, TARGET_KEY));
+  await expect(targetBarrierStatus(root)).resolves.toBe("barrier_report_tampered");
+});
+
+it("marks evidence signed by a retired target key stale", async () => {
+  await writeFile(path, sealReport(report));
+  const next = generateKeyPairSync("ed25519").privateKey;
+  await writeFile(
+    join(root, TARGET_KEY),
+    JSON.stringify({
+      ...JSON.parse(publicConfig(next)),
+      retired: [publicDer(createPublicKey(key)).toString("base64")],
+    }),
+  );
+  await expect(targetBarrierStatus(root)).resolves.toBe("barrier_report_stale");
+});
+
+it("refuses a missing or extra probe in signed passing evidence", async () => {
+  const { filesystem_control: _omitted, ...rest } = report.results;
+  for (const results of [rest, { ...report.results, extra: "complete" }]) {
+    await writeFile(path, sealReport({ ...report, results }));
+    await expect(targetBarrierStatus(root)).resolves.toBe("barrier_report_tampered");
+  }
+});
+
+it("enforces the reserved broker range at both ends", async () => {
+  const keys = parseReportKeys(publicConfig(key));
+  for (const brokerUid of [1000, 65528]) {
+    const fixture = { ...report, brokerUid };
+    expect(openReport(Buffer.from(sealReport(fixture)), keys).report.brokerUid).toBe(brokerUid);
+    const config = { ...fixture, image: String(report.image), limits: TARGET_LIMITS };
+    expect(
+      checkTargetConfiguration(config, report.host, {
+        brokerUid,
+        coreGroup: brokerUid + 4,
+        brokerGroup: brokerUid + 5,
+      }),
+    ).toEqual(TARGET_LIMITS);
+  }
+  for (const brokerUid of [999, 65529]) {
+    const fixture = { ...report, brokerUid };
+    expect(() => openReport(Buffer.from(sealReport(fixture)), keys)).toThrow(
+      "barrier_report_tampered",
+    );
+    const config = { ...fixture, image: String(report.image), limits: TARGET_LIMITS };
+    expect(
+      checkTargetConfiguration(config, report.host, {
+        brokerUid,
+        coreGroup: brokerUid + 4,
+        brokerGroup: brokerUid + 5,
+      }),
+    ).toBe("barrier_report_mismatch");
+  }
+});
+
+it("refuses each changed target fact or identity", async () => {
+  await writeFile(path, sealReport(report));
+  const config = await requireTargetBarrier(root);
+  const ids = { brokerUid: 61000, coreGroup: 61004, brokerGroup: 61005 };
+  expect(checkTargetConfiguration(config, report.host, ids)).toEqual(TARGET_LIMITS);
+  for (const fact of hostFactNames) {
+    expect(checkTargetConfiguration(config, { ...report.host, [fact]: "changed" }, ids), fact).toBe(
+      "barrier_report_mismatch",
+    );
+  }
+  for (const id of Object.keys(ids) as (keyof typeof ids)[]) {
+    for (const offset of [-1, 1]) {
+      expect(
+        checkTargetConfiguration(config, report.host, { ...ids, [id]: ids[id] + offset }),
+        id,
+      ).toBe("barrier_report_mismatch");
+    }
+  }
+});
+
+it("refuses Docker commands outside the native control allowlist", () => {
+  const image = `sha256:${"a".repeat(64)}`;
+  const read = ["image", "inspect", "--format", "{{json .Config.Env}}", image];
+  expect(allowedDocker(read, image, "/fixture", 123)).toBe(true);
+  expect(allowedDocker(["image", "rm", image], image, "/fixture", 123)).toBe(false);
+  expect(allowedDocker(["network", "rm", "bridge"], image, "/fixture", 123)).toBe(false);
+  expect(allowedDocker([...read, "extra"], image, "/fixture", 123)).toBe(false);
+  expect(
+    allowedDocker(
+      ["run", "--rm", "--network", "none", "--privileged", image],
+      image,
+      "/fixture",
+      123,
+    ),
+  ).toBe(false);
 });
 
 it("verifies the reported tree and refuses a measured commit outside its history", async () => {

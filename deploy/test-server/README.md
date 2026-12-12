@@ -125,9 +125,9 @@ sudo deploy/test-server/install.sh
 
 The install keeps the settings and the data, rebuilds the app, and applies the new migrations. It refuses to start when the disk has less free space than the cap in force: 5 GB, or the larger cap the owner authorised. It reads that cap from the running database: when the server has an instance (a `weft.env` or a database volume) whose database does not run or does not answer, the install refuses and asks to start the database first, rather than assume 5 GB.
 
-The images of PostgreSQL, Caddy, Node.js and BuildKit are pinned by version and digest in `compose.yaml`, `Dockerfile` and `install.sh`. A changed BuildKit pin recreates the dedicated builder, preserves its state volume and removes the former image when Docker can remove it without affecting another container. To move a pin, take the new tag's digest from Docker Hub, change it in the file, and run the install again. The images count in the disk cap: check their size (`sudo docker system df`).
+The images of PostgreSQL, Caddy, Node.js and BuildKit are pinned by version and digest in `compose.yaml`, `Dockerfile` and `install.sh`. A changed BuildKit pin recreates the dedicated builder, preserves its state volume and removes the former image if this installer acquired it and no container uses it. Pre-existing images stay available to other projects. To move a pin, take the new tag's digest from Docker Hub, change it in the file, and run the install again. The images count in the disk cap: check their size (`sudo docker system df`).
 
-During a long upgrade build, the disk timer keeps measuring the running instance and carries forward the last build-cache charge. The installer stores the candidate in a temporary archive, then takes the disk lock to publish the image and prune the cache. The full measurement resumes after publication. `measure --wait` stops waiting after 15 seconds.
+During a long upgrade build, the disk timer keeps measuring the running instance and carries forward the last build-cache charge. The installer stores the candidate in a temporary archive, then takes the disk lock to publish the image and prune the cache. The full measurement resumes after publication. The timer service has 90 seconds to measure. `measure --wait` and installer lock waits have a 105-second limit.
 
 ## Stop, start, remove
 
@@ -162,36 +162,69 @@ Never print this file, and never copy a value out of it. It has one format, whic
 
 ## Measure the code-plugin barrier on the target
 
-Run this once as the administrator from a clean checkout of the merged S30
-revision. Prerequisites are Ubuntu 26.04 LTS with systemd, unified cgroup v2
-with CPU, memory and PID controllers, Docker Engine 29 with its systemd
-cgroup driver and built-in seccomp, Compose 5, and a root-owned Node 24
-binary. The command records AppArmor, Yama and daemon privilege settings.
-The host needs enough free disk for the pinned compiler, runtime and database
-images and must be able to pull them and fetch locked npm packages. It needs
-no host compiler, pnpm, new user or sudo policy.
+Use a clean checkout and run as the target administrator. The prerequisites
+are Ubuntu 26.04 LTS, systemd, Docker Engine 29 with the systemd cgroup v2 driver
+and built-in seccomp, Compose 5 and a root-owned Node 24 binary. The CPU,
+memory and PID controllers must be available. The host pulls pinned compiler,
+runtime and database images and fetches locked npm dependencies in a dedicated
+network. The host needs no compiler, pnpm, new user or sudo policy.
 
-```sh
-sudo deploy/test-server/plugin-barrier.sh --broker-uid 61000 --dry-run
-sudo deploy/test-server/plugin-barrier.sh --broker-uid 61000
-```
+Use the first of six consecutive unused numeric identities in place of `61000`
+if needed. The first four are broker UIDs. The fifth is the test core UID and
+GID, and the sixth is the broker GID.
 
-Replace `61000` with the first of six consecutive unused numeric identities
-on your host. The first four are broker UIDs. The fifth is the test core's
-UID and GID and the sixth is the broker GID. No local account is created.
-Dry-run checks prerequisites and exits. Full runs have 540 seconds to run,
-with up to 45 seconds for each systemd stop phase. PostgreSQL listens only
-on its container's loopback in a networkless test container. The test core
-uses a private Unix socket. The transient unit cleans its Weft containers,
-slice, network and database on exit or a service crash. Pinned upstream
-images can remain cached. A passing target run retains the exact measured
-runtime image under `weft-plugin-barrier-runtime:measured`. The CI run uses
-the same command with `--ci` and removes its candidate image.
+1. Run the dry run from the merged S30 checkout.
 
-The command writes `packages/core/barrier/target.json` and `target.md`.
-Commit both generated files together in a PR on top of the measured commit.
-Keep the review and CI checks on that PR. A failed, missing, stale or
-modified report leaves coded plugins off and shows the reason in the Plugins
-section of Settings. CI evidence alone cannot open the target gate. Declarative
-plugins remain available. No connector or user-facing coded plugin is
-installed by this command.
+   ```sh
+   sudo deploy/test-server/plugin-barrier.sh --broker-uid 61000 --dry-run
+   ```
+
+   The dry run checks prerequisites. Its only possible write is creating the
+   Ed25519 key at `/var/lib/weft-plugin-barrier/report.key` if absent. The key
+   directory is root-owned with mode 700 and the key has mode 600. Save the
+   public key JSON from standard output and check its fingerprint, printed on
+   standard error. Keep the private key on the target. Never print or copy it.
+2. Open a separate reviewed PR containing the public JSON as
+   `packages/core/barrier/target-key.json`. Merge it and update the clean target
+   checkout. For rotation, enrol a new `active` public key and keep the former
+   public key in `retired`. Reports signed by a retired key are stale.
+3. Run the full measurement from the checkout containing the reviewed key.
+
+   ```sh
+   sudo deploy/test-server/plugin-barrier.sh --broker-uid 61000
+   ```
+
+   The full run checks the committed key against the local private key before
+   allocating resources. It has a 540-second deadline and bounded systemd
+   cleanup. The disposable PostgreSQL listens on private loopback. The core
+   connects by Unix socket. The run removes its own transient resources and
+   any unused images it pulled. It uses no default builder cache. A passing
+   run keeps the exact measured image under `weft-plugin-barrier-runtime:measured`.
+4. Open a reviewed PR containing the generated `packages/core/barrier/target.json`
+   and `packages/core/barrier/target.md`. Commit the report before running
+   `install.sh` from that checkout, or deploy from a separate reviewed checkout.
+
+CI checks the Ed25519 signature, complete probe results, tested source tree,
+Git ancestry and generated summary. Trust comes from the target's private key
+and the reviewed PR that enrolled its public key. The summary records ptrace
+attribution, including when host policy could explain the denial.
+
+If cleanup leaves `previous_cleanup_incomplete`, stop the test service if it
+is still active, then run `sudo deploy/test-server/plugin-barrier.sh --recover`
+from the reviewed checkout. This retries only the bounded Weft cleanup. Keep
+any failed report already written for review.
+
+The Plugins section of Settings shows the release-evidence status. These
+codes keep coded plugins off:
+
+| Code                      | Reason                                                         |
+| ------------------------- | -------------------------------------------------------------- |
+| `barrier_report_missing`  | The approved report is absent.                                 |
+| `barrier_report_failed`   | The target failed the suite.                                   |
+| `barrier_report_stale`    | The runner source changed or the report key was retired.       |
+| `barrier_report_tampered` | The report has no valid signature from an approved target key. |
+| `barrier_report_mismatch` | The measured runtime configuration differs.                    |
+
+Settings can read release evidence. Only the privileged launcher can compare
+live host facts and broker identities. It refuses a changed host with
+`barrier_report_mismatch`. Declarative plugins remain available.

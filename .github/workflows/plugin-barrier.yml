@@ -16,7 +16,7 @@ permissions:
 jobs:
   plugin-barrier:
     name: Linux plugin barrier
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -31,7 +31,23 @@ jobs:
       - name: Check native prerequisites without changing host resources
         run: |
           sudo install -m 755 "$(command -v node)" /usr/local/bin/weft-barrier-ci-node
+          docker version --format '{{.Server.Version}}' | grep -Eq '^29[.]'
+          docker compose version --short | grep -Eq '^v?5[.]'
           sudo deploy/test-server/plugin-barrier.sh --ci --broker-uid 61000 --dry-run
+          sudo stat -c '%u %a' /run/weft-barrier-ci-keys/report.key | grep -Fxq '0 600'
+          for uid in 999 65529; do
+            if output=$(sudo deploy/test-server/plugin-barrier.sh --ci --broker-uid "$uid" --dry-run 2>&1); then exit 1; fi
+            grep -Fxq 'weft barrier: invalid_broker_uid_range' <<<"$output"
+          done
+          source <(sed -n '/^valid_broker_uid() {/,/^}/p' deploy/test-server/plugin-barrier.sh)
+          valid_broker_uid 1000
+          valid_broker_uid 65528
+          source <(sed -n '/^ready() {/,/^}/p' deploy/test-server/plugin-barrier.sh)
+          calls=0
+          last_attempt() { calls=$((calls + 1)); [ "$calls" -eq 50 ]; }
+          ready 50 0 last_attempt
+          test "$calls" -eq 50
+          if ready 50 0 false; then exit 1; fi
           test ! -e /run/weft-plugin-barrier
           test ! -e /run/systemd/system/weftplugins.slice
           test -z "$(docker ps -aq --filter label=org.weftcrm.weft.barrier=native)"
@@ -40,12 +56,15 @@ jobs:
           set -euo pipefail
           report=packages/core/.test-results/native-barrier
           mkdir -p "$RUNNER_TEMP/native-evidence"
+          image_list() { docker image ls --all --digests --no-trunc --format '{{.ID}} {{.Repository}} {{.Tag}} {{.Digest}}' | sort -u; }
+          image_list >"$RUNNER_TEMP/barrier-images-before"
           status=0
           sudo deploy/test-server/plugin-barrier.sh --ci --broker-uid 61000 || status=$?
-          for path in target.json target.md; do
+          for path in target.json target.md target-key.json; do
             if [ -f "$report/$path" ]; then cp "$report/$path" "$RUNNER_TEMP/native-evidence/$path"; fi
           done
           test "$status" -eq 0
+          image_list | diff -u "$RUNNER_TEMP/barrier-images-before" -
           node packages/core/test/barrier/verify-report.ts --ci
           jq -e '.report as $report | $report.results | .ptrace == "EPERM"
             and .ptrace_yama_scope == $report.host.yama
@@ -63,7 +82,10 @@ jobs:
           set -euo pipefail
           report=packages/core/.test-results/native-barrier
           image=$(node packages/core/test/barrier/native.ts profile | cut -d ' ' -f 1)
+          docker pull "$image" >/dev/null
           unrelated=$(docker create --name barrier-unrelated-control "$image")
+          image_list() { docker image ls --all --digests --no-trunc --format '{{.ID}} {{.Repository}} {{.Tag}} {{.Digest}}' | sort -u; }
+          image_list >"$RUNNER_TEMP/barrier-images-before-crash"
           sudo deploy/test-server/plugin-barrier.sh --ci --broker-uid 61000 &
           job=$!
           cleanup() {
@@ -91,6 +113,7 @@ jobs:
           test -z "$(docker ps -aq --filter name=weft-plugin-)"
           test -z "$(docker network ls -q --filter label=org.weftcrm.weft.barrier=native)"
           docker inspect "$unrelated" >/dev/null
+          image_list | diff -u "$RUNNER_TEMP/barrier-images-before-crash" -
       - name: Upload stable barrier results
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
