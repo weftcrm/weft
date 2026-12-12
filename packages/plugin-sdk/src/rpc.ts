@@ -2,8 +2,8 @@
 
 /**
  * The call a plugin sends to the core. The core answers once, with the same id.
- * The runner that carries this over a socket is a later slice. This package
- * only speaks the messages.
+ * The engineering runner carries these messages across its broker. The SDK
+ * supplies the protocol and accepts a transport from the caller.
  */
 export const RPC_METHODS = ["records.read", "records.write", "actions.call"] as const;
 export type RpcMethod = (typeof RPC_METHODS)[number];

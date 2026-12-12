@@ -1,15 +1,15 @@
 ---
 title: Plugins
-description: The plugin card (format 2), the weft plugin check command, the plugin SDK and the view blocks, and what is not there yet.
+description: The format 2 plugin card, SDK, view blocks and engineering code runner.
 ---
 
 # Plugins
 
-Weft plugins are designed to add to the slots the core provides, never to change the core's own screens. Each plugin declares, on its **card** (the manifest), everything it reads, writes and does. The card, SDK and view blocks define how plugins integrate with Weft. The core installs, enables and disables plugin cards and renders their inline declarative contact tabs. The host issues context tokens for the host contact read (`core.contact.read@1`) and the person-scoped contact-created projection (`core.contact.created@1`). Live grant checks are limited to the host contact read and the contact-created projection, including the dispatcher projection.
+Weft plugins are designed to add to the slots the core provides, never to change the core's own screens. Each plugin declares, on its **card** (the manifest), everything it reads, writes and does. The card, SDK and view blocks define how plugins integrate with Weft. The core installs, enables and disables plugin cards and renders their inline declarative contact tabs. The host issues context tokens for the host contact read (`core.contact.read@1`) and for contact-created projections (`core.contact.created@1`). The engineering runner uses the same grants for contact reads and event delivery. It checks installation grants when an event handler creates its own record.
 
-## What is not there yet
+## Availability
 
-- Plugin code execution, SDK transport and event delivery are pending.
+- Plugin code execution, brokered RPC and event delivery are available on dedicated Linux engineering hosts.
 - Framed views (`kind: "frame"`) are rejected.
 
 Today the three packages, `@weft/plugin-manifest`, `@weft/plugin-sdk` and `@weft/plugin-ui`, are workspace packages of the Weft repository, not yet published to npm, used from a checkout of it. The official Sales plugin has no code yet: its card exists, as a fixture of `@weft/plugin-manifest`.
@@ -180,10 +180,80 @@ When the host projects the event for a person, their session must still
 have access to the contact. Each plugin in a delegated context must also
 satisfy both declarations.
 
-S29 adds event delivery, the runner and the RPC transport. The transport
-must supply the calling plugin's verified identity when it uses this seam.
-Contact writes, search, arbitrary UI bindings and other events require
-their own host operations.
+## Engineering code runner
+
+Code plugins run only on dedicated Linux engineering hosts and in Linux
+CI. The web app and ordinary worker do not start them. The runner refuses
+macOS, Windows, production mode and Linux hosts where it cannot verify
+the barrier. The target-host gate is S30.
+
+Bundle a single Node.js ES module, up to 1 MiB. In the engineering host's
+artefact store, name it `<sha256>.mjs` using the lowercase digest of its
+bytes. The host supplies the approved plugin ID, publisher, version and
+digest. It verifies the copy and mounts it read-only for one work item.
+The host also supplies a trusted local Node image by image ID.
+
+Read the initial newline-delimited JSON message from standard input.
+It has `type: "start"`, an opaque `token` and an `input` object. Send SDK
+requests as one UTF-8 JSON object per line on standard output and read
+replies from standard input. Echo the token on every call and send
+`{ "type": "done", "token": "…" }` when finished. Standard output is
+reserved for RPC. The broker drops standard error and container logs.
+The entire JSON frame is limited to 65,536 bytes before the newline.
+Each work item can send 16 requests with one call in flight, a 1-second
+call deadline and a 12-second work deadline. An invalid frame, mismatched
+token or expired call stops the process. A refused operation returns a
+stable error code without record data.
+
+- A person-bound invocation accepts `records.read` for the supplied
+  `core.contact` record. Its current session, row and field grants still
+  apply.
+- An event invocation has `input.operation` set to
+  `core.contact.created@1`, with `input.fact` and `input.fields.contact_id`.
+  The token expires within 30 seconds. Only the addressed installation
+  can consume the delivery, once. Replay requires a new token and fresh
+  recipient checks. Event callbacks have installation grants and cannot
+  use person-only operations. A recipient with active work returns `busy`.
+  The caller can retry that delivery.
+- An event handler can call `core.plugin.data.create@1` with
+  `actions.call`. Pass `idempotencyKey` (UUID), `resource`, `recordKey`,
+  `label` and a JSON scalar `value` in the input. Declare the record type
+  in `data.adds.recordTypes` and declare a `create` grant for that resource
+  covering `record_key`, `label` and `value` in one bundle. Retrying the
+  same fact and input with the same key returns `replayed` without creating
+  a second record or audit fact. Reusing the key with a different input
+  returns `idempotency_conflict`. Keep the key stable across retries.
+
+Run the demo in the **Linux plugin barrier** CI job. The
+`weft-plugin-barrier` artefact lists the fixture's controlled outcomes
+without recording RPC bodies or tokens.
+
+On a dedicated Linux development VM, use the same `weftplugins.slice`
+and local Node image setup as the CI job. Install the trusted runner
+and its dependencies where the core and broker accounts can read them
+and only the administrator can change them. The launcher must run a
+root-owned Node binary from an administrator-controlled path. The core
+may write to the artefact store. The launcher opens the digest-named
+file with `O_NOFOLLOW` and verifies its digest before creating the
+read-only copy. Start the launcher as a singleton systemd service.
+Reserve four consecutive unused UIDs for brokers and configure a broker
+GID separate from the core's control socket GID. Both accounts run
+without Docker group membership.
+
+```sh
+/usr/bin/flock --nonblock --no-fork /run/weft-plugin-launcher.lock \
+  /path/to/trusted/node packages/core/src/plugin-runner/launcher.ts development \
+  /path/to/artefact-store "$IMAGE_ID" "$CORE_GID" "$FIRST_BROKER_UID" "$BROKER_GID"
+```
+
+In the unprivileged core process, call
+`startEngineeringPluginRunner` from `@weft/core/plugin-runner` with
+`mode: "development"`, the absolute artefact store path, the trusted
+image ID and an `artefacts` map keyed by plugin ID. Pass the host's
+`business` and `jobs` pools separately. The returned host API accepts
+`runContact(target, token)` for a proved S28 contact invocation or
+`dispatchFact(companyId, factId)` for a committed fact. Call `close()`
+when the engineering host shuts down.
 
 ## View blocks
 

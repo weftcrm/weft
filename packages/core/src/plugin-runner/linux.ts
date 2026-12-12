@@ -1,0 +1,358 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import { constants } from "node:fs";
+import { access, open, readdir, readFile, rmdir, stat, statfs, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import { RunnerError } from "./errors.ts";
+
+const exec = promisify(execFile);
+export const ENV = { PATH: "/usr/bin:/bin", LANG: "C" };
+export const DOCKER = "/usr/bin/docker";
+export const DOCKER_HOST = ["--host", "unix:///var/run/docker.sock"];
+export const SLICE = "weftplugins.slice";
+export const GROUP = `/sys/fs/cgroup/${SLICE}`;
+export const DIGEST = /^[0-9a-f]{64}$/;
+export const NAME = /^weft-plugin-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const BROKER_SCOPE = /^weft-plugin-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}-broker\.scope$/;
+export const BROKER_TASKS = 4;
+const MAX_ARTEFACT = 1024 * 1024;
+const MIB = 1024 * 1024;
+
+export const DEFAULT_LIMITS = Object.freeze({
+  memoryMiB: 128,
+  tasks: 64,
+  cpuPercent: 100,
+  cpuSoftSeconds: 2,
+  cpuHardSeconds: 3,
+  tmpMiB: 16,
+  totalMemoryMiB: 256,
+  totalTasks: 128,
+  totalCpuPercent: 200,
+});
+export type Limits = Readonly<Record<keyof typeof DEFAULT_LIMITS, number>>;
+
+export function limitsFor(config: Partial<Limits> = {}): Limits {
+  if (
+    !config ||
+    typeof config !== "object" ||
+    Object.keys(config).some((key) => !Object.hasOwn(DEFAULT_LIMITS, key))
+  ) {
+    throw new RunnerError("invalid_limits");
+  }
+  const limits = { ...DEFAULT_LIMITS, ...config };
+  for (const [key, maximum] of Object.entries(DEFAULT_LIMITS)) {
+    const value = limits[key as keyof Limits];
+    if (!Number.isSafeInteger(value) || value < 1 || value > maximum) {
+      throw new RunnerError("invalid_limits");
+    }
+  }
+  if (
+    limits.cpuSoftSeconds >= limits.cpuHardSeconds ||
+    limits.memoryMiB > limits.totalMemoryMiB ||
+    limits.tasks > limits.totalTasks ||
+    limits.cpuPercent > limits.totalCpuPercent
+  )
+    throw new RunnerError("invalid_limits");
+  return limits;
+}
+
+export function engineering(mode: unknown): void {
+  if (process.platform !== "linux") throw new RunnerError("unsupported_platform");
+  if ((mode !== "ci" && mode !== "development") || process.env.NODE_ENV === "production") {
+    throw new RunnerError("engineering_only");
+  }
+}
+
+export async function docker(args: readonly string[]): Promise<string> {
+  const { stdout } = await exec(DOCKER, [...DOCKER_HOST, ...args], {
+    env: ENV,
+    maxBuffer: 128 * 1024,
+    timeout: 5_000,
+  });
+  return stdout.trim();
+}
+
+export async function verifyLauncherNode(path: string): Promise<void> {
+  const identity = await stat(path);
+  if (!identity.isFile() || identity.uid !== 0 || (identity.mode & 0o022) !== 0) {
+    throw new RunnerError("invalid_launcher_node");
+  }
+}
+
+export async function reservedBrokerUids(first: number): Promise<number[]> {
+  if (!Number.isSafeInteger(first) || first < 1_000 || first + BROKER_TASKS > 65_534) {
+    throw new RunnerError("invalid_broker_uid_range");
+  }
+  const { stdout } = await exec("/usr/bin/getent", ["passwd"], { env: ENV, timeout: 1_000 });
+  const assigned = new Set(stdout.split("\n").map((line) => Number(line.split(":")[2])));
+  const uids = Array.from({ length: BROKER_TASKS }, (_, offset) => first + offset);
+  if (uids.some((uid) => assigned.has(uid))) throw new RunnerError("invalid_broker_uid_range");
+  return uids;
+}
+
+export function noCapabilities(status: string): boolean {
+  return ["CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb"].every((key) =>
+    new RegExp(`^${key}:[ \\t]+0+$`, "m").test(status),
+  );
+}
+
+async function file(group: string, name: string): Promise<string> {
+  return (await readFile(join(group, name), "utf8")).trim();
+}
+
+export async function groupLimits(
+  group: string,
+  memory: number,
+  tasks: number,
+  cpu: number,
+  requireKill = true,
+) {
+  const [quota, period] = (await file(group, "cpu.max")).split(" ").map(Number);
+  if (
+    !quota ||
+    !period ||
+    quota / period !== cpu / 100 ||
+    (await file(group, "memory.max")) !== String(memory * MIB) ||
+    (await file(group, "memory.swap.max")) !== "0" ||
+    (await file(group, "pids.max")) !== String(tasks)
+  )
+    throw new RunnerError("barrier_unavailable");
+  if (requireKill) await access(join(group, "cgroup.kill"), constants.W_OK);
+}
+
+export async function probe(limits: Limits, image: string): Promise<void> {
+  if (!/^sha256:[0-9a-f]{64}$/.test(image)) throw new RunnerError("invalid_runtime_image");
+  try {
+    if (process.getuid?.() !== 0 || (await statfs(GROUP)).type !== 0x63677270) {
+      throw new RunnerError("barrier_unavailable");
+    }
+    await access("/usr/bin/systemd-run", constants.X_OK);
+    await groupLimits(GROUP, limits.totalMemoryMiB, limits.totalTasks, limits.totalCpuPercent);
+    const info = JSON.parse(await docker(["info", "--format", "{{json .}}"]));
+    if (
+      info.CgroupVersion !== "2" ||
+      info.CgroupDriver !== "systemd" ||
+      typeof info.KernelVersion !== "string" ||
+      !info.SecurityOptions?.includes("name=seccomp,profile=builtin")
+    )
+      throw new RunnerError("barrier_unavailable");
+    const imageInfo = JSON.parse(
+      await docker(["image", "inspect", "--format", "{{json .}}", image]),
+    );
+    if (imageInfo.Id !== image || Object.keys(imageInfo.Config?.Volumes ?? {}).length) {
+      throw new RunnerError("barrier_unavailable");
+    }
+  } catch {
+    throw new RunnerError("barrier_unavailable");
+  }
+}
+
+export async function copyArtefact(store: string, digest: string, directory: string) {
+  if (!DIGEST.test(digest)) throw new RunnerError("invalid_artefact");
+  try {
+    const source = await open(
+      join(store, `${digest}.mjs`),
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
+    try {
+      const { size, mode } = await source.stat();
+      if ((mode & constants.S_IFMT) !== constants.S_IFREG || size < 1 || size > MAX_ARTEFACT) {
+        throw new RunnerError("invalid_artefact");
+      }
+      const bytes = Buffer.alloc(size + 1);
+      let length = 0;
+      while (length < bytes.length) {
+        const { bytesRead } = await source.read(bytes, length, bytes.length - length);
+        if (!bytesRead) break;
+        length += bytesRead;
+      }
+      const content = bytes.subarray(0, length);
+      if (length !== size || createHash("sha256").update(content).digest("hex") !== digest) {
+        throw new RunnerError("invalid_artefact");
+      }
+      const path = join(directory, `${digest}.mjs`);
+      await writeFile(path, content, { mode: 0o444, flag: "wx" });
+      return path;
+    } finally {
+      await source.close();
+    }
+  } catch {
+    throw new RunnerError("invalid_artefact");
+  }
+}
+
+// Trusted bootstrap blocks before plugin code loads, until the broker verifies
+// the live cgroups. It reads a single byte and leaves the RPC stream untouched.
+const BOOTSTRAP =
+  "if (require('node:fs').readSync(0,Buffer.alloc(1))!==1) process.exit(1); import('/weft/plugin.mjs')";
+
+export function containerOptions(name: string, image: string, path: string, l: Limits) {
+  return [
+    "create",
+    "--name",
+    name,
+    "--interactive",
+    "--pull",
+    "never",
+    "--runtime",
+    "runc",
+    "--cgroup-parent",
+    SLICE,
+    "--cgroupns",
+    "private",
+    "--read-only",
+    "--tmpfs",
+    `/tmp:rw,noexec,nosuid,nodev,size=${l.tmpMiB}m,mode=1777`,
+    "--cap-drop",
+    "ALL",
+    "--security-opt",
+    "no-new-privileges",
+    "--user",
+    "65534:65534",
+    "--pids-limit",
+    String(l.tasks),
+    "--memory",
+    `${l.memoryMiB}m`,
+    "--memory-swap",
+    `${l.memoryMiB}m`,
+    "--cpus",
+    String(l.cpuPercent / 100),
+    "--ulimit",
+    `cpu=${l.cpuSoftSeconds}:${l.cpuHardSeconds}`,
+    "--ulimit",
+    "core=0:0",
+    "--ulimit",
+    "nofile=64:64",
+    "--ipc",
+    "none",
+    "--init",
+    "--network",
+    "none",
+    "--log-driver",
+    "none",
+    "--no-healthcheck",
+    "--mount",
+    `type=bind,src=${path},dst=/weft/plugin.mjs,readonly`,
+    "--entrypoint",
+    "/usr/local/bin/node",
+    image,
+    "-e",
+    BOOTSTRAP,
+  ];
+}
+
+export async function verifyContainer(name: string, limits: Limits): Promise<void> {
+  // The trusted bootstrap may still be starting when attach returns.
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const raw = await docker(["inspect", "--format", "{{.Id}} {{.State.Pid}}", name]);
+    const [id, pid] = raw.split(" ");
+    if (id && DIGEST.test(id) && pid && /^[1-9][0-9]*$/.test(pid)) {
+      const scope = `docker-${id}.scope`;
+      if ((await file(`/proc/${pid}`, "cgroup")) !== `0::/${SLICE}/${scope}`) break;
+      const status = await file(`/proc/${pid}`, "status");
+      if (
+        !/^Seccomp:\s+2$/m.test(status) ||
+        !/^NoNewPrivs:\s+1$/m.test(status) ||
+        !noCapabilities(status) ||
+        !/^Uid:\s+65534\s+65534\s+65534\s+65534$/m.test(status)
+      )
+        break;
+      const host = JSON.parse(await docker(["inspect", "--format", "{{json .HostConfig}}", name]));
+      const settings = await file(`/proc/${pid}`, "limits");
+      const temp = await statfs(`/proc/${pid}/root/tmp`);
+      if (
+        host.NetworkMode !== "none" ||
+        host.ReadonlyRootfs !== true ||
+        !new RegExp(
+          `^Max cpu time[ \\t]+${limits.cpuSoftSeconds}[ \\t]+${limits.cpuHardSeconds}[ \\t]+seconds[ \\t]*$`,
+          "m",
+        ).test(settings) ||
+        !/^Max open files[ \t]+64[ \t]+64[ \t]+files[ \t]*$/m.test(settings) ||
+        temp.type !== 0x01021994 ||
+        temp.bsize * temp.blocks !== limits.tmpMiB * MIB
+      )
+        break;
+      await groupLimits(join(GROUP, scope), limits.memoryMiB, limits.tasks, limits.cpuPercent);
+      await groupLimits(GROUP, limits.totalMemoryMiB, limits.totalTasks, limits.totalCpuPercent);
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  throw new RunnerError("barrier_unavailable");
+}
+
+export async function killGroup(group: string): Promise<void> {
+  try {
+    const kill = await open(join(group, "cgroup.kill"), constants.O_WRONLY);
+    try {
+      await kill.writeFile("1");
+    } finally {
+      await kill.close();
+    }
+  } catch (error) {
+    if (!goneGroup(error)) throw error;
+  }
+}
+
+function goneGroup(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException).code;
+  return code === "ENOENT" || code === "ENODEV";
+}
+
+export async function cleanContainer(name: string): Promise<void> {
+  if (!NAME.test(name)) throw new RunnerError("cleanup_failed");
+  const id = await docker(["ps", "-aq", "--no-trunc", "--filter", `name=^/?${name}$`]);
+  if (!id) return;
+  if (!DIGEST.test(id)) throw new RunnerError("cleanup_failed");
+  const scope = join(GROUP, `docker-${id}.scope`);
+  await killGroup(scope);
+  await docker(["rm", "--force", name]);
+  await waitForEmptyGroup(scope);
+}
+
+export async function waitForEmptyGroup(scope: string): Promise<void> {
+  for (let attempt = 0; attempt < 20; attempt++) {
+    try {
+      if ((await file(scope, "cgroup.events")).includes("populated 0")) return;
+    } catch (error) {
+      if (goneGroup(error)) return;
+      throw error;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  throw new RunnerError("cleanup_failed");
+}
+
+export async function sweepOrphans(): Promise<void> {
+  const system = "/sys/fs/cgroup/system.slice";
+  for (const entry of (await readdir(system)).filter((name) => BROKER_SCOPE.test(name))) {
+    const scope = join(system, entry);
+    await killGroup(scope);
+    await waitForEmptyGroup(scope);
+  }
+  const containers = await docker([
+    "ps",
+    "-a",
+    "--format",
+    "{{.Names}}",
+    "--filter",
+    "name=weft-plugin-",
+  ]);
+  for (const name of containers.split("\n").filter((name) => NAME.test(name))) {
+    await cleanContainer(name);
+  }
+  for (const entry of await readdir(GROUP)) {
+    if (!/^docker-[0-9a-f]{64}\.scope$/.test(entry)) continue;
+    const scope = join(GROUP, entry);
+    try {
+      if (!(await file(scope, "cgroup.events")).includes("populated 0")) {
+        await killGroup(scope);
+      }
+      await rmdir(scope);
+    } catch (error) {
+      if (!goneGroup(error)) throw error;
+    }
+  }
+}

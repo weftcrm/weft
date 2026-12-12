@@ -1,0 +1,256 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { createHash, randomBytes } from "node:crypto";
+import { isPluginId } from "@weft/plugin-manifest";
+import type { RpcRequest, RpcResponse } from "@weft/plugin-sdk";
+import type pg from "pg";
+import { asViewer, ViewerMismatchError } from "../contacts.ts";
+import { withCompany } from "../context.ts";
+import {
+  type PluginContextTarget,
+  projectPluginContact,
+  projectPluginEventForDispatch,
+} from "../plugin-context.ts";
+import { DIGEST } from "./linux.ts";
+import { object, RunnerError, request, TOKEN, UUID } from "./protocol.ts";
+import { type EngineeringRunnerConfig, startEngineeringSupervisor } from "./supervisor.ts";
+
+export interface EngineeringArtefact {
+  readonly publisher: string;
+  readonly version: string;
+  readonly digest: string;
+}
+
+const CREATE_RECORD = "core.plugin.data.create@1";
+
+function hash(token: string): Buffer {
+  return createHash("sha256").update(token, "ascii").digest();
+}
+
+function denied(call: RpcRequest, code = "denied"): RpcResponse {
+  return { id: call.id, ok: false, error: { code, message: "The call was refused." } };
+}
+
+async function bounded(client: pg.PoolClient, signal: AbortSignal) {
+  signal.throwIfAborted();
+  await client.query("set local statement_timeout = '500ms'");
+  signal.throwIfAborted();
+}
+
+function sameCard(
+  card: EngineeringArtefact,
+  other: Pick<EngineeringArtefact, "publisher" | "version">,
+) {
+  return card.publisher === other.publisher && card.version === other.version;
+}
+
+/** Engineering entry point. User-facing hosts do not load this module. */
+export async function startEngineeringPluginRunner(
+  config: EngineeringRunnerConfig & {
+    readonly artefacts: Readonly<Record<string, EngineeringArtefact>>;
+  },
+  pools: { readonly business: pg.Pool; readonly jobs: pg.Pool },
+) {
+  const cards = new Map<string, EngineeringArtefact>();
+  for (const [id, artefact] of Object.entries(config.artefacts)) {
+    if (!isPluginId(id) || !DIGEST.test(artefact.digest)) throw new RunnerError("invalid_artefact");
+    cards.set(id, { ...artefact });
+  }
+  const supervisor = await startEngineeringSupervisor(config);
+
+  async function personCard(
+    target: PluginContextTarget,
+    bearerHash: Buffer,
+    card: EngineeringArtefact,
+    signal: AbortSignal,
+  ) {
+    try {
+      return await asViewer(pools.business, target.companyId, target.actor, async (client) => {
+        await bounded(client, signal);
+        const result = await client.query<{
+          installation: string;
+          publisher: string;
+          version: string;
+        }>("select * from weft.plugin_runner_person($1, $2, $3, $4, $5, $6)", [
+          bearerHash,
+          target.pluginId,
+          target.targetId,
+          card.digest,
+          card.publisher,
+          card.version,
+        ]);
+        signal.throwIfAborted();
+        return result.rows[0];
+      });
+    } catch (error) {
+      if (error instanceof ViewerMismatchError || (error as { code?: string })?.code === "42501") {
+        return undefined;
+      }
+      throw error;
+    }
+  }
+
+  async function eventQuery<T>(
+    company: string,
+    sql: string,
+    args: readonly unknown[],
+    signal: AbortSignal,
+    handoff?: (result: T | undefined) => void,
+  ): Promise<T | undefined> {
+    return withCompany(pools.jobs, company, async (client) => {
+      await bounded(client, signal);
+      const { rows } = await client.query<{ result: T }>(sql, [...args]);
+      signal.throwIfAborted();
+      handoff?.(rows[0]?.result);
+      return rows[0]?.result;
+    });
+  }
+
+  return {
+    async runContact(target: PluginContextTarget, token: string): Promise<string> {
+      const card = cards.get(target.pluginId);
+      if (
+        !card ||
+        target.operation !== "core.contact.read@1" ||
+        !TOKEN.test(token) ||
+        !UUID.test(target.companyId) ||
+        !UUID.test(target.targetId) ||
+        (target.publisher !== undefined && target.publisher !== card.publisher)
+      )
+        return "context_denied";
+      const bearerHash = hash(token);
+      const installed = await personCard(target, bearerHash, card, AbortSignal.timeout(1_000));
+      if (!installed || !sameCard(card, installed)) return "context_denied";
+      const current = async (signal: AbortSignal): Promise<boolean> => {
+        const live = await personCard(target, bearerHash, card, signal);
+        return (
+          live !== undefined && live.installation === installed.installation && sameCard(card, live)
+        );
+      };
+      return supervisor.run({
+        installation: installed.installation,
+        digest: card.digest,
+        token,
+        current,
+        async start(emit, signal) {
+          if (!(await current(signal))) throw new RunnerError("context_denied");
+          emit({ operation: target.operation, recordId: target.targetId });
+        },
+        async call(raw, signal) {
+          const call = request(raw, token);
+          if (!(await current(signal))) throw new RunnerError("context_denied");
+          const { resource, recordId, fields } = call.params;
+          if (
+            call.method !== "records.read" ||
+            resource !== "core.contact" ||
+            recordId !== target.targetId ||
+            !Array.isArray(fields)
+          )
+            return denied(call);
+          const projected = await projectPluginContact(pools.business, target, token, fields);
+          signal.throwIfAborted();
+          return projected.answer === "ok"
+            ? { id: call.id, ok: true, result: projected.fields }
+            : denied(call);
+        },
+      });
+    },
+    async dispatchFact(company: string, fact: string) {
+      const outcomes: { plugin: string; outcome: string }[] = [];
+      // The same lookup runs again for replay. Issuance and delivery each run
+      // it under their own database transaction before any data crosses RPC.
+      for (const entry of await projectPluginEventForDispatch(pools.jobs, company, fact)) {
+        const card = cards.get(entry.plugin_id);
+        if (!card) continue;
+        const token = randomBytes(32).toString("hex");
+        const args = [entry.installation_id, hash(token), card.digest] as const;
+        const admission = await eventQuery<"issued" | "busy" | "denied">(
+          company,
+          "select weft.plugin_event_context_issue($1,$4,$2,$3,$5,$6) as result",
+          [...args, fact, card.publisher, card.version],
+          AbortSignal.timeout(1_000),
+        );
+        if (admission === "busy") outcomes.push({ plugin: entry.plugin_id, outcome: "busy" });
+        if (admission !== "issued") continue;
+        const current = async (signal: AbortSignal) =>
+          (await eventQuery<boolean>(
+            company,
+            "select weft.plugin_event_context_check($1,$2,$3) as result",
+            args,
+            signal,
+          )) === true;
+        let outcome: string;
+        try {
+          outcome = await supervisor.run({
+            installation: entry.installation_id,
+            digest: card.digest,
+            token,
+            current,
+            async start(emit, signal) {
+              const fields = await eventQuery(
+                company,
+                "select weft.plugin_event_context_take($1,$2,$3) as result",
+                args,
+                signal,
+              );
+              if (!fields) throw new RunnerError("context_denied");
+              // Consumption commits first. This second check holds the card
+              // lock until the frame is handed to the verified broker pipe.
+              await eventQuery<boolean>(
+                company,
+                "select weft.plugin_event_context_check($1,$2,$3) as result",
+                args,
+                signal,
+                (live) => {
+                  if (live !== true) throw new RunnerError("context_denied");
+                  emit({ operation: "core.contact.created@1", fact, fields });
+                },
+              );
+            },
+            async call(raw, signal) {
+              const call = request(raw, token);
+              if (!(await current(signal))) throw new RunnerError("context_denied");
+              if (call.method !== "actions.call" || call.params.ref !== CREATE_RECORD) {
+                return denied(call);
+              }
+              const input = object(call.params.input);
+              const { idempotencyKey, resource, recordKey, label, value } = input;
+              if (typeof idempotencyKey !== "string" || !UUID.test(idempotencyKey)) {
+                return denied(call, "idempotency_required");
+              }
+              if (
+                Object.keys(input).length !== 5 ||
+                typeof resource !== "string" ||
+                typeof recordKey !== "string" ||
+                typeof label !== "string" ||
+                (value !== null && !["string", "number", "boolean"].includes(typeof value))
+              )
+                return denied(call, "invalid");
+              const result = await eventQuery<string>(
+                company,
+                "select weft.plugin_event_create_record($1,$2,$3,$4,$5,$6,$7,$8) as result",
+                [...args, idempotencyKey, resource, recordKey, label, JSON.stringify(value)],
+                signal,
+              );
+              if (result === "context_denied") throw new RunnerError(result);
+              return result === "saved" || result === "replayed"
+                ? { id: call.id, ok: true, result }
+                : denied(call, result);
+            },
+          });
+        } finally {
+          await eventQuery(
+            company,
+            "select weft.plugin_event_context_release($1,$2) as result",
+            args.slice(0, 2),
+            AbortSignal.timeout(1_000),
+          ).catch(() => {
+            console.error("weft plugin runner: event context release failed");
+          });
+        }
+        outcomes.push({ plugin: entry.plugin_id, outcome });
+      }
+      return outcomes;
+    },
+    close: supervisor.close,
+  };
+}

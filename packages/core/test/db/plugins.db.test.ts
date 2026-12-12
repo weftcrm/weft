@@ -788,6 +788,177 @@ async function needToken(
   return token;
 }
 
+it("fences runner event delivery and replays one audited mutation", async () => {
+  const plugin = "com.example.runner-events";
+  const oldFact = await contactCreatedFact(await contextContact());
+  const manifest = JSON.parse(contextCard(plugin, ["contact_id", "name"], ["contact_id"]));
+  manifest.data.grants.push({
+    resource: "saluti.greeting",
+    op: "create",
+    fields: ["record_key", "label", "value"],
+  });
+  expect(await installPlugin(business, company, owner, JSON.stringify(manifest))).toEqual({
+    answer: "installed",
+  });
+  const installed = await installation(plugin);
+  const contact = await contextContact();
+  const fact = await contactCreatedFact(contact);
+  const key = randomUUID();
+  const digest = "f".repeat(64);
+  const tokenHash = randomBytes(32);
+  async function ask(sql: string, values: readonly unknown[], tenant = company): Promise<unknown> {
+    return withCompany(jobs, tenant, async (client) => {
+      const { rows } = await client.query<{ result: unknown }>(`select ${sql} as result`, [
+        ...values,
+      ]);
+      return rows[0]?.result;
+    });
+  }
+  const issue = (event: string, token: Buffer = tokenHash, tenant = company) =>
+    ask(
+      "weft.plugin_event_context_issue($1,$2,$3,$4,$5,$6)",
+      [installed, event, token, digest, manifest.publisher, manifest.version],
+      tenant,
+    );
+  const take = (audience = digest) =>
+    ask("weft.plugin_event_context_take($1,$2,$3)", [installed, tokenHash, audience]);
+  const write = (
+    value: string,
+    token: Buffer = tokenHash,
+    resource = "saluti.greeting",
+    receipt = key,
+    record = "first",
+  ) =>
+    ask("weft.plugin_event_create_record($1,$2,$3,$4,$5,$6,$7,$8)", [
+      installed,
+      token,
+      digest,
+      receipt,
+      resource,
+      record,
+      "Example label",
+      JSON.stringify(value),
+    ]);
+  expect(await issue(oldFact)).toBe("denied");
+  expect(await issue(fact, tokenHash, other)).toBe("denied");
+  expect(await issue(fact, Buffer.alloc(33))).toBe("denied");
+  const before = (await admin.query<{ now: Date }>("select clock_timestamp() as now")).rows[0]?.now;
+  expect(await issue(fact)).toBe("issued");
+  expect(await issue(fact, randomBytes(32))).toBe("busy");
+  const lease = (
+    await admin.query<{ expires_at: Date; now: Date }>(
+      "select expires_at, clock_timestamp() as now from weft.plugin_event_contexts where installation = $1",
+      [installed],
+    )
+  ).rows[0];
+  if (!before || !lease) throw new Error("Missing TTL fixture");
+  expect(lease.expires_at.getTime() - before.getTime()).toBeGreaterThanOrEqual(30_000);
+  expect(lease.expires_at.getTime() - lease.now.getTime()).toBeLessThanOrEqual(30_000);
+  expect(await write("First")).toBe("context_denied");
+  expect(await take("e".repeat(64))).toBeNull();
+  expect(await take()).toEqual({ contact_id: contact });
+  expect(await take()).toBeNull();
+  expect(await write("First", randomBytes(32))).toBe("context_denied");
+  expect(await write("First", tokenHash, "other.greeting")).toBe("denied");
+  expect((await Promise.all([write("First"), write("First")])).sort()).toEqual([
+    "replayed",
+    "saved",
+  ]);
+  expect(await write("Changed")).toBe("idempotency_conflict");
+  expect(
+    (
+      await admin.query(
+        "select value from weft.plugin_data where company_id = $1 and plugin = $2",
+        [company, installed],
+      )
+    ).rows,
+  ).toEqual([{ value: "First" }]);
+  expect(
+    (
+      await admin.query(
+        `select f.outcome, c.body from weft.audit_facts f join weft.audit_content c on c.fact_id = f.id
+          where f.action_id = 'core.plugin.data.created' and f.target_id = $1`,
+        [installed],
+      )
+    ).rows,
+  ).toEqual([
+    {
+      outcome: "succeeded",
+      body: {
+        installation: installed,
+        acting_for_user: null,
+        fact,
+        resource: "saluti.greeting",
+        record_key: "first",
+      },
+    },
+  ]);
+  await admin.query(
+    `insert into weft.plugin_write_receipts (company_id, installation, idempotency_key, input_hash)
+     select $1, $2, gen_random_uuid(), sha256(int4send(n)) from generate_series(1, 2046) n`,
+    [company, installed],
+  );
+  const last = randomUUID();
+  expect(await write("First", tokenHash, "saluti.greeting", last, "last")).toBe("saved");
+  expect(await write("First", tokenHash, "saluti.greeting", last, "last")).toBe("replayed");
+  expect(await write("First", tokenHash, "saluti.greeting", randomUUID(), "over")).toBe(
+    "receipt_limit",
+  );
+  expect(
+    (
+      await admin.query(
+        "select count(*)::int as count from weft.plugin_write_receipts where installation = $1",
+        [installed],
+      )
+    ).rows,
+  ).toEqual([{ count: 2048 }]);
+
+  await admin.query(
+    "update weft.plugins set manifest = jsonb_set(manifest, '{data,export}', 'true') where id = $1",
+    [installed],
+  );
+  expect(await write("First")).toBe("context_denied");
+  const expired = randomBytes(32);
+  expect(await issue(fact, expired)).toBe("issued");
+  expect(
+    await ask("weft.plugin_event_context_take($1,$2,$3)", [installed, expired, digest]),
+  ).toEqual({ contact_id: contact });
+  await admin.query(
+    "update weft.plugin_event_contexts set expires_at = clock_timestamp() where installation = $1",
+    [installed],
+  );
+  expect(await write("First", expired)).toBe("context_denied");
+
+  const target: PluginContextTarget = {
+    companyId: company,
+    actor: owner,
+    pluginId: plugin,
+    operation: "core.contact.read@1",
+    targetId: contact,
+  };
+  const personBearer = await needToken(target);
+  const personHash = createHash("sha256").update(personBearer).digest();
+  const audience = (codeDigest: string) =>
+    asViewer(business, company, owner, (client) =>
+      client.query("select installation from weft.plugin_runner_person($1,$2,$3,$4,$5,$6)", [
+        personHash,
+        plugin,
+        contact,
+        codeDigest,
+        manifest.publisher,
+        manifest.version,
+      ]),
+    );
+  expect((await audience(digest)).rows).toEqual([{ installation: installed }]);
+  expect((await audience("e".repeat(64))).rows).toEqual([]);
+  expect((await audience(digest)).rows).toEqual([{ installation: installed }]);
+  expect(await perform("disable", plugin)).toEqual({ answer: "disabled" });
+  expect(await write("First")).toBe("context_denied");
+  expect(await perform("enable", plugin)).toEqual({ answer: "enabled" });
+  expect(await issue(fact)).toBe("denied");
+  expect(await take()).toBeNull();
+});
+
 it("binds contact context to tenant, user, plugin, operation and record", async () => {
   const target: PluginContextTarget = {
     companyId: company,

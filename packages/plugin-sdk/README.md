@@ -1,8 +1,8 @@
 # @weft/plugin-sdk
 
-The kit a plugin uses to talk to Weft. A plugin runs in its own process (that process is a later slice) and reaches the core only through this client.
+The kit a plugin uses to talk to Weft. The S29 engineering runner starts a plugin in its own process and sends RPC through a broker.
 
-Every call carries the context token the core issued. The token is opaque. The client does not read it and does not decide grants. The core does, on every call, in a later slice.
+Every call carries the opaque context token the core issued. The core decides grants on every call. See the [plugin developer guide](../../docs/site/content/docs/developers/plugins.mdx#engineering-code-runner) for the live transport and supported operations.
 
 Methods:
 

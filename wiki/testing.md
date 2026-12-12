@@ -121,3 +121,31 @@ installation, re-enablement, restoration and a fact committed in the same
 transaction as installation. The Saluti browser test checks the Italian
 and English name, refusal and retry messages, the exact slot response,
 and a fresh server read after disabling Saluti.
+
+S29 unit tests run on macOS and Linux. They check a 65,536-byte frame and
+the next byte, invalid UTF-8, the token match, host refusal and immutable
+copies at 1 MiB and one byte past. PostgreSQL tests check the dispatcher
+enablement order, digest binding, single-use delivery and concurrent
+idempotent writes.
+
+The **Linux plugin barrier** job runs the same runner on an Ubuntu host
+with a throwaway PostgreSQL 19 service. It verifies the aggregate kernel
+ceilings, exercises the bounded fixture and uploads `weft-plugin-barrier`
+as JSON. The fixture uses a bridged network positive control with a local
+listener. The artefact holds outcome codes only. The job has an eight-minute
+timeout and runs separately from the PostgreSQL 18 and 19 matrix.
+
+The review suite adds paired filesystem and network controls, hostile
+process and RPC probes, distinct uid and capability checks for the broker,
+malformed launcher requests, a 12-second wall timeout, broker and core
+death, and stale launcher recovery. It also checks each live container
+setting by changing it in a control container. The report always names the
+run status and identifies the failing check when one fails.
+
+Launcher tests isolate each invalid request field and cover the
+1,024-byte limit, trailing bytes, lost replies and forged broker
+closures. Linux probes pair blocked mount, unshare, ptrace, Docker
+socket and host PID operations with allowed controls in disposable
+containers. The report records the actual errno from the write-open
+of `/proc/1/mem`. Two concurrent brokers have different UIDs and the
+kernel refuses access to a sibling's file descriptors.

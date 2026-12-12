@@ -229,3 +229,8 @@ The migration adds business- and jobs-role function grants. Stop the S27
 `work` and `retain` processes before migrating and start their new versions
 afterward. The old processes refuse the new grants on their next database
 connection.
+
+To upgrade from S28 to S29, stop the S28 app, `work` and `retain` before
+applying `0036_plugin_runner` with `pnpm db:migrate`. Start the S29
+processes after migration. Code execution remains limited to dedicated
+engineering hosts.

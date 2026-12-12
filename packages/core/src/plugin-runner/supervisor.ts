@@ -1,0 +1,234 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { createConnection, type Socket } from "node:net";
+import { isAbsolute } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import type { RpcRequest, RpcResponse } from "@weft/plugin-sdk";
+import { LAUNCHER_SOCKET, type LaunchRequest } from "./launcher-protocol.ts";
+import { launcherPackets } from "./launcher-transport.ts";
+import { DIGEST, engineering, type Limits, limitsFor } from "./linux.ts";
+import {
+  CALL_TIMEOUT_MS,
+  encode,
+  JsonFrames,
+  MAX_CONCURRENT_PLUGINS,
+  object,
+  RunnerError,
+  request,
+  TOKEN,
+  UUID,
+  WORK_TIMEOUT_MS,
+} from "./protocol.ts";
+
+const LAUNCHER_TIMEOUT_MS = 20_000;
+
+export interface SupervisedWork {
+  readonly installation: string;
+  readonly digest: string;
+  readonly token: string;
+  readonly signal?: AbortSignal;
+  current(signal: AbortSignal): Promise<boolean>;
+  start(emit: (input: unknown) => void, signal: AbortSignal): Promise<void>;
+  call(call: RpcRequest, signal: AbortSignal): Promise<RpcResponse>;
+}
+
+export interface EngineeringRunnerConfig {
+  readonly mode: "ci" | "development";
+  readonly artefactStore: string;
+  readonly image: string;
+  readonly limits?: Partial<Limits>;
+}
+
+export function connectLauncher(request: LaunchRequest): Socket {
+  const socket = createConnection({ path: LAUNCHER_SOCKET, allowHalfOpen: true });
+  socket.on("error", () => undefined);
+  socket.write(encode(request));
+  return socket;
+}
+
+export async function startEngineeringSupervisor(config: EngineeringRunnerConfig) {
+  engineering(config.mode);
+  if (!isAbsolute(config.artefactStore)) throw new RunnerError("invalid_artefact");
+  return openSupervisor(config, connectLauncher, LAUNCHER_TIMEOUT_MS);
+}
+
+function armDeadline(socket: Socket, milliseconds: number) {
+  const timer = setTimeout(() => socket.destroy(new RunnerError("launcher_timeout")), milliseconds);
+  return () => clearTimeout(timer);
+}
+
+/** Transport seam used by the engineering entry point and the supervisor tests. */
+export async function openSupervisor(
+  config: EngineeringRunnerConfig,
+  connect: (request: LaunchRequest) => Socket,
+  launcherTimeoutMs: number,
+) {
+  const limits = limitsFor(config.limits);
+  const control = connect({
+    type: "open",
+    image: config.image,
+    store: config.artefactStore,
+    limits,
+  });
+  const controlFrames = launcherPackets(control);
+  const cancelHandshake = armDeadline(control, launcherTimeoutMs);
+  let token: string;
+  try {
+    const packet = (await controlFrames.next()).value;
+    if (packet?.source !== "launcher") throw new RunnerError("barrier_unavailable");
+    const initial = object(JSON.parse(packet.body.toString("utf8")));
+    if (initial.type === "closed" && typeof initial.outcome === "string") {
+      throw new RunnerError(initial.outcome);
+    }
+    if (
+      initial.type !== "lease" ||
+      typeof initial.token !== "string" ||
+      !TOKEN.test(initial.token)
+    ) {
+      throw new RunnerError("barrier_unavailable");
+    }
+    token = initial.token;
+  } catch (error) {
+    control.destroy();
+    throw error instanceof RunnerError ? error : new RunnerError("barrier_unavailable");
+  } finally {
+    cancelHandshake();
+  }
+
+  const active = new Map<string, { abort: AbortController; done: Promise<string> }>();
+  let closed = false;
+  let unhealthy = false;
+
+  async function supervise(work: SupervisedWork, stop: AbortSignal): Promise<string> {
+    const deadline = AbortSignal.timeout(WORK_TIMEOUT_MS);
+    const signal = AbortSignal.any([stop, deadline, ...(work.signal ? [work.signal] : [])]);
+    if (signal.aborted || !(await work.current(signal))) return "context_denied";
+    if (signal.aborted) return "stopped";
+    const channel = connect({
+      type: "run",
+      lease: token,
+      installation: work.installation,
+      digest: work.digest,
+    });
+    const cancelLauncher = armDeadline(channel, launcherTimeoutMs);
+    const finish = new AbortController();
+    const end = AbortSignal.any([signal, finish.signal]);
+    let forced: string | undefined;
+    function terminate(code: string) {
+      forced ??= code;
+      channel.end();
+    }
+    const onAbort = () => terminate(deadline.aborted ? "wall_timeout" : "stopped");
+    signal.addEventListener("abort", onAbort, { once: true });
+    const revoke = (async () => {
+      try {
+        while (!end.aborted && !forced) {
+          await sleep(100, undefined, { signal: end });
+          if (!(await work.current(end))) {
+            terminate("context_denied");
+            return;
+          }
+        }
+      } catch {
+        if (!end.aborted) terminate("dispatch_failed");
+      }
+    })();
+    let outcome = "broker_failed";
+    try {
+      let ready = false;
+      const broker = new JsonFrames();
+      for await (const packet of launcherPackets(channel)) {
+        if (packet.source === "launcher") {
+          const message = object(JSON.parse(packet.body.toString("utf8")));
+          if (message.type !== "closed" || typeof message.outcome !== "string") {
+            throw new RunnerError("protocol");
+          }
+          if (message.outcome === "cleanup_failed") {
+            unhealthy = true;
+            return message.outcome;
+          }
+          if (forced) return forced;
+          if (message.outcome === "closed" || message.outcome === "broker_failed") return outcome;
+          return message.outcome;
+        }
+        if (forced) continue;
+        try {
+          for (const value of broker.push(packet.body)) {
+            const message = object(value);
+            if (message.type === "ready" && !ready) {
+              await work.start((input) => {
+                end.throwIfAborted();
+                if (ready) throw new RunnerError("protocol");
+                channel.write(encode({ type: "start", token: work.token, input }));
+                ready = true;
+              }, end);
+              if (!ready) throw new RunnerError("context_denied");
+            } else if (typeof message.method === "string" && ready) {
+              const call = request(value, work.token);
+              const callSignal = AbortSignal.any([end, AbortSignal.timeout(CALL_TIMEOUT_MS)]);
+              const reply = await Promise.race([
+                work.call(call, callSignal),
+                sleep(CALL_TIMEOUT_MS, undefined, { ref: false }).then(() => {
+                  throw new RunnerError("timeout");
+                }),
+              ]).catch((error: unknown) => {
+                if (callSignal.aborted && !end.aborted) throw new RunnerError("timeout");
+                throw error;
+              });
+              if (callSignal.aborted && !end.aborted) throw new RunnerError("timeout");
+              end.throwIfAborted();
+              if (!forced) channel.write(encode(reply));
+            } else if (message.type === "end" && typeof message.outcome === "string") {
+              outcome = message.outcome;
+            } else {
+              throw new RunnerError("protocol");
+            }
+          }
+        } catch (error) {
+          terminate(error instanceof RunnerError ? error.code : "dispatch_failed");
+        }
+      }
+      return forced ?? "broker_failed";
+    } catch (error) {
+      return error instanceof RunnerError ? error.code : "broker_failed";
+    } finally {
+      cancelLauncher();
+      finish.abort();
+      signal.removeEventListener("abort", onAbort);
+      channel.destroy();
+      void revoke;
+    }
+  }
+
+  return {
+    run(work: SupervisedWork): Promise<string> {
+      if (closed || unhealthy) return Promise.resolve("runner_unavailable");
+      if (!UUID.test(work.installation) || !TOKEN.test(work.token) || !DIGEST.test(work.digest)) {
+        return Promise.resolve("context_denied");
+      }
+      if (active.size >= MAX_CONCURRENT_PLUGINS || active.has(work.installation)) {
+        return Promise.resolve("busy");
+      }
+      const abort = new AbortController();
+      const done = supervise(work, abort.signal)
+        .catch(() => "dispatch_failed")
+        .finally(() => active.delete(work.installation));
+      active.set(work.installation, { abort, done });
+      return done;
+    },
+    async close(): Promise<void> {
+      if (closed) return;
+      closed = true;
+      const running = [...active.values()];
+      for (const { abort } of running) abort.abort();
+      await Promise.all(running.map(({ done }) => done));
+      control.end();
+      const cancel = armDeadline(control, launcherTimeoutMs);
+      try {
+        await controlFrames.next().catch(() => undefined);
+      } finally {
+        cancel();
+        control.destroy();
+      }
+    },
+  };
+}

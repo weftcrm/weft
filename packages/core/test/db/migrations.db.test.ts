@@ -41,6 +41,7 @@ const SHIPPED = [
   "0033_plugin_lifecycle_grants",
   "0034_plugin_slot",
   "0035_plugin_context",
+  "0036_plugin_runner",
 ];
 
 const databases: TestDatabase[] = [];
