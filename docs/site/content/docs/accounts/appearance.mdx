@@ -1,6 +1,6 @@
 ---
 title: Colours and keyboard
-description: Your own choices for how Weft looks and responds: light, dark or system colours, single-key shortcuts and the switch that turns them off, the command bar, and Weft on a phone.
+description: "Your own choices for how Weft looks and responds: light, dark or system colours, single-key shortcuts and the switch that turns them off, the command bar, and Weft on a phone."
 ---
 
 # Colours and keyboard
@@ -11,10 +11,10 @@ The action colour, the font, the text size and the corners are the same for the 
 
 ## Light, dark or system
 
-- **Light** and **Dark** keep Weft in those colours while you are signed in. Signed-out pages use the default system mode.
+- **Light** and **Dark** keep Weft in those colours. Weft applies your saved colour mode when you have a full session and your preferences can be read. New pages use the default system mode otherwise.
 - **System**, the default, follows the setting of your device and changes with it, even on a page that is already open.
 
-Choose one and press **Save preferences**. The server writes your choice into every page it sends you, so a dark page is dark from its first paint, with no flash of light colours. **System** follows your device even when the page's scripts cannot run, and **Light** or **Dark** stays as you chose whatever the device says. If Weft cannot read your choices for a moment, an open page keeps them as they were: shortcuts you turned off stay off. Your choice changes nothing for anyone else.
+Choose one and press **Save preferences**. Explicit Dark takes effect from the first paint, with no flash of light colours. **System** follows your device even when the page's scripts cannot run, and **Light** or **Dark** stays as you chose whatever the device says. If Weft cannot read your choices for a moment, an open page keeps them as they were: shortcuts you turned off stay off. Your choice changes nothing for anyone else.
 
 The theme validator checks defined text, control and focus colour pairs against WCAG AA contrast minimums in light and dark: 4.5:1 for text, 3:1 for large text and for the parts of a control.
 
@@ -34,7 +34,7 @@ Single-key shortcuts start enabled. If single keys get in your way, for example 
 
 ## Focus and high contrast
 
-With high contrast or forced colours on in your system, Weft uses the system's colours, and keyboard focus indicators use system colours too.
+In forced-colours mode, Weft uses system colours for keyboard focus indicators.
 
 ## On a phone
 
@@ -42,4 +42,4 @@ On phones, the menu wraps across the top and hides shortcut hints. The contacts 
 
 ## Fonts
 
-Weft serves its fonts itself: Inter and JetBrains Mono, and Geist, IBM Plex Sans or Nunito when the company chooses one of them. Your browser loads no font from another site. `NOTICE` lists the fonts and their OFL 1.1 notices in the source.
+Weft serves all five fonts itself: Inter, JetBrains Mono, Geist, IBM Plex Sans and Nunito. Your browser loads no font from another site. `NOTICE` lists the fonts and their OFL 1.1 notices in the source.
