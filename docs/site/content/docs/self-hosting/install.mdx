@@ -222,3 +222,10 @@ processes after migration. The `work` and `retain` commands purge plugins
 whose 30-day restore deadline has passed, 100 per pass.
 
 To upgrade from S26 to S27, keep PostgreSQL running and stop every S26 app process. From the S27 checkout, run `pnpm db:provision`, then `pnpm db:migrate`. Migration `0034_plugin_slot` creates `weft.plugin_slot` and grants `weft_business` permission to execute it. The S26 app rejects new business connections once that grant exists. Start the S27 app after the migration succeeds.
+
+To upgrade from S27 to S28, stop the S27 app and keep PostgreSQL running.
+Apply `0035_plugin_context` with `pnpm db:migrate` and start the S28 app.
+The migration adds business- and jobs-role function grants. Stop the S27
+`work` and `retain` processes before migrating and start their new versions
+afterward. The old processes refuse the new grants on their next database
+connection.

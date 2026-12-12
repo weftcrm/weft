@@ -20,6 +20,7 @@ import {
   type ContactRow,
   type ContactStatus,
   type ContactStatusView,
+  canReadContact,
   contactFilesAvailable,
   type PersonActor,
   readAgenda,
@@ -160,6 +161,12 @@ export async function readContactFor(
   id: string,
 ): Promise<ContactDetail | null> {
   return (await asPerson((pool, companyId) => readContact(pool, companyId, person, id))) ?? null;
+}
+
+export async function canReadContactFor(person: PersonActor, id: string): Promise<boolean> {
+  return (
+    (await asPerson((pool, companyId) => canReadContact(pool, companyId, person, id))) ?? false
+  );
 }
 
 /** The links and candidate contacts the viewer may see from this contact. */

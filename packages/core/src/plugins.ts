@@ -148,6 +148,24 @@ export async function pluginSlot(
   });
 }
 
+/** A live slot with the installed publisher for host integrations. */
+export async function pluginSlotCards(
+  business: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  slot: ContactSlot,
+): Promise<readonly { plugin_id: string; publisher: string; declaration: unknown }[]> {
+  if (!CONTACT_SLOTS.includes(slot)) return [];
+  return asViewer(business, companyId, actor, async (client) => {
+    const result = await client.query<{
+      plugin_id: string;
+      publisher: string;
+      declaration: unknown;
+    }>("select * from weft.plugin_slot_cards($1, $2)", [slot, 2 * MAX_MANIFEST_BYTES]);
+    return result.rows;
+  });
+}
+
 /** Run one bounded pass, including on installations that run without mail. */
 export async function sweepPlugins(jobs: pg.Pool, companyId: string): Promise<number> {
   return withCompany(jobs, companyId, async (client) => {

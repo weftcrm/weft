@@ -26,6 +26,7 @@ export const LOG_EVENTS = [
   "notifications.unavailable",
   "password-reset.request-unavailable",
   "password-reset.unavailable",
+  "plugin_slot.context-release-failed",
   "plugin_slot.invalid",
   "plugin_slot.unavailable",
   "plugin_slot.unknown_component",

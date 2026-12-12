@@ -113,6 +113,7 @@ export {
   type ContactRow,
   type ContactSlot,
   type ContactSource,
+  canReadContact,
   contactIdFromSeed,
   contactInput,
   createContact,
@@ -368,6 +369,17 @@ export {
   resetToken,
 } from "./password-reset.ts";
 export {
+  issuePluginContext,
+  PluginContextContendedError,
+  type PluginContextParent,
+  type PluginContextTarget,
+  type PluginEventProjection,
+  projectPluginContact,
+  projectPluginEvent,
+  projectPluginEventForDispatch,
+  releasePluginContext,
+} from "./plugin-context.ts";
+export {
   changePlugin,
   installPlugin,
   listPlugins,
@@ -379,6 +391,7 @@ export {
   type PluginState,
   pluginDeclarations,
   pluginSlot,
+  pluginSlotCards,
   sweepPlugins,
 } from "./plugins.ts";
 export {
