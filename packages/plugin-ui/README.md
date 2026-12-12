@@ -28,9 +28,25 @@ const result = parseBlock(JSON.parse(input));
 if (!result.ok) console.error(result.errors); // e.g. "block.style: unknown property"
 ```
 
-`parseBlock` checks that a value is exactly one building block and returns a copy. It is fail-closed: an unknown component, an unknown property, an accessor instead of a plain value (on an object or an array entry, never called), an array with empty slots or extra properties, or a value of the wrong type refuses the whole block. Rendering plugin views into the core's slots comes with S27.
+`parseBlock` checks that a value is exactly one building block and returns a copy. It is fail-closed: an unknown component, an unknown property, an accessor instead of a plain value (on an object or an array entry, never called), an array with empty slots or extra properties, or a value of the wrong type refuses the whole block.
+
+The manifest validator applies `VIEW_CONTENT_SCHEMA` to the static view in
+`ui[].content` and checks each block and its localized references. The only
+slot is `contact.detail.tab`, exported in `CONTACT_SLOTS`. In a plugin slot,
+the core displays buttons and fields in a disabled state. See the [developer
+guide](../../docs/site/content/docs/developers/plugins.mdx) for a complete entry.
 
 There are no stylesheets here: the licence gate rejects every stylesheet file in MIT paths, and the look of the blocks belongs to the core.
+
+The view character table derives from the [Unicode 17.0.0 UCD](https://www.unicode.org/Public/17.0.0/ucd/). See [Unicode License v3](./UNICODE-LICENSE.txt) for its notice.
+
+From this package directory, run
+`node tools/generate-view-characters.mjs --ucd /path/to/ucd` to print the
+rebuilt table. The generator checks the three source file hashes. Its
+`--extract` mode writes only the
+property records used by the table. The unit test uses the hash-pinned
+extract in `tools/ucd-17.0.0.txt` and compares the generated file byte for
+byte. It runs offline.
 
 ## Licence boundary
 

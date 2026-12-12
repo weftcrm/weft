@@ -3,26 +3,33 @@
 // look comes only from the core's stylesheet (app/globals.css).
 import type { Block, ButtonBlock, FieldBlock, ListBlock } from "@weft/plugin-ui";
 import { useId } from "react";
-import type { MessageKey, Translate } from "../i18n/translate";
 
-type Props<B> = { block: B; t: Translate };
+type Props<B, K extends string> = { block: B; t: (key: K) => string; passive?: boolean };
 
-export function Blocks({ blocks, t }: { blocks: readonly Block<MessageKey>[]; t: Translate }) {
+export function Blocks<K extends string>({
+  blocks,
+  t,
+  passive,
+}: {
+  blocks: readonly Block<K>[];
+  t: (key: K) => string;
+  passive?: boolean;
+}) {
   return blocks.map((block, index) => (
     // Blocks are a fixed sequence for one render, so the position is a stable key.
     // biome-ignore lint/suspicious/noArrayIndexKey: see above.
-    <BlockView key={index} block={block} t={t} />
+    <BlockView key={index} block={block} t={t} passive={passive ?? false} />
   ));
 }
 
-export function BlockView({ block, t }: Props<Block<MessageKey>>) {
+export function BlockView<K extends string>({ block, t, passive }: Props<Block<K>, K>) {
   switch (block.component) {
     case "button":
-      return <ButtonView block={block} t={t} />;
+      return <ButtonView block={block} t={t} passive={passive ?? false} />;
     case "list":
-      return <ListView block={block} t={t} />;
+      return <ListView block={block} t={t} passive={passive ?? false} />;
     case "field":
-      return <FieldView block={block} t={t} />;
+      return <FieldView block={block} t={t} passive={passive ?? false} />;
     default: {
       const unknownBlock: never = block;
       throw new Error(`unknown building block: ${JSON.stringify(unknownBlock)}`);
@@ -30,48 +37,58 @@ export function BlockView({ block, t }: Props<Block<MessageKey>>) {
   }
 }
 
-function ButtonView({ block, t }: Props<ButtonBlock<MessageKey>>) {
+function ButtonView<K extends string>({ block, t, passive }: Props<ButtonBlock<K>, K>) {
   return (
     <button
-      type={block.submit ? "submit" : "button"}
+      type={!passive && block.submit ? "submit" : "button"}
+      disabled={passive}
       className={`button button--${block.variant ?? "secondary"}`}
     >
-      {t(block.label)}
+      {passive ? <bdi>{t(block.label)}</bdi> : t(block.label)}
     </button>
   );
 }
 
-function ListView({ block, t }: Props<ListBlock<MessageKey>>) {
-  if (block.items.length === 0) return <p className="list list--empty">{t(block.empty)}</p>;
+function ListView<K extends string>({ block, t, passive }: Props<ListBlock<K>, K>) {
+  if (block.items.length === 0)
+    return (
+      <p className="list list--empty" dir={passive ? "auto" : undefined}>
+        {t(block.empty)}
+      </p>
+    );
   return (
     <ul className="list" aria-label={t(block.label)}>
       {block.items.map((item) => (
         <li key={item.id} className="list__item">
-          <span className="list__title">{item.title}</span>
-          {item.detail === undefined ? null : <span className="list__detail">{item.detail}</span>}
+          <span className="list__title">{passive ? <bdi>{item.title}</bdi> : item.title}</span>
+          {item.detail === undefined ? null : (
+            <span className="list__detail">{passive ? <bdi>{item.detail}</bdi> : item.detail}</span>
+          )}
         </li>
       ))}
     </ul>
   );
 }
 
-function FieldView({ block, t }: Props<FieldBlock<MessageKey>>) {
+function FieldView<K extends string>({ block, t, passive }: Props<FieldBlock<K>, K>) {
   // A form name may repeat across forms on one page, so the element ids come
   // from React and are unique per rendered field.
   const id = useId();
   const hintId = `${id}hint`;
   const common = {
     id,
-    name: block.name,
+    name: passive ? undefined : block.name,
+    disabled: passive,
+    dir: passive ? ("auto" as const) : undefined,
     className: "field__input",
-    required: block.required === true,
+    required: !passive && block.required === true,
     "aria-describedby": block.hint === undefined ? undefined : hintId,
     defaultValue: block.value,
   };
   return (
     <div className="field">
       <label className="field__label" htmlFor={id}>
-        {t(block.label)}
+        {passive ? <bdi>{t(block.label)}</bdi> : t(block.label)}
       </label>
       {block.input === "text" ? (
         <input {...common} type="text" />
@@ -85,7 +102,7 @@ function FieldView({ block, t }: Props<FieldBlock<MessageKey>>) {
         </select>
       )}
       {block.hint === undefined ? null : (
-        <p className="field__hint" id={hintId}>
+        <p className="field__hint" id={hintId} dir={passive ? "auto" : undefined}>
           {t(block.hint)}
         </p>
       )}

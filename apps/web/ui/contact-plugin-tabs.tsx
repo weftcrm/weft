@@ -1,0 +1,222 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+"use client";
+
+import type { ContactSlot } from "@weft/core";
+import type { ViewContent } from "@weft/plugin-ui";
+import { usePathname, useSearchParams } from "next/navigation";
+import { type KeyboardEvent, useId, useLayoutEffect, useRef, useState } from "react";
+import type { Locale } from "../i18n/locale";
+import { translator } from "../i18n/translate";
+import { Blocks } from "./blocks";
+import { Slot } from "./slot";
+
+type PluginTab = { pluginId: string; content: ViewContent };
+type SlotRead = "idle" | "loading" | "unavailable" | readonly PluginTab[];
+type SlotState = { read: SlotRead; updates: number };
+
+function ContactTabs({
+  views,
+  locale,
+  selectedId,
+  select,
+}: {
+  views: readonly PluginTab[];
+  locale: Locale;
+  selectedId: string | undefined;
+  select: (id: string | undefined) => void;
+}) {
+  const id = useId();
+  const t = translator(locale);
+  const selected = Math.max(
+    0,
+    views.findIndex(({ pluginId }) => pluginId === selectedId),
+  );
+  const buttons = useRef<(HTMLButtonElement | null)[]>([]);
+
+  function onKey(event: KeyboardEvent<HTMLButtonElement>, current: number) {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    let next: number;
+    switch (event.key) {
+      case "ArrowLeft":
+        next = (current + views.length - 1) % views.length;
+        break;
+      case "ArrowRight":
+        next = (current + 1) % views.length;
+        break;
+      case "Home":
+        next = 0;
+        break;
+      case "End":
+        next = views.length - 1;
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
+    select(views[next]?.pluginId);
+    buttons.current[next]?.focus();
+  }
+
+  return (
+    <>
+      <div className="slot__tabs" role="tablist" aria-label={t("contacts.slot.heading")}>
+        {views.map(({ pluginId, content }, index) => (
+          <button
+            className="button slot__tab"
+            type="button"
+            key={pluginId}
+            id={`${id}-tab-${index}`}
+            ref={(node) => {
+              buttons.current[index] = node;
+            }}
+            role="tab"
+            aria-labelledby={`${id}-label-${index}`}
+            aria-describedby={`${id}-source-${index}`}
+            aria-selected={selected === index}
+            aria-controls={`${id}-panel-${index}`}
+            tabIndex={selected === index ? 0 : -1}
+            onClick={() => select(pluginId)}
+            onKeyDown={(event) => onKey(event, index)}
+          >
+            <bdi id={`${id}-label-${index}`}>{content.title[locale]}</bdi>
+            <small id={`${id}-source-${index}`}>
+              {t("contacts.slot.attribution", { plugin: pluginId })}
+            </small>
+          </button>
+        ))}
+      </div>
+      {views.map(({ pluginId, content }, index) => (
+        <div
+          className="slot__panel"
+          key={pluginId}
+          id={`${id}-panel-${index}`}
+          role="tabpanel"
+          aria-labelledby={`${id}-label-${index}`}
+          hidden={selected !== index}
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: A passive tab panel needs a keyboard focus stop.
+          tabIndex={0}
+        >
+          <p className="slot__empty">{t("contacts.slot.attribution", { plugin: pluginId })}</p>
+          {selected === index ? (
+            <div className="slot__blocks">
+              <Blocks
+                blocks={content.blocks}
+                t={(key) => content.messages[locale][key] ?? ""}
+                passive
+              />
+            </div>
+          ) : null}
+        </div>
+      ))}
+    </>
+  );
+}
+
+export function ContactPluginTabs({
+  contactId,
+  slot,
+  locale,
+}: {
+  contactId: string;
+  slot: ContactSlot;
+  locale: Locale;
+}) {
+  const path = usePathname();
+  const query = useSearchParams()?.toString();
+  const t = translator(locale);
+  const [{ read, updates }, setSlot] = useState<SlotState>({ read: "idle", updates: 0 });
+  const [selectedId, select] = useState<string>();
+  const content = useRef<HTMLDivElement>(null);
+  const restoreFocus = useRef<"tab" | "tabpanel" | null>(null);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Each contact navigation renews the active-slot lookup.
+  useLayoutEffect(() => {
+    // Keep declarations out of the cached RSC page and hide the old DOM
+    // before taking a history snapshot.
+    let request: AbortController | undefined;
+    const hide = () => {
+      request?.abort();
+      if (content.current) {
+        const active = document.activeElement;
+        if (content.current.contains(active)) {
+          restoreFocus.current = active?.getAttribute("role") === "tabpanel" ? "tabpanel" : "tab";
+        }
+        content.current.hidden = true;
+      }
+      setSlot({ read: "loading", updates: 0 });
+    };
+    const load = (refresh = false) => {
+      request?.abort();
+      if (document.visibilityState === "hidden") return;
+      const current = new AbortController();
+      request = current;
+      void fetch(`/contacts/${encodeURIComponent(contactId)}/plugin-tabs`, {
+        cache: "no-store",
+        redirect: "error",
+        signal: current.signal,
+      })
+        .then(async (reply) => (reply.ok ? ((await reply.json()) as PluginTab[]) : null))
+        .catch(() => null)
+        .then((tabs) => {
+          if (current.signal.aborted) return;
+          const next = tabs ?? "unavailable";
+          setSlot((previous) => {
+            if (JSON.stringify(previous.read) === JSON.stringify(next)) return previous;
+            const updated = refresh && previous.read !== "idle" && previous.read !== "loading";
+            return { read: next, updates: updated && tabs !== null ? previous.updates + 1 : 0 };
+          });
+        });
+    };
+    const restore = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        hide();
+        load();
+      }
+    };
+    const revalidate = () => load(true);
+    hide();
+    load();
+    window.addEventListener("pagehide", hide);
+    window.addEventListener("pageshow", restore);
+    document.addEventListener("visibilitychange", revalidate);
+    return () => {
+      request?.abort();
+      restoreFocus.current = null;
+      window.removeEventListener("pagehide", hide);
+      window.removeEventListener("pageshow", restore);
+      document.removeEventListener("visibilitychange", revalidate);
+    };
+  }, [contactId, locale, path, query]);
+
+  useLayoutEffect(() => {
+    if (typeof read === "string" || !content.current) return;
+    content.current.hidden = false;
+    const role = restoreFocus.current;
+    restoreFocus.current = null;
+    if (!role || document.activeElement !== document.body) return;
+    const selector =
+      role === "tab" ? '[role="tab"][aria-selected="true"]' : '[role="tabpanel"]:not([hidden])';
+    content.current.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true });
+  }, [read]);
+
+  const status = read === "loading" || read === "unavailable" ? t(`contacts.slot.${read}`) : null;
+  return (
+    <Slot name={slot} heading={t("contacts.slot.heading")}>
+      {read === "idle" ? (
+        <noscript>
+          <p className="slot__empty">{t("contacts.slot.unavailable")}</p>
+        </noscript>
+      ) : null}
+      <p className={status ? "slot__empty" : "visually-hidden"} role="status">
+        {status ?? (updates > 0 ? <span key={updates}>{t("contacts.slot.updated")}</span> : null)}
+      </p>
+      <div ref={content} hidden={typeof read === "string"}>
+        {typeof read === "string" ? null : read.length === 0 ? (
+          <p className="slot__empty">{t("contacts.slot.empty")}</p>
+        ) : (
+          <ContactTabs views={read} locale={locale} selectedId={selectedId} select={select} />
+        )}
+      </div>
+    </Slot>
+  );
+}

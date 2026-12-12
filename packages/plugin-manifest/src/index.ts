@@ -4,6 +4,7 @@
  * Manifest format 2: the schema, the validator and the plain-language summary.
  * `weft plugin check` is `src/cli.ts`.
  */
+export { CONTACT_SLOTS } from "@weft/plugin-ui";
 export { type ActionRef, actionRef, parseActionRef } from "./action-ref.ts";
 export {
   formatManifestIssue,
@@ -34,6 +35,7 @@ export { SUMMARY_LANGS, type SummaryLang, summarize } from "./summary.ts";
 export {
   type CheckResult,
   checkManifest,
+  checkManifestView,
   type FieldGrant,
   type FileGrant,
   type ManifestAction,

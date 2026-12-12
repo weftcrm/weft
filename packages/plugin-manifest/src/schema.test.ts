@@ -1,13 +1,351 @@
 // SPDX-License-Identifier: MIT
+import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { parseBlock, VIEW_CONTENT_SCHEMA, VIEW_LIMITS } from "@weft/plugin-ui";
 import type { AnySchema } from "ajv";
 import Ajv2020 from "ajv/dist/2020";
 import { describe, expect, it, vi } from "vitest";
+import { formatManifestIssue } from "./errors.ts";
+import { checkManifestJson } from "./json.ts";
 import { MANIFEST_SCHEMA } from "./schema.ts";
-import { checkManifest } from "./validate.ts";
+import { checkManifest, checkManifestView } from "./validate.ts";
 
 const ajv = new Ajv2020({ allErrors: true, strict: true });
 const validate = ajv.compile(MANIFEST_SCHEMA as AnySchema);
+
+it("rebuilds the view character table from the pinned Unicode 17.0.0 extract", () => {
+  const kit = join("..", "plugin-ui");
+  const generated = execFileSync(
+    "node",
+    ["tools/generate-view-characters.mjs", "--snapshot", "tools/ucd-17.0.0.txt"],
+    { cwd: kit, encoding: "utf8" },
+  );
+  expect(generated).toBe(readFileSync(join(kit, "src", "view-characters.ts"), "utf8"));
+});
+
+function greeting(component = "list") {
+  return {
+    slot: "contact.detail.tab",
+    kind: "declarative",
+    view: "./ui/greeting.json",
+    content: {
+      title: { en: "Greetings", it: "Saluti" },
+      messages: { en: { title: "Hi" }, it: { title: "Ciao" } },
+      blocks: [{ component, label: "title", empty: "title", items: [{ id: "one", title: "Hi" }] }],
+    },
+  };
+}
+
+it("refuses unknown slots and components with matching codes at admission and render", () => {
+  for (const [view, code, path] of [
+    [{ ...greeting(), slot: "contact.not.available" }, "unknown_slot", ".slot"],
+    [greeting("widget"), "unknown_component", ".content.blocks[0].component"],
+  ] as const) {
+    const card = { ...vendite(), ui: [view] };
+    expect(validate(card)).toBe(false);
+    expect(checkManifestJson(JSON.stringify(card))).toMatchObject({
+      ok: false,
+      issues: [{ code, path: `manifest.ui[0]${path}` }],
+    });
+    expect(checkManifestView(view)).toEqual({ ok: false, issue: { code, path: `view${path}` } });
+  }
+  expect(formatManifestIssue({ code: "unknown_slot", path: "manifest.ui[0].slot" }, "it")).toBe(
+    "[unknown_slot] manifest.ui[0].slot: La vista indica uno spazio di Weft sconosciuto.",
+  );
+});
+
+function expectViewIssue(view: unknown, code: string, path: string, schemaAccepts = false) {
+  const card = { ...vendite(), ui: [view] };
+  expect(validate(card)).toBe(schemaAccepts);
+  expect(checkManifestJson(JSON.stringify(card))).toMatchObject({
+    ok: false,
+    issues: [{ code, path: `manifest.ui[0]${path}` }],
+  });
+  expect(checkManifestView(view)).toEqual({ ok: false, issue: { code, path: `view${path}` } });
+}
+
+it("refuses Unicode controls and invisible plugin text at admission and render", () => {
+  const tagCharacters = Array.from({ length: 0x80 }, (_, i) => 0xe0000 + i);
+  for (const point of [
+    0x0000,
+    0x0009,
+    0x000a,
+    0x001f,
+    0x007f,
+    0x0080,
+    0x0085,
+    0x009f,
+    0x061c,
+    0x200e,
+    0x200f,
+    0x202a,
+    0x202b,
+    0x202c,
+    0x202d,
+    0x202e,
+    0x2066,
+    0x2067,
+    0x2068,
+    0x2069,
+    0x206a,
+    0x206b,
+    0x206c,
+    0x206d,
+    0x206e,
+    0x206f,
+    0x00ad,
+    0x034f,
+    0x180e,
+    0x200b,
+    0x200c,
+    0x200d,
+    0x2060,
+    0x2061,
+    0x2062,
+    0x2063,
+    0x2064,
+    0xfeff,
+    0xfff9,
+    0xfffa,
+    0xfffb,
+    0x115f,
+    0x1160,
+    0x3164,
+    0xffa0,
+    0x2800,
+    0x2028,
+    0x2029,
+    0xd800,
+    0xe000,
+    0x0378,
+    ...tagCharacters,
+  ]) {
+    const view = greeting();
+    view.content.title.en = `Sample${String.fromCodePoint(point)}text`;
+    expectViewIssue(view, "pattern", ".content.title.en");
+  }
+  for (const title of ["\u00A0 ", "\u0301", "\uFE0E", "\uFE0F", " \u{E0100}", "\u{E01EF} "]) {
+    const view = greeting();
+    view.content.title.en = title;
+    expectViewIssue(view, "pattern", ".content.title.en");
+  }
+  for (const title of ["✈\uFE0F", "文字\u{E0100}", "مرحبا"]) {
+    const view = greeting();
+    view.content.title.en = title;
+    expect(validate({ ...vendite(), ui: [view] })).toBe(true);
+    expect(checkManifestView(view)).toEqual({ ok: true, view });
+  }
+});
+
+it("pins Unicode 17 text and refuses a fourth consecutive combining mark", () => {
+  expect(VIEW_CONTENT_SCHEMA.properties.title.properties.en.pattern).not.toContain("\\p{");
+  for (const mark of ["\u030D", "\u1AD0"]) {
+    const view = greeting();
+    const three = mark.repeat(3);
+    view.content.title.en = `a${three}b${three}`;
+    const card = { ...vendite(), ui: [view] };
+    expect(validate(card)).toBe(true);
+    expect(checkManifestJson(JSON.stringify(card)).ok).toBe(true);
+    expect(checkManifestView(view)).toEqual({ ok: true, view });
+
+    view.content.title.en = `a${three}${mark}`;
+    expectViewIssue(view, "pattern", ".content.title.en");
+  }
+  const view = greeting();
+  view.content.title.en = "\u{1FAEA}";
+  expect(validate({ ...vendite(), ui: [view] })).toBe(true);
+  expect(checkManifestJson(JSON.stringify({ ...vendite(), ui: [view] })).ok).toBe(true);
+  expect(checkManifestView(view)).toEqual({ ok: true, view });
+});
+
+it("checks option bounds, field names, message keys and line-kind exclusions", () => {
+  const view = greeting();
+  const choice = {
+    component: "field",
+    input: "choice",
+    label: "title",
+    name: "test_field",
+    options: Array.from({ length: 8 }, (_, i) => ({ value: `item-${i}`, label: "title" })),
+  };
+  const withBlock = (block: object) => ({ ...view, content: { ...view.content, blocks: [block] } });
+  const atLimit = withBlock(choice);
+  expect(validate({ ...vendite(), ui: [atLimit] })).toBe(true);
+  expect(checkManifestView(atLimit)).toEqual({ ok: true, view: atLimit });
+  for (const options of [[], [...choice.options, { value: "item-8", label: "title" }]]) {
+    expectViewIssue(withBlock({ ...choice, options }), "length", ".content.blocks[0].options");
+  }
+  expectViewIssue(
+    withBlock({ ...choice, name: "Test-field" }),
+    "pattern",
+    ".content.blocks[0].name",
+  );
+  expectViewIssue(
+    withBlock({ ...choice, label: "title..key" }),
+    "pattern",
+    ".content.blocks[0].label",
+  );
+  expectViewIssue(
+    {
+      ...view,
+      content: {
+        ...view.content,
+        messages: { ...view.content.messages, en: { "bad-key": "Sample" } },
+      },
+    },
+    "pattern",
+    ".content.messages.en",
+  );
+  expectViewIssue({ ...view, lineKind: "sample.line" }, "value", ".lineKind", true);
+});
+
+it("keeps the manifest block schema and the standalone parser aligned on shared shapes", () => {
+  const view = greeting();
+  const option = { label: "title", value: "one" };
+  const item = { id: "one", title: "Hi" };
+  const button = { component: "button", label: "title", variant: "secondary", submit: true };
+  const list = { component: "list", label: "title", empty: "title", items: [item] };
+  const field = {
+    component: "field",
+    input: "text",
+    name: "sample",
+    label: "title",
+    hint: "title",
+    required: false,
+    value: "",
+  };
+  const choice = { ...field, input: "choice", options: [option], value: "one" };
+  const withBlock = (block: object) => ({ ...view, content: { ...view.content, blocks: [block] } });
+  for (const [block, accepted] of [
+    [button, true],
+    [list, true],
+    [field, true],
+    [choice, true],
+    [{ ...button, label: "bad-key" }, false],
+    [{ ...button, variant: "custom" }, false],
+    [{ ...button, submit: "yes" }, false],
+    [{ ...list, items: [{ ...item, style: "custom" }] }, false],
+    [{ ...list, items: [{ id: "one" }] }, false],
+    [{ ...field, options: [] }, false],
+    [{ ...field, name: "bad-name" }, false],
+    [{ ...choice, input: "other" }, false],
+    [{ ...choice, options: [] }, false],
+    [{ ...choice, options: [{ ...option, className: "custom" }] }, false],
+    [{ ...choice, options: [{ value: "one" }] }, false],
+  ] as const) {
+    expect(parseBlock(block).ok).toBe(accepted);
+    expect(validate({ ...vendite(), ui: [withBlock(block)] })).toBe(accepted);
+    expect(checkManifestView(withBlock(block)).ok).toBe(accepted);
+  }
+  for (const block of [
+    { ...list, items: [item, item] },
+    { ...choice, options: [option, option] },
+    { ...choice, value: "missing" },
+  ]) {
+    expect(parseBlock(block).ok).toBe(false);
+    expectViewIssue(withBlock(block), "value", ".content.blocks[0]", true);
+  }
+});
+
+it("bounds the static view at each boundary and accepts only plain text and known properties", () => {
+  const at = greeting();
+  const item = (index: number) => ({ id: `row-${index}`, title: "x".repeat(VIEW_LIMITS.text) });
+  const block = {
+    component: "list",
+    label: "title",
+    empty: "title",
+    items: Array.from({ length: VIEW_LIMITS.entries }, (_, i) => item(i)),
+  };
+  at.content.blocks = Array.from({ length: VIEW_LIMITS.blocks }, () => block);
+  const card = { ...vendite(), ui: [at] };
+  expect(validate(card)).toBe(true);
+  expect(checkManifestJson(JSON.stringify(card)).ok).toBe(true);
+  expect(checkManifestView(at).ok).toBe(true);
+
+  const bilingual = greeting();
+  const long = "🌱".repeat(VIEW_LIMITS.text);
+  bilingual.content.title.en = long;
+  const labels = Object.fromEntries(
+    Array.from({ length: VIEW_LIMITS.messages - 1 }, (_, index) => [`m${index}`, "Sample"]),
+  );
+  bilingual.content.messages.en = { ...labels, title: "Hi" };
+  expect(validate({ ...card, ui: [bilingual] })).toBe(true);
+  expect(checkManifestView(bilingual).ok).toBe(true);
+
+  const check = (view: unknown, code: string, path: string, inSchema = false) => {
+    expect(validate({ ...card, ui: [view] })).toBe(inSchema);
+    expect(checkManifest({ ...card, ui: [view] })).toMatchObject({
+      ok: false,
+      issues: [{ code, path: `manifest.ui[0]${path}` }],
+    });
+    expect(checkManifestView(view)).toEqual({ ok: false, issue: { code, path: `view${path}` } });
+  };
+  check(
+    { ...at, content: { ...at.content, blocks: [...at.content.blocks, block] } },
+    "length",
+    ".content.blocks",
+  );
+  const viewWith = (value: object) => ({ ...at, content: { ...at.content, blocks: [value] } });
+  check(
+    { ...bilingual, content: { ...bilingual.content, title: { en: `${long}🌱`, it: "Saluti" } } },
+    "length",
+    ".content.title.en",
+  );
+  check(
+    {
+      ...bilingual,
+      content: {
+        ...bilingual.content,
+        messages: {
+          ...bilingual.content.messages,
+          en: { ...bilingual.content.messages.en, extra: "One more" },
+        },
+      },
+    },
+    "length",
+    ".content.messages.en",
+  );
+  check(
+    { ...bilingual, content: { ...bilingual.content, title: { en: " ", it: "Saluti" } } },
+    "pattern",
+    ".content.title.en",
+  );
+  check(
+    viewWith({ ...block, items: [...block.items, item(VIEW_LIMITS.entries)] }),
+    "length",
+    ".content.blocks[0].items",
+  );
+  check(
+    viewWith({ ...block, items: [{ id: "one", title: "x".repeat(VIEW_LIMITS.text + 1) }] }),
+    "length",
+    ".content.blocks[0].items[0].title",
+  );
+  for (const title of ["bad\u202E", "bad\u0000", "bad\u0085", "\uD800"]) {
+    check(
+      viewWith({ ...block, items: [{ id: "one", title }] }),
+      "pattern",
+      ".content.blocks[0].items[0].title",
+    );
+  }
+  const nested = viewWith({ ...block, items: [{ id: "one", title: "Hi", child: {} }] });
+  expect(checkManifestJson(JSON.stringify({ ...card, ui: [nested] }))).toMatchObject({
+    ok: false,
+    issues: [{ code: "depth", path: "manifest" }],
+  });
+  for (const property of ["children", "style", "className", "onClick", "href", "html", "script"]) {
+    check(
+      viewWith({ ...block, [property]: "javascript:alert(1)" }),
+      "unknown_property",
+      ".content.blocks[0]",
+    );
+  }
+  check(
+    { ...at, content: { ...at.content, messages: { ...at.content.messages, it: {} } } },
+    "reference",
+    ".content.messages.it",
+    true,
+  );
+});
 
 function vendite(): Record<string, unknown> {
   return JSON.parse(readFileSync("fixtures/vendite.manifest.json", "utf8")) as Record<
@@ -216,7 +554,6 @@ describe("manifest constraints", () => {
       ["events/emits", 64, event],
       ["events/subscribes", 64, event],
       ["events/emits/0/fields", 64, field],
-      ["ui", 64, (i: number) => ({ slot: `test.s${i}`, kind: "declarative", view: "./v.json" })],
       [
         "connectors",
         32,
@@ -244,6 +581,20 @@ describe("manifest constraints", () => {
     }
 
     const search = Array.from({ length: 64 }, (_, index) => `test.r${index}`);
+    const declarations = Array.from({ length: 64 }, (_, index) => ({
+      slot: "contact.detail.tab",
+      kind: "declarative",
+      view: "./v.json",
+      lineKind: index === 0 ? "bottega.shelf" : `test.k${index}`,
+    }));
+    const uiCard = withValue(
+      "data/adds/lineKinds",
+      declarations.map(({ lineKind }) => ({ key: lineKind, schema: "./k.json" })),
+    ) as { ui: unknown[] };
+    uiCard.ui = declarations;
+    agree(uiCard, true, "64 line-kind declarations");
+    uiCard.ui = [...declarations, { ...declarations[0], lineKind: "test.extra" }];
+    agree(uiCard, false, "65 UI declarations");
     const searchCard = withValue("data/adds/recordTypes", search) as { data: { search: string[] } };
     searchCard.data.search = search;
     agree(searchCard, true, "64 searchable record types");
@@ -338,8 +689,8 @@ describe("manifest constraints", () => {
       [
         "ui",
         [
-          { slot: "test.slot", kind: "declarative", view: "./one" },
-          { slot: "test.slot", kind: "declarative", view: "./two" },
+          { slot: "contact.detail.tab", kind: "declarative", view: "./one" },
+          { slot: "contact.detail.tab", kind: "declarative", view: "./two" },
         ],
       ],
       [

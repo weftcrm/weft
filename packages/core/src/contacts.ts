@@ -21,8 +21,10 @@
 // person at one of their sites, and core.contact.note_added@1 adds their note
 // to a contact. The database admits each call only when one single bundle of
 // the person's roles covers it, and admits it again where the change is made.
+
 import { createHash, randomUUID } from "node:crypto";
 import { domainToASCII, domainToUnicode } from "node:url";
+import { CONTACT_SLOTS } from "@weft/plugin-manifest";
 import type pg from "pg";
 import type { PersonActor } from "./actions.ts";
 import { ActionDeniedError } from "./audit.ts";
@@ -118,7 +120,7 @@ export const CONTACT_LIST_SIZE = 200;
  * The slots of the detail page of a contact, where plugins add their views
  * (S27 renders them; the manifest of a plugin names them).
  */
-export const CONTACT_SLOTS = Object.freeze(["contact.detail.tab"] as const);
+export { CONTACT_SLOTS };
 export type ContactSlot = (typeof CONTACT_SLOTS)[number];
 
 export function isContactKind(value: unknown): value is ContactKind {

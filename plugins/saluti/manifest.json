@@ -44,7 +44,15 @@
     {
       "slot": "contact.detail.tab",
       "kind": "declarative",
-      "view": "./views/greeting.json"
+      "view": "./views/greeting.json",
+      "content": {
+        "title": { "en": "Greetings", "it": "Saluti" },
+        "messages": {
+          "en": { "greeting": "Hello from Saluti!" },
+          "it": { "greeting": "Ciao da Saluti!" }
+        },
+        "blocks": [{ "component": "list", "label": "greeting", "items": [], "empty": "greeting" }]
+      }
     }
   ],
   "jobs": [

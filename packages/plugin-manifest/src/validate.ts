@@ -7,6 +7,7 @@
  * whole card. A parent field does not imply its children: `address` and
  * `address.city` stay two paths, and only the paths that are written are kept.
  */
+import { parseBlock, type ViewContent } from "@weft/plugin-ui";
 import { formatManifestIssue, type ManifestIssue } from "./errors.ts";
 import {
   EFFECT_RISK,
@@ -16,7 +17,7 @@ import {
   RISKS,
   type Risk,
 } from "./names.ts";
-import { readManifestShape } from "./plain.ts";
+import { readManifestShape, readViewShape } from "./plain.ts";
 import { freezeTree, MANIFEST_FORMAT_VERSION } from "./schema.ts";
 import { renderCheckedSummary, type SummaryLang } from "./summary.ts";
 
@@ -59,6 +60,7 @@ export interface ManifestView {
   readonly kind: "declarative";
   readonly view: string;
   readonly lineKind?: string;
+  readonly content?: ViewContent;
 }
 
 export interface ManifestConnector {
@@ -172,9 +174,45 @@ function increasingBounds(selector: string): boolean {
   return from < to && first <= last;
 }
 
+function checkViewContent(view: ManifestView, path: string): ManifestIssue | undefined {
+  const content = view.content;
+  if (content === undefined) return undefined;
+  if (view.lineKind !== undefined) return { code: "value", path: `${path}.lineKind` };
+  for (const [index, block] of content.blocks.entries()) {
+    const blockPath = `${path}.content.blocks[${index}]`;
+    if (!parseBlock(block).ok) return { code: "value", path: blockPath };
+    const keys = [block.label];
+    if (block.component === "list") keys.push(block.empty);
+    if (block.component === "field") {
+      if (block.hint !== undefined) keys.push(block.hint);
+      if (block.input === "choice") keys.push(...block.options.map((option) => option.label));
+    }
+    for (const locale of ["en", "it"] as const) {
+      if (keys.some((key) => !Object.hasOwn(content.messages[locale], key))) {
+        return { code: "reference", path: `${path}.content.messages.${locale}` };
+      }
+    }
+  }
+}
+
+/** Recheck a stored declaration before exposing it to a renderer. */
+export function checkManifestView(
+  input: unknown,
+):
+  | { readonly ok: true; readonly view: ManifestView }
+  | { readonly ok: false; readonly issue: ManifestIssue } {
+  const shape = readViewShape(input, "view");
+  if ("code" in shape) return { ok: false, issue: shape };
+  const view = shape.value as unknown as ManifestView;
+  const issue = checkViewContent(view, "view");
+  return issue === undefined ? { ok: true, view } : { ok: false, issue };
+}
+
 function checkLinks(manifest: PluginManifest): ManifestIssue | undefined {
   const lineKinds = new Set(manifest.data.adds.lineKinds.map((entry) => entry.key));
   for (const [index, view] of manifest.ui.entries()) {
+    const issue = checkViewContent(view, `manifest.ui[${index}]`);
+    if (issue !== undefined) return issue;
     if (view.lineKind && !lineKinds.has(view.lineKind)) {
       return { code: "reference", path: `manifest.ui[${index}].lineKind` };
     }

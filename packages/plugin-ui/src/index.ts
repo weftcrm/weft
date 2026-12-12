@@ -14,5 +14,13 @@ export {
   type ListBlock,
   type ListItem,
   type TextField,
-} from "./blocks";
-export { type ParseResult, parseBlock } from "./parse";
+} from "./blocks.ts";
+export { type ParseResult, parseBlock } from "./parse.ts";
+export {
+  CONTACT_SLOTS,
+  VIEW_COMPONENT_SCHEMA,
+  VIEW_CONTENT_SCHEMA,
+  VIEW_LIMITS,
+  VIEW_SLOT_SCHEMA,
+  type ViewContent,
+} from "./view.ts";

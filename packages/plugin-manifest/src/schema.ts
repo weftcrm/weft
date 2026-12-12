@@ -6,6 +6,7 @@
  * as one grant per resource and operation) is checked after the JSON shape.
  * Nothing fetches this document or follows any of the paths it admits.
  */
+import { VIEW_CONTENT_SCHEMA, VIEW_SLOT_SCHEMA } from "@weft/plugin-ui";
 import {
   ACTION_REF_PATTERN,
   CAPABILITIES,
@@ -227,10 +228,11 @@ export const MANIFEST_SCHEMA = freezeTree({
         additionalProperties: false,
         required: ["slot", "kind", "view"],
         properties: {
-          slot: dotted,
+          slot: VIEW_SLOT_SCHEMA,
           kind: { const: "declarative" },
           view: relativeFile,
           lineKind: dotted,
+          content: VIEW_CONTENT_SCHEMA,
         },
       },
     },

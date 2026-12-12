@@ -431,3 +431,58 @@ S29 can add execution.
 The PostgreSQL 19 lockout regression was in the product read. The SQL join
 could skip the session check when no current account lock matched. Migration
 0031 proves the session before scanning locks, including on an empty scan.
+
+## S27 Declarative UI slots
+
+The public plan points to design §I.3. The public checkout contains the plan
+row, DESIGN.md and the S02 block contract. S27 uses the existing contact slot
+as the only accepted slot, including for path-only declarations. A card
+accepted in S25 or S26 with another slot must be edited before upload or
+restore. The core and S25 validator share the registry through the MIT UI
+package. The v2 `view` reference stays a required string and the host never
+reads the file. Optional inline `content` carries both locales and a flat
+list of blocks within the single-file flow and the depth limit. A path-only
+or line-kind declaration stays a reference. There is one renderable tab per
+plugin and up to eight tabs ordered by plugin ID. The UI shows the plugin ID
+with its tab label and panel.
+
+S27 renders the static blocks passively. Buttons and fields are disabled.
+There are no URLs or record bindings. The live read first uses the S14
+contact read and then discovers declarations using the S26 active projection
+under the proved session. The response carries only validated static UI
+content. The same S25 rules validate the manifest and the stored declaration.
+The SQL projection matches the requested slot exactly. A stored declaration
+with another slot is omitted before rendering, and an uploaded card naming
+an unknown slot receives `unknown_slot`. S28 can add context tokens and
+per-request grant checks at this boundary.
+S29 can add code execution through its own runner.
+
+The format-2 validator now uses the Unicode `u` flag for patterns and counts
+string lengths in code points. Both follow JSON Schema. The outer properties
+of a conditional object are required before choosing a branch. A failed
+`propertyNames` check returns `pattern` outside capability maps and
+`capability` within those maps. The standalone S02 block parser retains its
+contract and supplies the semantic checks that JSON Schema cannot express.
+Parity fixtures pin their shared block shapes.
+
+Plugin view text uses character ranges frozen at Unicode 17.0. The CLI
+and server therefore classify newly assigned characters and combining
+marks the same way, even with different Node Unicode versions. Code
+points unassigned in that snapshot stay refused until the ranges are
+updated. A run of combining marks is limited to three. The slot clips
+glyph ink at its boundary and clips plugin text separately from its
+attribution. S27 refuses zero-width joiners and non-joiners (U+200D and
+U+200C), including joined emoji and text in scripts that require those
+characters. A later slice can revisit that limit.
+
+The browser reads the slot outside the cached contact page with a private,
+no-store request. It hides the views before history snapshots, keeps the
+selected plugin ID, and restores tab or panel focus after a successful read.
+It revalidates on navigation, history restoration and return to a visible
+document. A visibility refresh keeps the current static view and focus
+while the request runs. The live region announces a changed result.
+A document left continuously visible receives the new state on its
+next such read. S28 must enforce grants on each server request independently
+of browser revalidation. The slot shows short loading and unavailable
+messages. The slot requires JavaScript. The server still renders the
+contact's existing details.

@@ -1,6 +1,6 @@
 # Status
 
-As of 2026-12-12, through S26. The work is split into slices, numbered S01 onwards. The current goal is the core plus a minimal Sales plugin.
+As of 2026-12-12, through S27. The work is split into slices, numbered S01 onwards. The current goal is the core plus a minimal Sales plugin.
 
 ## On `main`
 
@@ -35,12 +35,13 @@ As of 2026-12-12, through S26. The work is split into slices, numbered S01 onwar
 - **S25, Manifest v2 and SDK:** [The manifest](../packages/plugin-manifest/README.md) shares structural rules with the validator and checks grant identities, reserved core declarations, action risks and references. Connector paths stay at the declared origin. Job declarations support daily schedules and a pinned IANA zone list. The CLI reports stable issues and explains Vendite in Italian and English. The [SDK](../packages/plugin-sdk/README.md) bounds RPC and supplies a fake core that enforces the provided card's grants. Plugin hosting begins in later slices.
 
 - **S26, Plugin lifecycle:** Settings installs, disables, removes and restores a declarative card. The Saluti demo runs in English and Italian. The database serializes changes, checks the plugin-management bundle and audits transitions. Disable closes all five declaration paths and cancels queued intents. Removal retains data through 30 days for the same ID and publisher. See [Decisions](./decisions.md#s26-plugin-lifecycle).
+- **S27, Declarative UI slots:** Enabled plugins can add a bounded, bilingual tab to visible contacts. The core validates declarations before storage and again before rendering. Saluti greets the viewer in English and Italian. Disabled and retained installations are omitted on navigation and history restoration. See [Decisions](./decisions.md#s27-declarative-ui-slots).
 
 ## Next
 
 Planned, not on `main`, roughly in this order:
 
-- **S27 to S31:** UI slots, enforcing grants, an isolated code runner and integrity checks.
+- **S28 to S31:** Enforcing grants, an isolated code runner and integrity checks.
 - **S32 to S42:** the Sales plugin (price lists, deals, quotes, orders) and an end-to-end acceptance test.
 
 Update this page in the pull request that merges a slice. Back to the [Overview](./overview.md).

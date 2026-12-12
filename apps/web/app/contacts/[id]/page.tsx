@@ -5,8 +5,7 @@
 // one when the person's roles allow it, its files with the form to attach one
 // and the link to download it, its possible duplicates with the form
 // to merge one into it and the merges into it with the form to undo one, and
-// the place where plugins will add their tabs (CONTACT_SLOTS of @weft/core,
-// filled from slice S27 on).
+// the place where plugins add their tabs (CONTACT_SLOTS of @weft/core).
 //
 // A possible duplicate the person does not see shows only as its site and
 // its assignee, as their roles let them learn; never its name or its values.
@@ -45,9 +44,9 @@ import {
 } from "../../../lib/contacts";
 import { errorKey } from "../../../lib/forms";
 import { historyFor } from "../../../lib/history";
+import { ContactPluginTabs } from "../../../ui/contact-plugin-tabs";
 import { FormError, Input, Select, TextArea } from "../../../ui/input";
 import { Room } from "../../../ui/room";
-import { Slot } from "../../../ui/slot";
 import { changePhoneAction } from "../../history/actions";
 import { HistorySection } from "../../history/section";
 import {
@@ -690,11 +689,11 @@ export default async function ContactPage({
           />
         )}
         {CONTACT_SLOTS.map((slot) => (
-          <Slot
-            key={slot}
-            name={slot}
-            heading={t("contacts.slot.heading")}
-            empty={t("contacts.slot.empty")}
+          <ContactPluginTabs
+            key={`${contact.id}:${slot}`}
+            contactId={contact.id}
+            slot={slot}
+            locale={locale}
           />
         ))}
       </div>

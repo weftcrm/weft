@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {
   type CheckResult,
+  CONTACT_SLOTS,
   checkManifestJson,
   isPluginId,
+  MAX_MANIFEST_BYTES,
   type PluginManifest,
 } from "@weft/plugin-manifest";
 import type pg from "pg";
 import type { PersonActor } from "./actions.ts";
-import { asViewer } from "./contacts.ts";
+import { asViewer, type ContactSlot } from "./contacts.ts";
 import { withCompany } from "./context.ts";
 
 export type PluginState = "enabled" | "disabled" | "uninstalled_retained";
@@ -125,6 +127,24 @@ export async function pluginDeclarations<Surface extends keyof PluginSurfaces>(
       [pluginId, surface],
     );
     return result.rows[0]?.declarations ?? null;
+  });
+}
+
+/** Untrusted declarations, read afresh under the viewer's session and company. */
+export async function pluginSlot(
+  business: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  slot: ContactSlot,
+): Promise<readonly { plugin_id: string; declaration: unknown }[]> {
+  if (!CONTACT_SLOTS.includes(slot)) return [];
+  return asViewer(business, companyId, actor, async (client) => {
+    const result = await client.query<{ plugin_id: string; declaration: unknown }>(
+      "select * from weft.plugin_slot($1, $2)",
+      // PostgreSQL prints JSONB with separator spaces. Allow for that expansion.
+      [slot, 2 * MAX_MANIFEST_BYTES],
+    );
+    return result.rows;
   });
 }
 

@@ -72,6 +72,7 @@ import {
   withCompany,
 } from "@weft/core";
 import { mailText, startSmtpStub } from "@weft/core/testing";
+import saluti from "@weft/plugin-saluti/manifest.json" with { type: "json" };
 import { PRESETS, themeVariables } from "@weft/theme";
 import { accessibilityFindings, expectAccessible, expectVisibleFocus } from "./a11y";
 import { expectAt, expectNoPageErrors, pageErrors } from "./safe-expect";
@@ -3029,4 +3030,369 @@ test.describe("appearance in a real browser", () => {
       await marco.close();
     }
   });
+});
+
+test("renders bilingual contact tabs with keyboard access and drops Saluti on cached return after disable", async ({
+  browser,
+  baseURL,
+}) => {
+  test.setTimeout(120_000);
+  const context = await ownerContext(browser, baseURL);
+  try {
+    const manager = await context.newPage();
+    await manager.goto("/settings/appearance");
+    await manager.locator("summary", { hasText: "Colore delle azioni" }).click();
+    await manager.getByLabel("Codice del colore").fill("#553A83");
+    await manager.getByRole("button", { name: "Applica…" }).click();
+    await manager.getByRole("dialog").getByRole("button", { name: "Applica a tutti" }).click();
+    await expectAt(manager, /\/settings\/appearance\?theme=applied$/);
+
+    await manager.goto("/settings");
+    const plugins = manager.getByRole("region", { name: "Plugin", exact: true });
+    await plugins.getByRole("button", { name: "Installa Saluti" }).click();
+    await expectAt(manager, /pluginAnswer=installed/);
+    const text = `<b>${"x".repeat(249)}</b>`;
+    const tallText = "a\u030D\u030D\u030D";
+    const previewTitle = "Anteprima بِسْمِ སྒྱུ";
+    const [view] = saluti.ui;
+    if (!view) throw new Error("Missing Saluti view fixture");
+    const extra = {
+      ...saluti,
+      id: "com.example.static-preview",
+      ui: [
+        {
+          ...view,
+          content: {
+            ...view.content,
+            title: { en: "Preview", it: previewTitle },
+            blocks: [
+              {
+                ...view.content.blocks[0],
+                items: [
+                  { id: "long", title: text },
+                  { id: "tall", title: tallText },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    };
+    await plugins.locator("input[type=file]").setInputFiles({
+      name: "preview.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(extra)),
+    });
+    await plugins.getByRole("button", { name: "Installa plugin" }).click();
+    await expectAt(manager, /pluginAnswer=installed/);
+    await expect(plugins.getByText("com.example.static-preview", { exact: true })).toBeVisible();
+
+    const page = await context.newPage();
+    const errors = pageErrors(page);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
+    await page.goto("/contacts/new");
+    await page.getByLabel("Tipo").selectOption({ label: "Persona" });
+    await page.getByLabel("Nome", { exact: true }).fill("Contatto Saluti");
+    await page.getByLabel("Sede").selectOption({ label: "Milano" });
+    await page.getByLabel("Provenienza").selectOption({ label: "Sito web" });
+    await page.getByRole("button", { name: "Aggiungi il contatto" }).click();
+    await expectAt(page, new RegExp(`${CONTACT_PAGE.source}\\?done=created$`));
+    const contact = new URL(page.url()).pathname;
+    const tab = page.getByRole("tab", { name: "Saluti", exact: true });
+    const panel = page.getByRole("tabpanel", { name: "Saluti", exact: true });
+    await expect(tab).toHaveAttribute("aria-selected", "true");
+    await expect(tab).toHaveAccessibleDescription("Plugin: com.example.saluti");
+    await expect(panel.getByText("Ciao da Saluti!", { exact: true })).toBeVisible();
+    await expect(page.locator("html")).toHaveAttribute("data-mode", "light");
+    expect(
+      await page.evaluate(() =>
+        getComputedStyle(document.documentElement).getPropertyValue("--accent-default").trim(),
+      ),
+    ).toBe("#553a83");
+    await expectAccessible(page, "contact plugin tabs under the custom light theme");
+
+    await tab.focus();
+    await tab.press("ArrowRight");
+    const preview = page.getByRole("tab", { name: previewTitle, exact: true });
+    await expect(preview).toBeFocused();
+    await expect(preview).toHaveAttribute("aria-selected", "true");
+    expect(await preview.evaluate((button) => getComputedStyle(button).boxShadow !== "none")).toBe(
+      true,
+    );
+    const label = preview.locator("bdi");
+    await expect(label).toHaveText(previewTitle);
+    await expect(label).toHaveCSS("overflow-clip-margin", "4px");
+    const labelClip = await label.evaluate(async (element) => {
+      await document.fonts.ready;
+      const marker = document.createElement("span");
+      marker.setAttribute("aria-hidden", "true");
+      marker.dataset.clipProbe = "";
+      // The marker needs the clip margin even if the device's fallback
+      // font happens to fit both scripts in the original line box.
+      marker.style.cssText =
+        "position:absolute;top:100%;left:2px;width:2px;height:2px;background:magenta";
+      element.style.position = "relative";
+      element.append(marker);
+      const rect = element.getBoundingClientRect();
+      return {
+        x: Math.floor(rect.left),
+        y: Math.floor(rect.top) - 6,
+        width: Math.ceil(rect.width),
+        height: Math.ceil(rect.height) + 12,
+      };
+    });
+    try {
+      const withMargin = await page.screenshot({ clip: labelClip, scale: "css" });
+      await label.evaluate((element) => {
+        element.style.overflow = "visible";
+      });
+      const unclipped = await page.screenshot({ clip: labelClip, scale: "css" });
+      expect(withMargin.equals(unclipped)).toBe(true);
+
+      await label.evaluate((element) => {
+        element.style.removeProperty("overflow");
+        element.style.overflowClipMargin = "0px";
+      });
+      const withoutMargin = await page.screenshot({ clip: labelClip, scale: "css" });
+      expect(withoutMargin.equals(unclipped)).toBe(false);
+    } finally {
+      await label.evaluate((element) => {
+        element.querySelector("[data-clip-probe]")?.remove();
+        element.style.removeProperty("position");
+        element.style.removeProperty("overflow");
+        element.style.removeProperty("overflow-clip-margin");
+      });
+    }
+
+    const sample = page.getByRole("tabpanel", { name: previewTitle, exact: true });
+    await expect(sample.getByText(text, { exact: true })).toBeVisible();
+    await expect(sample.locator("b")).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+    const italianSlot = page.getByRole("region", { name: "Dai plugin", exact: true });
+    const tall = sample.getByText(tallText, { exact: true });
+    await expect(tall).toBeVisible();
+    // Put the rendered glyph at the edge to exercise ink clipping even
+    // though the default slot has padding around the content.
+    await italianSlot.scrollIntoViewIfNeeded();
+    const clip = await tall.evaluate((label) => {
+      const slot = label.closest<HTMLElement>(".slot");
+      if (!slot) throw new Error("Missing plugin slot");
+      const glyph = document.createElement("bdi");
+      glyph.textContent = label.textContent;
+      glyph.dataset.inkProbe = "";
+      glyph.style.cssText = "position:absolute;top:-16px;left:12px;color:magenta;font:32px/1 serif";
+      slot.style.position = "relative";
+      slot.append(glyph);
+      const rect = slot.getBoundingClientRect();
+      return {
+        x: Math.ceil(rect.left),
+        y: Math.floor(rect.top) - 24,
+        width: 80,
+        height: 56,
+      };
+    });
+    const paint = async () => {
+      const png = (await page.screenshot({ clip, scale: "css" })).toString("base64");
+      return page.evaluate(async (source) => {
+        const image = new Image();
+        image.src = `data:image/png;base64,${source}`;
+        await image.decode();
+        const canvas = document.createElement("canvas");
+        canvas.width = image.width;
+        canvas.height = image.height;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) throw new Error("Missing screenshot canvas");
+        ctx.drawImage(image, 0, 0);
+        const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+        let above = false;
+        let inside = false;
+        for (let i = 0; i < pixels.length; i += 4) {
+          if ((pixels[i] ?? 0) < 200 || (pixels[i + 1] ?? 255) > 50 || (pixels[i + 2] ?? 0) < 200)
+            continue;
+          if (i / 4 < canvas.width * 24) above = true;
+          else inside = true;
+        }
+        return { above, inside };
+      }, png);
+    };
+    try {
+      expect(await paint()).toEqual({ above: false, inside: true });
+      await italianSlot.evaluate((slot) => {
+        slot.style.overflow = "visible";
+      });
+      expect(await paint()).toEqual({ above: true, inside: true });
+    } finally {
+      await italianSlot.evaluate((slot) => {
+        slot.querySelector("[data-ink-probe]")?.remove();
+        slot.style.removeProperty("position");
+        slot.style.removeProperty("overflow");
+      });
+    }
+
+    // Simulate switching away and back without another navigation or history event.
+    await preview.press("Tab");
+    await expect(sample).toBeFocused();
+    let releaseVisibility: () => void = () => undefined;
+    const heldVisibility = new Promise<void>((resolve) => {
+      releaseVisibility = resolve;
+    });
+    await page.route(
+      `**${contact}/plugin-tabs`,
+      async (route) => {
+        await heldVisibility;
+        await route.continue();
+      },
+      { times: 1 },
+    );
+    await page.evaluate(() => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await expect(sample).toBeVisible();
+    const visibilityRequest = page.waitForRequest(`**${contact}/plugin-tabs`);
+    const visibilityRead = page.waitForResponse(`**${contact}/plugin-tabs`);
+    try {
+      await page.evaluate(() => {
+        Reflect.deleteProperty(document, "visibilityState");
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await visibilityRequest;
+      await expect(sample).toBeVisible();
+      await expect(sample).toBeFocused();
+      await expect(italianSlot.getByRole("status")).toHaveText("");
+    } finally {
+      releaseVisibility();
+    }
+    expect((await visibilityRead).status()).toBe(200);
+    await expect(preview).toHaveAttribute("aria-selected", "true");
+    await expect(sample).toBeFocused();
+
+    // A changed result updates the existing panel and the live region.
+    const [previewView] = extra.ui;
+    if (!previewView) throw new Error("Missing preview view fixture");
+    await page.route(
+      `**${contact}/plugin-tabs`,
+      (route) =>
+        route.fulfill({
+          json: [
+            { pluginId: saluti.id, content: view.content },
+            {
+              pluginId: extra.id,
+              content: {
+                ...previewView.content,
+                blocks: [
+                  {
+                    ...view.content.blocks[0],
+                    items: [{ id: "update", title: "Anteprima aggiornata" }],
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+      { times: 1 },
+    );
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await expect(sample.getByText("Anteprima aggiornata", { exact: true })).toBeVisible();
+    await expect(sample).toBeFocused();
+    await expect(italianSlot.getByRole("status")).toHaveText(
+      "Le schede dei plugin sono state aggiornate.",
+    );
+
+    // A persisted history snapshot must hide old content and read again before
+    // restoring the selected tab. Hold that read to check its loading message.
+    await sample.press("Shift+Tab");
+    await expect(preview).toBeFocused();
+    let releaseRead: () => void = () => undefined;
+    const heldRead = new Promise<void>((resolve) => {
+      releaseRead = resolve;
+    });
+    await page.route(
+      `**${contact}/plugin-tabs`,
+      async (route) => {
+        await heldRead;
+        await route.continue();
+      },
+      { times: 1 },
+    );
+    await page.evaluate(() =>
+      window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })),
+    );
+    await expect(preview).toHaveCount(0);
+    const historyRead = page.waitForResponse(`**${contact}/plugin-tabs`);
+    try {
+      await page.evaluate(() =>
+        window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })),
+      );
+      const slot = page.getByRole("region", { name: "Dai plugin", exact: true });
+      await expect(slot.getByRole("status")).toHaveText("Caricamento delle schede dei plugin…");
+      await expect(preview).toHaveCount(0);
+    } finally {
+      releaseRead();
+    }
+    expect((await historyRead).status()).toBe(200);
+    await expect(preview).toHaveAttribute("aria-selected", "true");
+    await expect(preview).toBeFocused();
+
+    await preview.press("Home");
+    await expect(tab).toBeFocused();
+    await tab.press("Tab");
+    await expect(panel).toBeFocused();
+
+    await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
+    await expect(page.locator("html")).toHaveAttribute("data-mode", "dark");
+    await expectAccessible(page, "contact plugin tabs under the custom dark theme");
+    await page.emulateMedia({ forcedColors: "active" });
+    await panel.press("Shift+Tab");
+    await expect(tab).toBeFocused();
+    expect(
+      await tab.evaluate((button) => {
+        const css = getComputedStyle(button);
+        return `${css.outlineStyle} ${css.outlineWidth}`;
+      }),
+    ).toBe("solid 2px");
+
+    await page.evaluate(() => {
+      document.documentElement.dataset.slotNavigation = "kept";
+    });
+    await page.locator(".shell__menu").getByRole("link", { name: "Impostazioni" }).click();
+    await expectAt(page, /\/settings$/);
+    const salutiRow = plugins.locator("li").filter({ hasText: "Saluti" });
+    await salutiRow.getByRole("button", { name: "Disattiva", exact: true }).click();
+    await expectAt(manager, /pluginAnswer=disabled/);
+    await page.goBack();
+    await expect(page.locator("html")).toHaveAttribute("data-slot-navigation", "kept");
+    await expect(preview).toBeVisible();
+    await expect(tab).toHaveCount(0);
+    await expect(page.getByText("Ciao da Saluti!", { exact: true })).toHaveCount(0);
+
+    await salutiRow.getByRole("button", { name: "Rimuovi", exact: true }).click();
+    await expectAt(manager, /pluginAnswer=uninstalled/);
+    await page.reload();
+    await expect(preview).toBeVisible();
+    await expect(tab).toHaveCount(0);
+
+    await plugins.getByRole("button", { name: "Ripristina Saluti" }).click();
+    await expectAt(manager, /pluginAnswer=restored/);
+    const language = manager.getByRole("region", { name: "Lingua", exact: true });
+    await language.getByLabel("Lingua dell'interfaccia").selectOption("en");
+    await language.getByRole("button", { name: "Salva", exact: true }).click();
+    await expect(manager.locator("html")).toHaveAttribute("lang", "en");
+    await page.goto(contact);
+    await expect(page.getByRole("tab", { name: "Greetings", exact: true })).toBeVisible();
+    await expect(page.getByText("Hello from Saluti!", { exact: true })).toBeVisible();
+    await page.route(`**${contact}/plugin-tabs`, (route) => route.fulfill({ status: 503 }), {
+      times: 1,
+    });
+    await page.evaluate(() =>
+      window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })),
+    );
+    const slot = page.getByRole("region", { name: "From plugins", exact: true });
+    await expect(slot.getByRole("status")).toHaveText("Plugin tabs are unavailable.");
+    await expect(slot.getByRole("tab")).toHaveCount(0);
+    expectNoPageErrors(errors);
+  } finally {
+    await context.close();
+  }
 });
