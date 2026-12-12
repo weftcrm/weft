@@ -240,10 +240,10 @@ export async function verifyContainer(name: string, limits: Limits): Promise<voi
         host.NetworkMode !== "none" ||
         host.ReadonlyRootfs !== true ||
         !new RegExp(
-          `^Max cpu time\\s+${limits.cpuSoftSeconds}\\s+${limits.cpuHardSeconds}\\s+seconds$`,
+          `^Max cpu time[ \\t]+${limits.cpuSoftSeconds}[ \\t]+${limits.cpuHardSeconds}[ \\t]+seconds[ \\t]*$`,
           "m",
         ).test(settings) ||
-        !/^Max open files\s+64\s+64\s+files$/m.test(settings) ||
+        !/^Max open files[ \t]+64[ \t]+64[ \t]+files[ \t]*$/m.test(settings) ||
         temp.type !== 0x01021994 ||
         temp.bsize * temp.blocks !== limits.tmpMiB * MIB
       )

@@ -41,6 +41,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Configure the aggregate cgroup and run the barrier probes
         run: |
+          printf '{"status":"failed","failed_check":"launcher_setup","results":{}}\n' >"$RUNNER_TEMP/weft-plugin-barrier.json"
           printf '[Slice]\nCPUQuota=200%%\nMemoryMax=256M\nMemorySwapMax=0\nTasksMax=128\n' |
             sudo tee /run/systemd/system/weftplugins.slice >/dev/null
           sudo systemctl daemon-reload
@@ -53,6 +54,7 @@ jobs:
           docker build --network none -t weft-barrier-fixture "$stage"
           image=$(docker image inspect --format '{{.Id}}' weft-barrier-fixture)
           node_bin=$(command -v node)
+          sudo "$node_bin" packages/core/test/barrier/launcher-checks.ts "$image"
           sudo useradd --system --user-group --no-create-home weft-broker
           uid=$(id -u)
           gid=$(id -g)
@@ -71,10 +73,18 @@ jobs:
             test -S /run/weft-plugin-launcher.sock && break
             sleep 0.1
           done
+          if sudo /usr/bin/setpriv --reuid "$uid" --regid "$gid" --clear-groups \
+            "$node_bin" packages/core/test/barrier/run.ts "sha256:$(printf '%064d' 0)" \
+            "$RUNNER_TEMP/weft-plugin-barrier-failure.json" "$store" "$broker_uid" "$broker_gid" >/dev/null 2>&1; then
+            echo 'the invalid runtime unexpectedly passed'
+            exit 1
+          fi
+          jq -e '.status == "failed" and (.failed_check | type == "string")' \
+            "$RUNNER_TEMP/weft-plugin-barrier-failure.json" >/dev/null
           sudo env DATABASE_URL=postgres://postgres@127.0.0.1:5432/postgres WEFT_CANARY=fictional \
             /usr/bin/setpriv --reuid "$uid" --regid "$gid" --clear-groups \
             "$node_bin" packages/core/test/barrier/run.ts "$image" \
-            "$RUNNER_TEMP/weft-plugin-barrier.json" "$store" "$broker_uid"
+            "$RUNNER_TEMP/weft-plugin-barrier.json" "$store" "$broker_uid" "$broker_gid"
       - name: Upload stable barrier results
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

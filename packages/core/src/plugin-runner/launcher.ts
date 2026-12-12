@@ -31,7 +31,7 @@ import {
 } from "./linux.ts";
 
 const [mode, store, image, coreGroup, brokerUid, brokerGroup] = process.argv.slice(2);
-const account = (value: string | undefined) =>
+const account = (value: string | undefined): value is string =>
   typeof value === "string" && /^[1-9][0-9]{0,8}$/.test(value);
 engineering(mode);
 if (
@@ -46,7 +46,7 @@ if (
 ) {
   throw new Error("invalid_launcher_configuration");
 }
-const runtime = { store, image };
+const runtime = { store, image, brokerUid, brokerGroup };
 const brokerFile = fileURLToPath(new URL("broker.ts", import.meta.url));
 
 interface Lease {
@@ -137,9 +137,9 @@ async function run(
         "--property=TasksMax=32",
         "/usr/bin/setpriv",
         "--reuid",
-        brokerUid!,
+        runtime.brokerUid,
         "--regid",
-        brokerGroup!,
+        runtime.brokerGroup,
         "--clear-groups",
         "--no-new-privs",
         "--inh-caps=-all",
@@ -271,8 +271,7 @@ async function serve(socket: Socket) {
   }
 }
 
-// systemd owns the singleton service and removes its RuntimeDirectory on stop.
-// The exclusive lock also covers a stale socket after an unclean exit.
+// The singleton service starts under flock before it removes any stale socket.
 const server = createServer({ allowHalfOpen: true }, (socket) => {
   void serve(socket);
 });

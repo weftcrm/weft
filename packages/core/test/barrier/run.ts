@@ -35,7 +35,8 @@ const image = process.argv[2];
 const report = process.argv[3];
 const store = process.argv[4];
 const brokerUid = Number(process.argv[5]);
-if (!image || !report || !store || !brokerUid)
+const brokerGroup = Number(process.argv[6]);
+if (!image || !report || !store || !brokerUid || !brokerGroup)
   throw new Error("Supply the barrier fixture configuration");
 const results: Record<string, string> = {};
 const exec = promisify(execFile);
@@ -68,7 +69,7 @@ try {
   assert.notEqual(process.getuid?.(), 0);
   const malformed = createConnection(LAUNCHER_SOCKET);
   malformed.write(
-    JSON.stringify({ type: "run", lease: "x", digest: "../../fixture", argv: ["ps"] }) + "\n",
+    `${JSON.stringify({ type: "run", lease: "x", digest: "../../fixture", argv: ["ps"] })}\n`,
   );
   assert.deepEqual((await frames(malformed).next()).value, {
     type: "closed",
@@ -270,10 +271,13 @@ try {
     results.aggregate_cpu = "throttled";
 
     failedCheck = "broker_privileges_and_crash";
-    const started = Promise.withResolvers<void>();
-    const crashed = run({ probe: "idle" }, { started: started.resolve });
+    let ready = () => {};
+    const started = new Promise<void>((resolve) => {
+      ready = resolve;
+    });
+    const crashed = run({ probe: "idle" }, { started: ready });
     await Promise.race([
-      started.promise,
+      started,
       crashed.then((outcome) => {
         throw new Error(outcome);
       }),
@@ -298,7 +302,7 @@ try {
       "--reuid",
       String(brokerUid),
       "--regid",
-      String(brokerUid),
+      String(brokerGroup),
       "--clear-groups",
       "/bin/sh",
       "-c",
@@ -456,6 +460,92 @@ try {
       results.disabled_replay = "denied";
     } finally {
       await runner.close();
+    }
+
+    failedCheck = "concurrent_dispatch_and_release";
+    const idleId = "com.example.review-idle";
+    const doneId = "com.example.review-later";
+    for (const id of [idleId, doneId]) {
+      assert.deepEqual(
+        await installPlugin(business, company, owner, JSON.stringify({ ...saluti, id })),
+        {
+          answer: "installed",
+        },
+      );
+    }
+    const firstFact = (await createFact()).fact;
+    const secondFact = (await createFact()).fact;
+    async function eventFixture(waitFor?: string) {
+      const source = `
+        import {createInterface} from "node:readline";
+        const reader = createInterface({input: process.stdin});
+        for await (const line of reader) {
+          const { token, input } = JSON.parse(line);
+          if (input.fact === ${JSON.stringify(waitFor ?? "")}) await new Promise(resolve => setTimeout(resolve, 20_000));
+          process.stdout.write(JSON.stringify({type:"done", token}) + "\\n");
+          break;
+        }
+      `;
+      const digest = createHash("sha256").update(source).digest("hex");
+      await writeFile(join(config.artefactStore, `${digest}.mjs`), source);
+      return { digest, publisher: saluti.publisher, version: saluti.version };
+    }
+    await admin.query(`
+      create function weft.fixture_fail_event_release() returns trigger
+      language plpgsql as $$
+      begin
+        if exists (select from weft.plugins p where p.id = old.installation
+            and p.plugin_id = 'com.example.review-idle') then raise exception 'fixture release failure'; end if;
+        return old;
+      end
+      $$;
+      create trigger fixture_fail_event_release before delete on weft.plugin_event_contexts
+      for each row execute function weft.fixture_fail_event_release();
+    `);
+    const reviewed = await startEngineeringPluginRunner(
+      {
+        ...config,
+        artefacts: { [idleId]: await eventFixture(firstFact), [doneId]: await eventFixture() },
+      },
+      { business, jobs },
+    );
+    const log: string[] = [];
+    const stderr = console.error;
+    console.error = (message: string) => {
+      log.push(message);
+    };
+    try {
+      const waiting = reviewed.dispatchFact(company, firstFact);
+      void waiting.catch(() => undefined);
+      for (let attempt = 0; ; attempt++) {
+        const taken = (
+          await admin.query<{ consumed: boolean }>(
+            "select consumed from weft.plugin_event_contexts where fact = $1",
+            [firstFact],
+          )
+        ).rows[0]?.consumed;
+        if (taken) break;
+        assert.ok(attempt < 100, "idle event was never delivered");
+        await sleep(50);
+      }
+      assert.deepEqual(await reviewed.dispatchFact(company, secondFact), [
+        { plugin: idleId, outcome: "busy" },
+        { plugin: doneId, outcome: "complete" },
+      ]);
+      results.concurrent_facts = "busy";
+      assert.deepEqual(await changePlugin(business, company, owner, "disable", idleId), {
+        answer: "disabled",
+      });
+      assert.deepEqual(await waiting, [
+        { plugin: idleId, outcome: "context_denied" },
+        { plugin: doneId, outcome: "complete" },
+      ]);
+      results.disabled_live_event = "context_denied";
+      assert.deepEqual(log, ["weft plugin runner: event context release failed"]);
+      results.failed_release = "logged_later_recipient_delivered";
+    } finally {
+      console.error = stderr;
+      await reviewed.close();
     }
   } finally {
     await db.drop();
