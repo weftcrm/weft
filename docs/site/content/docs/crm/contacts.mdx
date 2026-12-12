@@ -53,7 +53,7 @@ A contact's page shows:
 - **Email and phone**: each address opens your mail app with a message to that address only, each number your phone app.
 - **Notes**: what people wrote about the contact, newest first, each with its author and time. When your roles let you change the contact's notes, a form adds one, up to 10,000 characters. A role can add notes without reading the notes others wrote: it then sees the form, but not the earlier notes. Weft counts Unicode characters (code points), not what you see as one sign. A letter, an accented letter typed as one, and most emoji count as one. Some combined emoji (a flag, a family, an emoji with a skin tone) and some accented letters written as a letter plus an accent count as more than one. A note cannot be changed or removed; write another one to correct it. Weft records each note in the action log, in your name (`core.contact.note_added`).
 - **Possible duplicates**: the other contacts that may be the same person or company, and the contacts merged into this one, when there are any (see [Possible duplicates](#possible-duplicates)).
-- **From plugins**: the place where plugins will add their own tabs to a contact. No plugin does yet.
+- **From plugins**: tabs declared by enabled plugins. For example, Saluti adds the **Greetings** tab in English and **Saluti** in Italian.
 
 A field your roles do not cover shows **Not visible to you**. A contact you cannot see has no page for you: its address answers as for a contact that does not exist.
 
