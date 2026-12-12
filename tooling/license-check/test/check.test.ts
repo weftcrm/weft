@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
   mkdtempSync,
@@ -7,6 +7,7 @@ import {
   realpathSync,
   rmSync,
   symlinkSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -14,7 +15,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { npmRegistryLookup } from "../src/deps.ts";
-import { isCodeFree, loadPolicy, matchPolicy } from "../src/policy.ts";
+import { isCodeFree, loadPolicy, matchPolicy, type PolicyRule } from "../src/policy.ts";
 import { AGPL, AGPL_TEXT, CC0_TEXT, Fixture, MIT } from "./fixture.ts";
 
 let f: Fixture;
@@ -495,21 +496,32 @@ describe("CC0 content holds only inert formats", () => {
 });
 
 describe("policy bound to NOTICE, one leading SPDX tag", () => {
+  const extract = "packages/ui/tools/ucd-17.0.0.txt";
+  const unicodeLicenseFile = "packages/ui/UNICODE-LICENSE.txt";
+  const unicodeText = readFileSync(
+    new URL("../../../packages/plugin-ui/UNICODE-LICENSE.txt", import.meta.url),
+    "utf8",
+  );
+
+  function addRule(rule: PolicyRule): void {
+    f.policy([...loadPolicy(f.root).rules, rule]);
+    f.notice.splice(10, 0, `  ${rule.path}  ${rule.license}  (test rule)`);
+  }
+
+  function track(path: string): void {
+    execFileSync("git", ["add", "--", path], { cwd: f.root });
+  }
+
   it("applies the Unicode data rule without changing the enclosing MIT package", async () => {
-    const extract = "packages/ui/tools/ucd-17.0.0.txt";
-    const licenseFile = "packages/ui/UNICODE-LICENSE.txt";
-    f.policy([
-      { path: "packages/sdk", license: "MIT" },
-      { path: "packages/ui", license: "MIT" },
-      { path: "plugins/*/content", license: "CC0-1.0", code: false },
-      { path: extract, license: "Unicode-3.0", code: false, licenseFile },
-    ]);
-    f.notice.splice(10, 0, `  ${extract}  Unicode-3.0  (Unicode data extract)`);
+    addRule({
+      path: extract,
+      license: "Unicode-3.0",
+      code: false,
+      licenseFile: unicodeLicenseFile,
+    });
     f.write(extract, "0020;Zs\n");
-    f.write(
-      licenseFile,
-      readFileSync(new URL("../../../packages/plugin-ui/UNICODE-LICENSE.txt", import.meta.url)),
-    );
+    f.write(unicodeLicenseFile, unicodeText);
+    track(unicodeLicenseFile);
     const policy = loadPolicy(f.root);
     expect(matchPolicy(policy, extract).license).toBe("Unicode-3.0");
     expect(isCodeFree(policy, extract)).toBe(true);
@@ -520,8 +532,94 @@ describe("policy bound to NOTICE, one leading SPDX tag", () => {
     expect(result.mitRoots).toEqual(expect.arrayContaining(["packages/ui", "packages/sdk"]));
     expect(result.mitRoots).not.toContain(extract);
 
-    f.write(licenseFile, "Unicode License v3\n");
-    await f.expectError(`${licenseFile}: text is not the canonical Unicode-3.0 licence`);
+    const refreshed = unicodeText.replace(/\d{4}(?= Unicode, Inc\.)/, "2099");
+    expect(refreshed).not.toBe(unicodeText);
+    f.write(unicodeLicenseFile, refreshed);
+    expect(await f.errors()).toEqual([]);
+    f.write(unicodeLicenseFile, unicodeText.replace(/^Copyright ©.*\n/m, ""));
+    await f.expectError(
+      `${unicodeLicenseFile}: Unicode-3.0 licence text needs exactly one Unicode, Inc. copyright line`,
+    );
+  });
+
+  it("checks the SPDX header, both texts and MIT imports for a compound file rule", async () => {
+    const table = "packages/ui/src/characters.ts";
+    const license = "MIT AND Unicode-3.0";
+    const header = `// SPDX-License-Identifier: ${license}\n`;
+    addRule({ path: table, license, licenseFile: unicodeLicenseFile });
+    f.write("packages/ui/src/index.ts", `${MIT}export * from "./characters.ts";\n`);
+    f.write(table, `${header}export const characters = "a";\n`);
+    f.write(unicodeLicenseFile, unicodeText);
+    track(unicodeLicenseFile);
+    expect(await f.errors()).toEqual([]);
+
+    f.write(table, `${MIT}export const characters = "a";\n`);
+    await f.expectError(`${table}: SPDX header is "MIT", expected "${license}"`);
+    f.write(table, `${header}export * from "../../../apps/web/src/core.ts";\n`);
+    await f.expectError(`${table}:2: MIT code references`);
+
+    f.write("packages/ui/LICENSE", "MIT License\n");
+    f.write(unicodeLicenseFile, unicodeText.replace("NOTICE TO USER:", "Altered notice:"));
+    const errors = await f.errors();
+    expect(errors).toContain(
+      "packages/ui/LICENSE: MIT licence text needs exactly one copyright line",
+    );
+    expect(errors).toContain(
+      `${unicodeLicenseFile}: text is not the canonical Unicode-3.0 licence`,
+    );
+  });
+
+  it("rejects licenseFile on a directory rule even when the alternate MIT text is valid", async () => {
+    const policy = loadPolicy(f.root);
+    const licenseFile = "packages/sdk/OTHER-LICENSE.txt";
+    f.policy(
+      policy.rules.map((rule) => (rule.path === "packages/sdk" ? { ...rule, licenseFile } : rule)),
+    );
+    f.write(licenseFile, readFileSync(join(f.root, "packages/sdk/LICENSE")));
+    track(licenseFile);
+    unlinkSync(join(f.root, "packages/sdk/LICENSE"));
+    await f.expectError('packages/sdk: "licenseFile" is only allowed on a rule for a single file');
+  });
+
+  it("rejects licenseFile on a wildcard rule even when it matches one file", async () => {
+    addRule({
+      path: "packages/ui/tools/*",
+      license: "Unicode-3.0",
+      licenseFile: unicodeLicenseFile,
+    });
+    f.write(extract, "0020;Zs\n");
+    f.write(unicodeLicenseFile, unicodeText);
+    track(unicodeLicenseFile);
+    await f.expectError(`${extract}: "licenseFile" is only allowed on a rule for a single file`);
+  });
+
+  it.each([
+    ["untracked", unicodeLicenseFile],
+    ["outside the repo", "../x"],
+    ["directory", unicodeLicenseFile],
+    ["symlink", unicodeLicenseFile],
+    ["tracked but missing", unicodeLicenseFile],
+    ["outside the nearest package", "packages/sdk/UNICODE-LICENSE.txt"],
+  ])("rejects a licence text that is %s", async (kind, licenseFile) => {
+    addRule({ path: extract, license: "Unicode-3.0", licenseFile });
+    f.write(extract, "0020;Zs\n");
+    if (kind === "directory") {
+      f.write(licenseFile, unicodeText);
+      track(licenseFile);
+      unlinkSync(join(f.root, licenseFile));
+      f.write(`${licenseFile}/text.txt`, unicodeText);
+    } else if (kind === "symlink") {
+      f.write("packages/ui/real-license.txt", unicodeText);
+      f.link(licenseFile, "packages/ui/real-license.txt");
+      track(licenseFile);
+    } else if (kind !== "outside the repo") {
+      f.write(licenseFile, unicodeText);
+      if (kind !== "untracked") track(licenseFile);
+      if (kind === "tracked but missing") unlinkSync(join(f.root, licenseFile));
+    }
+    await f.expectError(
+      `${extract}: "licenseFile" must name a tracked regular file in the nearest package root (${licenseFile})`,
+    );
   });
 
   it("rejects dropping an MIT rule that NOTICE documents", async () => {

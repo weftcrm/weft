@@ -38,7 +38,7 @@ guide](../../docs/site/content/docs/developers/plugins.mdx) for a complete entry
 
 There are no stylesheets here: the licence gate rejects every stylesheet file in MIT paths, and the look of the blocks belongs to the core.
 
-The view character table derives from the [Unicode 17.0.0 UCD](https://www.unicode.org/Public/17.0.0/ucd/). See [Unicode License v3](./UNICODE-LICENSE.txt) for its notice.
+The view character table derives from the [Unicode 17.0.0 UCD](https://www.unicode.org/Public/17.0.0/ucd/). The table is licensed MIT AND Unicode-3.0. See [Unicode License v3](./UNICODE-LICENSE.txt) for its notice.
 
 From this package directory, run
 `node tools/generate-view-characters.mjs --ucd /path/to/ucd` to print the

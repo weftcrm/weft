@@ -44,7 +44,7 @@ export class Fixture {
     "Unless a folder says otherwise, everything is licensed under the GNU AGPL",
     "(SPDX: AGPL-3.0-only).",
     "",
-    "These folders use a different licence, stated in a LICENSE file inside them:",
+    "These paths use a different licence:",
     "",
     "  packages/sdk/          MIT      (SDK)",
     "  packages/ui/           MIT      (UI kit)",

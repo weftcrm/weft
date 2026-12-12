@@ -33,6 +33,7 @@ A pnpm workspace in TypeScript.
 - **AGPL-3.0-only:** everything not listed below, including the core and official plugins.
 - **MIT:** `packages/plugin-sdk`, `packages/plugin-ui` and `packages/plugin-manifest`.
 - **OFL-1.1:** the bundled font files in `apps/web/app/fonts`.
+- **MIT AND Unicode-3.0:** `packages/plugin-ui/src/view-characters.ts`, the generated character table.
 - **Unicode-3.0:** `packages/plugin-ui/tools/ucd-17.0.0.txt`, the Unicode data extract. See the [Unicode notice](../packages/plugin-ui/UNICODE-LICENSE.txt).
 - **CC0-1.0:** `plugins/*/content`, the templates and texts of official plugins.
 

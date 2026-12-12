@@ -7,8 +7,8 @@ const CANONICAL_SHA256: Record<string, string> = {
   "AGPL-3.0-only": "2cd0fb7883a3b3553dedbb0bad171646d46f51e2642951aae7c59cb5cec86c46",
   // Creative Commons CC0 1.0 Universal legal code (legalcode.txt).
   "CC0-1.0": "05d9f1a0af61535887a399e161c9d14d1f898043b61d05fe4854ed8c6460179c",
-  // Unicode License v3 (unicode.org/license.txt, 1991–2026 copyright notice).
-  "Unicode-3.0": "ff07a96ff2f6c7ab9cc0eff6ced21a63f4923f95cb7d3f40ddf01d59aa2699fc",
+  // Unicode License v3 (unicode.org/license.txt), excluding the copyright line.
+  "Unicode-3.0": "5c5512ba03776ada54bf42f20e2310191338dc5ee895b2042be9a4105b5c6998",
 };
 
 const MIT_BODY = `MIT License
@@ -56,6 +56,15 @@ export function verifyLicenseText(license: string, text: string): string | undef
     return normalizeText(body) === normalizeText(MIT_BODY)
       ? undefined
       : "text is not the canonical MIT licence";
+  }
+  if (license === "Unicode-3.0") {
+    const lines = text.split("\n");
+    const isCopyright = (line: string) =>
+      /^Copyright © \d{4}(?:-\d{4})? Unicode, Inc\.$/.test(normalizeText(line));
+    if (lines.filter(isCopyright).length !== 1) {
+      return "Unicode-3.0 licence text needs exactly one Unicode, Inc. copyright line";
+    }
+    text = lines.filter((line) => !isCopyright(line)).join("\n");
   }
   const expected = CANONICAL_SHA256[license];
   if (!expected) return `no canonical text known for ${license}`;

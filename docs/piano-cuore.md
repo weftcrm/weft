@@ -116,7 +116,7 @@ Phase 3 is done when all of the following hold on `main`:
 | `plugins/tax-it`, `plugins/tax-sm` **[proposal]** | `@weft/plugin-tax-it`, `@weft/plugin-tax-sm` | AGPL-3.0-only; rule data in `content/` is CC0-1.0, code-free | declarative tax-regime packs for Italy and San Marino (S33); no executable code                                            |
 | `plugins/saluti` **[proposal]**                   | `@weft/plugin-saluti`                        | AGPL-3.0-only                                                | declarative test plugin for S26-S28                                                                                        |
 
-The plugin UI kit’s UCD extract is Unicode-3.0 and code-free. The [Unicode notice](../packages/plugin-ui/UNICODE-LICENSE.txt) covers the extract and the Unicode data used in the generated character table.
+The plugin UI kit’s UCD extract is Unicode-3.0 and code-free. The generated character table is MIT AND Unicode-3.0. The [Unicode notice](../packages/plugin-ui/UNICODE-LICENSE.txt) covers the extract and the Unicode data used in the generated character table.
 
 Rules:
 

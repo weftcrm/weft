@@ -5,6 +5,11 @@
     { "path": "packages/plugin-sdk", "license": "MIT" },
     { "path": "packages/plugin-ui", "license": "MIT" },
     {
+      "path": "packages/plugin-ui/src/view-characters.ts",
+      "license": "MIT AND Unicode-3.0",
+      "licenseFile": "packages/plugin-ui/UNICODE-LICENSE.txt"
+    },
+    {
       "path": "packages/plugin-ui/tools/ucd-17.0.0.txt",
       "license": "Unicode-3.0",
       "code": false,

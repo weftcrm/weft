@@ -11,14 +11,15 @@ Unless a folder says otherwise, everything in this repository is licensed
 under the GNU Affero General Public License, version 3 only
 (SPDX: AGPL-3.0-only). The full text is in LICENSE.
 
-These folders use a different licence, stated in a LICENSE file inside them.
-The Unicode extract has its own licence text listed under Third-party material.
+These paths use a different licence. The Unicode licence text is referenced
+under Third-party material. Each listed folder has a LICENSE file.
 
-  packages/plugin-sdk/        MIT      (Weft Plugin SDK)
-  packages/plugin-ui/         MIT      (Weft Plugin UI Kit)
-  packages/plugin-ui/tools/ucd-17.0.0.txt  Unicode-3.0  (Unicode data extract)
-  packages/plugin-manifest/   MIT      (plugin manifest format)
-  plugins/*/content/          CC0-1.0  (templates and texts of official plugins)
+  packages/plugin-sdk/                        MIT                  (Weft Plugin SDK)
+  packages/plugin-ui/                         MIT                  (Weft Plugin UI Kit)
+  packages/plugin-ui/src/view-characters.ts   MIT AND Unicode-3.0  (generated character table)
+  packages/plugin-ui/tools/ucd-17.0.0.txt     Unicode-3.0          (Unicode data extract)
+  packages/plugin-manifest/                   MIT                  (plugin manifest format)
+  plugins/*/content/                          CC0-1.0              (templates and texts of official plugins)
 
 To the extent he holds the relevant rights, Matteo Eusebi applies CC0 1.0
 Universal, including its public license fallback, to the material in

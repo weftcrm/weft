@@ -6,7 +6,7 @@ export interface PolicyRule {
   /** Repository-relative file or directory; "*" matches exactly one segment. */
   path: string;
   license: string;
-  /** Repository-relative licence text when the rule root has no LICENSE of its own. */
+  /** Repository-relative alternate licence text in the package root of an exact file rule. */
   licenseFile?: string;
   /** false: no executable code may live under this rule (used for CC0 content). */
   code?: boolean;
@@ -97,7 +97,7 @@ export function isCodeFree(policy: Policy, relPath: string): boolean {
 
 /**
  * The licence map documented in NOTICE: the default licence ("(SPDX: <id>)") and one line per
- * path ("  <path>  <licence>  (...)") in the table after "These folders use a different licence".
+ * path ("  <path>  <licence>  (...)") in the table after "These paths use a different licence".
  */
 export function readNoticeMap(text: string): {
   default: string | undefined;
@@ -106,14 +106,14 @@ export function readNoticeMap(text: string): {
   const rules = new Map<string, string>();
   const defaultMatch = /\(SPDX:\s*([^)\s]+)\)/.exec(text);
   const lines = text.split("\n");
-  const start = lines.findIndex((line) => line.includes("These folders use a different licence"));
+  const start = lines.findIndex((line) => line.startsWith("These paths use a different licence"));
   if (start !== -1) {
     for (const line of lines.slice(start + 1)) {
       if (line.trim() === "") {
         if (rules.size > 0) break;
         continue;
       }
-      const match = /^\s+(\S+?)\/?\s+(\S+)(\s|$)/.exec(line);
+      const match = /^\s+(\S+?)\/?\s+(.+?)(?:\s{2,}\(.*\))?\s*$/.exec(line);
       if (match?.[1] && match[2]) rules.set(match[1], match[2]);
     }
   }
