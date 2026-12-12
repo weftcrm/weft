@@ -2,7 +2,7 @@
   "name": "weft",
   "private": true,
   "license": "AGPL-3.0-only",
-  "packageManager": "pnpm@12.26.0",
+  "packageManager": "pnpm@12.29.0",
   "engines": {
     "node": ">=24.0.0"
   },
