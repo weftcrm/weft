@@ -2865,6 +2865,80 @@ test.describe("appearance in a real browser", () => {
     }
   });
 
+  test("a read of the appearance still on its way does not draw over a save that returns to the page's first theme", async ({
+    browser,
+    baseURL,
+  }) => {
+    test.setTimeout(120_000);
+    const marco = await ownerContext(browser, baseURL);
+    try {
+      const page = await marco.newPage();
+      const errors = pageErrors(page);
+      await page.goto("/contacts");
+      await expect(page.locator("html")).toHaveAttribute("data-mode", "light");
+      // The page's first theme, and another one.
+      const first = await token(page, "--accent-default");
+      const isWarm = first === themeVariables(PRESETS.warm)["--theme-default-light"];
+      const initial = isWarm ? themeVariables(PRESETS.warm) : themeVariables(PRESETS.sober);
+      const [initialName, otherName] = isWarm ? ["Caldo", "Sobrio"] : ["Sobrio", "Caldo"];
+      expect(first).toBe(initial["--theme-default-light"]);
+      // In another tab, the other theme is applied.
+      const other = await marco.newPage();
+      await other.goto("/settings/appearance");
+      await other.getByRole("button", { name: otherName }).click();
+      await other.getByRole("button", { name: "Applica…" }).click();
+      await other
+        .getByRole("dialog", { name: "Applicare il nuovo aspetto?" })
+        .getByRole("button", { name: "Applica a tutti" })
+        .click();
+      await expectAt(other, /\/settings\/appearance\?theme=applied$/);
+      await other.close();
+      // The first tab opens the editor from the command bar; the read of
+      // /appearance this starts is held once the server answered it with the
+      // other theme.
+      let held: { route: Route; response: APIResponse } | undefined;
+      const answered = new Promise<void>((resolve) => {
+        void page.route(
+          (url) => url.pathname === "/appearance",
+          async (route) => {
+            if (held !== undefined) return route.continue();
+            held = { route, response: await route.fetch() };
+            resolve();
+          },
+        );
+      });
+      await page.keyboard.press("ControlOrMeta+k");
+      const bar = page.getByRole("dialog", { name: "Cerca o salta" });
+      await bar.getByRole("combobox").fill("Aspetto dell'azienda");
+      await page.keyboard.press("Enter");
+      await expectAt(page, /\/settings\/appearance$/);
+      await answered;
+      // Marco applies the first theme again: the layout renders the very
+      // attributes it rendered first.
+      await page.getByRole("button", { name: initialName }).click();
+      await page.getByRole("button", { name: "Applica…" }).click();
+      await page
+        .getByRole("dialog", { name: "Applicare il nuovo aspetto?" })
+        .getByRole("button", { name: "Applica a tutti" })
+        .click();
+      await expectAt(page, /\/settings\/appearance\?theme=applied$/);
+      await expect
+        .poll(() => token(page, "--accent-default"))
+        .toBe(initial["--theme-default-light"]);
+      // The older answer, with the other theme, arrives now: the page keeps
+      // the theme just saved.
+      const late = held as unknown as { route: Route; response: APIResponse };
+      await late.route.fulfill({ response: late.response }).catch(() => undefined);
+      await page.waitForTimeout(500);
+      expect(await token(page, "--accent-default")).toBe(initial["--theme-default-light"]);
+      expect(await token(page, "--radius-base")).toBe(initial["--radius-base"]);
+      await page.unroute((url) => url.pathname === "/appearance");
+      expectNoPageErrors(errors);
+    } finally {
+      await marco.close();
+    }
+  });
+
   test("keeps the appearance it drew when the appearance cannot be read: shortcuts stay off", async ({
     browser,
     baseURL,
