@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { lstat, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -13,7 +13,7 @@ import {
   TARGET_SUMMARY,
 } from "../../src/plugin-runner/gate.ts";
 
-import { TARGET_KEY } from "../../src/plugin-runner/report-key.ts";
+import { readReportKeys, TARGET_KEY } from "../../src/plugin-runner/report-key.ts";
 
 const exec = promisify(execFile);
 const git = async (...args: string[]) => (await exec("git", args)).stdout.trim();
@@ -39,6 +39,14 @@ const [verified, summary] = await Promise.all([
   optional(summaryPath),
 ]);
 if (!verified) {
+  const keyExists = await lstat(TARGET_KEY).then(
+    () => true,
+    (error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return false;
+      throw error;
+    },
+  );
+  if (keyExists) await readReportKeys(TARGET_KEY);
   assert.ok(!ci && summary === undefined, "barrier report pair is incomplete");
 } else {
   const { report } = verified;

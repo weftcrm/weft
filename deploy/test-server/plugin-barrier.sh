@@ -9,6 +9,7 @@ unset NODE_OPTIONS NODE_PATH DOCKER_CONTEXT DOCKER_HOST DOCKER_CONFIG DOCKER_CER
 stage=/run/weft-plugin-barrier
 unit=weft-plugin-barrier.service
 slice=weftplugins.slice
+slice_description="Weft native plugin barrier"
 slice_file=/run/systemd/system/$slice
 native_lock=/run/weft-plugin-barrier.lock
 launcher_lock=/run/weft-plugin-launcher.lock
@@ -81,18 +82,21 @@ clean_images() {
 }
 
 reap() {
-  local scope result=0
+  local scope result=0 owns_slice=no
+  if [ -f "$stage/owns-slice" ] &&
+    [ "$(systemctl show --property Description --value "$slice")" = "$slice_description" ] &&
+    [ "$(systemctl show --property Transient --value "$slice")" = yes ]; then owns_slice=yes; fi
   for scope in /sys/fs/cgroup/system.slice/weft-plugin-*-broker.scope; do
     [ -d "$scope" ] || continue
     if [[ "$scope" =~ /weft-plugin-[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}-broker\.scope$ ]]; then
       { printf '1\n' >"$scope/cgroup.kill"; } 2>/dev/null || [ ! -d "$scope" ] || result=1
     fi
   done
-  if [ -f "$stage/owns-slice" ] && [ -f "/sys/fs/cgroup/$slice/cgroup.kill" ]; then
+  if [ "$owns_slice" = yes ] && [ -f "/sys/fs/cgroup/$slice/cgroup.kill" ]; then
     { printf '1\n' >"/sys/fs/cgroup/$slice/cgroup.kill"; } 2>/dev/null || result=1
   fi
   clean_docker || result=1
-  if [ -f "$stage/owns-slice" ] && systemctl is-active --quiet "$slice"; then
+  if [ "$owns_slice" = yes ]; then
     timeout 4s systemctl stop "$slice" || result=1
   fi
   rm -f -- /run/weft-plugin-launcher.sock
@@ -188,11 +192,11 @@ suite() {
   stage_status configure_slice
   [ ! -e "$slice_file" ] && [ ! -L "$slice_file" ] &&
     ! systemctl is-active --quiet "$slice" || fail slice_in_use
-  busctl call org.freedesktop.systemd1 /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager \
-    StartTransientUnit 'ssa(sv)a(sa(sv))' "$slice" fail 5 \
-    CPUQuotaPerSecUSec t "$((total_cpu * 10000))" MemoryMax t "$((total_memory * 1048576))" \
-    MemorySwapMax t 0 TasksMax t "$total_tasks" CollectMode s inactive-or-failed 0 >/dev/null
   touch "$stage/owns-slice"
+  busctl call org.freedesktop.systemd1 /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager \
+    StartTransientUnit 'ssa(sv)a(sa(sv))' "$slice" fail 6 \
+    Description s "$slice_description" CPUQuotaPerSecUSec t "$((total_cpu * 10000))" MemoryMax t "$((total_memory * 1048576))" \
+    MemorySwapMax t 0 TasksMax t "$total_tasks" CollectMode s inactive-or-failed 0 >/dev/null
   ready 50 0.1 systemctl is-active --quiet "$slice" || fail slice_timeout
   stage_status verify_container_settings
   node_exec packages/core/test/barrier/launcher-checks.ts "$image" "$(cat "$stage/node-path")" "$stage/settings.json" \

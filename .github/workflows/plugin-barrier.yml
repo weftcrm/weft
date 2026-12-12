@@ -81,6 +81,8 @@ jobs:
           image_list | awk '$2 != "weft-plugin-barrier-runtime" || $3 != "ci-measured"' |
             diff -u "$RUNNER_TEMP/barrier-images-before" -
           node packages/core/test/barrier/verify-report.ts --ci
+          attribution=$(jq -r '.report.results.ptrace_attribution' "$report/target.json")
+          grep -Fxq "Ptrace attribution: $attribution." "$report/target.md"
           jq -e '.report as $report | $report.results | .ptrace == "EPERM"
             and .ptrace_yama_scope == $report.host.yama
             and (if .ptrace_same_uid_control == "allowed"
