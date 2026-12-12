@@ -393,6 +393,7 @@ export {
   type PluginInstallResult,
   type PluginState,
   pluginDeclarations,
+  pluginNeedsReleaseRestore,
   pluginSlot,
   pluginSlotCards,
   sweepPlugins,

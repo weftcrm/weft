@@ -49,7 +49,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
     const projected = await Promise.all(
       tabs.map(async ({ publisher, tab }) => {
         const verified = await loadOfficialPlugin(host, company, tab.pluginId, publisher);
-        if (verified === null) return null;
+        if (verified && verified.answer !== "verified") return null;
         if (verified !== undefined) {
           const view = verified.manifest.ui.find(({ slot: declared }) => declared === slot);
           if (!view?.content || !isDeepStrictEqual(tab.content, view.content)) return null;

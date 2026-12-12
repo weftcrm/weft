@@ -771,6 +771,7 @@
   "settings.plugins.answer.invalid_transition": "Lo stato attuale del plugin non consente questa modifica.",
   "settings.plugins.answer.invalid": "La richiesta per il plugin non è valida.",
   "settings.plugins.answer.integrity_mismatch": "I file del plugin ufficiale non corrispondono a questa versione di Weft. Il plugin è disattivato. I tuoi dati sono al sicuro.",
+  "settings.plugins.answer.release_mismatch": "Il plugin è stato installato da un’altra versione di Weft. Rimuovilo e ripristinalo da questa versione entro 30 giorni per conservare i dati.",
   "settings.plugins.answer.missing": "Il plugin non è più installato.",
   "settings.plugins.answer.denied": "Il tuo ruolo non può gestire i plugin.",
   "settings.plugins.answer.manifest": "Manifesto rifiutato. Controlla il file e riprova.",

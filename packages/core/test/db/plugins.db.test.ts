@@ -1526,17 +1526,17 @@ it("audits the official refusal and disables an altered load without removing da
       answer: "install_conflict",
     });
     const stale = await load();
-    expect(stale?.manifest.id).toBe(id);
+    expect(stale).toMatchObject({ answer: "verified", manifest: { id } });
     expect(await change("disable")).toEqual({ answer: "disabled" });
     expect(await change("enable")).toEqual({ answer: "enabled" });
-    await stale?.quarantine();
+    if (stale?.answer === "verified") await stale.quarantine();
     expect(await listPluginIntegrityFailures(business, other, otherOwner)).toEqual([]);
     await withCompany(jobs, other, (client) =>
       client.query("select weft.plugin_job_queue($1, 'daily_greeting')", [id]),
     );
     await writeFile(manifest, altered);
-    expect(await load()).toBeNull();
-    expect(await load()).toBeNull();
+    expect(await load()).toEqual({ answer: "integrity_mismatch" });
+    expect(await load()).toEqual({ answer: "missing" });
     expect(await listPluginIntegrityFailures(business, other, otherOwner)).toEqual([id]);
     expect(
       (await listPlugins(business, other, otherOwner))?.find(({ plugin_id }) => plugin_id === id)
@@ -1580,4 +1580,51 @@ it("audits the official refusal and disables an altered load without removing da
     vi.unstubAllEnvs();
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+it("restores a previous official card through retention without reporting tampering", async () => {
+  const tenant = randomUUID();
+  const manager = await newCompany(tenant, "Anna");
+  const install = () => installOfficialPlugin(business, tenant, manager, id);
+  const change = (operation: "enable" | "disable" | "uninstall") =>
+    changePlugin(business, tenant, manager, operation, id);
+  expect(await install()).toEqual({ answer: "installed" });
+  const target = (
+    await admin.query<{ id: string }>(
+      `update weft.plugins set manifest = jsonb_set(manifest, '{version}', '"1.0.0"')
+        where company_id = $1 and plugin_id = $2 returning id`,
+      [tenant, id],
+    )
+  ).rows[0]?.id;
+  await admin.query(
+    "insert into weft.plugin_data (company_id, plugin, resource, record_key, label, value) values ($1,$2,'saluti.greeting','hello','Ciao','{}')",
+    [tenant, target],
+  );
+  expect(await loadOfficialPlugin(runtime, tenant, id, saluti.publisher)).toEqual({
+    answer: "release_mismatch",
+  });
+  expect(await install()).toEqual({ answer: "release_mismatch" });
+  expect(await change("enable")).toEqual({ answer: "release_mismatch" });
+  expect(await listPlugins(business, tenant, manager)).toEqual([
+    { plugin_id: id, version: "1.0.0", publisher: "example", state: "enabled", retain_until: null },
+  ]);
+  expect(await change("disable")).toEqual({ answer: "disabled" });
+  expect(await change("enable")).toEqual({ answer: "release_mismatch" });
+  expect(await change("uninstall")).toEqual({ answer: "uninstalled" });
+  expect(await install()).toEqual({ answer: "restored" });
+  expect(await loadOfficialPlugin(runtime, tenant, id, saluti.publisher)).toMatchObject({
+    answer: "verified",
+    manifest: { version: "1.1.0" },
+  });
+  expect(
+    (await admin.query("select label from weft.plugin_data where plugin = $1", [target])).rows,
+  ).toEqual([{ label: "Ciao" }]);
+  expect(
+    (
+      await admin.query(
+        "select id from weft.audit_facts where company_id = $1 and action_id = 'core.plugin.integrity_mismatch'",
+        [tenant],
+      )
+    ).rows,
+  ).toEqual([]);
 });

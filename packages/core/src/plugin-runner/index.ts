@@ -82,7 +82,7 @@ export async function startEngineeringPluginRunner(
       publisher,
       config.artefactStore,
     );
-    if (verified === null) return INTEGRITY_REFUSAL;
+    if (verified && verified.answer !== "verified") return verified.answer;
     const outcome = await supervisor.run(work);
     if (outcome === "invalid_artefact" && verified !== undefined) {
       await verified.quarantine();

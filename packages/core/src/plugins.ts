@@ -31,6 +31,7 @@ export const PLUGIN_ANSWERS = [
   "missing",
   "denied",
   INTEGRITY_REFUSAL,
+  "release_mismatch",
 ] as const;
 export type PluginAnswer = (typeof PLUGIN_ANSWERS)[number];
 export type PluginInstallResult =
@@ -43,6 +44,15 @@ export interface PluginInstallation {
   readonly publisher: string;
   readonly state: PluginState;
   readonly retain_until: Date | null;
+}
+
+export function pluginNeedsReleaseRestore(plugin: PluginInstallation): boolean {
+  const release = officialPlugin(plugin.plugin_id, plugin.publisher);
+  return release !== undefined && release.version !== plugin.version;
+}
+
+function answer(answer: PluginAnswer) {
+  return { rows: [{ answer }] };
 }
 
 function code(error: unknown): unknown {
@@ -117,13 +127,16 @@ export async function installOfficialPlugin(
   if (!official) return { answer: "missing" };
   return transition(() =>
     asViewer(business, companyId, actor, async (client) => {
-      if (!(await integrityCandidate(client, id))?.allowed) {
-        return { rows: [{ answer: "denied" as const }] };
-      }
+      const candidate = await integrityCandidate(client, id);
+      if (!candidate?.allowed) return answer("denied");
       const verified = await copyOfficialPlugin(official);
-      return verified
-        ? installCard(client, verified.manifest)
-        : refuseIntegrity(client, id, official.publisher);
+      if (!verified) return refuseIntegrity(client, id, official.publisher);
+      if (
+        candidate.manifest?.publisher === official.publisher &&
+        !isDeepStrictEqual(candidate.manifest, verified.manifest)
+      )
+        return answer("release_mismatch");
+      return installCard(client, verified.manifest);
     }),
   );
 }
@@ -144,9 +157,8 @@ export async function changePlugin(
         const official = stored && officialPlugin(pluginId, stored.publisher);
         if (candidate?.allowed && official) {
           const verified = await copyOfficialPlugin(official);
-          if (!verified || !isDeepStrictEqual(stored, verified.manifest)) {
-            return refuseIntegrity(client, pluginId, official.publisher);
-          }
+          if (!verified) return refuseIntegrity(client, pluginId, official.publisher);
+          if (!isDeepStrictEqual(stored, verified.manifest)) return answer("release_mismatch");
         }
       }
       return client.query("select weft.plugin_change($1, $2) as answer", [operation, pluginId]);
@@ -154,7 +166,7 @@ export async function changePlugin(
   );
 }
 
-/** Null refuses an official load; undefined leaves a non-official path to its own admission. */
+/** Undefined leaves a non-official path to its own admission. */
 export async function loadOfficialPlugin(
   host: pg.Pool,
   companyId: string,
@@ -171,7 +183,7 @@ export async function loadOfficialPlugin(
     );
     return result.rows[0];
   });
-  if (!live) return null;
+  if (!live) return { answer: "missing" } as const;
   const verified = await copyOfficialPlugin(official, store);
   const quarantine = () =>
     withCompany(host, companyId, (client) =>
@@ -181,11 +193,14 @@ export async function loadOfficialPlugin(
         live.revision,
       ]),
     );
-  if (verified && isDeepStrictEqual(live.manifest, verified.manifest)) {
-    return { ...verified, quarantine };
+  if (!verified) {
+    await quarantine();
+    return { answer: INTEGRITY_REFUSAL } as const;
   }
-  await quarantine();
-  return null;
+  if (!isDeepStrictEqual(live.manifest, verified.manifest)) {
+    return { answer: "release_mismatch" } as const;
+  }
+  return { answer: "verified", ...verified, quarantine } as const;
 }
 
 /** Null means the proved person holds no plugin-management bundle. */

@@ -5,6 +5,7 @@ import {
   type PersonActor,
   PLUGIN_ANSWERS,
   type PluginInstallation,
+  pluginNeedsReleaseRestore,
 } from "@weft/core";
 import { formatManifestIssue, isManifestErrorCode } from "@weft/plugin-manifest";
 import type { Locale } from "../../i18n/locale";
@@ -114,6 +115,11 @@ export function PluginsSection({
                   })}
                 </p>
                 <p>{t(`settings.plugins.state.${plugin.state}`)}</p>
+                {feedback !== "release_mismatch" &&
+                plugin.state !== "uninstalled_retained" &&
+                pluginNeedsReleaseRestore(plugin) ? (
+                  <FormError text={t("settings.plugins.answer.release_mismatch")} />
+                ) : null}
                 {feedback !== "integrity_mismatch" && failures.includes(plugin.plugin_id) ? (
                   <FormError text={t("settings.plugins.answer.integrity_mismatch")} />
                 ) : null}
