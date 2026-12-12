@@ -599,19 +599,26 @@ jobs:
       - name: The disk measurement charges Weft's images and container layers only
         run: |
           set -euo pipefail
-          sudo WEFT_HOME="$WEFT_HOME" "$WEFT_HOME/weft-disk.sh" measure
-          read -r measured cache < <(sudo docker exec weft-db-1 psql -U postgres -d weft \
-            -v ON_ERROR_STOP=1 -At -F ' ' -c 'select images_bytes, build_cache_bytes from weft_meta.disk_budget')
+          measure() {
+            # The installer also accepts a recorded measurement in alert.
+            local status=0
+            sudo WEFT_HOME="$WEFT_HOME" "$WEFT_HOME/weft-disk.sh" measure >&2 || status=$?
+            [ "$status" -eq 0 ] || [ "$status" -eq 10 ] || return "$status"
+            sudo docker exec weft-db-1 psql -U postgres -d weft -v ON_ERROR_STOP=1 -At -F ' ' \
+              -c 'select images_bytes, build_cache_bytes from weft_meta.disk_budget'
+          }
+          measured="$(measure)"
+          read -r with_other cache <<<"$measured"
+          test "$with_other" -gt 0
           test "$cache" -eq 0
-          containers="$(docker ps --all --quiet --filter label=com.docker.compose.project=weft)"
-          parts="$(xargs docker container inspect --size --format '{{.Image}} {{.SizeRw}}' <<<"$containers")"
-          layers="$(awk '{sum += $2} END {printf "%.0f", sum}' <<<"$parts")"
-          images="$(awk '{print $1}' <<<"$parts" | sort -u |
-            xargs docker image inspect --format '{{.Size}}' | awk '{sum += $1} END {printf "%.0f", sum}')"
-          expected=$((images + layers))
+          docker container rm other-project
+          docker image rm --no-prune "$(cat "$RUNNER_TEMP/other-image.txt")" other-project:local
+          measured="$(measure)"
+          read -r without_other cache <<<"$measured"
+          test "$cache" -eq 0
           # Active Weft containers can write between the two measurements.
-          test "$measured" -ge "$((expected - 1048576))"
-          test "$measured" -le "$((expected + 1048576))"
+          test "$with_other" -ge "$((without_other - 1048576))"
+          test "$with_other" -le "$((without_other + 1048576))"
       # A second guard behind the edge's log filter: GitHub hides these values
       # wherever a later step would print them.
       - name: Mask the instance's passwords and secrets
