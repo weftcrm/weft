@@ -10,7 +10,11 @@ import { translator } from "../i18n/translate";
 import { Blocks } from "./blocks";
 import { Slot } from "./slot";
 
-type PluginTab = { pluginId: string; content: ViewContent };
+type PluginTab = {
+  pluginId: string;
+  content: ViewContent;
+  saluti?: { name: string | null; phoneDenied: boolean };
+};
 type SlotRead = "idle" | "loading" | "unavailable" | readonly PluginTab[];
 type SlotState = { read: SlotRead; updates: number };
 
@@ -85,7 +89,7 @@ function ContactTabs({
           </button>
         ))}
       </div>
-      {views.map(({ pluginId, content }, index) => (
+      {views.map(({ pluginId, content, saluti }, index) => (
         <div
           className="slot__panel"
           key={pluginId}
@@ -104,6 +108,16 @@ function ContactTabs({
                 t={(key) => content.messages[locale][key] ?? ""}
                 passive
               />
+              {saluti ? (
+                <>
+                  <p>
+                    {saluti.name === null
+                      ? t("contacts.slot.salutiNameDenied")
+                      : t("contacts.slot.salutiName", { name: saluti.name })}
+                  </p>
+                  {saluti.phoneDenied ? <p>{t("contacts.slot.salutiPhoneDenied")}</p> : null}
+                </>
+              ) : null}
             </div>
           ) : null}
         </div>

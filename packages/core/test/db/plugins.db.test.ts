@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { checkManifestJson } from "@weft/plugin-manifest";
 import saluti from "@weft/plugin-saluti/manifest.json" with { type: "json" };
@@ -9,20 +9,27 @@ import { asViewer } from "../../src/contacts.ts";
 import {
   BUSINESS_ROLE,
   changePlugin,
+  createContact,
   createOwner,
   createPerson,
+  createSite,
   installPlugin,
   issueInstallCode,
+  issuePluginContext,
   JOBS_ROLE,
   listPlugins,
   MIGRATOR_ROLE,
   type PersonActor,
+  type PluginContextTarget,
   pluginDeclarations,
   pluginSlot,
+  projectPluginContact,
+  projectPluginEvent,
   RUNTIME_ROLE,
   readRoles,
   searchAuditActor,
   setPersonRoles,
+  setPersonSites,
   sweepPlugins,
   withCompany,
 } from "../../src/index.ts";
@@ -238,7 +245,7 @@ it("keeps the original deadline, restores at 30 days and purges one second later
   const grants = [{ resource: "core.contact", op: "read", fields: ["name"] }];
   const installed = { ...saluti, id: plugin, data: { ...saluti.data, grants } };
   const card = JSON.stringify(installed);
-  const updated = checkManifestJson(JSON.stringify({ ...installed, version: "1.1.0" }));
+  const updated = checkManifestJson(JSON.stringify({ ...installed, version: "1.2.0" }));
   if (!updated.ok) throw new Error("Missing valid update card");
   const foreign = JSON.stringify({ ...saluti, id: plugin, publisher: "another" });
   expect(await installPlugin(business, company, owner, card)).toEqual({ answer: "installed" });
@@ -315,10 +322,10 @@ it("keeps the original deadline, restores at 30 days and purges one second later
     fact("disabled", "failed"),
     fact("installed", "succeeded", plugin),
     fact("installed", "failed"),
-    fact("purged", "succeeded", plugin, "1.1.0", "system"),
-    fact("restored", "succeeded", plugin, "1.1.0"),
+    fact("purged", "succeeded", plugin, "1.2.0", "system"),
+    fact("restored", "succeeded", plugin, "1.2.0"),
     fact("uninstalled", "succeeded", plugin),
-    fact("uninstalled", "succeeded", plugin, "1.1.0"),
+    fact("uninstalled", "succeeded", plugin, "1.2.0"),
   ]);
 });
 
@@ -736,4 +743,294 @@ it("installs the normalized Vendite and Bottega fixtures", async () => {
     );
     expect(saved.rows, name).toEqual([{ manifest: checked.manifest, state: "enabled" }]);
   }
+});
+
+const contactName = "Anna Bianchi";
+const contactPhone = "+390200000000";
+const denied = { answer: "denied" };
+const nameProjection = { answer: "ok", fields: { name: contactName } };
+let contextSiteId: string | undefined;
+
+async function contextContact() {
+  contextSiteId ??= await createSite(business, company, owner, "Milano");
+  return createContact(business, company, owner, {
+    name: contactName,
+    kind: "person",
+    phone: contactPhone,
+    email: "anna@example.test",
+    siteId: contextSiteId,
+  });
+}
+
+function contextCard(plugin: string, fields: string[], subscription: string[] = []) {
+  return JSON.stringify({
+    ...saluti,
+    id: plugin,
+    data: { ...saluti.data, grants: [{ resource: "core.contact", op: "read", fields }] },
+    events: {
+      emits: [],
+      subscribes: subscription.length
+        ? [{ id: "core.contact.created", version: 1, fields: subscription }]
+        : [],
+    },
+  });
+}
+
+async function needToken(
+  target: PluginContextTarget,
+  parent?: { pluginId: string; token: string },
+) {
+  const token = await issuePluginContext(business, target, parent);
+  if (!token) throw new Error("Missing plugin context");
+  return token;
+}
+
+it("binds contact context to tenant, user, plugin, operation and record", async () => {
+  const target: PluginContextTarget = {
+    companyId: company,
+    actor: owner,
+    operation: "core.contact.read@1",
+    pluginId: "com.example.context-bound",
+    targetId: await contextContact(),
+  };
+  const card = contextCard(target.pluginId, ["name", "phone"]);
+  expect(await installPlugin(business, company, owner, card)).toEqual({ answer: "installed" });
+  expect(await installPlugin(business, other, otherOwner, card)).toEqual({ answer: "installed" });
+  const token = await needToken(target);
+  const read = (scope: PluginContextTarget, value = token, fields = ["name"]) =>
+    projectPluginContact(business, scope, value, fields);
+  expect(await read(target, token, ["phone", "name"])).toEqual({
+    answer: "ok",
+    fields: { name: contactName, phone: [contactPhone] },
+  });
+  expect(await read(target, token, ["name", "phone", "email"])).toEqual(denied);
+  expect(await read(target, token, ["name", "name"])).toEqual(denied);
+  expect(await read(target, token, [])).toEqual(denied);
+  expect(await read({ ...target, companyId: other, actor: otherOwner })).toEqual(denied);
+  expect(await read({ ...target, actor: sales })).toEqual(denied);
+  expect(await read({ ...target, actor: { ...owner, session: sales.session } })).toEqual(denied);
+  expect(await read({ ...target, pluginId: id })).toEqual(denied);
+  expect(await read({ ...target, targetId: randomUUID() })).toEqual(denied);
+  expect(await read(target, randomBytes(32).toString("hex"))).toEqual(denied);
+  expect(await issuePluginContext(business, { ...target, actor: sales })).toBe(null);
+  expect(
+    await projectPluginEvent(business, { ...target, operation: "core.contact.created@1" }, token),
+  ).toEqual(denied);
+
+  const digest = createHash("sha256").update(token, "ascii").digest();
+  const before = await admin.query(
+    `select plugin_chain, fields, expires_at > clock_timestamp() as live,
+            expires_at <= clock_timestamp() + interval '30 seconds' as bounded
+       from weft.plugin_contexts where token_hash = $1`,
+    [digest],
+  );
+  expect(before.rows).toEqual([
+    { plugin_chain: [target.pluginId], fields: ["name", "phone"], live: true, bounded: true },
+  ]);
+  await asViewer(business, company, owner, async (client) => {
+    const direct = await client.query(
+      "select weft.plugin_context_project($1, $2, $3, $4, $5) as projection",
+      [digest, target.pluginId, "core.contact.created@1", target.targetId, null],
+    );
+    expect(direct.rows).toEqual([{ projection: null }]);
+  });
+  await admin.query(
+    "update weft.plugin_contexts set expires_at = clock_timestamp() where token_hash = $1",
+    [digest],
+  );
+  expect(await read(target)).toEqual(denied);
+
+  if (!contextSiteId) throw new Error("Missing test site");
+  await setPersonSites(business, company, owner, sales.id, [contextSiteId]);
+  const assigned: PluginContextTarget = {
+    ...target,
+    actor: sales,
+    targetId: await createContact(business, company, sales, {
+      kind: "person",
+      name: contactName,
+      siteId: contextSiteId,
+    }),
+  };
+  const assignedToken = await needToken(assigned);
+  expect(await read(assigned, assignedToken)).toEqual(nameProjection);
+  await setPersonSites(business, company, owner, sales.id, []);
+  expect(await read(assigned, assignedToken)).toEqual(denied);
+});
+
+it("narrows every delegated context and refuses a ninth plugin", async () => {
+  const target: PluginContextTarget = {
+    companyId: company,
+    actor: owner,
+    operation: "core.contact.read@1",
+    pluginId: "com.example.context-chain",
+    targetId: await contextContact(),
+  };
+  expect(
+    await installPlugin(business, company, owner, contextCard(target.pluginId, ["name"])),
+  ).toEqual({ answer: "installed" });
+  const parentToken = await needToken(target);
+  const broad = { ...target, pluginId: "com.example.context-chain-2" };
+  expect(
+    await installPlugin(business, company, owner, contextCard(broad.pluginId, ["name", "phone"])),
+  ).toEqual({ answer: "installed" });
+  const broadToken = await needToken(broad);
+  expect(await projectPluginContact(business, broad, broadToken, ["phone"])).toEqual({
+    answer: "ok",
+    fields: { phone: [contactPhone] },
+  });
+  const parent = { pluginId: target.pluginId, token: parentToken };
+  const child = await needToken(broad, parent);
+  expect(await projectPluginContact(business, broad, child, ["name"])).toEqual(nameProjection);
+  expect(await projectPluginContact(business, broad, child, ["phone"])).toEqual(denied);
+  expect(await projectPluginContact(business, broad, child, ["name", "phone"])).toEqual(denied);
+  const digest = createHash("sha256").update(child, "ascii").digest();
+  await asViewer(business, company, owner, async (client) => {
+    const direct = await client.query(
+      "select weft.plugin_context_project($1, $2, $3, $4, $5) as projection",
+      [digest, broad.pluginId, broad.operation, broad.targetId, ["phone"]],
+    );
+    expect(direct.rows).toEqual([{ projection: null }]);
+  });
+  expect(await issuePluginContext(business, target, parent)).toBe(null);
+  expect(await issuePluginContext(business, broad, { ...parent, pluginId: broad.pluginId })).toBe(
+    null,
+  );
+  let previous = { pluginId: broad.pluginId, token: child };
+  for (let hop = 3; hop <= 9; hop++) {
+    const next = { ...target, pluginId: `com.example.context-chain-${hop}` };
+    expect(
+      await installPlugin(business, company, owner, contextCard(next.pluginId, ["name", "phone"])),
+    ).toEqual({ answer: "installed" });
+    if (hop === 9) {
+      expect(await issuePluginContext(business, next, previous)).toBe(null);
+    } else {
+      previous = { pluginId: next.pluginId, token: await needToken(next, previous) };
+      expect(await projectPluginContact(business, next, previous.token, ["name"])).toEqual(
+        nameProjection,
+      );
+    }
+  }
+  expect(await perform("disable", target.pluginId)).toEqual({ answer: "disabled" });
+  expect(await projectPluginContact(business, broad, child, ["name"])).toEqual(denied);
+  expect(await projectPluginContact(business, broad, broadToken, ["phone"])).toEqual({
+    answer: "ok",
+    fields: { phone: [contactPhone] },
+  });
+});
+
+it("projects only subscribed contact events and invalidates outstanding contexts on revocation", async () => {
+  const contact = await contextContact();
+  const { rows } = await admin.query<{ id: string }>(
+    "select id from weft.audit_facts where action_id = 'core.contact.created' and target_id = $1",
+    [contact],
+  );
+  const factId = rows[0]?.id;
+  if (!factId) throw new Error("Missing contact-created fact");
+  const target: PluginContextTarget = {
+    companyId: company,
+    actor: owner,
+    operation: "core.contact.created@1",
+    pluginId: "com.example.context-events",
+    targetId: factId,
+  };
+  const read: PluginContextTarget = {
+    ...target,
+    operation: "core.contact.read@1",
+    targetId: contact,
+  };
+  const full = contextCard(
+    target.pluginId,
+    ["name", "contact_id"],
+    ["contact_id", "name", "phone"],
+  );
+  expect(await installPlugin(business, company, owner, full)).toEqual({ answer: "installed" });
+  const event = await needToken(target);
+  const name = await needToken(read);
+  expect(await projectPluginEvent(business, target, event)).toEqual({
+    answer: "ok",
+    fields: { contact_id: contact },
+  });
+  expect(await issuePluginContext(business, { ...target, targetId: contact })).toBe(null);
+  for (const [pluginId, fields, subscription] of [
+    ["com.example.no-subscription", ["contact_id"], []],
+    ["com.example.no-event-grant", ["name"], ["contact_id"]],
+    ["com.example.no-event-field", ["contact_id"], ["name"]],
+  ] as const) {
+    expect(
+      await installPlugin(
+        business,
+        company,
+        owner,
+        contextCard(pluginId, [...fields], [...subscription]),
+      ),
+    ).toEqual({ answer: "installed" });
+    expect(await issuePluginContext(business, { ...target, pluginId })).toBe(null);
+  }
+
+  expect(await perform("disable", target.pluginId)).toEqual({ answer: "disabled" });
+  expect(await projectPluginEvent(business, target, event)).toEqual(denied);
+  expect(await projectPluginContact(business, read, name, ["name"])).toEqual(denied);
+  expect(await issuePluginContext(business, target)).toBe(null);
+  expect(await perform("enable", target.pluginId)).toEqual({ answer: "enabled" });
+  expect(await projectPluginEvent(business, target, event)).toEqual(denied);
+
+  const next = await needToken(read);
+  expect(await perform("uninstall", target.pluginId)).toEqual({ answer: "uninstalled" });
+  expect(await projectPluginContact(business, read, next, ["name"])).toEqual(denied);
+  expect(
+    await installPlugin(
+      business,
+      company,
+      owner,
+      contextCard(target.pluginId, ["contact_id"], ["contact_id"]),
+    ),
+  ).toEqual({ answer: "restored" });
+  expect(await projectPluginContact(business, read, next, ["name"])).toEqual(denied);
+  expect(await issuePluginContext(business, read)).toBe(null);
+
+  // The revision also fences an in-place declaration change, independent of lifecycle state.
+  const beforeRevocation = await needToken(target);
+  await admin.query(
+    "update weft.plugins set manifest = jsonb_set(manifest, '{data,grants}', '[]') where id = $1",
+    [await installation(target.pluginId)],
+  );
+  expect(await projectPluginEvent(business, target, beforeRevocation)).toEqual(denied);
+});
+
+it("bounds the tenant context store and reclaims expired tokens on issuance", async () => {
+  const target: PluginContextTarget = {
+    companyId: company,
+    actor: owner,
+    operation: "core.contact.read@1",
+    pluginId: "com.example.context-quota",
+    targetId: await contextContact(),
+  };
+  expect(
+    await installPlugin(business, company, owner, contextCard(target.pluginId, ["name"])),
+  ).toEqual({ answer: "installed" });
+  await admin.query("delete from weft.plugin_contexts where company_id = $1", [company]);
+  await admin.query(
+    `insert into weft.plugin_contexts
+       (company_id, token_hash, person, plugin_chain, revisions, operation, target, fields, expires_at)
+     select $1, sha256(int4send(n)), $2, array[$3::text], '{}', $4, $5, '{name}',
+            clock_timestamp() + interval '30 seconds'
+       from generate_series(1, 2047) n`,
+    [company, owner.id, target.pluginId, target.operation, target.targetId],
+  );
+  const first = await needToken(target);
+  expect(await projectPluginContact(business, target, first, ["name"])).toEqual(nameProjection);
+  expect(await issuePluginContext(business, target)).toBe(null);
+  await admin.query(
+    "update weft.plugin_contexts set expires_at = clock_timestamp() where token_hash = sha256(int4send(1))",
+  );
+  const next = await needToken(target);
+  expect(await projectPluginContact(business, target, next, ["name"])).toEqual(nameProjection);
+  expect(
+    (
+      await admin.query(
+        "select count(*)::int as n from weft.plugin_contexts where company_id = $1",
+        [company],
+      )
+    ).rows,
+  ).toEqual([{ n: 2048 }]);
 });

@@ -113,6 +113,7 @@ export {
   type ContactRow,
   type ContactSlot,
   type ContactSource,
+  canReadContact,
   contactIdFromSeed,
   contactInput,
   createContact,
@@ -367,6 +368,13 @@ export {
   resetLinkKey,
   resetToken,
 } from "./password-reset.ts";
+export {
+  issuePluginContext,
+  type PluginContextParent,
+  type PluginContextTarget,
+  projectPluginContact,
+  projectPluginEvent,
+} from "./plugin-context.ts";
 export {
   changePlugin,
   installPlugin,

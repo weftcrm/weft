@@ -488,3 +488,42 @@ next such read. S28 must enforce grants on each server request independently
 of browser revalidation. The slot shows short loading and unavailable
 messages. The slot requires JavaScript. The server still renders the
 contact's existing details.
+
+## S28 Context token and grants
+
+The public plan cites phase 2 §C.2 and §I. The public checkout contains
+the plan row and the S14, S25, S26 and S27 contracts. S28 uses a narrow
+operation allow-list based on those contracts. It admits a named contact
+read with fields `name` and `phone`, and an event projection of
+`core.contact.created@1` with payload field `contact_id`. S14 treats the
+contact ID as visible to anyone who can read the row. The event still needs
+an explicit read grant and subscription for `contact_id` at each hop.
+The successful S04 fact supplies the target. Event routing and transport can
+call this host seam in S29. Search, mutations and arbitrary action dispatch
+stay outside it. The Saluti panel uses a fixed host integration and the other
+S27 views use static blocks.
+
+The core generates a random 256-bit bearer. Its SHA-256 digest indexes the
+private, forced-RLS context table, which holds the company, proved person,
+operation, target, chain, revisions, field ceiling and PostgreSQL deadline.
+Only the digest crosses the database boundary. The bearer stays out of
+browser responses and audit facts. The host re-proves the session for every
+operation. The database validates the context and projects the fields in
+one statement. Missing records, denied fields, invalid tokens and revoked
+contexts share one refusal. The contact-tab request uses a visibility check
+for slot discovery and a separate scoped context for its data projection.
+
+Issuance uses the S26 team lock. It takes the live intersection of the
+user's read rights and the declared grant at every enabled chain hop.
+Delegation takes a verified parent, appends one distinct plugin, and caps
+both its deadline and fields at the parent's. The maximum chain length is
+eight and token lifetime is 30 seconds. Issuance reclaims expired contexts
+and caps the tenant's context rows at 2,048. A request still needs one user
+bundle for its entire contact projection. An installation revision changes
+on a state or card change. Rechecking the revisions prevents an old token
+from reviving after re-enablement, restoration or a reversal of a card change.
+
+Migration `0035_plugin_context` adds business-role grants. Stop the S27 app
+before applying it. Saluti 1.0 remains installable with its static content
+and receives data refusals. Remove and restore it from Settings to use the
+Saluti 1.1 contact declaration.

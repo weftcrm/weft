@@ -247,6 +247,7 @@ describe("row-level security", () => {
       "outbox",
       "person_appearance",
       "pings",
+      "plugin_contexts",
       "plugin_data",
       "plugin_jobs",
       "plugins",

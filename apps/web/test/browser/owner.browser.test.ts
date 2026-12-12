@@ -3094,6 +3094,8 @@ test("renders bilingual contact tabs with keyboard access and drops Saluti on ca
     await page.goto("/contacts/new");
     await page.getByLabel("Tipo").selectOption({ label: "Persona" });
     await page.getByLabel("Nome", { exact: true }).fill("Contatto Saluti");
+    const phone = "+390200000018";
+    await page.getByLabel("Telefono").fill(phone);
     await page.getByLabel("Sede").selectOption({ label: "Milano" });
     await page.getByLabel("Provenienza").selectOption({ label: "Sito web" });
     await page.getByRole("button", { name: "Aggiungi il contatto" }).click();
@@ -3104,6 +3106,20 @@ test("renders bilingual contact tabs with keyboard access and drops Saluti on ca
     await expect(tab).toHaveAttribute("aria-selected", "true");
     await expect(tab).toHaveAccessibleDescription("Plugin: com.example.saluti");
     await expect(panel.getByText("Ciao da Saluti!", { exact: true })).toBeVisible();
+    await expect(
+      panel.getByText("Nome del contatto: Contatto Saluti", { exact: true }),
+    ).toBeVisible();
+    await expect(panel.getByText("Accesso al telefono negato.", { exact: true })).toBeVisible();
+    const pluginRead = await context.request.get(`${contact}/plugin-tabs`);
+    expect(pluginRead.status()).toBe(200);
+    expect(pluginRead.headers()["cache-control"]).toBe("private, no-store");
+    const [salutiTab] = await pluginRead.json();
+    expect(salutiTab).toEqual({
+      pluginId: saluti.id,
+      content: view.content,
+      saluti: { name: "Contatto Saluti", phoneDenied: true },
+    });
+    expect((await pluginRead.text()).includes(phone)).toBe(false);
     await expect(page.locator("html")).toHaveAttribute("data-mode", "light");
     expect(
       await page.evaluate(() =>
@@ -3276,7 +3292,7 @@ test("renders bilingual contact tabs with keyboard access and drops Saluti on ca
       (route) =>
         route.fulfill({
           json: [
-            { pluginId: saluti.id, content: view.content },
+            salutiTab,
             {
               pluginId: extra.id,
               content: {
@@ -3361,6 +3377,11 @@ test("renders bilingual contact tabs with keyboard access and drops Saluti on ca
     const salutiRow = plugins.locator("li").filter({ hasText: "Saluti" });
     await salutiRow.getByRole("button", { name: "Disattiva", exact: true }).click();
     await expectAt(manager, /pluginAnswer=disabled/);
+    const afterDisable = await context.request.get(`${contact}/plugin-tabs`);
+    expect(afterDisable.status()).toBe(200);
+    expect(await afterDisable.json()).toEqual([
+      { pluginId: extra.id, content: previewView.content },
+    ]);
     await page.goBack();
     await expect(page.locator("html")).toHaveAttribute("data-slot-navigation", "kept");
     await expect(preview).toBeVisible();
@@ -3381,7 +3402,10 @@ test("renders bilingual contact tabs with keyboard access and drops Saluti on ca
     await expect(manager.locator("html")).toHaveAttribute("lang", "en");
     await page.goto(contact);
     await expect(page.getByRole("tab", { name: "Greetings", exact: true })).toBeVisible();
-    await expect(page.getByText("Hello from Saluti!", { exact: true })).toBeVisible();
+    const english = page.getByRole("tabpanel", { name: "Greetings", exact: true });
+    await expect(english.getByText("Hello from Saluti!", { exact: true })).toBeVisible();
+    await expect(english.getByText("Contact name: Contatto Saluti", { exact: true })).toBeVisible();
+    await expect(english.getByText("Phone access denied.", { exact: true })).toBeVisible();
     await page.route(`**${contact}/plugin-tabs`, (route) => route.fulfill({ status: 503 }), {
       times: 1,
     });

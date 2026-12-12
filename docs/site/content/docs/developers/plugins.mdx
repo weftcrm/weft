@@ -140,8 +140,43 @@ Consult the host at each use of a declaration. `pluginDeclarations` exposes
 only an enabled card and answers separately for UI, actions, jobs, search and
 events. The plugin-owned search and job queue also check the installation in
 the database. Disabling or removing cancels queued intents and restores none
-of them on reinstallation. S27 renders static view content. S28 adds context
-tokens and grant and event enforcement. S29 adds the isolated runner.
+of them on reinstallation.
+
+## Context and grants
+
+The host issues an opaque context token for a proved user, company, plugin,
+versioned operation and target. The token expires after at most 30 seconds.
+The host passes the token to the operation, and PostgreSQL evaluates the
+current session, row access and installed declarations on each request.
+Treat the token as a secret.
+
+A delegated call appends the next plugin to `plugin_chain`. It keeps the
+original target and operation, inherits the parent's deadline and carries at
+most the fields the parent could read. Every link must remain enabled and
+declare the requested grant. The chain accepts up to eight distinct plugin
+IDs. Disabling, removing or changing the card of any link invalidates old
+tokens, even if the earlier card is later restored.
+
+`core.contact.read@1` supports explicit projections of `name` and `phone`.
+Declare `data.grants` for resource `core.contact` with `op: "read"` and the
+specific field names. A multi-field request needs one current user bundle
+that covers all its fields and a grant in every card. A refused projection
+returns a fixed denial with no contact values, field details or counts.
+The Saluti card grants `name` and its tab shows the result of reading it.
+The same tab requests `phone` and shows the localized refusal.
+
+The host can project the `core.contact.created@1` event from a successful
+core action fact. The available event payload is `{ contact_id }`.
+Declare that exact field in both the `events.subscribes` entry (ID
+`core.contact.created`, version `1`) and the `core.contact` read grant. The
+user must still be able to read the contact. Every plugin in a delegated
+event context must satisfy both declarations. An unsubscribed or inactive
+plugin receives no event payload.
+
+S28 supplies these host operations for declarative use and future dispatch.
+Plugin code execution and the RPC transport arrive in S29. Contact writes,
+search, arbitrary UI bindings and other events require their own host
+operations.
 
 ## View blocks
 
@@ -200,8 +235,8 @@ inline declaration, remove it and restore it from the updated card.
 - Use `unknown_slot` and `unknown_component` to diagnose those refusals in
   `weft plugin check`. Duplicate list IDs, duplicate option values and a
   choice value outside its options report `value` at the block path.
-- The blocks carry static content. Record bindings, interactive actions and
-  plugin grants are outside this slice.
+- Blocks carry static content. The host appends the built-in Saluti grant
+  demonstration after its blocks.
 
 The shared format-2 validator now uses Unicode (`u`) patterns and counts
 string lengths in code points. All properties declared on a conditional

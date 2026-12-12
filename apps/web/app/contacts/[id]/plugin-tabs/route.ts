@@ -1,10 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { CONTACT_SLOTS, pluginSlot } from "@weft/core";
+import {
+  CONTACT_SLOTS,
+  issuePluginContext,
+  type PluginContextTarget,
+  pluginSlot,
+  projectPluginContact,
+} from "@weft/core";
 import { checkManifestView, isPluginId } from "@weft/plugin-manifest";
+import saluti from "@weft/plugin-saluti/manifest.json";
 import { instanceCompanyId } from "../../../../lib/company";
 import { businessPool } from "../../../../lib/database";
 import { logEvent } from "../../../../lib/log";
-import { readContactFor, viewer } from "../../read";
+import { canReadContactFor, viewer } from "../../read";
 
 export const dynamic = "force-dynamic";
 const cacheHeaders = { "Cache-Control": "private, no-store" };
@@ -15,7 +22,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
     const pool = businessPool();
     const company = instanceCompanyId();
     const { id } = await params;
-    if (!person || !pool || !company || (await readContactFor(person, id)) === null) {
+    if (!person || !pool || !company || !(await canReadContactFor(person, id))) {
       return Response.json([], { status: 404, headers: cacheHeaders });
     }
 
@@ -34,7 +41,30 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
       if (!isPluginId(plugin_id) || !checked.view.content) return [];
       return [{ pluginId: plugin_id, content: checked.view.content }];
     });
-    return Response.json(tabs, { headers: cacheHeaders });
+    const projected = await Promise.all(
+      tabs.map(async (tab) => {
+        if (tab.pluginId !== saluti.id) return tab;
+        const target: PluginContextTarget = {
+          companyId: company,
+          actor: person,
+          pluginId: tab.pluginId,
+          operation: "core.contact.read@1",
+          targetId: id,
+        };
+        const token = await issuePluginContext(pool, target);
+        if (token === null) return { ...tab, saluti: { name: null, phoneDenied: true } };
+        const name = await projectPluginContact(pool, target, token, ["name"]);
+        const phone = await projectPluginContact(pool, target, token, ["phone"]);
+        return {
+          ...tab,
+          saluti: {
+            name: name.answer === "ok" ? (name.fields.name ?? null) : null,
+            phoneDenied: phone.answer === "denied",
+          },
+        };
+      }),
+    );
+    return Response.json(projected, { headers: cacheHeaders });
   } catch (error) {
     logEvent("plugin_slot.unavailable", error);
     return Response.json([], { status: 503, headers: cacheHeaders });
