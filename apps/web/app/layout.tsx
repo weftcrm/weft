@@ -9,6 +9,7 @@ import type { ReactNode } from "react";
 import { requestLocale } from "../i18n/request";
 import { translator } from "../i18n/translate";
 import { MODE_SCRIPT, rootAttributes } from "../lib/appearance";
+import { venditeShell } from "../lib/vendite";
 import { RootAppearance } from "../ui/root-appearance";
 import { AppShell } from "../ui/shell";
 import { readAppearanceState, readRequestAppearance } from "./appearance/read";
@@ -22,10 +23,11 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function RootLayout({ children }: { children: ReactNode }) {
   const locale = await requestLocale();
   // The bell of the person's notifications (S24), or none.
-  const [bell, read, appearance] = await Promise.all([
+  const [bell, read, appearance, extra] = await Promise.all([
     readBell(),
     readAppearanceState(),
     readRequestAppearance(),
+    venditeShell(),
   ]);
   // The person's mode and the company theme (S24b) are on the root before the
   // first paint: the server writes them, and MODE_SCRIPT resolves "system" in
@@ -42,7 +44,13 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
           state={read.state}
           rendering={randomUUID()}
         />
-        <AppShell t={translator(locale)} locale={locale} bell={bell} appearance={appearance}>
+        <AppShell
+          t={translator(locale)}
+          locale={locale}
+          bell={bell}
+          appearance={appearance}
+          extra={extra}
+        >
           {children}
         </AppShell>
       </body>

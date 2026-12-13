@@ -36,6 +36,7 @@ export const PLUGIN_GRANTS: Readonly<Record<string, readonly string[]>> = {
   ],
   [BUSINESS_ROLE]: [
     "function weft.plugin_install(p_card text): EXECUTE",
+    "function weft.plugin_install(p_card text, p_enable boolean): EXECUTE",
     "function weft.plugin_change(p_operation text, p_plugin_id text): EXECUTE",
     "function weft.plugins_for(): EXECUTE",
     "function weft.plugin_declarations(p_plugin_id text, p_surface text): EXECUTE",
@@ -45,6 +46,7 @@ export const PLUGIN_GRANTS: Readonly<Record<string, readonly string[]>> = {
     "function weft.plugin_context_project(p_hash bytea, p_plugin text, p_operation text, p_target uuid, p_fields text[]): EXECUTE",
     "function weft.plugin_context_release(p_hash bytea): EXECUTE",
     "function weft.plugin_runner_person(p_token bytea, p_plugin text, p_target uuid, p_digest text, p_publisher text, p_version text): EXECUTE",
+    "function weft.plugin_data_get(p_plugin_id text, p_resource text, p_key text): EXECUTE",
     "function weft.plugin_data_put(p_plugin_id text, p_resource text, p_key text, p_label text, p_value jsonb): EXECUTE",
     "function weft.plugin_search(p_plugin_id text, p_prefix text): EXECUTE",
     "function weft.plugin_integrity_candidate(p_id text): EXECUTE",

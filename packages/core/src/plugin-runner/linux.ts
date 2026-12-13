@@ -31,7 +31,8 @@ export function engineering(mode: unknown): void {
 
 export async function docker(args: readonly string[]): Promise<string> {
   const { stdout } = await exec(DOCKER, [...DOCKER_HOST, ...args], {
-    env: ENV,
+    // Next's ProcessEnv requires NODE_ENV. The child still receives only PATH and LANG.
+    env: ENV as unknown as NodeJS.ProcessEnv,
     maxBuffer: 128 * 1024,
     timeout: 5_000,
   });
@@ -49,7 +50,10 @@ export async function reservedBrokerUids(first: number): Promise<number[]> {
   if (!Number.isSafeInteger(first) || first < 1_000 || first + BROKER_TASKS > 65_534) {
     throw new RunnerError("invalid_broker_uid_range");
   }
-  const { stdout } = await exec("/usr/bin/getent", ["passwd"], { env: ENV, timeout: 1_000 });
+  const { stdout } = await exec("/usr/bin/getent", ["passwd"], {
+    env: ENV as unknown as NodeJS.ProcessEnv,
+    timeout: 1_000,
+  });
   const assigned = new Set(stdout.split("\n").map((line) => Number(line.split(":")[2])));
   const uids = Array.from({ length: BROKER_TASKS }, (_, offset) => first + offset);
   if (uids.some((uid) => assigned.has(uid))) throw new RunnerError("invalid_broker_uid_range");

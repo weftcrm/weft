@@ -477,6 +477,18 @@ export {
   useRecoveryCode,
   verifyTotpCode,
 } from "./two-factor.ts";
+export {
+  ensureVendite,
+  VENDITE_ACTIONS,
+  VENDITE_ID,
+  type VenditeAccess,
+  venditeAccess,
+  venditeAction,
+  venditeMenu,
+  venditeMenuVisible,
+  venditeOutcome,
+  venditeUserDisable,
+} from "./vendite.ts";
 
 export interface PoolOptions {
   /** The role every connection must be: weft_runtime (default), weft_jobs, weft_business or weft_indexer. */

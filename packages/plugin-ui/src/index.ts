@@ -18,6 +18,7 @@ export {
 export { type ParseResult, parseBlock } from "./parse.ts";
 export {
   CONTACT_SLOTS,
+  MENU_SLOTS,
   VIEW_COMPONENT_SCHEMA,
   VIEW_CONTENT_SCHEMA,
   VIEW_LIMITS,

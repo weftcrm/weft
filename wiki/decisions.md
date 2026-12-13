@@ -688,6 +688,47 @@ the bundled files pass. A previous installed card yields
 An actual file mismatch yields `integrity_mismatch`. A verification outage
 yields `integrity_unavailable` and does not change plugin state or audit.
 
+## S32 Vendite skeleton
+
+Sales is an official code plugin, not a second runner or a second integrity
+check. The package `plugins/vendite` is AGPL-3.0-only. Its `content/` texts
+are CC0-1.0. The card declares four capabilities at version 1 and four read
+actions. The code entry answers `vendite_not_ready` for those actions and
+`invalid` for any other operation, including one of 120 bytes and one of 121
+bytes. It does not create products, prices, tax, deals, quotes or orders.
+
+Default installation runs when a plugin manager loads the app with a full
+session, including the first owner after enrolment and an upgrade of an
+existing company. It is not part of owner creation, because that session is
+not a full session yet. The S31 copy check runs first. A mismatch records
+`core.plugin.integrity_mismatch` through the existing audit writer and does
+not store the package. A verified card is installed through `plugin_install`.
+When `targetBarrierStatus` is not `barrier_ready`, the same transaction writes
+the barrier code on `vendite.settings` / `gate` and then disables the plugin.
+A later ready report enables it only when that marker is still a barrier
+code. A person's disable writes `user` first, so a later ready report does
+not turn Sales back on. Disable and enable keep every `plugin_data` row.
+
+The menu slot is `app.menu`. The core maps `com.weft.vendite` to `/vendite`
+and uses its own Italian and English labels. The link is rendered only when
+the plugin is enabled and the barrier is `barrier_ready`. `plugin_disabled`
+is the answer at the page action and at `POST /vendite/action` whenever the
+plugin is not enabled. The page does not start the runner. `venditeAction`
+starts the S29 target runner only after the barrier is `barrier_ready` and
+the plugin is enabled. There is no test flag that production can set to skip
+that check. Enabling any official plugin that has `plugin.mjs` returns
+`denied` while the barrier is not ready. Saluti has no code entry, so its
+enable path is unchanged.
+
+`0038_vendite_settings` adds `weft.plugin_data_get` so a disabled plugin's
+record can be read by a plugin manager. It is outside the barrier
+fingerprint. Committing the generated official inventory, and the runner and
+plugin host edits this slice needs, changes the S30 fingerprint. A target
+measured before this commit can report `barrier_report_stale` until it is
+measured again. That keeps coded plugins off. No manual integrity list is
+required: the release build includes every official plugin that has
+`release/` and `release-files.json`.
+
 The lifecycle checks under S26's team lock. A load refusal quarantines only
 the installation revision examined by the trusted host. The update cancels
 queued jobs and preserves data. The S04 failure fact and the state change

@@ -243,6 +243,16 @@ matching `plugins/<name>/release/` directories with the app. A deployment that
 keeps these folders elsewhere can set `WEFT_OFFICIAL_PLUGIN_ROOT` to their
 absolute parent plugins directory.
 
+To upgrade from S31 to S32, stop the app, `work` and `retain` before applying
+`0038_vendite_settings` and `0039_plugin_install_barrier` with `pnpm db:migrate`.
+Start the new processes after the migrations. `0038_vendite_settings` grants
+`weft.plugin_data_get` to `weft_business`. `0039_plugin_install_barrier` adds
+`weft.plugin_install(text, boolean)`. Sales installs on the first full session
+of a plugin manager and stays disabled until this server has an approved
+isolation report. An official code plugin stays disabled when it is installed,
+restored, or uploaded again while that report refuses it. The one-argument
+install still enables a plugin, which is how non-code plugins install.
+
 Set `WEFT_JOBS_DATABASE_URL` on the web process so its plugin verifier can
 read the active official card and report a failed check. A web process with
 a configured database refuses to start if this URL is missing or malformed.

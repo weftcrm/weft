@@ -1,14 +1,13 @@
-# Vendite (Sales): official plugin (placeholder)
+# Vendite
 
-Licence: AGPL-3.0-only, except `content/`, which is CC0-1.0.
+Official Sales plugin skeleton (`com.weft.vendite`). The card declares
+`sales.products@1`, `sales.deals@1`, `sales.quotes@1` and `sales.orders@1`.
+The menu slot is `app.menu`. Code runs only through the core plugin runner,
+and only after the barrier gate allows it.
 
-Nothing of the plugin is built yet. Its identity card, the one the check command explains in Italian, is the fixture `packages/plugin-manifest/fixtures/vendite.manifest.json`. Installing and turning Vendite on comes later.
+Products, price lists, tax, deals, quotes, numbering and orders are later
+slices. Until then a declared action answers `vendite_not_ready`. Any other
+operation answers `invalid`. A disabled installation answers `plugin_disabled`
+and keeps its records.
 
-Vendite will be installed by default and can be turned off or replaced. It will add:
-
-- deals, quotes, orders and price lists;
-- payments and referrals.
-
-It uses only what the core exposes through its manifest, like any other plugin. When it is built, this folder gets a `package.json` and joins the pnpm workspace.
-
-`content/` will hold the templates and texts of this plugin (document templates, example record types, knowledge texts). They are CC0-1.0 so that third-party plugins can reuse them without taking on the AGPL.
+Texts under `content/` are CC0-1.0. The package is AGPL-3.0-only.
