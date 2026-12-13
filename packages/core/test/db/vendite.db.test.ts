@@ -262,6 +262,55 @@ it("ensureVendite accepts two concurrent calls and leaves one row", async () => 
   }
 });
 
+async function waitForLockWaiters(count: number): Promise<void> {
+  for (let tries = 0; tries < 400; tries += 1) {
+    const waiting = await admin.query<{ n: number }>(
+      `select count(*)::integer as n from pg_catalog.pg_locks
+        where locktype = 'advisory' and not granted
+          and database = (select oid from pg_catalog.pg_database where datname = current_database())`,
+    );
+    if ((waiting.rows[0]?.n ?? 0) >= count) return;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  throw new Error(`fewer than ${count} calls waited for the lock of the team`);
+}
+
+it("overlapping ensureVendite calls under a refusing barrier record only the install and the disable", async () => {
+  vi.spyOn(gate, "targetBarrierStatus").mockResolvedValue("barrier_report_missing");
+  const { id, person } = await freshOwner("Nia", "nia@example.test", "Overlap");
+  const holder = await db.connect("admin");
+  let pending:
+    | Promise<
+        [Awaited<ReturnType<typeof ensureVendite>>, Awaited<ReturnType<typeof ensureVendite>>]
+      >
+    | undefined;
+  try {
+    await holder.query("begin");
+    await holder.query(
+      "select pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended($1, 0))",
+      [`weft.team:${id}`],
+    );
+    pending = Promise.all([
+      ensureVendite(business, id, person),
+      ensureVendite(business, id, person),
+    ]);
+    await waitForLockWaiters(2);
+    await holder.query("commit");
+    const [first, second] = await pending;
+    pending = undefined;
+    expect([first.answer, second.answer].sort()).toEqual(["disabled", "unchanged"]);
+    expect(first.menu).toBe(false);
+    expect(second.menu).toBe(false);
+    expect(await venditeState(id, person)).toBe("disabled");
+    expect(await facts(id)).toEqual(["core.plugin.disabled", "core.plugin.installed"]);
+  } finally {
+    vi.mocked(gate.targetBarrierStatus).mockRestore();
+    await holder.query("rollback").catch(() => undefined);
+    if (pending !== undefined) await pending.catch(() => undefined);
+    await holder.end();
+  }
+});
+
 it("plugin_data_get refuses a person who cannot manage plugins and hides another company's row", async () => {
   const kept = await asViewer(business, company, owner, (client) =>
     client.query<{ value: unknown }>(
