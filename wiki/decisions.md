@@ -731,6 +731,4 @@ measured again. That keeps coded plugins off. No manual integrity list is
 required: the release build includes every official plugin that has
 `release/` and `release-files.json`.
 
-Stop the
-old app, `work` and `retain` before applying `0038_vendite_settings` and `0039_plugin_install_barrier`.
-
+Stop the old app, `work` and `retain` before applying `0038_vendite_settings` and `0039_plugin_install_barrier`.
