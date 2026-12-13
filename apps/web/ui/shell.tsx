@@ -158,7 +158,7 @@ export function AppShell({
         {t("shell.skipToContent")}
       </a>
       <header className="shell__header">
-        <Link className="shell__brand" href="/">
+        <Link className="shell__brand" href="/" aria-label="Weft">
           <Logo className="logo" />
         </Link>
         <Shortcuts

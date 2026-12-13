@@ -61,6 +61,10 @@ kbd,
   background: var(--bg-surface);
 }
 
+/* Reserve room for the longer key face before the platform is known. */
+.kbd--modifier {
+  min-width: calc(4ch + 10px);
+}
 .keys {
   display: inline-flex;
   gap: 2px;
@@ -168,6 +172,8 @@ kbd,
   font-weight: var(--type-body-strong-weight);
 }
 .shell__search {
+  gap: var(--space-2);
+  padding-inline: var(--space-2);
   margin: var(--space-3) 0 var(--space-5);
   background: var(--bg-surface);
   border: 1px solid var(--line-strong);
@@ -279,7 +285,9 @@ kbd,
   white-space: nowrap;
 }
 
-[data-shortcuts="off"] :is(.shell__menu, .shell__help, .room, .command__item) .keys,
+[data-shortcuts="off"]
+  :is(.shell__menu, .shell__help, .room, .command__item)
+  .keys:not(.keys--modified),
 html:not([data-shortcuts="off"]) .shortcuts__off {
   display: none;
 }

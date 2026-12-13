@@ -2,6 +2,7 @@
 "use client";
 import { useFormStatus } from "react-dom";
 import { Icon } from "./icon";
+import { ModifierKey } from "./modifier-key";
 import { command } from "./page-commands";
 
 /** The same native submit is used with a click, from the palette, or with Ctrl/⌘ Enter. */
@@ -32,8 +33,8 @@ export function Submit({
       {undo ? <Icon name="undo" size={15} /> : null}
       {label}
       {quick ? (
-        <span className="keys" aria-hidden="true">
-          <kbd className="kbd">⌘</kbd>
+        <span className="keys keys--modified" aria-hidden="true">
+          <ModifierKey />
           <kbd className="kbd">↵</kbd>
         </span>
       ) : null}

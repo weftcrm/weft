@@ -20,6 +20,7 @@ import {
 // (data-shortcuts), read at each key press so a change applies at once. This
 // meets WCAG 2.1.4 (Character Key Shortcuts).
 import { Icon, routeIcon } from "./icon";
+import { ModifierKey } from "./modifier-key";
 import { type PageCommand, pageCommands, reveal, runPageCommand } from "./page-commands";
 
 export interface Command {
@@ -90,9 +91,7 @@ function singleKeysOn(): boolean {
 function Keys({ keys }: { keys: readonly string[] }) {
   return (
     <span className="keys" aria-hidden="true">
-      {keys.map((key) => (
-        <kbd key={key}>{key}</kbd>
-      ))}
+      {keys.map((key) => (key === "⌘" ? <ModifierKey key={key} /> : <kbd key={key}>{key}</kbd>))}
     </span>
   );
 }
@@ -175,6 +174,8 @@ export function Shortcuts({
     reset();
     setContext(pageCommands(texts.context));
     if (bar.current !== null && !bar.current.open) bar.current.showModal();
+    const explanation = bar.current?.querySelector("details");
+    if (explanation) explanation.open = false;
     input.current?.focus();
   }, [reset, texts.context]);
 
@@ -332,7 +333,13 @@ export function Shortcuts({
           : texts.empty;
   return (
     <>
-      <button type="button" className="shell__search" onClick={openBar} aria-haspopup="dialog">
+      <button
+        type="button"
+        className="shell__search"
+        onClick={openBar}
+        aria-label={texts.search}
+        aria-haspopup="dialog"
+      >
         <Icon name="search" />
         <span>{texts.search}</span>
         <Keys keys={["⌘", "K"]} />
@@ -471,9 +478,9 @@ export function Shortcuts({
             {texts.list.map((entry) => (
               <div key={entry.text} style={{ display: "contents" }}>
                 <dt>
-                  {entry.keys.map((key) => (
-                    <kbd key={key}>{key}</kbd>
-                  ))}
+                  {entry.keys.map((key) =>
+                    key === "⌘" ? <ModifierKey key={key} /> : <kbd key={key}>{key}</kbd>,
+                  )}
                 </dt>
                 <dd>{entry.text}</dd>
               </div>

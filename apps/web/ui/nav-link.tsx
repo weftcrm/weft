@@ -13,7 +13,7 @@ export function NavLink({ href, children }: { href: string; children: ReactNode 
       href={href}
       className="shell__link"
       aria-current={current ? "page" : undefined}
-      aria-label={href === "/" && typeof children === "string" ? children : undefined}
+      aria-label={typeof children === "string" ? children : undefined}
     >
       {children}
     </Link>

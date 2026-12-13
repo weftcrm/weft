@@ -864,5 +864,7 @@
   "contacts.preview.previous": "Previous contact",
   "contacts.preview.next": "Next contact",
   "shell.space": "Space",
-  "shell.shortcuts.preview": "Preview the focused contact"
+  "shell.shortcuts.preview": "Preview the focused contact",
+  "missing.title": "Page unavailable",
+  "missing.hint": "Check the link or go back to Home to continue."
 }

@@ -174,6 +174,7 @@ test.describe("first owner in a real browser", () => {
     const setup = await page.goto("/setup");
     expect(setup?.status()).toBe(200);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Prepara Weft");
+    await expectAccessible(page, "the owner setup form before any values are entered");
     await typeQuietly(page.getByLabel("Codice di installazione"), code);
     await page.getByLabel("Il tuo nome").fill("Marco");
     await page.getByLabel("Email").fill(EMAIL);
@@ -215,6 +216,7 @@ test.describe("first owner in a real browser", () => {
     await page.getByRole("button", { name: "Esci" }).click();
     await expectAt(page, /\/sign-in$/);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Accedi");
+    await expectAccessible(page, "sign in");
     expect((await page.goto("/setup"))?.status()).toBe(404);
 
     // Marco signs in again with his password, and lands on the enrolment page again.
@@ -261,6 +263,8 @@ test.describe("first owner in a real browser", () => {
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(
       "Ti diamo il benvenuto in Weft",
     );
+    await expect(page.locator(".start a").first()).toHaveAttribute("href", "/settings#team");
+    await expectAccessible(page, "the first visit after enrolment");
     for (const path of ["/contacts", "/settings", "/stato"]) {
       expect((await page.goto(path))?.status(), path).toBe(200);
     }
@@ -1196,6 +1200,9 @@ test.describe("contacts in a real browser", () => {
       await expect(lucaBar.getByRole("option")).toHaveCount(0);
       await lucaPage.keyboard.press("Escape");
       expect((await lucaPage.goto(anna))?.status()).toBe(404);
+      await expect(lucaPage.locator("main h1")).toHaveText("Pagina non disponibile");
+      await expect(lucaPage.locator("main")).not.toContainText("Anna");
+      await expect(lucaPage.locator("main a")).toHaveAttribute("href", "/");
       expectNoPageErrors(lucaErrors);
     } finally {
       await luca.close();

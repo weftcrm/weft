@@ -2,6 +2,7 @@
 import { requestLocale } from "../i18n/request";
 import { translator } from "../i18n/translate";
 import { APPEARANCE_PATH } from "../lib/appearance";
+import { logEvent } from "../lib/log";
 import { ActivityList } from "../ui/activity-list";
 import { DayScale, dayTitle, Week } from "../ui/day";
 import { AddContact, Directory } from "../ui/directory";
@@ -10,6 +11,11 @@ import { Room } from "../ui/room";
 import { Weave } from "../ui/weave";
 import { readRequestAppearance } from "./appearance/read";
 import { readAgendaFor, readListFor, viewer } from "./contacts/read";
+
+function unavailable(error: unknown) {
+  logEvent("contacts.unavailable", error);
+  return undefined;
+}
 
 export default async function HomePage() {
   const locale = await requestLocale();
@@ -29,8 +35,8 @@ export default async function HomePage() {
 
   // Keep the other half usable when one of the reads is unavailable.
   const [agenda, list, appearance] = await Promise.all([
-    readAgendaFor(person, null, null).catch(() => undefined),
-    readListFor(person, { limit: 6 }).catch(() => undefined),
+    readAgendaFor(person, null, null).catch(unavailable),
+    readListFor(person, { limit: 6 }).catch(unavailable),
     readRequestAppearance(),
   ]);
   const starting = list && !list.rows.length && appearance.canChangeTheme;
