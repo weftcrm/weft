@@ -21,7 +21,7 @@
     "@weft/plugin-ui": "workspace:*",
     "@weft/theme": "workspace:*",
     "better-auth": "1.7.30",
-    "better-call": "1.4.6",
+    "better-call": "1.4.9",
     "kysely": "0.29.9",
     "next": "16.5.1",
     "pg": "8.23.1",
