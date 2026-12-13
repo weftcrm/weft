@@ -11,7 +11,11 @@ What you see of the contacts depends on your roles (see [Who sees what](#who-see
 
 ## The list
 
-**Contacts** lists the contacts you can see, sorted by name, and says how many it shows. It shows 200 at a time. When there are more, **Next page** shows the next 200, with the same filters, and **Back to the first page** goes back to the start. Each line shows the name, the status, whether it is a person or a company, the site, and the email address or the phone number. The name opens the contact's page.
+**Contacts** lists the contacts you can see, sorted by name, and says how many it shows. It shows 200 at a time. When there are more, **Next page** shows the next 200, with the same filters, and **Back to the first page** goes back to the start. Each row shows the name, kind, site, assignee, email or phone number and status, where visible. Select the name or use **J** and **K** followed by **Enter** to open it. To find a contact from another page, open the [command bar](/docs/accounts/appearance) and type `@` followed by your search.
+
+Choose the eye beside a name or press **Space** on a focused contact to preview it without leaving the list. Use the arrows in the preview or press **J** and **K** to move through this page of results. Choose **Open contact** to see the record or press **Esc** to return to the row you reached. The preview uses only the contact fields available to you in the list. It works on Home too.
+
+Press **/** to focus Search. On a phone, **Filters** reveals the other choices. They open automatically when one is in use.
 
 The filters are:
 
@@ -45,6 +49,10 @@ Before adding the contact, the form checks whether your company may have it alre
 When Weft has reached its disk cap, it refuses a new contact or a new note and says so (see [Disk space](/docs/self-hosting/docker-compose#disk-space)).
 
 ## A contact's page
+
+**Write a note** and **Plan** take you directly to their forms when your role allows them. Use the links below the name to jump to notes, activities, relations, files, history or plugin tabs. On a phone, email and phone links come before the note form and activities.
+
+![A contact on a phone, with shortcuts to write a note and plan an activity](../images/contact-phone.png)
 
 A contact's page shows:
 
@@ -176,7 +184,7 @@ In this version a contact cannot be changed, reassigned, shared or deleted, and 
 
 From a contact's **Activities** section, enter a title, choose Call or Meeting, and set a date and time. The activity appears in your **Agenda**. Choose **Assign task** to set a due date and assign the task to yourself or search for a teammate by the start of their name.
 
-Open **Agenda** and select a day to see your own calls, meetings and assigned tasks. Each entry links back to the contact. The time zone is shown beside the saved time. The agenda groups entries by their saved local dates and sorts each day by when they occur. **Today** uses your site time zone if your sites all share one clock. It uses the company time zone if you have no sites or your sites use different clocks.
+Open **Agenda** and choose a weekday, use the previous and next day buttons or enter an **Agenda date** and select **Show day**. Choose **Today** to return. The timeline groups your own calls, meetings and assigned tasks by their scheduled time. Each entry links back to the contact. The time zone is shown beside the saved time. The agenda groups entries by their saved local dates and sorts each day by when they occur. **Today** uses your site time zone if your sites all share one clock. It uses the company time zone if you have no sites or your sites use different clocks.
 
 The date and time on the form use the contact's site time zone, or the company time zone when the site inherits it. A time skipped by a clock change must be entered again at a time that exists. If the clock repeats a time, Weft uses the first occurrence.
 

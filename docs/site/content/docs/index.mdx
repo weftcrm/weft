@@ -9,6 +9,16 @@ Weft is an open source, modular platform with AI at the centre, starting as a CR
 
 Weft needs only the app and a PostgreSQL database. Mail, such as password reset links, also needs the `work` command and an SMTP server (see [Install Weft](/docs/self-hosting/install)).
 
+## Start your day
+
+After sign-in, **Home** shows today’s agenda and up to six contacts you can read, in name order. Select a weekday to see that day’s agenda. The marks on the time scale show when work is scheduled. Choose a contact in the timeline to open the activities on their record.
+
+![A week in Home, with the day's calls and meetings on the left and visible contacts on the right](./images/today.png)
+
+On a new installation, the first owner can go straight to **Set up your team** to add a site. Choose **Add a contact** when your role lets you work at a site. To change the colours and type for the company, open [Company appearance](/docs/team/company-appearance).
+
+Choose **Search or jump** or press **Ctrl K** (**⌘ K** on a Mac). Type `@Anna` to look up a contact. On the record, type `New note` in the command bar to start a note. See [Colours and keyboard](/docs/accounts/appearance) for the other shortcuts.
+
 ## What this version can do
 
 This is an early version. Today Weft has:
@@ -20,7 +30,7 @@ This is an early version. Today Weft has:
 - sites, people and roles, and permissions that decide what each person sees and changes; the owner can reset a person's two-step sign-in, and deactivate or reactivate a person;
 - contacts: people and companies, with a list and its filters, a page for each contact with its status and notes, a warning of possible duplicates across the company and merging two contacts, each person seeing the contacts and the fields their roles allow;
 - activities on a contact: calls, meetings and tasks, with tasks assignable to a teammate, completed, changed, reassigned or deleted, and an agenda that shows your own for any day;
-- notifications: a bell in the header when a teammate assigns you a task, and an email that links back to Weft when you turn it on;
+- notifications: a bell in the main menu when a teammate assigns you a task, and an email that links back to Weft when you turn it on;
 - appearance: light, dark or system colours for each person, keyboard shortcuts with a command bar and a switch for single-key shortcuts, a layout for phones, and a company appearance (action colour, font, text size, corners) that only the owner changes, with a contrast check that the database enforces too;
 - a disk cap, 5 GB on a new instance, that only the owner can raise, with an alert before it;
 - an install script for a test server with Docker Compose;

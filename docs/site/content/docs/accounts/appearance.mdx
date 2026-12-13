@@ -18,27 +18,46 @@ Choose one and press **Save preferences**. Explicit Dark takes effect from the f
 
 The theme validator checks defined text, control and focus colour pairs against WCAG AA contrast minimums in light and dark: 4.5:1 for text, 3:1 for large text and for the parts of a control.
 
+## Find a contact or run a command
+
+Choose **Search or jump** or press **Ctrl K** (**⌘ K** on a Mac), even while typing. Type part of a section or action name. Use the arrow keys to select a result, **Enter** to run it and **Esc** to close the bar. The commands at the top depend on the open page and the controls your role allows.
+
+- To look up a contact, type `@` followed by part of a name, email or phone number. Weft searches the fields you can read and offers up to eight matches. Select one to open its record. Use **Contacts** for the full list and filters.
+- On a contact, choose **New note**. Type your note, then press **Ctrl Enter** or **⌘ Enter** to save. You can also reopen the bar and choose **Add the note** once the field has content. Both use the same form as the button.
+- **About actions and permissions** explains how Weft checks an action. For some commands it also shows the registered action and version, such as `core.contact.note_added@1`. There is no AI assistant connected in this version. Searching the bar or opening a form never submits it.
+
+![Commands available on a contact, with the keyboard hints for notes, scheduling and history](../images/commands.png)
+
 ## Keyboard shortcuts
 
-Shortcuts with ⌘ (on a Mac) or Ctrl always work:
+Press **?** for the list on the current page. Single keys work outside text fields, text areas and selection lists. You can turn them off under **Settings** by clearing **Single-key shortcuts** and saving. The shortcuts with **Ctrl** or **⌘** stay available.
 
-- **⌘ K** or **Ctrl K** opens the command bar from any page. Type a section or an action, move with ↑ and ↓, open with ↵, close with Esc. The chosen line is marked, also in high contrast; when nothing matches, the bar says so. You can also open the command bar with the search button in the header.
+Press **G**, then one of these keys within 1.5 seconds.
 
-Single-key shortcuts work only outside text fields, so typing a name or a note never triggers one:
+- **H** opens Home, **C** Contacts and **A** Agenda.
+- **N** opens Notifications. **,** or **S** opens Settings.
+- **V** opens Sales when it is available in the menu.
 
-- **G** then **C** goes to Contacts; **G** then **A** to Agenda; **G** then **V** to Sales, only while that menu item is shown; **G** then **,** or **G** then **S** to Settings; **G** then **N** to Notifications. Press the second key within 1.5 seconds of **G**.
-- **/** moves to the search field of the page, or opens the command bar when the page has none;
-- **?** lists the shortcuts.
+Use these keys where the corresponding action appears.
 
-Single-key shortcuts start enabled. If single keys get in your way, for example with speech input, turn off **Single-key shortcuts** and save. The ⌘ and Ctrl shortcuts stay on. This follows WCAG 2.1 success criterion 2.1.4.
+- **/** focuses the first search field or opens the command bar if the page has none.
+- **J** and **K** move forward and back through rows. **Enter** opens the focused contact, activity, record or notification.
+- **Space** previews a focused contact. **J** and **K** move through the contacts in the preview. Press **Esc** to return to the last contact you viewed.
+- On Home or Contacts, **C** opens the new contact form. In the form, **N** focuses the name.
+- On a contact, **N** starts a note, **A** focuses scheduling, **T** opens task assignment and **S** focuses the status choice. **F**, **R**, **H** and **P** jump to files, relations, history and plugin tabs.
+- In Agenda, `[` and `]` move one day either way. **T** returns to today and **D** focuses the date field.
+- In Settings, **L** focuses the new site form and **P** the new person form. In Notifications, **P** opens your delivery choices. In Record types, **D** focuses the definition or version form.
+- In the [company appearance editor](/docs/team/company-appearance), **V** switches between the saved theme and a changed draft. **Ctrl Z** or **⌘ Z** undoes a change in the editor. Text fields keep their own undo history.
+
+**Ctrl Enter** or **⌘ Enter** also submits the new contact, phone, status, scheduling and task assignment forms. If a possible duplicate is found, review the warning before submitting the contact again. In the theme editor the same shortcut opens a confirmation.
 
 ## Focus and high contrast
 
-In forced-colours mode, Weft uses system colours for keyboard focus indicators.
+Use **Tab** to reach **Skip to content** and bypass the main menu. In forced-colours mode, Weft uses system colours for keyboard focus indicators. Weft follows the device’s reduced motion preference for transitions and dialogs.
 
 ## On a phone
 
-On phones, the menu wraps across the top and hides shortcut hints. The contacts list and contact details stack in one column.
+The menu moves to the top. Tap the Weft logo for Home, **Filters** for the extra contact filters or **Jump to a setting** for the settings index. Contact details stack in one column. The shortcuts still work on a connected keyboard.
 
 ## Fonts
 
