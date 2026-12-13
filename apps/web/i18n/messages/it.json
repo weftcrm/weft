@@ -731,7 +731,7 @@
   "appearance.warning.propose": "Usa {shade} con testo {label}",
   "appearance.preview": "Anteprima",
   "appearance.preview.mode": "Colori dell'anteprima",
-  "appearance.preview.hint": "Solo tu vedi questa anteprima finché non la applichi.",
+  "appearance.preview.hint": "Bozza con dati di esempio. Il team vede ancora il tema salvato.",
   "appearance.preview.link": "Apri la scheda del contatto",
   "appearance.preview.save": "Salva",
   "appearance.preview.screen": "Schermata dell'anteprima",
@@ -842,5 +842,11 @@
   "contacts.history": "Cronologia",
   "contacts.plan": "Programma",
   "contacts.notes.short": "Scrivi una nota",
-  "contacts.plugins": "Plugin"
+  "contacts.plugins": "Plugin",
+  "appearance.back": "Torna alle impostazioni",
+  "appearance.preview.saved": "Tema salvato con dati di esempio. La bozza resta invariata.",
+  "appearance.preview.current": "Vedi tema salvato",
+  "appearance.preview.draft": "Vedi bozza",
+  "appearance.preview.jump": "Vai all’anteprima",
+  "appearance.preview.controls": "Torna ai controlli del tema"
 }

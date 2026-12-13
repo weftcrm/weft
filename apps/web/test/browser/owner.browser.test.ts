@@ -1436,6 +1436,10 @@ test.describe("contacts in a real browser", () => {
     await page.getByRole("link", { name: "Anna", exact: true }).click();
     const anna = new URL(page.url()).pathname;
     const activity = page.getByRole("form", { name: "Programma attività" });
+    // The slot read finishes after hydration. The server HTML alone has no key listener.
+    await expect(
+      page.locator('[data-slot="contact.detail.tab"] > div:not([hidden])'),
+    ).toBeVisible();
     await page.keyboard.press("a");
     await expect(activity.getByLabel("Tipo di attività")).toBeFocused();
     await activity.getByLabel("Tipo di attività").selectOption("call");
@@ -2247,6 +2251,12 @@ test.describe("appearance in a real browser", () => {
       );
       const preview = page.locator('[data-theme="preview"]');
       await expect(preview).toHaveAttribute("style", /--radius-base:\s*10px/);
+      const compare = page.getByRole("button", { name: "Vedi tema salvato" });
+      await compare.click();
+      await expect(preview).toHaveAttribute("style", /--radius-base:\s*6px/);
+      await page.keyboard.press("v");
+      await expect(preview).toHaveAttribute("style", /--radius-base:\s*10px/);
+      await expect(compare).toHaveAttribute("aria-pressed", "false");
       expect(await token(page, "--accent-default")).toBe("#4f5bd5");
       await expect(
         page.getByRole("status").filter({ hasText: "Modifiche non applicate: 4" }),

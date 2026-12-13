@@ -230,11 +230,11 @@
   color: var(--hue-blue-text);
   --symbol: var(--hue-blue-bg);
 }
-.timeline li[data-kind="meeting"] .timeline__mark {
+.timeline [data-kind="meeting"] .timeline__mark {
   color: var(--hue-violet-text);
   --symbol: var(--hue-violet-bg);
 }
-.timeline li[data-kind="task"] .timeline__mark {
+.timeline [data-kind="task"] .timeline__mark {
   color: var(--hue-teal-text);
   --symbol: var(--hue-teal-bg);
 }

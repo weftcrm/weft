@@ -2,14 +2,16 @@
 // Settings → Company appearance (slice S24b): the theme editor, for a person
 // whose roles update the company theme, with the history of the changes and
 // their undo (S19). Anyone else reads the theme in use and who can change it.
+import { COMPANY_THEME_CHANGED_REF } from "@weft/core";
 import type { Metadata } from "next";
 import en from "../../../i18n/messages/en.json";
 import { requestLocale } from "../../../i18n/request";
 import { type MessageKey, translator } from "../../../i18n/translate";
-import { THEME_ANSWERS } from "../../../lib/appearance";
+import { PREFERENCES_ANCHOR, THEME_ANSWERS } from "../../../lib/appearance";
 import { instanceCompanyId } from "../../../lib/company";
 import { errorKey } from "../../../lib/forms";
 import { historyFor } from "../../../lib/history";
+import { Icon } from "../../../ui/icon";
 import { Room } from "../../../ui/room";
 import { readRequestAppearance } from "../../appearance/read";
 import { viewer } from "../../contacts/read";
@@ -32,6 +34,7 @@ const EDITOR_PREFIXES = [
   "settings.preferences.mode.",
   "nav.",
   "contacts.status.ready.",
+  "activities.kind.",
 ] as const;
 const EDITOR_KEYS = (Object.keys(en) as MessageKey[]).filter(
   (key) =>
@@ -60,7 +63,17 @@ export default async function AppearancePage({
       : await historyFor(person, "company_theme", companyId, query.historyAfter);
   const texts: EditorTexts = Object.fromEntries(EDITOR_KEYS.map((key) => [key, t(key)]));
   return (
-    <Room title={t("appearance.title")} intro={t("appearance.intro")}>
+    <Room
+      variant="editor"
+      title={t("appearance.title")}
+      intro={t("appearance.intro")}
+      before={
+        <a className="back" href={`/settings#${PREFERENCES_ANCHOR}`}>
+          <Icon name="arrow-left" size={15} />
+          {t("appearance.back")}
+        </a>
+      }
+    >
       {answer === undefined ? null : (
         <p
           className={answer === "applied" ? "form__notice" : "form__error"}
@@ -72,6 +85,8 @@ export default async function AppearancePage({
       {appearance.canChangeTheme ? (
         <ThemeEditor
           current={appearance.theme}
+          initialMode={appearance.mode}
+          reference={COMPANY_THEME_CHANGED_REF}
           revision={appearance.themeRevision}
           texts={texts}
           apply={applyThemeAction}

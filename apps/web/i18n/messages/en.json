@@ -731,7 +731,7 @@
   "appearance.warning.propose": "Use {shade} with {label} text",
   "appearance.preview": "Preview",
   "appearance.preview.mode": "Colours of the preview",
-  "appearance.preview.hint": "Only you see this preview until you apply it.",
+  "appearance.preview.hint": "Draft with sample data. Your team still sees the saved theme.",
   "appearance.preview.link": "Open the contact page",
   "appearance.preview.save": "Save",
   "appearance.preview.screen": "Screen of the preview",
@@ -842,5 +842,11 @@
   "contacts.history": "History",
   "contacts.plan": "Plan",
   "contacts.notes.short": "Write a note",
-  "contacts.plugins": "Plugins"
+  "contacts.plugins": "Plugins",
+  "appearance.back": "Back to settings",
+  "appearance.preview.saved": "Saved theme with sample data. Your draft is unchanged.",
+  "appearance.preview.current": "Show saved theme",
+  "appearance.preview.draft": "Show draft",
+  "appearance.preview.jump": "Go to preview",
+  "appearance.preview.controls": "Back to theme controls"
 }
