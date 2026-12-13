@@ -376,6 +376,7 @@ describe("auth acceptance gate on the web", () => {
       "/sign-in",
       "/stato",
       "/two-factor",
+      "/vendite",
     ]);
     expect(handlers).toEqual([
       "/api/auth/[...all]",
@@ -388,6 +389,7 @@ describe("auth acceptance gate on the web", () => {
       "/two-factor/enrol",
       "/two-factor/recover",
       "/two-factor/verify",
+      "/vendite/action",
     ]);
     const forms: string[] = Object.values(SECOND_FACTOR_FORMS);
     const anonymous = { cookie: "weft_locale=it" };
