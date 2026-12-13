@@ -18,10 +18,20 @@ export const SECTIONS = [
 ] as const satisfies readonly { href: string; label: MessageKey; keys: readonly string[] }[];
 
 /** The commands of the command bar: the sections, then the actions. */
-function commands(t: Translate, appearance: Appearance | undefined): Command[] {
+export type ShellSection = {
+  href: string;
+  label: MessageKey;
+  keys: readonly string[];
+};
+
+function commands(
+  t: Translate,
+  appearance: Appearance | undefined,
+  extra: readonly ShellSection[],
+): Command[] {
   const go = t("shell.command.go");
   const act = t("shell.command.actions");
-  const list: Command[] = SECTIONS.map((section) => ({
+  const list: Command[] = [...SECTIONS, ...extra].map((section) => ({
     id: section.href.slice(1),
     label: t(section.label),
     group: go,
@@ -55,7 +65,21 @@ function commands(t: Translate, appearance: Appearance | undefined): Command[] {
   return list;
 }
 
-function shortcutTexts(t: Translate): ShortcutTexts {
+function shortcutTexts(t: Translate, extra: readonly ShellSection[]): ShortcutTexts {
+  const list: { keys: readonly string[]; text: string }[] = [
+    { keys: ["⌘", "K"], text: t("shell.shortcuts.command") },
+    { keys: ["G", "C"], text: t("shell.shortcuts.contacts") },
+    { keys: ["G", "A"], text: t("shell.shortcuts.agenda") },
+  ];
+  if (extra.some((section) => section.href === "/vendite")) {
+    list.push({ keys: ["G", "V"], text: t("shell.shortcuts.vendite") });
+  }
+  list.push(
+    { keys: ["G", ","], text: t("shell.shortcuts.settings") },
+    { keys: ["G", "N"], text: t("shell.shortcuts.notifications") },
+    { keys: ["/"], text: t("shell.shortcuts.search") },
+    { keys: ["?"], text: t("shell.shortcuts.help") },
+  );
   return {
     search: t("shell.search"),
     placeholder: t("shell.command.placeholder"),
@@ -63,15 +87,7 @@ function shortcutTexts(t: Translate): ShortcutTexts {
     hint: t("shell.command.hint"),
     help: t("shell.shortcuts.heading"),
     close: t("shell.shortcuts.close"),
-    list: [
-      { keys: ["⌘", "K"], text: t("shell.shortcuts.command") },
-      { keys: ["G", "C"], text: t("shell.shortcuts.contacts") },
-      { keys: ["G", "A"], text: t("shell.shortcuts.agenda") },
-      { keys: ["G", ","], text: t("shell.shortcuts.settings") },
-      { keys: ["G", "N"], text: t("shell.shortcuts.notifications") },
-      { keys: ["/"], text: t("shell.shortcuts.search") },
-      { keys: ["?"], text: t("shell.shortcuts.help") },
-    ],
+    list,
   };
 }
 
@@ -87,12 +103,14 @@ export function AppShell({
   t,
   bell,
   appearance,
+  extra = [],
   children,
 }: {
   t: Translate;
   locale?: string;
   bell?: number | undefined;
   appearance?: Appearance;
+  extra?: readonly ShellSection[];
   children: ReactNode;
 }) {
   return (
@@ -104,10 +122,10 @@ export function AppShell({
         <Link className="shell__brand" href="/">
           <Logo className="logo" />
         </Link>
-        <Shortcuts commands={commands(t, appearance)} texts={shortcutTexts(t)} />
+        <Shortcuts commands={commands(t, appearance, extra)} texts={shortcutTexts(t, extra)} />
         <nav className="shell__nav" aria-label={t("shell.navigation")}>
           <ul className="shell__menu">
-            {SECTIONS.map((section) => (
+            {[...SECTIONS, ...extra].map((section) => (
               <li key={section.href}>
                 <NavLink href={section.href}>{t(section.label)}</NavLink>
                 <span className="keys" aria-hidden="true">

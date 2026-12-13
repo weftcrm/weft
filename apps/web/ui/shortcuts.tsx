@@ -137,7 +137,10 @@ export function Shortcuts({
       if (pending.current !== null) {
         window.clearTimeout(pending.current);
         pending.current = null;
-        const href = SEQUENCES[key];
+        const fromMenu = commands.find(
+          (command) => command.keys?.[0] === "G" && command.keys[1]?.toLocaleLowerCase() === key,
+        )?.href;
+        const href = fromMenu ?? SEQUENCES[key];
         if (href !== undefined) {
           event.preventDefault();
           router.push(href);
@@ -164,7 +167,7 @@ export function Shortcuts({
     }
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [openBar, router]);
+  }, [commands, openBar, router]);
 
   function onInputKey(event: KeyboardEvent<HTMLInputElement>) {
     if (event.key === "ArrowDown") {

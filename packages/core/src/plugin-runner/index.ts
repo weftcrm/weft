@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { isPluginId } from "@weft/plugin-manifest";
 import type { RpcRequest, RpcResponse } from "@weft/plugin-sdk";
 import type pg from "pg";
@@ -311,6 +311,56 @@ async function startPluginRunner(
         outcomes.push({ plugin: entry.plugin_id, outcome });
       }
       return outcomes;
+    },
+    async runDeclaredAction(
+      company: string,
+      pluginId: string,
+      operation: unknown,
+    ): Promise<string> {
+      const card = cards.get(pluginId);
+      if (!card || !UUID.test(company)) return "invalid";
+      const token = randomBytes(32).toString("hex");
+      let denial = "invalid";
+      const known = new Set([
+        "sales.products.list@1",
+        "sales.deals.list@1",
+        "sales.quotes.list@1",
+        "sales.orders.list@1",
+      ]);
+      const outcome = await runVerified(company, pluginId, card.publisher, {
+        installation: randomUUID(),
+        digest: card.digest,
+        token,
+        async current(signal) {
+          const live = await eventQuery<boolean>(
+            company,
+            "select (count(*) > 0) as result from weft.plugin_integrity_live($1, $2)",
+            [pluginId, card.publisher],
+            signal,
+          );
+          return live === true;
+        },
+        async start(emit, signal) {
+          const live = await eventQuery<boolean>(
+            company,
+            "select (count(*) > 0) as result from weft.plugin_integrity_live($1, $2)",
+            [pluginId, card.publisher],
+            signal,
+          );
+          if (live !== true) throw new RunnerError("context_denied");
+          emit({ operation });
+        },
+        async call(raw) {
+          const call = request(raw, token);
+          const ref = call.method === "actions.call" ? call.params.ref : undefined;
+          denial =
+            typeof ref === "string" && Buffer.byteLength(ref) <= 120 && known.has(ref)
+              ? "vendite_not_ready"
+              : "invalid";
+          return denied(call, denial);
+        },
+      });
+      return outcome === "complete" ? denial : outcome;
     },
     close: supervisor.close,
   };

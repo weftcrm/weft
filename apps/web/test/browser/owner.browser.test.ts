@@ -3506,6 +3506,32 @@ test("renders bilingual contact tabs with keyboard access and drops Saluti on ca
     await expectAt(manager, /pluginAnswer=enabled/);
     await page.goto(contact);
     await expect(page.getByRole("tab", { name: "Saluti", exact: true })).toBeVisible();
+
+    await manager.goto("/settings");
+    const vendite = plugins.locator("li").filter({ hasText: "Vendite" });
+    const known = await manager.request.post("/vendite/action", {
+      data: { operation: "sales.products.list@1" },
+    });
+    const atLimit = await manager.request.post("/vendite/action", {
+      data: { operation: "a".repeat(120) },
+    });
+    const pastLimit = await manager.request.post("/vendite/action", {
+      data: { operation: "a".repeat(121) },
+    });
+    expect(await atLimit.json()).toEqual({ code: "invalid" });
+    expect(await pastLimit.json()).toEqual({ code: "invalid" });
+    if (barrier === "barrier_ready") {
+      await expect(manager.locator('a[href="/vendite"]')).toHaveCount(1);
+    } else {
+      await expect(vendite.getByText("Disattivato", { exact: true })).toBeVisible();
+      await expect(manager.locator('a[href="/vendite"]')).toHaveCount(0);
+      expect(await known.json()).toEqual({ code: "plugin_disabled" });
+      await manager.goto("/vendite");
+      await manager.getByRole("button", { name: "Prova Vendite", exact: true }).click();
+      await expect(manager.locator("[data-code='plugin_disabled']")).toHaveText(
+        "Vendite è spento. I dati restano salvati.",
+      );
+    }
   } finally {
     await context.close();
   }

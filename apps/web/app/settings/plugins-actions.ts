@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 "use server";
 
-import { changePlugin, installOfficialPlugin, installPlugin } from "@weft/core";
+import {
+  changePlugin,
+  installOfficialPlugin,
+  installPlugin,
+  VENDITE_ID,
+  venditeUserDisable,
+} from "@weft/core";
 import { MAX_MANIFEST_BYTES } from "@weft/plugin-manifest";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
@@ -34,10 +40,13 @@ export async function submitPluginAction(form: FormData): Promise<void> {
     if (business !== undefined && companyId !== undefined) {
       if (action === "enable" || action === "disable" || action === "uninstall") {
         const id = form.get("plugin");
-        answer =
-          typeof id === "string" && id.length <= 120
-            ? (await changePlugin(business, companyId, person, action, id)).answer
-            : "invalid";
+        if (typeof id !== "string" || id.length > 120) {
+          answer = "invalid";
+        } else if (id === VENDITE_ID && action === "disable") {
+          answer = (await venditeUserDisable(business, companyId, person)).answer;
+        } else {
+          answer = (await changePlugin(business, companyId, person, action, id)).answer;
+        }
       } else if (action === "saluti") {
         answer = (await installOfficialPlugin(business, companyId, person, SALUTI.id)).answer;
       } else if (action === "install") {

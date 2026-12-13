@@ -35,7 +35,7 @@ The script:
 2. writes the settings to `/opt/weft/weft.env` (a different folder with `WEFT_HOME`), readable by root only. It generates the database passwords, `WEFT_AUTH_SECRET`, `WEFT_EDGE_SECRET` and `WEFT_COMPANY_ID` as new random values, and never prints them. When it runs again, it keeps every value already there;
 3. builds the app's image from the checkout in a dedicated Buildx builder. It prunes that builder's cache after the build and removes unused, untagged app images carrying the installer's ownership label;
 4. starts PostgreSQL, prepares the company directory and the temporary upload directory on the file volumes, runs `provision`, sets the roles' passwords, applies migrations through `0024_files`, and loads the example company with `load-fixture`. Loading it again changes nothing: it keeps the company and its installation;
-5. starts the app, applies the remaining migrations through `0037_plugin_integrity`, starts `retain` and the edge, and checks that the app answers 403 to a request that does not come through the edge (see [Behind the edge proxy](/docs/self-hosting/install#behind-the-edge-proxy));
+5. starts the app, applies the remaining migrations through `0038_vendite_settings`, starts `retain` and the edge, and checks that the app answers 403 to a request that does not come through the edge (see [Behind the edge proxy](/docs/self-hosting/install#behind-the-edge-proxy));
 6. installs a systemd timer that measures the disk every 5 minutes, and measures it once.
 
 Only the edge has open ports. The database and the app are on a network of their own, with no published port and no way out.
@@ -135,6 +135,10 @@ limited to dedicated engineering hosts.
 To upgrade from S29 to S31, rerun the installer. The image build compiles the
 digests and ships the matching official plugin files. The app uses the new
 integrity checks after migration `0037_plugin_integrity`.
+
+To upgrade from S31 to S32, rerun the installer so it applies
+`0038_vendite_settings`. Sales installs on the first full session and stays
+disabled until this server has an approved isolation report.
 
 ## Measure the code-plugin barrier on the target
 

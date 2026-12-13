@@ -24,9 +24,11 @@ included with Weft.
    manifest with the same plugin ID and publisher. Restoring opens the
    plugin's declarations again. Old jobs stay cancelled.
 
-Use **Enable** on any disabled plugin, including one you uploaded. Weft uses
-the installed manifest. Upload the same manifest if you prefer to enable it
-that way. A removed plugin needs a new upload from the original publisher
+Use **Enable** on a disabled declarative plugin, including one you uploaded.
+Weft uses the installed manifest. Upload the same manifest if you prefer to
+enable it that way. A plugin that ships code, such as Sales, stays off until
+this server has an approved isolation report. **Enable** then answers that
+it cannot turn the plugin on, and the barrier note above the list says why. A removed plugin needs a new upload from the original publisher
 to restore its data. For uploaded third-party cards, the publisher is the text
 in the manifest. Upload cards you trust.
 
@@ -40,6 +42,13 @@ select **Enable**.
 
 If Settings says verification is unavailable, the installation keeps its
 current state. Try again or ask your administrator to check the installation.
+
+Sales is installed for you the first time you open Weft with a full session,
+and again after an upgrade if it is not installed yet. Doing this twice
+changes nothing. If the isolation report is missing or refused, Sales stays
+**Disabled** and Settings says so in English and Italian. Its saved settings
+stay when you disable it and when you enable it again. The Sales menu is
+absent while it is disabled.
 
 The deadline is 30 days after removal, inclusive. After it passes, Weft
 purges the saved data. A later installation starts with empty data, even when

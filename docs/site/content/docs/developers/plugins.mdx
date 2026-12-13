@@ -12,7 +12,7 @@ Weft plugins are designed to add to the slots the core provides, never to change
 - Plugin code execution, brokered RPC and event delivery are available on dedicated Linux engineering hosts.
 - Framed views (`kind: "frame"`) are rejected.
 
-Today the three packages, `@weft/plugin-manifest`, `@weft/plugin-sdk` and `@weft/plugin-ui`, are workspace packages of the Weft repository, not yet published to npm, used from a checkout of it. The official Sales plugin has no code yet: its card exists, as a fixture of `@weft/plugin-manifest`.
+Today the three packages, `@weft/plugin-manifest`, `@weft/plugin-sdk` and `@weft/plugin-ui`, are workspace packages of the Weft repository, not yet published to npm, used from a checkout of it. The official Sales plugin, `plugins/vendite`, ships a format 2 card and a code entry. It declares `sales.products@1`, `sales.deals@1`, `sales.quotes@1` and `sales.orders@1`. Those actions answer `vendite_not_ready`. Products, price lists, tax, deals, quotes and orders are not in this version. Sales code runs only through the engineering runner, and only after the barrier report is `barrier_ready`. Until then the menu stays hidden and every Sales action answers `plugin_disabled`.
 
 ## Actions that change a contact
 

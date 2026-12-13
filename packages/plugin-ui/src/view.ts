@@ -4,6 +4,8 @@ import { MARK, SPACE, VISIBLE } from "./view-characters.ts";
 
 /** Slot names are assigned by the core and shared with its manifest validator. */
 export const CONTACT_SLOTS = Object.freeze(["contact.detail.tab"] as const);
+export const MENU_SLOTS = Object.freeze(["app.menu"] as const);
+const VIEW_SLOTS = Object.freeze([...CONTACT_SLOTS, ...MENU_SLOTS] as const);
 
 export interface ViewContent {
   readonly title: { readonly en: string; readonly it: string };
@@ -16,7 +18,7 @@ export interface ViewContent {
 
 export const VIEW_LIMITS = Object.freeze({ blocks: 8, entries: 8, text: 256, messages: 64 });
 
-export const VIEW_SLOT_SCHEMA = { enum: CONTACT_SLOTS } as const;
+export const VIEW_SLOT_SCHEMA = { enum: VIEW_SLOTS } as const;
 export const VIEW_COMPONENT_SCHEMA = { enum: BLOCK_COMPONENTS } as const;
 
 // Bound each run of marks, including variation selectors, and require visible text.

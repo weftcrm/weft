@@ -1,0 +1,223 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import type pg from "pg";
+import type { PersonActor } from "./actions.ts";
+import { asViewer } from "./contacts.ts";
+import { copyOfficialPlugin, INTEGRITY_REFUSAL, officialPlugin } from "./plugin-integrity/index.ts";
+import { RunnerError } from "./plugin-runner/errors.ts";
+import * as gate from "./plugin-runner/gate.ts";
+import * as runner from "./plugin-runner/index.ts";
+import { changePlugin, listPlugins, type PluginAnswer } from "./plugins.ts";
+import { repositoryRoot } from "./repository-root.ts";
+
+export const VENDITE_ID = "com.weft.vendite";
+export const VENDITE_ACTIONS = [
+  "sales.products.list@1",
+  "sales.deals.list@1",
+  "sales.quotes.list@1",
+  "sales.orders.list@1",
+] as const;
+const RESOURCE = "vendite.settings";
+const GATE_KEY = "gate";
+const MAX_OPERATION_BYTES = 120;
+
+const BARRIER_CODES = [
+  "barrier_report_missing",
+  "barrier_report_failed",
+  "barrier_report_stale",
+  "barrier_report_tampered",
+  "barrier_report_mismatch",
+] as const;
+
+export function venditeOutcome(operation: unknown): "vendite_not_ready" | "invalid" {
+  if (typeof operation !== "string") return "invalid";
+  if (Buffer.byteLength(operation) > MAX_OPERATION_BYTES) return "invalid";
+  return (VENDITE_ACTIONS as readonly string[]).includes(operation)
+    ? "vendite_not_ready"
+    : "invalid";
+}
+
+export function venditeMenuVisible(state: string, barrier: string): boolean {
+  return state === "enabled" && barrier === "barrier_ready";
+}
+
+function barrierCode(value: string): boolean {
+  return (BARRIER_CODES as readonly string[]).includes(value);
+}
+
+function gateCode(value: unknown): string | null {
+  return typeof value === "string" ? value : null;
+}
+
+async function readGate(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+): Promise<string | null> {
+  return asViewer(pool, companyId, actor, async (client) => {
+    const result = await client.query<{ value: unknown }>(
+      "select weft.plugin_data_get($1, $2, $3) as value",
+      [VENDITE_ID, RESOURCE, GATE_KEY],
+    );
+    return gateCode(result.rows[0]?.value);
+  });
+}
+
+async function writeGate(client: pg.PoolClient, code: string): Promise<string> {
+  const saved = await client.query<{ answer: string }>(
+    "select weft.plugin_data_put($1, $2, $3, $4, $5::jsonb) as answer",
+    [VENDITE_ID, RESOURCE, GATE_KEY, "Gate", JSON.stringify(code)],
+  );
+  return saved.rows[0]?.answer ?? "missing";
+}
+
+export async function ensureVendite(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+): Promise<{ answer: PluginAnswer | gate.BarrierCode; menu: boolean }> {
+  const plugins = await listPlugins(pool, companyId, actor);
+  if (plugins === null) return { answer: "denied", menu: false };
+  const barrier = await gate.targetBarrierStatus(repositoryRoot());
+  const row = plugins.find((plugin) => plugin.plugin_id === VENDITE_ID);
+  const official = officialPlugin(VENDITE_ID);
+  if (!official) return { answer: "missing", menu: false };
+
+  if (!row) {
+    const verified = await copyOfficialPlugin(official);
+    if (verified.answer !== "verified") {
+      if (verified.answer === INTEGRITY_REFUSAL) {
+        await asViewer(pool, companyId, actor, (client) =>
+          client.query("select weft.plugin_integrity_refuse($1, $2, true)", [
+            VENDITE_ID,
+            official.publisher,
+          ]),
+        );
+      }
+      return { answer: verified.answer, menu: false };
+    }
+    const marker = barrier === "barrier_ready" ? "ready" : barrier;
+    await asViewer(pool, companyId, actor, async (client) => {
+      const installed = await client.query<{ answer: string }>(
+        "select weft.plugin_install($1) as answer",
+        [JSON.stringify(verified.manifest)],
+      );
+      if (installed.rows[0]?.answer !== "installed") {
+        throw new Error("vendite was not installed");
+      }
+      if ((await writeGate(client, marker)) !== "saved") {
+        throw new Error("vendite settings were not saved");
+      }
+      if (barrier !== "barrier_ready") {
+        const disabled = await client.query<{ answer: string }>(
+          "select weft.plugin_change('disable', $1) as answer",
+          [VENDITE_ID],
+        );
+        if (disabled.rows[0]?.answer !== "disabled") throw new Error("vendite was not disabled");
+      }
+    });
+    return {
+      answer: barrier === "barrier_ready" ? "installed" : "disabled",
+      menu: venditeMenuVisible("enabled", barrier) && barrier === "barrier_ready",
+    };
+  }
+
+  const marker = await readGate(pool, companyId, actor);
+  if (row.state === "enabled" && barrier !== "barrier_ready") {
+    await asViewer(pool, companyId, actor, async (client) => {
+      if ((await writeGate(client, barrier)) !== "saved") {
+        throw new Error("vendite settings were not saved");
+      }
+      const disabled = await client.query<{ answer: string }>(
+        "select weft.plugin_change('disable', $1) as answer",
+        [VENDITE_ID],
+      );
+      if (disabled.rows[0]?.answer !== "disabled") throw new Error("vendite was not disabled");
+    });
+    return { answer: "disabled", menu: false };
+  }
+  if (
+    row.state === "disabled" &&
+    marker !== null &&
+    barrierCode(marker) &&
+    barrier === "barrier_ready"
+  ) {
+    const enabled = await changePlugin(pool, companyId, actor, "enable", VENDITE_ID);
+    if (enabled.answer === "enabled") {
+      await asViewer(pool, companyId, actor, async (client) => {
+        if ((await writeGate(client, "ready")) !== "saved") {
+          throw new Error("vendite settings were not saved");
+        }
+      });
+      return { answer: "enabled", menu: true };
+    }
+    return { answer: enabled.answer, menu: false };
+  }
+  return {
+    answer: "unchanged",
+    menu: venditeMenuVisible(row.state, barrier),
+  };
+}
+
+/** Records a person's disable, then disables. Data stays. */
+export async function venditeUserDisable(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+): Promise<{ answer: PluginAnswer }> {
+  try {
+    const answer = await asViewer(pool, companyId, actor, async (client) => {
+      const saved = await writeGate(client, "user");
+      if (saved !== "saved" && saved !== "missing")
+        throw new Error("vendite settings were not saved");
+      const disabled = await client.query<{ answer: PluginAnswer }>(
+        "select weft.plugin_change('disable', $1) as answer",
+        [VENDITE_ID],
+      );
+      const next = disabled.rows[0]?.answer;
+      if (next !== "disabled" && next !== "unchanged" && next !== "missing") {
+        throw new Error("vendite was not disabled");
+      }
+      return next ?? "missing";
+    });
+    return { answer };
+  } catch (error) {
+    if (typeof error === "object" && error !== null && "code" in error && error.code === "42501") {
+      return { answer: "denied" };
+    }
+    throw error;
+  }
+}
+
+export async function venditeAction(
+  pool: pg.Pool,
+  jobs: pg.Pool | undefined,
+  companyId: string,
+  actor: PersonActor,
+  operation: unknown,
+): Promise<string> {
+  const named = venditeOutcome(operation);
+  if (named === "invalid") return "invalid";
+  const plugins = await listPlugins(pool, companyId, actor);
+  if (plugins === null) return "denied";
+  const row = plugins.find((plugin) => plugin.plugin_id === VENDITE_ID);
+  if (row?.state !== "enabled") return "plugin_disabled";
+  const barrier = await gate.targetBarrierStatus(repositoryRoot());
+  if (barrier !== "barrier_ready") return barrier;
+  const store = process.env.WEFT_PLUGIN_ARTEFACT_STORE;
+  if (jobs === undefined || store === undefined) return "invalid";
+  try {
+    const started = await runner.startTargetPluginRunner(
+      { releaseRoot: repositoryRoot(), artefactStore: store, artefacts: {} },
+      { business: pool, jobs },
+    );
+    try {
+      const outcome = await started.runDeclaredAction(companyId, VENDITE_ID, operation);
+      return outcome === "context_denied" ? "plugin_disabled" : outcome;
+    } finally {
+      await started.close();
+    }
+  } catch (error) {
+    if (error instanceof RunnerError) return error.code;
+    throw error;
+  }
+}

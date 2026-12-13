@@ -43,6 +43,7 @@ const SHIPPED = [
   "0035_plugin_context",
   "0036_plugin_runner",
   "0037_plugin_integrity",
+  "0038_vendite_settings",
 ];
 
 const databases: TestDatabase[] = [];

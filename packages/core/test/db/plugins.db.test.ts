@@ -737,23 +737,37 @@ it("returns the first eight enabled declarations for the proved viewer", async (
 });
 
 it("installs the normalized Vendite and Bottega fixtures", async () => {
-  for (const name of ["vendite", "bottega"]) {
-    const file = new URL(
-      `../../../plugin-manifest/fixtures/${name}.manifest.json`,
-      import.meta.url,
-    );
-    const json = await readFile(file, "utf8");
-    const checked = checkManifestJson(json);
-    if (!checked.ok) throw new Error(`Invalid fixture: ${name}`);
-    expect(await installPlugin(business, company, owner, json), name).toEqual({
-      answer: "installed",
-    });
-    const saved = await admin.query(
-      "select manifest, state from weft.plugins where company_id = $1 and plugin_id = $2",
-      [company, checked.manifest.id],
-    );
-    expect(saved.rows, name).toEqual([{ manifest: checked.manifest, state: "enabled" }]);
-  }
+  const bottegaFile = new URL(
+    "../../../plugin-manifest/fixtures/bottega.manifest.json",
+    import.meta.url,
+  );
+  const bottegaJson = await readFile(bottegaFile, "utf8");
+  const bottega = checkManifestJson(bottegaJson);
+  if (!bottega.ok) throw new Error("Invalid fixture: bottega");
+  expect(await installPlugin(business, company, owner, bottegaJson)).toEqual({
+    answer: "installed",
+  });
+  const saved = await admin.query(
+    "select manifest, state from weft.plugins where company_id = $1 and plugin_id = $2",
+    [company, bottega.manifest.id],
+  );
+  expect(saved.rows).toEqual([{ manifest: bottega.manifest, state: "enabled" }]);
+
+  const venditeFile = new URL(
+    "../../../plugin-manifest/fixtures/vendite.manifest.json",
+    import.meta.url,
+  );
+  const venditeJson = await readFile(venditeFile, "utf8");
+  const vendite = checkManifestJson(venditeJson);
+  if (!vendite.ok) throw new Error("Invalid fixture: vendite");
+  expect(await installPlugin(business, company, owner, venditeJson)).toEqual({
+    answer: "install_conflict",
+  });
+  const official = await admin.query(
+    "select plugin_id from weft.plugins where company_id = $1 and plugin_id = $2",
+    [company, vendite.manifest.id],
+  );
+  expect(official.rows).toEqual([]);
 });
 
 const contactName = "Anna Bianchi";

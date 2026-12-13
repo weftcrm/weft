@@ -11,5 +11,16 @@ export const OFFICIAL_RELEASE = [
     "files": {
       "manifest.json": "0000327a180e2807d5822c886d9dea096197c12026bd012cb1019fc25e86e5d4"
     }
+  },
+  {
+    "id": "com.weft.vendite",
+    "publisher": "weft",
+    "version": "0.1.0",
+    "folder": "vendite",
+    "digest": "9790db13ad3baeef81d2b98f361cf4438ad3a0c5510776dd0bfa4e54124c95a2",
+    "files": {
+      "manifest.json": "178465fd19db4f3643766b5b0bd90feca3196ab5bbe3272aa2281c0134e394df",
+      "plugin.mjs": "8fc220975786d186eb65db3ea55e702847baf49e8c79beb3517e986a97e8d810"
+    }
   }
 ] as const;

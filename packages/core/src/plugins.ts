@@ -6,22 +6,28 @@ import {
   checkManifestJson,
   isPluginId,
   MAX_MANIFEST_BYTES,
+  MENU_SLOTS,
   type PluginManifest,
 } from "@weft/plugin-manifest";
 import type pg from "pg";
 import type { PersonActor } from "./actions.ts";
-import { asViewer, type ContactSlot } from "./contacts.ts";
+import { asViewer } from "./contacts.ts";
 import { withCompany } from "./context.ts";
 import {
   copyOfficialPlugin,
   INTEGRITY_REFUSAL,
   INTEGRITY_UNAVAILABLE,
   integrityUnavailable,
+  officialCodePlugins,
   officialPlugin,
 } from "./plugin-integrity/index.ts";
+import { targetBarrierStatus } from "./plugin-runner/gate.ts";
+import { repositoryRoot } from "./repository-root.ts";
 
 export type PluginState = "enabled" | "disabled" | "uninstalled_retained";
 export type PluginChange = "enable" | "disable" | "uninstall";
+
+const UI_SLOTS: readonly string[] = [...CONTACT_SLOTS, ...MENU_SLOTS];
 
 export const PLUGIN_ANSWERS = [
   "installed",
@@ -165,6 +171,13 @@ export async function changePlugin(
   if (typeof pluginId !== "string" || !isPluginId(pluginId)) return { answer: "invalid" };
   return transition(() =>
     asViewer(business, companyId, actor, async (client) => {
+      if (
+        operation === "enable" &&
+        officialCodePlugins().some((plugin) => plugin.id === pluginId)
+      ) {
+        const barrier = await targetBarrierStatus(repositoryRoot());
+        if (barrier !== "barrier_ready") return answer("denied");
+      }
       if (operation === "enable" && officialPlugin(pluginId)) {
         const candidate = await integrityCandidate(client, pluginId);
         const stored = candidate?.manifest;
@@ -279,9 +292,9 @@ export async function pluginSlot(
   business: pg.Pool,
   companyId: string,
   actor: PersonActor,
-  slot: ContactSlot,
+  slot: string,
 ): Promise<readonly { plugin_id: string; declaration: unknown }[]> {
-  if (!CONTACT_SLOTS.includes(slot)) return [];
+  if (!UI_SLOTS.includes(slot)) return [];
   return asViewer(business, companyId, actor, async (client) => {
     const result = await client.query<{ plugin_id: string; declaration: unknown }>(
       "select * from weft.plugin_slot($1, $2)",
@@ -297,9 +310,9 @@ export async function pluginSlotCards(
   business: pg.Pool,
   companyId: string,
   actor: PersonActor,
-  slot: ContactSlot,
+  slot: string,
 ): Promise<readonly { plugin_id: string; publisher: string; declaration: unknown }[]> {
-  if (!CONTACT_SLOTS.includes(slot)) return [];
+  if (!UI_SLOTS.includes(slot)) return [];
   return asViewer(business, companyId, actor, async (client) => {
     const result = await client.query<{
       plugin_id: string;

@@ -1,0 +1,17 @@
+{
+  "name": "@weft/plugin-vendite",
+  "version": "0.1.0",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "exports": {
+    "./manifest.json": "./release/manifest.json"
+  },
+  "scripts": {
+    "test": "node ../../scripts/run-tests.mjs --class unit --require \"manifest.test.ts::Vendite ships a valid code manifest\" --require \"manifest.test.ts::Vendite denies an action of 120 bytes and one past that limit\" --require \"outcome.test.ts::Vendite plugin.mjs denies the four sales actions and an unknown action\""
+  },
+  "devDependencies": {
+    "@weft/plugin-manifest": "workspace:*",
+    "vitest": "5.1.2"
+  }
+}
