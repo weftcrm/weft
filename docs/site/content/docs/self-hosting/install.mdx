@@ -250,8 +250,7 @@ Start the new processes after the migrations. `0038_vendite_settings` grants
 `weft.plugin_install(text, boolean)`. Sales installs on the first full session
 of a plugin manager and stays disabled until this server has an approved
 isolation report. An official code plugin stays disabled when it is installed,
-restored, or uploaded again while that report refuses it. The one-argument
-install still enables a plugin, which is how non-code plugins install.
+restored, or uploaded again while that report refuses it. A plugin that does not ship code uses the two-argument install with true, so it is enabled. The one-argument install also passes true. The default Sales installation is the call that uses it.
 
 Set `WEFT_JOBS_DATABASE_URL` on the web process so its plugin verifier can
 read the active official card and report a failed check. A web process with
