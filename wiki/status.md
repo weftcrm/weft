@@ -1,6 +1,6 @@
 # Status
 
-As of 2026-12-12, S31 follows S29. The work is split into slices, numbered S01 onwards. The current goal is the core plus a minimal Sales plugin.
+As of 2026-12-13, S32 is the latest slice. The work is split into slices, numbered S01 onwards. The current goal is the core plus a minimal Sales plugin.
 
 ## On `main`
 
@@ -41,7 +41,7 @@ As of 2026-12-12, S31 follows S29. The work is split into slices, numbered S01 o
 - **S30, Barrier gate on the target:** The native Linux command runs the P1 suite with measured limits. The production runner checks approved target evidence before accepting work. Coded plugins stay off while the target report is pending. See the [operator instructions](../deploy/test-server/README.md#measure-the-code-plugin-barrier-on-the-target).
 
 - **S31, Official plugin integrity:** The core build compiles a SHA-256 inventory of every shipped official plugin file. Settings and each load check the package identity and verify a new copy after any change. Saluti demonstrates an audited refusal, with saved data retained and a bilingual Settings message. Code bundles use the S29 content-addressed store.
-- **S32, Vendite skeleton:** [`plugins/vendite`](../plugins/vendite) declares `sales.products@1`, `sales.deals@1`, `sales.quotes@1` and `sales.orders@1`. The first full session of a plugin manager installs it. [`0038_vendite_settings.sql`](../packages/core/migrations/0038_vendite_settings.sql) reads one saved record while the plugin is disabled. The Sales menu appears only when the plugin is enabled and the barrier report is `barrier_ready`. Otherwise the menu is hidden, actions answer `plugin_disabled`, and a tampered package is refused before install. Known actions answer `vendite_not_ready`. See [Decisions](./decisions.md#s32-vendite-skeleton).
+- **S32, Vendite skeleton:** [`plugins/vendite`](../plugins/vendite) declares `sales.products@1`, `sales.deals@1`, `sales.quotes@1` and `sales.orders@1`. The first full session of a plugin manager installs it. [`0038_vendite_settings.sql`](../packages/core/migrations/0038_vendite_settings.sql) reads one saved record while the plugin is disabled. [`0039_plugin_install_barrier.sql`](../packages/core/migrations/0039_plugin_install_barrier.sql) adds `weft.plugin_install(text, boolean)`, so an official code plugin can be installed, restored or uploaded as disabled while the barrier refuses. The Sales menu appears only when the plugin is enabled and the barrier report is `barrier_ready`. Otherwise the menu is hidden, actions answer `plugin_disabled`, and a tampered package is refused before install. Known actions answer `vendite_not_ready`. See [Decisions](./decisions.md#s32-vendite-skeleton).
 
 ## Next
 

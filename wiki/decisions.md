@@ -702,8 +702,8 @@ session, including the first owner after enrolment and an upgrade of an
 existing company. It is not part of owner creation, because that session is
 not a full session yet. The S31 copy check runs first. A mismatch records
 `core.plugin.integrity_mismatch` through the existing audit writer and does
-not store the package. A verified card is installed through `plugin_install`.
-When `targetBarrierStatus` is not `barrier_ready`, the same transaction writes
+not store the package. `0039_plugin_install_barrier` adds `weft.plugin_install(text, boolean)`. A false flag inserts, restores and re-uploads as disabled, and turns an already enabled match off. The one-argument `plugin_install` still passes true. Sales default installation uses that one-argument call. A verified card is installed through `plugin_install`.
+On that default path, when the barrier is not `barrier_ready`, the same transaction writes
 the barrier code on `vendite.settings` / `gate` and then disables the plugin.
 A later ready report enables it only when that marker is still a barrier
 code. A person's disable writes `user` first, so a later ready report does
@@ -733,7 +733,7 @@ The lifecycle checks under S26's team lock. A load refusal quarantines only
 the installation revision examined by the trusted host. The update cancels
 queued jobs and preserves data. The S04 failure fact and the state change
 commit together. The owner sees the failure in the current locale. Stop the
-old app, `work` and `retain` before applying `0037_plugin_integrity`.
+old app, `work` and `retain` before applying `0037_plugin_integrity`, and again before `0038_vendite_settings` and `0039_plugin_install_barrier`.
 The migrator refreshes the official identity allow-list from the compiled
 release. S31 reuses `weft_jobs` for the verifier's official card lookup and
 quarantine. This keeps those grants out of the sign-in role and uses the
