@@ -183,6 +183,8 @@ function ContactsList({
             <kbd>J</kbd>
             <kbd>K</kbd>
             {t("contacts.list.move")}
+            <kbd>{t("shell.space")}</kbd>
+            {t("contacts.preview")}
             <kbd>↵</kbd>
             {t("contacts.list.open")}
           </span>

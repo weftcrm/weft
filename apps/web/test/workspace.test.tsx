@@ -89,6 +89,10 @@ it("derives directory labels and actions only from the fields and controls on sc
     expect(html).toContain('data-status="false"');
     expect(html).toContain('href="/contacts/contact"');
     expect(html).toContain(t("contacts.hidden"));
+    expect(html).toContain(`aria-label="Preview · ${t("contacts.hidden")}"`);
+    expect(html).toContain('aria-haspopup="dialog"');
+    expect(html).not.toContain("mailto:");
+    expect(html).not.toContain("tel:");
   }
   expect(renderToStaticMarkup(<AddContact t={t} />)).toContain('data-key="C"');
 });

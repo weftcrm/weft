@@ -1145,6 +1145,16 @@ test.describe("contacts in a real browser", () => {
     );
     await page.keyboard.press("j");
     await expect(page.getByRole("link", { name: "Anna", exact: true })).toBeFocused();
+    await page.keyboard.press("Space");
+    const preview = page.getByRole("dialog", { name: "Anna", exact: true });
+    await expect(preview.getByRole("link", { name: "Apri la scheda" })).toBeFocused();
+    await expect(preview.getByRole("link", { name: "anna@example.test" })).toHaveAttribute(
+      "href",
+      "mailto:anna@example.test",
+    );
+    await expectAccessible(page, "a preview in the scoped contact list");
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("link", { name: "Anna", exact: true })).toBeFocused();
     await page.keyboard.press("ControlOrMeta+k");
     await bar.getByRole("combobox").fill("@Anna");
     await expect(bar.getByRole("option", { name: "Anna · Milano" })).toBeVisible();

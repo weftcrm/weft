@@ -2,8 +2,8 @@
 import type { ContactRow, ContactStatus } from "@weft/core";
 import type { Translate } from "../i18n/translate";
 import { badgeClass, statusName } from "../lib/contact-statuses";
-import { contactPath, NEW_CONTACT_PATH } from "../lib/contacts";
-import { Avatar } from "./avatar";
+import { channelHref, contactPath, NEW_CONTACT_PATH } from "../lib/contacts";
+import { DirectoryRows } from "./directory-rows";
 import { Icon } from "./icon";
 import { command } from "./page-commands";
 
@@ -51,50 +51,48 @@ export function Directory({
           <span>{t("contacts.field.assignee")}</span>
         </div>
       ) : null}
-      <ul className="list" aria-label={t("contacts.list")} data-rows="">
-        {rows.map((row) => {
-          // A status the person may not read (the warehouse) is not shown.
+      <DirectoryRows
+        compact={compact}
+        showStatus={showStatus}
+        labels={{
+          list: t("contacts.list"),
+          hidden: t("contacts.hidden"),
+          none: t("contacts.value.none"),
+          site: t("contacts.field.site"),
+          assignee: t("contacts.field.assignee"),
+          email: t("contacts.field.email"),
+          phone: t("contacts.field.phone"),
+          open: t("contacts.preview.open"),
+          close: t("shell.shortcuts.close"),
+          previous: t("contacts.preview.previous"),
+          next: t("contacts.preview.next"),
+          preview: t("contacts.preview"),
+        }}
+        entries={rows.map((row) => {
+          // Keep the database's masks. Send only readable labels and safe
+          // destinations, never the source row or an unreadable status ID.
           const status = row.statusId === null ? undefined : byId.get(row.statusId);
-          return (
-            <li key={row.id} className="list__item">
-              <div className="directory__person">
-                <Avatar name={row.name} company={row.kind === "company"} />
-                <div>
-                  <a className="list__title" href={contactPath(row.id)}>
-                    {row.name ?? t("contacts.hidden")}
-                  </a>
-                  <div className="list__detail">
-                    {t(`contacts.kind.${row.kind}`)}
-                    {compact && row.siteName ? ` · ${row.siteName}` : null}
-                  </div>
-                </div>
-              </div>
-              {showStatus ? (
-                <div className="directory__status">
-                  {status ? (
-                    <span className={badgeClass(status.colour)}>{statusName(t, status)}</span>
-                  ) : null}
-                </div>
-              ) : null}
-              {compact ? null : (
-                <>
-                  <span className="directory__reach">
-                    {row.email ?? row.phone ?? t("contacts.value.none")}
-                  </span>
-                  <span className="directory__site">
-                    <span className="visually-hidden">{t("contacts.field.site")} </span>
-                    {row.siteName ?? t("contacts.hidden")}
-                  </span>
-                  <span className="directory__assignee">
-                    <span className="visually-hidden">{t("contacts.field.assignee")} </span>
-                    {row.assigneeName ?? t("contacts.hidden")}
-                  </span>
-                </>
-              )}
-            </li>
-          );
+          return {
+            href: contactPath(row.id),
+            name: row.name,
+            company: row.kind === "company",
+            kind: t(`contacts.kind.${row.kind}`),
+            site: row.siteName,
+            assignee: row.assigneeName,
+            email: row.email
+              ? { value: row.email, href: channelHref({ kind: "email", value: row.email }) }
+              : null,
+            phone: row.phone
+              ? { value: row.phone, href: channelHref({ kind: "phone", value: row.phone }) }
+              : null,
+            emailHidden: row.hidden.includes("email"),
+            phoneHidden: row.hidden.includes("phone"),
+            status: status
+              ? { label: statusName(t, status), style: badgeClass(status.colour) }
+              : null,
+          };
         })}
-      </ul>
+      />
     </div>
   );
 }

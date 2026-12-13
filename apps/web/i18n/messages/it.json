@@ -801,9 +801,9 @@
   "settings.plugins.enable": "Attiva",
   "nav.home": "Home",
   "shell.shortcuts.home": "Vai alla home",
-  "shell.shortcuts.rows": "Scorri i contatti o le attività",
-  "shell.shortcuts.open": "Apri il link selezionato",
-  "shell.shortcuts.submit": "Salva una nota, un’attività o un compito",
+  "shell.shortcuts.rows": "Scorri le righe",
+  "shell.shortcuts.open": "Apri l’elemento selezionato",
+  "shell.shortcuts.submit": "Invia un modulo compatibile",
   "shell.shortcuts.off": "Le scorciatoie a un tasto sono disattivate.",
   "shell.shortcuts.keys": "Scorciatoie",
   "shell.workspace": "Area di lavoro",
@@ -858,5 +858,11 @@
   "vendite.installed": "Plugin installato",
   "vendite.unavailable": "Plugin non disponibile",
   "records.types.empty": "Nessun tipo di record da mostrare",
-  "records.types.hint": "Scegli un nome e adatta lo schema di esempio ai campi che ti servono."
+  "records.types.hint": "Scegli un nome e adatta lo schema di esempio ai campi che ti servono.",
+  "contacts.preview": "Anteprima",
+  "contacts.preview.open": "Apri la scheda",
+  "contacts.preview.previous": "Contatto precedente",
+  "contacts.preview.next": "Contatto successivo",
+  "shell.space": "Spazio",
+  "shell.shortcuts.preview": "Anteprima del contatto selezionato"
 }

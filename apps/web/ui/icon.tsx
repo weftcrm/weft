@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Shared with design/identity/source/lib.py (Lucide and Feather, see NOTICE).
-// Keyboard, exit, bell, command, meeting and person are drawn here for Weft.
+// Keyboard, exit, bell, command, meeting, eye and person are drawn here for Weft.
 const paths = {
+  eye: "M2 12Q12 -3 22 12Q12 27 2 12Z M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
   search: "M19 11a8 8 0 1 1-16 0 8 8 0 0 1 16 0Z M21 21l-4.3-4.3",
   plus: "M12 5v14 M5 12h14",
   lock: "M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2Z M7 11V7a5 5 0 0 1 10 0v4",
