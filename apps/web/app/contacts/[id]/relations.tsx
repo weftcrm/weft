@@ -68,7 +68,12 @@ export function Relations({
   }
 
   return (
-    <section className="room__section" id="relations" aria-labelledby="contact-relations">
+    <section
+      className="room__section"
+      id="relations"
+      tabIndex={-1}
+      aria-labelledby="contact-relations"
+    >
       <h2 className="room__heading" id="contact-relations">
         {t("contacts.relations")}
       </h2>

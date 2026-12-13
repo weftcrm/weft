@@ -41,7 +41,12 @@ export function Activities({
   const reason = errorKey(ERRORS, error);
   const base = `/contacts/${contact}`;
   return (
-    <section className="room__section" id="activities" aria-labelledby="contact-activities">
+    <section
+      className="room__section"
+      id="activities"
+      tabIndex={-1}
+      aria-labelledby="contact-activities"
+    >
       <h2 className="room__heading" id="contact-activities">
         {t("agenda.list")}
       </h2>

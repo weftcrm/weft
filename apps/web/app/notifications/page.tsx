@@ -127,7 +127,7 @@ export default async function NotificationsPage({
             )}
           </section>
           <section className="room__section" aria-labelledby="notifications-choices">
-            <h2 className="room__heading" id="notifications-choices">
+            <h2 className="room__heading" id="notifications-choices" tabIndex={-1}>
               {t("notifications.preferences")}
             </h2>
             <p className="room__text">

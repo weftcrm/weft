@@ -43,6 +43,23 @@
   background: var(--bg-subtle);
   color: var(--text-primary);
 }
+/* Keep the record index in reach on long pages. Reserve its height for
+   fragment navigation, keyboard focus and the browser's Find command. */
+@media (min-width: 1180px) and (min-height: 580px) {
+  .section-links {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--bg-surface);
+  }
+  html:has(.room--record) {
+    scroll-padding-top: var(--space-12);
+  }
+}
+:where(#contact-plugins:target) h2,
+:where(.room--record) .room__section:target > h2 {
+  color: var(--accent-text);
+}
 .contact {
   display: grid;
   column-gap: clamp(24px, 4vw, 56px);

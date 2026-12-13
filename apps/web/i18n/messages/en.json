@@ -866,5 +866,6 @@
   "shell.space": "Space",
   "shell.shortcuts.preview": "Preview the focused contact",
   "missing.title": "Page unavailable",
-  "missing.hint": "Check the link or go back to Home to continue."
+  "missing.hint": "Check the link or go back to Home to continue.",
+  "contacts.new.focus": "Edit the contact name"
 }

@@ -1088,6 +1088,7 @@ test.describe("contacts in a real browser", () => {
     await signInGiulia(page);
 
     // The list, then the form of a new contact.
+    await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/contacts");
     await expect(page.getByText("Contatti mostrati: 0")).toBeVisible();
     await page.getByRole("link", { name: "Aggiungi un contatto" }).click();
@@ -1099,6 +1100,13 @@ test.describe("contacts in a real browser", () => {
     await page.getByLabel("Provenienza").selectOption({ label: "Sito web" });
     await page.getByLabel("Email").fill("anna@example.test");
     await page.getByLabel("Telefono").fill("+39 02 0000 0000");
+    // A valid draft gets a save command, but opening the bar and pressing
+    // Enter without choosing Save takes us back to the name field.
+    await page.keyboard.press("ControlOrMeta+k");
+    const createBar = page.getByRole("dialog", { name: "Cerca o salta" });
+    await expect(createBar.getByRole("option", { name: "Aggiungi il contatto" })).toBeVisible();
+    await page.keyboard.press("Enter");
+    await expect(page.getByLabel("Nome", { exact: true })).toBeFocused();
     await page.getByRole("button", { name: "Aggiungi il contatto" }).click();
 
     // Her page: the details, the channels, the notes and the place of the plugins.
@@ -1117,6 +1125,11 @@ test.describe("contacts in a real browser", () => {
     await expect(page.getByText("Ancora nessuna nota.")).toBeVisible();
     const slot = page.locator('[data-slot="contact.detail.tab"]');
     await expect(slot.getByRole("heading", { name: "Dai plugin" })).toBeVisible();
+
+    await expect(slot.locator(":scope > div:not([hidden])")).toBeVisible();
+    await page.keyboard.press("p");
+    await expect(page.locator("#contact-plugins")).toBeFocused();
+    await expect(page.locator(".section-links")).toBeInViewport();
 
     // The launcher opens the real form. A blank draft cannot be posted.
     const bar = page.getByRole("dialog", { name: "Cerca o salta" });

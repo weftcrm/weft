@@ -5,6 +5,7 @@ import type { IconName } from "./icon";
 // this page. Nothing submitted by a plugin or a contact defines a command.
 const icons = {
   add: "user-plus",
+  name: "person",
   submit: "check",
   relations: "link",
   note: "message",
@@ -43,7 +44,11 @@ export function pageCommands(group: string) {
   // Prefer opening a composer to jumping between sections. An action that
   // writes stays after both so an unfiltered Enter never posts a draft.
   const priority = (element: HTMLElement) =>
-    element instanceof HTMLFormElement ? 0 : element.dataset.command === "submit" ? 2 : 1;
+    element instanceof HTMLFormElement || element instanceof HTMLInputElement
+      ? 0
+      : element instanceof HTMLButtonElement && element.dataset.command !== "preview"
+        ? 2
+        : 1;
   return Array.from(document.querySelectorAll<HTMLElement>("main [data-command]"))
     .sort((a, b) => priority(a) - priority(b))
     .flatMap((element) => {

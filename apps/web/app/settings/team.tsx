@@ -16,6 +16,7 @@
 import {
   type Bundle,
   bundlesOffer,
+  PERSON_CREATED_REF,
   type PersonAccess,
   type PersonActor,
   type Role,
@@ -26,6 +27,7 @@ import {
   readSites,
   readTeam,
   readTeamAccess,
+  SITE_CREATED_REF,
   type Site,
   type TeamMember,
 } from "@weft/core";
@@ -316,7 +318,7 @@ export function TeamSection({
         <form
           className="form form--inline team__add-site"
           action={addSite}
-          {...command("site", t("settings.team.site.add"), "L")}
+          {...command("site", t("settings.team.site.add"), "L", SITE_CREATED_REF)}
         >
           <Input name="name" label={t("settings.team.site.name")} autoComplete="off" />
           <button type="submit" className="button">
@@ -415,7 +417,7 @@ export function TeamSection({
           <form
             className="form team__add-person"
             action={addPerson}
-            {...command("team", t("settings.team.person.add"), "P")}
+            {...command("team", t("settings.team.person.add"), "P", PERSON_CREATED_REF)}
           >
             <Input name="name" label={t("settings.team.person.name")} autoComplete="off" />
             <Input

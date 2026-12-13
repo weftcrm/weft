@@ -866,5 +866,6 @@
   "shell.space": "Spazio",
   "shell.shortcuts.preview": "Anteprima del contatto selezionato",
   "missing.title": "Pagina non disponibile",
-  "missing.hint": "Controlla il link o torna alla Home per continuare."
+  "missing.hint": "Controlla il link o torna alla Home per continuare.",
+  "contacts.new.focus": "Modifica il nome del contatto"
 }

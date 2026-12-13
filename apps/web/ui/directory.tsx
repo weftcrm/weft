@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import type { ContactRow, ContactStatus } from "@weft/core";
+import { CONTACT_CREATED_REF, type ContactRow, type ContactStatus } from "@weft/core";
 import type { Translate } from "../i18n/translate";
 import { badgeClass, statusName } from "../lib/contact-statuses";
 import { channelHref, contactPath, NEW_CONTACT_PATH } from "../lib/contacts";
@@ -12,7 +12,7 @@ export function AddContact({ t }: { t: Translate }) {
     <a
       className="button button--primary"
       href={NEW_CONTACT_PATH}
-      {...command("add", t("contacts.add"), "C")}
+      {...command("add", t("contacts.add"), "C", CONTACT_CREATED_REF)}
     >
       <Icon name="plus" />
       {t("contacts.add")}

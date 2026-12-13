@@ -313,7 +313,7 @@ function Notes({
   const done = errorKey(CONTACT_DONE, query.done);
   const error = errorKey(CONTACT_ERRORS, query.error);
   return (
-    <section className="room__section" id="notes" aria-labelledby="contact-notes">
+    <section className="room__section" id="notes" tabIndex={-1} aria-labelledby="contact-notes">
       <h2 className="room__heading" id="contact-notes">
         {t("contacts.notes")}
       </h2>
@@ -389,7 +389,7 @@ function Files({
 }) {
   if (!part.available) {
     return (
-      <section className="room__section" id="files" aria-labelledby="contact-files">
+      <section className="room__section" id="files" tabIndex={-1} aria-labelledby="contact-files">
         <h2 className="room__heading" id="contact-files">
           {t("contacts.files")}
         </h2>
@@ -405,7 +405,7 @@ function Files({
       : undefined;
   const linked = typeof query.linked === "string" ? query.linked : undefined;
   return (
-    <section className="room__section" id="files" aria-labelledby="contact-files">
+    <section className="room__section" id="files" tabIndex={-1} aria-labelledby="contact-files">
       <h2 className="room__heading" id="contact-files">
         {t("contacts.files")}
       </h2>
@@ -706,7 +706,7 @@ export default async function ContactPage({
             {t("contacts.history")}
           </a>
         ) : null}
-        <a href="#contact-plugins">
+        <a href="#contact-plugins" {...command("plugin", t("contacts.plugins"), "P")}>
           <Icon name="package" size={15} />
           {t("contacts.plugins")}
         </a>
@@ -786,7 +786,7 @@ export default async function ContactPage({
           answer={query.historyAnswer}
         />
       )}
-      <div id="contact-plugins">
+      <section id="contact-plugins" tabIndex={-1} aria-label={t("contacts.plugins")}>
         {CONTACT_SLOTS.map((slot) => (
           <ContactPluginTabs
             key={`${contact.id}:${slot}`}
@@ -795,7 +795,7 @@ export default async function ContactPage({
             locale={locale}
           />
         ))}
-      </div>
+      </section>
     </Room>
   );
 }

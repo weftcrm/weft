@@ -19,6 +19,7 @@ import { CONTACT_ERRORS, CONTACTS_PATH } from "../../../lib/contacts";
 import { errorKey } from "../../../lib/forms";
 import { Icon } from "../../../ui/icon";
 import { FormError, Input, Select } from "../../../ui/input";
+import { command } from "../../../ui/page-commands";
 import { Room } from "../../../ui/room";
 import { checkDuplicatesAction, createContactAction } from "../actions";
 import { readNewContactFor, viewer } from "../read";
@@ -88,6 +89,7 @@ export default async function NewContactPage({
             />
             <Input
               name="name"
+              focusCommand={command("name", t("contacts.new.focus"), "N", CONTACT_CREATED_REF)}
               label={t("contacts.field.name")}
               hint={t("contacts.new.name.hint")}
               autoComplete="off"

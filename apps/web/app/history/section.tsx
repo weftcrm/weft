@@ -30,7 +30,12 @@ export function HistorySection({
   });
   const base = historyPath(kind, id);
   return (
-    <section className="room__section" id="record-history" aria-labelledby="history-heading">
+    <section
+      className="room__section"
+      id="record-history"
+      tabIndex={-1}
+      aria-labelledby="history-heading"
+    >
       <h2 className="room__heading" id="history-heading">
         {t("history.heading")}
       </h2>
