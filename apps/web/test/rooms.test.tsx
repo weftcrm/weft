@@ -6,8 +6,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import AgendaPage, { generateMetadata as agendaMetadata } from "../app/agenda/page";
 import ContactsPage, { generateMetadata as contactsMetadata } from "../app/contacts/page";
 import RootLayout, { generateMetadata as layoutMetadata } from "../app/layout";
+import NotificationsPage from "../app/notifications/page";
 import HomePage from "../app/page";
 import SettingsPage, { generateMetadata as settingsMetadata } from "../app/settings/page";
+import { translator } from "../i18n/translate";
+import { AppShell } from "../ui/shell";
+import { SEQUENCES } from "../ui/shortcuts";
 import { resetFakeRequest } from "./fake-request";
 
 vi.mock("next/headers", () => import("./fake-request"));
@@ -22,6 +26,8 @@ const LANGUAGES = [
     language: "English",
     locale: "en",
     menu: ["Contacts", "Agenda", "Settings"],
+    records: "Record types",
+    notificationsShortcut: "Go to Notifications",
     menuName: "Main menu",
     skip: "Skip to content",
     description: "Open source modular platform with AI at the center, launched as a CRM.",
@@ -35,6 +41,8 @@ const LANGUAGES = [
     language: "Italian",
     locale: "it",
     menu: ["Contatti", "Agenda", "Impostazioni"],
+    records: "Tipi di record",
+    notificationsShortcut: "Vai a Notifiche",
     menuName: "Menu principale",
     skip: "Vai al contenuto",
     description: "Piattaforma modulare open source con l&#x27;AI al centro, lanciata come CRM.",
@@ -78,6 +86,11 @@ describe.each(LANGUAGES)("the app in $language", (expected) => {
       ["/settings", expected.menu[2]],
     ]);
     expect(html).toContain("<p>page</p>");
+    expect(html).toContain('aria-label="Home"');
+    expect(html).not.toContain(`>${expected.records}<`);
+    expect(html).not.toContain(expected.notificationsShortcut);
+    expect(html).not.toContain('href="/records"');
+    expect(html).not.toContain('href="/notifications"');
   });
 
   it("marks the current section in the menu", async () => {
@@ -156,5 +169,58 @@ describe("the interface language", () => {
     const html = await render(RootLayout({ children: await ContactsPage() }));
     expect(html).toMatch(/^<html lang="en" /);
     expect(html).toContain("No contacts yet.");
+  });
+});
+
+describe("records and the bell shortcut", () => {
+  const t = translator("en");
+
+  it("omits records for a person who cannot read types, and G N when the bell is absent", () => {
+    const html = renderToStaticMarkup(
+      <AppShell t={t} signedIn records={false}>
+        {null}
+      </AppShell>,
+    );
+    expect(html).not.toContain(">Record types<");
+    expect(html).not.toContain("Go to Notifications");
+    expect(html).not.toContain('href="/notifications"');
+    expect(SEQUENCES).not.toHaveProperty("n");
+  });
+
+  it("offers records and G N when the catalog is readable and the bell is in the menu", () => {
+    const html = renderToStaticMarkup(
+      <AppShell t={t} signedIn records bell={0}>
+        {null}
+      </AppShell>,
+    );
+    expect(html).toContain(">Record types<");
+    expect(html).toContain("Go to Notifications");
+    expect(html).toContain('href="/notifications"');
+  });
+
+  it("keeps G N off a signed-out shell", () => {
+    const html = renderToStaticMarkup(<AppShell t={t}>{null}</AppShell>);
+    expect(html).not.toContain("Go to Notifications");
+    expect(html).not.toContain("Record types");
+  });
+});
+
+describe("notifications without a session", () => {
+  it("shows a sign-in state instead of a blank body", async () => {
+    resetFakeRequest({ cookie: "en" });
+    const html = await render(NotificationsPage());
+    expect(html).toContain("Sign in to read your notifications.");
+    expect(html).toContain("The bell lists tasks assigned to you.");
+    expect(html).toContain('href="/sign-in"');
+    expect(html).toContain(">Sign in<");
+    expect(html).not.toContain("Your notifications");
+  });
+
+  it("shows the same sign-in state in Italian", async () => {
+    resetFakeRequest({ cookie: "it" });
+    const html = await render(NotificationsPage());
+    expect(html).toContain("Accedi per leggere le tue notifiche.");
+    expect(html).toContain("La campanella elenca i compiti assegnati a te.");
+    expect(html).toContain('href="/sign-in"');
   });
 });

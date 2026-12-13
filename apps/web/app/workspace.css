@@ -115,6 +115,36 @@
 .agenda__dates .field__input {
   width: 100%;
 }
+.agenda__day-control {
+  position: relative;
+}
+.agenda__day-control .field__input {
+  color: transparent;
+  caret-color: transparent;
+}
+.agenda__day-control .field__input::-webkit-datetime-edit,
+.agenda__day-control .field__input::-webkit-datetime-edit-fields-wrapper,
+.agenda__day-control .field__input::-webkit-datetime-edit-text,
+.agenda__day-control .field__input::-webkit-datetime-edit-month-field,
+.agenda__day-control .field__input::-webkit-datetime-edit-day-field,
+.agenda__day-control .field__input::-webkit-datetime-edit-year-field {
+  color: transparent;
+}
+.agenda__day-control .field__input::-webkit-calendar-picker-indicator {
+  opacity: 1;
+}
+.agenda__day-face {
+  position: absolute;
+  inset-block: 1px;
+  inset-inline-start: 11px;
+  inset-inline-end: 2.25rem;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  pointer-events: none;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
 .pager {
   gap: var(--space-1);
 }

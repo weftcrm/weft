@@ -632,6 +632,8 @@
   "notifications.unread": "Unread: {count}",
   "notifications.empty": "No notifications.",
   "notifications.unavailable": "Notifications are temporarily unavailable.",
+  "notifications.signedOut": "Sign in to read your notifications.",
+  "notifications.signedOut.hint": "The bell lists tasks assigned to you.",
   "notifications.taskAssigned": "{actor} assigned you a task: {title}",
   "notifications.someone": "Someone",
   "notifications.onContact": "Contact: {contact}",

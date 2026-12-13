@@ -31,6 +31,8 @@ function commands(
   appearance: Appearance | undefined,
   extra: readonly ShellSection[],
   signedIn: boolean,
+  records: boolean,
+  bell: number | undefined,
 ): Command[] {
   const go = t("shell.command.go");
   const act = t("shell.command.actions");
@@ -43,22 +45,24 @@ function commands(
   }));
   if (!signedIn) return list;
   list.unshift({ id: "home", label: t("nav.home"), group: go, href: "/", keys: ["G", "H"] });
-  list.push(
-    {
+  if (bell !== undefined) {
+    list.push({
       id: "notifications",
       label: t("nav.notifications"),
       group: go,
       href: NOTIFICATIONS_PATH,
       keys: ["G", "N"],
-    },
-    { id: "records", label: t("records.title"), group: go, href: "/records" },
-    {
-      id: "preferences",
-      label: t("settings.preferences.heading"),
-      group: act,
-      href: `/settings#${PREFERENCES_ANCHOR}`,
-    },
-  );
+    });
+  }
+  if (records) {
+    list.push({ id: "records", label: t("records.title"), group: go, href: "/records" });
+  }
+  list.push({
+    id: "preferences",
+    label: t("settings.preferences.heading"),
+    group: act,
+    href: `/settings#${PREFERENCES_ANCHOR}`,
+  });
   if (appearance?.canChangeTheme === true) {
     list.push({
       id: "appearance",
@@ -74,6 +78,7 @@ function shortcutTexts(
   t: Translate,
   extra: readonly ShellSection[],
   signedIn: boolean,
+  bell: number | undefined,
 ): ShortcutTexts {
   const list: { keys: readonly string[]; text: string }[] = [
     { keys: ["⌘", "K"], text: t("shell.shortcuts.command") },
@@ -91,9 +96,11 @@ function shortcutTexts(
   if (extra.some((section) => section.href === "/vendite")) {
     list.push({ keys: ["G", "V"], text: t("shell.shortcuts.vendite") });
   }
+  list.push({ keys: ["G", ","], text: t("shell.shortcuts.settings") });
+  if (bell !== undefined) {
+    list.push({ keys: ["G", "N"], text: t("shell.shortcuts.notifications") });
+  }
   list.push(
-    { keys: ["G", ","], text: t("shell.shortcuts.settings") },
-    { keys: ["G", "N"], text: t("shell.shortcuts.notifications") },
     { keys: ["/"], text: t("shell.shortcuts.search") },
     { keys: ["?"], text: t("shell.shortcuts.help") },
   );
@@ -134,6 +141,7 @@ export function AppShell({
   appearance,
   extra = [],
   signedIn = false,
+  records = false,
   children,
 }: {
   t: Translate;
@@ -142,6 +150,8 @@ export function AppShell({
   appearance?: Appearance;
   extra?: readonly ShellSection[];
   signedIn?: boolean;
+  /** True when this person can read the record-type catalogue. */
+  records?: boolean;
   children: ReactNode;
 }) {
   const sections: ShellSection[] = signedIn
@@ -158,12 +168,12 @@ export function AppShell({
         {t("shell.skipToContent")}
       </a>
       <header className="shell__header">
-        <Link className="shell__brand" href="/" aria-label="Weft">
+        <Link className="shell__brand" href="/" aria-label={t("nav.home")}>
           <Logo className="logo" />
         </Link>
         <Shortcuts
-          commands={commands(t, appearance, extra, signedIn)}
-          texts={shortcutTexts(t, extra, signedIn)}
+          commands={commands(t, appearance, extra, signedIn, records, bell)}
+          texts={shortcutTexts(t, extra, signedIn, bell)}
           lookup={signedIn ? findContactsAction : undefined}
         />
         <nav className="shell__nav" aria-label={t("shell.navigation")}>

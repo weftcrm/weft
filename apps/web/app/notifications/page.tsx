@@ -75,7 +75,17 @@ export default async function NotificationsPage({
         </p>
       )}
       <FormError text={error === undefined ? undefined : t(`notifications.error.${error}`)} />
-      {view === undefined ? null : !view.available ? (
+      {view === undefined ? (
+        <div className="empty">
+          <Icon name="inbox" size={28} />
+          <strong>{t("notifications.signedOut")}</strong>
+          <p>{t("notifications.signedOut.hint")}</p>
+          <a className="button button--primary" href="/sign-in">
+            {t("signIn.submit")}
+            <Icon name="arrow-right" size={15} />
+          </a>
+        </div>
+      ) : !view.available ? (
         <p className="room__text">{t("notifications.unavailable")}</p>
       ) : (
         <div className="inbox">

@@ -2464,7 +2464,8 @@ test.describe("appearance in a real browser", () => {
       await page.locator("body").click({ position: { x: 1, y: 1 } });
       await page.keyboard.press("g");
       await page.keyboard.press("a");
-      await page.waitForTimeout(500);
+      await expect(preferences).toBeVisible();
+      await expect(preferences.getByLabel("Scorciatoie a un tasto")).not.toBeChecked();
       await expectAt(page, /\/settings\?preferences=saved#settings-preferences$/);
       await page.keyboard.press("ControlOrMeta+k");
       const bar = page.getByRole("dialog", { name: "Cerca o salta" });

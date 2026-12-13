@@ -90,7 +90,7 @@
   padding: 0;
   margin: 0;
   border: none;
-  border-radius: 0;
+  border-radius: var(--radius-md);
 }
 .room--record .room__body > :is(.room__section, #contact-plugins) {
   margin-top: var(--space-6);

@@ -4,10 +4,24 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { translator } from "../i18n/translate";
 import { ActivityList } from "../ui/activity-list";
-import { DayScale, Week, weekOf } from "../ui/day";
+import { DayField, DayScale, dayField, Week, weekOf } from "../ui/day";
 import { AddContact, Directory } from "../ui/directory";
 
 const t = translator("en");
+
+describe("the selected agenda day", () => {
+  it("writes the day in the page locale and keeps the submitted value as an ISO date", () => {
+    expect(dayField("2026-12-13", "it")).toBe("13 dicembre 2026");
+    expect(dayField("2026-12-13", "en")).toBe("December 13, 2026");
+    const html = renderToStaticMarkup(<DayField day="2026-12-13" locale="it" label="Giorno" />);
+    expect(html).toContain("13 dicembre 2026");
+    expect(html).toContain('type="date"');
+    expect(html).toContain('name="day"');
+    expect(html).toContain('value="2026-12-13"');
+    expect(html).toContain('lang="it"');
+    expect(html).not.toContain("12/13/2026");
+  });
+});
 
 describe("a civil week", () => {
   it("runs Monday through Sunday across leap days, date changes and the year boundary", () => {

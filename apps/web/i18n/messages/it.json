@@ -632,6 +632,8 @@
   "notifications.unread": "Da leggere: {count}",
   "notifications.empty": "Nessuna notifica.",
   "notifications.unavailable": "Le notifiche non sono disponibili al momento.",
+  "notifications.signedOut": "Accedi per leggere le tue notifiche.",
+  "notifications.signedOut.hint": "La campanella elenca i compiti assegnati a te.",
   "notifications.taskAssigned": "{actor} ti ha assegnato un compito: {title}",
   "notifications.someone": "Qualcuno",
   "notifications.onContact": "Contatto: {contact}",

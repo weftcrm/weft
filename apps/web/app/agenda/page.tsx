@@ -4,9 +4,8 @@ import type { Metadata } from "next";
 import { requestLocale, requestTranslator } from "../../i18n/request";
 import { translator } from "../../i18n/translate";
 import { ActivityList } from "../../ui/activity-list";
-import { DayScale, dayTitle, Week } from "../../ui/day";
+import { DayField, DayScale, dayTitle, Week } from "../../ui/day";
 import { Icon } from "../../ui/icon";
-import { Input } from "../../ui/input";
 import { command } from "../../ui/page-commands";
 import { Room } from "../../ui/room";
 import { readAgendaFor, viewer } from "../contacts/read";
@@ -79,15 +78,7 @@ export default async function AgendaPage({
               method="get"
               {...command("search", t("agenda.pick"), "D")}
             >
-              <Input
-                name="day"
-                label={t("agenda.day")}
-                type="date"
-                autoComplete="off"
-                defaultValue={agenda.day}
-                min="1900-01-01"
-                max="9998-12-31"
-              />
+              <DayField day={agenda.day} locale={locale} label={t("agenda.day")} />
               <button className="button" type="submit">
                 {t("agenda.show")}
               </button>

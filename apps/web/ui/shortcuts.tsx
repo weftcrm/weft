@@ -60,7 +60,6 @@ export const SEQUENCES: Readonly<Record<string, string>> = Object.freeze({
   a: "/agenda",
   s: "/settings",
   ",": "/settings",
-  n: "/notifications",
 });
 
 /** True when a key typed here is text: an input that takes text, a text area, a list, an editable area. */

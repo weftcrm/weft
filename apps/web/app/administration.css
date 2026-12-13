@@ -21,7 +21,7 @@
 .settings__body > .room__section {
   padding: 0;
   border: none;
-  border-radius: 0;
+  border-radius: var(--radius-md);
 }
 .settings__body > .room__section + .room__section {
   border-top: 1px solid var(--line-default);
