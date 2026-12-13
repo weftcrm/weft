@@ -120,7 +120,19 @@ export async function ensureVendite(
       const listed = await client.query<{ plugin_id: string; state: string }>(
         "select * from weft.plugins_for()",
       );
-      const row = listed.rows.find((plugin) => plugin.plugin_id === VENDITE_ID);
+      let row = listed.rows.find((plugin) => plugin.plugin_id === VENDITE_ID);
+      // plugins_for does not lock. A second call can pass this read, then
+      // install with enable and disable a row the first call already disabled.
+      if (!row && card !== undefined && barrier !== "barrier_ready") {
+        await client.query(
+          "select pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('weft.team:' || $1::uuid::text, 0))",
+          [companyId],
+        );
+        const again = await client.query<{ plugin_id: string; state: string }>(
+          "select * from weft.plugins_for()",
+        );
+        row = again.rows.find((plugin) => plugin.plugin_id === VENDITE_ID);
+      }
       if (!row) {
         if (card === undefined) return { answer: "missing" as const, state: "disabled" };
         const installed = await client.query<{ answer: string }>(
