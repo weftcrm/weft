@@ -10,9 +10,10 @@ Weft plugins are designed to add to the slots the core provides, never to change
 ## Availability
 
 - Plugin code execution, brokered RPC and event delivery are available on dedicated Linux engineering hosts.
+- When Sales is enabled, the barrier report is `barrier_ready`, and the artefact store is set, the web app starts the target runner for a declared Sales action.
 - Framed views (`kind: "frame"`) are rejected.
 
-Today the three packages, `@weft/plugin-manifest`, `@weft/plugin-sdk` and `@weft/plugin-ui`, are workspace packages of the Weft repository, not yet published to npm, used from a checkout of it. The official Sales plugin, `plugins/vendite`, ships a format 2 card and a code entry. It declares `sales.products@1`, `sales.deals@1`, `sales.quotes@1` and `sales.orders@1`. Those actions answer `vendite_not_ready`. Products, price lists, tax, deals, quotes and orders are not in this version. Sales code runs only through the engineering runner, and only after the barrier report is `barrier_ready`. Until then the menu stays hidden and every Sales action answers `plugin_disabled`.
+Today the three packages, `@weft/plugin-manifest`, `@weft/plugin-sdk` and `@weft/plugin-ui`, are workspace packages of the Weft repository, not yet published to npm, used from a checkout of it. The official Sales plugin, `plugins/vendite`, ships a format 2 card and a code entry. It declares the capabilities `sales.products@1`, `sales.deals@1`, `sales.quotes@1` and `sales.orders@1`. The actions are `sales.products.list@1`, `sales.deals.list@1`, `sales.quotes.list@1` and `sales.orders.list@1`. Those four actions answer `vendite_not_ready`. Any other operation, including a capability name, answers `invalid`. If Sales is not in the menu slot, a known action answers `plugin_disabled`. If the slot is still active and the barrier report is not `barrier_ready`, the answer is that barrier code. Products, price lists, tax, deals, quotes and orders are not in this version. The web app starts the target runner only after the barrier report is `barrier_ready`, the plugin is enabled, and the artefact store is set. Until then the menu stays hidden.
 
 ## Actions that change a contact
 
@@ -149,8 +150,7 @@ installation as it was. A previous release card with intact files returns
 `release_mismatch` and can be removed and restored through retention. The
 code runner still requires the S29 engineering environment.
 
-Installing enables the card. Use **Enable** in Settings or resubmit the
-installed manifest to re-enable a disabled plugin. Changing an installed card requires removal first.
+Installing a plugin that does not ship code enables the card. An official plugin that ships code stays disabled when it is installed, restored, or uploaded again while the barrier report is not `barrier_ready`, and an already enabled match is turned off. Use **Enable** in Settings, or resubmit the installed manifest, to re-enable a disabled plugin that does not ship code. The same steps re-enable a code plugin only after the report is `barrier_ready`. Changing an installed card requires removal first.
 The removed plugin can be restored by a valid card with the same ID and
 publisher up to and including 720 hours after removal. Restoration preserves
 the installation and its owned data. Keep subsequent cards compatible with
@@ -285,8 +285,7 @@ when the engineering host shuts down.
 
 ## View blocks
 
-Add one declarative entry to `ui` for `contact.detail.tab`, the only slot S27
-accepts. This also applies to path-only declarations and uploads that restore
+Add one declarative entry to `ui` for `contact.detail.tab` or `app.menu`. Those are the slots a format 2 card can use. This also applies to path-only declarations and uploads that restore
 an earlier installation. Check any format-2 card from S25 or S26 before
 re-uploading it. Replace an unsupported slot with an accepted declaration
 or remove the entry. A viewer who can open the contact sees the tab under **From plugins**

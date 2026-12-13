@@ -6,7 +6,7 @@ description: Install, disable, remove and restore a declarative Weft plugin.
 # Manage plugins
 
 Go to **Settings → Plugins** as the owner. Choose a manifest JSON file and select
-**Install plugin**. Weft checks the file and enables the plugin if it passes.
+**Install plugin**. Weft checks the file. A plugin that does not ship code is enabled if the check passes. An official plugin that ships code can install and stay **Disabled** while this server has no approved isolation report. Settings lists Saluti by name and every other plugin by its plugin ID, so Sales appears as `com.weft.vendite`.
 A rejected manifest leaves the installation unchanged.
 
 Try the lifecycle with **Install Saluti**. Saluti is a fictional example
@@ -24,11 +24,11 @@ included with Weft.
    manifest with the same plugin ID and publisher. Restoring opens the
    plugin's declarations again. Old jobs stay cancelled.
 
-Use **Enable** on a disabled declarative plugin, including one you uploaded.
+Use **Enable** on a disabled plugin that does not ship code, including one you uploaded.
 Weft uses the installed manifest. Upload the same manifest if you prefer to
 enable it that way. A plugin that ships code, such as Sales, stays off until
-this server has an approved isolation report. **Enable** then answers that
-it cannot turn the plugin on, and the barrier note above the list says why. A removed plugin needs a new upload from the original publisher
+this server has an approved isolation report. The note above the list says why.
+**Enable** on that plugin shows "Your role cannot manage plugins." That is the message Settings shows today. A removed plugin needs a new upload from the original publisher
 to restore its data. For uploaded third-party cards, the publisher is the text
 in the manifest. Upload cards you trust.
 
@@ -43,11 +43,9 @@ select **Enable**.
 If Settings says verification is unavailable, the installation keeps its
 current state. Try again or ask your administrator to check the installation.
 
-Sales is installed for you the first time you open Weft with a full session,
+Sales is installed on the first full session of a plugin manager,
 and again after an upgrade if it is not installed yet. Doing this twice
-changes nothing. If the isolation report is missing or refused, Sales stays
-**Disabled** and Settings says so in English and Italian. Its saved settings
-stay when you disable it and when you enable it again. The Sales menu is
+changes nothing. The install can succeed and leave Sales **Disabled** when the isolation report is missing or refused. Settings shows **Disabled** next to `com.weft.vendite`, and the note above the list states the barrier reason in English or Italian. Weft turns Sales back on by itself only when it had switched Sales off because of that report and the report later allows code plugins. A disable you choose stays off. Saved settings stay in both cases. The Sales menu is
 absent while it is disabled.
 
 The deadline is 30 days after removal, inclusive. After it passes, Weft

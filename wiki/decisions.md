@@ -688,6 +688,8 @@ the bundled files pass. A previous installed card yields
 An actual file mismatch yields `integrity_mismatch`. A verification outage
 yields `integrity_unavailable` and does not change plugin state or audit.
 
+The lifecycle checks under S26's team lock. A load refusal quarantines only the installation revision examined by the trusted host. The update cancels queued jobs and preserves data. The S04 failure fact and the state change commit together. The owner sees the failure in the current locale. Stop the old app, `work` and `retain` before applying `0037_plugin_integrity`. The migrator refreshes the official identity allow-list from the compiled release. S31 reuses `weft_jobs` for the verifier's official card lookup and quarantine. This keeps those grants out of the sign-in role and uses the existing provisioning for the jobs role. The web now holds a jobs credential that can also claim and finish jobs and effects. A separate verifier role would narrow that access and require its own provisioning and deployment. The database-backed web process checks `WEFT_JOBS_DATABASE_URL` before listening.
+
 ## S32 Vendite skeleton
 
 Sales is an official code plugin, not a second runner or a second integrity
@@ -729,15 +731,6 @@ measured again. That keeps coded plugins off. No manual integrity list is
 required: the release build includes every official plugin that has
 `release/` and `release-files.json`.
 
-The lifecycle checks under S26's team lock. A load refusal quarantines only
-the installation revision examined by the trusted host. The update cancels
-queued jobs and preserves data. The S04 failure fact and the state change
-commit together. The owner sees the failure in the current locale. Stop the
-old app, `work` and `retain` before applying `0037_plugin_integrity`, and again before `0038_vendite_settings` and `0039_plugin_install_barrier`.
-The migrator refreshes the official identity allow-list from the compiled
-release. S31 reuses `weft_jobs` for the verifier's official card lookup and
-quarantine. This keeps those grants out of the sign-in role and uses the
-existing provisioning for the jobs role. The web now holds a jobs credential
-that can also claim and finish jobs and effects. A separate verifier role
-would narrow that access and require its own provisioning and deployment.
-The database-backed web process checks `WEFT_JOBS_DATABASE_URL` before listening.
+Stop the
+old app, `work` and `retain` before applying `0038_vendite_settings` and `0039_plugin_install_barrier`.
+

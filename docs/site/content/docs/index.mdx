@@ -29,7 +29,7 @@ This is an early version. Today Weft has:
 - the official Sales plugin skeleton, installed by default and left off until the barrier report allows it, with no sales features yet;
 - editing contact phone numbers and defining and editing custom fields on contacts.
 
-Plugin code runs only on dedicated Linux engineering hosts and in Linux CI. Code execution is unavailable in the web app, in the ordinary worker and on user-facing hosts.
+When Sales is enabled, the barrier report is `barrier_ready`, and the artefact store is set, the web app starts the target runner for a declared Sales action. Until then that action does not run plugin code. Dedicated Linux engineering hosts and Linux CI can still run plugin code.
 
 Editing other basic contact details, deleting contacts, the AI layer and MCP are still to come.
 
