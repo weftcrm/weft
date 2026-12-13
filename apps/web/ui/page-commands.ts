@@ -5,6 +5,8 @@ import type { IconName } from "./icon";
 // this page. Nothing submitted by a plugin or a contact defines a command.
 const icons = {
   add: "user-plus",
+  submit: "check",
+  relations: "link",
   note: "message",
   schedule: "calendar",
   task: "check-circle",
@@ -27,19 +29,31 @@ const icons = {
 
 type PageAction = keyof typeof icons;
 
-export function command(action: PageAction, label: string, key?: string) {
-  return { "data-command": action, "data-command-label": label, "data-key": key };
+export function command(action: PageAction, label: string, key?: string, reference?: string) {
+  return {
+    "data-command": action,
+    "data-command-label": label,
+    "data-key": key,
+    "data-action-ref": reference,
+  };
 }
 
 export function pageCommands(group: string) {
-  return Array.from(document.querySelectorAll<HTMLElement>("main [data-command]")).flatMap(
-    (element) => {
+  // Prefer opening a composer to jumping between sections. An action that
+  // writes stays after both so an unfiltered Enter never posts a draft.
+  const priority = (element: HTMLElement) =>
+    element instanceof HTMLFormElement ? 0 : element.dataset.command === "submit" ? 2 : 1;
+  return Array.from(document.querySelectorAll<HTMLElement>("main [data-command]"))
+    .sort((a, b) => priority(a) - priority(b))
+    .flatMap((element) => {
       const { command: action, commandLabel: label, key } = element.dataset;
       if (
         !action ||
         !label ||
         !Object.hasOwn(icons, action) ||
         element.matches(":disabled") ||
+        (action === "submit" &&
+          (!(element instanceof HTMLButtonElement) || !element.form?.matches(":valid"))) ||
         element.closest("[inert], [hidden], [data-slot], dialog")
       )
         return [];
@@ -48,13 +62,13 @@ export function pageCommands(group: string) {
           id: `page-${action}`,
           group,
           label,
+          reference: element.dataset.actionRef,
           element,
           icon: icons[action as PageAction],
           keys: key ? [key] : undefined,
         },
       ];
-    },
-  );
+    });
 }
 
 export type PageCommand = ReturnType<typeof pageCommands>[number];

@@ -11,7 +11,7 @@
 //
 // Before adding, the form warns of a possible duplicate (slice S16, form.tsx);
 // the warning never stops the creation.
-import { CONTACT_KINDS, CONTACT_LIMITS, CONTACT_SOURCES } from "@weft/core";
+import { CONTACT_CREATED_REF, CONTACT_KINDS, CONTACT_LIMITS, CONTACT_SOURCES } from "@weft/core";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { requestTranslator } from "../../../i18n/request";
@@ -70,6 +70,7 @@ export default async function NewContactPage({
             check={checkDuplicatesAction}
             texts={{
               submit: t("contacts.new.submit"),
+              reference: CONTACT_CREATED_REF,
               confirm: t("contacts.duplicates.confirm"),
               title: t("contacts.duplicates.title"),
               seen: t("contacts.duplicates.seen"),

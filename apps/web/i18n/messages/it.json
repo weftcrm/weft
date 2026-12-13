@@ -808,7 +808,7 @@
   "shell.shortcuts.keys": "Scorciatoie",
   "shell.workspace": "Area di lavoro",
   "shell.command.context": "In questa pagina",
-  "shell.command.identity": "Le azioni usano i tuoi permessi. Questa versione non collega ancora gli assistenti AI.",
+  "shell.command.identity": "Weft controlla i tuoi permessi per ogni azione. Un assistente IA avrebbe gli stessi limiti. Qui non è collegato alcun assistente.",
   "shell.command.contacts": "Digita @ e un nome, un’email o un numero di telefono",
   "shell.command.searching": "Ricerca contatti…",
   "shell.command.unavailable": "Ricerca contatti non disponibile. Riprova.",
@@ -836,5 +836,11 @@
   "contacts.list.move": "Scorri",
   "contacts.list.open": "Apri",
   "contacts.filter.more": "Filtri",
-  "contacts.filter.text": "Nome, email o telefono"
+  "contacts.filter.text": "Nome, email o telefono",
+  "shell.command.registered": "Azione registrata",
+  "contacts.navigate": "In questo contatto",
+  "contacts.history": "Cronologia",
+  "contacts.plan": "Programma",
+  "contacts.notes.short": "Scrivi una nota",
+  "contacts.plugins": "Plugin"
 }

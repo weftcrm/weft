@@ -1114,8 +1114,20 @@ test.describe("contacts in a real browser", () => {
     const slot = page.locator('[data-slot="contact.detail.tab"]');
     await expect(slot.getByRole("heading", { name: "Dai plugin" })).toBeVisible();
 
+    // The launcher opens the real form. A blank draft cannot be posted.
+    const bar = page.getByRole("dialog", { name: "Cerca o salta" });
+    await page.keyboard.press("ControlOrMeta+k");
+    await expect(bar.getByRole("option", { name: "Aggiungi la nota" })).toHaveCount(0);
+    await bar.getByRole("combobox").fill("Nuova nota");
+    await bar.locator("summary").filter({ hasText: "Azioni e permessi" }).click();
+    await expect(bar.getByText("core.contact.note_added@1")).toBeVisible();
+    await bar.getByRole("option", { name: "Nuova nota" }).click();
+    await expect(page.getByLabel("Nuova nota")).toBeFocused();
     await page.getByLabel("Nuova nota").fill("Ha chiesto un preventivo.\nRichiamare lunedì.");
-    await page.getByRole("button", { name: "Aggiungi la nota" }).click();
+    await page.keyboard.press("ControlOrMeta+k");
+    await bar.getByRole("combobox").fill("Aggiungi la nota");
+    await expect(bar.getByRole("option", { name: "Aggiungi la nota" })).toBeVisible();
+    await page.keyboard.press("Enter");
     await expectAt(page, new RegExp(`${CONTACT_PAGE.source}\\?done=noted(#notes)?$`));
     await expect(page.getByText("La nota è stata aggiunta.")).toBeVisible();
     await expect(page.locator(".notes__body")).toHaveText(
@@ -1131,7 +1143,16 @@ test.describe("contacts in a real browser", () => {
       "href",
       anna,
     );
+    await page.keyboard.press("j");
+    await expect(page.getByRole("link", { name: "Anna", exact: true })).toBeFocused();
+    await page.keyboard.press("ControlOrMeta+k");
+    await bar.getByRole("combobox").fill("@Anna");
+    await expect(bar.getByRole("option", { name: "Anna · Milano" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(bar).toBeHidden();
+    await page.keyboard.press("/");
     const filters = page.locator("form.contacts__filters");
+    await expect(filters.getByLabel("Cerca")).toBeFocused();
     await filters.getByLabel("Cerca").fill("nessuno");
     await filters.getByRole("button", { name: "Filtra" }).click();
     await expectAt(page, /\/contacts\?q=nessuno/);
@@ -1158,6 +1179,12 @@ test.describe("contacts in a real browser", () => {
       await lucaPage.goto("/contacts");
       await expect(lucaPage.getByText("Contatti mostrati: 0")).toBeVisible();
       await expect(lucaPage.getByRole("link", { name: "Anna", exact: true })).toHaveCount(0);
+      await lucaPage.keyboard.press("ControlOrMeta+k");
+      const lucaBar = lucaPage.getByRole("dialog", { name: "Cerca o salta" });
+      await lucaBar.getByRole("combobox").fill("@Anna");
+      await expect(lucaBar.getByRole("status")).toHaveText("Nessun risultato.");
+      await expect(lucaBar.getByRole("option")).toHaveCount(0);
+      await lucaPage.keyboard.press("Escape");
       expect((await lucaPage.goto(anna))?.status()).toBe(404);
       expectNoPageErrors(lucaErrors);
     } finally {
@@ -1409,10 +1436,13 @@ test.describe("contacts in a real browser", () => {
     await page.getByRole("link", { name: "Anna", exact: true }).click();
     const anna = new URL(page.url()).pathname;
     const activity = page.getByRole("form", { name: "Programma attività" });
+    await page.keyboard.press("a");
+    await expect(activity.getByLabel("Tipo di attività")).toBeFocused();
     await activity.getByLabel("Tipo di attività").selectOption("call");
     await activity.getByLabel("Titolo").fill("Richiamare Anna");
     await activity.getByLabel("Data e ora").fill("2030-05-08T10:00");
-    await activity.getByRole("button", { name: "Programma attività" }).click();
+    await expect(activity.getByRole("button", { name: "Programma attività" })).toBeEnabled();
+    await activity.getByLabel("Titolo").press("ControlOrMeta+Enter");
     await expectAt(page, /\?done=activity#activities$/);
     const contactActivities = page.getByTestId("contact-activities");
     await expect(contactActivities.locator("time")).toHaveAttribute(

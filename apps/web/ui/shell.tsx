@@ -108,6 +108,7 @@ function shortcutTexts(
     hidden: t("contacts.hidden"),
     about: t("shell.command.help"),
     identity: t("shell.command.identity"),
+    registered: t("shell.command.registered"),
     off: t("shell.shortcuts.off"),
     keys: t("shell.shortcuts.keys"),
     empty: t("shell.command.empty"),

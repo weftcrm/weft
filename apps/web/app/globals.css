@@ -601,6 +601,28 @@ time,
   cursor: not-allowed;
 }
 
+.submit[aria-busy="true"] {
+  position: relative;
+  cursor: progress;
+  opacity: 1;
+}
+.submit[aria-busy="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 12% 2px;
+  height: 2px;
+  background: currentColor;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .submit[aria-busy="true"]::after {
+    animation: posting 0.8s ease-in-out alternate infinite;
+  }
+  @keyframes posting {
+    from {
+      transform: scaleX(0.4);
+    }
+  }
+}
 .button--primary {
   border-color: var(--accent-default);
   background: var(--accent-default);
@@ -847,59 +869,6 @@ input[type="radio"] {
   margin-top: 12px;
 }
 
-.contact {
-  display: grid;
-  gap: 16px;
-}
-
-.contact__details {
-  display: grid;
-  gap: 8px;
-  margin: 0;
-}
-
-.contact__detail {
-  display: grid;
-  grid-template-columns: minmax(8rem, 12rem) 1fr;
-  gap: 16px;
-}
-
-.contact__detail dt {
-  color: var(--text-secondary);
-}
-
-.contact__detail dd {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-
-.notes {
-  display: grid;
-  gap: 12px;
-  margin: 0 0 16px;
-  padding: 0;
-  list-style: none;
-}
-
-.notes__item {
-  padding: 12px 16px;
-  border: 1px solid var(--line-default);
-  border-radius: var(--radius-md);
-}
-
-.notes__meta {
-  margin: 0 0 4px;
-  font-size: var(--type-small-size);
-  line-height: var(--type-small-line);
-  color: var(--text-secondary);
-}
-
-.notes__body {
-  margin: 0;
-  white-space: pre-line;
-  overflow-wrap: anywhere;
-}
-
 .field--wide {
   width: 100%;
 }
@@ -909,8 +878,7 @@ input[type="radio"] {
 }
 
 .slot {
-  border-style: dashed;
-  border-color: var(--line-strong);
+  border-color: var(--line-default);
   min-width: 0;
   overflow: clip;
   overflow-wrap: anywhere;
@@ -943,9 +911,15 @@ input[type="radio"] {
 }
 
 .slot__panel {
-  margin-top: var(--space-3);
+  margin-top: var(--space-4);
+  border-top: 1px solid var(--line-default);
+  padding-top: var(--space-4);
 }
 
+.slot__tab small {
+  font-size: var(--type-small-size);
+  color: var(--text-secondary);
+}
 .slot__tab > bdi,
 .slot__blocks {
   overflow: clip;
@@ -1602,11 +1576,6 @@ input[type="radio"] {
   .list__detail {
     font-size: var(--type-small-size);
     line-height: var(--type-small-line);
-  }
-
-  .contact__detail {
-    grid-template-columns: 1fr;
-    gap: 0;
   }
 
   .preview__frame {

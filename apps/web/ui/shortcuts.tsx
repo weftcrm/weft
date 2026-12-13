@@ -43,6 +43,7 @@ export interface ShortcutTexts {
   readonly unavailable: string;
   readonly hidden: string;
   readonly identity: string;
+  readonly registered: string;
   readonly about: string;
   readonly off: string;
   readonly keys: string;
@@ -218,7 +219,8 @@ export function Shortcuts({
         const form = event.target.closest<HTMLFormElement>("form[data-quick-submit]");
         if (form) {
           event.preventDefault();
-          if (!event.repeat) form.requestSubmit();
+          const submit = form.querySelector<HTMLButtonElement>('button[type="submit"]:enabled');
+          if (!event.repeat && submit) form.requestSubmit(submit);
           return;
         }
       }
@@ -307,7 +309,7 @@ export function Shortcuts({
       setActive((index) => (found.length === 0 ? 0 : (index - 1 + found.length) % found.length));
     } else if (event.key === "Enter") {
       const command = found[active];
-      if (command !== undefined) {
+      if (command !== undefined && !event.repeat) {
         event.preventDefault();
         go(command);
       }
@@ -350,7 +352,14 @@ export function Shortcuts({
           <kbd>?</kbd>
         </span>
       </button>
-      <dialog ref={bar} className="dialog command" aria-label={texts.search} onClose={reset}>
+      <dialog
+        ref={bar}
+        className="dialog command"
+        aria-label={texts.search}
+        onClose={() => {
+          if (!bar.current?.open && !help.current?.open) reset();
+        }}
+      >
         <div className="command__head">
           <Icon name="command" size={22} />
           <input
@@ -435,6 +444,11 @@ export function Shortcuts({
                 {texts.about}
               </summary>
               <p>{texts.identity}</p>
+              {current && "reference" in current && current.reference ? (
+                <p>
+                  {texts.registered} <code>{current.reference}</code>
+                </p>
+              ) : null}
             </details>
           ) : null}
         </div>

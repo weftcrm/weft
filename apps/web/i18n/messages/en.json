@@ -808,7 +808,7 @@
   "shell.shortcuts.keys": "Shortcuts",
   "shell.workspace": "Workspace",
   "shell.command.context": "On this page",
-  "shell.command.identity": "Actions use your permissions. AI assistants are not connected in this version.",
+  "shell.command.identity": "Weft checks each action against your permissions. An AI assistant would have the same limits. No assistant is connected here.",
   "shell.command.contacts": "Type @ and a name, email or phone number",
   "shell.command.searching": "Finding contacts…",
   "shell.command.unavailable": "Could not search contacts. Try again.",
@@ -836,5 +836,11 @@
   "contacts.list.move": "Move",
   "contacts.list.open": "Open",
   "contacts.filter.more": "Filters",
-  "contacts.filter.text": "Name, email or phone"
+  "contacts.filter.text": "Name, email or phone",
+  "shell.command.registered": "Registered action",
+  "contacts.navigate": "On this contact",
+  "contacts.history": "History",
+  "contacts.plan": "Plan",
+  "contacts.notes.short": "Write a note",
+  "contacts.plugins": "Plugins"
 }

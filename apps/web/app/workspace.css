@@ -218,7 +218,7 @@
   color: var(--text-secondary);
   font-size: var(--type-small-size);
 }
-:where(.timeline) time strong {
+.timeline :where(time) strong {
   font-size: var(--type-heading-size);
   color: var(--text-primary);
 }

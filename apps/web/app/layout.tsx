@@ -4,6 +4,7 @@ import "./tokens-system.css";
 import "./fonts.css";
 import "./globals.css";
 import "./workspace.css";
+import "./record.css";
 import { randomUUID } from "node:crypto";
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
