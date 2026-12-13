@@ -167,7 +167,7 @@ export default async function StatusPage() {
   const check = await checkDatabase();
   if (check.state !== "ready") {
     return (
-      <main>
+      <main className="room service-status">
         <h1>{t("status.title")}</h1>
         <p>{t(MESSAGES[check.state])}</p>
       </main>
@@ -176,7 +176,7 @@ export default async function StatusPage() {
   const { status, installation, ping } = check;
   const migrations = { applied: status.migrations.applied, total: status.migrations.total };
   return (
-    <main>
+    <main className="room service-status">
       <h1>{t("status.title")}</h1>
       <dl>
         <dt>{t("status.database")}</dt>

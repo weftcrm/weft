@@ -84,6 +84,7 @@ export default async function AppearancePage({
       )}
       {appearance.canChangeTheme ? (
         <ThemeEditor
+          key={appearance.themeRevision ?? "default"}
           current={appearance.theme}
           initialMode={appearance.mode}
           reference={COMPANY_THEME_CHANGED_REF}

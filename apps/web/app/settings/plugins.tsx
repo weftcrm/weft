@@ -87,12 +87,12 @@ export function PluginsSection({
         {t("settings.plugins.heading")}
       </h2>
       {barrier === "barrier_ready" ? null : (
-        <p className="room__text" data-code={barrier}>
+        <p className="room__text plugin-status" data-code={barrier}>
           {t(`settings.plugins.${barrier}`)}
         </p>
       )}
       {feedback === undefined ? null : done.includes(feedback) ? (
-        <p className="room__text" role="status">
+        <p className="form__notice" role="status">
           {t(`settings.plugins.answer.${feedback}`)}
         </p>
       ) : (
@@ -107,7 +107,13 @@ export function PluginsSection({
         <input type="hidden" name="operation" value="install" />
         <label>
           {t("settings.plugins.manifest")}
-          <input type="file" name="manifest" accept=".json,application/json" required />
+          <input
+            className="field__input"
+            type="file"
+            name="manifest"
+            accept=".json,application/json"
+            required
+          />
         </label>
         <button type="submit" className="button">
           {t("settings.plugins.install")}

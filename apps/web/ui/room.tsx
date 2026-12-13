@@ -23,6 +23,7 @@ export function Room({
     | "entry"
     | "directory"
     | "record"
+    | "records"
     | "agenda"
     | "home"
     | "settings"

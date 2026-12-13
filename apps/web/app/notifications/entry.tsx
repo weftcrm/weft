@@ -9,6 +9,7 @@
 // contact, in one minute) are numbered among themselves: "1 of 2 alike".
 import type { NotificationEntry } from "@weft/core";
 import type { Translate } from "../../i18n/translate";
+import { Avatar } from "../../ui/avatar";
 import { markReadAction, openAction } from "./actions";
 
 /** What a row shows, and the name its actions get from it. */
@@ -43,7 +44,7 @@ export function NotificationList({
   const names = rows.map((entry) => partsOf(entry, t, when).name);
   const seen = new Map<string, number>();
   return (
-    <ul className="notifications">
+    <ul className="notifications" data-rows="">
       {rows.map((entry, index) => {
         const name = names[index] ?? "";
         const count = names.filter((other) => other === name).length;
@@ -85,29 +86,32 @@ export function NotificationItem({
   const named = <span className="shell__hidden">{`${name}${place}`}</span>;
   return (
     <li className={entry.read ? "notification" : "notification notification--unread"}>
-      {entry.read ? null : <span className="notification__new">{t("notifications.new")}</span>}
-      <p className="notification__text">{text}</p>
-      <p className="notification__contact">{contact}</p>
-      <p className="notification__meta">
-        <time dateTime={entry.createdAt}>{time}</time>
-      </p>
-      <div className="form form--inline">
-        <form action={openAction}>
-          <input type="hidden" name="id" value={entry.id} />
-          <button className="button button--primary" type="submit">
-            {t("notifications.open")}
-            {named}
-          </button>
-        </form>
-        {!markRead || entry.read ? null : (
-          <form action={markReadAction}>
+      <Avatar name={entry.actorName} />
+      <div>
+        {entry.read ? null : <span className="notification__new">{t("notifications.new")}</span>}
+        <p className="notification__text">{text}</p>
+        <p className="notification__contact">{contact}</p>
+        <p className="notification__meta">
+          <time dateTime={entry.createdAt}>{time}</time>
+        </p>
+        <div className="form form--inline">
+          <form action={openAction}>
             <input type="hidden" name="id" value={entry.id} />
-            <button className="button" type="submit">
-              {t("notifications.markRead")}
+            <button className="button button--primary" type="submit" data-row="">
+              {t("notifications.open")}
               {named}
             </button>
           </form>
-        )}
+          {!markRead || entry.read ? null : (
+            <form action={markReadAction}>
+              <input type="hidden" name="id" value={entry.id} />
+              <button className="button" type="submit">
+                {t("notifications.markRead")}
+                {named}
+              </button>
+            </form>
+          )}
+        </div>
       </div>
     </li>
   );

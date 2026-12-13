@@ -211,6 +211,7 @@ export function ThemeEditor({
   const [screen, setScreen] = useState<PreviewScreen>("contacts");
   const [colourOpen, setColourOpen] = useState(false);
   const confirm = useRef<HTMLDialogElement>(null);
+  const colourField = useRef<HTMLInputElement>(null);
   const id = useId();
 
   const check = useMemo(
@@ -370,6 +371,7 @@ export function ThemeEditor({
                 {t("appearance.colour.hex")}
               </label>
               <input
+                ref={colourField}
                 id={`${id}-hex`}
                 className="field__input"
                 type="text"
@@ -435,9 +437,11 @@ export function ThemeEditor({
                     key={`${proposal.shade}-${proposal.label}`}
                     type="button"
                     className="button"
-                    onClick={() =>
-                      change({ accent: proposal.shade, label: labelKey(proposal.label) })
-                    }
+                    onClick={() => {
+                      change({ accent: proposal.shade, label: labelKey(proposal.label) });
+                      // The suggestion disappears, so keep focus in the colour controls.
+                      colourField.current?.focus();
+                    }}
                   >
                     <span
                       className="theme__dot"
@@ -559,7 +563,11 @@ export function ThemeEditor({
           >
             {t("appearance.apply")}
           </button>
-          <a className="theme__jump" href="#theme-preview">
+          <a
+            className="theme__jump"
+            href="#theme-preview"
+            aria-label={t("appearance.preview.jump")}
+          >
             {t("appearance.preview.jump")}
             <Icon name="chevron-down" size={15} />
           </a>
@@ -641,7 +649,11 @@ export function ThemeEditor({
                 total,
               })}
         </p>
-        <a className="theme__jump" href="#theme-controls">
+        <a
+          className="theme__jump"
+          href="#theme-controls"
+          aria-label={t("appearance.preview.controls")}
+        >
           <Icon name="arrow-left" size={15} />
           {t("appearance.preview.controls")}
         </a>

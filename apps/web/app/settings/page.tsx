@@ -24,7 +24,9 @@ import { LOCALES } from "../../i18n/locale";
 import { requestLocale } from "../../i18n/request";
 import { type MessageKey, type Translate, translator } from "../../i18n/translate";
 import { ENROLMENT_PATH, visitorOf } from "../../lib/access";
+import { PREFERENCES_ANCHOR } from "../../lib/appearance";
 import { isOwner, lockoutOverview } from "../../lib/auth";
+import { STATUSES_ANCHOR } from "../../lib/contact-statuses";
 import {
   CHANGE_PASSWORD_ERRORS,
   errorKey,
@@ -47,6 +49,7 @@ import { changeOwnPasswordAction, changeThresholdsAction, unlockAction } from ".
 import { DiskSection, readDiskFor } from "./disk";
 import { PluginsSection, readPluginsFor } from "./plugins";
 import { PreferencesSection } from "./preferences";
+import { SectionIndex, type SettingsLink } from "./section-index";
 import { readStatusesFor, StatusesSection } from "./statuses";
 import { readTeamFor, TeamSection } from "./team";
 
@@ -260,83 +263,132 @@ export default async function SettingsPage({
     },
     { component: "button", label: "settings.language.save", variant: "primary", submit: true },
   ];
+  const personal: SettingsLink[] = [
+    { href: "#settings-language", label: t("settings.language.heading"), icon: "message" },
+  ];
+  if (appearance)
+    personal.push({
+      href: `#${PREFERENCES_ANCHOR}`,
+      label: t("settings.preferences.heading"),
+      icon: "palette",
+    });
+  if (full)
+    personal.push({
+      href: "#settings-password",
+      label: t("settings.password.heading"),
+      icon: "lock",
+    });
+  const company: SettingsLink[] = [];
+  if (team) company.push({ href: "#team", label: t("settings.team.heading"), icon: "users" });
+  if (plugins)
+    company.push({
+      href: "#settings-plugins",
+      label: t("settings.plugins.heading"),
+      icon: "package",
+    });
+  if (overview)
+    company.push({ href: "#settings-lockout", label: t("settings.lockout.heading"), icon: "lock" });
+  if (disk)
+    company.push({ href: "#settings-disk", label: t("settings.disk.heading"), icon: "grid" });
+  const records: SettingsLink[] = [];
+  if (custom)
+    records.push(
+      { href: "#contact-custom-settings", label: t("custom.settings.heading"), icon: "sliders" },
+      { href: "#contact-index-settings", label: t("custom.index.heading"), icon: "search" },
+    );
+  if (statuses)
+    records.push({
+      href: `#${STATUSES_ANCHOR}`,
+      label: t("settings.statuses.heading"),
+      icon: "tag",
+    });
+  records.push({ href: "/records", label: t("records.title"), icon: "arrow-right" });
   return (
-    <Room title={t("settings.title")} intro={t("settings.intro")}>
-      <section className="room__section" aria-labelledby="settings-language">
-        <h2 className="room__heading" id="settings-language">
-          {t("settings.language.heading")}
-        </h2>
-        <form className="form" action={setLocale}>
-          <Blocks t={t} blocks={language} />
-        </form>
-      </section>
-      {appearance === undefined ? null : (
-        <PreferencesSection t={t} appearance={appearance} answer={query.preferences} />
-      )}
-      {person === undefined ? null : (
-        <p>
-          <a href="/records">{t("records.title")}</a>
-        </p>
-      )}
-      {full ? (
-        secondFactor ? (
-          <PasswordSection t={t} query={query} />
-        ) : (
-          <PasswordHint t={t} />
-        )
-      ) : null}
-      {plugins === null ? null : (
-        <PluginsSection
-          t={t}
-          locale={locale}
-          plugins={plugins.plugins}
-          failures={plugins.failures}
-          barrier={plugins.barrier}
-          answer={query.pluginAnswer}
-          issue={query.pluginIssue}
-        />
-      )}
-      {overview === undefined ? null : (
-        <LockoutSection
-          t={t}
-          query={query}
-          settings={overview.settings}
-          locked={overview.locked}
-          locale={locale}
-        />
-      )}
-      {disk === undefined ? null : (
-        <DiskSection t={t} view={disk} answer={query.disk} locale={locale} />
-      )}
-      {custom === null ? null : (
-        <>
-          <CustomFieldSettings t={t} view={custom} answer={query.customDefinition} />
-          <ContactIndexSettings t={t} view={custom} answer={query.customIndex} />
-        </>
-      )}
-      {statuses === undefined ? null : (
-        <StatusesSection t={t} statuses={statuses} answer={query.statuses} />
-      )}
-      {history === null || historyId === null ? null : (
-        <HistorySection
-          t={t}
-          locale={locale}
-          kind="contact_status"
-          id={historyId}
-          history={history}
-          answer={query.historyAnswer}
-        />
-      )}
-      {team === undefined ? null : (
-        <TeamSection
-          t={t}
-          me={person?.id ?? ""}
-          team={team}
-          audit={audit}
-          done={errorKey(TEAM_DONE, query.done)}
-          error={errorKey(TEAM_ERRORS, query.error)}
-        />
-      )}
+    <Room variant="settings" title={t("settings.title")} intro={t("settings.intro")}>
+      <div className={person ? "settings" : "settings settings--public"}>
+        {person ? (
+          <SectionIndex
+            label={t("settings.index")}
+            groups={[
+              { label: t("settings.account"), links: personal },
+              { label: t("settings.company"), links: company },
+              { label: t("settings.data"), links: records },
+            ]}
+          />
+        ) : null}
+        <div className="settings__body">
+          <section className="room__section" aria-labelledby="settings-language">
+            <h2 className="room__heading" id="settings-language">
+              {t("settings.language.heading")}
+            </h2>
+            <form className="form" action={setLocale}>
+              <Blocks t={t} blocks={language} />
+            </form>
+          </section>
+          {appearance === undefined ? null : (
+            <PreferencesSection t={t} appearance={appearance} answer={query.preferences} />
+          )}
+          {full ? (
+            secondFactor ? (
+              <PasswordSection t={t} query={query} />
+            ) : (
+              <PasswordHint t={t} />
+            )
+          ) : null}
+          {team === undefined ? null : (
+            <TeamSection
+              t={t}
+              me={person?.id ?? ""}
+              team={team}
+              audit={audit}
+              done={errorKey(TEAM_DONE, query.done)}
+              error={errorKey(TEAM_ERRORS, query.error)}
+            />
+          )}
+          {plugins === null ? null : (
+            <PluginsSection
+              t={t}
+              locale={locale}
+              plugins={plugins.plugins}
+              failures={plugins.failures}
+              barrier={plugins.barrier}
+              answer={query.pluginAnswer}
+              issue={query.pluginIssue}
+            />
+          )}
+          {overview === undefined ? null : (
+            <LockoutSection
+              t={t}
+              query={query}
+              settings={overview.settings}
+              locked={overview.locked}
+              locale={locale}
+            />
+          )}
+          {disk === undefined ? null : (
+            <DiskSection t={t} view={disk} answer={query.disk} locale={locale} />
+          )}
+          {custom === null ? null : (
+            <>
+              <CustomFieldSettings t={t} view={custom} answer={query.customDefinition} />
+              <ContactIndexSettings t={t} view={custom} answer={query.customIndex} />
+            </>
+          )}
+          {statuses === undefined ? null : (
+            <StatusesSection t={t} statuses={statuses} answer={query.statuses} />
+          )}
+          {history === null || historyId === null ? null : (
+            <HistorySection
+              t={t}
+              locale={locale}
+              kind="contact_status"
+              id={historyId}
+              history={history}
+              answer={query.historyAnswer}
+            />
+          )}
+        </div>
+      </div>
     </Room>
   );
 }

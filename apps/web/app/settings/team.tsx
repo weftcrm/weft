@@ -35,7 +35,9 @@ import { instanceCompanyId } from "../../lib/company";
 import { businessPool } from "../../lib/database";
 import type { TeamDone, TeamError } from "../../lib/forms";
 import { PASSWORD_LENGTH } from "../../lib/password";
+import { Avatar } from "../../ui/avatar";
 import { FormError, Input } from "../../ui/input";
+import { command } from "../../ui/page-commands";
 import {
   addPerson,
   addSite,
@@ -311,7 +313,11 @@ export function TeamSection({
         </ul>
       )}
       {canAddSite ? (
-        <form className="form" action={addSite}>
+        <form
+          className="form form--inline team__add-site"
+          action={addSite}
+          {...command("site", t("settings.team.site.add"), "L")}
+        >
           <Input name="name" label={t("settings.team.site.name")} autoComplete="off" />
           <button type="submit" className="button">
             {t("settings.team.site.add")}
@@ -327,6 +333,7 @@ export function TeamSection({
           {members.map((member) => (
             <li className="team__person" key={member.id} data-person={member.id}>
               <p className="team__name">
+                <Avatar name={member.name} />
                 <strong>{member.name ?? hidden}</strong>
                 {member.email === null ? null : <span>{` · ${member.email}`}</span>}
               </p>
@@ -405,7 +412,11 @@ export function TeamSection({
         <>
           <h3 className="team__heading">{t("settings.team.person.new")}</h3>
           <p className="room__text">{t("settings.team.person.hint")}</p>
-          <form className="form" action={addPerson}>
+          <form
+            className="form team__add-person"
+            action={addPerson}
+            {...command("team", t("settings.team.person.add"), "P")}
+          >
             <Input name="name" label={t("settings.team.person.name")} autoComplete="off" />
             <Input
               name="email"

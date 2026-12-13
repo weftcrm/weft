@@ -2842,6 +2842,29 @@ test.describe("appearance in a real browser", () => {
           `contacts at 390 px (${mode})`,
         ).toBeLessThanOrEqual(390);
         await expectAccessible(page, `contacts at 390 px (${mode})`);
+        const filters = page.getByRole("button", { name: "Filtri", exact: true });
+        await expect(filters).toHaveAttribute("aria-expanded", "false");
+        await filters.click();
+        await expect(page.locator("#contact-filters")).toBeVisible();
+        await expectAccessible(page, `expanded filters (${mode})`);
+        await page.setViewportSize({ width: 360, height: 800 });
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        for (const path of [
+          "/",
+          "/contacts",
+          "/agenda",
+          "/settings",
+          "/notifications",
+          "/settings/appearance",
+          "/vendite",
+        ]) {
+          await page.goto(path);
+          await expectAccessible(page, `${path} at 360 px (${mode})`);
+          expect(
+            await page.evaluate(() => document.documentElement.scrollWidth),
+            `${path} at 360 px (${mode})`,
+          ).toBeLessThanOrEqual(360);
+        }
         await page.setViewportSize({ width: 1280, height: 800 });
       }
     } finally {

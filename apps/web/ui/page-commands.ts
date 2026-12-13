@@ -24,7 +24,8 @@ const icons = {
   site: "building",
   preferences: "sliders",
   read: "check",
-  filters: "filter",
+  plugin: "package",
+  define: "grid",
 } as const satisfies Record<string, IconName>;
 
 type PageAction = keyof typeof icons;

@@ -848,5 +848,15 @@
   "appearance.preview.current": "Vedi tema salvato",
   "appearance.preview.draft": "Vedi bozza",
   "appearance.preview.jump": "Vai all’anteprima",
-  "appearance.preview.controls": "Torna ai controlli del tema"
+  "appearance.preview.controls": "Torna ai controlli del tema",
+  "settings.index": "Vai a un’impostazione",
+  "settings.account": "Il tuo account",
+  "settings.company": "Azienda",
+  "settings.data": "Record e campi",
+  "notifications.empty.hint": "Qui trovi i compiti assegnati a te se hai attivato le notifiche nell’app.",
+  "vendite.plugin": "Plugin di Weft",
+  "vendite.installed": "Plugin installato",
+  "vendite.unavailable": "Plugin non disponibile",
+  "records.types.empty": "Nessun tipo di record da mostrare",
+  "records.types.hint": "Scegli un nome e adatta lo schema di esempio ai campi che ti servono."
 }

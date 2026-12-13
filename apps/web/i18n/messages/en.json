@@ -848,5 +848,15 @@
   "appearance.preview.current": "Show saved theme",
   "appearance.preview.draft": "Show draft",
   "appearance.preview.jump": "Go to preview",
-  "appearance.preview.controls": "Back to theme controls"
+  "appearance.preview.controls": "Back to theme controls",
+  "settings.index": "Jump to a setting",
+  "settings.account": "Your account",
+  "settings.company": "Company",
+  "settings.data": "Records and fields",
+  "notifications.empty.hint": "Tasks assigned to you appear here when in-app notifications are on.",
+  "vendite.plugin": "Weft plugin",
+  "vendite.installed": "Plugin installed",
+  "vendite.unavailable": "Plugin unavailable",
+  "records.types.empty": "No record types to show",
+  "records.types.hint": "Give the type a name and adapt the example schema to the fields you need."
 }

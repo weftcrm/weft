@@ -14,7 +14,9 @@ import { requestLocale } from "../../i18n/request";
 import { type Translate, translator } from "../../i18n/translate";
 import { errorKey } from "../../lib/forms";
 import { historyContext, historyFor } from "../../lib/history";
+import { Icon } from "../../ui/icon";
 import { Input } from "../../ui/input";
+import { command } from "../../ui/page-commands";
 import { Room } from "../../ui/room";
 import { viewer } from "../contacts/read";
 import { HistorySection } from "../history/section";
@@ -76,7 +78,9 @@ function Command({
   type,
   record,
   children,
+  label,
 }: {
+  label?: string;
   operation: string;
   target?: string;
   type?: string;
@@ -84,7 +88,11 @@ function Command({
   children: ReactNode;
 }) {
   return (
-    <form className="form" action={saveRecordAction}>
+    <form
+      className="form"
+      action={saveRecordAction}
+      {...(label ? command("define", label, "D") : {})}
+    >
       <input type="hidden" name="operation" value={operation} />
       {target === undefined ? null : <input type="hidden" name="target" value={target} />}
       {type === undefined ? null : <input type="hidden" name="type" value={type} />}
@@ -100,8 +108,8 @@ function TypeForms({ t, catalog }: { t: Translate; catalog: RecordTypesView }) {
   if (selected === null) {
     return (
       <section className="room__section">
-        <h2>{t("records.define")}</h2>
-        <Command operation="define">
+        <h2 className="room__heading">{t("records.define")}</h2>
+        <Command operation="define" label={t("records.define")}>
           <Input name="name" label={t("records.name")} required autoComplete="off" />
           <JsonInput
             name="schema"
@@ -118,8 +126,13 @@ function TypeForms({ t, catalog }: { t: Translate; catalog: RecordTypesView }) {
   const latest = selected.versions[0];
   return latest === undefined ? null : (
     <section className="room__section">
-      <h2>{t("records.publish")}</h2>
-      <Command operation="publish" target={selected.id} type={selected.id}>
+      <h2 className="room__heading">{t("records.publish")}</h2>
+      <Command
+        operation="publish"
+        label={t("records.publish")}
+        target={selected.id}
+        type={selected.id}
+      >
         <JsonInput
           name="schema"
           label={t("records.nextSchema")}
@@ -171,7 +184,7 @@ function RecordPanel({
       ) : null}
       {item.links.length > 0 ? (
         <>
-          <h2>{t("records.links")}</h2>
+          <h2 className="room__heading">{t("records.links")}</h2>
           <ul>
             {item.links.map((id) => (
               <li key={id}>
@@ -252,31 +265,57 @@ export default async function RecordsRoom({ searchParams }: { searchParams: Prom
   );
   return (
     <Room
+      variant="records"
+      before={
+        item === null && chosen === null ? (
+          <a className="back" href="/settings">
+            <Icon name="arrow-left" size={15} />
+            {t("appearance.back")}
+          </a>
+        ) : null
+      }
       title={item !== null ? t("records.record") : (chosen?.name ?? t("records.title"))}
       intro={item === null ? t("records.intro") : t("records.pinned", { number: item.version })}
     >
       {answer === undefined ? null : (
-        <p role={answer === "saved" ? "status" : "alert"}>{t(`records.answer.${answer}`)}</p>
+        <p
+          className={answer === "saved" ? "form__notice" : "form__error"}
+          role={answer === "saved" ? "status" : "alert"}
+        >
+          {t(`records.answer.${answer}`)}
+        </p>
       )}
       {item !== null ? (
         <RecordPanel t={t} item={item} limits={catalog.limits} />
       ) : (
-        <>
+        <div className={catalog.manage ? "records records--manage" : "records"}>
           {chosen === null ? (
-            <ul>
-              {catalog.types.map(({ id, name }) => (
-                <li key={id}>
-                  <Link href={`/records?type=${id}`}>{name}</Link>
-                </li>
-              ))}
-            </ul>
+            catalog.types.length === 0 ? (
+              <div className="empty">
+                <Icon name="grid" size={28} />
+                <strong>{t("records.types.empty")}</strong>
+                {catalog.manage ? <p>{t("records.types.hint")}</p> : null}
+              </div>
+            ) : (
+              <ul className="record-list" data-rows="">
+                {catalog.types.map(({ id, name }) => (
+                  <li key={id}>
+                    <Link data-row="" href={`/records?type=${id}`}>
+                      <Icon name="grid" size={16} />
+                      {name}
+                      <Icon name="chevron-right" size={15} />
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )
           ) : (
             <section className="room__section">
               <Link href="/records">{t("records.title")}</Link>
               {chosen.active ? (
                 <>
-                  <h2>{t("records.versions")}</h2>
-                  <ul>
+                  <h2 className="room__heading">{t("records.versions")}</h2>
+                  <ul className="record-versions">
                     {chosen.versions.map((v) => (
                       <li key={v.id}>
                         <Link
@@ -294,12 +333,16 @@ export default async function RecordsRoom({ searchParams }: { searchParams: Prom
                         <summary>{t("records.schema")}</summary>
                         <pre>{version.schema}</pre>
                       </details>
-                      <h2>{t("records.rows", { number: version.number })}</h2>
+                      <h2 className="room__heading">
+                        {t("records.rows", { number: version.number })}
+                      </h2>
                       {page?.ids.length ? (
-                        <ul>
+                        <ul className="record-list" data-rows="">
                           {page.ids.map((id) => (
                             <li key={id}>
-                              <Link href={`/records?record=${id}`}>{id}</Link>
+                              <Link data-row="" href={`/records?record=${id}`}>
+                                {id}
+                              </Link>
                             </li>
                           ))}
                         </ul>
@@ -318,7 +361,7 @@ export default async function RecordsRoom({ searchParams }: { searchParams: Prom
                           <input type="hidden" name="versionId" value={version.id} />
                           <label>
                             {t("records.site")}{" "}
-                            <select name="siteId" required>
+                            <select className="field__input" name="siteId" required>
                               {chosen.sites.map(({ id, name }) => (
                                 <option value={id} key={id}>
                                   {name}
@@ -345,7 +388,7 @@ export default async function RecordsRoom({ searchParams }: { searchParams: Prom
             </section>
           )}
           <TypeForms t={t} catalog={catalog} />
-        </>
+        </div>
       )}
       {anchor !== undefined && history !== null ? (
         <HistorySection

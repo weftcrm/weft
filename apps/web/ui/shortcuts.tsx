@@ -263,16 +263,14 @@ export function Shortcuts({
       }
       if (key === "j" || key === "k") {
         const rows = [
-          ...document.querySelectorAll<HTMLAnchorElement>(
-            "[data-rows] a[data-row], [data-rows] a.list__title",
+          ...document.querySelectorAll<HTMLElement>(
+            "[data-rows] [data-row], [data-rows] a.list__title",
           ),
         ];
         if (!rows.length) return;
         event.preventDefault();
         const index =
-          document.activeElement instanceof HTMLAnchorElement
-            ? rows.indexOf(document.activeElement)
-            : -1;
+          document.activeElement instanceof HTMLElement ? rows.indexOf(document.activeElement) : -1;
         const next =
           index === -1
             ? key === "j"
