@@ -49,6 +49,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
           locale={locale}
           bell={bell}
           appearance={appearance}
+          signedIn={read.state === "person" || bell !== undefined}
           extra={extra}
         >
           {children}

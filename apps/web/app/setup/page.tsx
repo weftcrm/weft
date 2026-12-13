@@ -39,7 +39,7 @@ export default async function SetupPage({
   const t = translator(await requestLocale());
   const error = errorKey(SETUP_ERRORS, (await searchParams).error);
   return (
-    <Room title={t("setup.title")} intro={t("setup.intro")}>
+    <Room variant="entry" title={t("setup.title")} intro={t("setup.intro")}>
       <form className="form" action={setUpOwner}>
         <FormError
           text={error === undefined ? undefined : t(`setup.error.${error}`, PASSWORD_LENGTH)}

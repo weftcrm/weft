@@ -21,7 +21,7 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function ResetPasswordPage() {
   const t = translator(await requestLocale());
   return (
-    <Room title={t("resetPassword.title")} intro={t("resetPassword.intro")}>
+    <Room variant="entry" title={t("resetPassword.title")} intro={t("resetPassword.intro")}>
       <ResetPasswordForm
         forgotPath={FORGOT_PASSWORD_PATH}
         texts={{

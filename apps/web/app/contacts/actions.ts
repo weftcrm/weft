@@ -28,6 +28,7 @@ import {
   createContactFileCapability,
   mergeContacts,
   type PersonActor,
+  readContactPage,
   readContactSites,
   removeContactFile,
   revokeContactFileCapability,
@@ -50,6 +51,7 @@ import {
   type DuplicateWarning,
   duplicateWarning,
   NEW_CONTACT_PATH,
+  readContactFilters,
   readContactForm,
   readDuplicateProbe,
   readMergeForm,
@@ -396,4 +398,22 @@ export async function revokeFileCapabilityAction(form: FormData): Promise<void> 
     error = contactFileError(caught);
   }
   return backToContact(contact, error === undefined ? { done: "revoked" } : { error }, "files");
+}
+
+/** The palette uses the same scoped search as the list. Only send what a result draws. */
+export async function findContactsAction(query: string) {
+  const who = await caller();
+  if (!who || typeof query !== "string") return null;
+  const { filters } = readContactFilters({ q: query }, who.actor.id);
+  if (!filters.search) return [];
+  try {
+    const page = await readContactPage(who.pool, who.companyId, who.actor, {
+      ...filters,
+      limit: 8,
+    });
+    return page.rows.map(({ id, name, siteName }) => ({ href: contactPath(id), name, siteName }));
+  } catch (error) {
+    logEvent("contacts.unavailable", error);
+    return null;
+  }
 }

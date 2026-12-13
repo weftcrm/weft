@@ -30,7 +30,11 @@ export default async function FileDownloadPage({
   const t = translator(await requestLocale());
   const query = (await searchParams) ?? {};
   return (
-    <Room title={t("contacts.files.download.title")} intro={t("contacts.files.download.intro")}>
+    <Room
+      variant="entry"
+      title={t("contacts.files.download.title")}
+      intro={t("contacts.files.download.intro")}
+    >
       <DownloadForm
         contact={one(query.contact)}
         file={one(query.file)}
