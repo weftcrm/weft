@@ -14,43 +14,26 @@ export function dayTitle(day: string, locale: string) {
   }).format(new Date(day));
 }
 
-/** The selected day as the page writes it, beside the date control. */
-export function dayField(day: string, locale: string) {
-  return new Intl.DateTimeFormat(locale, {
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-    timeZone: "UTC",
-  }).format(new Date(day));
-}
-
-/** A date control whose visible day follows the page locale. The value stays ISO. */
+/** A native date control. The browser shows each change. The value stays ISO. */
 export function DayField({ day, locale, label }: { day: string; locale: string; label: string }) {
   const id = useId();
-  const written = dayField(day, locale);
   return (
     <div className="field agenda__day">
       <label className="field__label" htmlFor={id}>
         {label}
       </label>
-      <div className="agenda__day-control">
-        <input
-          id={id}
-          name="day"
-          type="date"
-          className="field__input"
-          lang={locale}
-          autoComplete="off"
-          defaultValue={day}
-          min="1900-01-01"
-          max="9998-12-31"
-          required
-          aria-label={`${label}, ${written}`}
-        />
-        <span className="agenda__day-face" aria-hidden="true">
-          {written}
-        </span>
-      </div>
+      <input
+        id={id}
+        name="day"
+        type="date"
+        className="field__input"
+        lang={locale}
+        autoComplete="off"
+        defaultValue={day}
+        min="1900-01-01"
+        max="9998-12-31"
+        required
+      />
     </div>
   );
 }

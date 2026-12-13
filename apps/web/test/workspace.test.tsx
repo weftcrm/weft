@@ -1,25 +1,30 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { readFileSync } from "node:fs";
 import type { Activity, ContactRow } from "@weft/core";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { translator } from "../i18n/translate";
 import { ActivityList } from "../ui/activity-list";
-import { DayField, DayScale, dayField, Week, weekOf } from "../ui/day";
+import { DayField, DayScale, Week, weekOf } from "../ui/day";
 import { AddContact, Directory } from "../ui/directory";
 
 const t = translator("en");
 
 describe("the selected agenda day", () => {
-  it("writes the day in the page locale and keeps the submitted value as an ISO date", () => {
-    expect(dayField("2026-12-13", "it")).toBe("13 dicembre 2026");
-    expect(dayField("2026-12-13", "en")).toBe("December 13, 2026");
+  it("shows the native date value in the page language", () => {
     const html = renderToStaticMarkup(<DayField day="2026-12-13" locale="it" label="Giorno" />);
-    expect(html).toContain("13 dicembre 2026");
     expect(html).toContain('type="date"');
     expect(html).toContain('name="day"');
+    expect(html).toContain('class="field__input"');
     expect(html).toContain('value="2026-12-13"');
     expect(html).toContain('lang="it"');
+    expect(html).toContain(">Giorno<");
+    expect(html).not.toContain("agenda__day-face");
     expect(html).not.toContain("12/13/2026");
+    const css = readFileSync(new URL("../app/workspace.css", import.meta.url), "utf8");
+    expect(css).not.toContain("agenda__day-face");
+    expect(css).not.toContain("agenda__day-control");
+    expect(css).not.toContain("caret-color: transparent");
   });
 });
 
