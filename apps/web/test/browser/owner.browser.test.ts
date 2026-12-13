@@ -2070,6 +2070,19 @@ test.describe("contacts in a real browser", () => {
       await expect(choices.getByLabel("Mostra nella campanella")).toBeChecked();
       await expect(choices.getByLabel("Inviami un'email")).not.toBeChecked();
 
+      // An empty bell distinguishes silence from a disabled channel. The
+      // link to choices moves focus, without changing either preference.
+      const list = lucaPage.getByRole("region", { name: "Le tue notifiche" });
+      await expect(list.getByRole("link", { name: "Apri l’agenda" })).toBeVisible();
+      await choices.getByLabel("Mostra nella campanella").uncheck();
+      await choices.getByRole("button", { name: "Salva le preferenze" }).click();
+      await expect(list).toContainText("La campanella è disattivata");
+      await list.getByRole("link", { name: "Modifica preferenze" }).click();
+      await expect(choices.getByRole("heading")).toBeFocused();
+      await choices.getByLabel("Mostra nella campanella").check();
+      await choices.getByRole("button", { name: "Salva le preferenze" }).click();
+      await expect(list.getByRole("link", { name: "Apri l’agenda" })).toBeVisible();
+
       const page = await marco.newPage();
       const assign = async (title: string) => {
         await page.goto("/contacts");
@@ -2094,7 +2107,6 @@ test.describe("contacts in a real browser", () => {
       await expect(bell).toBeVisible();
       await bell.click();
       await expectAt(lucaPage, /\/notifications$/);
-      const list = lucaPage.getByRole("region", { name: "Le tue notifiche" });
       await expect(list.locator("li")).toHaveCount(1);
       await expect(list).toContainText("Marco ti ha assegnato un compito: Portare il listino");
       await expect(list).toContainText("Contatto: Paolo Bianchi");

@@ -46,6 +46,9 @@ export default async function NotificationsPage({
     person === undefined
       ? undefined
       : await readNotificationsFor(person, notificationId(query?.after));
+  const bellOn =
+    view?.available &&
+    view.preferences.kinds.some((choice) => choice.kind === "task_assigned" && choice.inApp);
   const done = errorKey(NOTIFICATION_DONE, query?.done);
   const error = errorKey(NOTIFICATION_ERRORS, query?.error);
   return (
@@ -101,9 +104,9 @@ export default async function NotificationsPage({
               <div className="empty">
                 <Icon name="inbox" size={28} />
                 <strong>{t("notifications.empty")}</strong>
-                <p>{t("notifications.empty.hint")}</p>
-                <a className="button" href="/agenda">
-                  {t("home.agenda")}
+                <p>{t(bellOn ? "notifications.empty.hint" : "notifications.empty.off")}</p>
+                <a className="button" href={bellOn ? "/agenda" : "#notifications-choices"}>
+                  {t(bellOn ? "home.agenda" : "notifications.edit")}
                   <Icon name="arrow-right" size={15} />
                 </a>
               </div>

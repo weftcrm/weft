@@ -22,23 +22,25 @@ export default async function ResetPasswordPage() {
   const t = translator(await requestLocale());
   return (
     <Room variant="entry" title={t("resetPassword.title")} intro={t("resetPassword.intro")}>
-      <ResetPasswordForm
-        forgotPath={FORGOT_PASSWORD_PATH}
-        texts={{
-          password: t("resetPassword.password"),
-          passwordHint: t("resetPassword.password.hint", PASSWORD_LENGTH),
-          confirm: t("resetPassword.confirm"),
-          submit: t("resetPassword.submit"),
-          missing: t("resetPassword.missing"),
-          again: t("resetPassword.again"),
-          errors: {
-            link: t("resetPassword.error.link"),
-            password: t("resetPassword.error.password", PASSWORD_LENGTH),
-            confirm: t("resetPassword.error.confirm"),
-            unavailable: t("resetPassword.error.unavailable"),
-          },
-        }}
-      />
+      <div className="entry__reset">
+        <ResetPasswordForm
+          forgotPath={FORGOT_PASSWORD_PATH}
+          texts={{
+            password: t("resetPassword.password"),
+            passwordHint: t("resetPassword.password.hint", PASSWORD_LENGTH),
+            confirm: t("resetPassword.confirm"),
+            submit: t("resetPassword.submit"),
+            missing: t("resetPassword.missing"),
+            again: t("resetPassword.again"),
+            errors: {
+              link: t("resetPassword.error.link"),
+              password: t("resetPassword.error.password", PASSWORD_LENGTH),
+              confirm: t("resetPassword.error.confirm"),
+              unavailable: t("resetPassword.error.unavailable"),
+            },
+          }}
+        />
+      </div>
     </Room>
   );
 }

@@ -1412,6 +1412,11 @@ input[type="radio"] {
 .entry__body .room__intro {
   margin-top: var(--space-2);
 }
+/* Reserve two fields, their labels, the password hint and the submit button
+   while the browser reads the reset fragment. The server never sees it. */
+.entry__reset {
+  min-block-size: 12lh;
+}
 .entry__body .form {
   justify-items: stretch;
 }
@@ -1447,8 +1452,11 @@ input[type="radio"] {
     position: static;
     height: clamp(72px, 18dvh, 156px);
   }
-  .room--entry:has([name="confirm"]) .weave {
+  .room--entry:has([name="confirm"], .entry__reset) .weave {
     height: min(12dvh, 100px);
+  }
+  .entry__body:has(.entry__reset) .room__title {
+    font-size: var(--type-display-size);
   }
   .entry__body {
     padding-block: var(--space-8);
