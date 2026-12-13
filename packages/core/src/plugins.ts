@@ -116,9 +116,14 @@ function hasPreviousOfficialCard(stored: PluginManifest | null, current: PluginM
   return stored?.publisher === current.publisher && !isDeepStrictEqual(stored, current);
 }
 
-function installCard(client: pg.PoolClient, manifest: PluginManifest) {
-  return client.query<{ answer: PluginAnswer }>("select weft.plugin_install($1) as answer", [
+async function installCard(client: pg.PoolClient, manifest: PluginManifest) {
+  const codePlugin = officialCodePlugins().some((plugin) => plugin.id === manifest.id);
+  const enable = codePlugin
+    ? (await targetBarrierStatus(repositoryRoot())) === "barrier_ready"
+    : true;
+  return client.query<{ answer: PluginAnswer }>("select weft.plugin_install($1, $2) as answer", [
     JSON.stringify(manifest),
+    enable,
   ]);
 }
 

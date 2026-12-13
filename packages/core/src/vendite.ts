@@ -6,7 +6,13 @@ import { copyOfficialPlugin, INTEGRITY_REFUSAL, officialPlugin } from "./plugin-
 import { RunnerError } from "./plugin-runner/errors.ts";
 import * as gate from "./plugin-runner/gate.ts";
 import * as runner from "./plugin-runner/index.ts";
-import { changePlugin, listPlugins, type PluginAnswer } from "./plugins.ts";
+import {
+  changePlugin,
+  listPlugins,
+  type PluginAnswer,
+  pluginDeclarations,
+  pluginSlot,
+} from "./plugins.ts";
 import { repositoryRoot } from "./repository-root.ts";
 
 export const VENDITE_ID = "com.weft.vendite";
@@ -48,19 +54,13 @@ function gateCode(value: unknown): string | null {
   return typeof value === "string" ? value : null;
 }
 
-async function readGate(
-  pool: pg.Pool,
-  companyId: string,
-  actor: PersonActor,
-): Promise<string | null> {
-  return asViewer(pool, companyId, actor, async (client) => {
-    const result = await client.query<{ value: unknown }>(
-      "select weft.plugin_data_get($1, $2, $3) as value",
-      [VENDITE_ID, RESOURCE, GATE_KEY],
-    );
-    return gateCode(result.rows[0]?.value);
-  });
+function denied(error: unknown): boolean {
+  return typeof error === "object" && error !== null && "code" in error && error.code === "42501";
 }
+
+const INSTALL_ANSWERS = ["installed", "enabled", "unchanged", "restored", "disabled"] as const;
+
+export type VenditeAccess = "ready" | "plugin_disabled" | "denied" | (typeof BARRIER_CODES)[number];
 
 async function writeGate(client: pg.PoolClient, code: string): Promise<string> {
   const saved = await client.query<{ answer: string }>(
@@ -70,6 +70,23 @@ async function writeGate(client: pg.PoolClient, code: string): Promise<string> {
   return saved.rows[0]?.answer ?? "missing";
 }
 
+async function disableVendite(client: pg.PoolClient): Promise<string> {
+  const disabled = await client.query<{ answer: string }>(
+    "select weft.plugin_change('disable', $1) as answer",
+    [VENDITE_ID],
+  );
+  return disabled.rows[0]?.answer ?? "missing";
+}
+
+async function gateOn(client: pg.PoolClient): Promise<string | null> {
+  const result = await client.query<{ value: unknown }>(
+    "select weft.plugin_data_get($1, $2, $3) as value",
+    [VENDITE_ID, RESOURCE, GATE_KEY],
+  );
+  return gateCode(result.rows[0]?.value);
+}
+
+/** Install or reconcile under the team lock. A repeated or overlapping call does not throw. */
 export async function ensureVendite(
   pool: pg.Pool,
   companyId: string,
@@ -78,11 +95,11 @@ export async function ensureVendite(
   const plugins = await listPlugins(pool, companyId, actor);
   if (plugins === null) return { answer: "denied", menu: false };
   const barrier = await gate.targetBarrierStatus(repositoryRoot());
-  const row = plugins.find((plugin) => plugin.plugin_id === VENDITE_ID);
   const official = officialPlugin(VENDITE_ID);
   if (!official) return { answer: "missing", menu: false };
-
-  if (!row) {
+  const known = plugins.some((plugin) => plugin.plugin_id === VENDITE_ID);
+  let card: string | undefined;
+  if (!known) {
     const verified = await copyOfficialPlugin(official);
     if (verified.answer !== "verified") {
       if (verified.answer === INTEGRITY_REFUSAL) {
@@ -95,67 +112,136 @@ export async function ensureVendite(
       }
       return { answer: verified.answer, menu: false };
     }
-    const marker = barrier === "barrier_ready" ? "ready" : barrier;
-    await asViewer(pool, companyId, actor, async (client) => {
-      const installed = await client.query<{ answer: string }>(
-        "select weft.plugin_install($1) as answer",
-        [JSON.stringify(verified.manifest)],
-      );
-      if (installed.rows[0]?.answer !== "installed") {
-        throw new Error("vendite was not installed");
-      }
-      if ((await writeGate(client, marker)) !== "saved") {
-        throw new Error("vendite settings were not saved");
-      }
-      if (barrier !== "barrier_ready") {
-        const disabled = await client.query<{ answer: string }>(
-          "select weft.plugin_change('disable', $1) as answer",
-          [VENDITE_ID],
-        );
-        if (disabled.rows[0]?.answer !== "disabled") throw new Error("vendite was not disabled");
-      }
-    });
-    return {
-      answer: barrier === "barrier_ready" ? "installed" : "disabled",
-      menu: venditeMenuVisible("enabled", barrier) && barrier === "barrier_ready",
-    };
+    card = JSON.stringify(verified.manifest);
   }
 
-  const marker = await readGate(pool, companyId, actor);
-  if (row.state === "enabled" && barrier !== "barrier_ready") {
-    await asViewer(pool, companyId, actor, async (client) => {
-      if ((await writeGate(client, barrier)) !== "saved") {
-        throw new Error("vendite settings were not saved");
-      }
-      const disabled = await client.query<{ answer: string }>(
-        "select weft.plugin_change('disable', $1) as answer",
-        [VENDITE_ID],
+  try {
+    const settled = await asViewer(pool, companyId, actor, async (client) => {
+      const listed = await client.query<{ plugin_id: string; state: string }>(
+        "select * from weft.plugins_for()",
       );
-      if (disabled.rows[0]?.answer !== "disabled") throw new Error("vendite was not disabled");
-    });
-    return { answer: "disabled", menu: false };
-  }
-  if (
-    row.state === "disabled" &&
-    marker !== null &&
-    barrierCode(marker) &&
-    barrier === "barrier_ready"
-  ) {
-    const enabled = await changePlugin(pool, companyId, actor, "enable", VENDITE_ID);
-    if (enabled.answer === "enabled") {
-      await asViewer(pool, companyId, actor, async (client) => {
-        if ((await writeGate(client, "ready")) !== "saved") {
+      const row = listed.rows.find((plugin) => plugin.plugin_id === VENDITE_ID);
+      if (!row) {
+        if (card === undefined) return { answer: "missing" as const, state: "disabled" };
+        const installed = await client.query<{ answer: string }>(
+          "select weft.plugin_install($1) as answer",
+          [card],
+        );
+        const event = installed.rows[0]?.answer ?? "missing";
+        if (!(INSTALL_ANSWERS as readonly string[]).includes(event)) {
+          return { answer: event as PluginAnswer, state: "disabled" };
+        }
+        if ((await gateOn(client)) === "user") {
+          const turned = await disableVendite(client);
+          if (turned !== "disabled" && turned !== "unchanged" && turned !== "missing") {
+            throw new Error("vendite was not disabled");
+          }
+          return { answer: "unchanged" as const, state: "disabled" };
+        }
+        const marker = barrier === "barrier_ready" ? "ready" : barrier;
+        const saved = await writeGate(client, marker);
+        if (saved !== "saved" && saved !== "missing") {
           throw new Error("vendite settings were not saved");
         }
-      });
-      return { answer: "enabled", menu: true };
+        if (barrier !== "barrier_ready") {
+          if (saved === "missing") return { answer: "unchanged" as const, state: "disabled" };
+          const turned = await disableVendite(client);
+          if (turned !== "disabled" && turned !== "unchanged") {
+            throw new Error("vendite was not disabled");
+          }
+          return { answer: "disabled" as const, state: "disabled" };
+        }
+        if (saved === "missing") return { answer: "unchanged" as const, state: "disabled" };
+        const answer = event === "unchanged" ? "unchanged" : event;
+        return { answer: answer as PluginAnswer, state: "enabled" };
+      }
+      if (row.state === "enabled" && barrier !== "barrier_ready") {
+        const saved = await writeGate(client, barrier);
+        if (saved !== "saved" && saved !== "missing") {
+          throw new Error("vendite settings were not saved");
+        }
+        if (saved === "saved") {
+          const turned = await disableVendite(client);
+          if (turned !== "disabled" && turned !== "unchanged") {
+            throw new Error("vendite was not disabled");
+          }
+        }
+        return { answer: "disabled" as const, state: "disabled" };
+      }
+      const marker = await gateOn(client);
+      if (
+        row.state === "disabled" &&
+        marker !== null &&
+        barrierCode(marker) &&
+        barrier === "barrier_ready"
+      ) {
+        return { answer: "needs_enable" as const, state: row.state };
+      }
+      return {
+        answer: "unchanged" as const,
+        state: row.state,
+      };
+    });
+    if (settled.answer === "needs_enable") {
+      const enabled = await changePlugin(pool, companyId, actor, "enable", VENDITE_ID);
+      if (enabled.answer === "enabled" || enabled.answer === "unchanged") {
+        await asViewer(pool, companyId, actor, async (client) => {
+          const saved = await writeGate(client, "ready");
+          if (saved !== "saved" && saved !== "missing") {
+            throw new Error("vendite settings were not saved");
+          }
+        });
+        return {
+          answer: enabled.answer === "enabled" ? "enabled" : "unchanged",
+          menu: true,
+        };
+      }
+      return { answer: enabled.answer, menu: false };
     }
-    return { answer: enabled.answer, menu: false };
+    return {
+      answer: settled.answer,
+      menu: venditeMenuVisible(settled.state, barrier),
+    };
+  } catch (error) {
+    if (denied(error)) return { answer: "denied", menu: false };
+    throw error;
   }
-  return {
-    answer: "unchanged",
-    menu: venditeMenuVisible(row.state, barrier),
-  };
+}
+
+/** True only when the menu slot lists Vendite and the barrier is ready. */
+export async function venditeMenu(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+): Promise<boolean> {
+  const barrier = await gate.targetBarrierStatus(repositoryRoot());
+  if (barrier !== "barrier_ready") return false;
+  try {
+    const rows = await pluginSlot(pool, companyId, actor, "app.menu");
+    return rows.some((row) => row.plugin_id === VENDITE_ID);
+  } catch (error) {
+    if (denied(error)) return false;
+    throw error;
+  }
+}
+
+/** Page state from the slot and the barrier. It does not start the runner. */
+export async function venditeAccess(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+): Promise<VenditeAccess> {
+  let rows: readonly { plugin_id: string }[];
+  try {
+    rows = await pluginSlot(pool, companyId, actor, "app.menu");
+  } catch (error) {
+    if (denied(error)) return "denied";
+    throw error;
+  }
+  if (!rows.some((row) => row.plugin_id === VENDITE_ID)) return "plugin_disabled";
+  const barrier = await gate.targetBarrierStatus(repositoryRoot());
+  if (barrier !== "barrier_ready") return barrier;
+  return "ready";
 }
 
 /** Records a person's disable, then disables. Data stays. */
@@ -197,12 +283,25 @@ export async function venditeAction(
 ): Promise<string> {
   const named = venditeOutcome(operation);
   if (named === "invalid") return "invalid";
-  const plugins = await listPlugins(pool, companyId, actor);
-  if (plugins === null) return "denied";
-  const row = plugins.find((plugin) => plugin.plugin_id === VENDITE_ID);
-  if (row?.state !== "enabled") return "plugin_disabled";
+  let rows: readonly { plugin_id: string }[];
+  try {
+    rows = await pluginSlot(pool, companyId, actor, "app.menu");
+  } catch (error) {
+    if (denied(error)) return "denied";
+    throw error;
+  }
+  if (!rows.some((row) => row.plugin_id === VENDITE_ID)) return "plugin_disabled";
   const barrier = await gate.targetBarrierStatus(repositoryRoot());
   if (barrier !== "barrier_ready") return barrier;
+  let actions: Awaited<ReturnType<typeof pluginDeclarations<"actions">>>;
+  try {
+    actions = await pluginDeclarations(pool, companyId, actor, VENDITE_ID, "actions");
+  } catch (error) {
+    if (denied(error)) return "denied";
+    throw error;
+  }
+  if (actions === null) return "plugin_disabled";
+  if (!actions.some((action) => `${action.id}@${action.version}` === operation)) return "invalid";
   const store = process.env.WEFT_PLUGIN_ARTEFACT_STORE;
   if (jobs === undefined || store === undefined) return "invalid";
   try {

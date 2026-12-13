@@ -327,19 +327,20 @@ async function startPluginRunner(
         "sales.quotes.list@1",
         "sales.orders.list@1",
       ]);
+      const current = async (signal: AbortSignal) => {
+        const live = await eventQuery<boolean>(
+          company,
+          "select (count(*) > 0) as result from weft.plugin_integrity_live($1, $2)",
+          [pluginId, card.publisher],
+          signal,
+        );
+        return live === true;
+      };
       const outcome = await runVerified(company, pluginId, card.publisher, {
         installation: randomUUID(),
         digest: card.digest,
         token,
-        async current(signal) {
-          const live = await eventQuery<boolean>(
-            company,
-            "select (count(*) > 0) as result from weft.plugin_integrity_live($1, $2)",
-            [pluginId, card.publisher],
-            signal,
-          );
-          return live === true;
-        },
+        current,
         async start(emit, signal) {
           const live = await eventQuery<boolean>(
             company,
@@ -350,8 +351,9 @@ async function startPluginRunner(
           if (live !== true) throw new RunnerError("context_denied");
           emit({ operation });
         },
-        async call(raw) {
+        async call(raw, signal) {
           const call = request(raw, token);
+          if (!(await current(signal))) throw new RunnerError("context_denied");
           const ref = call.method === "actions.call" ? call.params.ref : undefined;
           denial =
             typeof ref === "string" && Buffer.byteLength(ref) <= 120 && known.has(ref)

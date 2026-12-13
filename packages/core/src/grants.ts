@@ -36,6 +36,7 @@ export const PLUGIN_GRANTS: Readonly<Record<string, readonly string[]>> = {
   ],
   [BUSINESS_ROLE]: [
     "function weft.plugin_install(p_card text): EXECUTE",
+    "function weft.plugin_install(p_card text, p_enable boolean): EXECUTE",
     "function weft.plugin_change(p_operation text, p_plugin_id text): EXECUTE",
     "function weft.plugins_for(): EXECUTE",
     "function weft.plugin_declarations(p_plugin_id text, p_surface text): EXECUTE",

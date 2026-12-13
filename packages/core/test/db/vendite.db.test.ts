@@ -12,6 +12,8 @@ import {
   createOwner,
   createPerson,
   ensureVendite,
+  installOfficialPlugin,
+  installPlugin,
   issueInstallCode,
   listPlugins,
   type PersonActor,
@@ -155,7 +157,7 @@ it("installs Vendite once, leaves it disabled when the barrier refuses, and keep
   expect(await venditeAction(business, undefined, company, owner, AT_LIMIT)).toBe("invalid");
   expect(await venditeAction(business, undefined, company, owner, PAST_LIMIT)).toBe("invalid");
   expect(await venditeAction(business, undefined, company, sales, "sales.products.list@1")).toBe(
-    "denied",
+    "plugin_disabled",
   );
 
   const start = vi.spyOn(runner, "startTargetPluginRunner");
@@ -171,7 +173,10 @@ it("installs Vendite once, leaves it disabled when the barrier refuses, and keep
     expect(await venditeAction(business, business, company, owner, "sales.orders.list@1")).toBe(
       "vendite_not_ready",
     );
-    expect(start).toHaveBeenCalledTimes(1);
+    expect(await venditeAction(business, business, company, sales, "sales.orders.list@1")).toBe(
+      "vendite_not_ready",
+    );
+    expect(start).toHaveBeenCalledTimes(2);
   } finally {
     delete process.env.WEFT_PLUGIN_ARTEFACT_STORE;
     start.mockRestore();
@@ -206,5 +211,113 @@ it("refuses a tampered Vendite package and does not install it", async () => {
     if (previous === undefined) delete process.env.WEFT_OFFICIAL_PLUGIN_ROOT;
     else process.env.WEFT_OFFICIAL_PLUGIN_ROOT = previous;
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+async function freshOwner(name: string, email: string, companyName: string) {
+  const id = randomUUID();
+  await withCompany(runtime, id, (client) =>
+    client.query("insert into weft.companies (id, name) values ($1, $2)", [id, companyName]),
+  );
+  const code = await issueInstallCode(runtime, id);
+  const person = await actor(await createOwner(runtime, id, { code, name, email }, hash));
+  return { id, person };
+}
+
+async function venditeState(companyId: string, person: PersonActor) {
+  const listed = await listPlugins(business, companyId, person);
+  return listed?.find((plugin) => plugin.plugin_id === VENDITE_ID)?.state;
+}
+
+it("changePlugin refuses to enable an official code plugin while the barrier refuses", async () => {
+  vi.spyOn(gate, "targetBarrierStatus").mockResolvedValue("barrier_report_missing");
+  try {
+    expect(await changePlugin(business, company, owner, "enable", VENDITE_ID)).toEqual({
+      answer: "denied",
+    });
+    expect(await venditeState(company, owner)).toBe("disabled");
+  } finally {
+    vi.mocked(gate.targetBarrierStatus).mockRestore();
+  }
+});
+
+it("ensureVendite accepts two concurrent calls and leaves one row", async () => {
+  vi.spyOn(gate, "targetBarrierStatus").mockResolvedValue("barrier_ready");
+  try {
+    const { id, person } = await freshOwner("Ciro", "ciro@example.test", "Concurrent");
+    const [first, second] = await Promise.all([
+      ensureVendite(business, id, person),
+      ensureVendite(business, id, person),
+    ]);
+    for (const result of [first, second]) {
+      expect(["installed", "enabled", "unchanged", "restored"]).toContain(result.answer);
+      expect(result.menu).toBe(true);
+    }
+    const listed = await listPlugins(business, id, person);
+    expect(listed?.filter((plugin) => plugin.plugin_id === VENDITE_ID)).toEqual([
+      expect.objectContaining({ state: "enabled" }),
+    ]);
+  } finally {
+    vi.mocked(gate.targetBarrierStatus).mockRestore();
+  }
+});
+
+it("plugin_data_get refuses a person who cannot manage plugins and hides another company's row", async () => {
+  const kept = await asViewer(business, company, owner, (client) =>
+    client.query<{ value: unknown }>(
+      "select weft.plugin_data_get($1, 'vendite.settings', 'note') as value",
+      [VENDITE_ID],
+    ),
+  );
+  expect(kept.rows[0]?.value).toBe("kept");
+  await expect(
+    asViewer(business, company, sales, (client) =>
+      client.query("select weft.plugin_data_get($1, 'vendite.settings', 'note') as value", [
+        VENDITE_ID,
+      ]),
+    ),
+  ).rejects.toMatchObject({ code: "42501" });
+  const { id, person } = await freshOwner("Pia", "pia@example.test", "Tenant");
+  const hidden = await asViewer(business, id, person, (client) =>
+    client.query<{ value: unknown }>(
+      "select weft.plugin_data_get($1, 'vendite.settings', 'note') as value",
+      [VENDITE_ID],
+    ),
+  );
+  expect(hidden.rows[0]?.value).toBeNull();
+});
+
+it("installPlugin and installOfficialPlugin leave an official code plugin disabled while the barrier refuses", async () => {
+  const barrier = vi.spyOn(gate, "targetBarrierStatus").mockResolvedValue("barrier_report_missing");
+  const card = await readFile(
+    join(repositoryRoot(), "plugins/vendite/release/manifest.json"),
+    "utf8",
+  );
+  try {
+    const { id, person } = await freshOwner("Bea", "bea@example.test", "Barrier");
+    expect(await installOfficialPlugin(business, id, person, VENDITE_ID)).toEqual({
+      answer: "installed",
+    });
+    expect(await venditeState(id, person)).toBe("disabled");
+    expect(await installPlugin(business, id, person, card)).toEqual({ answer: "unchanged" });
+    expect(await venditeState(id, person)).toBe("disabled");
+
+    barrier.mockResolvedValue("barrier_ready");
+    expect(await changePlugin(business, id, person, "enable", VENDITE_ID)).toEqual({
+      answer: "enabled",
+    });
+    expect(await venditeState(id, person)).toBe("enabled");
+
+    barrier.mockResolvedValue("barrier_report_missing");
+    expect(await installPlugin(business, id, person, card)).toEqual({ answer: "disabled" });
+    expect(await venditeState(id, person)).toBe("disabled");
+
+    expect(await changePlugin(business, id, person, "uninstall", VENDITE_ID)).toEqual({
+      answer: "uninstalled",
+    });
+    expect(await installPlugin(business, id, person, card)).toEqual({ answer: "restored" });
+    expect(await venditeState(id, person)).toBe("disabled");
+  } finally {
+    barrier.mockRestore();
   }
 });

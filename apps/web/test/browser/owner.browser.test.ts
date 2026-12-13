@@ -3518,6 +3518,10 @@ test("renders bilingual contact tabs with keyboard access and drops Saluti on ca
     const pastLimit = await manager.request.post("/vendite/action", {
       data: { operation: "a".repeat(121) },
     });
+    expect(atLimit.status()).toBe(400);
+    expect(pastLimit.status()).toBe(400);
+    expect(atLimit.headers()["cache-control"]).toBe("private, no-store");
+    expect(pastLimit.headers()["cache-control"]).toBe("private, no-store");
     expect(await atLimit.json()).toEqual({ code: "invalid" });
     expect(await pastLimit.json()).toEqual({ code: "invalid" });
     if (barrier === "barrier_ready") {
@@ -3525,9 +3529,13 @@ test("renders bilingual contact tabs with keyboard access and drops Saluti on ca
     } else {
       await expect(vendite.getByText("Disattivato", { exact: true })).toBeVisible();
       await expect(manager.locator('a[href="/vendite"]')).toHaveCount(0);
+      expect(known.status()).toBe(403);
+      expect(known.headers()["cache-control"]).toBe("private, no-store");
       expect(await known.json()).toEqual({ code: "plugin_disabled" });
       await manager.goto("/vendite");
-      await manager.getByRole("button", { name: "Prova Vendite", exact: true }).click();
+      await expect(manager.getByRole("button", { name: "Prova Vendite", exact: true })).toHaveCount(
+        0,
+      );
       await expect(manager.locator("[data-code='plugin_disabled']")).toHaveText(
         "Vendite è spento. I dati restano salvati.",
       );

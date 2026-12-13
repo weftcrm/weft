@@ -1,10 +1,33 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { createInterface } from "node:readline";
 import { checkManifestJson } from "@weft/plugin-manifest";
 import { expect, it } from "vitest";
 
 const manifest = readFileSync(new URL("./release/manifest.json", import.meta.url), "utf8");
 const bundle = readFileSync(new URL("./release/plugin.mjs", import.meta.url), "utf8");
+const plugin = new URL("./release/plugin.mjs", import.meta.url);
+
+function run(operation: string): Promise<unknown[]> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [plugin.pathname], { stdio: ["pipe", "pipe", "pipe"] });
+    const lines: unknown[] = [];
+    const reader = createInterface({ input: child.stdout });
+    reader.on("line", (line) => {
+      lines.push(JSON.parse(line) as unknown);
+    });
+    child.on("error", reject);
+    child.on("exit", (exit) => {
+      if (exit !== 0) reject(new Error(`plugin exited ${exit}`));
+      else resolve(lines);
+    });
+    child.stdin.write(
+      `${JSON.stringify({ type: "start", token: "a".repeat(64), input: { operation } })}\n`,
+    );
+    child.stdin.end();
+  });
+}
 
 it("Vendite ships a valid code manifest", () => {
   const checked = checkManifestJson(manifest);
@@ -28,11 +51,15 @@ it("Vendite ships a valid code manifest", () => {
   }
 });
 
-it("Vendite denies an action of 120 bytes and one past that limit", () => {
+it("Vendite denies an action of 120 bytes and one past that limit", async () => {
   const atLimit = "a".repeat(120);
   const pastLimit = "a".repeat(121);
-  expect(bundle).toContain("Buffer.byteLength(operation) > 120");
-  expect(atLimit).toHaveLength(120);
+  expect(Buffer.byteLength(atLimit)).toBe(120);
   expect(Buffer.byteLength(pastLimit)).toBe(121);
-  expect(bundle.includes(atLimit)).toBe(false);
+  const atLines = await run(atLimit);
+  const pastLines = await run(pastLimit);
+  expect(atLines).toEqual([{ token: "a".repeat(64), type: "done" }]);
+  expect(pastLines).toEqual([{ token: "a".repeat(64), type: "done" }]);
+  expect(atLines.some((line) => JSON.stringify(line).includes("actions.call"))).toBe(false);
+  expect(pastLines.some((line) => JSON.stringify(line).includes("actions.call"))).toBe(false);
 });

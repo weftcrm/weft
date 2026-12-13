@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+
+import { type VenditeAccess, venditeAccess } from "@weft/core";
 import type { Metadata } from "next";
 import { requestTranslator } from "../../i18n/request";
 import type { MessageKey } from "../../i18n/translate";
+import { instanceCompanyId } from "../../lib/company";
+import { businessPool } from "../../lib/database";
 import { Room } from "../../ui/room";
+import { viewer } from "../contacts/read";
 import { tryVendite } from "./actions";
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -25,23 +30,49 @@ function messageKey(code: string): MessageKey | null {
   return null;
 }
 
+const LIVE_DENIAL = new Set([
+  "plugin_disabled",
+  "denied",
+  "barrier_report_missing",
+  "barrier_report_failed",
+  "barrier_report_stale",
+  "barrier_report_tampered",
+  "barrier_report_mismatch",
+]);
+
+function shownCode(access: VenditeAccess, query: string | undefined): string | null {
+  if (access !== "ready") return access;
+  if (query === undefined || LIVE_DENIAL.has(query) || messageKey(query) === null) return null;
+  return query;
+}
+
 export default async function VenditePage({
   searchParams,
 }: {
   searchParams?: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const t = await requestTranslator();
+  const actor = await viewer();
+  const pool = businessPool();
+  const companyId = instanceCompanyId();
+  const access: VenditeAccess =
+    actor && pool && companyId !== undefined
+      ? await venditeAccess(pool, companyId, actor)
+      : "denied";
   const query = await searchParams;
   const raw = query?.code;
-  const code = Array.isArray(raw) ? raw[0] : raw;
+  const asked = Array.isArray(raw) ? raw[0] : raw;
+  const code = shownCode(access, asked);
   const key = code ? messageKey(code) : null;
   return (
     <Room title={t("vendite.title")} intro={t("vendite.intro")}>
-      <form className="form" action={tryVendite}>
-        <button className="button" type="submit">
-          {t("vendite.try")}
-        </button>
-      </form>
+      {access === "ready" ? (
+        <form className="form" action={tryVendite}>
+          <button className="button" type="submit">
+            {t("vendite.try")}
+          </button>
+        </form>
+      ) : null}
       {code && key ? (
         <p className="room__note" data-code={code}>
           {t(key)}
