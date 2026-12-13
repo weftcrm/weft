@@ -2439,6 +2439,7 @@ test.describe("appearance in a real browser", () => {
       const errors = pageErrors(page);
       await signInAs(page, LUCA, people.Luca);
       await expectAt(page, /\/$/);
+      await page.waitForLoadState("networkidle");
       await page.keyboard.press("g");
       await page.keyboard.press("c");
       await expectAt(page, /\/contacts$/);
