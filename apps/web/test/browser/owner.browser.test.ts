@@ -2877,6 +2877,24 @@ test.describe("appearance in a real browser", () => {
         await filters.click();
         await expect(page.locator("#contact-filters")).toBeVisible();
         await expectAccessible(page, `expanded filters (${mode})`);
+        // The translated defaults should fit alongside the native arrow.
+        for (const width of [360, 768]) {
+          await page.setViewportSize({ width, height: 844 });
+          const fit = await page.locator("#contact-filters select").evaluateAll(async (selects) => {
+            await document.fonts.ready;
+            const context = document.createElement("canvas").getContext("2d");
+            if (!context || selects.length === 0) return false;
+            return selects.every((select) => {
+              const style = getComputedStyle(select);
+              context.font = style.font;
+              const text = select.querySelector("option:checked")?.textContent ?? "";
+              const padding =
+                Number.parseFloat(style.paddingLeft) + Number.parseFloat(style.paddingRight);
+              return context.measureText(text).width + padding + 20 <= select.clientWidth;
+            });
+          });
+          expect(fit, `contact filters at ${width} px (${mode})`).toBe(true);
+        }
         await page.setViewportSize({ width: 360, height: 800 });
         await page.emulateMedia({ reducedMotion: "reduce" });
         for (const path of [
