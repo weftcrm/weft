@@ -194,7 +194,7 @@ kbd,
 .shell__menu > li {
   position: relative;
 }
-.shell__menu > li > .icon,
+.shell__menu > :where(li) > .icon,
 .shell__menu > li > .keys {
   position: absolute;
   top: 50%;
@@ -202,7 +202,7 @@ kbd,
   pointer-events: none;
   color: var(--text-secondary);
 }
-.shell__menu > li > .icon {
+.shell__menu > :where(li) > .icon {
   left: 10px;
 }
 .shell__menu > li > .keys {
@@ -223,7 +223,7 @@ kbd,
   color: var(--text-primary);
   font-weight: var(--type-heading-weight);
 }
-.shell__menu li:has([aria-current]) > .icon {
+.shell__menu :where(li:has([aria-current])) > .icon {
   color: var(--accent-text);
   stroke-width: 2;
 }
@@ -332,6 +332,7 @@ html:not([data-shortcuts="off"]) .shortcuts__off {
     display: none;
   }
   .shell__nav {
+    order: 1;
     width: 100%;
   }
   .shell__menu {
@@ -390,10 +391,10 @@ html:not([data-shortcuts="off"]) .shortcuts__off {
     padding: var(--space-6) var(--space-4) var(--space-12);
   }
   .shell__menu:has(> li:nth-child(6)) > li {
-    flex: 1 1 30%;
+    flex: 1 1 auto;
   }
-  .shell__menu:has(> li:nth-child(6)) {
-    flex-wrap: wrap;
+  .shell__menu:has(> li:nth-child(6)) .shell__link {
+    padding-inline: 0;
   }
 }
 
@@ -492,10 +493,7 @@ h3.room__heading {
   align-items: center;
   gap: var(--space-3);
 }
-.form + .form,
-details + .form,
-.form + details,
-details + details {
+:is(.form, details) + :is(.form, details) {
   margin-top: var(--space-4);
 }
 .form > *,
@@ -509,6 +507,12 @@ code {
   max-width: 100%;
   min-width: 0;
 }
+.field {
+  display: grid;
+  gap: 4px;
+  min-width: min(20rem, 100%);
+}
+
 .form--inline .field {
   flex: 1 1 13rem;
   min-width: 0;
@@ -526,7 +530,7 @@ summary {
   padding-block: 4px;
   font-weight: var(--type-body-strong-weight);
 }
-details[open] > summary {
+:where(details)[open] > summary {
   margin-bottom: 8px;
 }
 a {
@@ -557,10 +561,7 @@ time,
   .form--inline .field {
     flex-basis: 100%;
   }
-  .field__input {
-    font-size: max(16px, var(--type-body-size));
-    min-height: 42px;
-  }
+
   .choices__option,
   summary {
     min-height: 36px;
@@ -692,12 +693,6 @@ time,
   border-radius: var(--radius-md);
 }
 
-.field {
-  display: grid;
-  gap: 4px;
-  min-width: min(20rem, 100%);
-}
-
 .field__label {
   font-size: var(--type-small-size);
   line-height: var(--type-small-line);
@@ -715,6 +710,17 @@ time,
   color: var(--text-primary);
 }
 
+.field__input::placeholder,
+.command__input::placeholder {
+  color: var(--text-secondary);
+  opacity: 1;
+}
+@media (max-width: 640px) {
+  .field__input {
+    font-size: max(16px, var(--type-body-size));
+    min-height: 42px;
+  }
+}
 .field__input[aria-invalid="true"] {
   border-color: var(--danger-text);
 }
@@ -833,28 +839,6 @@ input[type="radio"] {
 }
 
 /* Contacts (S14): the filters of the list, the page of a contact, its notes, and the place plugins fill. */
-
-.contacts__filters {
-  grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
-  align-items: end;
-  justify-items: stretch;
-  margin-bottom: 16px;
-}
-
-.contacts__filters .field {
-  min-width: 0;
-}
-
-.contacts__buttons {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 16px;
-}
-
-.contacts__count {
-  color: var(--text-secondary);
-}
 
 .contacts__pages {
   display: flex;
@@ -1608,10 +1592,6 @@ input[type="radio"] {
 /* Phone (390 px, screens 30 and 31): one column, rows as cards. */
 
 @media (max-width: 40rem) {
-  .contacts__filters {
-    grid-template-columns: 1fr;
-  }
-
   .list__item {
     display: grid;
     grid-template-columns: 1fr;
@@ -1712,7 +1692,7 @@ input[type="radio"] {
 .entry__body .button {
   margin-top: var(--space-1);
 }
-.entry__body .form + p,
+.entry__body :where(.form) + p,
 .entry__body .room__section + .form {
   margin-top: var(--space-5);
 }

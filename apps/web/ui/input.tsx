@@ -15,11 +15,13 @@ export function Input({
   max,
   maxLength,
   defaultValue,
+  placeholder,
   required = true,
 }: {
   name: string;
   label: string;
   hint?: string | undefined;
+  placeholder?: string;
   type?: "text" | "email" | "password" | "number" | "tel" | "search" | "date" | "datetime-local";
   autoComplete: string;
   inputMode?: "numeric" | "email";
@@ -43,6 +45,7 @@ export function Input({
         name={name}
         type={type}
         className="field__input"
+        placeholder={placeholder}
         autoComplete={autoComplete}
         inputMode={inputMode}
         min={min}
@@ -88,6 +91,7 @@ export function Select({
         id={id}
         name={name}
         className="field__input"
+        aria-label={label}
         defaultValue={defaultValue}
         required={required}
         aria-describedby={hint === undefined ? undefined : hintId}

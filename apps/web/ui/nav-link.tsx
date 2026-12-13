@@ -9,7 +9,12 @@ export function NavLink({ href, children }: { href: string; children: ReactNode 
   const pathname = usePathname();
   const current = pathname === href || pathname?.startsWith(`${href}/`) === true;
   return (
-    <Link href={href} className="shell__link" aria-current={current ? "page" : undefined}>
+    <Link
+      href={href}
+      className="shell__link"
+      aria-current={current ? "page" : undefined}
+      aria-label={href === "/" && typeof children === "string" ? children : undefined}
+    >
       {children}
     </Link>
   );

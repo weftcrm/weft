@@ -17,6 +17,7 @@ import { notFound } from "next/navigation";
 import { requestTranslator } from "../../../i18n/request";
 import { CONTACT_ERRORS, CONTACTS_PATH } from "../../../lib/contacts";
 import { errorKey } from "../../../lib/forms";
+import { Icon } from "../../../ui/icon";
 import { FormError, Input, Select } from "../../../ui/input";
 import { Room } from "../../../ui/room";
 import { checkDuplicatesAction, createContactAction } from "../actions";
@@ -46,10 +47,17 @@ export default async function NewContactPage({
   const errorText = error === undefined ? undefined : t(`contacts.error.${error}`, CONTACT_LIMITS);
   const optional = t("contacts.new.optional");
   return (
-    <Room title={t("contacts.new.title")} intro={t("contacts.new.intro")}>
-      <p className="room__text">
-        <a href={CONTACTS_PATH}>{t("contacts.back")}</a>
-      </p>
+    <Room
+      variant="compose"
+      title={t("contacts.new.title")}
+      intro={t("contacts.new.intro")}
+      before={
+        <a className="back" href={CONTACTS_PATH}>
+          <Icon name="arrow-left" size={15} />
+          {t("contacts.back")}
+        </a>
+      }
+    >
       {offer === undefined || offer.sites.length === 0 ? (
         <section className="room__section">
           <FormError text={errorText} />

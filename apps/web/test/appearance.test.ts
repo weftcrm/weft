@@ -55,7 +55,10 @@ describe("the app's design tokens", () => {
   });
 
   it("are the only colours of the core's stylesheet: no hex value outside tokens.css", () => {
-    const css = readFileSync(join(APP, "globals.css"), "utf8");
+    const css = readdirSync(APP)
+      .filter((name) => name.endsWith(".css") && !name.startsWith("tokens"))
+      .map((name) => readFileSync(join(APP, name), "utf8"))
+      .join("\n");
     expect(css.match(/#[0-9a-fA-F]{3,8}\b/g)).toBeNull();
     expect(css).not.toMatch(/--color-|var\(--radius\)/);
   });

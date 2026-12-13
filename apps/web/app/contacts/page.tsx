@@ -15,21 +15,23 @@ import { CONTACT_KINDS, CONTACT_LIMITS, CONTACT_SOURCES, type ContactFilters } f
 import type { Metadata } from "next";
 import { requestTranslator } from "../../i18n/request";
 import type { Translate } from "../../i18n/translate";
-import { badgeClass, statusName, statusOptions } from "../../lib/contact-statuses";
+import { statusOptions } from "../../lib/contact-statuses";
 import {
   CONTACTS_PATH,
-  contactPath,
   type FilterValues,
   filtered,
   listPath,
-  NEW_CONTACT_PATH,
   readContactFilters,
 } from "../../lib/contacts";
 import { Blocks } from "../../ui/blocks";
+import { AddContact, Directory } from "../../ui/directory";
+import { Icon } from "../../ui/icon";
 import { Input, Select } from "../../ui/input";
+import { command } from "../../ui/page-commands";
 import { Room } from "../../ui/room";
 import { contactCustomSettingsFor } from "./custom/read";
 import { ContactIndexSearchForm } from "./custom/search-form";
+import { FilterToggle } from "./filter-toggle";
 import { type ContactList, readListFor, viewer } from "./read";
 
 export const dynamic = "force-dynamic";
@@ -54,74 +56,105 @@ function Filters({
 }) {
   return (
     <search aria-label={t("contacts.filter.heading")}>
-      <form className="form contacts__filters" method="get" action={CONTACTS_PATH}>
-        <Input
-          name="q"
-          label={t("contacts.filter.search")}
-          hint={t("contacts.filter.search.hint")}
-          type="search"
-          autoComplete="off"
-          maxLength={CONTACT_LIMITS.search}
-          defaultValue={values.search}
-          required={false}
-        />
-        <Select
-          name="kind"
-          label={t("contacts.field.kind")}
-          required={false}
-          defaultValue={values.kind}
-          options={[
-            { value: "", label: t("contacts.filter.kind.any") },
-            ...CONTACT_KINDS.map((kind) => ({ value: kind, label: t(`contacts.kind.${kind}`) })),
-          ]}
-        />
-        <Select
-          name="source"
-          label={t("contacts.field.source")}
-          required={false}
-          defaultValue={values.source}
-          options={[
-            { value: "", label: t("contacts.filter.source.any") },
-            ...CONTACT_SOURCES.map((source) => ({
-              value: source,
-              label: t(`contacts.source.${source}`),
-            })),
-          ]}
-        />
-        {sites.length === 0 ? null : (
-          <Select
-            name="site"
-            label={t("contacts.field.site")}
+      <form
+        className="form contacts__filters"
+        method="get"
+        action={CONTACTS_PATH}
+        {...command("search", t("shell.command.focus"), "/")}
+      >
+        <div className="contacts__search">
+          <Icon name="search" />
+          <Input
+            name="q"
+            placeholder={t("contacts.filter.text")}
+            label={t("contacts.filter.search")}
+            hint={t("contacts.filter.search.hint")}
+            type="search"
+            autoComplete="off"
+            maxLength={CONTACT_LIMITS.search}
+            defaultValue={values.search}
             required={false}
-            defaultValue={values.site}
-            options={[
-              { value: "", label: t("contacts.filter.site.any") },
-              ...sites.map((site) => ({ value: site.id, label: site.name })),
-            ]}
           />
-        )}
-        {statuses.length === 0 ? null : (
-          <Select
-            name="status"
-            label={t("contacts.field.status")}
-            required={false}
-            defaultValue={values.status}
-            options={[
-              { value: "", label: t("contacts.filter.status.any") },
-              ...statusOptions(t, statuses),
-            ]}
-          />
-        )}
-        <label className="choices__option">
-          <input type="checkbox" name="mine" value="1" defaultChecked={values.mine} />
-          {t("contacts.filter.mine")}
-        </label>
-        <div className="contacts__buttons">
-          <button type="submit" className="button">
-            {t("contacts.filter.apply")}
-          </button>
-          {filtered(values) ? <a href={CONTACTS_PATH}>{t("contacts.filter.clear")}</a> : null}
+          <span className="keys" aria-hidden="true">
+            <kbd>/</kbd>
+          </span>
         </div>
+        <FilterToggle
+          label={t("contacts.filter.more")}
+          active={filtered({ ...values, search: "" })}
+        />
+        <div id="contact-filters" className="contacts__options">
+          <Select
+            name="kind"
+            label={t("contacts.field.kind")}
+            required={false}
+            defaultValue={values.kind}
+            options={[
+              { value: "", label: t("contacts.filter.kind.any") },
+              ...CONTACT_KINDS.map((kind) => ({ value: kind, label: t(`contacts.kind.${kind}`) })),
+            ]}
+          />
+          <Select
+            name="source"
+            label={t("contacts.field.source")}
+            required={false}
+            defaultValue={values.source}
+            options={[
+              { value: "", label: t("contacts.filter.source.any") },
+              ...CONTACT_SOURCES.map((source) => ({
+                value: source,
+                label: t(`contacts.source.${source}`),
+              })),
+            ]}
+          />
+          {sites.length === 0 ? null : (
+            <Select
+              name="site"
+              label={t("contacts.field.site")}
+              required={false}
+              defaultValue={values.site}
+              options={[
+                { value: "", label: t("contacts.filter.site.any") },
+                ...sites.map((site) => ({ value: site.id, label: site.name })),
+              ]}
+            />
+          )}
+          {statuses.length === 0 ? null : (
+            <Select
+              name="status"
+              label={t("contacts.field.status")}
+              required={false}
+              defaultValue={values.status}
+              options={[
+                { value: "", label: t("contacts.filter.status.any") },
+                ...statusOptions(t, statuses),
+              ]}
+            />
+          )}
+          <label className="choices__option">
+            <input
+              type="checkbox"
+              aria-label={t("contacts.filter.mine")}
+              name="mine"
+              value="1"
+              defaultChecked={values.mine}
+            />
+            {t("contacts.filter.mine")}
+          </label>
+        </div>
+        <button
+          type="submit"
+          className="button contacts__apply"
+          aria-label={t("contacts.filter.apply")}
+        >
+          <Icon name="arrow-right" />
+          <span>{t("contacts.filter.apply")}</span>
+        </button>
+        {filtered(values) ? (
+          <a className="contacts__clear" href={CONTACTS_PATH}>
+            {t("contacts.filter.clear")}
+          </a>
+        ) : null}
       </form>
     </search>
   );
@@ -138,47 +171,31 @@ function ContactsList({
   values: FilterValues;
   filters: ContactFilters;
 }) {
-  const hidden = t("contacts.hidden");
   const { rows, next } = list;
-  const statuses = new Map(list.statuses.map((status) => [status.id, status]));
   return (
     <>
-      <p className="room__text contacts__count" role="status">
-        {t("contacts.count", { count: rows.length })}
-      </p>
-      {rows.length === 0 ? (
-        <p className="list list--empty">
-          {filtered(values) ? t("contacts.none") : t("contacts.empty")}
+      <div className="directory__tools">
+        <p className="contacts__count" role="status">
+          {t("contacts.count", { count: rows.length })}
         </p>
+        {rows.length ? (
+          <span className="keys" aria-hidden="true">
+            <kbd>J</kbd>
+            <kbd>K</kbd>
+            {t("contacts.list.move")}
+            <kbd>↵</kbd>
+            {t("contacts.list.open")}
+          </span>
+        ) : null}
+      </div>
+      {rows.length === 0 ? (
+        <div className="empty">
+          <Icon name={filtered(values) ? "search" : "users"} size={28} />
+          <strong>{filtered(values) ? t("contacts.none") : t("contacts.empty")}</strong>
+          {!filtered(values) && list.canAdd ? <p>{t("contacts.empty.hint")}</p> : null}
+        </div>
       ) : (
-        <ul className="list" aria-label={t("contacts.list")}>
-          {rows.map((row) => {
-            const detail = [
-              t(`contacts.kind.${row.kind}`),
-              row.siteName,
-              row.email ?? row.phone,
-            ].filter((part) => part !== null && part !== "");
-            // A status the person may not read (the warehouse) is not shown.
-            const status = row.statusId === null ? undefined : statuses.get(row.statusId);
-            return (
-              <li key={row.id} className="list__item">
-                <a className="list__title" href={contactPath(row.id)}>
-                  {row.name ?? hidden}
-                </a>
-                <span className="list__detail">
-                  {status === undefined ? null : (
-                    <>
-                      <span className={badgeClass(status.colour)}>
-                        {statusName(t, status)}
-                      </span>{" "}
-                    </>
-                  )}
-                  {detail.join(" · ")}
-                </span>
-              </li>
-            );
-          })}
-        </ul>
+        <Directory rows={rows} statuses={list.statuses} t={t} />
       )}
       {next === null && filters.after === undefined ? null : (
         <nav className="contacts__pages" aria-label={t("contacts.pages")}>
@@ -211,7 +228,12 @@ export default async function ContactsPage({
   ]);
   const indexedFields = custom?.indexes.filter((field) => field.active !== null) ?? [];
   return (
-    <Room title={t("contacts.title")} intro={t("contacts.intro")}>
+    <Room
+      variant="directory"
+      title={t("contacts.title")}
+      intro={t("contacts.intro")}
+      actions={list?.canAdd ? <AddContact t={t} /> : null}
+    >
       {list === undefined ? (
         <Blocks
           t={t}
@@ -221,13 +243,8 @@ export default async function ContactsPage({
         />
       ) : (
         <>
-          {list.canAdd ? (
-            <p className="room__text">
-              <a className="button button--primary" href={NEW_CONTACT_PATH}>
-                {t("contacts.add")}
-              </a>
-            </p>
-          ) : null}
+          <Filters t={t} values={values} sites={list.sites} statuses={list.statuses} />
+          <ContactsList t={t} list={list} values={values} filters={filters} />
           {custom === null || indexedFields.length === 0 ? null : (
             <ContactIndexSearchForm
               fields={indexedFields.map(({ id, label }) => ({ id, label }))}
@@ -247,8 +264,6 @@ export default async function ContactsPage({
               }}
             />
           )}
-          <Filters t={t} values={values} sites={list.sites} statuses={list.statuses} />
-          <ContactsList t={t} list={list} values={values} filters={filters} />
         </>
       )}
     </Room>

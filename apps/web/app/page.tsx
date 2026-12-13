@@ -1,8 +1,123 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { requestTranslator } from "../i18n/request";
+import { requestLocale } from "../i18n/request";
+import { translator } from "../i18n/translate";
+import { APPEARANCE_PATH } from "../lib/appearance";
+import { ActivityList } from "../ui/activity-list";
+import { DayScale, dayTitle, Week } from "../ui/day";
+import { AddContact, Directory } from "../ui/directory";
+import { Icon } from "../ui/icon";
 import { Room } from "../ui/room";
+import { Weave } from "../ui/weave";
+import { readRequestAppearance } from "./appearance/read";
+import { readAgendaFor, readListFor, viewer } from "./contacts/read";
 
 export default async function HomePage() {
-  const t = await requestTranslator();
-  return <Room title={t("home.title")} intro={t("home.intro")} />;
+  const locale = await requestLocale();
+  const t = translator(locale);
+  const person = await viewer();
+  if (!person) {
+    return (
+      <Room variant="home" title={t("home.title")} intro={t("home.intro")}>
+        <a className="button button--primary" href="/sign-in">
+          {t("signIn.submit")}
+          <Icon name="arrow-right" />
+        </a>
+        <Weave />
+      </Room>
+    );
+  }
+
+  // Keep the other half usable when one of the reads is unavailable.
+  const [agenda, list, appearance] = await Promise.all([
+    readAgendaFor(person, null, null).catch(() => undefined),
+    readListFor(person, { limit: 6 }).catch(() => undefined),
+    readRequestAppearance(),
+  ]);
+  const starting = list && !list.rows.length && appearance.canChangeTheme;
+  const needsSite = starting && !list.sites.length && !list.canAdd;
+  return (
+    <Room
+      variant="home"
+      title={starting || !list?.rows.length ? t("home.title") : t("home.day")}
+      intro={agenda ? dayTitle(agenda.day, locale) : ""}
+      actions={list?.canAdd ? <AddContact t={t} /> : null}
+    >
+      {starting ? (
+        <section className="start">
+          <div>
+            <h2 className="room__heading">{t(needsSite ? "home.start" : "home.contact")}</h2>
+            <p>{t(needsSite ? "home.start.hint" : "home.contact.hint")}</p>
+            <div className="start__links">
+              <a className={needsSite ? "button button--primary" : "button"} href="/settings#team">
+                <Icon name="users" />
+                {t("home.team")}
+              </a>
+              <a className="button" href={APPEARANCE_PATH}>
+                <Icon name="palette" />
+                {t("appearance.title")}
+              </a>
+            </div>
+          </div>
+          <Weave />
+        </section>
+      ) : null}
+      <div className="desk">
+        <section aria-labelledby="desk-today">
+          <div className="desk__heading">
+            <h2 className="room__heading" id="desk-today">
+              {t("agenda.list")}
+            </h2>
+            <a href="/agenda">
+              {t("home.agenda")}
+              <Icon name="arrow-right" size={15} />
+            </a>
+          </div>
+          {!agenda ? (
+            <p>{t("home.unavailable")}</p>
+          ) : (
+            <>
+              <Week day={agenda.day} locale={locale} t={t} />
+              {agenda.rows.length ? (
+                <>
+                  <DayScale rows={agenda.rows} />
+                  <ActivityList rows={agenda.rows.slice(0, 6)} t={t} locale={locale} agenda />
+                  {agenda.next || agenda.rows.length > 6 ? (
+                    <a href="/agenda">{t("activities.more")}</a>
+                  ) : null}
+                </>
+              ) : (
+                <div className="empty">
+                  <Icon name="calendar" size={25} />
+                  <strong>{t("agenda.empty")}</strong>
+                  <p>{t("home.empty")}</p>
+                </div>
+              )}
+            </>
+          )}
+        </section>
+        <section aria-labelledby="desk-directory">
+          <div className="desk__heading">
+            <h2 className="room__heading" id="desk-directory">
+              {t("nav.contacts")}
+            </h2>
+            <a href="/contacts">
+              {t("home.directory")}
+              <Icon name="arrow-right" size={15} />
+            </a>
+          </div>
+          {!list ? (
+            <p>{t("home.unavailable")}</p>
+          ) : list.rows.length ? (
+            <Directory rows={list.rows} statuses={list.statuses} t={t} compact />
+          ) : (
+            <div className="empty">
+              <Icon name="users" size={25} />
+              <strong>{t("contacts.empty")}</strong>
+              {list.canAdd ? <p>{t("contacts.empty.hint")}</p> : null}
+            </div>
+          )}
+        </section>
+      </div>
+    </Room>
+  );
 }
