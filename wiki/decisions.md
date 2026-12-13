@@ -193,6 +193,24 @@ The runtime pool checks every new connection. It refuses an unexpected or switch
 
 **2026-12-09.** Every pull request that adds or changes something a user, an administrator or a plugin developer can see also adds or updates its page under `docs/site/content/docs/` and its line in `docs/site/content/llms.txt`. English is the source; the Italian translation comes later. Pages describe only what is merged on `main`. `docs/site/content/docs/agents/` is reserved for the pages for AI agents and external apps. Once MCP exists, every pull request that adds or changes an action also documents it there for agents (what the tool does, its inputs, the permissions it needs, whether it asks for confirmation) and keeps `llms.txt` current. The site build comes in its own pull request. See the [public documentation README](../docs/site/README.md) and [CONTRIBUTING](../CONTRIBUTING.md).
 
+## One copy of better-call
+
+**2026-12-13.** The app and Better Auth share one copy of `better-call` 1.4.9. [`pnpm-workspace.yaml`](../pnpm-workspace.yaml) overrides `better-call` to `1.4.9`. [`apps/web`](../apps/web/package.json) depends on `better-call` 1.4.9. The lockfile resolves only `better-call@1.4.9`. The session-cookie test in [`access.test.ts`](../apps/web/test/auth/access.test.ts) requires the app and Better Auth to resolve the same `better-call` file.
+
+**Reason:** the app reads the session cookie with better-call's parser, the same parser Better Auth's `getSession` uses. Two installed copies are two modules, so that check fails.
+
+## Sign-in logs keep router errors as codes
+
+**2026-12-13.** better-call 1.4.9 writes an unhandled router error as a raw `# SERVER_ERROR:` line. Better Auth's logger cannot stop that line. The auth handler runs inside [`duringAuthRequest`](../apps/web/lib/log.ts), which sends the line through the existing `betterAuthLog`. That logger keeps the level and the approved error codes and drops the message and the other arguments.
+
+**Reason:** the raw line can carry request data. Sign-in logging already records only codes.
+
+## TypeScript 6.0.3 in the MIT plugin packages
+
+**2026-12-13.** `@weft/plugin-manifest`, `@weft/plugin-sdk` and `@weft/plugin-ui` pin `typescript` at 6.0.3. That pin stays on the 6.x line on purpose, and 6.0.3 is the newest 6.x release. The root workspace and `@weft/core` declare TypeScript 7.0.2. The web app and the licence check install TypeScript 7.0.2 as `@typescript/native`, and install `@typescript/typescript6` 6.0.2 under the package name `typescript`.
+
+**Reason:** the MIT plugin packages stay on the 6.x line. 6.0.3 is the newest release of that line. The core declares TypeScript 7.0.2.
+
 ## Only the trusted edge is answered, and anonymous visitors get the public pages only
 
 **2026-12-09.** Slice S12 adds two rules that its acceptance tests needed. A visitor without a session reaches only `PUBLIC_PATHS` in [`access.ts`](../apps/web/lib/access.ts) (`/`, `/sign-in`, `/forgot-password`, `/reset-password`, `/setup`, `/stato`), with their forms and server actions, and may post `/sign-out`; any other `GET` or `HEAD` answers 303 to `/sign-in`, and anything else 403. [`edge.ts`](../apps/web/lib/edge.ts) adds `WEFT_EDGE_SECRET`: when it is set, the proxy and the sign-in route refuse with 403 and an empty body every request whose `x-weft-edge-secret` does not match it, compared as SHA-256 digests in constant time, before any session is read. On the sign-in route the check runs before Better Auth is called at all (`authIngress()`), for every method: Better Auth checks its tables and counts the client address against its rate limit before any plugin runs, so a check in its plugin alone would let a request that bypassed the edge spend the budget of the address it names, or get a 429 in place of the refusal. The plugin checks again. Next.js redirects an address with a trailing slash (308) before the proxy runs; that answer carries only the address without the slash, which is then refused, so it is documented and tested rather than moved before Next.js. It must be at least 32 characters, and it is required when `WEFT_BASE_URL` is not `localhost` or `127.0.0.1` (without it the app answers 503). Better Auth reads the client address from `x-weft-client-ip` only when there is an edge; without one, IP tracking is off.
