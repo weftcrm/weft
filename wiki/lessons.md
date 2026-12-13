@@ -48,4 +48,8 @@ Each lesson comes from a gap that review or testing found. The fixes are on `mai
 - **Indexing an array can run code.** Reading `raw[index]` calls an accessor. Untrusted arrays are read through property descriptors, like objects.
 - **Do not derive element ids from field names.** Two forms with the same field name collided; ids now come from React's `useId`.
 
+## Dependencies
+
+- **Skip a release that is less than a day old.** pnpm 12.29.0 keeps the default `minimumReleaseAge` of 1440 minutes. This repository does not set that number. [`pnpm-workspace.yaml`](../pnpm-workspace.yaml) exempts only `next@16.5.1` and the matching `@next/*@16.5.1` packages. On 2026-12-13 that window left `@biomejs/biome` at 2.6.10, because 2.6.11 had been published inside the previous 24 hours. The root [`package.json`](../package.json) and [`biome.json`](../biome.json) stay on 2.6.10.
+
 The reasoning behind the rules is in [Decisions](./decisions.md).
