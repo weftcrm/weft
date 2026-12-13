@@ -12,6 +12,10 @@
 // A name or code that is not listed is printed as "other".
 // Better Auth's own log lines go through the same filter (betterAuthLog): only
 // the level and the codes of the errors it passes are kept, never its message.
+// better-call 1.4.9 also writes an unhandled router error itself
+// (`# SERVER_ERROR:`, then the error). Better Auth's onError cannot return a
+// response, so that line still runs; duringAuthRequest sends it through the
+// same filter.
 import { BASE_ERROR_CODES } from "better-auth";
 
 /** Every event sign-in code logs. */
@@ -157,3 +161,48 @@ export function betterAuthLog(level: string, _message: string, ...args: unknown[
   const shown = LEVELS.has(level) ? level : "other";
   console.error([`weft: better-auth.${shown}`, ...codes].join(" "));
 }
+
+const RAW_SERVER_ERROR = "# SERVER_ERROR:";
+
+let authRequests = 0;
+let consoleError: typeof console.error | undefined;
+
+/**
+ * Runs one Better Auth HTTP handler while better-call's raw router line is
+ * rewritten. Overlapping calls share one filter and put the previous
+ * console.error back when the last call ends.
+ */
+export async function duringAuthRequest<T>(run: () => Promise<T>): Promise<T> {
+  if (authRequests === 0) {
+    consoleError = console.error;
+    console.error = filteredConsoleError;
+  }
+  authRequests += 1;
+  try {
+    return await run();
+  } finally {
+    authRequests -= 1;
+    if (authRequests === 0 && consoleError !== undefined) {
+      console.error = consoleError;
+      consoleError = undefined;
+    }
+  }
+}
+
+/** Drops `# SERVER_ERROR:` and logs its error arguments as codes only. */
+const filteredConsoleError: typeof console.error = (...data) => {
+  const head = data[0];
+  const sink = consoleError;
+  if (sink === undefined) return;
+  if (typeof head === "string" && head.startsWith(RAW_SERVER_ERROR)) {
+    const current = console.error;
+    console.error = sink;
+    try {
+      betterAuthLog("error", "", ...data.slice(1));
+    } finally {
+      console.error = current;
+    }
+    return;
+  }
+  sink(...data);
+};

@@ -28,6 +28,8 @@
 //   on; the session is read from the database on every request (no cookie
 //   cache), so a closed session stops at once.
 // - Better Auth logs through lib/log.ts: no message text, no error details.
+//   The HTTP handler also catches better-call's own `# SERVER_ERROR:` line
+//   (1.4.9) and writes it through that same filter.
 // - Every session carries the credential version of its person (S08, migration
 //   0008), which a password reset raises. The hook before every sign-in call
 //   reads the version of the address typed, before Better Auth checks the
@@ -112,7 +114,7 @@ import {
 import { instanceCompanyId } from "./company";
 import { businessPool, runtimePool } from "./database";
 import { edgeRefusal, edgeSecret, readBaseURL, throughEdge } from "./edge";
-import { betterAuthLog } from "./log";
+import { betterAuthLog, duringAuthRequest } from "./log";
 import { PASSWORD_LENGTH } from "./password";
 
 /** The only header the client address is read from. The edge overwrites it on every request. */
@@ -611,7 +613,9 @@ export function createAuth(
       nextCookies(),
     ],
   });
-  return instance;
+  const serveRequest = instance.handler.bind(instance);
+  const serve = (request: Request) => duringAuthRequest(() => serveRequest(request));
+  return Object.assign(instance, { handler: serve, fetch: serve });
 }
 
 type Auth = ReturnType<typeof createAuth>;
