@@ -26,6 +26,7 @@ import {
   CONTACT_SLOTS,
   CONTACT_STATUS_CHANGED_REF,
   type ContactDetail,
+  type ContactRelations,
   type ContactStatus,
   contactRelationCursor,
   contactRelationSearch,
@@ -40,6 +41,7 @@ import {
   CONTACT_ERRORS,
   CONTACTS_PATH,
   channelHref,
+  contactInList,
   contactPath,
   hiddenDuplicateLine,
   seenDuplicateLabel,
@@ -50,14 +52,13 @@ import { Avatar } from "../../../ui/avatar";
 import { ContactPluginTabs } from "../../../ui/contact-plugin-tabs";
 import { FormLink } from "../../../ui/form-link";
 import { Icon } from "../../../ui/icon";
-import { FormError, Input, Select, TextArea } from "../../../ui/input";
+import { FormError, Input, Select } from "../../../ui/input";
 import { command } from "../../../ui/page-commands";
 import { Room } from "../../../ui/room";
 import { Submit } from "../../../ui/submit";
 import { changePhoneAction } from "../../history/actions";
 import { HistorySection } from "../../history/section";
 import {
-  addNoteAction,
   createFileLinkAction,
   mergeAction,
   removeFileAction,
@@ -77,11 +78,14 @@ import {
   readContactFor,
   readContactRelationsFor,
   readContactStatusFor,
+  readNeighbours,
   viewer,
 } from "../read";
 import { Activities } from "./activities";
 import { FileLinkOnce } from "./files/link";
-import { Relations } from "./relations";
+import { ActivityFeed, NoteForm, Upcoming } from "./overview";
+import { RecordDialog, RecordMenu, type RecordPanel, RecordTabs } from "./record-controls";
+import { Relations, typeLabel } from "./relations";
 
 export const dynamic = "force-dynamic";
 
@@ -96,17 +100,20 @@ function Details({
   t,
   contact,
   time,
+  canEditPhone,
+  answer,
 }: {
   t: Translate;
   contact: ContactDetail;
   time: Intl.DateTimeFormat;
+  canEditPhone: boolean;
+  answer: unknown;
 }) {
   const hidden = t("contacts.hidden");
   const none = t("contacts.value.none");
   const field = (name: string, value: string | null) =>
     contact.hidden.includes(name) ? hidden : (value ?? none);
   const rows: [string, string][] = [
-    [t("contacts.field.kind"), t(`contacts.kind.${contact.kind}`)],
     [
       t("contacts.field.source"),
       field("source", contact.source === null ? null : t(`contacts.source.${contact.source}`)),
@@ -117,12 +124,84 @@ function Details({
     [t("contacts.field.createdBy"), contact.createdByName ?? hidden],
     [t("contacts.field.createdAt"), time.format(contact.createdAt)],
   ];
+  const result = errorKey(["saved", "denied", "phone"], answer);
+  const phones = contact.channels.filter((channel) => channel.kind === "phone");
+  const bothHidden = contact.hidden.includes("email") && contact.hidden.includes("phone");
   return (
-    <section className="room__section" aria-labelledby="contact-details">
-      <h2 className="room__heading" id="contact-details">
-        {t("contacts.details")}
-      </h2>
+    <section
+      className="room__section contact__channels"
+      id="contact-channels"
+      aria-labelledby="contact-details"
+    >
+      <div className="record-heading">
+        <h2 className="room__heading" id="contact-details">
+          {t("contacts.data")}
+        </h2>
+        {canEditPhone && phones.length ? (
+          <RecordDialog
+            id="edit"
+            label={t("history.phone.edit")}
+            close={t("shell.shortcuts.close")}
+            shortcut="E"
+            trigger={
+              <>
+                {t("contacts.edit")}
+                <span className="keys" aria-hidden="true">
+                  <kbd>E</kbd>
+                </span>
+              </>
+            }
+          >
+            <h2 className="room__heading">{t("history.phone.edit")}</h2>
+            {phones.map((channel) => (
+              <form
+                key={channel.id}
+                className="form"
+                action={changePhoneAction}
+                data-quick-submit=""
+              >
+                <input type="hidden" name="record" value={contact.id} />
+                <input type="hidden" name="channel" value={channel.id} />
+                <Input
+                  name="phone"
+                  label={t("history.phone.number")}
+                  type="tel"
+                  autoComplete="off"
+                  defaultValue={channel.value}
+                  maxLength={CONTACT_LIMITS.phone}
+                />
+                <Submit label={t("history.phone.save")} primary />
+              </form>
+            ))}
+          </RecordDialog>
+        ) : null}
+      </div>
+      {result ? (
+        <p
+          className={result === "saved" ? "form__notice" : "form__error"}
+          role={result === "saved" ? "status" : "alert"}
+        >
+          {t(`history.phone.${result}`)}
+          {result === "saved" ? (
+            <>
+              {" "}
+              <a href="#record-history">{t("contacts.history")}</a>
+            </>
+          ) : null}
+        </p>
+      ) : null}
+      {!contact.channels.length ? (
+        <p className="room__text">{bothHidden ? hidden : t("contacts.channels.empty")}</p>
+      ) : null}
       <dl className="contact__details">
+        {contact.channels.map((channel) => (
+          <div key={channel.id} className={`contact__detail channel channel--${channel.kind}`}>
+            <dt>{t(`contacts.field.${channel.kind}`)}</dt>
+            <dd>
+              <a href={channelHref(channel)}>{channel.value}</a>
+            </dd>
+          </div>
+        ))}
         {rows.map(([label, value]) => (
           <div key={label} className="contact__detail">
             <dt>{label}</dt>
@@ -131,6 +210,92 @@ function Details({
         ))}
       </dl>
     </section>
+  );
+}
+
+function RelatedContacts({ t, view }: { t: Translate; view: ContactRelations }) {
+  return (
+    <section className="room__section related-contacts" aria-labelledby="related-heading">
+      <h2 className="room__heading" id="related-heading">
+        <a href="#relations">
+          {t("contacts.relations")}
+          <Icon name="chevron-right" size={14} />
+        </a>
+      </h2>
+      {view.relations.length ? (
+        <ul>
+          {view.relations.slice(0, 5).map((relation) => (
+            <li key={relation.id}>
+              <Avatar name={relation.name} />
+              <a href={contactPath(relation.id)}>{relation.name ?? t("contacts.hidden")}</a>
+              <span>{typeLabel(t, relation.type, relation.direction)}</span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="room__text">{t("contacts.relations.empty")}</p>
+      )}
+    </section>
+  );
+}
+
+function Breadcrumb({
+  t,
+  name,
+  neighbours,
+}: {
+  t: Translate;
+  name: string;
+  neighbours: Awaited<ReturnType<typeof readNeighbours>>;
+}) {
+  const back = neighbours?.back ?? CONTACTS_PATH;
+  function neighbour(id: string | null, previous: boolean) {
+    const title = t(previous ? "contacts.preview.previous" : "contacts.preview.next");
+    const key = previous ? "K" : "J";
+    const icon = <Icon name={previous ? "chevron-left" : "chevron-right"} size={15} />;
+    return (
+      <>
+        {id ? (
+          <a
+            className="button"
+            aria-label={title}
+            href={contactInList(id, back)}
+            {...command(previous ? "previous" : "next", title, key)}
+          >
+            {icon}
+          </a>
+        ) : (
+          <span className="button" aria-disabled="true" aria-hidden="true">
+            {icon}
+          </span>
+        )}
+        <span className="keys" aria-hidden="true">
+          <kbd>{key}</kbd>
+        </span>
+      </>
+    );
+  }
+  return (
+    <nav className="record-breadcrumb" aria-label={t("contacts.title")}>
+      <a href={back} aria-label={t("contacts.back")}>
+        <Icon name="chevron-left" size={18} />
+        {t("contacts.title")}
+      </a>
+      <span aria-hidden="true">/</span>
+      <strong aria-current="page">{name}</strong>
+      {neighbours?.position ? (
+        <div className="contact-pager">
+          <span>
+            {t("contacts.page.position", {
+              position: neighbours.position,
+              total: neighbours.total,
+            })}
+          </span>
+          {neighbour(neighbours.before, true)}
+          {neighbour(neighbours.after, false)}
+        </div>
+      ) : null}
+    </nav>
   );
 }
 
@@ -182,12 +347,7 @@ function Status({
         text={error === undefined ? undefined : t(`contacts.error.${error}`, CONTACT_LIMITS)}
       />
       {view.canSet ? (
-        <form
-          className="form form--inline"
-          action={setStatusAction}
-          data-quick-submit=""
-          {...command("status", t("contacts.status.submit"), "S", CONTACT_STATUS_CHANGED_REF)}
-        >
+        <form className="form form--inline" action={setStatusAction} data-quick-submit="">
           <input type="hidden" name="contact" value={contactId} />
           <Select
             name="status"
@@ -222,83 +382,6 @@ function Status({
   );
 }
 
-function Channels({
-  t,
-  contact,
-  canEditPhone,
-  answer,
-}: {
-  t: Translate;
-  contact: ContactDetail;
-  canEditPhone: boolean;
-  answer: unknown;
-}) {
-  const result = errorKey(["saved", "denied", "phone"], answer);
-  const bothHidden = contact.hidden.includes("email") && contact.hidden.includes("phone");
-  return (
-    <section className="room__section contact__channels" aria-labelledby="contact-channels">
-      <h2 className="room__heading" id="contact-channels">
-        {t("contacts.channels")}
-      </h2>
-      {result ? (
-        <p
-          className={result === "saved" ? "form__notice" : "form__error"}
-          role={result === "saved" ? "status" : "alert"}
-        >
-          {t(`history.phone.${result}`)}
-          {result === "saved" ? (
-            <>
-              {" "}
-              <a href="#record-history">{t("contacts.history")}</a>
-            </>
-          ) : null}
-        </p>
-      ) : null}
-      {contact.channels.length > 0 ? (
-        <ul className="room__list">
-          {contact.channels.map((channel) => (
-            <li key={channel.id}>
-              <div className="channel">
-                <Icon name={channel.kind === "phone" ? "phone" : "mail"} size={16} />
-                <span className="visually-hidden">{t(`contacts.field.${channel.kind}`)}</span>
-                <a href={channelHref(channel)}>{channel.value}</a>
-              </div>
-              {canEditPhone && channel.kind === "phone" ? (
-                <details>
-                  <summary>{t("history.phone.edit")}</summary>
-                  <form
-                    className="form form--inline"
-                    action={changePhoneAction}
-                    data-quick-submit=""
-                  >
-                    <input type="hidden" name="record" value={contact.id} />
-                    <input type="hidden" name="channel" value={channel.id} />
-                    <Input
-                      name="phone"
-                      label={t("history.phone.number")}
-                      type="tel"
-                      autoComplete="off"
-                      defaultValue={channel.value}
-                      maxLength={CONTACT_LIMITS.phone}
-                    />
-                    <button className="button" type="submit">
-                      {t("history.phone.save")}
-                    </button>
-                  </form>
-                </details>
-              ) : null}
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="room__text">
-          {bothHidden ? t("contacts.hidden") : t("contacts.channels.empty")}
-        </p>
-      )}
-    </section>
-  );
-}
-
 function Notes({
   t,
   contact,
@@ -322,32 +405,9 @@ function Notes({
           {t("contacts.done.noted")}
         </p>
       ) : null}
-      {contact.canNote ? (
-        <form
-          className="form note-composer"
-          action={addNoteAction}
-          data-quick-submit=""
-          {...command("note", t("contacts.notes.body"), "N", CONTACT_NOTE_ADDED_REF)}
-        >
-          <FormError
-            text={error === undefined ? undefined : t(`contacts.error.${error}`, CONTACT_LIMITS)}
-          />
-          <input type="hidden" name="contact" value={contact.id} />
-          {/* No native maxlength: a browser counts UTF-16 units, the server
-              counts characters, so an emoji would stop the field early. */}
-          <TextArea
-            name="body"
-            label={t("contacts.notes.body")}
-            hint={t("contacts.notes.body.hint", CONTACT_LIMITS)}
-          />
-          <Submit
-            label={t("contacts.notes.submit")}
-            primary
-            quick
-            reference={CONTACT_NOTE_ADDED_REF}
-          />
-        </form>
-      ) : null}
+      <FormError
+        text={error === undefined ? undefined : t(`contacts.error.${error}`, CONTACT_LIMITS)}
+      />
       {contact.hidden.includes("notes") ? (
         <p className="room__text">{t("contacts.hidden")}</p>
       ) : contact.notes.length === 0 ? (
@@ -627,7 +687,7 @@ export default async function ContactPage({
   const relatedSearch = contactRelationSearch(query.relatedSearch);
   const relationAfter = contactRelationCursor(query.relationAfter);
   const peoplePrefix = contactRelationSearch(query.assigneePrefix);
-  const [status, duplicates, relations, activities, history, customFields, files] =
+  const [status, duplicates, relations, activities, history, customFields, files, neighbours] =
     await Promise.all([
       readContactStatusFor(person, contact.id),
       readContactDuplicatesFor(person, contact.id),
@@ -641,6 +701,7 @@ export default async function ContactPage({
       historyFor(person, "contact", contact.id, query.historyAfter),
       contactCustomFieldsFor(person, contact.id),
       readContactFilesFor(person, contact.id),
+      readNeighbours(person, contact.id, query.from),
     ]);
   // With the time zone of the server beside it, as elsewhere in the app.
   const time = new Intl.DateTimeFormat(locale, {
@@ -651,142 +712,110 @@ export default async function ContactPage({
     minute: "2-digit",
     timeZoneName: "short",
   });
-  const intro = [t(`contacts.kind.${contact.kind}`), contact.siteName]
-    .filter((part) => part !== null)
-    .join(" · ");
+  const name = contact.name ?? t("contacts.hidden");
   const headerStatus =
     status === null ? undefined : status.statuses.find((item) => item.id === status.view.statusId);
-  const headerEmail = contact.channels.find((channel) => channel.kind === "email");
-  const headerPhone = contact.channels.find((channel) => channel.kind === "phone");
-  const headerActions =
-    headerEmail !== undefined ||
-    headerPhone !== undefined ||
-    contact.canNote ||
-    activities?.canAdd === true;
-  return (
-    <Room
-      variant="record"
-      title={contact.name ?? t("contacts.hidden")}
-      intro={intro}
-      before={
-        <a className="back" href={CONTACTS_PATH}>
-          <Icon name="arrow-left" size={15} />
-          {t("contacts.back")}
-        </a>
-      }
-      leading={<Avatar name={contact.name} company={contact.kind === "company"} />}
-      {...(headerStatus ? { titleAside: <StatusBadge t={t} status={headerStatus} /> } : {})}
-      actions={
-        headerActions ? (
-          <div className="contact__actions">
-            {headerEmail ? (
-              <a className="button" href={channelHref(headerEmail)}>
-                <Icon name="mail" size={16} />
-                {t("contacts.field.email")}
-              </a>
-            ) : null}
-            {headerPhone ? (
-              <a className="button" href={channelHref(headerPhone)}>
-                <Icon name="phone" size={16} />
-                {t("contacts.field.phone")}
-              </a>
-            ) : null}
-            {contact.canNote ? (
-              <FormLink action="note" shortcut="N" label={t("contacts.notes.short")} />
-            ) : null}
-            {activities?.canAdd ? (
-              <FormLink action="schedule" shortcut="A" label={t("contacts.plan")} />
-            ) : null}
-          </div>
-        ) : null
-      }
-    >
-      <nav className="section-links" aria-label={t("contacts.navigate")}>
-        <a href="#notes">
-          <Icon name="message" size={15} />
-          {t("contacts.notes")}
-        </a>
-        {activities ? (
-          <a href="#activities">
-            <Icon name="calendar" size={15} />
-            {t("agenda.list")}
-          </a>
-        ) : null}
-        {relations ? (
-          <a href="#relations" {...command("relations", t("contacts.relations"), "R")}>
-            <Icon name="link" size={15} />
-            {t("contacts.relations")}
-          </a>
-        ) : null}
-        <a href="#files" {...command("files", t("contacts.files"), "F")}>
-          <Icon name="paperclip" size={15} />
-          {t("contacts.files")}
-        </a>
-        {history ? (
-          <a href="#record-history" {...command("history", t("history.heading"), "H")}>
-            <Icon name="history" size={15} />
-            {t("contacts.history")}
-          </a>
-        ) : null}
-        <a href="#contact-plugins" {...command("plugin", t("contacts.plugins"), "P")}>
-          <Icon name="package" size={15} />
-          {t("contacts.plugins")}
-        </a>
-      </nav>
-      {errorKey(CONTACT_DONE, query.done) === "created" ? (
-        <p className="form__notice" role="status">
-          {t("contacts.done.created")}
-        </p>
-      ) : null}
-      <div className="contact">
-        <Channels
-          t={t}
-          contact={contact}
-          canEditPhone={history?.canEditPhone ?? false}
-          answer={query.phoneAnswer}
-        />
-        <div className="contact__work">
-          <Notes t={t} contact={contact} time={time} query={query} />
-          {activities ? (
-            <Activities
-              t={t}
-              locale={locale}
-              contact={contact.id}
-              view={activities}
-              done={query.done}
-              error={query.activity}
-              peoplePrefix={peoplePrefix}
-              undo={contactRelationCursor(query.taskUndo)}
-            />
+  const email = contact.channels.find((channel) => channel.kind === "email");
+  const phone = contact.channels.find((channel) => channel.kind === "phone");
+  const editable = !!(history?.canEditPhone && phone);
+  const done = errorKey(CONTACT_DONE, query.done);
+  const now = new Date();
+  const panels: RecordPanel[] = [
+    {
+      id: "overview",
+      name: t("contacts.overview"),
+      content: (
+        <>
+          {done === "created" ? (
+            <p className="form__notice record-notice" role="status">
+              {t("contacts.done.created")}
+            </p>
           ) : null}
-        </div>
-        <div className="contact__facts">
-          <Details t={t} contact={contact} time={time} />
-          {status === null ? null : (
-            <Status t={t} contactId={contact.id} part={status} time={time} query={query} />
-          )}
-          {customFields === null ? null : (
-            <ContactCustomFields
-              t={t}
-              contact={contact.id}
-              view={customFields}
-              answer={query.customValue}
-            />
-          )}
-        </div>
-      </div>
-      <div className="contact__related">
-        {relations === null ? null : (
-          <Relations
-            t={t}
-            contactId={contact.id}
-            view={relations}
-            search={relatedSearch}
-            after={relationAfter}
-            done={query.done}
-            error={query.relation}
-          />
-        )}
+          <div className="contact" id="overview">
+            <div className="contact__work">
+              {activities ? <Upcoming locale={locale} activities={activities} now={now} /> : null}
+              {contact.canNote ? <NoteForm locale={locale} contact={contact.id} /> : null}
+              <ActivityFeed
+                locale={locale}
+                contact={contact}
+                activities={activities ?? null}
+                status={status}
+                files={files ?? null}
+                now={now}
+              />
+              <section id="contact-plugins" tabIndex={-1} aria-label={t("contacts.plugins")}>
+                {CONTACT_SLOTS.map((slot) => (
+                  <ContactPluginTabs
+                    key={`${contact.id}:${slot}`}
+                    contactId={contact.id}
+                    slot={slot}
+                    locale={locale}
+                  />
+                ))}
+              </section>
+            </div>
+            <aside className="contact__facts" aria-label={t("contacts.details")}>
+              <Details
+                t={t}
+                contact={contact}
+                time={time}
+                canEditPhone={editable}
+                answer={query.phoneAnswer}
+              />
+              {relations ? <RelatedContacts t={t} view={relations} /> : null}
+              {customFields ? (
+                <ContactCustomFields
+                  t={t}
+                  contact={contact.id}
+                  view={customFields}
+                  answer={query.customValue}
+                />
+              ) : null}
+              {duplicates ? (
+                <Duplicates
+                  t={t}
+                  contactId={contact.id}
+                  part={duplicates}
+                  time={time}
+                  query={query}
+                />
+              ) : null}
+            </aside>
+          </div>
+        </>
+      ),
+    },
+  ];
+  if (activities)
+    panels.push({
+      id: "activities",
+      name: t("agenda.list"),
+      count: `${activities.rows.length}${activities.next ? "+" : ""}`,
+      content: (
+        <Activities
+          t={t}
+          locale={locale}
+          contact={contact.id}
+          view={activities}
+          done={query.done}
+          error={query.activity}
+          peoplePrefix={peoplePrefix}
+          undo={contactRelationCursor(query.taskUndo)}
+        />
+      ),
+    });
+  panels.push(
+    {
+      id: "notes",
+      name: t("contacts.notes"),
+      ...(contact.hidden.includes("notes") ? {} : { count: String(contact.notes.length) }),
+      content: <Notes t={t} contact={contact} time={time} query={query} />,
+    },
+    {
+      id: "files",
+      name: t("contacts.files"),
+      ...(files?.available ? { count: String(files.rows.length) } : {}),
+      content: (
         <Files
           t={t}
           contactId={contact.id}
@@ -794,11 +823,31 @@ export default async function ContactPage({
           time={time}
           query={query}
         />
-      </div>
-      {duplicates === null ? null : (
-        <Duplicates t={t} contactId={contact.id} part={duplicates} time={time} query={query} />
-      )}
-      {history === null ? null : (
+      ),
+    },
+  );
+  if (relations)
+    panels.push({
+      id: "relations",
+      name: t("contacts.relations"),
+      count: `${relations.relations.length}${relations.next ? "+" : ""}`,
+      content: (
+        <Relations
+          t={t}
+          contactId={contact.id}
+          view={relations}
+          search={relatedSearch}
+          after={relationAfter}
+          done={query.done}
+          error={query.relation}
+        />
+      ),
+    });
+  if (history)
+    panels.push({
+      id: "record-history",
+      name: t("contacts.record.history"),
+      content: (
         <HistorySection
           t={t}
           locale={locale}
@@ -807,17 +856,120 @@ export default async function ContactPage({
           history={history}
           answer={query.historyAnswer}
         />
-      )}
-      <section id="contact-plugins" tabIndex={-1} aria-label={t("contacts.plugins")}>
-        {CONTACT_SLOTS.map((slot) => (
-          <ContactPluginTabs
-            key={`${contact.id}:${slot}`}
-            contactId={contact.id}
-            slot={slot}
-            locale={locale}
+      ),
+    });
+  const selected =
+    done === "noted" || query.error
+      ? "notes"
+      : done === "attached" ||
+          done === "linked" ||
+          done === "removed" ||
+          done === "revoked" ||
+          query.fileError
+        ? "files"
+        : done === "activity" ||
+            done === "task" ||
+            query.activity ||
+            query.activityAfter ||
+            query.assigneePrefix
+          ? "activities"
+          : done === "relation" || query.relation || query.relatedSearch || query.relationAfter
+            ? "relations"
+            : query.historyAfter || query.historyAnswer
+              ? "record-history"
+              : "overview";
+  const initial = panels.find((panel) => panel.id === selected)?.id ?? "overview";
+  return (
+    <Room
+      variant="record"
+      title={name}
+      intro={
+        <>
+          <Icon name={contact.kind === "person" ? "person" : "building"} size={14} />
+          {t(`contacts.kind.${contact.kind}`)}
+          {contact.source ? <> · {t(`contacts.source.${contact.source}`)}</> : null}
+          {contact.siteName ? (
+            <>
+              {" "}
+              · <Icon name="pin" size={14} />
+              {contact.siteName}
+            </>
+          ) : null}
+        </>
+      }
+      before={<Breadcrumb t={t} name={name} neighbours={neighbours} />}
+      leading={<Avatar name={contact.name} company={contact.kind === "company"} />}
+      titleAside={
+        status ? (
+          <RecordDialog
+            id="status"
+            label={t(status.view.canSet ? "contacts.status.submit" : "contacts.status.history")}
+            close={t("shell.shortcuts.close")}
+            {...(status.view.canSet
+              ? { shortcut: "S", reference: CONTACT_STATUS_CHANGED_REF }
+              : {})}
+            show={done === "status" || query.status !== undefined}
+            trigger={<StatusBadge t={t} status={headerStatus} />}
+          >
+            <Status t={t} contactId={contact.id} part={status} time={time} query={query} />
+          </RecordDialog>
+        ) : null
+      }
+      actions={
+        <div className="contact__actions">
+          {phone ? (
+            <a
+              className="button"
+              href={channelHref(phone)}
+              {...command("call", t("contacts.call"), "C")}
+            >
+              <Icon name="phone" size={16} />
+              {t("contacts.call")}
+              <span className="keys" aria-hidden="true">
+                <kbd>C</kbd>
+              </span>
+            </a>
+          ) : null}
+          {email ? (
+            <a
+              className="button"
+              href={channelHref(email)}
+              {...command("email", t("contacts.field.email"), "M")}
+            >
+              <Icon name="mail" size={16} />
+              {t("contacts.field.email")}
+              <span className="keys" aria-hidden="true">
+                <kbd>M</kbd>
+              </span>
+            </a>
+          ) : null}
+          {activities?.canAdd ? (
+            <FormLink
+              action="schedule"
+              shortcut="T"
+              label={t("agenda.list")}
+              title={t("activities.schedule")}
+            />
+          ) : null}
+          {contact.canNote ? (
+            <FormLink
+              action="note"
+              shortcut="N"
+              label={t("contacts.quick.note")}
+              title={t("contacts.notes.body")}
+              reference={CONTACT_NOTE_ADDED_REF}
+            />
+          ) : null}
+          <RecordMenu
+            label={t("contacts.more")}
+            plugins={t("contacts.plugins")}
+            status={status?.view.canSet ? t("contacts.status.submit") : null}
+            edit={editable ? t("history.phone.edit") : null}
           />
-        ))}
-      </section>
+        </div>
+      }
+    >
+      <RecordTabs label={t("contacts.navigate")} panels={panels} initial={initial} />
     </Room>
   );
 }

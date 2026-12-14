@@ -43,6 +43,7 @@ import { redirect } from "next/navigation";
 import type pg from "pg";
 import { requestTranslator } from "../../i18n/request";
 import { instanceCompanyId } from "../../lib/company";
+import { localActivityTime } from "../../lib/contact-log";
 import { readStatusForm } from "../../lib/contact-statuses";
 import {
   CONTACTS_PATH,
@@ -345,7 +346,7 @@ export async function addActivityAction(form: FormData): Promise<void> {
     const input = activityInput({
       kind: form.get("kind"),
       title: form.get("title"),
-      localTime: form.get("localTime"),
+      localTime: localActivityTime(form.get("localTime")),
       assignee: form.get("assignee"),
     });
     await addContactActivity(who.pool, who.companyId, who.actor, contact, input);
@@ -370,7 +371,7 @@ export async function changeTaskAction(form: FormData): Promise<void> {
       task: form.get("task"),
       revision: form.get("revision"),
       title: form.get("title"),
-      localTime: form.get("localTime"),
+      localTime: localActivityTime(form.get("localTime")),
       assignee: form.get("assignee"),
     });
     revision = await changeContactTask(who.pool, who.companyId, who.actor, contact, input);

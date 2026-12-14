@@ -85,25 +85,27 @@ export function Activities({
       )}
       {view.canAdd ? (
         <>
-          <form
-            className="form schedule"
-            action={addActivityAction}
-            aria-label={t("activities.schedule")}
-            data-quick-submit=""
-            {...command("schedule", t("activities.schedule"), "A")}
-          >
-            <input type="hidden" name="contact" value={contact} />
-            <Select
-              name="kind"
-              label={t("activities.kind")}
-              options={[
-                { value: "call", label: t("activities.kind.call") },
-                { value: "meeting", label: t("activities.kind.meeting") },
-              ]}
-            />
-            <ActivityFields t={t} zone={view.timeZone} />
-            <Submit label={t("activities.schedule")} />
-          </form>
+          <details open={reason !== undefined || undefined}>
+            <summary>{t("activities.schedule")}</summary>
+            <form
+              className="form schedule"
+              action={addActivityAction}
+              aria-label={t("activities.schedule")}
+              data-quick-submit=""
+            >
+              <input type="hidden" name="contact" value={contact} />
+              <Select
+                name="kind"
+                label={t("activities.kind")}
+                options={[
+                  { value: "call", label: t("activities.kind.call") },
+                  { value: "meeting", label: t("activities.kind.meeting") },
+                ]}
+              />
+              <ActivityFields t={t} zone={view.timeZone} />
+              <Submit label={t("activities.schedule")} />
+            </form>
+          </details>
           <details open={peoplePrefix !== "" || undefined}>
             <summary>{t("activities.task")}</summary>
             <form className="form form--inline" method="get" action={`${base}#activities`}>
@@ -124,7 +126,7 @@ export function Activities({
               action={addActivityAction}
               aria-label={t("activities.task")}
               data-quick-submit=""
-              {...command("task", t("activities.task"), "T")}
+              {...command("task", t("activities.task"))}
             >
               <input type="hidden" name="contact" value={contact} />
               <input type="hidden" name="kind" value="task" />
@@ -170,17 +172,15 @@ function ActivityFields({
         name="localTime"
         label={t(task ? "activities.due" : "activities.when")}
         hint={zone ?? undefined}
-        type="datetime-local"
+        placeholder={t("contacts.record.time")}
         autoComplete="off"
-        min="1900-01-01T00:00"
-        max="9998-12-31T23:59"
-        {...(entry === undefined ? {} : { defaultValue: entry.localTime })}
+        {...(entry === undefined ? {} : { defaultValue: entry.localTime.replace("T", " ") })}
       />
     </>
   );
 }
 
-function TaskFields({
+export function TaskFields({
   contact,
   operation,
   revision,

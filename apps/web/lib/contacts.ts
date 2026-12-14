@@ -29,6 +29,7 @@ import {
   type SeenDuplicate,
 } from "@weft/core";
 import type { Translate } from "../i18n/translate";
+import { logPrefix } from "./contact-log";
 
 /** Where the contacts live in the app. */
 export const CONTACTS_PATH = "/contacts";
@@ -179,7 +180,10 @@ export function readNoteForm(form: FormData): Read<{ contact: string; body: stri
   const contact = readNoteContact(form);
   if (contact === undefined) return { ok: false, error: "failed" };
   try {
-    return { ok: true, value: { contact, body: noteBody(text(form, "body")) } };
+    // Validate the text before adding the label so a blank log stays invalid.
+    const body = noteBody(text(form, "body"));
+    const prefix = logPrefix(text(form, "log"));
+    return { ok: true, value: { contact, body: prefix ? noteBody(prefix + body) : body } };
   } catch (error) {
     if (error instanceof ContactInputError) return { ok: false, error: "note" };
     throw error;

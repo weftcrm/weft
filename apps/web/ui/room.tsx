@@ -15,7 +15,7 @@ export function Room({
   variant,
 }: {
   title: string;
-  intro: string;
+  intro: ReactNode;
   children?: ReactNode;
   actions?: ReactNode;
   leading?: ReactNode;
