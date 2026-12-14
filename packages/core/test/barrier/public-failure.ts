@@ -1,13 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { hostname } from "node:os";
 
-const address =
-  /\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b|\b(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}\b/gi;
+const ipv4 = /\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/g;
+// No word boundary: ":" is not a word character, so \b drops ::1, fe80::, and [::1].
+const ipv6 = /(?:[0-9a-f]{0,4}:){2,}[0-9a-f]{0,4}(?:\.(?:\d{1,3})){0,3}/gi;
+
+function redactHost(value: string): string {
+  const name = hostname();
+  if (name.length === 0) return value;
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return value.replace(new RegExp(escaped, "gi"), "[host]");
+}
 
 /** A short reason safe to print. It is not stored in the signed report. */
 export function publicFailure(error: unknown): string {
   const raw = error instanceof Error ? error.message : "";
-  const cleaned = raw
-    .replace(address, "[address]")
+  const cleaned = redactHost(raw)
+    .replace(ipv4, "[address]")
+    .replace(ipv6, "[address]")
     .replace(/[^a-zA-Z0-9 ._+/():=[\]-]/g, " ")
     .replace(/ +/g, " ")
     .trim()
@@ -21,5 +31,5 @@ export function commandFailure(error: unknown): string {
     const stderr = String((error as { stderr?: unknown }).stderr ?? "").trim();
     if (stderr !== "") return publicFailure(new Error(stderr));
   }
-  return publicFailure(error);
+  return "probe_command_failed";
 }

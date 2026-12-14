@@ -123,7 +123,7 @@ async function run(image: string, brokerUid: number) {
             ]);
           } else if (
             command === DOCKER &&
-            ["ps", "image", "network", "inspect", "rm"].includes(args[0] ?? "")
+            ["ps", "image", "inspect", "rm"].includes(args[0] ?? "")
           ) {
             const keep = args[0] === "inspect" || args[0] === "rm";
             output = await docker(

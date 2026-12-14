@@ -1,6 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-const CALLS = ["assert.", "docker(", "privileged(", "counter(", "run("] as const;
+const CALLS = [
+  "launchOutcome(",
+  "launcherReply(",
+  "startEngineeringSupervisor(",
+  "runContact(",
+  "dispatchFact(",
+  "results.",
+  "throw",
+  "assert.",
+  "docker(",
+  "privileged(",
+  "counter(",
+  "run(",
+] as const;
+
+const PREFIX_SENSITIVE = new Set<string>(["assert.", "docker(", "privileged(", "counter(", "run("]);
 
 function mask(source: string): string {
   let out = "";
@@ -31,6 +46,19 @@ function mask(source: string): string {
           i++;
           if (i < source.length) {
             out += source[i] === "\n" ? "\n" : " ";
+            i++;
+          }
+          continue;
+        }
+        if (quote === "`" && source[i] === "$" && source[i + 1] === "{") {
+          out += "${";
+          i += 2;
+          let depth = 1;
+          while (i < source.length && depth > 0) {
+            const char = source[i] ?? "";
+            if (char === "{") depth++;
+            else if (char === "}") depth--;
+            out += char;
             i++;
           }
           continue;
@@ -67,14 +95,12 @@ function matchingBrace(source: string, open: number): number {
   return source.length;
 }
 
-function markNamedFunctions(source: string, guarded: boolean[], names: readonly string[]) {
-  for (const name of names) {
-    const pattern = new RegExp(`(?:async\\s+)?function\\s+${name}\\s*\\(`, "g");
-    for (const match of source.matchAll(pattern)) {
-      const open = source.indexOf("{", (match.index ?? 0) + match[0].length);
-      if (open < 0) continue;
-      markRange(guarded, open, matchingBrace(source, open));
-    }
+function markHelperDefinitions(source: string, guarded: boolean[]) {
+  const pattern = /(?:async\s+)?function\s+[A-Za-z0-9_]+\s*\(/g;
+  for (const match of source.matchAll(pattern)) {
+    const open = source.indexOf("{", (match.index ?? 0) + match[0].length);
+    if (open < 0) continue;
+    markRange(guarded, open, matchingBrace(source, open));
   }
 }
 
@@ -104,7 +130,7 @@ function markCallbacks(source: string, guarded: boolean[], names: readonly strin
         else if (char === ")") depth--;
         else if (char === "=" && source[i + 1] === ">" && depth === 1) {
           i += 2;
-          while (i < source.length && source[i] === " ") i++;
+          while (i < source.length && /\s/.test(source[i] ?? "")) i++;
           if (source[i] === "{") {
             const end = matchingBrace(source, i);
             markRange(guarded, i, end);
@@ -129,13 +155,23 @@ function markCallbacks(source: string, guarded: boolean[], names: readonly strin
   }
 }
 
+function bareStatement(call: string, source: string, at: number): boolean {
+  const previous = source[at - 1] ?? "";
+  const next = source[at + call.length] ?? "";
+  if (call === "throw") return !/[\w]/.test(previous) && !/[\w]/.test(next);
+  if (call === "results.") return !/[\w]/.test(previous);
+  if (PREFIX_SENSITIVE.has(call) && /[.\w]/.test(previous)) return false;
+  return true;
+}
+
 /** Calls that can throw outside checking() or expect(), which would keep the previous label. */
 export function barrierLabelProblems(source: string): string[] {
   const masked = mask(source);
   const guarded = new Array<boolean>(masked.length).fill(false);
-  markNamedFunctions(masked, guarded, ["checking", "expect"]);
+  markHelperDefinitions(masked, guarded);
   markDockerWrapper(masked, guarded);
   markCallbacks(masked, guarded, ["checking", "expect"]);
+  const labelAt = masked.indexOf("let failedCheck");
   const problems: string[] = [];
   for (const call of CALLS) {
     let from = 0;
@@ -143,7 +179,8 @@ export function barrierLabelProblems(source: string): string[] {
       const at = masked.indexOf(call, from);
       if (at < 0) break;
       from = at + call.length;
-      if (at > 0 && /[.\w]/.test(masked[at - 1] ?? "")) continue;
+      if (labelAt >= 0 && at < labelAt) continue;
+      if (!bareStatement(call, masked, at)) continue;
       if (call !== "assert." && /function\s+$/.test(masked.slice(Math.max(0, at - 16), at)))
         continue;
       if (!guarded[at]) {

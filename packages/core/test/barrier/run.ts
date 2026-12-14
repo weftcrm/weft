@@ -510,7 +510,11 @@ try {
       await docker(listenerRemove()).catch(() => undefined);
     });
     failedCheck = saved;
-    if (bridgeError) throw bridgeError;
+    if (bridgeError) {
+      await checking(saved, async () => {
+        throw bridgeError;
+      });
+    }
 
     const memoryStops = new Set(["memory_limit", "plugin_killed"]);
     await checking("memory_128_mib", async () => {

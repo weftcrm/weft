@@ -4,9 +4,10 @@ import { isDeepStrictEqual } from "node:util";
 export const controlNetwork = "weft-plugin-barrier-net";
 export const listenerName = "weft-plugin-barrier-listener";
 export const listenerPort = "17991";
-const listenerScript = "require('node:net').createServer((s)=>s.end()).listen(17991,'0.0.0.0')";
+const listenerScript =
+  "const s=require('node:net').createServer((c)=>{c.on('error',()=>{});c.end()});s.on('error',()=>{});s.listen(17991,'0.0.0.0')";
 const bridgeClientScript =
-  "const n=require('node:net');let i=0;const t=()=>{const s=n.connect(17991,process.argv[1]);s.once('connect',()=>{s.end();process.exit(0)});s.once('error',()=>{s.destroy();if(++i>39)process.exit(1);else setTimeout(t,50)})};t()";
+  "const n=require('node:net');let i=0;const t=()=>{const s=n.connect(17991,process.argv[1]);s.once('connect',()=>{s.end();process.exit(0)});s.once('error',(e)=>{s.destroy();if(++i>39){process.stderr.write(String(e&&e.code||'error'));process.exit(1)}else setTimeout(t,50)})};t()";
 export const siblingFd =
   "try { require('node:fs').readlinkSync('/proc/'+process.argv[1]+'/fd/0'); console.log('visible'); } catch (e) { console.log(e.code); }";
 export const socketAccess =
@@ -25,6 +26,9 @@ export function listenerRun(image: string): string[] {
     "ALL",
     "--user",
     "65534:65534",
+    "--read-only",
+    "--security-opt",
+    "no-new-privileges:true",
     "--entrypoint",
     "/usr/local/bin/node",
     image,
@@ -52,6 +56,10 @@ export function bridgeClient(image: string, address: string): string[] {
     "--rm",
     "--network",
     "bridge",
+    "--cap-drop",
+    "ALL",
+    "--user",
+    "65534:65534",
     "--entrypoint",
     "/usr/local/bin/node",
     image,
