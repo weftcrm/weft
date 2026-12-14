@@ -75,6 +75,7 @@
   "catalog.priceLists.amount": "Importo in euro",
   "catalog.priceLists.set": "Imposta prezzo",
   "catalog.priceLists.category": "Categoria fiscale",
+  "catalog.priceLists.categoryPlaceholder": "categoria",
   "catalog.priceLists.preview": "Anteprima della riga",
   "catalog.tax.title": "Regime fiscale",
   "catalog.tax.intro": "Installa un pacchetto di regime, poi scegli esattamente un regime per questa azienda. Niente viene calcolato finché non scegli.",

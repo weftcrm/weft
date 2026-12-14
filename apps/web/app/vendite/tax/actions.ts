@@ -6,6 +6,7 @@ import {
   CatalogInputError,
   checkRegime,
   installOfficialPlugin,
+  officialTaxProviders,
   selectRegime,
 } from "@weft/core";
 import { headers } from "next/headers";
@@ -36,11 +37,19 @@ export async function installRegimeAction(form: FormData): Promise<void> {
   const companyId = instanceCompanyId();
   let code = "unavailable";
   if (pool !== undefined && companyId !== undefined) {
-    const result = await installOfficialPlugin(pool, companyId, person, text(form, "plugin"));
-    code =
-      result.answer === "installed" || result.answer === "enabled" || result.answer === "unchanged"
-        ? "installed"
-        : result.answer;
+    const plugin = text(form, "plugin");
+    const providers = await officialTaxProviders();
+    if (!providers.some((item) => item.id === plugin)) code = "missing";
+    else {
+      const result = await installOfficialPlugin(pool, companyId, person, plugin);
+      code =
+        result.answer === "installed" ||
+        result.answer === "enabled" ||
+        result.answer === "unchanged" ||
+        result.answer === "restored"
+          ? "installed"
+          : result.answer;
+    }
   }
   redirect(`/vendite/tax?code=${encodeURIComponent(code)}`);
 }

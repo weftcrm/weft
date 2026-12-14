@@ -116,6 +116,27 @@ export function admitContentValue(value: unknown, contentRelative: string): stri
   return SHAPE;
 }
 
+/** True when a parsed manifest provides tax.regime@1. Anything else is not a tax pack. */
+export function manifestProvidesTaxRegime(value: unknown): boolean {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const provides = (value as { providesCapabilities?: unknown }).providesCapabilities;
+  if (!provides || typeof provides !== "object" || Array.isArray(provides)) return false;
+  return (provides as { "tax.regime"?: unknown })["tax.regime"] === "1";
+}
+
+/**
+ * A tax pack is data. A non-empty actions, jobs or connectors array is executable
+ * code and is refused. A pack that provides no tax capability is left alone.
+ */
+export function taxManifestCodeProblem(value: unknown): string | undefined {
+  if (!manifestProvidesTaxRegime(value)) return undefined;
+  const card = value as { actions?: unknown; jobs?: unknown; connectors?: unknown };
+  const declared = [card.actions, card.jobs, card.connectors].some(
+    (entry) => Array.isArray(entry) && entry.length > 0,
+  );
+  return declared ? "a tax regime pack must not declare executable code" : undefined;
+}
+
 /**
  * JSON and YAML must parse, must not be shaped like a package or build manifest, and must be
  * texts or one registered purpose document. A list of records is not a purpose.

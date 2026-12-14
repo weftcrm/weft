@@ -279,6 +279,7 @@ export default async function SettingsPage({
       icon: "lock",
     });
   const company: SettingsLink[] = [];
+  if (person) company.push({ href: "/vendite/tax", label: t("catalog.tax.title"), icon: "tag" });
   if (team) company.push({ href: "#team", label: t("settings.team.heading"), icon: "users" });
   if (plugins)
     company.push({

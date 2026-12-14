@@ -3667,3 +3667,71 @@ test("renders bilingual contact tabs with keyboard access and drops Saluti on ca
     await context.close();
   }
 });
+
+test("shows the tax demo, the unverified mark and keyboard access at 390 px", async ({
+  browser,
+  baseURL,
+}) => {
+  test.setTimeout(120_000);
+  const context = await ownerContext(browser, baseURL);
+  try {
+    const page = await context.newPage();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/settings");
+    await expect(page.getByRole("link", { name: "Regime fiscale", exact: true })).toHaveAttribute(
+      "href",
+      "/vendite/tax",
+    );
+    await page.goto("/vendite/products");
+    await expect(page.locator('select[name="product"]')).toHaveCount(0);
+    await page.goto("/vendite/price-lists");
+    await expect(page.locator('select[name="list"]')).toHaveCount(0);
+    await page.goto("/vendite/tax");
+    await page
+      .locator("li", { hasText: "com.weft.tax-it" })
+      .getByRole("button", { name: "Installa" })
+      .click();
+    await expectAt(page, /\/vendite\/tax\?code=installed$/);
+    await page.getByRole("radio", { name: "it", exact: true }).check();
+    await page.getByRole("button", { name: "Scegli questo regime" }).click();
+    await expectAt(page, /\/vendite\/tax\?code=selected$/);
+    await page
+      .locator("li", { hasText: "com.weft.tax-sm" })
+      .getByRole("button", { name: "Installa" })
+      .click();
+    await expectAt(page, /\/vendite\/tax\?code=installed$/);
+    await expect(page.getByText("Non verificato")).toBeVisible();
+    await expectVisibleFocus(page);
+    await page.goto("/vendite/products");
+    await page.getByLabel("Nome del prodotto").fill("Sedia in faggio");
+    await page.getByRole("button", { name: "Aggiungi prodotto" }).click();
+    await expectAt(page, /\/vendite\/products\?code=created$/);
+    await page.getByLabel("Nome della variante").fill("Naturale");
+    await page.getByRole("button", { name: "Aggiungi variante" }).click();
+    await expectAt(page, /\/vendite\/products\?code=created$/);
+    await page.goto("/vendite/price-lists");
+    await page.getByLabel("Nome del listino").fill("Incluso");
+    await page.getByRole("button", { name: "Aggiungi listino" }).click();
+    await expectAt(page, /\/vendite\/price-lists\?code=created$/);
+    await expect(page.getByLabel("Importo in euro")).toHaveAttribute("inputmode", "decimal");
+    await page.getByLabel("Importo in euro").fill("120");
+    await page.getByRole("button", { name: "Imposta prezzo" }).click();
+    await expectAt(page, /\/vendite\/price-lists\?code=created$/);
+    await page.getByLabel("Categoria fiscale").fill("standard");
+    await page.getByRole("button", { name: "Anteprima della riga" }).click();
+    await expect(page.getByText("98,36")).toBeVisible();
+    await page.getByLabel("Nome del listino").fill("Escluso");
+    await page.getByRole("checkbox", { name: "IVA inclusa" }).uncheck();
+    await page.getByRole("button", { name: "Aggiungi listino" }).click();
+    await expectAt(page, /\/vendite\/price-lists\?code=created$/);
+    await page.locator('select[name="list"]').selectOption({ label: "Escluso" });
+    await page.getByLabel("Importo in euro").fill("98,36");
+    await page.getByRole("button", { name: "Imposta prezzo" }).click();
+    await expectAt(page, /\/vendite\/price-lists\?code=created$/);
+    await page.getByLabel("Categoria fiscale").fill("standard");
+    await page.getByRole("button", { name: "Anteprima della riga" }).click();
+    await expect(page.getByText("21,64")).toBeVisible();
+  } finally {
+    await context.close();
+  }
+});

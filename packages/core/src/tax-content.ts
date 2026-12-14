@@ -21,36 +21,48 @@ export async function admitPluginContentDir(
   contentDir: string,
   providesTax: boolean,
 ): Promise<{ readonly problem: string } | AdmittedContent> {
-  const entries = await readdir(contentDir, { recursive: true }).catch(
-    (error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") return undefined;
-      throw error;
-    },
-  );
-  if (entries === undefined) {
+  const root = await lstat(contentDir).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return undefined;
+    throw error;
+  });
+  if (root === undefined) {
     return providesTax ? { problem: "tax regime content is missing" } : { document: undefined };
   }
+  if (root.isSymbolicLink() || !root.isDirectory()) {
+    return { problem: "content must be a regular file" };
+  }
+  const pending = [contentDir];
   let document: unknown;
   let documents = 0;
-  for (const entry of entries) {
-    const path = join(contentDir, entry);
-    const stat = await lstat(path);
-    if (stat.isDirectory()) continue;
-    const relativePath = relative(contentDir, path).split(sep).join("/");
-    const problem = contentProblem(path, stat.mode, relativePath);
-    if (problem) return { problem };
-    if (!entry.endsWith(".json")) continue;
-    const parsed = JSON.parse(await readFile(path, "utf8")) as unknown;
-    if (
-      parsed &&
-      typeof parsed === "object" &&
-      !Array.isArray(parsed) &&
-      (parsed as { schema?: unknown }).schema === TAX_REGIME_SCHEMA
-    ) {
-      const admitted = admitContentValue(parsed, relativePath);
-      if (admitted) return { problem: admitted };
-      documents += 1;
-      document = parsed;
+  while (pending.length > 0) {
+    const dir = pending.pop();
+    if (dir === undefined) break;
+    for (const name of await readdir(dir)) {
+      const path = join(dir, name);
+      const stat = await lstat(path);
+      if (stat.isSymbolicLink() || (!stat.isDirectory() && !stat.isFile())) {
+        return { problem: "content must be a regular file" };
+      }
+      if (stat.isDirectory()) {
+        pending.push(path);
+        continue;
+      }
+      const relativePath = relative(contentDir, path).split(sep).join("/");
+      const problem = contentProblem(path, stat.mode, relativePath);
+      if (problem) return { problem };
+      if (!name.endsWith(".json")) continue;
+      const parsed = JSON.parse(await readFile(path, "utf8")) as unknown;
+      if (
+        parsed &&
+        typeof parsed === "object" &&
+        !Array.isArray(parsed) &&
+        (parsed as { schema?: unknown }).schema === TAX_REGIME_SCHEMA
+      ) {
+        const admitted = admitContentValue(parsed, relativePath);
+        if (admitted) return { problem: admitted };
+        documents += 1;
+        document = parsed;
+      }
     }
   }
   if (providesTax && documents !== 1)
@@ -61,6 +73,14 @@ export async function admitPluginContentDir(
 
 export function providesTaxRegime(manifest: PluginManifest): boolean {
   return manifest.providesCapabilities["tax.regime"] === "1";
+}
+
+/** A tax pack is data. Actions, jobs or connectors are executable code. */
+export function taxPackDeclaresCode(manifest: PluginManifest): boolean {
+  return (
+    providesTaxRegime(manifest) &&
+    (manifest.actions.length > 0 || manifest.jobs.length > 0 || manifest.connectors.length > 0)
+  );
 }
 
 /** Official packs whose manifest provides tax.regime@1. Names come from the release, not a country list. */

@@ -78,22 +78,24 @@ export default async function ProductsPage({
           {t("catalog.products.create")}
         </button>
       </form>
-      <form className="form" action={createVariantAction}>
-        <label className="field__label" htmlFor="product">
-          {t("catalog.variant.product")}
-        </label>
-        <select className="field__input" id="product" name="product" required>
-          {products.map((product) => (
-            <option key={product.id} value={product.id}>
-              {product.name}
-            </option>
-          ))}
-        </select>
-        <Input name="name" label={t("catalog.variant.name")} autoComplete="off" maxLength={80} />
-        <button className="button" type="submit">
-          {t("catalog.variant.create")}
-        </button>
-      </form>
+      {products.length > 0 ? (
+        <form className="form" action={createVariantAction}>
+          <label className="field__label" htmlFor="product">
+            {t("catalog.variant.product")}
+          </label>
+          <select className="field__input" id="product" name="product" required>
+            {products.map((product) => (
+              <option key={product.id} value={product.id}>
+                {product.name}
+              </option>
+            ))}
+          </select>
+          <Input name="name" label={t("catalog.variant.name")} autoComplete="off" maxLength={80} />
+          <button className="button" type="submit">
+            {t("catalog.variant.create")}
+          </button>
+        </form>
+      ) : null}
     </Room>
   );
 }

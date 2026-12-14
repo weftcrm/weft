@@ -75,6 +75,7 @@
   "catalog.priceLists.amount": "Amount in euro",
   "catalog.priceLists.set": "Set price",
   "catalog.priceLists.category": "Tax category",
+  "catalog.priceLists.categoryPlaceholder": "category",
   "catalog.priceLists.preview": "Preview the line",
   "catalog.tax.title": "Tax regime",
   "catalog.tax.intro": "Install a regime pack, then choose exactly one regime for this company. Nothing is calculated until you choose.",

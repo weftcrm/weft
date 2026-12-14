@@ -72,7 +72,17 @@ export default async function TaxPage({
     >
       {key ? (
         <p
-          className={code === "invalid" || code === "denied" ? "form__error" : "form__notice"}
+          className={
+            code === "invalid" ||
+            code === "denied" ||
+            code === "unavailable" ||
+            code === "content_refused" ||
+            code === "capability_missing" ||
+            code === "regime_conflict" ||
+            code === "missing"
+              ? "form__error"
+              : "form__notice"
+          }
           role="status"
         >
           {t(key)}
@@ -95,11 +105,17 @@ export default async function TaxPage({
         ))}
       </ul>
       <form className="form" action={selectRegimeAction}>
-        <fieldset>
+        <fieldset className="field">
           <legend className="field__label">{t("catalog.tax.select")}</legend>
           {regimes.map((regime) => (
             <label className="field__label" key={regime.regimeId}>
-              <input type="radio" name="regime" value={regime.regimeId} required />{" "}
+              <input
+                type="radio"
+                name="regime"
+                value={regime.regimeId}
+                defaultChecked={regime.selected}
+                required
+              />{" "}
               {regime.regimeId}
               {regime.verified ? null : ` · ${t("catalog.tax.unverified")}`}
             </label>

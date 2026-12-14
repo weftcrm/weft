@@ -23,7 +23,7 @@ export async function createPriceListAction(form: FormData): Promise<void> {
   const pool = businessPool();
   const companyId = instanceCompanyId();
   let code = "created";
-  const vatIncluded = form.get("vatIncluded") !== null;
+  const vatIncluded = form.get("vatIncluded") === "yes";
   if (pool === undefined || companyId === undefined) code = "unavailable";
   else {
     try {

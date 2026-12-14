@@ -137,7 +137,7 @@ export default async function PriceListsPage({
           autoComplete="off"
           required={false}
           {...(category !== undefined ? { defaultValue: category } : {})}
-          placeholder="standard"
+          placeholder={t("catalog.priceLists.categoryPlaceholder")}
         />
         <button className="button" type="submit">
           {t("catalog.priceLists.preview")}
@@ -160,38 +160,40 @@ export default async function PriceListsPage({
           {t("catalog.priceLists.create")}
         </button>
       </form>
-      <form className="form" action={setPriceAction}>
-        <label className="field__label" htmlFor="list">
-          {t("catalog.priceLists.title")}
-        </label>
-        <select className="field__input" id="list" name="list" required>
-          {lists.map((list) => (
-            <option key={list.id} value={list.id}>
-              {list.name}
-            </option>
-          ))}
-        </select>
-        <label className="field__label" htmlFor="variant">
-          {t("catalog.variant.name")}
-        </label>
-        <select className="field__input" id="variant" name="variant" required>
-          {variants.map((variant) => (
-            <option key={variant.id} value={variant.id}>
-              {variant.name}
-            </option>
-          ))}
-        </select>
-        <Input
-          name="amount"
-          label={t("catalog.priceLists.amount")}
-          autoComplete="off"
-          inputMode="numeric"
-          placeholder="120"
-        />
-        <button className="button" type="submit">
-          {t("catalog.priceLists.set")}
-        </button>
-      </form>
+      {lists.length > 0 && variants.length > 0 ? (
+        <form className="form" action={setPriceAction}>
+          <label className="field__label" htmlFor="list">
+            {t("catalog.priceLists.title")}
+          </label>
+          <select className="field__input" id="list" name="list" required>
+            {lists.map((list) => (
+              <option key={list.id} value={list.id}>
+                {list.name}
+              </option>
+            ))}
+          </select>
+          <label className="field__label" htmlFor="variant">
+            {t("catalog.variant.name")}
+          </label>
+          <select className="field__input" id="variant" name="variant" required>
+            {variants.map((variant) => (
+              <option key={variant.id} value={variant.id}>
+                {variant.name}
+              </option>
+            ))}
+          </select>
+          <Input
+            name="amount"
+            label={t("catalog.priceLists.amount")}
+            autoComplete="off"
+            inputMode="decimal"
+            placeholder="120"
+          />
+          <button className="button" type="submit">
+            {t("catalog.priceLists.set")}
+          </button>
+        </form>
+      ) : null}
     </Room>
   );
 }

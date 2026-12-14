@@ -3,16 +3,19 @@ import { randomUUID } from "node:crypto";
 import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { admitContentValue } from "@weft/license-check";
+import { admitContentValue, contentProblem } from "@weft/license-check";
 import { checkManifestJson } from "@weft/plugin-manifest";
 import type pg from "pg";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { asViewer } from "../../src/contacts.ts";
 import {
   BUSINESS_ROLE,
+  CatalogDeniedError,
   CatalogInputError,
+  changePlugin,
   checkRegime,
   createOwner,
+  createPerson,
   createPriceList,
   createProduct,
   createVariant,
@@ -21,6 +24,12 @@ import {
   installPlugin,
   issueInstallCode,
   listPlugins,
+  listPriceLists,
+  listPrices,
+  listProducts,
+  listTaxRegimes,
+  listVariants,
+  MIGRATOR_ROLE,
   MONEY_CAP,
   type PersonActor,
   RUNTIME_ROLE,
@@ -81,6 +90,25 @@ const FY_CARD = JSON.stringify({
   data: { grants: [], export: false, search: [] },
   actions: [],
 });
+
+function sqlCard(id: string, extra: Record<string, unknown> = {}) {
+  return JSON.stringify({
+    format: 2,
+    id,
+    version: "0.1.0",
+    publisher: "example",
+    engines: { weft: ">=0.1.0 <1.0.0" },
+    requiresCapabilities: {},
+    providesCapabilities: id.includes(".tax-") ? { "tax.regime": "1" } : {},
+    events: { emits: [], subscribes: [] },
+    data: { grants: [], export: false, search: [], adds: { recordTypes: [], lineKinds: [] } },
+    actions: [],
+    ui: [],
+    jobs: [],
+    connectors: [],
+    ...extra,
+  });
+}
 
 beforeAll(async () => {
   db = await createTestDatabase();
@@ -292,4 +320,317 @@ it("tax line ignores a caller clock and uses the statement date", async () => {
     vatMinor: 500n,
     grossMinor: 10_500n,
   });
+});
+
+it("a tax pack that declares an action is refused at install and in the database", async () => {
+  const { id, person } = await companyOf("Ada", "ada-code@example.test", "Bottega");
+  const withAction = JSON.stringify({
+    ...JSON.parse(FY_CARD),
+    actions: [{ id: "example.tax.preview", version: 1, risk: "read", effects: [] }],
+  });
+  expect(await installPlugin(business, id, person, withAction)).toEqual({
+    answer: "content_refused",
+  });
+  const action = {
+    id: "example.tax.preview",
+    version: 1,
+    risk: "read",
+    effects: [],
+    calls: [],
+  };
+  const job = { id: "sweep", schedule: "0 0 * * *", timezone: "UTC", misfire: "skip" };
+  const refused = [
+    ["com.example.tax-act", { actions: [action] }],
+    ["com.example.tax-job", { jobs: [job] }],
+    ["com.example.tax-con", { connectors: [{ id: "example" }] }],
+  ] as const;
+  for (const [pluginId, extra] of refused) {
+    const stored = await asViewer(business, id, person, (client) =>
+      client.query<{ answer: string }>("select weft.plugin_install($1, true) as answer", [
+        sqlCard(pluginId, extra),
+      ]),
+    );
+    expect(stored.rows[0]?.answer).toBe("content_refused");
+  }
+  const notes = await asViewer(business, id, person, (client) =>
+    client.query<{ answer: string }>("select weft.plugin_install($1, true) as answer", [
+      sqlCard("com.example.notes", { actions: [action] }),
+    ]),
+  );
+  expect(notes.rows[0]?.answer).toBe("installed");
+  const plugins = await listPlugins(business, id, person);
+  expect(plugins.map((plugin) => plugin.plugin_id).sort()).toEqual(["com.example.notes"]);
+});
+
+it("an official tax pack that ships plugin.mjs is refused", async () => {
+  const { id, person } = await companyOf("Bea", "bea-mjs@example.test", "Officina");
+  const root = await mkdtemp(join(tmpdir(), "weft-tax-mjs-"));
+  const previous = process.env.WEFT_OFFICIAL_PLUGIN_ROOT;
+  try {
+    await cp(join(repositoryRoot(), "plugins"), root, { recursive: true });
+    await writeFile(join(root, "tax-it", "release", "plugin.mjs"), "export {}\n");
+    process.env.WEFT_OFFICIAL_PLUGIN_ROOT = root;
+    expect(await installOfficialPlugin(business, id, person, "com.weft.tax-it")).toEqual({
+      answer: "content_refused",
+    });
+    expect(await listPlugins(business, id, person)).toEqual([]);
+  } finally {
+    if (previous === undefined) delete process.env.WEFT_OFFICIAL_PLUGIN_ROOT;
+    else process.env.WEFT_OFFICIAL_PLUGIN_ROOT = previous;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("selecting and checking a regime records the previous value", async () => {
+  const { id, person } = await companyOf("Ada", "ada-audit@example.test", "Bottega");
+  await installOfficialPlugin(business, id, person, "com.weft.tax-it");
+  await installOfficialPlugin(business, id, person, "com.weft.tax-sm");
+  await selectRegime(business, id, person, "it");
+  await checkRegime(business, id, person, "com.weft.tax-sm");
+  const admin = await db.connect("admin");
+  const facts = await admin.query<{ action_id: string; body: { previous: string[] } }>(
+    `select f.action_id, c.body
+       from weft.audit_facts f
+       join weft.audit_content c on c.company_id = f.company_id and c.fact_id = f.id
+      where f.company_id = $1
+        and f.action_id in ('core.catalog.regime_selected', 'core.catalog.regime_checked')`,
+    [id],
+  );
+  await admin.end();
+  const selected = facts.rows.find((row) => row.action_id === "core.catalog.regime_selected");
+  const checked = facts.rows.find((row) => row.action_id === "core.catalog.regime_checked");
+  expect(selected?.body).toEqual({ previous: ["", "it"] });
+  expect(checked?.body).toEqual({ previous: ["com.weft.tax-sm", "checked"] });
+});
+
+it("a person without a catalog grant cannot read or select a regime", async () => {
+  const { id, person } = await companyOf("Ada", "ada-deny@example.test", "Bottega");
+  const other = await actor(
+    await createPerson(business, id, person, { name: "Bea", email: "bea-deny@example.test" }, hash),
+  );
+  await expect(readTaxReadiness(business, id, other)).rejects.toMatchObject({ code: "42501" });
+  await expect(readTaxLine(business, id, other, 1n, false, "ordinary")).rejects.toMatchObject({
+    code: "42501",
+  });
+  await expect(selectRegime(business, id, other, "it")).rejects.toBeInstanceOf(CatalogDeniedError);
+});
+
+it("tax provider presence requires a company and an open session", async () => {
+  const { id } = await companyOf("Ada", "ada-present@example.test", "Bottega");
+  await expect(business.query("select weft.tax_provider_present()")).rejects.toMatchObject({
+    code: "42501",
+  });
+  await expect(
+    withCompany(business, id, (client) => client.query("select weft.tax_provider_present()")),
+  ).rejects.toMatchObject({ code: "42501" });
+});
+
+it("one company cannot read another company's catalog rows", async () => {
+  const first = await companyOf("Ada", "ada-iso@example.test", "Bottega");
+  const second = await companyOf("Bea", "bea-iso@example.test", "Officina");
+  const product = await createProduct(business, first.id, first.person, "Sedia");
+  const variant = await createVariant(business, first.id, first.person, product, "Naturale");
+  const list = await createPriceList(business, first.id, first.person, "Lista", "EUR", true);
+  await setPrice(business, first.id, first.person, list, variant, 12_000n);
+  await installOfficialPlugin(business, first.id, first.person, "com.weft.tax-it");
+  await installOfficialPlugin(business, first.id, first.person, "com.weft.tax-sm");
+  await selectRegime(business, first.id, first.person, "it");
+  await checkRegime(business, first.id, first.person, "com.weft.tax-sm");
+  expect(await listProducts(business, second.id, second.person)).toEqual([]);
+  expect(await listVariants(business, second.id, second.person)).toEqual([]);
+  expect(await listPriceLists(business, second.id, second.person)).toEqual([]);
+  expect(await listPrices(business, second.id, second.person)).toEqual([]);
+  expect(await listTaxRegimes(business, second.id, second.person)).toEqual([]);
+  expect(await readTaxReadiness(business, second.id, second.person)).toBe("missing");
+  expect(
+    (await readTaxLine(business, second.id, second.person, 12_000n, true, "standard")).code,
+  ).toBe("missing");
+  const migrator = await db.connect(MIGRATOR_ROLE);
+  const countOf = async (companyId: string) => {
+    await migrator.query("select set_config('weft.company_id', $1, false)", [companyId]);
+    const rows = await migrator.query<{ n: number }>(
+      `select (
+         (select count(*) from weft.products) +
+         (select count(*) from weft.product_variants) +
+         (select count(*) from weft.price_lists) +
+         (select count(*) from weft.prices) +
+         (select count(*) from weft.tax_regime_documents) +
+         (select count(*) from weft.tax_regime_selection) +
+         (select count(*) from weft.tax_regime_checks)
+       )::int as n`,
+    );
+    return rows.rows[0]?.n ?? 0;
+  };
+  expect(await countOf(second.id)).toBe(0);
+  expect(await countOf(first.id)).toBeGreaterThan(0);
+  await migrator.end();
+});
+
+it("an uninstalled or purged pack is missing and leaves no regime conflict", async () => {
+  const { id, person } = await companyOf("Ada", "ada-purge@example.test", "Bottega");
+  await installOfficialPlugin(business, id, person, "com.weft.tax-it");
+  await selectRegime(business, id, person, "it");
+  expect(await changePlugin(business, id, person, "uninstall", "com.weft.tax-it")).toEqual({
+    answer: "uninstalled",
+  });
+  expect(await readTaxReadiness(business, id, person)).toBe("missing");
+  expect(await installPlugin(business, id, person, FY_CARD)).toEqual({ answer: "installed" });
+  const taken = { ...fyDocument(2200, "2011-01-01"), regime_id: "it" };
+  const conflict = await asViewer(business, id, person, (client) =>
+    client.query<{ answer: string }>("select weft.tax_regime_store($1, $2::jsonb) as answer", [
+      "com.example.tax-fy",
+      JSON.stringify(taken),
+    ]),
+  );
+  expect(conflict.rows[0]?.answer).toBe("regime_conflict");
+  const admin = await db.connect("admin");
+  await admin.query("select set_config('weft.company_id', $1, false)", [id]);
+  await admin.query(
+    `update weft.plugins
+        set retain_until = pg_catalog.statement_timestamp() - interval '1 second'
+      where company_id = $1 and plugin_id = 'com.weft.tax-it'`,
+    [id],
+  );
+  await admin.query(
+    `select weft.plugin_purge(p, null::uuid)
+       from weft.plugins p
+      where p.company_id = $1 and p.plugin_id = 'com.weft.tax-it'`,
+    [id],
+  );
+  const gone = await admin.query<{ n: number }>(
+    `select count(*)::int as n from weft.tax_regime_documents
+      where company_id = $1 and plugin_id = 'com.weft.tax-it'`,
+    [id],
+  );
+  expect(gone.rows[0]?.n).toBe(0);
+  await admin.end();
+  const stored = await asViewer(business, id, person, (client) =>
+    client.query<{ answer: string }>("select weft.tax_regime_store($1, $2::jsonb) as answer", [
+      "com.example.tax-fy",
+      JSON.stringify(taken),
+    ]),
+  );
+  expect(stored.rows[0]?.answer).toBe("stored");
+  expect(await readTaxReadiness(business, id, person)).toBe("missing");
+  await installOfficialPlugin(business, id, person, "com.weft.tax-sm");
+  await checkRegime(business, id, person, "com.weft.tax-sm");
+  expect(
+    (await listTaxRegimes(business, id, person)).find((row) => row.regimeId === "sm")?.verified,
+  ).toBe(true);
+  expect(await changePlugin(business, id, person, "uninstall", "com.weft.tax-sm")).toEqual({
+    answer: "uninstalled",
+  });
+  const purger = await db.connect("admin");
+  await purger.query("select set_config('weft.company_id', $1, false)", [id]);
+  await purger.query(
+    `update weft.plugins
+        set retain_until = pg_catalog.statement_timestamp() - interval '1 second'
+      where company_id = $1 and plugin_id = 'com.weft.tax-sm'`,
+    [id],
+  );
+  await purger.query(
+    `select weft.plugin_purge(p, null::uuid)
+       from weft.plugins p
+      where p.company_id = $1 and p.plugin_id = 'com.weft.tax-sm'`,
+    [id],
+  );
+  const checks = await purger.query<{ n: number }>(
+    `select count(*)::int as n from weft.tax_regime_checks
+      where company_id = $1 and plugin_id = 'com.weft.tax-sm'`,
+    [id],
+  );
+  expect(checks.rows[0]?.n).toBe(0);
+  await purger.end();
+  await installOfficialPlugin(business, id, person, "com.weft.tax-sm");
+  expect(
+    (await listTaxRegimes(business, id, person)).find((row) => row.regimeId === "sm")?.verified,
+  ).toBe(false);
+});
+
+it("negative money and a non-numeric rate are invalid", async () => {
+  const { id, person } = await companyOf("Ada", "ada-neg@example.test", "Bottega");
+  expect(await installPlugin(business, id, person, FY_CARD)).toEqual({ answer: "installed" });
+  await asViewer(business, id, person, (client) =>
+    client.query("select weft.tax_regime_store($1, $2::jsonb)", [
+      "com.example.tax-fy",
+      JSON.stringify(fyDocument(500, "2000-01-01")),
+    ]),
+  );
+  await selectRegime(business, id, person, "fy");
+  expect((await readTaxLine(business, id, person, -1n, false, "ordinary")).code).toBe("invalid");
+  const product = await createProduct(business, id, person, "Sedia");
+  const variant = await createVariant(business, id, person, product, "Naturale");
+  const list = await createPriceList(business, id, person, "Lista", "EUR", true);
+  await expect(setPrice(business, id, person, list, variant, -1n)).rejects.toBeInstanceOf(
+    CatalogInputError,
+  );
+  for (const rate of [-1, "2200"]) {
+    const document = fyDocument(500, "2000-01-01");
+    const rateRow = document.rates[0];
+    if (rateRow === undefined) throw new Error("missing rate");
+    const broken = { ...document, rates: [{ ...rateRow, rate_bps: rate }] };
+    const stored = await asViewer(business, id, person, (client) =>
+      client.query<{ answer: string }>("select weft.tax_regime_store($1, $2::jsonb) as answer", [
+        "com.example.tax-fy",
+        JSON.stringify(broken),
+      ]),
+    );
+    expect(stored.rows[0]?.answer).toBe("invalid");
+  }
+});
+
+it("a document the licence gate admitted still stores after jsonb text expansion", async () => {
+  const { id, person } = await companyOf("Ada", "ada-size@example.test", "Bottega");
+  expect(await installPlugin(business, id, person, FY_CARD)).toEqual({ answer: "installed" });
+  const categories = Array.from({ length: 32 }, (_, index) => ({
+    id: `c${index}`,
+    label: { en: "A".repeat(80), it: "A".repeat(80) },
+  }));
+  const rates = categories.flatMap((category) => [
+    {
+      category: category.id,
+      rate_bps: 1000,
+      valid_from: "2011-01-01",
+      valid_to: "2011-06-30",
+    },
+    { category: category.id, rate_bps: 500, valid_from: "2011-07-01", valid_to: null },
+  ]);
+  let pad = 400;
+  let source = "";
+  let document: unknown;
+  while (pad >= 1) {
+    document = {
+      ...fyDocument(500, "2000-01-01"),
+      categories,
+      rates,
+      legal_notes: Array.from({ length: 8 }, () => ({ en: "A".repeat(pad), it: "A".repeat(pad) })),
+    };
+    source = JSON.stringify(document);
+    if (Buffer.byteLength(source) <= 16384) break;
+    pad -= 1;
+  }
+  if (document === undefined || Buffer.byteLength(source) > 16384) {
+    throw new Error("could not fit a document the licence gate admits");
+  }
+  const root = await mkdtemp(join(tmpdir(), "weft-tax-size-"));
+  const file = join(root, "regime.json");
+  await writeFile(file, source);
+  expect(contentProblem(file, 0o100644, "regime.json")).toBeUndefined();
+  expect(admitContentValue(document, "regime.json")).toBeUndefined();
+  const expanded = await asViewer(business, id, person, (client) =>
+    client.query<{ n: number }>("select pg_catalog.octet_length($1::jsonb::text)::int as n", [
+      source,
+    ]),
+  );
+  const bytes = expanded.rows[0]?.n ?? 0;
+  expect(bytes).toBeGreaterThan(16384);
+  expect(bytes).toBeLessThanOrEqual(32768);
+  const stored = await asViewer(business, id, person, (client) =>
+    client.query<{ answer: string }>("select weft.tax_regime_store($1, $2::jsonb) as answer", [
+      "com.example.tax-fy",
+      source,
+    ]),
+  );
+  expect(stored.rows[0]?.answer).toBe("stored");
+  await rm(root, { recursive: true, force: true });
 });

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { expect, it } from "vitest";
 import { repositoryRoot } from "../src/repository-root.ts";
@@ -128,22 +128,46 @@ it("no regime document lives outside the tax packs", () => {
   const root = repositoryRoot();
   const hits: string[] = [];
   const skip = new Set(["node_modules", ".git", "dist", ".test-results"]);
+  const categories = new Set<string>();
+  const rates = new Set<string>();
+  const regimes = new Set<string>();
+  for (const pack of ["plugins/tax-it/content/regime.json", "plugins/tax-sm/content/regime.json"]) {
+    const document = JSON.parse(readFileSync(join(root, pack), "utf8")) as {
+      regime_id: string;
+      categories: { id: string }[];
+      rates: { rate_bps: number }[];
+    };
+    if (document.regime_id.length > 2) regimes.add(document.regime_id);
+    for (const category of document.categories) categories.add(category.id);
+    for (const rate of document.rates) rates.add(String(rate.rate_bps));
+  }
   const walk = (folder: string) => {
     for (const entry of readdirSync(folder)) {
       if (skip.has(entry)) continue;
       const path = join(folder, entry);
-      const stat = statSync(path);
+      const stat = lstatSync(path);
+      if (stat.isSymbolicLink()) continue;
       if (stat.isDirectory()) {
         walk(path);
         continue;
       }
+      if (!stat.isFile()) continue;
       if (entry.endsWith(".test.ts") || entry.endsWith(".test.tsx")) continue;
       const rel = relative(root, path).split(sep).join("/");
       if (rel.startsWith("plugins/tax-")) continue;
-      if (rel.startsWith("tooling/license-check/")) continue;
       if (rel.split("/").includes("test")) continue;
       const text = readFileSync(path, "utf8");
-      if (text.includes('"regime_id"') && text.includes('"rate_bps"')) hits.push(rel);
+      for (const id of categories) {
+        if (text.includes(`"${id}"`)) hits.push(`${rel}: ${id}`);
+      }
+      for (const id of regimes) {
+        if (text.includes(`"${id}"`)) hits.push(`${rel}: ${id}`);
+      }
+      for (const bps of rates) {
+        if (text.includes(`"rate_bps": ${bps}`) || text.includes(`"rate_bps":${bps}`)) {
+          hits.push(`${rel}: ${bps}`);
+        }
+      }
     }
   };
   walk(root);

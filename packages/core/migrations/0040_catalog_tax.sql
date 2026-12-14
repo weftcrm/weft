@@ -34,9 +34,10 @@ alter table weft.product_variants force row level security;
 create policy product_variants_tenant on weft.product_variants
   using (company_id = weft.current_company_id())
   with check (company_id = weft.current_company_id());
+create index product_variants_product_idx on weft.product_variants (company_id, product_id);
 
 create table weft.price_lists (
-  company_id uuid not null,
+  company_id uuid not null references weft.companies (id),
   id uuid not null default gen_random_uuid(),
   name text not null,
   currency text not null default 'EUR',
@@ -72,6 +73,7 @@ alter table weft.prices force row level security;
 create policy prices_tenant on weft.prices
   using (company_id = weft.current_company_id())
   with check (company_id = weft.current_company_id());
+create index prices_variant_idx on weft.prices (company_id, variant_id);
 
 create table weft.tax_regime_documents (
   company_id uuid not null references weft.companies (id),
@@ -82,7 +84,7 @@ create table weft.tax_regime_documents (
   primary key (company_id, plugin_id),
   constraint tax_regime_documents_id unique (company_id, id),
   constraint tax_regime_documents_regime unique (company_id, regime_id),
-  constraint tax_regime_documents_size check (pg_catalog.octet_length(document::text) <= 16384)
+  constraint tax_regime_documents_size check (pg_catalog.octet_length(document::text) <= 32768)
 );
 alter table weft.tax_regime_documents enable row level security;
 alter table weft.tax_regime_documents force row level security;
@@ -366,7 +368,9 @@ create function weft.tax_regime_problem(p_document jsonb) returns text
     j integer;
   begin
     if pg_catalog.jsonb_typeof(p_document) is distinct from 'object' then return 'invalid'; end if;
-    if pg_catalog.octet_length(p_document::text) > 16384 then return 'invalid'; end if;
+    -- jsonb text inserts a space after ':' and ',', so a source the licence
+    -- gate admitted (16384 bytes) can expand. The ceiling is twice that.
+    if pg_catalog.octet_length(p_document::text) > 32768 then return 'invalid'; end if;
     select pg_catalog.array_agg(k order by k) into keys
       from pg_catalog.jsonb_object_keys(p_document) k;
     if keys is distinct from array[
@@ -424,6 +428,9 @@ create function weft.tax_regime_problem(p_document jsonb) returns text
         return 'invalid';
       end if;
       if not (rate->>'category' = any (ids)) then return 'invalid'; end if;
+      if pg_catalog.jsonb_typeof(rate->'rate_bps') is distinct from 'number' then
+        return 'invalid';
+      end if;
       raw := rate->>'rate_bps';
       if raw is null or raw !~ '^[0-9]+$' or raw::numeric > 10000 then return 'invalid'; end if;
       start_on := weft.tax_date(rate->>'valid_from');
@@ -480,15 +487,19 @@ create function weft.tax_regime_problem(p_document jsonb) returns text
 revoke all on function weft.tax_regime_problem(jsonb) from public;
 
 create function weft.tax_provider_present() returns boolean
-  language sql stable security definer set search_path = ''
+  language plpgsql volatile security definer set search_path = ''
   as $$
-    select exists (
+  begin
+    perform weft.require_company();
+    perform weft.require_open_session();
+    return exists (
       select from weft.plugins p
       join weft.tax_regime_documents d
         on d.company_id = p.company_id and d.plugin_id = p.plugin_id
      where p.state = 'enabled'
        and p.manifest #>> '{providesCapabilities,tax.regime}' = '1'
-    )
+    );
+  end
   $$;
 revoke all on function weft.tax_provider_present() from public;
 
@@ -530,6 +541,16 @@ create function weft.tax_regime_store(p_plugin_id text, p_document jsonb) return
   $$;
 revoke all on function weft.tax_regime_store(text, jsonb) from public;
 
+create function weft.catalog_can_read() returns boolean
+  language sql stable security definer set search_path = ''
+  as $$
+    select weft.grant_covers(
+      weft.require_full_person(), 'catalog', 'read',
+      '{name,amount,currency,vat_included,regime}', null, null, null
+    )
+  $$;
+revoke all on function weft.catalog_can_read() from public;
+
 create function weft.tax_readiness() returns text
   language plpgsql stable security definer set search_path = ''
   as $$
@@ -539,9 +560,12 @@ create function weft.tax_readiness() returns text
     regime text;
     plugin text;
     mark text;
-    enabled boolean;
+    state text;
   begin
     if person is null then return 'missing'; end if;
+    if not weft.catalog_can_read() then
+      raise exception 'catalog read required' using errcode = '42501';
+    end if;
     select s.regime_id, s.plugin_id into regime, plugin
       from weft.tax_regime_selection s where s.company_id = company;
     if regime is null then return 'missing'; end if;
@@ -549,10 +573,11 @@ create function weft.tax_readiness() returns text
       from weft.tax_regime_documents d
      where d.company_id = company and d.regime_id = regime and d.plugin_id = plugin;
     if mark is null then return 'missing'; end if;
-    select p.state = 'enabled' into enabled
+    select p.state into state
       from weft.plugins p
      where p.company_id = company and p.plugin_id = plugin;
-    if enabled is distinct from true then return 'disabled'; end if;
+    if state is null or state = 'uninstalled_retained' then return 'missing'; end if;
+    if state is distinct from 'enabled' then return 'disabled'; end if;
     if mark = 'unverified' and not exists (
       select from weft.tax_regime_checks c
        where c.company_id = company and c.plugin_id = plugin
@@ -661,13 +686,22 @@ create function weft.tax_line(p_amount bigint, p_vat_included boolean, p_categor
   as $$
   declare
     company pg_catalog.uuid := weft.require_company();
-    ready text := weft.tax_readiness();
+    person pg_catalog.uuid := weft.require_full_person();
+    ready text;
     document jsonb;
     rate integer;
     today date := timezone('UTC', pg_catalog.statement_timestamp())::date;
     net bigint;
     vat bigint;
   begin
+    if person is null then
+      return query select 'missing', null::bigint, null::bigint, null::bigint;
+      return;
+    end if;
+    if not weft.catalog_can_read() then
+      raise exception 'catalog read required' using errcode = '42501';
+    end if;
+    ready := weft.tax_readiness();
     if ready is distinct from 'ready' then
       return query select ready, null::bigint, null::bigint, null::bigint;
       return;
@@ -689,6 +723,7 @@ create function weft.tax_line(p_amount bigint, p_vat_included boolean, p_categor
     select (r->>'rate_bps')::integer into rate
       from pg_catalog.jsonb_array_elements(document->'rates') r
      where r->>'category' = p_category
+       and pg_catalog.jsonb_typeof(r->'rate_bps') = 'number'
        and weft.tax_date(r->>'valid_from') <= today
        and (
          pg_catalog.jsonb_typeof(r->'valid_to') = 'null'
@@ -719,16 +754,6 @@ create function weft.tax_line(p_amount bigint, p_vat_included boolean, p_categor
   end
   $$;
 revoke all on function weft.tax_line(bigint, boolean, text) from public;
-
-create function weft.catalog_can_read() returns boolean
-  language sql stable security definer set search_path = ''
-  as $$
-    select weft.grant_covers(
-      weft.require_full_person(), 'catalog', 'read',
-      '{name,amount,currency,vat_included,regime}', null, null, null
-    )
-  $$;
-revoke all on function weft.catalog_can_read() from public;
 
 create function weft.catalog_products()
   returns table (id uuid, name text)
@@ -810,6 +835,31 @@ create function weft.tax_regimes()
   $$;
 revoke all on function weft.tax_regimes() from public;
 
+create function weft.tax_pack_code_refusal(p_manifest jsonb) returns text
+  language plpgsql stable security definer set search_path = ''
+  as $$
+  begin
+    if p_manifest is null then return null; end if;
+    if p_manifest #>> '{providesCapabilities,tax.regime}' is distinct from '1' then
+      return null;
+    end if;
+    if (
+      pg_catalog.jsonb_typeof(p_manifest->'actions') = 'array'
+      and pg_catalog.jsonb_array_length(p_manifest->'actions') > 0
+    ) or (
+      pg_catalog.jsonb_typeof(p_manifest->'jobs') = 'array'
+      and pg_catalog.jsonb_array_length(p_manifest->'jobs') > 0
+    ) or (
+      pg_catalog.jsonb_typeof(p_manifest->'connectors') = 'array'
+      and pg_catalog.jsonb_array_length(p_manifest->'connectors') > 0
+    ) then
+      return 'content_refused';
+    end if;
+    return null;
+  end
+  $$;
+revoke all on function weft.tax_pack_code_refusal(jsonb) from public;
+
 create function weft.tax_capability_refusal(p_manifest jsonb) returns text
   language plpgsql stable security definer set search_path = ''
   as $$
@@ -863,7 +913,7 @@ create or replace function weft.plugin_transition(
         plugin := null;
       end if;
       if plugin.id is null then
-        refusal := weft.tax_capability_refusal(p_manifest);
+        refusal := coalesce(weft.tax_pack_code_refusal(p_manifest), weft.tax_capability_refusal(p_manifest));
         if refusal is null then
           insert into weft.plugins (company_id, plugin_id, manifest, state)
             values (company, p_plugin_id, p_manifest, next_state) returning * into plugin;
@@ -872,7 +922,7 @@ create or replace function weft.plugin_transition(
       elsif plugin.manifest->>'publisher' is distinct from p_manifest->>'publisher' then
         refusal := 'publisher_mismatch';
       elsif plugin.state = 'uninstalled_retained' then
-        refusal := weft.tax_capability_refusal(p_manifest);
+        refusal := coalesce(weft.tax_pack_code_refusal(p_manifest), weft.tax_capability_refusal(p_manifest));
         if refusal is null then
           update weft.plugins set state = next_state, retain_until = null, manifest = p_manifest
             where id = plugin.id returning * into plugin;
@@ -890,7 +940,7 @@ create or replace function weft.plugin_transition(
         update weft.plugins set state = 'disabled' where id = plugin.id returning * into plugin;
         event := 'disabled';
       else
-        refusal := weft.tax_capability_refusal(plugin.manifest);
+        refusal := coalesce(weft.tax_pack_code_refusal(plugin.manifest), weft.tax_capability_refusal(plugin.manifest));
         if refusal is null then
           update weft.plugins set state = 'enabled' where id = plugin.id returning * into plugin;
           event := 'enabled';
@@ -903,7 +953,7 @@ create or replace function weft.plugin_transition(
       refusal := 'invalid_transition';
     elsif p_operation = 'enable' then
       if plugin.state = 'enabled' then return 'unchanged'; end if;
-      refusal := weft.tax_capability_refusal(plugin.manifest);
+      refusal := coalesce(weft.tax_pack_code_refusal(plugin.manifest), weft.tax_capability_refusal(plugin.manifest));
       if refusal is null then
         update weft.plugins set state = 'enabled' where id = plugin.id returning * into plugin;
         event := 'enabled';
@@ -929,6 +979,25 @@ create or replace function weft.plugin_transition(
     end if;
     perform weft.plugin_fact(plugin.id, event, person, weft.plugin_identity(plugin));
     return event;
+  end
+  $$;
+
+-- A purge drops the pack's regime document and recorded check. The selection
+-- has no foreign key, so readiness stays missing until the owner selects again.
+create or replace function weft.plugin_purge(p_plugin weft.plugins, p_person uuid) returns void
+  language plpgsql volatile set search_path = ''
+  as $$
+  begin
+    delete from weft.plugins
+     where company_id = p_plugin.company_id and id = p_plugin.id
+       and state = 'uninstalled_retained' and retain_until < pg_catalog.statement_timestamp();
+    if found then
+      delete from weft.tax_regime_documents
+       where company_id = p_plugin.company_id and plugin_id = p_plugin.plugin_id;
+      delete from weft.tax_regime_checks
+       where company_id = p_plugin.company_id and plugin_id = p_plugin.plugin_id;
+      perform weft.plugin_fact(p_plugin.id, 'purged', p_person, weft.plugin_identity(p_plugin));
+    end if;
   end
   $$;
 
