@@ -131,8 +131,10 @@ idempotent writes.
 The **Linux plugin barrier** job runs the same runner on an Ubuntu host
 with a throwaway PostgreSQL 19 service. It verifies the aggregate kernel
 ceilings, exercises the bounded fixture and uploads `weft-plugin-barrier`
-as JSON. The fixture uses a bridged network positive control with a local
-listener. The artefact holds outcome codes only. The job has an eight-minute
+as JSON. The network positive control is two containers on an internal
+bridge: one listens and the other connects. The blocked probe uses the address
+that connection reached, and the host does not accept that traffic. The artefact
+holds outcome codes only. The job has an eight-minute
 timeout and runs separately from the PostgreSQL 18 and 19 matrix.
 
 The review suite adds paired filesystem and network controls, hostile
@@ -140,7 +142,8 @@ process and RPC probes, distinct uid and capability checks for the broker,
 malformed launcher requests, a 12-second wall timeout, broker and core
 death, and stale launcher recovery. It also checks each live container
 setting by changing it in a control container. The report always names the
-run status and identifies the failing check when one fails.
+run status. When a check throws, the report names that check, and the script
+prints a short address-free reason on standard error.
 
 Launcher tests isolate each invalid request field and cover the
 1,024-byte limit, truncated broker frames, lost replies and forged

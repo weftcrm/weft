@@ -68,6 +68,22 @@ jobs:
       - name: Run the native suite and verify its evidence and cleanup
         run: |
           set -euo pipefail
+          # Default-deny host INPUT. Container-to-container traffic is FORWARD, so the
+          # bridge control must still pass. Established replies and loopback stay open.
+          input_policy=$(sudo iptables -S INPUT | awk 'NR==1 { print $3; exit }')
+          sudo iptables -I INPUT 1 -i lo -j ACCEPT
+          sudo iptables -I INPUT 1 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+          sudo iptables -I INPUT 3 -i br-+ -j DROP
+          sudo iptables -I INPUT 4 -i docker+ -j DROP
+          sudo iptables -P INPUT DROP
+          restore_input() {
+            sudo iptables -D INPUT -i docker+ -j DROP || true
+            sudo iptables -D INPUT -i br-+ -j DROP || true
+            sudo iptables -D INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT || true
+            sudo iptables -D INPUT -i lo -j ACCEPT || true
+            sudo iptables -P INPUT "${input_policy:-ACCEPT}"
+          }
+          trap restore_input EXIT
           report=packages/core/.test-results/native-barrier
           mkdir -p "$RUNNER_TEMP/native-evidence"
           image_list() { docker image ls --all --digests --no-trunc --format '{{.ID}} {{.Repository}} {{.Tag}} {{.Digest}}' | sort -u; }

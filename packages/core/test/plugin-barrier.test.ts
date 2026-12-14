@@ -31,7 +31,16 @@ import {
   TARGET_LIMITS,
 } from "../src/plugin-runner/target-profile.ts";
 import { canaryEvidence } from "./barrier/canary-evidence.ts";
-import { allowedDocker } from "./barrier/native-controls.ts";
+import { barrierLabelProblems } from "./barrier/failure-label.ts";
+import {
+  allowedDocker,
+  bridgeClient,
+  containerAddress,
+  listenerInspect,
+  listenerRemove,
+  listenerRun,
+} from "./barrier/native-controls.ts";
+import { commandFailure, publicFailure } from "./barrier/public-failure.ts";
 import { publicConfig, signReport } from "./barrier/sign-report.ts";
 
 let key: KeyObject;
@@ -300,6 +309,92 @@ it("refuses each changed target fact or identity", async () => {
       ).toBe("barrier_report_mismatch");
     }
   }
+});
+
+it("labels every barrier probe before it can throw", async () => {
+  const source = await readFile(
+    fileURLToPath(new URL("./barrier/run.ts", import.meta.url)),
+    "utf8",
+  );
+  expect(barrierLabelProblems(source)).toEqual([]);
+  expect(barrierLabelProblems('await expect("x", await run(), "y")')).toEqual(["run( line 1"]);
+  expect(barrierLabelProblems('await expect("x", () => run(), "y")')).toEqual([]);
+});
+
+it("publishes a barrier failure without addresses", () => {
+  const reason = publicFailure(new Error("connect ECONNREFUSED 172.18.0.1:17991 fd00:1::2"));
+  expect(reason).toBe("connect ECONNREFUSED [address]:17991 [address]");
+  expect(reason).not.toContain("172.18");
+  expect(reason).not.toContain("fd00");
+  expect(reason.length).toBeLessThanOrEqual(180);
+  expect(reason).not.toMatch(/[\n\r]/);
+  expect(publicFailure("not an error")).toBe("probe_command_failed");
+  const fromCommand = Object.assign(new Error("docker run 10.0.0.8"), {
+    stderr: "bridge_listener_address\n",
+  });
+  expect(commandFailure(fromCommand)).toBe("bridge_listener_address");
+});
+
+it("allows only the barrier listener and its captured address", () => {
+  const image = `sha256:${"b".repeat(64)}`;
+  const store = "/fixture";
+  const pid = 123;
+  const captured = "172.18.0.2";
+  expect(allowedDocker(listenerRun(image), image, store, pid)).toBe(true);
+  expect(allowedDocker(listenerInspect(), image, store, pid)).toBe(true);
+  expect(allowedDocker(listenerRemove(), image, store, pid)).toBe(true);
+  expect(allowedDocker(["rm", "-f", "weft-plugin-other"], image, store, pid)).toBe(false);
+  expect(allowedDocker(bridgeClient(image, captured), image, store, pid)).toBe(false);
+  expect(allowedDocker(bridgeClient(image, captured), image, store, pid, captured)).toBe(true);
+  expect(allowedDocker(bridgeClient(image, "172.18.0.3"), image, store, pid, captured)).toBe(false);
+  expect(allowedDocker([...listenerRun(image), "extra"], image, store, pid)).toBe(false);
+  expect(
+    allowedDocker(
+      ["network", "inspect", "bridge", "--format", "{{(index .IPAM.Config 0).Gateway}}"],
+      image,
+      store,
+      pid,
+    ),
+  ).toBe(false);
+  expect(
+    allowedDocker(
+      [
+        "run",
+        "--rm",
+        "--network",
+        "bridge",
+        "--entrypoint",
+        "/usr/local/bin/node",
+        image,
+        "-e",
+        "connect(+process.argv[2])",
+        captured,
+      ],
+      image,
+      store,
+      pid,
+      captured,
+    ),
+  ).toBe(false);
+  for (const args of [
+    listenerRun(image),
+    listenerInspect(),
+    listenerRemove(),
+    bridgeClient(image, captured),
+  ]) {
+    expect(args.length).toBeLessThanOrEqual(40);
+    for (const arg of args) expect(arg.length).toBeLessThanOrEqual(1024);
+  }
+  expect(containerAddress(captured)).toBe(true);
+  expect(containerAddress("10.1.2.3")).toBe(true);
+  expect(containerAddress("192.168.0.1")).toBe(true);
+  expect(containerAddress("100.64.0.1")).toBe(true);
+  expect(containerAddress("127.0.0.1")).toBe(false);
+  expect(containerAddress("8.8.8.8")).toBe(false);
+  expect(containerAddress("0.0.0.0")).toBe(false);
+  expect(containerAddress("172.32.0.1")).toBe(false);
+  expect(containerAddress("100.128.0.1")).toBe(false);
+  expect(containerAddress("11.0.0.1")).toBe(false);
 });
 
 it("refuses Docker commands outside the native control allowlist", () => {

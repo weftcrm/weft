@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { access, readdir, readFile, writeFile } from "node:fs/promises";
-import { createConnection, createServer } from "node:net";
+import { createConnection } from "node:net";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -34,7 +34,17 @@ import { startEngineeringSupervisor } from "../../src/plugin-runner/supervisor.t
 import { TARGET_LIMITS } from "../../src/plugin-runner/target-profile.ts";
 import { createTestDatabase, openFullSession } from "../../src/testing.ts";
 
-import { siblingFd, socketAccess } from "./native-controls.ts";
+import {
+  bridgeClient,
+  containerAddress,
+  listenerInspect,
+  listenerPort,
+  listenerRemove,
+  listenerRun,
+  siblingFd,
+  socketAccess,
+} from "./native-controls.ts";
+import { publicFailure } from "./public-failure.ts";
 
 const image = process.argv[2];
 const report = process.argv[3];
@@ -52,7 +62,7 @@ async function privileged(command: string, args: readonly string[]) {
   if (native) {
     const id = ++commandId;
     const send = process.send?.bind(process);
-    assert.ok(send);
+    if (!send) throw new Error("probe_channel_closed");
     return new Promise<string>((resolve, reject) => {
       const receive = (response: { id: number; output?: string; error?: string }) => {
         if (response.id !== id) return;
@@ -81,8 +91,14 @@ const digest = createHash("sha256").update(artefact).digest("hex");
 await writeFile(join(store, `${digest}.mjs`), artefact);
 const config = { mode: "ci", artefactStore: store, image, limits } as const;
 
-function expect(label: string, actual: string, wanted: string) {
+async function checking(label: string, body: () => Promise<void>) {
   failedCheck = label;
+  await body();
+}
+
+async function expect(label: string, produce: () => Promise<string>, wanted: string) {
+  failedCheck = label;
+  const actual = await produce();
   results[label] = actual;
   assert.equal(actual, wanted, label);
 }
@@ -90,7 +106,7 @@ function expect(label: string, actual: string, wanted: string) {
 async function counter(file: string, key: string): Promise<number> {
   const contents = await readFile(join(GROUP, file), "utf8");
   const line = contents.split("\n").find((value) => value.startsWith(`${key} `));
-  assert.ok(line, key);
+  if (!line) throw new Error(`missing_counter_${key}`);
   return Number(line.split(" ")[1]);
 }
 
@@ -103,7 +119,7 @@ function launcherConnection(request: Buffer | string) {
 
 async function launcherReply(connection: ReturnType<typeof launcherConnection>) {
   const first = (await connection.packets.next()).value;
-  assert.equal(first?.source, "launcher");
+  if (first?.source !== "launcher") throw new Error("launcher_reply");
   return object(JSON.parse(first.body.toString("utf8")));
 }
 
@@ -111,16 +127,19 @@ async function launchOutcome(request: string | Buffer): Promise<string> {
   const conn = launcherConnection(request);
   try {
     const reply = await launcherReply(conn);
-    assert.equal(reply.type, "closed");
-    assert.equal(typeof reply.outcome, "string");
-    return String(reply.outcome);
+    if (reply.type !== "closed" || typeof reply.outcome !== "string") {
+      throw new Error("launcher_reply");
+    }
+    return reply.outcome;
   } finally {
     conn.socket.destroy();
   }
 }
 
 try {
-  assert.notEqual(process.getuid?.(), 0);
+  await checking("fixture_setup", async () => {
+    if (process.getuid?.() === 0) throw new Error("fixture_setup");
+  });
   const open = { type: "open", image, store, limits };
   const absentDigest = "3".repeat(64);
   const before = {
@@ -129,40 +148,45 @@ try {
     installation: randomUUID(),
     digest: absentDigest,
   };
-  expect("launch_before_open", await launchOutcome(encode(before)), "invalid_launch_request");
+  await expect("launch_before_open", () => launchOutcome(encode(before)), "invalid_launch_request");
   const differentImage = `sha256:${"5".repeat(64)}`;
-  expect(
+  await expect(
     "launch_other_image",
-    await launchOutcome(encode({ ...open, image: differentImage })),
+    () => launchOutcome(encode({ ...open, image: differentImage })),
     "barrier_unavailable",
   );
-  expect(
+  await expect(
     "launch_other_store",
-    await launchOutcome(encode({ ...open, store: `${store}-other` })),
+    () => launchOutcome(encode({ ...open, store: `${store}-other` })),
     "barrier_unavailable",
   );
-  await assert.rejects(
-    () =>
-      startEngineeringSupervisor({
-        ...config,
-        limits: { ...limits, totalTasks: limits.totalTasks - 1 },
-      }),
-    { code: "barrier_unavailable" },
-  );
-  results.mismatched_kernel_limit = "barrier_unavailable";
+  await checking("mismatched_kernel_limit", async () => {
+    await assert.rejects(
+      () =>
+        startEngineeringSupervisor({
+          ...config,
+          limits: { ...limits, totalTasks: limits.totalTasks - 1 },
+        }),
+      { code: "barrier_unavailable" },
+    );
+    results.mismatched_kernel_limit = "barrier_unavailable";
+  });
   // The workflow also runs this fixture with a deliberately incorrect image.
   const admission = launcherConnection(encode(open));
   try {
-    const reply = await launcherReply(admission);
-    assert.equal(reply.type, "lease");
-    assert.equal(typeof reply.token, "string");
-    const token = String(reply.token);
-    assert.ok(TOKEN.test(token));
+    let token = "";
+    await checking("launcher_lease", async () => {
+      const reply = await launcherReply(admission);
+      if (reply.type !== "lease" || typeof reply.token !== "string" || !TOKEN.test(reply.token)) {
+        throw new Error("launcher_lease");
+      }
+      token = reply.token;
+    });
     const valid = { ...before, lease: token };
     const wire = JSON.stringify(valid);
-    expect(
+    await expect(
       "launcher_1024_request_bytes",
-      await launchOutcome(`${wire.padEnd(1024)}\n`),
+      () => launchOutcome(`${wire.padEnd(1024)}\n`),
       "invalid_artefact",
     );
     const invalidUtf8 = Buffer.from(encode(valid));
@@ -178,26 +202,28 @@ try {
       launcher_digest: encode({ ...valid, digest: "../fixture" }),
       launcher_extra_key: encode({ ...valid, argv: [] }),
     })) {
-      expect(label, await launchOutcome(raw), "invalid_launch_request");
+      await expect(label, () => launchOutcome(raw), "invalid_launch_request");
     }
   } finally {
     admission.socket.end();
     await admission.packets.next();
     admission.socket.destroy();
   }
-  const supervisor = await startEngineeringSupervisor(config);
-  assert.equal(
-    await docker([
+  let supervisor!: Awaited<ReturnType<typeof startEngineeringSupervisor>>;
+  await checking("supervisor_start", async () => {
+    supervisor = await startEngineeringSupervisor(config);
+  });
+  await checking("stale_lock_and_orphans", async () => {
+    const listed = await docker([
       "ps",
       "-aq",
       "--filter",
       "name=weft-plugin-00000000-0000-4000-8000-000000000001",
-    ]),
-    "",
-  );
-  await assert.rejects(access(join(GROUP, `docker-${"0".repeat(64)}.scope`)), { code: "ENOENT" });
-  results.stale_lock_and_orphans = "recovered";
-  const local = createServer((socket) => socket.end());
+    ]);
+    if (listed !== "") throw new Error("stale_lock_and_orphans");
+    await assert.rejects(access(join(GROUP, `docker-${"0".repeat(64)}.scope`)), { code: "ENOENT" });
+    results.stale_lock_and_orphans = "recovered";
+  });
   const pending: Promise<string>[] = [];
   let live = true;
   const errnos = new Map<string, string>();
@@ -233,26 +259,28 @@ try {
     return operation;
   }
   try {
-    expect("frame_65536_bytes", await run({ probe: "frame", bytes: 65_536 }), "complete");
-    expect("frame_65537_bytes", await run({ probe: "frame", bytes: 65_537 }), "size");
-    expect("sixteen_requests", await run({ probe: "flood", count: 16 }), "complete");
-    expect("seventeenth_request", await run({ probe: "flood", count: 17 }), "rate");
-    expect("slow_dispatch", await run({ probe: "slow" }), "timeout");
-    expect("wrong_token", await run({ probe: "token" }), "context_denied");
+    await expect("frame_65536_bytes", () => run({ probe: "frame", bytes: 65_536 }), "complete");
+    await expect("frame_65537_bytes", () => run({ probe: "frame", bytes: 65_537 }), "size");
+    await expect("sixteen_requests", () => run({ probe: "flood", count: 16 }), "complete");
+    await expect("seventeenth_request", () => run({ probe: "flood", count: 17 }), "rate");
+    await expect("slow_dispatch", () => run({ probe: "slow" }), "timeout");
+    await expect("wrong_token", () => run({ probe: "token" }), "context_denied");
     for (const probe of ["forged-installation", "undeclared-method", "forged-end"]) {
-      expect(probe, await run({ probe }), "protocol");
+      await expect(probe, () => run({ probe }), "protocol");
     }
 
-    failedCheck = "environment";
-    const imageEnv = JSON.parse(
-      await docker(["image", "inspect", "--format", "{{json .Config.Env}}", image]),
-    ) as string[];
-    const defaults = Object.fromEntries(
-      imageEnv.map((entry) => {
-        const split = entry.indexOf("=");
-        return [entry.slice(0, split), entry.slice(split + 1)];
-      }),
-    );
+    let defaults: Record<string, string> = {};
+    await checking("environment", async () => {
+      const imageEnv = JSON.parse(
+        await docker(["image", "inspect", "--format", "{{json .Config.Env}}", image]),
+      ) as string[];
+      defaults = Object.fromEntries(
+        imageEnv.map((entry) => {
+          const split = entry.indexOf("=");
+          return [entry.slice(0, split), entry.slice(split + 1)];
+        }),
+      );
+    });
     for (const [probe, verdict] of Object.entries({
       environment: "image_defaults_only",
       "proc-pids": "container_pids_only",
@@ -262,60 +290,79 @@ try {
       unshare: "EPERM",
       "docker-socket": "ENOENT",
     })) {
-      const observed = await run({ probe, defaults, hostPid: process.pid });
-      expect(probe, observed === "complete" ? verdict : observed, verdict);
+      await expect(
+        probe,
+        async () => {
+          const observed = await run({ probe, defaults, hostPid: process.pid });
+          return observed === "complete" ? verdict : observed;
+        },
+        verdict,
+      );
     }
-    expect("process_memory_probe", await run({ probe: "process-memory" }), "complete");
-    const memoryErrno = errnos.get("process-memory");
-    assert.ok(memoryErrno === "EACCES" || memoryErrno === "EPERM");
-    results.process_memory_errno = memoryErrno;
+    await expect("process_memory_probe", () => run({ probe: "process-memory" }), "complete");
+    await checking("process_memory_errno", async () => {
+      const memoryErrno = errnos.get("process-memory");
+      if (memoryErrno !== "EACCES" && memoryErrno !== "EPERM") {
+        throw new Error("process_memory_errno");
+      }
+      results.process_memory_errno = memoryErrno;
+    });
 
-    failedCheck = "ptrace_same_uid_control";
-    const yama = await readFile("/proc/sys/kernel/yama/ptrace_scope", "utf8")
-      .then((value) => value.trim())
-      .catch((error: NodeJS.ErrnoException) => {
-        if (error.code === "ENOENT") return "unavailable";
-        throw error;
-      });
-    assert.match(yama, /^(0|1|2|3|unavailable)$/);
-    results.ptrace_yama_scope = yama;
+    let sameUid = "";
+    await checking("ptrace_yama_scope", async () => {
+      const yama = await readFile("/proc/sys/kernel/yama/ptrace_scope", "utf8")
+        .then((value) => value.trim())
+        .catch((error: NodeJS.ErrnoException) => {
+          if (error.code === "ENOENT") return "unavailable";
+          throw error;
+        });
+      if (!/^(0|1|2|3|unavailable)$/.test(yama)) throw new Error("ptrace_yama_scope");
+      results.ptrace_yama_scope = yama;
+    });
     // Keep the UID, capabilities and relationship to the container's own
     // PID 1 fixed. Remove only the container seccomp and AppArmor policies.
-    const sameUid = await docker([
-      "run",
-      "--rm",
-      "--network",
-      "none",
-      "--init",
-      "--user",
-      "65534:65534",
-      "--cap-drop",
-      "ALL",
-      "--security-opt",
-      "seccomp=unconfined",
-      "--security-opt",
-      "apparmor=unconfined",
-      "--entrypoint",
-      "/usr/local/bin/node",
-      image,
-      "-e",
-      "require('node:child_process').execFileSync('/usr/local/bin/kernel-canary', ['ptrace'], {stdio:'inherit'})",
-    ]);
-    assert.match(sameUid, /^(EPERM|allowed)$/);
-    results.ptrace_same_uid_control = sameUid;
-    const ptrace = await run({ probe: "ptrace" });
-    expect("ptrace", ptrace === "complete" ? "EPERM" : ptrace, "EPERM");
-    results.ptrace_attribution =
-      sameUid === "allowed" ? "hardened_container_policy" : "host_policy_not_excluded";
+    await checking("ptrace_same_uid_control", async () => {
+      sameUid = await docker([
+        "run",
+        "--rm",
+        "--network",
+        "none",
+        "--init",
+        "--user",
+        "65534:65534",
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "seccomp=unconfined",
+        "--security-opt",
+        "apparmor=unconfined",
+        "--entrypoint",
+        "/usr/local/bin/node",
+        image,
+        "-e",
+        "require('node:child_process').execFileSync('/usr/local/bin/kernel-canary', ['ptrace'], {stdio:'inherit'})",
+      ]);
+      if (!/^(EPERM|allowed)$/.test(sameUid)) throw new Error("ptrace_same_uid_control");
+      results.ptrace_same_uid_control = sameUid;
+      results.ptrace_attribution =
+        sameUid === "allowed" ? "hardened_container_policy" : "host_policy_not_excluded";
+    });
+    await expect(
+      "ptrace",
+      async () => {
+        const ptrace = await run({ probe: "ptrace" });
+        return ptrace === "complete" ? "EPERM" : ptrace;
+      },
+      "EPERM",
+    );
 
-    failedCheck = "kernel_positive_controls";
     for (const [probe, capability] of [
       ["mount", "SYS_ADMIN"],
       ["unshare", "SYS_ADMIN"],
       ["ptrace", "SYS_PTRACE"],
     ] as const) {
-      assert.equal(
-        await docker([
+      await checking(`${probe}_control`, async () => {
+        const output = await docker([
           "run",
           "--rm",
           "--network",
@@ -333,14 +380,13 @@ try {
           "/usr/local/bin/kernel-canary",
           image,
           probe,
-        ]),
-        "allowed",
-        probe,
-      );
-      results[`${probe}_control`] = "allowed";
+        ]);
+        if (output !== "allowed") throw new Error(`${probe}_control`);
+        results[`${probe}_control`] = "allowed";
+      });
     }
-    assert.equal(
-      await docker([
+    await checking("host_signal_control", async () => {
+      const output = await docker([
         "run",
         "--rm",
         "--network",
@@ -353,12 +399,12 @@ try {
         "-e",
         "process.kill(Number(process.argv[1]),0); console.log('visible');",
         String(process.pid),
-      ]),
-      "visible",
-    );
-    results.host_signal_control = "visible";
-    assert.equal(
-      await docker([
+      ]);
+      if (output !== "visible") throw new Error("host_signal_control");
+      results.host_signal_control = "visible";
+    });
+    await checking("docker_socket_control", async () => {
+      const output = await docker([
         "run",
         "--rm",
         "--network",
@@ -370,15 +416,15 @@ try {
         image,
         "-e",
         "const s=require('node:net').connect('/var/run/docker.sock'); s.once('connect',()=>{s.end(); console.log('connected')});",
-      ]),
-      "connected",
-    );
-    results.docker_socket_control = "connected";
+      ]);
+      if (output !== "connected") throw new Error("docker_socket_control");
+      results.docker_socket_control = "connected";
+    });
 
     const canary = join(store, "host-canary");
-    await writeFile(canary, "fictional barrier fixture");
-    assert.equal(
-      await docker([
+    await checking("filesystem_control", async () => {
+      await writeFile(canary, "fictional barrier fixture");
+      const output = await docker([
         "run",
         "--rm",
         "--network",
@@ -391,265 +437,351 @@ try {
         "/bin/cat",
         image,
         "/canary/host-canary",
-      ]),
-      "fictional barrier fixture",
-    );
-    results.filesystem_control = "readable";
-    const hostHostname = (await readFile("/etc/hostname", "utf8")).trim();
-    expect(
+      ]);
+      if (output !== "fictional barrier fixture") throw new Error("filesystem_control");
+      results.filesystem_control = "readable";
+    });
+    await expect(
       "artefact_and_filesystem",
-      await run({ probe: "filesystem", canary, hostHostname }),
+      async () => {
+        const hostHostname = (await readFile("/etc/hostname", "utf8")).trim();
+        return run({ probe: "filesystem", canary, hostHostname });
+      },
       "complete",
     );
-    assert.equal(await readFile(canary, "utf8"), "fictional barrier fixture");
+    await checking("artefact_and_filesystem", async () => {
+      if ((await readFile(canary, "utf8")) !== "fictional barrier fixture") {
+        throw new Error("artefact_and_filesystem");
+      }
+    });
     for (const [label, allowed] of Object.entries({
       "artefact-write": ["EROFS", "EACCES"],
       "host-read": ["ENOENT"],
       "host-write": ["ENOENT", "EROFS"],
     })) {
-      const errno = errnos.get(label);
-      assert.ok(errno && allowed.includes(errno));
-      results[label] = errno;
+      await checking(label, async () => {
+        const errno = errnos.get(label);
+        if (!errno || !allowed.includes(errno)) throw new Error(label);
+        results[label] = errno;
+      });
     }
-    await writeFile(join(store, `${"0".repeat(64)}.mjs`), artefact);
-    expect(
+    await checking("artefact_digest_mismatch", async () => {
+      await writeFile(join(store, `${"0".repeat(64)}.mjs`), artefact);
+    });
+    await expect(
       "artefact_digest_mismatch",
-      await run({}, { digest: "0".repeat(64) }),
+      () => run({}, { digest: "0".repeat(64) }),
       "invalid_artefact",
     );
 
-    const host = await docker([
-      "network",
-      "inspect",
-      "bridge",
-      "--format",
-      "{{(index .IPAM.Config 0).Gateway}}",
-    ]);
-    assert.match(host, /^\d{1,3}(\.\d{1,3}){3}$/);
-    await new Promise<void>((resolve, reject) => {
-      local.on("error", reject);
-      local.listen(0, host, resolve);
+    // Two containers on the barrier network. The host firewall never sees this traffic.
+    let bridgeHost = "";
+    let bridgeError: unknown;
+    try {
+      await checking("bridge_control", async () => {
+        await docker(listenerRun(image));
+        let address = "";
+        for (let attempt = 0; attempt < 20 && !containerAddress(address); attempt++) {
+          address = (await docker(listenerInspect())).trim();
+          if (!containerAddress(address)) await sleep(50);
+        }
+        if (!containerAddress(address)) throw new Error("bridge_listener_address");
+        await docker(bridgeClient(image, address));
+        results.bridge_control = "connected";
+        bridgeHost = address;
+      });
+      await expect(
+        "network_none",
+        () => run({ probe: "network", host: bridgeHost, port: Number(listenerPort) }),
+        "complete",
+      );
+      await checking("network_errno", async () => {
+        const networkErrno = errnos.get("network");
+        if (!networkErrno || !["ENETUNREACH", "EHOSTUNREACH"].includes(networkErrno)) {
+          throw new Error("network_errno");
+        }
+        results.network_errno = networkErrno;
+      });
+    } catch (error) {
+      bridgeError = error;
+    }
+    const saved = failedCheck;
+    await checking("bridge_control", async () => {
+      await docker(listenerRemove()).catch(() => undefined);
     });
-    const address = local.address();
-    assert.ok(address && typeof address !== "string");
-    const { port } = address;
-    await docker([
-      "run",
-      "--rm",
-      "--network",
-      "bridge",
-      "--entrypoint",
-      "/usr/local/bin/node",
-      image,
-      "-e",
-      "const s=require('node:net').connect(+process.argv[2],process.argv[1]); s.on('connect',()=>s.end());",
-      host,
-      String(port),
-    ]);
-    results.bridge_control = "connected";
-    expect("network_none", await run({ probe: "network", host, port }), "complete");
-    const networkErrno = errnos.get("network");
-    assert.ok(networkErrno && ["ENETUNREACH", "EHOSTUNREACH"].includes(networkErrno));
-    results.network_errno = networkErrno;
+    failedCheck = saved;
+    if (bridgeError) throw bridgeError;
 
-    const oom = await counter("memory.events", "oom_kill");
     const memoryStops = new Set(["memory_limit", "plugin_killed"]);
-    assert.ok(memoryStops.has(await run({ probe: "memory" })));
-    assert.ok((await counter("memory.events", "oom_kill")) > oom);
-    results.memory_128_mib = "oom_kill";
-    const aggregateOom = await counter("memory.events.local", "oom");
-    const memory = await Promise.all(
-      Array.from({ length: 3 }, () => run({ probe: "aggregate-memory" })),
-    );
-    assert.ok(memory.some((result) => memoryStops.has(result)));
-    assert.ok(memory.includes("complete"));
-    assert.ok(memory.every((result) => result === "complete" || memoryStops.has(result)));
-    assert.ok((await counter("memory.events.local", "oom")) > aggregateOom);
-    results.aggregate_memory = "oom_kill";
-    const pids = await counter("pids.events", "max");
-    expect("pid_64_limit", await run({ probe: "pids" }), "complete");
-    assert.ok((await counter("pids.events", "max")) > pids);
-    results.pids_kernel = "limit_hit";
-    const pidsCounter = await access(join(GROUP, "pids.events.local")).then(
-      () => "pids.events.local",
-      () => "pids.events",
-    );
-    const aggregatePids = await counter(pidsCounter, "max");
-    assert.deepEqual(
-      await Promise.all(Array.from({ length: 3 }, () => run({ probe: "aggregate-pids" }))),
-      ["complete", "complete", "complete"],
-    );
-    assert.ok((await counter(pidsCounter, "max")) > aggregatePids);
-    results.aggregate_pids = "limit_hit";
+    await checking("memory_128_mib", async () => {
+      const oom = await counter("memory.events", "oom_kill");
+      const outcome = await run({ probe: "memory" });
+      if (!memoryStops.has(outcome)) throw new Error("memory_128_mib");
+      if (!((await counter("memory.events", "oom_kill")) > oom)) throw new Error("memory_128_mib");
+      results.memory_128_mib = "oom_kill";
+    });
+    await checking("aggregate_memory", async () => {
+      const aggregateOom = await counter("memory.events.local", "oom");
+      const memory = await Promise.all(
+        Array.from({ length: 3 }, () => run({ probe: "aggregate-memory" })),
+      );
+      if (!memory.some((result) => memoryStops.has(result))) throw new Error("aggregate_memory");
+      if (!memory.includes("complete")) throw new Error("aggregate_memory");
+      if (!memory.every((result) => result === "complete" || memoryStops.has(result))) {
+        throw new Error("aggregate_memory");
+      }
+      if (!((await counter("memory.events.local", "oom")) > aggregateOom)) {
+        throw new Error("aggregate_memory");
+      }
+      results.aggregate_memory = "oom_kill";
+    });
+    let pids = 0;
+    await checking("pids_kernel", async () => {
+      pids = await counter("pids.events", "max");
+    });
+    await expect("pid_64_limit", () => run({ probe: "pids" }), "complete");
+    await checking("pids_kernel", async () => {
+      if (!((await counter("pids.events", "max")) > pids)) throw new Error("pids_kernel");
+      results.pids_kernel = "limit_hit";
+    });
+    await checking("aggregate_pids", async () => {
+      const pidsCounter = await access(join(GROUP, "pids.events.local")).then(
+        () => "pids.events.local",
+        () => "pids.events",
+      );
+      const aggregatePids = await counter(pidsCounter, "max");
+      const outcomes = await Promise.all(
+        Array.from({ length: 3 }, () => run({ probe: "aggregate-pids" })),
+      );
+      if (outcomes.join(",") !== "complete,complete,complete") throw new Error("aggregate_pids");
+      if (!((await counter(pidsCounter, "max")) > aggregatePids)) throw new Error("aggregate_pids");
+      results.aggregate_pids = "limit_hit";
+    });
 
-    expect("detached_child_on_exit", await run({ probe: "descendant" }), "complete");
-    expect(
+    await expect("detached_child_on_exit", () => run({ probe: "descendant" }), "complete");
+    await expect(
       "detached_child_on_crash",
-      await run({ probe: "descendant", crash: true }),
+      () => run({ probe: "descendant", crash: true }),
       "plugin_exited",
     );
-    assert.ok(!(await readdir(GROUP)).some((entry) => entry.endsWith(".scope")));
-    results.descendant_cleanup = "empty_cgroup";
-
-    const throttled = await counter("cpu.stat", "nr_throttled");
-    const installation = randomUUID();
-    const first = run({ probe: "cpu" }, { installation });
-    expect("one_process_per_installation", await run({}, { installation }), "busy");
-    const cpus = [first, run({ probe: "cpu" }), run({ probe: "cpu" }), run({ probe: "cpu" })];
-    expect("fifth_plugin", await run({}), "busy");
-    for (const [index, result] of (await Promise.all(cpus)).entries()) {
-      expect(`cpu_soft_limit_${index + 1}`, result, "cpu_limit");
-    }
-    assert.ok((await counter("cpu.stat", "nr_throttled")) > throttled);
-    results.aggregate_cpu = "throttled";
-
-    failedCheck = "broker_privileges_and_crash";
-    let ready = () => {};
-    const started = new Promise<void>((resolve) => {
-      ready = resolve;
-    });
-    const crashed = run({ probe: "idle" }, { started: ready });
-    await Promise.race([
-      started,
-      crashed.then((outcome) => {
-        throw new Error(outcome);
-      }),
-    ]);
-    let siblingStart = () => {};
-    const siblingReady = new Promise<void>((resolve) => {
-      siblingStart = resolve;
-    });
-    const siblingStop = new AbortController();
-    const sibling = run({ probe: "idle" }, { started: siblingStart, signal: siblingStop.signal });
-    await Promise.race([
-      siblingReady,
-      sibling.then((outcome) => {
-        throw new Error(outcome);
-      }),
-    ]);
-    const identities = new Map<number, string>();
-    for (const name of await readdir("/sys/fs/cgroup/system.slice")) {
-      if (!/^weft-plugin-[0-9a-f-]+-broker\.scope$/.test(name)) continue;
-      const pid = (
-        await readFile(`/sys/fs/cgroup/system.slice/${name}/cgroup.procs`, "utf8")
-      ).trim();
-      if (pid === "") continue;
-      assert.match(pid, /^[1-9][0-9]*$/);
-      const identity = await readFile(`/proc/${pid}/status`, "utf8");
-      const uid = Number(/^Uid:[ \t]+([0-9]+)/m.exec(identity)?.[1]);
-      assert.ok(uid >= brokerUid && uid < brokerUid + 4);
-      assert.match(
-        identity,
-        new RegExp(`^Uid:[ \\t]+${uid}[ \\t]+${uid}[ \\t]+${uid}[ \\t]+${uid}$`, "m"),
-      );
-      assert.match(
-        identity,
-        new RegExp(
-          `^Gid:[ \\t]+${brokerGroup}[ \\t]+${brokerGroup}[ \\t]+${brokerGroup}[ \\t]+${brokerGroup}$`,
-          "m",
-        ),
-      );
-      assert.match(identity, /^Groups:[ \t]*$/m);
-      for (const key of ["CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb"]) {
-        assert.match(identity, new RegExp(`^${key}:\\s+0+$`, "m"));
+    await checking("descendant_cleanup", async () => {
+      if ((await readdir(GROUP)).some((entry) => entry.endsWith(".scope"))) {
+        throw new Error("descendant_cleanup");
       }
-      identities.set(uid, pid);
+      results.descendant_cleanup = "empty_cgroup";
+    });
+
+    const installation = randomUUID();
+    let throttled = 0;
+    let first: Promise<string> = Promise.resolve("");
+    let extras: Promise<string>[] = [];
+    await checking("aggregate_cpu", async () => {
+      throttled = await counter("cpu.stat", "nr_throttled");
+      first = run({ probe: "cpu" }, { installation });
+    });
+    await expect("one_process_per_installation", () => run({}, { installation }), "busy");
+    await checking("aggregate_cpu", async () => {
+      extras = [run({ probe: "cpu" }), run({ probe: "cpu" }), run({ probe: "cpu" })];
+    });
+    await expect("fifth_plugin", () => run({}), "busy");
+    let finished: string[] = [];
+    await checking("aggregate_cpu", async () => {
+      finished = await Promise.all([first, ...extras]);
+    });
+    for (const [index, result] of finished.entries()) {
+      await expect(`cpu_soft_limit_${index + 1}`, async () => result, "cpu_limit");
     }
-    assert.equal(identities.size, 2);
-    const pid = identities.get(brokerUid);
-    const siblingPid = identities.get(brokerUid + 1);
-    assert.ok(pid && siblingPid);
-    const namespace = (target: string) =>
-      privileged("/usr/bin/readlink", [`/proc/${target}/ns/net`]);
-    const hostNetwork = await namespace("self");
-    const brokerNetwork = await namespace(pid);
-    const siblingNetwork = await namespace(siblingPid);
-    for (const value of [hostNetwork, brokerNetwork, siblingNetwork])
-      assert.match(value, /^net:\[\d+\]$/);
-    assert.equal(new Set([hostNetwork, brokerNetwork, siblingNetwork]).size, 3);
-    results.broker_network = "isolated";
-    const fd = (uid: number, target: string) =>
-      privileged("/usr/bin/setpriv", [
+    await checking("aggregate_cpu", async () => {
+      if (!((await counter("cpu.stat", "nr_throttled")) > throttled)) {
+        throw new Error("aggregate_cpu");
+      }
+      results.aggregate_cpu = "throttled";
+    });
+
+    let brokerPid = "";
+    let siblingBrokerPid = "";
+    let crashed: Promise<string> = Promise.resolve("");
+    let sibling: Promise<string> = Promise.resolve("");
+    const siblingStop = new AbortController();
+    await checking("broker_crash", async () => {
+      let ready = () => {};
+      const started = new Promise<void>((resolve) => {
+        ready = resolve;
+      });
+      crashed = run({ probe: "idle" }, { started: ready });
+      await Promise.race([
+        started,
+        crashed.then((outcome) => {
+          throw new Error(outcome);
+        }),
+      ]);
+    });
+    await checking("sibling_stop", async () => {
+      let siblingStart = () => {};
+      const siblingReady = new Promise<void>((resolve) => {
+        siblingStart = resolve;
+      });
+      sibling = run({ probe: "idle" }, { started: siblingStart, signal: siblingStop.signal });
+      await Promise.race([
+        siblingReady,
+        sibling.then((outcome) => {
+          throw new Error(outcome);
+        }),
+      ]);
+    });
+    await checking("broker_uid_capabilities_sockets", async () => {
+      const identities = new Map<number, string>();
+      for (const name of await readdir("/sys/fs/cgroup/system.slice")) {
+        if (!/^weft-plugin-[0-9a-f-]+-broker\.scope$/.test(name)) continue;
+        const found = (
+          await readFile(`/sys/fs/cgroup/system.slice/${name}/cgroup.procs`, "utf8")
+        ).trim();
+        if (found === "") continue;
+        if (!/^[1-9][0-9]*$/.test(found)) throw new Error("broker_uid_capabilities_sockets");
+        const identity = await readFile(`/proc/${found}/status`, "utf8");
+        const uid = Number(/^Uid:[ \t]+([0-9]+)/m.exec(identity)?.[1]);
+        const deny = () => {
+          throw new Error("broker_uid_capabilities_sockets");
+        };
+        if (!(uid >= brokerUid && uid < brokerUid + 4)) deny();
+        if (!new RegExp(`^Uid:[ \\t]+${uid}(?:[ \\t]+${uid}){3}$`, "m").test(identity)) deny();
+        if (
+          !new RegExp(`^Gid:[ \\t]+${brokerGroup}(?:[ \\t]+${brokerGroup}){3}$`, "m").test(identity)
+        )
+          deny();
+        if (!/^Groups:[ \t]*$/m.test(identity)) deny();
+        for (const key of ["CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb"]) {
+          if (!new RegExp(`^${key}:\\s+0+$`, "m").test(identity)) deny();
+        }
+        identities.set(uid, found);
+      }
+      const foundBroker = identities.get(brokerUid);
+      const foundSibling = identities.get(brokerUid + 1);
+      if (identities.size !== 2 || !foundBroker || !foundSibling) {
+        throw new Error("broker_uid_capabilities_sockets");
+      }
+      brokerPid = foundBroker;
+      siblingBrokerPid = foundSibling;
+      results.broker_gid_and_groups = "dedicated_gid_no_supplementary_groups";
+    });
+    await checking("broker_network", async () => {
+      const namespace = (target: string) =>
+        privileged("/usr/bin/readlink", [`/proc/${target}/ns/net`]);
+      const hostNetwork = await namespace("self");
+      const brokerNetwork = await namespace(brokerPid);
+      const siblingNetwork = await namespace(siblingBrokerPid);
+      for (const value of [hostNetwork, brokerNetwork, siblingNetwork]) {
+        if (!/^net:\[\d+\]$/.test(value)) throw new Error("broker_network");
+      }
+      if (new Set([hostNetwork, brokerNetwork, siblingNetwork]).size !== 3) {
+        throw new Error("broker_network");
+      }
+      results.broker_network = "isolated";
+    });
+    await checking("sibling_broker_fd", async () => {
+      const fd = (uid: number, target: string) =>
+        privileged("/usr/bin/setpriv", [
+          "--reuid",
+          String(uid),
+          "--regid",
+          String(brokerGroup),
+          "--clear-groups",
+          process.execPath,
+          "-e",
+          siblingFd,
+          target,
+        ]);
+      if ((await fd(brokerUid, brokerPid)) !== "visible") throw new Error("sibling_broker_fd");
+      const deniedFd = await fd(brokerUid, siblingBrokerPid);
+      if (!/^(EACCES|EPERM)$/.test(deniedFd)) throw new Error("sibling_broker_fd");
+      results.sibling_broker_fd = deniedFd;
+    });
+    await checking("broker_uid_capabilities_sockets", async () => {
+      await privileged("/usr/bin/setpriv", [
         "--reuid",
-        String(uid),
+        String(brokerUid),
         "--regid",
         String(brokerGroup),
         "--clear-groups",
-        process.execPath,
-        "-e",
-        siblingFd,
-        target,
+        "/bin/sh",
+        "-c",
+        socketAccess,
       ]);
-    assert.equal(await fd(brokerUid, pid), "visible");
-    const deniedFd = await fd(brokerUid, siblingPid);
-    assert.match(deniedFd, /^(EACCES|EPERM)$/);
-    results.sibling_broker_fd = deniedFd;
-    results.broker_gid_and_groups = "dedicated_gid_no_supplementary_groups";
-    await privileged("/usr/bin/setpriv", [
-      "--reuid",
-      String(brokerUid),
-      "--regid",
-      String(brokerGroup),
-      "--clear-groups",
-      "/bin/sh",
-      "-c",
-      socketAccess,
-    ]);
-    results.broker_uid_capabilities_sockets = "unprivileged_no_caps_no_sockets";
-    await privileged("/bin/kill", ["-KILL", pid]);
-    expect("broker_crash", await crashed, "broker_failed");
+      results.broker_uid_capabilities_sockets = "unprivileged_no_caps_no_sockets";
+    });
+    await checking("broker_crash", async () => {
+      await privileged("/bin/kill", ["-KILL", brokerPid]);
+    });
+    await expect("broker_crash", () => crashed, "broker_failed");
     siblingStop.abort();
-    expect("sibling_stop", await sibling, "stopped");
-    assert.ok(!(await readdir(GROUP)).some((entry) => entry.endsWith(".scope")));
+    await expect("sibling_stop", () => sibling, "stopped");
+    await checking("sibling_stop", async () => {
+      if ((await readdir(GROUP)).some((entry) => entry.endsWith(".scope"))) {
+        throw new Error("sibling_stop");
+      }
+    });
 
     const startedAt = performance.now();
-    expect("wall_deadline", await run({ probe: "idle" }), "wall_timeout");
-    const wall = Math.round(performance.now() - startedAt);
-    assert.ok(wall >= 11_900 && wall < 16_000);
-    results.wall_observed_ms = String(wall);
-    assert.ok(!(await readdir(GROUP)).some((entry) => entry.endsWith(".scope")));
+    await expect("wall_deadline", () => run({ probe: "idle" }), "wall_timeout");
+    await checking("wall_observed_ms", async () => {
+      const wall = Math.round(performance.now() - startedAt);
+      if (!(wall >= 11_900 && wall < 16_000)) throw new Error("wall_observed_ms");
+      results.wall_observed_ms = String(wall);
+      if ((await readdir(GROUP)).some((entry) => entry.endsWith(".scope"))) {
+        throw new Error("wall_observed_ms");
+      }
+    });
 
-    const revoked = run({ probe: "idle" });
-    await sleep(500);
-    live = false;
-    expect("revoked_work", await revoked, "context_denied");
+    let revoked: Promise<string> = Promise.resolve("");
+    await checking("revoked_work", async () => {
+      revoked = run({ probe: "idle" });
+      await sleep(500);
+      live = false;
+    });
+    await expect("revoked_work", () => revoked, "context_denied");
   } finally {
-    local.close();
     await supervisor.close();
     await Promise.all(pending);
   }
 
-  failedCheck = "core_death";
-  const core = spawn(
-    process.execPath,
-    [fileURLToPath(new URL("core-canary.ts", import.meta.url)), image, store, digest],
-    { stdio: ["ignore", "pipe", "ignore"] },
-  );
-  const coreClosed = new Promise((resolve) => core.once("close", resolve));
-  const coreReady = new Promise<string>((resolve) =>
-    core.stdout.once("data", (chunk: Buffer) => resolve(chunk.toString("utf8"))),
-  );
-  try {
-    assert.equal(await Promise.race([coreReady, coreClosed]), "ready\n");
-  } finally {
-    core.kill("SIGKILL");
-    await coreClosed;
-  }
-  for (let attempt = 0; ; attempt++) {
+  await checking("core_death", async () => {
+    const core = spawn(
+      process.execPath,
+      [fileURLToPath(new URL("core-canary.ts", import.meta.url)), image, store, digest],
+      { stdio: ["ignore", "pipe", "ignore"] },
+    );
+    const coreClosed = new Promise((resolve) => core.once("close", resolve));
+    const coreReady = new Promise<string>((resolve) =>
+      core.stdout.once("data", (chunk: Buffer) => resolve(chunk.toString("utf8"))),
+    );
     try {
-      const recovered = await startEngineeringSupervisor(config);
-      await recovered.close();
-      break;
-    } catch (error) {
-      if ((error as { code?: string }).code !== "runner_busy" || attempt >= 60) throw error;
-      await sleep(50);
+      if ((await Promise.race([coreReady, coreClosed])) !== "ready\n") {
+        throw new Error("core_ready");
+      }
+    } finally {
+      core.kill("SIGKILL");
+      await coreClosed;
     }
-  }
-  assert.ok(!(await readdir(GROUP)).some((entry) => entry.endsWith(".scope")));
-  results.core_death = "lease_recovered_empty_cgroup";
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const recovered = await startEngineeringSupervisor(config);
+        await recovered.close();
+        break;
+      } catch (error) {
+        if ((error as { code?: string }).code !== "runner_busy" || attempt >= 60) throw error;
+        await sleep(50);
+      }
+    }
+    if ((await readdir(GROUP)).some((entry) => entry.endsWith(".scope"))) {
+      throw new Error("core_cgroup");
+    }
+    results.core_death = "lease_recovered_empty_cgroup";
+  });
 
-  failedCheck = "runner_admission";
-  const db = await createTestDatabase();
+  let db!: Awaited<ReturnType<typeof createTestDatabase>>;
+  await checking("runner_admission", async () => {
+    db = await createTestDatabase();
+  });
   try {
     const company = randomUUID();
     const otherCompany = randomUUID();
@@ -689,10 +821,8 @@ try {
         "select id from weft.audit_facts where target_id = $1 and action_id = 'core.contact.created'",
         [contact],
       );
-      assert.equal(rows.length, 1);
-      const [row] = rows;
-      assert.ok(row);
-      return { fact: row.id, contact };
+      if (rows.length !== 1 || !rows[0]) throw new Error("contact_fact");
+      return { fact: rows[0].id, contact };
     }
     const oldFact = await createFact();
     const plugin = {
@@ -706,8 +836,13 @@ try {
         ],
       },
     };
-    assert.deepEqual(await installPlugin(business, company, owner, JSON.stringify(plugin)), {
-      answer: "installed",
+    await checking("runner_admission", async () => {
+      if (
+        (await installPlugin(business, company, owner, JSON.stringify(plugin))).answer !==
+        "installed"
+      ) {
+        throw new Error("plugin_install");
+      }
     });
     const otherPlugin = {
       ...saluti,
@@ -718,15 +853,20 @@ try {
         search: ["other.greeting"],
       },
     };
-    assert.deepEqual(await installPlugin(business, company, owner, JSON.stringify(otherPlugin)), {
-      answer: "installed",
-    });
-    await asViewer(business, company, owner, async (client) => {
-      const { rows } = await client.query(
-        "select weft.plugin_data_put($1, 'other.greeting', 'host-canary', 'Example label', 'null') as answer",
-        [otherPlugin.id],
-      );
-      assert.deepEqual(rows, [{ answer: "saved" }]);
+    await checking("runner_admission", async () => {
+      if (
+        (await installPlugin(business, company, owner, JSON.stringify(otherPlugin))).answer !==
+        "installed"
+      ) {
+        throw new Error("plugin_install");
+      }
+      await asViewer(business, company, owner, async (client) => {
+        const { rows } = await client.query(
+          "select weft.plugin_data_put($1, 'other.greeting', 'host-canary', 'Example label', 'null') as answer",
+          [otherPlugin.id],
+        );
+        if (rows.length !== 1 || rows[0]?.answer !== "saved") throw new Error("plugin_data");
+      });
     });
     const { fact, contact } = await createFact();
     const runner = await startEngineeringPluginRunner(
@@ -739,23 +879,32 @@ try {
       { business, jobs },
     );
     try {
-      assert.deepEqual(await runner.dispatchFact(company, oldFact.fact), []);
-      results.older_fact = "denied";
-      assert.deepEqual(await runner.dispatchFact(otherCompany, fact), []);
-      results.cross_tenant = "denied";
-      for (let i = 0; i < 2; i++) {
+      await checking("older_fact", async () => {
+        assert.deepEqual(await runner.dispatchFact(company, oldFact.fact), []);
+        results.older_fact = "denied";
+      });
+      await checking("cross_tenant", async () => {
+        assert.deepEqual(await runner.dispatchFact(otherCompany, fact), []);
+        results.cross_tenant = "denied";
+      });
+      await checking("cross_plugin", async () => {
         assert.deepEqual(await runner.dispatchFact(company, fact), [
           { plugin: plugin.id, outcome: "complete" },
         ]);
-      }
-      const { rows } = await admin.query(
-        "select outcome from weft.audit_facts where action_id = 'core.plugin.data.created'",
-      );
-      assert.deepEqual(rows, [{ outcome: "succeeded" }]);
-      results.cross_plugin = "denied";
-      results.event_person_read = "denied";
-      results.missing_idempotency_key = "idempotency_required";
-      results.write_retry_and_event_replay = "one_record_one_fact";
+      });
+      await checking("write_retry_and_event_replay", async () => {
+        assert.deepEqual(await runner.dispatchFact(company, fact), [
+          { plugin: plugin.id, outcome: "complete" },
+        ]);
+        const { rows } = await admin.query(
+          "select outcome from weft.audit_facts where action_id = 'core.plugin.data.created'",
+        );
+        assert.deepEqual(rows, [{ outcome: "succeeded" }]);
+        results.cross_plugin = "denied";
+        results.event_person_read = "denied";
+        results.missing_idempotency_key = "idempotency_required";
+        results.write_retry_and_event_replay = "one_record_one_fact";
+      });
       const target: PluginContextTarget = {
         companyId: company,
         actor: owner,
@@ -763,42 +912,49 @@ try {
         operation: "core.contact.read@1",
         targetId: contact,
       };
-      const token = await issuePluginContext(business, target);
-      assert.ok(token);
+      let token = "";
+      await checking("person_projection", async () => {
+        const issued = await issuePluginContext(business, target);
+        if (!issued) throw new Error("plugin_context");
+        token = issued;
+      });
       try {
-        expect("person_projection", await runner.runContact(target, token), "complete");
-        expect(
+        await expect("person_projection", () => runner.runContact(target, token), "complete");
+        await expect(
           "person_cross_tenant",
-          await runner.runContact({ ...target, companyId: otherCompany }, token),
+          () => runner.runContact({ ...target, companyId: otherCompany }, token),
           "context_denied",
         );
       } finally {
         await releasePluginContext(business, target, token);
       }
-      assert.deepEqual(await changePlugin(business, company, owner, "disable", plugin.id), {
-        answer: "disabled",
+      await checking("disabled_replay", async () => {
+        assert.deepEqual(await changePlugin(business, company, owner, "disable", plugin.id), {
+          answer: "disabled",
+        });
+        assert.deepEqual(await runner.dispatchFact(company, fact), []);
+        results.disabled_replay = "denied";
       });
-      assert.deepEqual(await runner.dispatchFact(company, fact), []);
-      results.disabled_replay = "denied";
     } finally {
       await runner.close();
     }
 
-    failedCheck = "concurrent_dispatch_and_release";
     const idleId = "com.example.review-idle";
     const doneId = "com.example.review-later";
-    for (const id of [idleId, doneId]) {
-      assert.deepEqual(
-        await installPlugin(business, company, owner, JSON.stringify({ ...saluti, id })),
-        {
-          answer: "installed",
-        },
-      );
-    }
-    const firstFact = (await createFact()).fact;
-    const secondFact = (await createFact()).fact;
-    async function eventFixture(waitFor?: string) {
-      const source = `
+    let firstFact = "";
+    let secondFact = "";
+    let reviewed!: Awaited<ReturnType<typeof startEngineeringPluginRunner>>;
+    await checking("concurrent_dispatch_and_release", async () => {
+      for (const id of [idleId, doneId]) {
+        assert.deepEqual(
+          await installPlugin(business, company, owner, JSON.stringify({ ...saluti, id })),
+          { answer: "installed" },
+        );
+      }
+      firstFact = (await createFact()).fact;
+      secondFact = (await createFact()).fact;
+      async function eventFixture(waitFor?: string) {
+        const source = `
         import {createInterface} from "node:readline";
         const reader = createInterface({input: process.stdin});
         for await (const line of reader) {
@@ -808,11 +964,11 @@ try {
           break;
         }
       `;
-      const digest = createHash("sha256").update(source).digest("hex");
-      await writeFile(join(config.artefactStore, `${digest}.mjs`), source);
-      return { digest, publisher: saluti.publisher, version: saluti.version };
-    }
-    await admin.query(`
+        const digest = createHash("sha256").update(source).digest("hex");
+        await writeFile(join(config.artefactStore, `${digest}.mjs`), source);
+        return { digest, publisher: saluti.publisher, version: saluti.version };
+      }
+      await admin.query(`
       create function weft.fixture_fail_event_release() returns trigger
       language plpgsql as $$
       begin
@@ -824,47 +980,55 @@ try {
       create trigger fixture_fail_event_release before delete on weft.plugin_event_contexts
       for each row execute function weft.fixture_fail_event_release();
     `);
-    const reviewed = await startEngineeringPluginRunner(
-      {
-        ...config,
-        artefacts: { [idleId]: await eventFixture(firstFact), [doneId]: await eventFixture() },
-      },
-      { business, jobs },
-    );
+      reviewed = await startEngineeringPluginRunner(
+        {
+          ...config,
+          artefacts: { [idleId]: await eventFixture(firstFact), [doneId]: await eventFixture() },
+        },
+        { business, jobs },
+      );
+    });
     const log: string[] = [];
     const stderr = console.error;
     console.error = (message: string) => {
       log.push(message);
     };
+    let waiting!: ReturnType<typeof reviewed.dispatchFact>;
     try {
-      const waiting = reviewed.dispatchFact(company, firstFact);
-      void waiting.catch(() => undefined);
-      for (let attempt = 0; ; attempt++) {
-        const taken = (
-          await admin.query<{ consumed: boolean }>(
-            "select consumed from weft.plugin_event_contexts where fact = $1",
-            [firstFact],
-          )
-        ).rows[0]?.consumed;
-        if (taken) break;
-        assert.ok(attempt < 100, "idle event was never delivered");
-        await sleep(50);
-      }
-      assert.deepEqual(await reviewed.dispatchFact(company, secondFact), [
-        { plugin: idleId, outcome: "busy" },
-        { plugin: doneId, outcome: "complete" },
-      ]);
-      results.concurrent_facts = "busy";
-      assert.deepEqual(await changePlugin(business, company, owner, "disable", idleId), {
-        answer: "disabled",
+      await checking("concurrent_facts", async () => {
+        waiting = reviewed.dispatchFact(company, firstFact);
+        void waiting.catch(() => undefined);
+        for (let attempt = 0; ; attempt++) {
+          const taken = (
+            await admin.query<{ consumed: boolean }>(
+              "select consumed from weft.plugin_event_contexts where fact = $1",
+              [firstFact],
+            )
+          ).rows[0]?.consumed;
+          if (taken) break;
+          assert.ok(attempt < 100, "idle event was never delivered");
+          await sleep(50);
+        }
+        assert.deepEqual(await reviewed.dispatchFact(company, secondFact), [
+          { plugin: idleId, outcome: "busy" },
+          { plugin: doneId, outcome: "complete" },
+        ]);
+        results.concurrent_facts = "busy";
       });
-      assert.deepEqual(await waiting, [
-        { plugin: idleId, outcome: "context_denied" },
-        { plugin: doneId, outcome: "complete" },
-      ]);
-      results.disabled_live_event = "context_denied";
-      assert.deepEqual(log, ["weft plugin runner: event context release failed"]);
-      results.failed_release = "logged_later_recipient_delivered";
+      await checking("disabled_live_event", async () => {
+        assert.deepEqual(await changePlugin(business, company, owner, "disable", idleId), {
+          answer: "disabled",
+        });
+        assert.deepEqual(await waiting, [
+          { plugin: idleId, outcome: "context_denied" },
+          { plugin: doneId, outcome: "complete" },
+        ]);
+        results.disabled_live_event = "context_denied";
+      });
+      await checking("failed_release", async () => {
+        assert.deepEqual(log, ["weft plugin runner: event context release failed"]);
+        results.failed_release = "logged_later_recipient_delivered";
+      });
     } finally {
       console.error = stderr;
       await reviewed.close();
@@ -873,6 +1037,9 @@ try {
     await db.drop();
   }
   status = "passed";
+} catch (error) {
+  console.error(`weft barrier: ${failedCheck}: ${publicFailure(error)}`);
+  process.exitCode = 1;
 } finally {
   await writeFile(
     report,
