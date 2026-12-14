@@ -48,6 +48,7 @@ import {
   addNoteAction,
   checkDuplicatesAction,
   createContactAction,
+  findContactsAction,
   mergeAction,
   setStatusAction,
   unmergeAction,
@@ -391,6 +392,14 @@ describe("contacts on the web", () => {
 
     const mine = await list(full.giulia);
     expectHolds(mine, "Contacts shown: 1");
+    as(full.giulia);
+    const matches = await findContactsAction("  Anna  ");
+    expect(matches?.length).toBe(1);
+    expect(matches?.[0]?.href === `/contacts/${anna}`).toBe(true);
+    expect(Object.keys(matches?.[0] ?? {}).sort()).toEqual(["href", "name", "siteName"]);
+    as(full.luca);
+    expect((await findContactsAction("Anna"))?.length).toBe(0);
+    expect((await findContactsAction(" "))?.length).toBe(0);
     expectHolds(mine, `<a class="list__title" href="/contacts/${anna}">Anna</a>`);
     expectHolds(mine, "Add a contact");
 
@@ -501,6 +510,7 @@ describe("contacts on the web", () => {
       for (const run of [
         () => createContactAction(form({ ...ANNA, site: sites.Milano as string })),
         () => addNoteAction(form({ contact: anna, body: "Not signed in." })),
+        () => findContactsAction("Anna"),
       ]) {
         as(cookie);
         const error = await run().catch((caught: unknown) => caught);

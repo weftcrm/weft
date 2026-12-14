@@ -2,6 +2,7 @@
 import type { Activity } from "@weft/core";
 import type { ReactNode } from "react";
 import type { Translate } from "../i18n/translate";
+import { Icon } from "./icon";
 
 export function ActivityList({
   rows,
@@ -20,41 +21,51 @@ export function ActivityList({
   // Format the saved wall clock as a civil value. The zone and the original
   // instant travel separately, so a browser or server TZ cannot move the entry.
   const format = new Intl.DateTimeFormat(locale, {
-    dateStyle: "medium",
-    timeStyle: "short",
+    day: "numeric",
+    month: "short",
+    year: "numeric",
     timeZone: "UTC",
   });
   return (
-    <ul className="status__history" data-testid={agenda ? "agenda-entries" : "contact-activities"}>
+    <ul
+      className={agenda ? "timeline timeline--day" : "timeline"}
+      data-rows=""
+      data-testid={agenda ? "agenda-entries" : "contact-activities"}
+    >
       {rows.map((entry) => (
-        <li key={entry.id}>
-          <strong>{entry.title}</strong>
-          {" · "}
-          {t(`activities.kind.${entry.kind}`)}
-          {" · "}
+        <li key={entry.id} data-kind={entry.kind} data-completed={entry.completed || undefined}>
           <time dateTime={entry.startsAt}>
-            {format.format(new Date(`${entry.localTime}:00Z`))} ({entry.timeZone})
+            <strong>{entry.localTime.slice(11, 16)}</strong>
+            {!agenda ? <span>{format.format(new Date(`${entry.localTime}:00Z`))}</span> : null}
           </time>
-          {entry.completed ? (
-            <>
-              {" · "}
-              <span>{t("activities.completed")}</span>
-            </>
-          ) : null}
-          {agenda ? (
-            <>
-              {" · "}
-              <a href={`/contacts/${entry.contactId}#activities`}>
-                {entry.contactName ?? t("contacts.hidden")}
-              </a>
-            </>
-          ) : entry.kind === "task" ? (
-            <>
-              {" · "}
-              <span data-testid="task-assignee">{entry.assigneeName ?? t("contacts.hidden")}</span>
-            </>
-          ) : null}
-          {controls?.(entry)}
+          <span className="timeline__mark">
+            <Icon
+              name={
+                entry.kind === "task" ? "check-circle" : entry.kind === "call" ? "phone" : "meeting"
+              }
+              size={16}
+            />
+          </span>
+          <div className="timeline__body">
+            <strong>{entry.title}</strong>
+            <div className="timeline__meta">
+              {agenda ? (
+                <a data-row="" href={`/contacts/${entry.contactId}#activities`}>
+                  {entry.contactName ?? t("contacts.hidden")}
+                </a>
+              ) : entry.kind === "task" ? (
+                <span data-testid="task-assignee">
+                  {entry.assigneeName ?? t("contacts.hidden")}
+                </span>
+              ) : null}
+              <span>{t(`activities.kind.${entry.kind}`)}</span>
+              <span>{entry.timeZone}</span>
+              {entry.completed ? (
+                <span className="badge badge--green">{t("activities.completed")}</span>
+              ) : null}
+            </div>
+            {controls?.(entry)}
+          </div>
         </li>
       ))}
     </ul>

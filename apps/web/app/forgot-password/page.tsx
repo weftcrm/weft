@@ -30,7 +30,7 @@ export default async function ForgotPasswordPage({
   const error = errorKey(FORGOT_PASSWORD_ERRORS, params.error);
   if (params.sent === "1") {
     return (
-      <Room title={t("forgotPassword.title")} intro={t("forgotPassword.intro")}>
+      <Room variant="entry" title={t("forgotPassword.title")} intro={t("forgotPassword.intro")}>
         <p className="room__text" role="status">
           {t("forgotPassword.sent", { minutes: RESET_LINK_VALID_MINUTES })}
         </p>
@@ -41,7 +41,7 @@ export default async function ForgotPasswordPage({
     );
   }
   return (
-    <Room title={t("forgotPassword.title")} intro={t("forgotPassword.intro")}>
+    <Room variant="entry" title={t("forgotPassword.title")} intro={t("forgotPassword.intro")}>
       <form className="form" action={requestReset}>
         <FormError text={error === undefined ? undefined : t(`forgotPassword.error.${error}`)} />
         <Input

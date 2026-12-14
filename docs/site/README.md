@@ -15,6 +15,7 @@ docs/site/
       team/           sites, roles and permissions
       crm/            contacts
       developers/     plugins: the card, the check command, the SDK
+      images/         screenshots from the app with fictional examples
       agents/         reserved: tools for AI agents, once the MCP server exists
 ```
 

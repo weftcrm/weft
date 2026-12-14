@@ -22,7 +22,9 @@
 // typed.
 import {
   CONTACT_LIMITS,
+  CONTACT_NOTE_ADDED_REF,
   CONTACT_SLOTS,
+  CONTACT_STATUS_CHANGED_REF,
   type ContactDetail,
   type ContactStatus,
   contactRelationCursor,
@@ -44,9 +46,14 @@ import {
 } from "../../../lib/contacts";
 import { errorKey } from "../../../lib/forms";
 import { historyFor } from "../../../lib/history";
+import { Avatar } from "../../../ui/avatar";
 import { ContactPluginTabs } from "../../../ui/contact-plugin-tabs";
+import { FormLink } from "../../../ui/form-link";
+import { Icon } from "../../../ui/icon";
 import { FormError, Input, Select, TextArea } from "../../../ui/input";
+import { command } from "../../../ui/page-commands";
 import { Room } from "../../../ui/room";
+import { Submit } from "../../../ui/submit";
 import { changePhoneAction } from "../../history/actions";
 import { HistorySection } from "../../history/section";
 import {
@@ -167,7 +174,7 @@ function Status({
           {t("contacts.done.status")}
         </p>
       ) : null}
-      <p className="room__text" data-testid="contact-status">
+      <p className="room__text contact__status" data-testid="contact-status">
         <StatusBadge t={t} status={current} />
       </p>
       {/* Outside the form: a refusal shows also to whom the page offers no form. */}
@@ -175,7 +182,12 @@ function Status({
         text={error === undefined ? undefined : t(`contacts.error.${error}`, CONTACT_LIMITS)}
       />
       {view.canSet ? (
-        <form className="form form--inline" action={setStatusAction}>
+        <form
+          className="form form--inline"
+          action={setStatusAction}
+          data-quick-submit=""
+          {...command("status", t("contacts.status.submit"), "S", CONTACT_STATUS_CHANGED_REF)}
+        >
           <input type="hidden" name="contact" value={contactId} />
           <Select
             name="status"
@@ -183,9 +195,7 @@ function Status({
             defaultValue={view.statusId}
             options={statusOptions(t, statuses)}
           />
-          <button type="submit" className="button">
-            {t("contacts.status.submit")}
-          </button>
+          <Submit label={t("contacts.status.submit")} />
         </form>
       ) : null}
       <h3 className="room__heading">{t("contacts.status.history")}</h3>
@@ -226,23 +236,41 @@ function Channels({
   const result = errorKey(["saved", "denied", "phone"], answer);
   const bothHidden = contact.hidden.includes("email") && contact.hidden.includes("phone");
   return (
-    <section className="room__section" aria-labelledby="contact-channels">
+    <section className="room__section contact__channels" aria-labelledby="contact-channels">
       <h2 className="room__heading" id="contact-channels">
         {t("contacts.channels")}
       </h2>
       {result ? (
-        <p role={result === "saved" ? "status" : "alert"}>{t(`history.phone.${result}`)}</p>
+        <p
+          className={result === "saved" ? "form__notice" : "form__error"}
+          role={result === "saved" ? "status" : "alert"}
+        >
+          {t(`history.phone.${result}`)}
+          {result === "saved" ? (
+            <>
+              {" "}
+              <a href="#record-history">{t("contacts.history")}</a>
+            </>
+          ) : null}
+        </p>
       ) : null}
       {contact.channels.length > 0 ? (
         <ul className="room__list">
           {contact.channels.map((channel) => (
             <li key={channel.id}>
-              {t(`contacts.field.${channel.kind}`)}:{" "}
-              <a href={channelHref(channel)}>{channel.value}</a>
+              <div className="channel">
+                <Icon name={channel.kind === "phone" ? "phone" : "mail"} size={16} />
+                <span className="visually-hidden">{t(`contacts.field.${channel.kind}`)}</span>
+                <a href={channelHref(channel)}>{channel.value}</a>
+              </div>
               {canEditPhone && channel.kind === "phone" ? (
                 <details>
                   <summary>{t("history.phone.edit")}</summary>
-                  <form className="form form--inline" action={changePhoneAction}>
+                  <form
+                    className="form form--inline"
+                    action={changePhoneAction}
+                    data-quick-submit=""
+                  >
                     <input type="hidden" name="record" value={contact.id} />
                     <input type="hidden" name="channel" value={channel.id} />
                     <Input
@@ -285,7 +313,7 @@ function Notes({
   const done = errorKey(CONTACT_DONE, query.done);
   const error = errorKey(CONTACT_ERRORS, query.error);
   return (
-    <section className="room__section" id="notes" aria-labelledby="contact-notes">
+    <section className="room__section" id="notes" tabIndex={-1} aria-labelledby="contact-notes">
       <h2 className="room__heading" id="contact-notes">
         {t("contacts.notes")}
       </h2>
@@ -294,27 +322,13 @@ function Notes({
           {t("contacts.done.noted")}
         </p>
       ) : null}
-      {contact.hidden.includes("notes") ? (
-        <p className="room__text">{t("contacts.hidden")}</p>
-      ) : contact.notes.length === 0 ? (
-        <p className="room__text">{t("contacts.notes.empty")}</p>
-      ) : (
-        <ul className="notes">
-          {contact.notes.map((note) => (
-            <li key={note.id} className="notes__item">
-              <p className="notes__meta">
-                {t("contacts.notes.by", {
-                  author: note.authorName ?? t("contacts.hidden"),
-                  date: time.format(note.createdAt),
-                })}
-              </p>
-              <p className="notes__body">{note.body}</p>
-            </li>
-          ))}
-        </ul>
-      )}
       {contact.canNote ? (
-        <form className="form" action={addNoteAction}>
+        <form
+          className="form note-composer"
+          action={addNoteAction}
+          data-quick-submit=""
+          {...command("note", t("contacts.notes.body"), "N", CONTACT_NOTE_ADDED_REF)}
+        >
           <FormError
             text={error === undefined ? undefined : t(`contacts.error.${error}`, CONTACT_LIMITS)}
           />
@@ -326,11 +340,36 @@ function Notes({
             label={t("contacts.notes.body")}
             hint={t("contacts.notes.body.hint", CONTACT_LIMITS)}
           />
-          <button type="submit" className="button button--primary">
-            {t("contacts.notes.submit")}
-          </button>
+          <Submit
+            label={t("contacts.notes.submit")}
+            primary
+            quick
+            reference={CONTACT_NOTE_ADDED_REF}
+          />
         </form>
       ) : null}
+      {contact.hidden.includes("notes") ? (
+        <p className="room__text">{t("contacts.hidden")}</p>
+      ) : contact.notes.length === 0 ? (
+        <p className="room__text">{t("contacts.notes.empty")}</p>
+      ) : (
+        <ul className="notes">
+          {contact.notes.map((note) => (
+            <li key={note.id} className="notes__item">
+              <Avatar name={note.authorName} />
+              <div>
+                <p className="notes__meta">
+                  {t("contacts.notes.by", {
+                    author: note.authorName ?? t("contacts.hidden"),
+                    date: time.format(note.createdAt),
+                  })}
+                </p>
+                <p className="notes__body">{note.body}</p>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
     </section>
   );
 }
@@ -350,7 +389,7 @@ function Files({
 }) {
   if (!part.available) {
     return (
-      <section className="room__section" id="files" aria-labelledby="contact-files">
+      <section className="room__section" id="files" tabIndex={-1} aria-labelledby="contact-files">
         <h2 className="room__heading" id="contact-files">
           {t("contacts.files")}
         </h2>
@@ -366,7 +405,7 @@ function Files({
       : undefined;
   const linked = typeof query.linked === "string" ? query.linked : undefined;
   return (
-    <section className="room__section" id="files" aria-labelledby="contact-files">
+    <section className="room__section" id="files" tabIndex={-1} aria-labelledby="contact-files">
       <h2 className="room__heading" id="contact-files">
         {t("contacts.files")}
       </h2>
@@ -616,54 +655,105 @@ export default async function ContactPage({
     .filter((part) => part !== null)
     .join(" · ");
   return (
-    <Room title={contact.name ?? t("contacts.hidden")} intro={intro}>
-      <p className="room__text">
-        <a href={CONTACTS_PATH}>{t("contacts.back")}</a>
-      </p>
+    <Room
+      variant="record"
+      title={contact.name ?? t("contacts.hidden")}
+      intro={intro}
+      before={
+        <a className="back" href={CONTACTS_PATH}>
+          <Icon name="arrow-left" size={15} />
+          {t("contacts.back")}
+        </a>
+      }
+      leading={<Avatar name={contact.name} company={contact.kind === "company"} />}
+      actions={
+        contact.canNote || activities?.canAdd ? (
+          <div className="contact__actions">
+            {contact.canNote ? (
+              <FormLink action="note" shortcut="N" label={t("contacts.notes.short")} />
+            ) : null}
+            {activities?.canAdd ? (
+              <FormLink action="schedule" shortcut="A" label={t("contacts.plan")} />
+            ) : null}
+          </div>
+        ) : null
+      }
+    >
+      <nav className="section-links" aria-label={t("contacts.navigate")}>
+        <a href="#notes">
+          <Icon name="message" size={15} />
+          {t("contacts.notes")}
+        </a>
+        {activities ? (
+          <a href="#activities">
+            <Icon name="calendar" size={15} />
+            {t("agenda.list")}
+          </a>
+        ) : null}
+        {relations ? (
+          <a href="#relations" {...command("relations", t("contacts.relations"), "R")}>
+            <Icon name="link" size={15} />
+            {t("contacts.relations")}
+          </a>
+        ) : null}
+        <a href="#files" {...command("files", t("contacts.files"), "F")}>
+          <Icon name="paperclip" size={15} />
+          {t("contacts.files")}
+        </a>
+        {history ? (
+          <a href="#record-history" {...command("history", t("history.heading"), "H")}>
+            <Icon name="history" size={15} />
+            {t("contacts.history")}
+          </a>
+        ) : null}
+        <a href="#contact-plugins" {...command("plugin", t("contacts.plugins"), "P")}>
+          <Icon name="package" size={15} />
+          {t("contacts.plugins")}
+        </a>
+      </nav>
       {errorKey(CONTACT_DONE, query.done) === "created" ? (
         <p className="form__notice" role="status">
           {t("contacts.done.created")}
         </p>
       ) : null}
       <div className="contact">
-        <Details t={t} contact={contact} time={time} />
-        {status === null ? null : (
-          <Status t={t} contactId={contact.id} part={status} time={time} query={query} />
-        )}
         <Channels
           t={t}
           contact={contact}
           canEditPhone={history?.canEditPhone ?? false}
           answer={query.phoneAnswer}
         />
-        {customFields === null ? null : (
-          <ContactCustomFields
-            t={t}
-            contact={contact.id}
-            view={customFields}
-            answer={query.customValue}
-          />
-        )}
-        <Notes t={t} contact={contact} time={time} query={query} />
-        <Files
-          t={t}
-          contactId={contact.id}
-          part={files ?? { available: false, rows: [], links: [], canAttach: false }}
-          time={time}
-          query={query}
-        />
-        {activities ? (
-          <Activities
-            t={t}
-            locale={locale}
-            contact={contact.id}
-            view={activities}
-            done={query.done}
-            error={query.activity}
-            peoplePrefix={peoplePrefix}
-            undo={contactRelationCursor(query.taskUndo)}
-          />
-        ) : null}
+        <div className="contact__work">
+          <Notes t={t} contact={contact} time={time} query={query} />
+          {activities ? (
+            <Activities
+              t={t}
+              locale={locale}
+              contact={contact.id}
+              view={activities}
+              done={query.done}
+              error={query.activity}
+              peoplePrefix={peoplePrefix}
+              undo={contactRelationCursor(query.taskUndo)}
+            />
+          ) : null}
+        </div>
+        <div className="contact__facts">
+          <Details t={t} contact={contact} time={time} />
+          {status === null ? null : (
+            <Status t={t} contactId={contact.id} part={status} time={time} query={query} />
+          )}
+          {customFields === null ? null : (
+            <ContactCustomFields
+              t={t}
+              contact={contact.id}
+              view={customFields}
+              answer={query.customValue}
+            />
+          )}
+        </div>
+      </div>
+      <div className="contact__related">
         {relations === null ? null : (
           <Relations
             t={t}
@@ -675,19 +765,28 @@ export default async function ContactPage({
             error={query.relation}
           />
         )}
-        {duplicates === null ? null : (
-          <Duplicates t={t} contactId={contact.id} part={duplicates} time={time} query={query} />
-        )}
-        {history === null ? null : (
-          <HistorySection
-            t={t}
-            locale={locale}
-            kind="contact"
-            id={contact.id}
-            history={history}
-            answer={query.historyAnswer}
-          />
-        )}
+        <Files
+          t={t}
+          contactId={contact.id}
+          part={files ?? { available: false, rows: [], links: [], canAttach: false }}
+          time={time}
+          query={query}
+        />
+      </div>
+      {duplicates === null ? null : (
+        <Duplicates t={t} contactId={contact.id} part={duplicates} time={time} query={query} />
+      )}
+      {history === null ? null : (
+        <HistorySection
+          t={t}
+          locale={locale}
+          kind="contact"
+          id={contact.id}
+          history={history}
+          answer={query.historyAnswer}
+        />
+      )}
+      <section id="contact-plugins" tabIndex={-1} aria-label={t("contacts.plugins")}>
         {CONTACT_SLOTS.map((slot) => (
           <ContactPluginTabs
             key={`${contact.id}:${slot}`}
@@ -696,7 +795,7 @@ export default async function ContactPage({
             locale={locale}
           />
         ))}
-      </div>
+      </section>
     </Room>
   );
 }

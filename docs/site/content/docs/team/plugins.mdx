@@ -48,6 +48,8 @@ and again after an upgrade if it is not installed yet. Doing this twice
 changes nothing. The install can succeed and leave Sales **Disabled** when the isolation report is missing or refused. Settings shows **Disabled** next to `com.weft.vendite`, and the note above the list states the barrier reason in English or Italian. Weft turns Sales back on by itself only when it had switched Sales off because of that report and the report later allows code plugins. A disable you choose stays off. Saved settings stay in both cases. The Sales menu is
 absent while it is disabled.
 
+The Sales page at `/vendite` shows the current availability. **Try Sales** appears only when the plugin is ready for the person signed in. This version has no products, deals, quotes or orders. The page cannot turn on a disabled plugin.
+
 The deadline is 30 days after removal, inclusive. After it passes, Weft
 purges the saved data. A later installation starts with empty data, even when
 the ID and publisher are the same. Weft keeps the lifecycle audit for twelve

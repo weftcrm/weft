@@ -3,6 +3,7 @@
 // contacts), drawn like the field building block. Not a plugin block: plugins get no
 // password field.
 import { useId } from "react";
+import type { command } from "./page-commands";
 
 export function Input({
   name,
@@ -15,11 +16,15 @@ export function Input({
   max,
   maxLength,
   defaultValue,
+  placeholder,
+  focusCommand,
   required = true,
 }: {
   name: string;
   label: string;
   hint?: string | undefined;
+  placeholder?: string;
+  focusCommand?: ReturnType<typeof command>;
   type?: "text" | "email" | "password" | "number" | "tel" | "search" | "date" | "datetime-local";
   autoComplete: string;
   inputMode?: "numeric" | "email";
@@ -43,6 +48,8 @@ export function Input({
         name={name}
         type={type}
         className="field__input"
+        {...focusCommand}
+        placeholder={placeholder}
         autoComplete={autoComplete}
         inputMode={inputMode}
         min={min}
@@ -88,6 +95,7 @@ export function Select({
         id={id}
         name={name}
         className="field__input"
+        aria-label={label}
         defaultValue={defaultValue}
         required={required}
         aria-describedby={hint === undefined ? undefined : hintId}

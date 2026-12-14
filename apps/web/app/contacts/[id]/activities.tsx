@@ -4,6 +4,8 @@ import type { Translate } from "../../../i18n/translate";
 import { errorKey } from "../../../lib/forms";
 import { ActivityList } from "../../../ui/activity-list";
 import { FormError, Input, Select } from "../../../ui/input";
+import { command } from "../../../ui/page-commands";
+import { Submit } from "../../../ui/submit";
 import { addActivityAction, changeTaskAction } from "../actions";
 
 const ERRORS = [
@@ -39,7 +41,12 @@ export function Activities({
   const reason = errorKey(ERRORS, error);
   const base = `/contacts/${contact}`;
   return (
-    <section className="room__section" id="activities" aria-labelledby="contact-activities">
+    <section
+      className="room__section"
+      id="activities"
+      tabIndex={-1}
+      aria-labelledby="contact-activities"
+    >
       <h2 className="room__heading" id="contact-activities">
         {t("agenda.list")}
       </h2>
@@ -60,9 +67,7 @@ export function Activities({
       {done === "task" && view.canAdd && undo !== null ? (
         <form className="form form--inline" action={changeTaskAction}>
           <TaskFields contact={contact} operation="undo" revision={undo} />
-          <button type="submit" className="button">
-            {t("activities.undoTask")}
-          </button>
+          <Submit label={t("activities.undoTask")} undo />
         </form>
       ) : null}
       <ActivityList
@@ -81,9 +86,11 @@ export function Activities({
       {view.canAdd ? (
         <>
           <form
-            className="form form--inline"
+            className="form schedule"
             action={addActivityAction}
             aria-label={t("activities.schedule")}
+            data-quick-submit=""
+            {...command("schedule", t("activities.schedule"), "A")}
           >
             <input type="hidden" name="contact" value={contact} />
             <Select
@@ -95,29 +102,29 @@ export function Activities({
               ]}
             />
             <ActivityFields t={t} zone={view.timeZone} />
-            <button type="submit" className="button">
-              {t("activities.schedule")}
-            </button>
-          </form>
-          <form className="form form--inline" method="get" action={`${base}#activities`}>
-            <Input
-              name="assigneePrefix"
-              label={t("activities.assigneeSearch")}
-              type="search"
-              autoComplete="off"
-              defaultValue={peoplePrefix}
-              required={false}
-            />
-            <button type="submit" className="button">
-              {t("activities.search")}
-            </button>
+            <Submit label={t("activities.schedule")} />
           </form>
           <details open={peoplePrefix !== "" || undefined}>
             <summary>{t("activities.task")}</summary>
+            <form className="form form--inline" method="get" action={`${base}#activities`}>
+              <Input
+                name="assigneePrefix"
+                label={t("activities.assigneeSearch")}
+                type="search"
+                autoComplete="off"
+                defaultValue={peoplePrefix}
+                required={false}
+              />
+              <button type="submit" className="button">
+                {t("activities.search")}
+              </button>
+            </form>
             <form
-              className="form form--inline"
+              className="form schedule"
               action={addActivityAction}
               aria-label={t("activities.task")}
+              data-quick-submit=""
+              {...command("task", t("activities.task"), "T")}
             >
               <input type="hidden" name="contact" value={contact} />
               <input type="hidden" name="kind" value="task" />
@@ -130,9 +137,7 @@ export function Activities({
                 }))}
               />
               <ActivityFields t={t} zone={view.timeZone} task />
-              <button type="submit" className="button">
-                {t("activities.task")}
-              </button>
+              <Submit label={t("activities.task")} />
             </form>
           </details>
         </>

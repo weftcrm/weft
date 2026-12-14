@@ -392,6 +392,7 @@ describe("password reset pages", () => {
 
   it("render the reset page without a token: the form reads it in the browser", async () => {
     const page = renderToStaticMarkup(await ResetPasswordPage());
+    expect(page).toContain('class="entry__reset"');
     expect(page.includes("wpr_")).toBe(false);
     expect(page.includes('name="token"')).toBe(false);
   });

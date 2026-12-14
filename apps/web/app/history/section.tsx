@@ -2,6 +2,7 @@
 import type { HistoryKind, RecordHistory } from "@weft/core";
 import type { Translate } from "../../i18n/translate";
 import { errorKey } from "../../lib/forms";
+import { Submit } from "../../ui/submit";
 import { undoHistoryAction } from "./actions";
 import { historyActionLabel } from "./labels";
 import { historyPath } from "./path";
@@ -29,43 +30,53 @@ export function HistorySection({
   });
   const base = historyPath(kind, id);
   return (
-    <section className="room__section" id="record-history" aria-labelledby="history-heading">
+    <section
+      className="room__section"
+      id="record-history"
+      tabIndex={-1}
+      aria-labelledby="history-heading"
+    >
       <h2 className="room__heading" id="history-heading">
         {t("history.heading")}
       </h2>
       {result ? (
-        <p role={result === "denied" ? "alert" : "status"}>{t(`history.${result}`)}</p>
+        <p
+          className={result === "denied" ? "form__error" : "form__notice"}
+          role={result === "denied" ? "alert" : "status"}
+        >
+          {t(`history.${result}`)}
+        </p>
       ) : null}
       {history.rows.length === 0 ? (
         <p>{t("history.empty")}</p>
       ) : (
-        <ul className="status__history" data-testid="history-entries">
+        <ul className="history" data-testid="history-entries">
           {history.rows.map((fact) => {
             const action = historyActionLabel(t, fact.action) ?? fact.action;
             return (
               <li key={fact.id}>
-                {action} · {fact.actorName ?? t("contacts.hidden")} ·{" "}
-                <time dateTime={fact.occurredAt}>{time.format(new Date(fact.occurredAt))}</time>
-                {fact.custom === undefined ? null : (
-                  <>
-                    {" "}
-                    · {fact.custom.label} ·{" "}
-                    {fact.custom.value === null ? (
-                      t("contacts.value.none")
-                    ) : (
-                      <code>{fact.custom.value}</code>
-                    )}
-                  </>
-                )}
-                {fact.outcome === "failed" ? ` · ${t("history.failed")}` : null}
+                <div>
+                  <strong>{action}</strong> · {fact.actorName ?? t("contacts.hidden")} ·{" "}
+                  <time dateTime={fact.occurredAt}>{time.format(new Date(fact.occurredAt))}</time>
+                  {fact.custom === undefined ? null : (
+                    <>
+                      {" "}
+                      · {fact.custom.label} ·{" "}
+                      {fact.custom.value === null ? (
+                        t("contacts.value.none")
+                      ) : (
+                        <code>{fact.custom.value}</code>
+                      )}
+                    </>
+                  )}
+                  {fact.outcome === "failed" ? ` · ${t("history.failed")}` : null}
+                </div>
                 {fact.canUndo ? (
                   <form action={undoHistoryAction}>
                     <input type="hidden" name="kind" value={kind} />
                     <input type="hidden" name="record" value={id} />
                     <input type="hidden" name="fact" value={fact.id} />
-                    <button className="button" type="submit">
-                      {t("history.undo")}
-                    </button>
+                    <Submit label={t("history.undo")} undo />
                   </form>
                 ) : null}
               </li>

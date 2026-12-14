@@ -7,6 +7,8 @@ import type { Appearance } from "@weft/core";
 import type { Translate } from "../../i18n/translate";
 import { APPEARANCE_PATH, PREFERENCE_ANSWERS, PREFERENCES_ANCHOR } from "../../lib/appearance";
 import { errorKey } from "../../lib/forms";
+import { Icon } from "../../ui/icon";
+import { Submit } from "../../ui/submit";
 import { savePreferencesAction } from "./appearance/actions";
 
 export function PreferencesSection({
@@ -49,6 +51,10 @@ export function PreferencesSection({
                   value={mode}
                   defaultChecked={appearance.mode === mode}
                 />
+                <Icon
+                  name={mode === "dark" ? "moon" : mode === "light" ? "sun" : "sliders"}
+                  size={15}
+                />
                 {t(`settings.preferences.mode.${mode}`)}
               </label>
             ))}
@@ -69,13 +75,16 @@ export function PreferencesSection({
             {t("settings.preferences.singleKey.hint")}
           </p>
         </div>
-        <button type="submit" className="button button--primary">
-          {t("settings.preferences.save")}
-        </button>
+        <Submit primary label={t("settings.preferences.save")} />
       </form>
       {appearance.canChangeTheme ? (
-        <p className="room__text" style={{ marginTop: 16, marginBottom: 0 }}>
-          <a href={APPEARANCE_PATH}>{t("appearance.title")}</a> · {t("settings.preferences.theme")}
+        <p className="settings__theme">
+          <a href={APPEARANCE_PATH}>
+            <Icon name="palette" />
+            {t("appearance.title")}
+            <Icon name="arrow-right" size={15} />
+          </a>
+          {t("settings.preferences.theme")}
         </p>
       ) : null}
     </section>

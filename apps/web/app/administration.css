@@ -1,0 +1,432 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* Settings follow the actual sections offered to this person. */
+.settings,
+.inbox,
+.records {
+  display: grid;
+  min-width: 0;
+  gap: clamp(24px, 4vw, 56px);
+  align-items: start;
+}
+.settings {
+  grid-template-columns: minmax(178px, 0.7fr) minmax(0, 3fr);
+}
+.settings--public {
+  grid-template-columns: minmax(0, 560px);
+}
+.settings__body {
+  min-width: 0;
+  max-width: 860px;
+}
+.settings__body > .room__section {
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-md);
+}
+.settings__body > .room__section + .room__section {
+  border-top: 1px solid var(--line-default);
+  margin-top: var(--space-8);
+  padding-top: var(--space-8);
+}
+.settings__body > :where(.room__section) > .room__text {
+  color: var(--text-secondary);
+  max-width: 74ch;
+}
+.settings-index {
+  position: sticky;
+  top: var(--space-6);
+  max-height: calc(100dvh - var(--space-12));
+  overflow-y: auto;
+  padding: 4px;
+}
+.settings-index__toggle {
+  display: none;
+}
+.settings-index__toggle .icon:last-child {
+  margin-left: auto;
+}
+.settings-index .eyebrow {
+  margin: 0 var(--space-2) var(--space-2);
+}
+.settings-index ul {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 var(--space-5);
+}
+.settings-index a,
+.settings__theme a,
+.record-list a,
+.record-versions a {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  border-radius: var(--radius-sm);
+  padding: var(--space-2);
+  text-decoration: none;
+  color: var(--text-secondary);
+  font-weight: var(--type-body-strong-weight);
+}
+.settings-index a {
+  min-height: 36px;
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-line);
+}
+:where(.settings-index) a:hover,
+:where(.record-list) a:hover,
+:where(.record-versions) a:hover {
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+}
+.settings-index [aria-current],
+.record-versions [aria-current] {
+  background: var(--accent-soft);
+  color: var(--text-primary);
+  font-weight: var(--type-heading-weight);
+}
+.settings-index [aria-current] .icon {
+  color: var(--accent-text);
+}
+.settings__theme {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  margin: var(--space-5) 0 0;
+  border-radius: var(--radius-md);
+  background: var(--bg-chrome);
+  color: var(--text-secondary);
+  font-size: var(--type-small-size);
+}
+.settings__theme a {
+  padding-inline: 0;
+  color: var(--accent-text);
+  font-size: var(--type-body-size);
+}
+:where(.settings__theme) a:hover {
+  text-decoration: underline;
+}
+.team__list[data-team="sites"] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.team__list:where([data-team="sites"]) li {
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-chrome);
+}
+.team__add-site {
+  align-items: end;
+  max-width: 460px;
+}
+.team__name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.team__name .avatar {
+  margin-right: var(--space-2);
+}
+:where(.team__name) + .team__detail {
+  margin-top: var(--space-2);
+}
+.team__detail {
+  font-size: var(--type-small-size);
+  color: var(--text-secondary);
+}
+.team__person .form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: end;
+  border-top: 1px solid var(--line-default);
+  padding-top: var(--space-3);
+}
+.team__person .choices {
+  flex: 1 1 270px;
+}
+.team__add-person {
+  grid-template-columns: repeat(auto-fit, minmax(min(245px, 100%), 1fr));
+  justify-items: stretch;
+  align-items: start;
+}
+.team__add-person .field {
+  min-width: 0;
+}
+.team__add-person .button {
+  grid-column: 1 / -1;
+  justify-self: start;
+}
+.settings__body .room__section > .form--inline {
+  align-items: end;
+}
+.settings__body .room__section > .form--inline label:has([type="file"]) {
+  display: grid;
+  gap: 4px;
+}
+:where(.settings__body) .room__list > li {
+  border-top: 1px solid var(--line-default);
+  padding-block: var(--space-3);
+}
+.settings__body .room__list {
+  margin-top: var(--space-4);
+}
+.plugin-status {
+  padding: var(--space-3) var(--space-4);
+  background: var(--bg-chrome);
+  border-radius: var(--radius-md);
+}
+input[type="file"]::file-selector-button {
+  font: inherit;
+  font-weight: var(--type-body-strong-weight);
+  color: var(--text-primary);
+  background: var(--bg-subtle);
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  border-radius: var(--radius-xs);
+  cursor: pointer;
+}
+
+/* The notification feed and its delivery preferences. */
+.inbox {
+  grid-template-columns: minmax(0, 1.4fr) minmax(310px, 0.85fr);
+}
+.inbox__head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+.inbox__head :is(h2, p) {
+  margin: 0;
+}
+.inbox__head p {
+  color: var(--text-secondary);
+  font-size: var(--type-small-size);
+}
+.inbox__head form {
+  margin-left: auto;
+}
+.inbox .field {
+  min-width: 0;
+  width: 100%;
+}
+.inbox .choices__option {
+  min-height: 32px;
+}
+.inbox .room__text {
+  color: var(--text-secondary);
+}
+.notification {
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-3);
+  padding: var(--space-4);
+}
+.notification .form {
+  margin-top: var(--space-3);
+}
+.notification__text {
+  font-weight: var(--type-body-strong-weight);
+}
+.notification__contact {
+  margin-top: var(--space-1);
+}
+.notification__new {
+  display: block;
+  margin-bottom: var(--space-1);
+}
+
+/* JSON data stays readable even when its schema is wider than a phone. */
+.room--records {
+  max-width: 1120px;
+}
+.records--manage {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+}
+.records .room__section + .room__section {
+  margin-top: 0;
+}
+.room--records .room__section > :is(h2, form, details):not(:first-child) {
+  margin-top: var(--space-5);
+}
+.room--records .field {
+  min-width: 0;
+  width: 100%;
+}
+.room--records .form button[type="submit"] {
+  color: var(--accent-text);
+}
+.room--records .form:has([value="delete"]) button[type="submit"] {
+  color: var(--danger-text);
+}
+.room--records #record-history {
+  margin-top: var(--space-6);
+}
+.record-list,
+.record-versions {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.record-list li {
+  border-bottom: 1px solid var(--line-default);
+}
+.record-list a {
+  padding: var(--space-3);
+  color: var(--text-primary);
+}
+.record-list :where(a) .icon:last-child {
+  margin-left: auto;
+}
+.record-versions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+.json-editor {
+  min-width: 0;
+  width: 100%;
+}
+.json-editor textarea {
+  width: 100%;
+  resize: vertical;
+  background: var(--bg-chrome);
+  font-family: var(--font-mono);
+  font-size: var(--type-body-size);
+  line-height: 1.55;
+  tab-size: 2;
+  min-height: 12em;
+  padding: var(--space-3);
+}
+.json-editor output {
+  justify-self: end;
+  font-variant-numeric: tabular-nums;
+}
+.service-status {
+  max-width: 680px;
+}
+.service-status h1 {
+  font-size: var(--type-display-size);
+}
+.service-status dl {
+  display: grid;
+  grid-template-columns: minmax(125px, 0.8fr) minmax(0, 1fr);
+}
+.service-status :is(dt, dd) {
+  margin: 0;
+  padding-block: var(--space-3);
+  border-bottom: 1px solid var(--line-default);
+}
+.service-status dt {
+  font-weight: var(--type-body-strong-weight);
+  padding-right: var(--space-2);
+}
+
+/* A plugin page states only the live capabilities of the installed plugin. */
+.room--plugin {
+  max-width: 860px;
+}
+.plugin__mark {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  border-radius: var(--radius-md);
+}
+.plugin {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.7fr);
+  border-block: 1px solid var(--line-default);
+}
+.plugin > div {
+  padding: var(--space-8) var(--space-8) var(--space-8) 0;
+}
+.plugin .room__heading {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+.plugin .room__heading .icon {
+  color: var(--accent-text);
+}
+.plugin .room__text {
+  color: var(--text-secondary);
+}
+.plugin .weave {
+  min-height: 240px;
+  max-height: 300px;
+}
+@media (max-width: 1030px) {
+  .inbox,
+  .records--manage {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 920px) {
+  .settings {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-4);
+  }
+  .settings-index {
+    position: static;
+    max-height: none;
+    padding: 0;
+    overflow: visible;
+  }
+  .settings-index__toggle {
+    width: 100%;
+    justify-content: flex-start;
+    margin-bottom: var(--space-3);
+  }
+  .settings-index ul {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr));
+    gap: var(--space-1);
+  }
+}
+@media (max-width: 920px) and (scripting: enabled) {
+  .settings-index__toggle {
+    display: flex;
+  }
+  .settings-index__toggle[aria-expanded="false"] + div {
+    display: none;
+  }
+}
+@media (max-width: 640px) {
+  .segmented__option {
+    padding-inline: 8px;
+    min-height: 36px;
+  }
+  .settings__body .field {
+    min-width: 0;
+  }
+  .settings__body .form:not(.form--inline) > .field {
+    width: 100%;
+  }
+  .json-editor textarea {
+    font-size: max(var(--type-body-size), 16px);
+  }
+  .plugin {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .plugin > div {
+    padding: var(--space-5) 0;
+  }
+  .plugin .weave {
+    height: 148px;
+    min-height: 0;
+  }
+}
+@media (forced-colors: active) {
+  .settings-index [aria-current],
+  .record-versions [aria-current] {
+    outline: 2px solid Highlight;
+  }
+}

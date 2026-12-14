@@ -16,8 +16,11 @@ import {
   NOTIFICATION_ERRORS,
   NOTIFICATIONS_PATH,
 } from "../../lib/notifications";
+import { Icon } from "../../ui/icon";
 import { FormError, Select } from "../../ui/input";
+import { command } from "../../ui/page-commands";
 import { Room } from "../../ui/room";
+import { Submit } from "../../ui/submit";
 import { viewer } from "../contacts/read";
 import { markAllReadAction, savePreferencesAction } from "./actions";
 import { NotificationList } from "./entry";
@@ -43,36 +46,80 @@ export default async function NotificationsPage({
     person === undefined
       ? undefined
       : await readNotificationsFor(person, notificationId(query?.after));
+  const bellOn =
+    view?.available &&
+    view.preferences.kinds.some((choice) => choice.kind === "task_assigned" && choice.inApp);
   const done = errorKey(NOTIFICATION_DONE, query?.done);
   const error = errorKey(NOTIFICATION_ERRORS, query?.error);
   return (
-    <Room title={t("notifications.title")} intro={t("notifications.intro")}>
+    <Room
+      variant="notifications"
+      title={t("notifications.title")}
+      intro={t("notifications.intro")}
+      actions={
+        view?.available ? (
+          <a
+            href="#notifications-choices"
+            className="button"
+            {...command("preferences", t("notifications.preferences"), "P")}
+          >
+            <Icon name="sliders" size={16} />
+            {t("notifications.preferences")}
+          </a>
+        ) : null
+      }
+    >
       {done === undefined ? null : (
         <p className="form__notice" role="status">
           {t(`notifications.done.${done}`)}
         </p>
       )}
       <FormError text={error === undefined ? undefined : t(`notifications.error.${error}`)} />
-      {view === undefined ? null : !view.available ? (
+      {view === undefined ? (
+        <div className="empty">
+          <Icon name="inbox" size={28} />
+          <strong>{t("notifications.signedOut")}</strong>
+          <p>{t("notifications.signedOut.hint")}</p>
+          <a className="button button--primary" href="/sign-in">
+            {t("signIn.submit")}
+            <Icon name="arrow-right" size={15} />
+          </a>
+        </div>
+      ) : !view.available ? (
         <p className="room__text">{t("notifications.unavailable")}</p>
       ) : (
-        <>
-          <section className="room__section" aria-labelledby="notifications-list">
-            <h2 className="room__heading" id="notifications-list">
-              {t("notifications.list")}
-            </h2>
-            <p className="room__text" id="notifications-unread">
-              {t("notifications.unread", { count: view.page.unread })}
-            </p>
-            {view.page.unread > 0 ? (
-              <form action={markAllReadAction}>
-                <button className="button" type="submit">
-                  {t("notifications.markAllRead")}
-                </button>
-              </form>
-            ) : null}
+        <div className="inbox">
+          <section className="inbox__feed" aria-labelledby="notifications-list">
+            <div className="inbox__head">
+              <h2 className="room__heading" id="notifications-list">
+                {t("notifications.list")}
+              </h2>
+              <p className="room__text" id="notifications-unread">
+                {t("notifications.unread", { count: view.page.unread })}
+              </p>
+              {view.page.unread > 0 ? (
+                <form action={markAllReadAction}>
+                  <button
+                    className="button"
+                    type="submit"
+                    {...command("read", t("notifications.markAllRead"))}
+                  >
+                    <Icon name="check" size={16} />
+                    {t("notifications.markAllRead")}
+                  </button>
+                </form>
+              ) : null}
+            </div>
             {view.page.rows.length === 0 ? (
-              <p className="room__text">{t("notifications.empty")}</p>
+              <div className="empty">
+                <Icon name="inbox" size={28} />
+                <strong>{t("notifications.empty")}</strong>
+                <p>{t(bellOn ? "notifications.empty.hint" : "notifications.empty.off")}</p>
+                <a className="button" href={bellOn ? "/agenda" : "#notifications-choices"}>
+                  {t(bellOn ? "home.agenda" : "notifications.edit")}
+                  <Icon name="arrow-right" size={15} />
+                </a>
+              </div>
             ) : (
               <NotificationList
                 rows={view.page.rows}
@@ -93,7 +140,7 @@ export default async function NotificationsPage({
             )}
           </section>
           <section className="room__section" aria-labelledby="notifications-choices">
-            <h2 className="room__heading" id="notifications-choices">
+            <h2 className="room__heading" id="notifications-choices" tabIndex={-1}>
               {t("notifications.preferences")}
             </h2>
             <p className="room__text">
@@ -122,13 +169,11 @@ export default async function NotificationsPage({
                   }))}
                   defaultValue={view.preferences.locale ?? locale}
                 />
-                <button className="button button--primary" type="submit">
-                  {t("notifications.save")}
-                </button>
+                <Submit primary label={t("notifications.save")} />
               </form>
             ))}
           </section>
-        </>
+        </div>
       )}
     </Room>
   );

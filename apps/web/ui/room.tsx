@@ -1,23 +1,58 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { ReactNode } from "react";
+import { Logo } from "./logo";
+import { Weave } from "./weave";
 
 /** One section of the app: a title, a short line about it, then its content. */
 export function Room({
   title,
   intro,
   children,
+  actions,
+  leading,
+  before,
+  variant,
 }: {
   title: string;
   intro: string;
   children?: ReactNode;
+  actions?: ReactNode;
+  leading?: ReactNode;
+  before?: ReactNode;
+  variant?:
+    | "entry"
+    | "directory"
+    | "record"
+    | "records"
+    | "agenda"
+    | "home"
+    | "settings"
+    | "editor"
+    | "compose"
+    | "notifications"
+    | "plugin";
 }) {
+  const entry = variant === "entry";
   return (
-    <main className="room">
-      <header className="room__header">
-        <h1 className="room__title">{title}</h1>
-        <p className="room__intro">{intro}</p>
-      </header>
-      {children}
+    <main className={variant ? `room room--${variant}` : "room"}>
+      {entry ? <Weave /> : null}
+      <div className={entry ? "entry__body" : "room__body"}>
+        {entry ? (
+          <a href="/" className="entry__brand">
+            <Logo className="logo" />
+          </a>
+        ) : null}
+        {before}
+        <header className="room__header">
+          {leading}
+          <div className="room__identity">
+            <h1 className="room__title">{title}</h1>
+            {intro ? <p className="room__intro">{intro}</p> : null}
+          </div>
+          {actions}
+        </header>
+        {children}
+      </div>
     </main>
   );
 }

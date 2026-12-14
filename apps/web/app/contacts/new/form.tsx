@@ -14,6 +14,7 @@
 // contact (actions.ts).
 import { type ReactNode, useRef, useState, useTransition } from "react";
 import type { DuplicateWarning } from "../../../lib/contacts";
+import { Submit } from "../../../ui/submit";
 
 /** The values of a form, in order, as one string to compare. */
 function valuesOf(data: FormData): string {
@@ -30,6 +31,7 @@ export interface NewContactFormTexts {
   readonly confirm: string;
   readonly title: string;
   readonly seen: string;
+  readonly reference: string;
 }
 
 export function NewContactForm({
@@ -58,6 +60,7 @@ export function NewContactForm({
   return (
     <form
       ref={form}
+      data-quick-submit=""
       className="form"
       action={action}
       onChange={() => {
@@ -111,9 +114,13 @@ export function NewContactForm({
           ))}
         </div>
       )}
-      <button type="submit" className="button button--primary" disabled={pending}>
-        {warning === null ? texts.submit : texts.confirm}
-      </button>
+      <Submit
+        primary
+        disabled={pending}
+        reference={texts.reference}
+        quick
+        label={warning === null ? texts.submit : texts.confirm}
+      />
     </form>
   );
 }

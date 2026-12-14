@@ -6,7 +6,10 @@ import { requestTranslator } from "../../i18n/request";
 import type { MessageKey } from "../../i18n/translate";
 import { instanceCompanyId } from "../../lib/company";
 import { businessPool } from "../../lib/database";
+import { Icon } from "../../ui/icon";
+import { command } from "../../ui/page-commands";
 import { Room } from "../../ui/room";
+import { Weave } from "../../ui/weave";
 import { viewer } from "../contacts/read";
 import { tryVendite } from "./actions";
 
@@ -65,19 +68,48 @@ export default async function VenditePage({
   const code = shownCode(access, asked);
   const key = code ? messageKey(code) : null;
   return (
-    <Room title={t("vendite.title")} intro={t("vendite.intro")}>
-      {access === "ready" ? (
-        <form className="form" action={tryVendite}>
-          <button className="button" type="submit">
-            {t("vendite.try")}
-          </button>
-        </form>
-      ) : null}
-      {code && key ? (
-        <p className="room__note" data-code={code}>
-          {t(key)}
-        </p>
-      ) : null}
+    <Room
+      variant="plugin"
+      title={t("vendite.title")}
+      intro={t("vendite.plugin")}
+      before={
+        <a href="/" className="back">
+          <Icon name="arrow-left" size={15} />
+          {t("nav.home")}
+        </a>
+      }
+      leading={
+        <span className="plugin__mark">
+          <Icon name="package" size={24} />
+        </span>
+      }
+    >
+      <section className="plugin">
+        <div>
+          <h2 className="room__heading">
+            <Icon name={access === "ready" ? "check-circle" : "info"} />
+            {t(access === "ready" ? "vendite.installed" : "vendite.unavailable")}
+          </h2>
+          {code && key ? (
+            <p className="room__note" data-code={code}>
+              {t(key)}
+            </p>
+          ) : null}
+          <p className="room__text">{t("vendite.intro")}</p>
+          {access === "ready" ? (
+            <form className="form" action={tryVendite}>
+              <button
+                className="button button--primary"
+                type="submit"
+                {...command("plugin", t("vendite.try"))}
+              >
+                {t("vendite.try")}
+              </button>
+            </form>
+          ) : null}
+        </div>
+        <Weave />
+      </section>
     </Room>
   );
 }

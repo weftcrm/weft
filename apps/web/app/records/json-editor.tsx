@@ -34,9 +34,12 @@ export function JsonEditor({
 
   const [size, setSize] = useState(() => count(initial));
   return (
-    <div className="form__field">
-      <label htmlFor={id}>{label}</label>
+    <div className="field json-editor">
+      <label className="field__label" htmlFor={id}>
+        {label}
+      </label>
       <textarea
+        className="field__input"
         id={id}
         name={name}
         defaultValue={initial}
@@ -47,7 +50,7 @@ export function JsonEditor({
         aria-describedby={`${id}-size`}
         onChange={(event) => setSize(count(event.currentTarget.value))}
       />
-      <output id={`${id}-size`} data-testid={`record-${name}-size`}>
+      <output className="field__hint" id={`${id}-size`} data-testid={`record-${name}-size`}>
         {size === null ? unavailableText : sizeText.replace("{count}", String(size))}
       </output>
     </div>

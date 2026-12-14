@@ -11,13 +11,15 @@
 //
 // Before adding, the form warns of a possible duplicate (slice S16, form.tsx);
 // the warning never stops the creation.
-import { CONTACT_KINDS, CONTACT_LIMITS, CONTACT_SOURCES } from "@weft/core";
+import { CONTACT_CREATED_REF, CONTACT_KINDS, CONTACT_LIMITS, CONTACT_SOURCES } from "@weft/core";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { requestTranslator } from "../../../i18n/request";
 import { CONTACT_ERRORS, CONTACTS_PATH } from "../../../lib/contacts";
 import { errorKey } from "../../../lib/forms";
+import { Icon } from "../../../ui/icon";
 import { FormError, Input, Select } from "../../../ui/input";
+import { command } from "../../../ui/page-commands";
 import { Room } from "../../../ui/room";
 import { checkDuplicatesAction, createContactAction } from "../actions";
 import { readNewContactFor, viewer } from "../read";
@@ -46,10 +48,17 @@ export default async function NewContactPage({
   const errorText = error === undefined ? undefined : t(`contacts.error.${error}`, CONTACT_LIMITS);
   const optional = t("contacts.new.optional");
   return (
-    <Room title={t("contacts.new.title")} intro={t("contacts.new.intro")}>
-      <p className="room__text">
-        <a href={CONTACTS_PATH}>{t("contacts.back")}</a>
-      </p>
+    <Room
+      variant="compose"
+      title={t("contacts.new.title")}
+      intro={t("contacts.new.intro")}
+      before={
+        <a className="back" href={CONTACTS_PATH}>
+          <Icon name="arrow-left" size={15} />
+          {t("contacts.back")}
+        </a>
+      }
+    >
       {offer === undefined || offer.sites.length === 0 ? (
         <section className="room__section">
           <FormError text={errorText} />
@@ -62,6 +71,7 @@ export default async function NewContactPage({
             check={checkDuplicatesAction}
             texts={{
               submit: t("contacts.new.submit"),
+              reference: CONTACT_CREATED_REF,
               confirm: t("contacts.duplicates.confirm"),
               title: t("contacts.duplicates.title"),
               seen: t("contacts.duplicates.seen"),
@@ -79,6 +89,7 @@ export default async function NewContactPage({
             />
             <Input
               name="name"
+              focusCommand={command("name", t("contacts.new.focus"), "N", CONTACT_CREATED_REF)}
               label={t("contacts.field.name")}
               hint={t("contacts.new.name.hint")}
               autoComplete="off"

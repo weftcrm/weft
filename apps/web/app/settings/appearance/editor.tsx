@@ -43,6 +43,11 @@ import {
   themeVariables,
 } from "@weft/theme";
 import { type CSSProperties, useEffect, useId, useMemo, useRef, useState } from "react";
+import { Avatar } from "../../../ui/avatar";
+import { Icon } from "../../../ui/icon";
+import { Logo } from "../../../ui/logo";
+import { command } from "../../../ui/page-commands";
+import { Submit } from "../../../ui/submit";
 
 /** The texts of the editor, by key, already in the person's language. */
 export type EditorTexts = Readonly<Record<string, string>>;
@@ -66,6 +71,13 @@ function sizeValue(t: (key: string) => string, size: SizeKey): string {
 /** The screens the preview draws. */
 export const PREVIEW_SCREENS = ["contacts", "agenda"] as const;
 export type PreviewScreen = (typeof PREVIEW_SCREENS)[number];
+
+// The sample is always fictional. Editing a theme never fetches real records.
+const SAMPLE = [
+  { name: "Anna Ferrari", status: "in_contact", colour: "teal", kind: "call", time: "09:30" },
+  { name: "Paolo Greco", status: "customer", colour: "green", kind: "meeting", time: "11:00" },
+  { name: "Chiara Esposito", status: "new", colour: "blue", kind: "task", time: "15:30" },
+] as const;
 
 function Preview({
   theme,
@@ -92,96 +104,94 @@ function Preview({
     >
       <div className="preview__frame">
         <div className="preview__side">
-          <span className={`preview__nav${screen === "contacts" ? " preview__nav--on" : ""}`}>
-            {t("nav.contacts")}
+          <Logo className="logo" />
+          <span className="preview__nav">
+            <Icon name="home" size={15} />
+            {t("nav.home")}
           </span>
-          <span className={`preview__nav${screen === "agenda" ? " preview__nav--on" : ""}`}>
-            {t("nav.agenda")}
+          {PREVIEW_SCREENS.map((item) => (
+            <span
+              key={item}
+              className={screen === item ? "preview__nav preview__nav--on" : "preview__nav"}
+            >
+              <Icon name={item === "contacts" ? "users" : "calendar"} size={15} />
+              {t(`nav.${item}`)}
+            </span>
+          ))}
+          <span className="preview__nav">
+            <Icon name="sliders" size={15} />
+            {t("nav.settings")}
           </span>
-          <span className="preview__nav">{t("nav.settings")}</span>
         </div>
         <div className="preview__main">
-          <p
-            className={`preview__flag preview__flag--${passes ? "pass" : "fail"}`}
-            data-testid="preview-flag"
-          >
-            {passes ? t("appearance.preview.flag.pass") : t("appearance.preview.flag.fail")}
-          </p>
+          <div className="preview__head">
+            <p className="preview__title">{t(`nav.${screen}`)}</p>
+            <span className="button button--primary">
+              <Icon name={screen === "contacts" ? "plus" : "calendar"} size={15} />
+              {t(screen === "contacts" ? "contacts.add" : "agenda.today")}
+            </span>
+          </div>
           {screen === "contacts" ? (
-            <>
-              <div className="preview__head">
-                <p className="preview__title">{t("nav.contacts")}</p>
-                <span className="button button--primary">{t("contacts.add")}</span>
-              </div>
-              <div>
-                <div className="preview__row preview__row--on">
-                  <span>
-                    <input type="checkbox" checked readOnly tabIndex={-1} /> Anna Ferrari
-                  </span>
-                  <span className="badge badge--amber">
-                    {t("contacts.status.ready.in_contact")}
+            <div>
+              {SAMPLE.map(({ name, colour, status }) => (
+                <div className="preview__row" key={name}>
+                  <Avatar name={name} />
+                  <span>{name}</span>
+                  <span className={`badge badge--${colour}`}>
+                    {t(`contacts.status.ready.${status}`)}
                   </span>
                 </div>
-                <div className="preview__row">
-                  <span>Paolo Greco</span>
-                  <span className="badge badge--green">{t("contacts.status.ready.customer")}</span>
-                </div>
-                <div className="preview__row">
-                  <span>Chiara Esposito</span>
-                  <span className="badge badge--blue">{t("contacts.status.ready.new")}</span>
-                </div>
-              </div>
-              <p style={{ margin: 0 }}>
-                <span className="preview__link">{t("appearance.preview.link")}</span>
-              </p>
-              <div className="preview__head">
-                <span className="button">{t("agenda.title")}</span>
-                <span className="button button--primary">{t("appearance.preview.save")}</span>
-              </div>
-            </>
+              ))}
+            </div>
           ) : (
-            <>
-              <div className="preview__head">
-                <p className="preview__title">{t("agenda.title")}</p>
-                <span className="button button--primary">{t("agenda.today")}</span>
-              </div>
-              <p className="preview__caption">{t("agenda.list")}</p>
-              <div>
-                <div className="preview__row preview__row--on">
+            <div className="timeline">
+              {SAMPLE.map(({ name, time, kind }) => (
+                <div key={name} data-kind={kind} className="preview__row">
+                  <span className="timeline__mark">
+                    <Icon
+                      name={
+                        kind === "call" ? "phone" : kind === "meeting" ? "meeting" : "check-circle"
+                      }
+                      size={16}
+                    />
+                  </span>
                   <span>
-                    <input type="checkbox" checked readOnly tabIndex={-1} /> 09:30 · Anna Ferrari
+                    {time} · {name}
                   </span>
-                  <span className="badge badge--amber">
-                    {t("contacts.status.ready.in_contact")}
-                  </span>
+                  <span className="preview__link">{t(`activities.kind.${kind}`)}</span>
                 </div>
-                <div className="preview__row">
-                  <span>11:00 · Paolo Greco</span>
-                  <span className="badge badge--green">{t("contacts.status.ready.customer")}</span>
-                </div>
-                <div className="preview__row">
-                  <span>15:30 · Chiara Esposito</span>
-                  <span className="badge badge--blue">{t("contacts.status.ready.new")}</span>
-                </div>
-              </div>
-              <p style={{ margin: 0 }}>
-                <span className="preview__link">{t("appearance.preview.link")}</span>
-              </p>
-            </>
+              ))}
+            </div>
           )}
+          {screen === "contacts" ? (
+            <span className="preview__link">
+              {t("appearance.preview.link")} <Icon name="arrow-right" size={14} />
+            </span>
+          ) : null}
         </div>
       </div>
+      <p
+        className={`preview__flag preview__flag--${passes ? "pass" : "fail"}`}
+        data-testid="preview-flag"
+      >
+        <Icon name={passes ? "check-circle" : "info"} size={15} />
+        {passes ? t("appearance.preview.flag.pass") : t("appearance.preview.flag.fail")}
+      </p>
     </div>
   );
 }
 
 export function ThemeEditor({
   current,
+  initialMode,
+  reference,
   revision,
   texts,
   apply,
 }: {
   current: CompanyTheme;
+  initialMode: "light" | "dark" | "system";
+  reference: string;
   /** The revision of `current`; null while the company has no theme of its own. */
   revision: string | null;
   texts: EditorTexts;
@@ -192,10 +202,16 @@ export function ThemeEditor({
   const [draft, setDraft] = useState<CompanyTheme>(current);
   const [hex, setHex] = useState(current.accent);
   const [past, setPast] = useState<CompanyTheme[]>([]);
-  const [mode, setMode] = useState<"light" | "dark">("light");
+  const [mode, setMode] = useState<"light" | "dark">(initialMode === "dark" ? "dark" : "light");
+  const [savedView, setSavedView] = useState(false);
+  useEffect(() => {
+    if (initialMode === "system")
+      setMode(document.documentElement.dataset.mode === "dark" ? "dark" : "light");
+  }, [initialMode]);
   const [screen, setScreen] = useState<PreviewScreen>("contacts");
   const [colourOpen, setColourOpen] = useState(false);
   const confirm = useRef<HTMLDialogElement>(null);
+  const colourField = useRef<HTMLInputElement>(null);
   const id = useId();
 
   const check = useMemo(
@@ -216,17 +232,19 @@ export function ThemeEditor({
   }, [check.canApply]);
 
   function change(next: Partial<CompanyTheme>) {
+    setSavedView(false);
+    if (next.accent !== undefined) setHex(next.accent);
     const value = { ...draft, ...next } as CompanyTheme;
     if (changedSettings(draft, value).length === 0) return;
     setPast((list) => [...list, draft]);
     setDraft(value);
-    if (next.accent !== undefined) setHex(next.accent);
   }
 
   function undo() {
     const last = past.at(-1);
     if (last === undefined) return;
     setPast((list) => list.slice(0, -1));
+    setSavedView(false);
     setDraft(last);
     setHex(last.accent);
   }
@@ -238,6 +256,13 @@ export function ThemeEditor({
   // ⌘Z undoes the last change, ⌘↵ opens the confirmation. A text field keeps its own ⌘Z.
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
+      if (
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.repeat ||
+        document.querySelector("dialog[open]")
+      )
+        return;
       if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
       if (event.key === "Enter") {
         event.preventDefault();
@@ -281,7 +306,7 @@ export function ThemeEditor({
 
   return (
     <div className="theme">
-      <div className="theme__panel">
+      <div className="theme__panel" id="theme-controls">
         <details className="theme__section" open>
           <summary>
             {t("appearance.presets")}
@@ -299,9 +324,14 @@ export function ThemeEditor({
                 onClick={() => change(PRESETS[key])}
               >
                 <span
-                  className="theme__dot"
-                  style={{ "--swatch": PRESETS[key].accent } as CSSProperties}
-                />
+                  className="theme__sample"
+                  data-theme="sample"
+                  data-mode="light"
+                  aria-hidden="true"
+                  style={themeVariables(PRESETS[key]) as CSSProperties}
+                >
+                  Aa
+                </span>
                 {t(`appearance.preset.${key}`)}
               </button>
             ))}
@@ -316,7 +346,10 @@ export function ThemeEditor({
           <summary>
             {t("appearance.colour")}
             {dot(changes.includes("accent"))}
-            <span className="theme__value">{draft.accent}</span>
+            <span className="theme__value">
+              <span className="theme__dot" style={{ "--swatch": draft.accent } as CSSProperties} />{" "}
+              {draft.accent}
+            </span>
           </summary>
           <div className="theme__content">
             <fieldset className="theme__swatches" aria-label={t("appearance.swatches")}>
@@ -338,6 +371,7 @@ export function ThemeEditor({
                 {t("appearance.colour.hex")}
               </label>
               <input
+                ref={colourField}
                 id={`${id}-hex`}
                 className="field__input"
                 type="text"
@@ -349,6 +383,7 @@ export function ThemeEditor({
                 aria-invalid={!hexValid}
                 aria-describedby={`${id}-hex-hint`}
                 onChange={(event) => {
+                  setSavedView(false);
                   setHex(event.target.value);
                   const value = normalizeHex(event.target.value);
                   if (value !== null && value !== draft.accent) {
@@ -402,9 +437,11 @@ export function ThemeEditor({
                     key={`${proposal.shade}-${proposal.label}`}
                     type="button"
                     className="button"
-                    onClick={() =>
-                      change({ accent: proposal.shade, label: labelKey(proposal.label) })
-                    }
+                    onClick={() => {
+                      change({ accent: proposal.shade, label: labelKey(proposal.label) });
+                      // The suggestion disappears, so keep focus in the colour controls.
+                      colourField.current?.focus();
+                    }}
                   >
                     <span
                       className="theme__dot"
@@ -503,7 +540,9 @@ export function ThemeEditor({
             className="button button--ghost"
             disabled={past.length === 0}
             onClick={undo}
+            {...command("undo", t("appearance.undo"))}
           >
+            <Icon name="undo" size={15} />
             {t("appearance.undo")}
           </button>
           <button
@@ -519,18 +558,46 @@ export function ThemeEditor({
             className="button button--primary"
             disabled={!canApply}
             onClick={openConfirm}
+            {...command("apply", t("appearance.apply"), undefined, reference)}
             aria-keyshortcuts="Meta+Enter Control+Enter"
           >
             {t("appearance.apply")}
           </button>
+          <a
+            className="theme__jump"
+            href="#theme-preview"
+            aria-label={t("appearance.preview.jump")}
+          >
+            {t("appearance.preview.jump")}
+            <Icon name="chevron-down" size={15} />
+          </a>
         </div>
       </div>
-
-      <section className="theme__preview" aria-labelledby={`${id}-preview`}>
+      <section className="theme__preview" id="theme-preview" aria-labelledby={`${id}-preview`}>
         <div className="preview__head">
-          <h2 className="room__heading" id={`${id}-preview`} style={{ margin: 0 }}>
+          <h2 className="room__heading" id={`${id}-preview`}>
             {t("appearance.preview")}
           </h2>
+          <button
+            type="button"
+            className="button theme__compare"
+            disabled={!changes.length}
+            aria-pressed={savedView}
+            onClick={() => setSavedView(!savedView)}
+            {...command(
+              "preview",
+              t(savedView ? "appearance.preview.draft" : "appearance.preview.current"),
+              "V",
+            )}
+          >
+            <Icon name="history" size={15} />
+            {t(savedView ? "appearance.preview.draft" : "appearance.preview.current")}
+            <span className="keys" aria-hidden="true">
+              <kbd>V</kbd>
+            </span>
+          </button>
+        </div>
+        <div className="preview__head">
           <fieldset className="segmented" aria-label={t("appearance.preview.screen")}>
             {PREVIEW_SCREENS.map((value) => (
               <label key={value} className="segmented__option">
@@ -553,14 +620,27 @@ export function ThemeEditor({
                   checked={mode === value}
                   onChange={() => setMode(value)}
                 />
+                <Icon name={value === "light" ? "sun" : "moon"} size={15} />
                 {t(`settings.preferences.mode.${value}`)}
               </label>
             ))}
           </fieldset>
         </div>
-        <p className="field__hint">{t("appearance.preview.hint")}</p>
-        <Preview theme={draft} mode={mode} screen={screen} passes={check.canApply} t={t} />
-        <p className="theme__summary" role="status" data-testid="contrast-summary">
+        <p className="field__hint" role="status">
+          {t(savedView ? "appearance.preview.saved" : "appearance.preview.hint")}
+        </p>
+        <Preview
+          theme={savedView ? current : draft}
+          mode={mode}
+          screen={screen}
+          passes={savedView || check.canApply}
+          t={t}
+        />
+        <p
+          className={check.canApply ? "theme__summary" : "theme__summary theme__summary--fail"}
+          role="status"
+          data-testid="contrast-summary"
+        >
           {check.canApply
             ? t("appearance.summary.pass", { total })
             : t("appearance.summary.fail", {
@@ -569,8 +649,15 @@ export function ThemeEditor({
                 total,
               })}
         </p>
+        <a
+          className="theme__jump"
+          href="#theme-controls"
+          aria-label={t("appearance.preview.controls")}
+        >
+          <Icon name="arrow-left" size={15} />
+          {t("appearance.preview.controls")}
+        </a>
       </section>
-
       <dialog ref={confirm} className="dialog" aria-labelledby={`${id}-confirm`}>
         <form className="dialog__body" action={apply}>
           <h2 className="dialog__title" id={`${id}-confirm`}>
@@ -595,9 +682,7 @@ export function ThemeEditor({
             <button type="button" className="button" onClick={() => confirm.current?.close()}>
               {t("appearance.confirm.cancel")}
             </button>
-            <button type="submit" className="button button--primary" disabled={!canApply}>
-              {t("appearance.confirm.apply")}
-            </button>
+            <Submit primary disabled={!canApply} label={t("appearance.confirm.apply")} />
           </div>
         </form>
       </dialog>

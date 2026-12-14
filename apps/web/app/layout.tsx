@@ -3,12 +3,17 @@ import "./tokens.css";
 import "./tokens-system.css";
 import "./fonts.css";
 import "./globals.css";
+import "./workspace.css";
+import "./record.css";
+import "./theme.css";
+import "./administration.css";
 import { randomUUID } from "node:crypto";
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import { requestLocale } from "../i18n/request";
 import { translator } from "../i18n/translate";
 import { MODE_SCRIPT, rootAttributes } from "../lib/appearance";
+import { recordCatalogVisible } from "../lib/records-nav";
 import { venditeShell } from "../lib/vendite";
 import { RootAppearance } from "../ui/root-appearance";
 import { AppShell } from "../ui/shell";
@@ -23,11 +28,12 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function RootLayout({ children }: { children: ReactNode }) {
   const locale = await requestLocale();
   // The bell of the person's notifications (S24), or none.
-  const [bell, read, appearance, extra] = await Promise.all([
+  const [bell, read, appearance, extra, records] = await Promise.all([
     readBell(),
     readAppearanceState(),
     readRequestAppearance(),
     venditeShell(),
+    recordCatalogVisible(),
   ]);
   // The person's mode and the company theme (S24b) are on the root before the
   // first paint: the server writes them, and MODE_SCRIPT resolves "system" in
@@ -49,7 +55,9 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
           locale={locale}
           bell={bell}
           appearance={appearance}
+          signedIn={read.state === "person" || bell !== undefined}
           extra={extra}
+          records={records}
         >
           {children}
         </AppShell>

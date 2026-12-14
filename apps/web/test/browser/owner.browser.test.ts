@@ -174,6 +174,7 @@ test.describe("first owner in a real browser", () => {
     const setup = await page.goto("/setup");
     expect(setup?.status()).toBe(200);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Prepara Weft");
+    await expectAccessible(page, "the owner setup form before any values are entered");
     await typeQuietly(page.getByLabel("Codice di installazione"), code);
     await page.getByLabel("Il tuo nome").fill("Marco");
     await page.getByLabel("Email").fill(EMAIL);
@@ -215,6 +216,7 @@ test.describe("first owner in a real browser", () => {
     await page.getByRole("button", { name: "Esci" }).click();
     await expectAt(page, /\/sign-in$/);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Accedi");
+    await expectAccessible(page, "sign in");
     expect((await page.goto("/setup"))?.status()).toBe(404);
 
     // Marco signs in again with his password, and lands on the enrolment page again.
@@ -261,6 +263,8 @@ test.describe("first owner in a real browser", () => {
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(
       "Ti diamo il benvenuto in Weft",
     );
+    await expect(page.locator(".start a").first()).toHaveAttribute("href", "/settings#team");
+    await expectAccessible(page, "the first visit after enrolment");
     for (const path of ["/contacts", "/settings", "/stato"]) {
       expect((await page.goto(path))?.status(), path).toBe(200);
     }
@@ -1084,6 +1088,7 @@ test.describe("contacts in a real browser", () => {
     await signInGiulia(page);
 
     // The list, then the form of a new contact.
+    await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/contacts");
     await expect(page.getByText("Contatti mostrati: 0")).toBeVisible();
     await page.getByRole("link", { name: "Aggiungi un contatto" }).click();
@@ -1095,6 +1100,13 @@ test.describe("contacts in a real browser", () => {
     await page.getByLabel("Provenienza").selectOption({ label: "Sito web" });
     await page.getByLabel("Email").fill("anna@example.test");
     await page.getByLabel("Telefono").fill("+39 02 0000 0000");
+    // A valid draft gets a save command, but opening the bar and pressing
+    // Enter without choosing Save takes us back to the name field.
+    await page.keyboard.press("ControlOrMeta+k");
+    const createBar = page.getByRole("dialog", { name: "Cerca o salta" });
+    await expect(createBar.getByRole("option", { name: "Aggiungi il contatto" })).toBeVisible();
+    await page.keyboard.press("Enter");
+    await expect(page.getByLabel("Nome", { exact: true })).toBeFocused();
     await page.getByRole("button", { name: "Aggiungi il contatto" }).click();
 
     // Her page: the details, the channels, the notes and the place of the plugins.
@@ -1114,8 +1126,25 @@ test.describe("contacts in a real browser", () => {
     const slot = page.locator('[data-slot="contact.detail.tab"]');
     await expect(slot.getByRole("heading", { name: "Dai plugin" })).toBeVisible();
 
+    await expect(slot.locator(":scope > div:not([hidden])")).toBeVisible();
+    await page.keyboard.press("p");
+    await expect(page.locator("#contact-plugins")).toBeFocused();
+    await expect(page.locator(".section-links")).toBeInViewport();
+
+    // The launcher opens the real form. A blank draft cannot be posted.
+    const bar = page.getByRole("dialog", { name: "Cerca o salta" });
+    await page.keyboard.press("ControlOrMeta+k");
+    await expect(bar.getByRole("option", { name: "Aggiungi la nota" })).toHaveCount(0);
+    await bar.getByRole("combobox").fill("Nuova nota");
+    await bar.locator("summary").filter({ hasText: "Azioni e permessi" }).click();
+    await expect(bar.getByText("core.contact.note_added@1")).toBeVisible();
+    await bar.getByRole("option", { name: "Nuova nota" }).click();
+    await expect(page.getByLabel("Nuova nota")).toBeFocused();
     await page.getByLabel("Nuova nota").fill("Ha chiesto un preventivo.\nRichiamare lunedì.");
-    await page.getByRole("button", { name: "Aggiungi la nota" }).click();
+    await page.keyboard.press("ControlOrMeta+k");
+    await bar.getByRole("combobox").fill("Aggiungi la nota");
+    await expect(bar.getByRole("option", { name: "Aggiungi la nota" })).toBeVisible();
+    await page.keyboard.press("Enter");
     await expectAt(page, new RegExp(`${CONTACT_PAGE.source}\\?done=noted(#notes)?$`));
     await expect(page.getByText("La nota è stata aggiunta.")).toBeVisible();
     await expect(page.locator(".notes__body")).toHaveText(
@@ -1131,7 +1160,26 @@ test.describe("contacts in a real browser", () => {
       "href",
       anna,
     );
+    await page.keyboard.press("j");
+    await expect(page.getByRole("link", { name: "Anna", exact: true })).toBeFocused();
+    await page.keyboard.press("Space");
+    const preview = page.getByRole("dialog", { name: "Anna", exact: true });
+    await expect(preview.getByRole("link", { name: "Apri la scheda" })).toBeFocused();
+    await expect(preview.getByRole("link", { name: "anna@example.test" })).toHaveAttribute(
+      "href",
+      "mailto:anna@example.test",
+    );
+    await expectAccessible(page, "a preview in the scoped contact list");
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("link", { name: "Anna", exact: true })).toBeFocused();
+    await page.keyboard.press("ControlOrMeta+k");
+    await bar.getByRole("combobox").fill("@Anna");
+    await expect(bar.getByRole("option", { name: "Anna · Milano" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(bar).toBeHidden();
+    await page.keyboard.press("/");
     const filters = page.locator("form.contacts__filters");
+    await expect(filters.getByLabel("Cerca")).toBeFocused();
     await filters.getByLabel("Cerca").fill("nessuno");
     await filters.getByRole("button", { name: "Filtra" }).click();
     await expectAt(page, /\/contacts\?q=nessuno/);
@@ -1158,7 +1206,16 @@ test.describe("contacts in a real browser", () => {
       await lucaPage.goto("/contacts");
       await expect(lucaPage.getByText("Contatti mostrati: 0")).toBeVisible();
       await expect(lucaPage.getByRole("link", { name: "Anna", exact: true })).toHaveCount(0);
+      await lucaPage.keyboard.press("ControlOrMeta+k");
+      const lucaBar = lucaPage.getByRole("dialog", { name: "Cerca o salta" });
+      await lucaBar.getByRole("combobox").fill("@Anna");
+      await expect(lucaBar.getByRole("status")).toHaveText("Nessun risultato.");
+      await expect(lucaBar.getByRole("option")).toHaveCount(0);
+      await lucaPage.keyboard.press("Escape");
       expect((await lucaPage.goto(anna))?.status()).toBe(404);
+      await expect(lucaPage.locator("main h1")).toHaveText("Pagina non disponibile");
+      await expect(lucaPage.locator("main")).not.toContainText("Anna");
+      await expect(lucaPage.locator("main a")).toHaveAttribute("href", "/");
       expectNoPageErrors(lucaErrors);
     } finally {
       await luca.close();
@@ -1409,10 +1466,17 @@ test.describe("contacts in a real browser", () => {
     await page.getByRole("link", { name: "Anna", exact: true }).click();
     const anna = new URL(page.url()).pathname;
     const activity = page.getByRole("form", { name: "Programma attività" });
+    // The slot read finishes after hydration. The server HTML alone has no key listener.
+    await expect(
+      page.locator('[data-slot="contact.detail.tab"] > div:not([hidden])'),
+    ).toBeVisible();
+    await page.keyboard.press("a");
+    await expect(activity.getByLabel("Tipo di attività")).toBeFocused();
     await activity.getByLabel("Tipo di attività").selectOption("call");
     await activity.getByLabel("Titolo").fill("Richiamare Anna");
     await activity.getByLabel("Data e ora").fill("2030-05-08T10:00");
-    await activity.getByRole("button", { name: "Programma attività" }).click();
+    await expect(activity.getByRole("button", { name: "Programma attività" })).toBeEnabled();
+    await activity.getByLabel("Titolo").press("ControlOrMeta+Enter");
     await expectAt(page, /\?done=activity#activities$/);
     const contactActivities = page.getByTestId("contact-activities");
     await expect(contactActivities.locator("time")).toHaveAttribute(
@@ -2006,6 +2070,19 @@ test.describe("contacts in a real browser", () => {
       await expect(choices.getByLabel("Mostra nella campanella")).toBeChecked();
       await expect(choices.getByLabel("Inviami un'email")).not.toBeChecked();
 
+      // An empty bell distinguishes silence from a disabled channel. The
+      // link to choices moves focus, without changing either preference.
+      const list = lucaPage.getByRole("region", { name: "Le tue notifiche" });
+      await expect(list.getByRole("link", { name: "Apri l’agenda" })).toBeVisible();
+      await choices.getByLabel("Mostra nella campanella").uncheck();
+      await choices.getByRole("button", { name: "Salva le preferenze" }).click();
+      await expect(list).toContainText("La campanella è disattivata");
+      await list.getByRole("link", { name: "Modifica preferenze" }).click();
+      await expect(choices.getByRole("heading")).toBeFocused();
+      await choices.getByLabel("Mostra nella campanella").check();
+      await choices.getByRole("button", { name: "Salva le preferenze" }).click();
+      await expect(list.getByRole("link", { name: "Apri l’agenda" })).toBeVisible();
+
       const page = await marco.newPage();
       const assign = async (title: string) => {
         await page.goto("/contacts");
@@ -2030,7 +2107,6 @@ test.describe("contacts in a real browser", () => {
       await expect(bell).toBeVisible();
       await bell.click();
       await expectAt(lucaPage, /\/notifications$/);
-      const list = lucaPage.getByRole("region", { name: "Le tue notifiche" });
       await expect(list.locator("li")).toHaveCount(1);
       await expect(list).toContainText("Marco ti ha assegnato un compito: Portare il listino");
       await expect(list).toContainText("Contatto: Paolo Bianchi");
@@ -2217,6 +2293,12 @@ test.describe("appearance in a real browser", () => {
       );
       const preview = page.locator('[data-theme="preview"]');
       await expect(preview).toHaveAttribute("style", /--radius-base:\s*10px/);
+      const compare = page.getByRole("button", { name: "Vedi tema salvato" });
+      await compare.click();
+      await expect(preview).toHaveAttribute("style", /--radius-base:\s*6px/);
+      await page.keyboard.press("v");
+      await expect(preview).toHaveAttribute("style", /--radius-base:\s*10px/);
+      await expect(compare).toHaveAttribute("aria-pressed", "false");
       expect(await token(page, "--accent-default")).toBe("#4f5bd5");
       await expect(
         page.getByRole("status").filter({ hasText: "Modifiche non applicate: 4" }),
@@ -2357,6 +2439,7 @@ test.describe("appearance in a real browser", () => {
       const errors = pageErrors(page);
       await signInAs(page, LUCA, people.Luca);
       await expectAt(page, /\/$/);
+      await page.waitForLoadState("networkidle");
       await page.keyboard.press("g");
       await page.keyboard.press("c");
       await expectAt(page, /\/contacts$/);
@@ -2382,7 +2465,8 @@ test.describe("appearance in a real browser", () => {
       await page.locator("body").click({ position: { x: 1, y: 1 } });
       await page.keyboard.press("g");
       await page.keyboard.press("a");
-      await page.waitForTimeout(500);
+      await expect(preferences).toBeVisible();
+      await expect(preferences.getByLabel("Scorciatoie a un tasto")).not.toBeChecked();
       await expectAt(page, /\/settings\?preferences=saved#settings-preferences$/);
       await page.keyboard.press("ControlOrMeta+k");
       const bar = page.getByRole("dialog", { name: "Cerca o salta" });
@@ -2802,6 +2886,47 @@ test.describe("appearance in a real browser", () => {
           `contacts at 390 px (${mode})`,
         ).toBeLessThanOrEqual(390);
         await expectAccessible(page, `contacts at 390 px (${mode})`);
+        const filters = page.getByRole("button", { name: "Filtri", exact: true });
+        await expect(filters).toHaveAttribute("aria-expanded", "false");
+        await filters.click();
+        await expect(page.locator("#contact-filters")).toBeVisible();
+        await expectAccessible(page, `expanded filters (${mode})`);
+        // The translated defaults should fit alongside the native arrow.
+        for (const width of [360, 768]) {
+          await page.setViewportSize({ width, height: 844 });
+          const fit = await page.locator("#contact-filters select").evaluateAll(async (selects) => {
+            await document.fonts.ready;
+            const context = document.createElement("canvas").getContext("2d");
+            if (!context || selects.length === 0) return false;
+            return selects.every((select) => {
+              const style = getComputedStyle(select);
+              context.font = style.font;
+              const text = select.querySelector("option:checked")?.textContent ?? "";
+              const padding =
+                Number.parseFloat(style.paddingLeft) + Number.parseFloat(style.paddingRight);
+              return context.measureText(text).width + padding + 20 <= select.clientWidth;
+            });
+          });
+          expect(fit, `contact filters at ${width} px (${mode})`).toBe(true);
+        }
+        await page.setViewportSize({ width: 360, height: 800 });
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        for (const path of [
+          "/",
+          "/contacts",
+          "/agenda",
+          "/settings",
+          "/notifications",
+          "/settings/appearance",
+          "/vendite",
+        ]) {
+          await page.goto(path);
+          await expectAccessible(page, `${path} at 360 px (${mode})`);
+          expect(
+            await page.evaluate(() => document.documentElement.scrollWidth),
+            `${path} at 360 px (${mode})`,
+          ).toBeLessThanOrEqual(360);
+        }
         await page.setViewportSize({ width: 1280, height: 800 });
       }
     } finally {

@@ -2,10 +2,12 @@
 import type { Appearance } from "@weft/core";
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { findContactsAction } from "../app/contacts/actions";
 import type { MessageKey, Translate } from "../i18n/translate";
+import { SIGN_OUT_PATH } from "../lib/access";
 import { APPEARANCE_PATH, PREFERENCES_ANCHOR } from "../lib/appearance";
-import { NEW_CONTACT_PATH } from "../lib/contacts";
 import { bellCount, NOTIFICATIONS_PATH } from "../lib/notifications";
+import { Icon, routeIcon } from "./icon";
 import { Logo } from "./logo";
 import { NavLink } from "./nav-link";
 import { type Command, Shortcuts, type ShortcutTexts } from "./shortcuts";
@@ -28,6 +30,9 @@ function commands(
   t: Translate,
   appearance: Appearance | undefined,
   extra: readonly ShellSection[],
+  signedIn: boolean,
+  records: boolean,
+  bell: number | undefined,
 ): Command[] {
   const go = t("shell.command.go");
   const act = t("shell.command.actions");
@@ -38,22 +43,26 @@ function commands(
     href: section.href,
     keys: section.keys,
   }));
-  list.push(
-    {
+  if (!signedIn) return list;
+  list.unshift({ id: "home", label: t("nav.home"), group: go, href: "/", keys: ["G", "H"] });
+  if (bell !== undefined) {
+    list.push({
       id: "notifications",
       label: t("nav.notifications"),
       group: go,
       href: NOTIFICATIONS_PATH,
       keys: ["G", "N"],
-    },
-    { id: "new-contact", label: t("contacts.add"), group: act, href: NEW_CONTACT_PATH },
-    {
-      id: "preferences",
-      label: t("settings.preferences.heading"),
-      group: act,
-      href: `/settings#${PREFERENCES_ANCHOR}`,
-    },
-  );
+    });
+  }
+  if (records) {
+    list.push({ id: "records", label: t("records.title"), group: go, href: "/records" });
+  }
+  list.push({
+    id: "preferences",
+    label: t("settings.preferences.heading"),
+    group: act,
+    href: `/settings#${PREFERENCES_ANCHOR}`,
+  });
   if (appearance?.canChangeTheme === true) {
     list.push({
       id: "appearance",
@@ -65,24 +74,51 @@ function commands(
   return list;
 }
 
-function shortcutTexts(t: Translate, extra: readonly ShellSection[]): ShortcutTexts {
+function shortcutTexts(
+  t: Translate,
+  extra: readonly ShellSection[],
+  signedIn: boolean,
+  bell: number | undefined,
+): ShortcutTexts {
   const list: { keys: readonly string[]; text: string }[] = [
     { keys: ["⌘", "K"], text: t("shell.shortcuts.command") },
     { keys: ["G", "C"], text: t("shell.shortcuts.contacts") },
     { keys: ["G", "A"], text: t("shell.shortcuts.agenda") },
   ];
+  if (signedIn)
+    list.push(
+      { keys: ["G", "H"], text: t("shell.shortcuts.home") },
+      { keys: ["J", "K"], text: t("shell.shortcuts.rows") },
+      { keys: [t("shell.space")], text: t("shell.shortcuts.preview") },
+      { keys: ["↵"], text: t("shell.shortcuts.open") },
+      { keys: ["⌘", "↵"], text: t("shell.shortcuts.submit") },
+    );
   if (extra.some((section) => section.href === "/vendite")) {
     list.push({ keys: ["G", "V"], text: t("shell.shortcuts.vendite") });
   }
+  list.push({ keys: ["G", ","], text: t("shell.shortcuts.settings") });
+  if (bell !== undefined) {
+    list.push({ keys: ["G", "N"], text: t("shell.shortcuts.notifications") });
+  }
   list.push(
-    { keys: ["G", ","], text: t("shell.shortcuts.settings") },
-    { keys: ["G", "N"], text: t("shell.shortcuts.notifications") },
     { keys: ["/"], text: t("shell.shortcuts.search") },
     { keys: ["?"], text: t("shell.shortcuts.help") },
   );
   return {
     search: t("shell.search"),
-    placeholder: t("shell.command.placeholder"),
+    placeholder: t(signedIn ? "shell.command.signedIn" : "shell.command.placeholder"),
+    context: t("shell.command.context"),
+    contacts: t("nav.contacts"),
+    searchContacts: t("shell.command.contact"),
+    prompt: t("shell.command.contacts"),
+    searching: t("shell.command.searching"),
+    unavailable: t("shell.command.unavailable"),
+    hidden: t("contacts.hidden"),
+    about: t("shell.command.help"),
+    identity: t("shell.command.identity"),
+    registered: t("shell.command.registered"),
+    off: t("shell.shortcuts.off"),
+    keys: t("shell.shortcuts.keys"),
     empty: t("shell.command.empty"),
     hint: t("shell.command.hint"),
     help: t("shell.shortcuts.heading"),
@@ -104,6 +140,8 @@ export function AppShell({
   bell,
   appearance,
   extra = [],
+  signedIn = false,
+  records = false,
   children,
 }: {
   t: Translate;
@@ -111,22 +149,39 @@ export function AppShell({
   bell?: number | undefined;
   appearance?: Appearance;
   extra?: readonly ShellSection[];
+  signedIn?: boolean;
+  /** True when this person can read the record-type catalogue. */
+  records?: boolean;
   children: ReactNode;
 }) {
+  const sections: ShellSection[] = signedIn
+    ? [
+        { href: "/", label: "nav.home", keys: ["G", "H"] },
+        ...SECTIONS.slice(0, 2),
+        ...extra,
+        SECTIONS[2],
+      ]
+    : [...SECTIONS, ...extra];
   return (
     <div className="shell">
       <a className="shell__skip" href="#content">
         {t("shell.skipToContent")}
       </a>
       <header className="shell__header">
-        <Link className="shell__brand" href="/">
+        <Link className="shell__brand" href="/" aria-label={t("nav.home")}>
           <Logo className="logo" />
         </Link>
-        <Shortcuts commands={commands(t, appearance, extra)} texts={shortcutTexts(t, extra)} />
+        <Shortcuts
+          commands={commands(t, appearance, extra, signedIn, records, bell)}
+          texts={shortcutTexts(t, extra, signedIn, bell)}
+          lookup={signedIn ? findContactsAction : undefined}
+        />
         <nav className="shell__nav" aria-label={t("shell.navigation")}>
+          <span className="eyebrow shell__label">{t("shell.workspace")}</span>
           <ul className="shell__menu">
-            {[...SECTIONS, ...extra].map((section) => (
-              <li key={section.href}>
+            {sections.map((section) => (
+              <li key={section.href} data-path={section.href}>
+                <Icon name={routeIcon(section.href)} />
                 <NavLink href={section.href}>{t(section.label)}</NavLink>
                 <span className="keys" aria-hidden="true">
                   {section.keys.map((key) => (
@@ -136,7 +191,8 @@ export function AppShell({
               </li>
             ))}
             {bell === undefined ? null : (
-              <li>
+              <li data-path={NOTIFICATIONS_PATH}>
+                <Icon name="bell" />
                 <NavLink href={NOTIFICATIONS_PATH}>
                   <span className="shell__bell">
                     <span aria-hidden="true">{t("nav.notifications")}</span>
@@ -152,10 +208,24 @@ export function AppShell({
                     </span>
                   </span>
                 </NavLink>
+                {bell === 0 ? (
+                  <span className="keys" aria-hidden="true">
+                    <kbd>G</kbd>
+                    <kbd>N</kbd>
+                  </span>
+                ) : null}
               </li>
             )}
           </ul>
         </nav>
+        {signedIn ? (
+          <form action={SIGN_OUT_PATH} method="post" className="shell__exit">
+            <button type="submit" className="shell__link" aria-label={t("twoFactor.signOut")}>
+              <Icon name="exit" />
+              {t("twoFactor.signOut")}
+            </button>
+          </form>
+        ) : null}
       </header>
       <div className="shell__content" id="content" tabIndex={-1}>
         {children}
