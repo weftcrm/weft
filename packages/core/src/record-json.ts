@@ -10,13 +10,7 @@ export interface RecordJsonLimits {
 }
 
 export type RecordProblem =
-  | "json"
-  | "schema"
-  | "data"
-  | "limit"
-  | "name"
-  | "non_additive"
-  | "duplicate";
+  "json" | "schema" | "data" | "limit" | "name" | "non_additive" | "duplicate";
 
 export class RecordInputError extends Error {
   readonly problem: RecordProblem;

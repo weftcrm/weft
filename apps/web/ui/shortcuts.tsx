@@ -102,9 +102,7 @@ interface ContactMatch {
 }
 
 type Choice =
-  | Command
-  | PageCommand
-  | { id: "lookup"; group: string; label: string; keys: readonly string[] };
+  Command | PageCommand | { id: "lookup"; group: string; label: string; keys: readonly string[] };
 
 export function Shortcuts({
   commands,

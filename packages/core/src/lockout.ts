@@ -338,8 +338,7 @@ export interface PasswordChangeInput {
 export type PasswordChangeRefusal = "password" | "locked" | "stale" | "refused";
 
 export type PasswordChangeResult =
-  | { readonly ok: true }
-  | { readonly ok: false; readonly reason: PasswordChangeRefusal };
+  { readonly ok: true } | { readonly ok: false; readonly reason: PasswordChangeRefusal };
 
 const refusedChange = (reason: PasswordChangeRefusal): PasswordChangeResult =>
   Object.freeze({ ok: false, reason });
