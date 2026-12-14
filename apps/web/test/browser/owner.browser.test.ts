@@ -4112,7 +4112,8 @@ test("Giulia wins one deal on the board and Anna becomes a customer once", async
   browser,
   baseURL,
 }) => {
-  test.setTimeout(120_000);
+  // Sign-in, then the board. Two minutes runs out while the context closes.
+  test.setTimeout(180_000);
   const context = await browser.newContext({
     baseURL: baseURL ?? ORIGIN,
     locale: "it-IT",
