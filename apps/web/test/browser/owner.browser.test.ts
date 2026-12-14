@@ -1123,11 +1123,26 @@ test.describe("contacts in a real browser", () => {
       "href",
       "mailto:anna@example.test",
     );
-    await expect(page.getByText("Ancora nessuna nota.")).toBeVisible();
+    await expect(page.locator(".timeline").getByText("Ancora nessuna nota.")).toBeVisible();
+    await expect(page.getByRole("tab", { name: "Panoramica" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await expect(page.locator(".record-panel:visible")).toHaveCount(1);
     const slot = page.locator('[data-slot="contact.detail.tab"]');
     await expect(slot.getByRole("heading", { name: "Dai plugin" })).toBeVisible();
 
     await expect(slot.locator(":scope > div:not([hidden])")).toBeVisible();
+    const overview = page.getByRole("tab", { name: "Panoramica" });
+    await overview.press("ArrowRight");
+    await expect(page.getByRole("tab", { name: /^Attività/ })).toBeFocused();
+    await expect(page.locator("#activities")).toBeVisible();
+    await expect(page.locator("#overview")).toBeHidden();
+    await page.keyboard.press("End");
+    await expect(page.getByRole("tab", { name: "Storico" })).toBeFocused();
+    await expect(page.locator("#record-history")).toBeVisible();
+    await page.keyboard.press("Home");
+    await expect(overview).toBeFocused();
     await page.keyboard.press("p");
     await expect(page.locator("#contact-plugins")).toBeFocused();
     await expect(page.locator(".section-links")).toBeInViewport();
@@ -1148,6 +1163,7 @@ test.describe("contacts in a real browser", () => {
     await page.keyboard.press("Enter");
     await expectAt(page, new RegExp(`${CONTACT_PAGE.source}\\?done=noted(#notes)?$`));
     await expect(page.getByText("La nota è stata aggiunta.")).toBeVisible();
+    await expect(page.getByRole("tab", { name: /^Note/ })).toHaveAttribute("aria-selected", "true");
     await expect(page.locator(".notes__body")).toHaveText(
       "Ha chiesto un preventivo.\nRichiamare lunedì.",
     );
@@ -1223,7 +1239,11 @@ test.describe("contacts in a real browser", () => {
       expect((await lucaPage.goto(anna))?.status()).toBe(404);
       await expect(lucaPage.locator("main h1")).toHaveText("Pagina non disponibile");
       await expect(lucaPage.locator("main")).not.toContainText("Anna");
-      await expect(lucaPage.locator("main a")).toHaveAttribute("href", "/");
+      await expect(lucaPage.locator('main a[href="/"]')).toBeVisible();
+      await expect(lucaPage.getByRole("link", { name: "Torna ai contatti" })).toHaveAttribute(
+        "href",
+        "/contacts",
+      );
       expectNoPageErrors(lucaErrors);
     } finally {
       await luca.close();
@@ -1256,8 +1276,11 @@ test.describe("contacts in a real browser", () => {
     await page.goto("/contacts");
     await page.getByRole("link", { name: "Anna", exact: true }).click();
     await expectAt(page, new RegExp(`${CONTACT_PAGE.source}$`));
+    await page.locator("#open-status").click();
     const status = page.locator("#status");
+    await expect(page.getByRole("dialog", { name: "Cambia lo stato" })).toBeVisible();
     await expect(status.getByRole("heading", { name: "Stato" })).toBeVisible();
+    await expectAccessible(page, "status dialog");
     await expect(status.locator('[data-testid="contact-status"] .badge')).toHaveText("Nuovo");
     await expect(
       status.getByText("Lo stato non è cambiato da quando il contatto è stato aggiunto."),
@@ -1350,21 +1373,23 @@ test.describe("contacts in a real browser", () => {
     await expect(row.locator(".badge")).toHaveText("Perso");
 
     await page.getByRole("link", { name: "Anna", exact: true }).click();
-    await expect(page.locator(".room__name .badge")).toBeVisible();
+    await expect(page.locator(".room__name #open-status .badge")).toBeVisible();
     await expect(page.locator(".contact__actions .badge")).toHaveCount(0);
     await expect(page.locator(".room__header").getByRole("link", { name: "Email" })).toBeVisible();
-    await expect(
-      page.locator(".room__header").getByRole("link", { name: "Telefono" }),
-    ).toBeVisible();
+    await expect(page.locator(".room__header").getByRole("link", { name: "Chiama" })).toBeVisible();
+    await page.locator("#open-status").click();
     const status = page.locator("#status");
+    await expect(page.getByRole("dialog", { name: "Cambia lo stato" })).toBeVisible();
     await status.getByLabel("Nuovo stato").selectOption({ label: "In contatto" });
     await status.getByRole("button", { name: "Cambia lo stato" }).click();
     await expect(status.locator('[data-testid="contact-status"] .badge')).toHaveText("In contatto");
 
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog", { name: "Cambia lo stato" })).toBeHidden();
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(page.getByRole("heading", { level: 1, name: "Anna" })).toBeVisible();
     const email = page.getByRole("link", { name: "anna@example.test" });
-    const notes = page.getByRole("heading", { name: "Note", exact: true });
+    const notes = page.locator(".timeline").getByText("Ha chiesto un preventivo.");
     await expect(email).toBeVisible();
     await expect(notes).toBeVisible();
     const emailBox = await email.boundingBox();
@@ -1373,7 +1398,20 @@ test.describe("contacts in a real browser", () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
       390,
     );
-    await expect(page.getByText("Ha chiesto un preventivo.")).toBeVisible();
+    await expect(page.locator(".timeline").getByText("Ha chiesto un preventivo.")).toBeVisible();
+    await expectAccessible(page, "contact overview on a phone");
+    const feed = page.locator(".timeline");
+    await feed.getByRole("button", { name: "Email" }).click();
+    await expect(feed.getByText("Ha chiesto un preventivo.")).toHaveCount(0);
+    await feed.getByRole("button", { name: "Note" }).click();
+    await expect(notes).toBeVisible();
+    await page.getByRole("tab", { name: /^Note/ }).click();
+    await expect(page.getByRole("heading", { name: "Note", exact: true })).toBeVisible();
+    await expect(page.locator(".notes__body")).toContainText("Ha chiesto un preventivo.");
+    await expect(feed).toBeHidden();
+    await page.keyboard.press("n");
+    await expect(page.getByLabel("Nuova nota")).toBeFocused();
+    await expect(page.locator(".record-panel:visible")).toHaveCount(1);
     await page.goto("/contacts");
     await expect(page.getByRole("search", { name: "Trova contatti" })).toBeVisible();
     await expect(page.getByRole("link", { name: "Anna", exact: true })).toBeVisible();
@@ -1544,6 +1582,7 @@ test.describe("contacts in a real browser", () => {
 
       const page = await marco.newPage();
       await page.goto(paolo);
+      await page.getByRole("tab", { name: /^Relazioni/ }).click();
       const relations = page.locator("#relations");
       await expect(relations.getByLabel("Contatto e tipo di relazione")).toHaveCount(0);
       await relations.getByLabel("Cerca per nome del contatto").fill("Anna");
@@ -1558,6 +1597,10 @@ test.describe("contacts in a real browser", () => {
       const links = relations.getByTestId("contact-relations");
       await expect(links.getByText("Famiglia", { exact: true })).toBeVisible();
       await links.getByRole("link", { name: "Anna", exact: true }).click();
+      await expect(
+        page.locator(".related-contacts").getByRole("link", { name: "Paolo Bianchi" }),
+      ).toHaveAttribute("href", paolo);
+      await page.getByRole("tab", { name: /^Relazioni/ }).click();
       await expect(links.getByRole("link", { name: "Paolo Bianchi", exact: true })).toHaveAttribute(
         "href",
         paolo,
@@ -1565,6 +1608,7 @@ test.describe("contacts in a real browser", () => {
       await expect(links.getByText("Famiglia", { exact: true })).toBeVisible();
 
       await salesPage.goto(paolo);
+      await salesPage.getByRole("tab", { name: /^Relazioni/ }).click();
       const salesRelations = salesPage.locator("#relations");
       await expect(
         salesRelations.getByText("Nessuna relazione visibile.", { exact: true }),
@@ -1688,6 +1732,12 @@ test.describe("contacts in a real browser", () => {
     await undo.click();
     await expect(row.getByTestId("task-assignee")).toHaveText("Giulia");
     await expect(row.locator("time")).toHaveAttribute("datetime", "2030-05-08T10:15:00Z");
+    await page.getByRole("tab", { name: "Panoramica" }).click();
+    const upcoming = page.locator(".upcoming li").filter({ hasText: "Preparare il riepilogo" });
+    await upcoming.getByRole("button", { name: "Completa", exact: true }).click();
+    await expect(row.getByText("Completato", { exact: true })).toBeVisible();
+    await undo.click();
+    await expect(row.getByText("Completato", { exact: true })).toHaveCount(0);
   });
 
   test("adds no contact on an answer for values changed while the check ran: the next press checks the new ones", async ({
@@ -1768,15 +1818,17 @@ test.describe("contacts in a real browser", () => {
     await page.getByRole("link", { name: "Anna", exact: true }).click();
     const wrong = "+39 02 0000 0102";
     const original = "+39 02 0000 0000";
-    await page.getByText("Modifica telefono", { exact: true }).click();
+    await page.getByRole("button", { name: "Modifica telefono", exact: true }).click();
     await page.getByLabel("Numero di telefono", { exact: true }).fill(wrong);
     await page.getByRole("button", { name: "Salva telefono" }).click();
     await expect(page.getByRole("link", { name: wrong, exact: true })).toBeVisible();
+    await page.getByRole("tab", { name: "Storico" }).click();
     const history = page.getByTestId("history-entries");
     const entry = history.locator("li").filter({ hasText: "Numero di telefono modificato" });
     await entry.getByRole("button", { name: "Annulla", exact: true }).click();
-    await expect(page.getByRole("link", { name: original, exact: true })).toBeVisible();
     await expect(page.getByText("Modifica annullata.", { exact: true })).toBeVisible();
+    await page.getByRole("tab", { name: "Panoramica" }).click();
+    await expect(page.getByRole("link", { name: original, exact: true })).toBeVisible();
 
     const marco = await ownerContext(browser, baseURL);
     try {
@@ -1911,12 +1963,15 @@ test.describe("contacts in a real browser", () => {
         await save.click();
         await expect(fields.locator("code")).toHaveText(value);
       }
+      await page.getByRole("tab", { name: "Storico" }).click();
       const changed = page
         .getByTestId("history-entries")
         .locator("li")
         .filter({ hasText: "Compleanno" })
         .filter({ hasText: "2001-06-09" });
       await changed.getByRole("button", { name: "Annulla", exact: true }).click();
+      await expect(page.getByText("Modifica annullata.", { exact: true })).toBeVisible();
+      await page.getByRole("tab", { name: "Panoramica" }).click();
       await expect(fields.locator("code")).toHaveText('"2000-05-08"');
     } finally {
       await marco.close();
@@ -2031,6 +2086,7 @@ test.describe("contacts in a real browser", () => {
     await page.context().addCookies(giuliaState.cookies);
     await page.goto("/contacts");
     await page.getByRole("link", { name: "Anna", exact: true }).click();
+    await page.getByRole("tab", { name: /^File/ }).click();
     const files = page.getByRole("region", { name: "File" });
     const pdf = Buffer.from("%PDF-1.4\n% weft browser\n");
     await files.locator("#contact-file").setInputFiles({
@@ -2218,6 +2274,7 @@ test.describe("contacts in a real browser", () => {
         await page.goto("/contacts");
         await page.getByRole("link", { name: "Paolo Bianchi", exact: true }).click();
         await expectAt(page, CONTACT_PAGE);
+        await page.getByRole("tab", { name: /^Attività/ }).click();
         await page.locator("summary").filter({ hasText: "Assegna compito" }).click();
         await page.getByLabel("Cerca per nome dell’assegnatario").fill("Luca");
         await page.getByRole("button", { name: "Cerca assegnatari" }).click();

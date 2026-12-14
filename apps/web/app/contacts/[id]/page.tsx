@@ -867,8 +867,8 @@ export default async function ContactPage({
           done === "revoked" ||
           query.fileError
         ? "files"
-        : done === "activity" ||
-            done === "task" ||
+        : query.done === "activity" ||
+            query.done === "task" ||
             query.activity ||
             query.activityAfter ||
             query.assigneePrefix

@@ -4,6 +4,7 @@
 import type { Bundle } from "@weft/core";
 import { describe, expect, it } from "vitest";
 import { translator } from "../i18n/translate";
+import { localActivityTime, loggedNote } from "../lib/contact-log";
 import {
   applySavedView,
   bulkActionsFor,
@@ -122,6 +123,37 @@ describe("new contact form", () => {
 });
 
 describe("note form", () => {
+  it("only labels calls and email, and counts the label in the limit", () => {
+    for (const log of ["Chiamata", "Call", "Email"]) {
+      const result = readNoteForm(form({ contact: CONTACT, body: " Follow up ", log }));
+      expect(result).toEqual({ ok: true, value: { contact: CONTACT, body: `[${log}] Follow up` } });
+      if (result.ok)
+        expect(loggedNote(result.value.body)).toEqual({
+          kind: log === "Email" ? "email" : "call",
+          text: "Follow up",
+        });
+      for (const body of ["   ", "a".repeat(10_000)]) {
+        expect(readNoteForm(form({ contact: CONTACT, body, log }))).toEqual({
+          ok: false,
+          error: "note",
+        });
+      }
+    }
+    expect(readNoteForm(form({ contact: CONTACT, body: "Plain", log: "unknown" }))).toEqual({
+      ok: true,
+      value: { contact: CONTACT, body: "Plain" },
+    });
+    expect(loggedNote("[Draft] Text")).toEqual({ kind: "note", text: "[Draft] Text" });
+  });
+
+  it("preserves wall clock times from both languages for activity validation", () => {
+    for (const input of ["08/05/2030 10:00", "2030-05-08 10:00", "2030-05-08T10:00"]) {
+      expect(localActivityTime(input)).toBe("2030-05-08T10:00");
+    }
+    expect(localActivityTime("tomorrow")).toBe("tomorrow");
+    expect(localActivityTime(null)).toBeNull();
+  });
+
   it("keeps the lines of the note and names the contact in lowercase", () => {
     expect(
       readNoteForm(form({ contact: CONTACT.toUpperCase(), body: " Called.\r\nCall back. " })),
