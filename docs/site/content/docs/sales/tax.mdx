@@ -1,0 +1,24 @@
+---
+title: Tax regime
+description: One tax regime per company, the Italy and San Marino packs, and the unverified mark.
+---
+
+# Tax regime
+
+Open **Settings**, then **Tax regime**, or open **Sales** and choose **Tax regime**. A company uses exactly one regime. There is no default. Nothing is calculated until the owner selects one and that pack is enabled.
+
+Two data packs ship with Weft. Both provide `tax.regime` version 1. They do not classify a product.
+
+- **Italy** (`com.weft.tax-it`, regime `it`) lists the published VAT categories: ordinary, reduced, super-reduced and intermediate. The ordinary rate in force from 1 October 2013 is 22%. The mark is not unverified.
+- **San Marino** (`com.weft.tax-sm`, regime `sm`) lists one ordinary import-tax rate of 17% from 22 November 2011. That tax is not VAT. The pack ships marked **Unverified**. The mark stays until the owner selects **Record the accountant check**. Recording the check does not change the rate.
+
+Install a pack, then choose one regime. A second pack can be installed. Only the selected regime is used. Two enabled packs cannot provide the same regime id. Sales cannot be installed until a pack that provides `tax.regime` version 1 is present.
+
+The page reports one of four states:
+
+- **missing**: no regime is selected, or the selected pack is gone;
+- **disabled**: the selected pack is not enabled;
+- **unverified**: the selected pack is still marked unverified and the owner has not recorded the check;
+- **ready**: the selected regime can be used for a line preview.
+
+The **Owner** role installs packs, selects the regime and records the check. A person who cannot read the catalog, including **Warehouse**, sees a refusal and no install button. The Settings link is hidden for that person.

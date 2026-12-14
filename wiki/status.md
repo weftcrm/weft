@@ -1,6 +1,6 @@
 # Status
 
-As of 2026-12-13, S32 is the latest slice. The work is split into slices, numbered S01 onwards. The current goal is the core plus a minimal Sales plugin.
+As of 2026-12-14, S33 is the latest slice. The work is split into slices, numbered S01 onwards. The current goal is the core plus a minimal Sales plugin.
 
 ## On `main`
 
@@ -42,11 +42,12 @@ As of 2026-12-13, S32 is the latest slice. The work is split into slices, number
 
 - **S31, Official plugin integrity:** The core build compiles a SHA-256 inventory of every shipped official plugin file. Settings and each load check the package identity and verify a new copy after any change. Saluti demonstrates an audited refusal, with saved data retained and a bilingual Settings message. Code bundles use the S29 content-addressed store.
 - **S32, Vendite skeleton:** [`plugins/vendite`](../plugins/vendite) declares `sales.products@1`, `sales.deals@1`, `sales.quotes@1` and `sales.orders@1`. The first full session of a plugin manager installs it. [`0038_vendite_settings.sql`](../packages/core/migrations/0038_vendite_settings.sql) reads one saved record while the plugin is disabled. [`0039_plugin_install_barrier.sql`](../packages/core/migrations/0039_plugin_install_barrier.sql) adds `weft.plugin_install(text, boolean)`, so an official code plugin can be installed, restored or uploaded as disabled while the barrier refuses. Those four names are capabilities. The actions are `sales.products.list@1`, `sales.deals.list@1`, `sales.quotes.list@1` and `sales.orders.list@1`. An unknown operation answers `invalid`. No menu slot answers `plugin_disabled`. A slot that is still active while the barrier is not `barrier_ready` answers that barrier code. The Sales menu appears only when the plugin is enabled and the barrier report is `barrier_ready`. A tampered package is refused before install. Known actions answer `vendite_not_ready`. See [Decisions](./decisions.md#s32-vendite-skeleton).
+- **S33, products, price lists and tax packs:** [`0040_catalog_tax.sql`](../packages/core/migrations/0040_catalog_tax.sql) adds the `catalog` resource. Money is integer cents in `EUR`. A price list says whether VAT is included, and included is the default. [`plugins/tax-it`](../plugins/tax-it) and [`plugins/tax-sm`](../plugins/tax-sm) provide `tax.regime@1` as data. The company selects exactly one regime. `weft.tax_readiness()` answers `missing`, `disabled`, `unverified` or `ready`. San Marino ships with mark `unverified` until `core.catalog.regime_checked@1`. Sales requires `tax.regime` `^1`, and `weft.tax_capability_refusal` answers `capability_missing` when no provider is present. The licence gate admits `content/` only as inert files, and a purpose document only as `tax.regime@1`. Deals, quotes and orders are not in this version. See [Decisions](./decisions.md#s33-catalog-and-tax-packs).
 
 ## Next
 
 Planned, not on `main`, roughly in this order:
 
-- **S33 to S42:** the rest of the Sales plugin (price lists, deals, quotes, orders) and an end-to-end acceptance test.
+- **S34 to S42:** deals, quotes, orders and an end-to-end acceptance test.
 
 Update this page in the pull request that merges a slice. Back to the [Overview](./overview.md).
