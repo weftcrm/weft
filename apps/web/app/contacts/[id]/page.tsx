@@ -654,6 +654,16 @@ export default async function ContactPage({
   const intro = [t(`contacts.kind.${contact.kind}`), contact.siteName]
     .filter((part) => part !== null)
     .join(" · ");
+  const headerStatus =
+    status === null ? undefined : status.statuses.find((item) => item.id === status.view.statusId);
+  const headerEmail = contact.channels.find((channel) => channel.kind === "email");
+  const headerPhone = contact.channels.find((channel) => channel.kind === "phone");
+  const headerActions =
+    headerStatus !== undefined ||
+    headerEmail !== undefined ||
+    headerPhone !== undefined ||
+    contact.canNote ||
+    activities?.canAdd === true;
   return (
     <Room
       variant="record"
@@ -667,8 +677,21 @@ export default async function ContactPage({
       }
       leading={<Avatar name={contact.name} company={contact.kind === "company"} />}
       actions={
-        contact.canNote || activities?.canAdd ? (
+        headerActions ? (
           <div className="contact__actions">
+            {headerStatus ? <StatusBadge t={t} status={headerStatus} /> : null}
+            {headerEmail ? (
+              <a className="button" href={channelHref(headerEmail)}>
+                <Icon name="mail" size={16} />
+                {t("contacts.field.email")}
+              </a>
+            ) : null}
+            {headerPhone ? (
+              <a className="button" href={channelHref(headerPhone)}>
+                <Icon name="phone" size={16} />
+                {t("contacts.field.phone")}
+              </a>
+            ) : null}
             {contact.canNote ? (
               <FormLink action="note" shortcut="N" label={t("contacts.notes.short")} />
             ) : null}

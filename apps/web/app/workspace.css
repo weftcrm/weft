@@ -504,6 +504,106 @@
   color: var(--accent-text);
   background: var(--bg-surface);
 }
+.contacts__views {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-4);
+  padding: 0;
+  list-style: none;
+}
+.contacts__views a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--line-default);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  font-size: var(--type-small-size);
+  text-decoration: none;
+}
+.contacts__views a[aria-current="page"] {
+  color: var(--accent-text);
+  background: var(--accent-soft);
+  border-color: transparent;
+}
+.contacts-table {
+  container-type: inline-size;
+  min-width: 0;
+}
+.contacts-table__grid {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--type-small-size);
+}
+.contacts-table__grid th {
+  text-align: start;
+  font-weight: var(--type-body-strong-weight);
+  color: var(--text-secondary);
+  background: var(--bg-chrome);
+  padding: var(--space-2) var(--space-3);
+}
+.contacts-table__grid td {
+  padding: var(--space-2) var(--space-3);
+  border-top: 1px solid var(--line-default);
+  vertical-align: middle;
+}
+.contacts-table .list__item .list__title {
+  font-weight: var(--type-heading-weight);
+}
+.contacts-table .badge {
+  height: auto;
+  min-height: 20px;
+  white-space: normal;
+  padding-block: 4px;
+}
+.contacts__bulk {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--line-default);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+}
+.contacts__bulk[hidden] {
+  display: none;
+}
+.contacts__bulk select {
+  display: block;
+  margin-top: var(--space-1);
+}
+@media (max-width: 700px) {
+  .contacts-table__grid thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+  }
+  .contacts-table__grid,
+  .contacts-table__grid tbody,
+  .contacts-table__grid tr,
+  .contacts-table__grid td {
+    display: block;
+    width: auto;
+  }
+  .contacts-table__grid tr {
+    padding: var(--space-3) 0;
+    border-top: 1px solid var(--line-default);
+  }
+  .contacts-table__grid td {
+    border: 0;
+    padding: 2px 0;
+  }
+}
 .peek {
   width: min(440px, calc(100vw - 32px));
   max-height: calc(100dvh - 40px);

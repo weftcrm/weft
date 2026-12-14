@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 "use client";
-import { useEffect, useId, useRef, useState } from "react";
+import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 import { Avatar } from "./avatar";
 import { Icon } from "./icon";
 
 type Channel = { href: string; value: string } | null;
 interface Entry {
+  id: string;
   href: string;
   name: string | null;
+  selectLabel: string;
   company: boolean;
   kind: string;
   site: string | null;
@@ -20,6 +22,9 @@ interface Entry {
 }
 interface Labels {
   list: string;
+  name: string;
+  status: string;
+  reach: string;
   site: string;
   assignee: string;
   hidden: string;
@@ -31,6 +36,19 @@ interface Labels {
   previous: string;
   next: string;
   preview: string;
+  selectAll: string;
+}
+
+/** A bulk change of status. The database decides each contact again. */
+export interface ContactBulk {
+  action: (form: FormData) => Promise<void>;
+  returnTo: string;
+  options: readonly { value: string; label: string }[];
+  /** Holds `{count}`, filled as the selection changes. */
+  selected: string;
+  confirm: string;
+  choose: string;
+  submit: string;
 }
 
 function Status({ entry }: { entry: Entry }) {
@@ -47,18 +65,26 @@ export function DirectoryRows({
   compact,
   showStatus,
   labels,
+  bulk,
 }: {
   entries: readonly Entry[];
   compact: boolean;
   showStatus: boolean;
   labels: Labels;
+  bulk?: ContactBulk;
 }) {
   const [index, select] = useState<number | null>(null);
+  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
   const dialog = useRef<HTMLDialogElement>(null);
   const openLink = useRef<HTMLAnchorElement>(null);
-  const list = useRef<HTMLUListElement>(null);
+  const list = useRef<HTMLElement | null>(null);
+  const bindList = (node: HTMLElement | null) => {
+    list.current = node;
+  };
+  const selectAll = useRef<HTMLInputElement>(null);
   const title = useId();
   const current = index === null ? undefined : entries[index];
+  const allPicked = entries.length > 0 && entries.every((entry) => picked.has(entry.id));
 
   useEffect(() => {
     const panel = dialog.current;
@@ -70,80 +96,185 @@ export function DirectoryRows({
     if (!current && panel.open) panel.close();
   }, [current]);
 
+  useEffect(() => {
+    if (selectAll.current) {
+      selectAll.current.indeterminate = picked.size > 0 && !allPicked;
+    }
+  }, [allPicked, picked]);
+
   function move(delta: number) {
     select((i) => (i === null ? null : Math.min(entries.length - 1, Math.max(0, i + delta))));
   }
 
+  function toggle(id: string, on: boolean) {
+    setPicked((currentSet) => {
+      const next = new Set(currentSet);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }
+
+  const openPreview = (event: KeyboardEvent<HTMLAnchorElement>, i: number) => {
+    if (
+      event.key !== " " ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey ||
+      event.shiftKey ||
+      event.repeat ||
+      event.nativeEvent.isComposing ||
+      !singleKeys()
+    )
+      return;
+    event.preventDefault();
+    select(i);
+  };
+
+  const person = (entry: Entry, i: number) => (
+    <div className="directory__person">
+      <Avatar name={entry.name} company={entry.company} />
+      <div>
+        <a className="list__title" href={entry.href} onKeyDown={(event) => openPreview(event, i)}>
+          {entry.name ?? labels.hidden}
+        </a>
+        <div className="list__detail">
+          {entry.kind}
+          {compact && entry.site ? ` · ${entry.site}` : null}
+        </div>
+      </div>
+    </div>
+  );
+
+  const peek = (entry: Entry, i: number) => (
+    <button
+      type="button"
+      className="button button--ghost directory__peek"
+      title={labels.preview}
+      aria-label={`${labels.preview} · ${entry.name ?? labels.hidden}`}
+      aria-haspopup="dialog"
+      onClick={() => select(i)}
+    >
+      <Icon name="eye" size={16} />
+    </button>
+  );
+
+  const reach = (entry: Entry) =>
+    entry.email?.value ??
+    entry.phone?.value ??
+    (entry.emailHidden && entry.phoneHidden ? labels.hidden : labels.none);
+
+  const table = (
+    <table className="contacts-table__grid" aria-label={labels.list} data-rows="">
+      <thead>
+        <tr>
+          {bulk ? (
+            <th scope="col">
+              <input
+                ref={selectAll}
+                type="checkbox"
+                aria-label={labels.selectAll}
+                checked={allPicked}
+                onChange={(event) =>
+                  setPicked(
+                    event.target.checked ? new Set(entries.map((entry) => entry.id)) : new Set(),
+                  )
+                }
+              />
+            </th>
+          ) : null}
+          <th scope="col">{labels.name}</th>
+          {showStatus ? <th scope="col">{labels.status}</th> : null}
+          <th scope="col">{labels.reach}</th>
+          <th scope="col">{labels.site}</th>
+          <th scope="col">{labels.assignee}</th>
+          <th scope="col">
+            <span className="visually-hidden">{labels.preview}</span>
+          </th>
+        </tr>
+      </thead>
+      <tbody ref={bindList}>
+        {entries.map((entry, i) => (
+          <tr key={entry.href} className="list__item">
+            {bulk ? (
+              <td>
+                <input
+                  type="checkbox"
+                  name="contact"
+                  value={entry.id}
+                  aria-label={entry.selectLabel}
+                  checked={picked.has(entry.id)}
+                  onChange={(event) => toggle(entry.id, event.target.checked)}
+                />
+              </td>
+            ) : null}
+            <td>{person(entry, i)}</td>
+            {showStatus ? (
+              <td>
+                <Status entry={entry} />
+              </td>
+            ) : null}
+            <td>{reach(entry)}</td>
+            <td>{entry.site ?? labels.hidden}</td>
+            <td>{entry.assignee ?? labels.hidden}</td>
+            <td>{peek(entry, i)}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+
+  const listed = (
+    <ul className="list" aria-label={labels.list} data-rows="" ref={bindList}>
+      {entries.map((entry, i) => (
+        <li key={entry.href} className="list__item">
+          {person(entry, i)}
+          {showStatus ? (
+            <div className="directory__status">
+              <Status entry={entry} />
+            </div>
+          ) : null}
+          {peek(entry, i)}
+        </li>
+      ))}
+    </ul>
+  );
+
+  const rows = compact ? listed : table;
+
   return (
     <>
-      <ul className="list" aria-label={labels.list} data-rows="" ref={list}>
-        {entries.map((entry, i) => (
-          <li key={entry.href} className="list__item">
-            <div className="directory__person">
-              <Avatar name={entry.name} company={entry.company} />
-              <div>
-                <a
-                  className="list__title"
-                  href={entry.href}
-                  onKeyDown={(event) => {
-                    if (
-                      event.key !== " " ||
-                      event.metaKey ||
-                      event.ctrlKey ||
-                      event.altKey ||
-                      event.shiftKey ||
-                      event.repeat ||
-                      event.nativeEvent.isComposing ||
-                      !singleKeys()
-                    )
-                      return;
-                    event.preventDefault();
-                    select(i);
-                  }}
-                >
-                  {entry.name ?? labels.hidden}
-                </a>
-                <div className="list__detail">
-                  {entry.kind}
-                  {compact && entry.site ? ` · ${entry.site}` : null}
-                </div>
-              </div>
-            </div>
-            {showStatus ? (
-              <div className="directory__status">
-                <Status entry={entry} />
-              </div>
-            ) : null}
-            {!compact ? (
-              <>
-                <span className="directory__reach">
-                  {entry.email?.value ??
-                    entry.phone?.value ??
-                    (entry.emailHidden && entry.phoneHidden ? labels.hidden : labels.none)}
-                </span>
-                <span className="directory__site">
-                  <span className="visually-hidden">{labels.site} </span>
-                  {entry.site ?? labels.hidden}
-                </span>
-                <span className="directory__assignee">
-                  <span className="visually-hidden">{labels.assignee} </span>
-                  {entry.assignee ?? labels.hidden}
-                </span>
-              </>
-            ) : null}
-            <button
-              type="button"
-              className="button button--ghost directory__peek"
-              title={labels.preview}
-              aria-label={`${labels.preview} · ${entry.name ?? labels.hidden}`}
-              aria-haspopup="dialog"
-              onClick={() => select(i)}
-            >
-              <Icon name="eye" size={16} />
+      {bulk && !compact ? (
+        <form action={bulk.action}>
+          <input type="hidden" name="return" value={bulk.returnTo} />
+          {rows}
+          <div className="contacts__bulk" hidden={picked.size === 0}>
+            <p role="status">{bulk.selected.replaceAll("{count}", String(picked.size))}</p>
+            <label>
+              {bulk.choose}
+              <select name="status" required defaultValue="">
+                <option value="" disabled>
+                  {bulk.choose}
+                </option>
+                {bulk.options.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              <input type="checkbox" name="confirm" value="1" required />
+              {bulk.confirm}
+            </label>
+            <button className="button button--primary" type="submit">
+              {bulk.submit}
             </button>
-          </li>
-        ))}
-      </ul>
+          </div>
+        </form>
+      ) : (
+        rows
+      )}
       <dialog
         ref={dialog}
         className="dialog peek"

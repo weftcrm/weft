@@ -3,7 +3,7 @@ import { CONTACT_CREATED_REF, type ContactRow, type ContactStatus } from "@weft/
 import type { Translate } from "../i18n/translate";
 import { badgeClass, statusName } from "../lib/contact-statuses";
 import { channelHref, contactPath, NEW_CONTACT_PATH } from "../lib/contacts";
-import { DirectoryRows } from "./directory-rows";
+import { type ContactBulk, DirectoryRows } from "./directory-rows";
 import { Icon } from "./icon";
 import { command } from "./page-commands";
 
@@ -29,35 +29,34 @@ export function Directory({
   rows,
   statuses,
   compact = false,
+  bulk,
 }: {
   t: Translate;
   rows: readonly ContactRow[];
   statuses: readonly ContactStatus[];
   compact?: boolean;
+  /** A bulk change of status. Home and a person who cannot change a status omit it. */
+  bulk?: ContactBulk;
 }) {
   const byId = new Map(statuses.map((status) => [status.id, status]));
   const showStatus = rows.some((row) => row.statusId && byId.has(row.statusId));
   return (
     <div
-      className={compact ? "directory directory--compact" : "directory"}
+      className={compact ? "directory directory--compact" : "contacts-table"}
       data-status={showStatus}
     >
-      {!compact ? (
-        <div className="directory__columns eyebrow" aria-hidden="true">
-          <span>{t("contacts.field.name")}</span>
-          {showStatus ? <span>{t("contacts.field.status")}</span> : null}
-          <span>{t("contacts.table.reach")}</span>
-          <span>{t("contacts.field.site")}</span>
-          <span>{t("contacts.field.assignee")}</span>
-        </div>
-      ) : null}
       <DirectoryRows
+        key={rows.map((row) => row.id).join("\n")}
         compact={compact}
         showStatus={showStatus}
+        {...(compact || bulk === undefined ? {} : { bulk })}
         labels={{
           list: t("contacts.list"),
           hidden: t("contacts.hidden"),
           none: t("contacts.value.none"),
+          name: t("contacts.field.name"),
+          status: t("contacts.field.status"),
+          reach: t("contacts.table.reach"),
           site: t("contacts.field.site"),
           assignee: t("contacts.field.assignee"),
           email: t("contacts.field.email"),
@@ -67,14 +66,18 @@ export function Directory({
           previous: t("contacts.preview.previous"),
           next: t("contacts.preview.next"),
           preview: t("contacts.preview"),
+          selectAll: t("contacts.bulk.selectAll"),
         }}
         entries={rows.map((row) => {
           // Keep the database's masks. Send only readable labels and safe
           // destinations, never the source row or an unreadable status ID.
           const status = row.statusId === null ? undefined : byId.get(row.statusId);
+          const name = row.name ?? t("contacts.hidden");
           return {
+            id: row.id,
             href: contactPath(row.id),
             name: row.name,
+            selectLabel: t("contacts.bulk.selectOne", { name }),
             company: row.kind === "company",
             kind: t(`contacts.kind.${row.kind}`),
             site: row.siteName,

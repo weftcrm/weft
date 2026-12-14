@@ -47,10 +47,12 @@ import {
   CONTACTS_PATH,
   type ContactDone,
   type ContactError,
+  contactListReturn,
   contactPath,
   type DuplicateWarning,
   duplicateWarning,
   NEW_CONTACT_PATH,
+  readBulkStatusForm,
   readContactFilters,
   readContactForm,
   readDuplicateProbe,
@@ -195,6 +197,41 @@ export async function setStatusAction(form: FormData): Promise<void> {
     error = refusal(caught);
   }
   return backToContact(contact, error === undefined ? { done: "status" } : { error }, "status");
+}
+
+const text = (form: FormData, name: string) => {
+  const value = form.get(name);
+  return typeof value === "string" ? value : "";
+};
+
+/**
+ * Changes the status of the contacts a list form names, in the name of the
+ * person who sends it. The database decides each one: a contact out of reach
+ * is skipped as one that does not exist. The form comes back to the list.
+ */
+export async function bulkStatusAction(form: FormData): Promise<void> {
+  const back = contactListReturn(text(form, "return"));
+  const who = await caller();
+  const read = readBulkStatusForm(form);
+  const answer = (key: string, value: string): never => {
+    const join = back.includes("?") ? "&" : "?";
+    redirect(`${back}${join}${key}=${encodeURIComponent(value)}`);
+  };
+  if (who === undefined) return answer("error", "unavailable");
+  if (!read.ok) return answer("error", read.error);
+  let changed = 0;
+  let refused = false;
+  for (const contact of read.value.contacts) {
+    try {
+      await setContactStatus(who.pool, who.companyId, who.actor, contact, read.value.status);
+      changed += 1;
+    } catch (caught) {
+      refusal(caught);
+      refused = true;
+    }
+  }
+  if (!refused) return answer("done", "status");
+  return answer("bulk", changed === 0 ? "denied" : "partial");
 }
 
 /**

@@ -1283,6 +1283,49 @@ test.describe("contacts in a real browser", () => {
     expectNoPageErrors(errors);
   });
 
+  test("switches saved views, changes a status in bulk, and keeps the contact page at 390px", async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    const errors = pageErrors(page);
+    await signInGiulia(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/contacts");
+
+    await page.getByRole("link", { name: "Miei", exact: true }).click();
+    await expect(page.getByRole("link", { name: "Anna", exact: true })).toBeVisible();
+    await page.getByRole("link", { name: "Da richiamare", exact: true }).click();
+    await expect(page.getByRole("link", { name: "Anna", exact: true })).toBeVisible();
+    await page.getByRole("link", { name: "Clienti", exact: true }).click();
+    await expect(page.getByRole("link", { name: "Anna", exact: true })).toHaveCount(0);
+    await page.getByRole("link", { name: "Tutti", exact: true }).click();
+    await expect(page.getByRole("link", { name: "Anna", exact: true })).toBeVisible();
+
+    const row = page.locator(".list__item", {
+      has: page.getByRole("link", { name: "Anna", exact: true }),
+    });
+    await page.getByRole("checkbox", { name: "Seleziona Anna" }).check();
+    await page.getByLabel("Nuovo stato").selectOption({ label: "Perso" });
+    await page.getByRole("checkbox", { name: "Conferma il cambio di stato" }).check();
+    await page.getByRole("button", { name: "Cambia lo stato" }).click();
+    await expect(row.locator(".badge")).toHaveText("Perso");
+
+    await page.getByRole("link", { name: "Anna", exact: true }).click();
+    const status = page.locator("#status");
+    await status.getByLabel("Nuovo stato").selectOption({ label: "In contatto" });
+    await status.getByRole("button", { name: "Cambia lo stato" }).click();
+    await expect(status.locator('[data-testid="contact-status"] .badge')).toHaveText("In contatto");
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.getByRole("heading", { level: 1, name: "Anna" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "anna@example.test" })).toBeVisible();
+    await expect(page.getByText("Ha chiesto un preventivo.")).toBeVisible();
+    await page.goto("/contacts");
+    await expect(page.getByRole("search", { name: "Trova contatti" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Anna", exact: true })).toBeVisible();
+    expectNoPageErrors(errors);
+  });
+
   test("keeps a note as long as the form says, counted in characters, and an address at an accented domain in its ASCII form", async ({
     page,
   }) => {

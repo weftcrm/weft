@@ -17,11 +17,14 @@ import { requestTranslator } from "../../i18n/request";
 import type { Translate } from "../../i18n/translate";
 import { statusOptions } from "../../lib/contact-statuses";
 import {
+  bulkActionsFor,
+  CONTACT_VIEWS,
   CONTACTS_PATH,
   type FilterValues,
   filtered,
   listPath,
   readContactFilters,
+  viewPath,
 } from "../../lib/contacts";
 import { Blocks } from "../../ui/blocks";
 import { AddContact, Directory } from "../../ui/directory";
@@ -29,6 +32,7 @@ import { Icon } from "../../ui/icon";
 import { Input, Select } from "../../ui/input";
 import { command } from "../../ui/page-commands";
 import { Room } from "../../ui/room";
+import { bulkStatusAction } from "./actions";
 import { contactCustomSettingsFor } from "./custom/read";
 import { ContactIndexSearchForm } from "./custom/search-form";
 import { FilterToggle } from "./filter-toggle";
@@ -142,6 +146,7 @@ function Filters({
             {t("contacts.filter.mine")}
           </label>
         </div>
+        {values.view !== "all" ? <input type="hidden" name="view" value={values.view} /> : null}
         <button
           type="submit"
           className="button contacts__apply"
@@ -160,18 +165,50 @@ function Filters({
   );
 }
 
+const LIST_ERRORS = ["denied", "failed", "unavailable", "status"] as const;
+
+function oneQuery(value: string | string[] | undefined): string {
+  return typeof value === "string" ? value : "";
+}
+
+function Views({ t, values }: { t: Translate; values: FilterValues }) {
+  return (
+    <nav aria-label={t("contacts.view.heading")}>
+      <ul className="contacts__views">
+        {CONTACT_VIEWS.map((view) => (
+          <li key={view}>
+            <a
+              href={viewPath(values, view)}
+              aria-current={values.view === view ? "page" : undefined}
+            >
+              {t(`contacts.view.${view}`)}
+            </a>
+          </li>
+        ))}
+      </ul>
+    </nav>
+  );
+}
+
 function ContactsList({
   t,
   list,
   values,
   filters,
+  query,
 }: {
   t: Translate;
   list: ContactList;
   values: FilterValues;
   filters: ContactFilters;
+  query: Query;
 }) {
   const { rows, next } = list;
+  const shown = list.values ?? values;
+  const error = oneQuery(query.error);
+  const listError = LIST_ERRORS.find((key) => key === error);
+  const bulk = oneQuery(query.bulk);
+  const offer = bulkActionsFor({ status: list.canUpdateStatus });
   return (
     <>
       <div className="directory__tools">
@@ -190,22 +227,63 @@ function ContactsList({
           </span>
         ) : null}
       </div>
-      {rows.length === 0 ? (
+      {oneQuery(query.done) === "status" ? (
+        <p className="form__notice" role="status">
+          {t("contacts.done.status")}
+        </p>
+      ) : null}
+      {listError ? (
+        <p className="form__error" role="alert">
+          {t(`contacts.error.${listError}`)}
+        </p>
+      ) : null}
+      {bulk === "partial" ? (
+        <p className="form__error" role="alert">
+          {t("contacts.bulk.incomplete")}
+        </p>
+      ) : null}
+      {bulk === "denied" ? (
+        <p className="form__error" role="alert">
+          {t("contacts.error.denied")}
+        </p>
+      ) : null}
+      {!list.canRead && rows.length === 0 ? (
         <div className="empty">
-          <Icon name={filtered(values) ? "search" : "users"} size={28} />
-          <strong>{filtered(values) ? t("contacts.none") : t("contacts.empty")}</strong>
-          {!filtered(values) && list.canAdd ? <p>{t("contacts.empty.hint")}</p> : null}
+          <Icon name="users" size={28} />
+          <strong>{t("contacts.denied.heading")}</strong>
+          <p>{t("contacts.denied.body")}</p>
+        </div>
+      ) : rows.length === 0 ? (
+        <div className="empty">
+          <Icon name={filtered(shown) ? "search" : "users"} size={28} />
+          <strong>{filtered(shown) ? t("contacts.none") : t("contacts.empty")}</strong>
+          {!filtered(shown) && list.canAdd ? <p>{t("contacts.empty.hint")}</p> : null}
         </div>
       ) : (
-        <Directory rows={rows} statuses={list.statuses} t={t} />
+        <Directory
+          rows={rows}
+          statuses={list.statuses}
+          t={t}
+          {...(offer.status
+            ? {
+                bulk: {
+                  action: bulkStatusAction,
+                  returnTo: listPath(shown),
+                  options: statusOptions(t, list.statuses),
+                  selected: t("contacts.bulk.selected"),
+                  confirm: t("contacts.bulk.confirm"),
+                  choose: t("contacts.status.new"),
+                  submit: t("contacts.status.submit"),
+                },
+              }
+            : {})}
+        />
       )}
       {next === null && filters.after === undefined ? null : (
         <nav className="contacts__pages" aria-label={t("contacts.pages")}>
-          {filters.after === undefined ? null : (
-            <a href={listPath(values)}>{t("contacts.first")}</a>
-          )}
+          {filters.after === undefined ? null : <a href={listPath(shown)}>{t("contacts.first")}</a>}
           {next === null ? null : (
-            <a className="contacts__next" href={listPath(values, next)}>
+            <a className="contacts__next" href={listPath(shown, next)}>
               {t("contacts.next")}
             </a>
           )}
@@ -225,9 +303,10 @@ export default async function ContactsPage({
   const person = await viewer();
   const { filters, values } = readContactFilters(query, person?.id ?? "");
   const [list, custom] = await Promise.all([
-    person === undefined ? undefined : readListFor(person, filters),
+    person === undefined ? undefined : readListFor(person, filters, values),
     person === undefined ? null : contactCustomSettingsFor(person),
   ]);
+  const shown = list?.values ?? values;
   const indexedFields = custom?.indexes.filter((field) => field.active !== null) ?? [];
   return (
     <Room
@@ -245,8 +324,9 @@ export default async function ContactsPage({
         />
       ) : (
         <>
-          <Filters t={t} values={values} sites={list.sites} statuses={list.statuses} />
-          <ContactsList t={t} list={list} values={values} filters={filters} />
+          <Views t={t} values={shown} />
+          <Filters t={t} values={shown} sites={list.sites} statuses={list.statuses} />
+          <ContactsList t={t} list={list} values={shown} filters={filters} query={query} />
           {custom === null || indexedFields.length === 0 ? null : (
             <ContactIndexSearchForm
               fields={indexedFields.map(({ id, label }) => ({ id, label }))}

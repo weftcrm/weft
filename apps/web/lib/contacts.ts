@@ -15,6 +15,7 @@ import {
   type ContactProblem,
   type ContactRelationChange,
   type ContactSource,
+  type ContactStatus,
   contactInput,
   contactRelationChange,
   type DuplicateCheck,
@@ -24,6 +25,7 @@ import {
   isContactSource,
   type NewContact,
   noteBody,
+  type ReadyContactStatus,
   type SeenDuplicate,
 } from "@weft/core";
 import type { Translate } from "../i18n/translate";
@@ -179,6 +181,18 @@ export function readNoteForm(form: FormData): Read<{ contact: string; body: stri
 
 type Query = Readonly<Record<string, string | string[] | undefined>>;
 
+/**
+ * Saved views of the list. "all" is the whole page the person may see.
+ * "mine" is the contacts assigned to them. "callback" is the ready status
+ * In contact. "customers" is the ready status Customer. A view never invents
+ * a column: it only narrows filters the list already has.
+ */
+export const CONTACT_VIEWS = ["all", "mine", "callback", "customers"] as const;
+export type ContactView = (typeof CONTACT_VIEWS)[number];
+
+/** How many contacts one bulk change of status may name: one page of the list. */
+export const BULK_STATUS_LIMIT = 200;
+
 /** What the filter form of the list shows, as it was sent. */
 export interface FilterValues {
   readonly search: string;
@@ -188,7 +202,13 @@ export interface FilterValues {
   /** A status of the company: its sub-statuses match too. */
   readonly status: string;
   readonly mine: boolean;
+  readonly view: ContactView;
 }
+
+const VIEW_STATUS: Partial<Record<ContactView, ReadyContactStatus>> = {
+  callback: "in_contact",
+  customers: "customer",
+};
 
 /** One value of the address of the list, or "" when it is missing or repeated. */
 function one(query: Query, name: string): string {
@@ -213,25 +233,59 @@ export function readContactFilters(
   const source = one(query, "source");
   const site = one(query, "site");
   const status = one(query, "status");
-  const mine = one(query, "mine") === "1";
+  const viewName = one(query, "view");
+  const view: ContactView = (CONTACT_VIEWS as readonly string[]).includes(viewName)
+    ? (viewName as ContactView)
+    : "all";
+  // "Mine" is the saved view and the checkbox. Either one narrows to `me`.
+  const mine = (one(query, "mine") === "1" || view === "mine") && UUID.test(me);
   const values: FilterValues = {
     search,
     kind: isContactKind(kind) ? kind : "",
     source: isContactSource(source) ? source : "",
     site: UUID.test(site) ? site.toLowerCase() : "",
     status: UUID.test(status) ? status.toLowerCase() : "",
-    mine: mine && UUID.test(me),
+    mine,
+    view,
   };
-  const filters: ContactFilters = {
+  return {
+    filters: contactFiltersFrom(values, me, UUID.test(after) ? after : undefined),
+    values,
+  };
+}
+
+/** The filters the database reads, from the values the list shows. */
+export function contactFiltersFrom(
+  values: FilterValues,
+  me: string,
+  after?: string,
+): ContactFilters {
+  return {
     ...(values.search === "" ? {} : { search: values.search }),
     ...(values.kind === "" ? {} : { kind: values.kind }),
     ...(values.source === "" ? {} : { source: values.source }),
     ...(values.site === "" ? {} : { siteId: values.site }),
     ...(values.status === "" ? {} : { statusId: values.status }),
     ...(values.mine ? { assigneeId: me.toLowerCase() } : {}),
-    ...(UUID.test(after) ? { after: after.toLowerCase() } : {}),
+    ...(after !== undefined && UUID.test(after) ? { after: after.toLowerCase() } : {}),
   };
-  return { filters, values };
+}
+
+/**
+ * The saved view, as a status the company already has. An explicit status
+ * wins. A missing ready status adds nothing: the view then shows the same
+ * rows as All, and the page does not invent a status.
+ */
+export function applySavedView(
+  values: FilterValues,
+  statuses: readonly Pick<ContactStatus, "id" | "readyKey" | "parentId">[],
+): FilterValues {
+  const key = VIEW_STATUS[values.view];
+  if (key === undefined || values.status !== "") return values;
+  const status =
+    statuses.find((item) => item.readyKey === key && item.parentId === null) ??
+    statuses.find((item) => item.readyKey === key);
+  return status === undefined ? values : { ...values, status: status.id };
 }
 
 /**
@@ -246,9 +300,77 @@ export function listPath(values: FilterValues, after?: string): string {
   if (values.site !== "") query.set("site", values.site);
   if (values.status !== "") query.set("status", values.status);
   if (values.mine) query.set("mine", "1");
+  if (values.view !== "all") query.set("view", values.view);
   if (after !== undefined) query.set("after", after);
   const text = query.toString();
   return text === "" ? CONTACTS_PATH : `${CONTACTS_PATH}?${text}`;
+}
+
+/** The list at saved view `view`, on its first page, without a status chosen by hand. */
+export function viewPath(values: FilterValues, view: ContactView): string {
+  return listPath({ ...values, view, mine: view === "mine", status: "" });
+}
+
+const LIST_QUERY = new Set(["q", "kind", "source", "site", "status", "mine", "after", "view"]);
+
+/**
+ * A return address for a form on the list: only this app's contacts list,
+ * and only the filters the list itself writes. Anything else is the list.
+ */
+export function contactListReturn(value: string): string {
+  if (!value.startsWith("/contacts") || value.startsWith("//") || value.includes("\\")) {
+    return CONTACTS_PATH;
+  }
+  const path = value.split("#")[0] ?? "";
+  if (path.includes("://")) return CONTACTS_PATH;
+  let url: URL;
+  try {
+    url = new URL(path, "http://localhost");
+  } catch {
+    return CONTACTS_PATH;
+  }
+  if (url.origin !== "http://localhost" || url.pathname !== "/contacts") return CONTACTS_PATH;
+  for (const key of url.searchParams.keys()) {
+    if (!LIST_QUERY.has(key)) return CONTACTS_PATH;
+  }
+  const search = url.searchParams.toString();
+  return search === "" ? CONTACTS_PATH : `${CONTACTS_PATH}?${search}`;
+}
+
+/**
+ * The contacts and the status a bulk form names, after the person confirms.
+ * More than one page, a missing confirmation, or a status that is not an id
+ * is refused. The database still decides each contact.
+ */
+export function readBulkStatusForm(
+  form: FormData,
+): Read<{ contacts: readonly string[]; status: string }> {
+  if (form.get("confirm") !== "1") return { ok: false, error: "status" };
+  const status = text(form, "status");
+  if (!UUID.test(status)) return { ok: false, error: "status" };
+  const contacts: string[] = [];
+  for (const value of form.getAll("contact")) {
+    if (typeof value !== "string" || !UUID.test(value)) continue;
+    const id = value.toLowerCase();
+    if (!contacts.includes(id)) contacts.push(id);
+  }
+  if (contacts.length === 0 || contacts.length > BULK_STATUS_LIMIT) {
+    return { ok: false, error: "failed" };
+  }
+  return { ok: true, value: { contacts, status: status.toLowerCase() } };
+}
+
+/**
+ * Bulk actions the list may offer. Assigning an owner and deleting a contact
+ * have no operation the database carries out, so they stay off even when a
+ * grant mentions them. `status` is only a hint: the database decides again.
+ */
+export function bulkActionsFor(offer: { readonly status: boolean }): {
+  readonly status: boolean;
+  readonly assign: false;
+  readonly delete: false;
+} {
+  return { status: offer.status, assign: false, delete: false };
 }
 
 /**
@@ -273,7 +395,8 @@ export function filtered(values: FilterValues): boolean {
     values.source !== "" ||
     values.site !== "" ||
     values.status !== "" ||
-    values.mine
+    values.mine ||
+    values.view !== "all"
   );
 }
 

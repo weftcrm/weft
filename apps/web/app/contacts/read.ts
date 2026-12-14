@@ -8,6 +8,7 @@
 // two-step sign-in, a deactivation) reads as nothing to show, like a database
 // that is not configured; any other failure is an error of the page.
 import {
+  type Bundle,
   bundlesOffer,
   type ContactDetail,
   type ContactDuplicates,
@@ -41,7 +42,12 @@ import {
 } from "@weft/core";
 import { headers } from "next/headers";
 import { instanceCompanyId } from "../../lib/company";
-import { creatableFields } from "../../lib/contacts";
+import {
+  applySavedView,
+  contactFiltersFrom,
+  creatableFields,
+  type FilterValues,
+} from "../../lib/contacts";
 import { businessPool } from "../../lib/database";
 import { logEvent } from "../../lib/log";
 import { personOf, readSession } from "../../lib/visitor";
@@ -84,20 +90,55 @@ export interface ContactList {
   readonly canAdd: boolean;
   /** The statuses of the company, in their order, to name and filter by. */
   readonly statuses: readonly ContactStatus[];
+  /**
+   * Hints for the list only. Home does not ask, and reads as allowed to see
+   * whatever the database returned. The database decides every action again.
+   */
+  readonly canRead: boolean;
+  readonly canUpdateStatus: boolean;
+  /** The saved view, with its ready status filled in when the company has one. */
+  readonly values?: FilterValues;
 }
 
 export function readListFor(
   person: PersonActor,
   filters: ContactFilters,
+  values?: FilterValues,
 ): Promise<ContactList | undefined> {
   return asPerson(async (pool, companyId) => {
-    const [page, sites, places, statuses] = await Promise.all([
-      readContactPage(pool, companyId, person, filters),
-      readSites(pool, companyId, person),
-      readContactSites(pool, companyId, person),
-      readContactStatuses(pool, companyId, person),
+    const sitesP = readSites(pool, companyId, person);
+    const placesP = readContactSites(pool, companyId, person);
+    const statusesP = readContactStatuses(pool, companyId, person);
+    const bundlesP: Promise<Bundle[]> = values
+      ? readBundles(pool, companyId, person)
+      : Promise.resolve([]);
+    let applied = values;
+    let query = filters;
+    if (
+      values &&
+      values.status === "" &&
+      (values.view === "callback" || values.view === "customers")
+    ) {
+      applied = applySavedView(values, await statusesP);
+      query = contactFiltersFrom(applied, person.id, filters.after);
+    }
+    const [page, sites, places, statuses, bundles] = await Promise.all([
+      readContactPage(pool, companyId, person, query),
+      sitesP,
+      placesP,
+      statusesP,
+      bundlesP,
     ]);
-    return { rows: page.rows, next: page.next, sites, canAdd: places.length > 0, statuses };
+    return {
+      rows: page.rows,
+      next: page.next,
+      sites,
+      canAdd: places.length > 0,
+      statuses,
+      canRead: values ? bundlesOffer(bundles, "contact", "read", []) : true,
+      canUpdateStatus: bundlesOffer(bundles, "contact", "update", ["status"]),
+      ...(applied === undefined ? {} : { values: applied }),
+    };
   });
 }
 

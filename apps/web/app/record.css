@@ -63,15 +63,21 @@
 .contact {
   display: grid;
   column-gap: clamp(24px, 4vw, 56px);
-  grid-template-columns: minmax(274px, 0.75fr) minmax(0, 1.45fr);
+  grid-template-columns: minmax(0, 1.45fr) minmax(274px, 0.75fr);
   grid-template-rows: auto 1fr;
   align-items: start;
 }
 .contact__work {
-  grid-area: 1 / 2 / 3 / 3;
+  grid-area: 1 / 1 / 3 / 2;
   min-width: 0;
 }
+.contact__channels {
+  grid-column: 2;
+  grid-row: 1;
+}
 .contact__facts {
+  grid-column: 2;
+  grid-row: 2;
   min-width: 0;
   display: grid;
   gap: var(--space-5);
@@ -301,6 +307,11 @@
   }
   .contact__work {
     grid-area: auto;
+  }
+  .contact__channels,
+  .contact__facts {
+    grid-column: auto;
+    grid-row: auto;
   }
   .contact__facts {
     padding: 0;
