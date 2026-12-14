@@ -40,15 +40,7 @@ export class MailRefusedError extends Error {
 
 /** Where a conversation stopped. */
 export type SmtpStage =
-  | "connect"
-  | "greeting"
-  | "ehlo"
-  | "starttls"
-  | "auth"
-  | "mail"
-  | "rcpt"
-  | "data"
-  | "message";
+  "connect" | "greeting" | "ehlo" | "starttls" | "auth" | "mail" | "rcpt" | "data" | "message";
 
 /** The server did not accept the message: nothing left. */
 export class MailNotSentError extends Error {

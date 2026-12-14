@@ -582,6 +582,29 @@ export {
   type ThemeChange,
 } from "./appearance-actions.ts";
 export {
+  CatalogDeniedError,
+  CatalogInputError,
+  type CatalogPrice,
+  type CatalogPriceList,
+  type CatalogProduct,
+  type CatalogVariant,
+  checkRegime,
+  createPriceList,
+  createProduct,
+  createVariant,
+  listPriceLists,
+  listPrices,
+  listProducts,
+  listTaxRegimes,
+  listVariants,
+  readTaxLine,
+  readTaxReadiness,
+  selectRegime,
+  setPrice,
+  type TaxLineView,
+  type TaxRegimeRow,
+} from "./catalog.ts";
+export {
   type ContactCustomSettings,
   type ContactCustomView,
   type ContactIndexField,
@@ -654,3 +677,5 @@ export {
   recordCommand,
   writeRecordContract,
 } from "./records.ts";
+export { MONEY_CAP, RATE_CAP, rateBpsAt, taxLine } from "./tax.ts";
+export { officialTaxProviders } from "./tax-content.ts";

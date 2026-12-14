@@ -85,6 +85,19 @@ export function officialPlugin(id: string, publisher?: string): OfficialPlugin |
   );
 }
 
+export function listedOfficialPlugins(): readonly {
+  readonly id: string;
+  readonly folder: string;
+  readonly publisher: string;
+}[] {
+  return release.map(({ id, folder, publisher }) => ({ id, folder, publisher }));
+}
+
+/** A path inside an official plugin folder. Content lives beside `release/`. */
+export async function officialPluginPath(folder: string, ...parts: string[]): Promise<string> {
+  return join(await pluginsRoot(), folder, ...parts);
+}
+
 async function pluginsRoot(): Promise<string> {
   const configured = process.env.WEFT_OFFICIAL_PLUGIN_ROOT;
   if (configured !== undefined) {

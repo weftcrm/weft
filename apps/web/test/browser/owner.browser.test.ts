@@ -3633,7 +3633,9 @@ test("renders bilingual contact tabs with keyboard access and drops Saluti on ca
     await expect(page.getByRole("tab", { name: "Saluti", exact: true })).toBeVisible();
 
     await manager.goto("/settings");
-    const vendite = plugins.locator("li").filter({ hasText: "Vendite" });
+    // Vendite stays uninstalled until a tax regime pack is present, whatever
+    // the barrier says. This company has no pack.
+    const vendite = plugins.locator("li").filter({ hasText: "com.weft.vendite" });
     const known = await manager.request.post("/vendite/action", {
       data: { operation: "sales.products.list@1" },
     });
@@ -3649,23 +3651,143 @@ test("renders bilingual contact tabs with keyboard access and drops Saluti on ca
     expect(pastLimit.headers()["cache-control"]).toBe("private, no-store");
     expect(await atLimit.json()).toEqual({ code: "invalid" });
     expect(await pastLimit.json()).toEqual({ code: "invalid" });
-    if (barrier === "barrier_ready") {
-      await expect(manager.locator('a[href="/vendite"]')).toHaveCount(1);
-    } else {
-      await expect(vendite.getByText("Disattivato", { exact: true })).toBeVisible();
-      await expect(manager.locator('a[href="/vendite"]')).toHaveCount(0);
-      expect(known.status()).toBe(403);
-      expect(known.headers()["cache-control"]).toBe("private, no-store");
-      expect(await known.json()).toEqual({ code: "plugin_disabled" });
-      await manager.goto("/vendite");
-      await expect(manager.getByRole("button", { name: "Prova Vendite", exact: true })).toHaveCount(
-        0,
-      );
-      await expect(manager.locator("[data-code='plugin_disabled']")).toHaveText(
-        "Vendite è spento. I dati restano salvati.",
-      );
-    }
+    await expect(vendite).toHaveCount(0);
+    await expect(manager.locator('a[href="/vendite"]')).toHaveCount(0);
+    expect(known.status()).toBe(403);
+    expect(known.headers()["cache-control"]).toBe("private, no-store");
+    expect(await known.json()).toEqual({ code: "plugin_disabled" });
+    await manager.goto("/vendite");
+    await expect(manager.getByRole("button", { name: "Prova Vendite", exact: true })).toHaveCount(
+      0,
+    );
+    await expect(manager.locator("[data-code='plugin_disabled']")).toHaveText(
+      "Vendite è spento. I dati restano salvati.",
+    );
   } finally {
     await context.close();
+  }
+});
+
+test("shows the tax demo, the unverified mark and keyboard access at 390 px", async ({
+  browser,
+  baseURL,
+}) => {
+  test.setTimeout(120_000);
+  const context = await ownerContext(browser, baseURL);
+  try {
+    const page = await context.newPage();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/settings");
+    const index = page.getByRole("button", { name: /Vai a un.impostazione/ });
+    await index.click();
+    await expect(index).toHaveAttribute("aria-expanded", "true");
+    await expect(page.getByRole("link", { name: "Regime fiscale", exact: true })).toHaveAttribute(
+      "href",
+      "/vendite/tax",
+    );
+    await page.goto("/vendite/products");
+    await expect(page.locator('select[name="product"]')).toHaveCount(0);
+    await page.goto("/vendite/price-lists");
+    await expect(page.locator('select[name="list"]')).toHaveCount(0);
+    await page.goto("/vendite/tax");
+    await page
+      .locator("li", { hasText: "com.weft.tax-it" })
+      .getByRole("button", { name: "Installa" })
+      .click();
+    await expectAt(page, /\/vendite\/tax\?code=installed$/);
+    await page.getByRole("radio", { name: "it", exact: true }).check();
+    await page.getByRole("button", { name: "Scegli questo regime" }).click();
+    await expectAt(page, /\/vendite\/tax\?code=selected$/);
+    await page
+      .locator("li", { hasText: "com.weft.tax-sm" })
+      .getByRole("button", { name: "Installa" })
+      .click();
+    await expectAt(page, /\/vendite\/tax\?code=installed$/);
+    await expect(page.getByText("Non verificato")).toBeVisible();
+    await expectVisibleFocus(page, "tax at 390 px");
+    await page.goto("/vendite/products");
+    await page.getByLabel("Nome del prodotto").fill("Sedia in faggio");
+    await page.getByRole("button", { name: "Aggiungi prodotto" }).click();
+    await expectAt(page, /\/vendite\/products\?code=created$/);
+    await page.getByLabel("Nome della variante").fill("Naturale");
+    await page.getByRole("button", { name: "Aggiungi variante" }).click();
+    await expectAt(page, /\/vendite\/products\?code=created$/);
+    await page.goto("/vendite/price-lists");
+    await page.getByLabel("Nome del listino").fill("Incluso");
+    await page.getByRole("button", { name: "Aggiungi listino" }).click();
+    await expectAt(page, /\/vendite\/price-lists\?code=created$/);
+    await expect(page.getByLabel("Importo in euro")).toHaveAttribute("inputmode", "decimal");
+    await page.getByLabel("Importo in euro").fill("120");
+    await page.getByRole("button", { name: "Imposta prezzo" }).click();
+    await expectAt(page, /\/vendite\/price-lists\?code=created$/);
+    await page.getByLabel("Categoria fiscale").fill("standard");
+    await page.getByRole("button", { name: "Anteprima della riga" }).click();
+    await expect(page.getByText("98,36")).toBeVisible();
+    await page.getByLabel("Nome del listino").fill("Escluso");
+    await page.getByRole("checkbox", { name: "IVA inclusa" }).uncheck();
+    await page.getByRole("button", { name: "Aggiungi listino" }).click();
+    await expectAt(page, /\/vendite\/price-lists\?code=created$/);
+    await page.locator('select[name="list"]').selectOption({ label: "Escluso" });
+    await page.getByLabel("Importo in euro").fill("98,36");
+    await page.getByRole("button", { name: "Imposta prezzo" }).click();
+    await expectAt(page, /\/vendite\/price-lists\?code=created$/);
+    await page.getByLabel("Categoria fiscale").fill("standard");
+    await page.getByRole("button", { name: "Anteprima della riga" }).click();
+    await expect(page.locator("li", { hasText: "Escluso" })).toContainText("21,64");
+  } finally {
+    await context.close();
+  }
+});
+
+test("denies tax and price lists to a warehouse person and hides the settings link", async ({
+  browser,
+  baseURL,
+}) => {
+  test.setTimeout(120_000);
+  const context = await ownerContext(browser, baseURL);
+  const password = randomBytes(16).toString("hex");
+  try {
+    const page = await context.newPage();
+    await page.goto("/settings");
+    const team = page.locator("section", { has: page.getByRole("heading", { name: "Squadra" }) });
+    await team.getByLabel("Nome", { exact: true }).fill("Nina");
+    await team.getByLabel("Email").fill("nina@bottega-esempio.example");
+    await typeQuietly(team.getByLabel("Prima password"), password);
+    await typeQuietly(team.getByLabel("Ripeti la password"), password);
+    await team.getByRole("button", { name: "Aggiungi la persona" }).click();
+    await expectAt(page, /\/settings\?done=person(#team)?$/);
+    const nina = team.locator("li[data-person]").filter({ hasText: "Nina" });
+    await expect(nina).toBeVisible();
+    await nina.getByLabel("Magazzino").check();
+    await nina.getByRole("button", { name: "Salva i ruoli" }).click();
+    await expectAt(page, /\/settings\?done=roles(#team)?$/);
+    await expect(nina.getByText("Ruoli: Magazzino")).toBeVisible();
+  } finally {
+    await context.close();
+  }
+  const warehouse = await browser.newContext({
+    baseURL: baseURL ?? ORIGIN,
+    locale: "it-IT",
+  });
+  try {
+    const page = await warehouse.newPage();
+    await signInAs(page, "nina@bottega-esempio.example", password);
+    await expectAt(page, /\/$/);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/settings");
+    const index = page.getByRole("button", { name: /Vai a un.impostazione/ });
+    await index.click();
+    await expect(index).toHaveAttribute("aria-expanded", "true");
+    await expect(page.getByRole("link", { name: "Regime fiscale", exact: true })).toHaveCount(0);
+    const tax = await page.goto("/vendite/tax");
+    expect(tax?.status()).toBe(200);
+    await expect(page.getByText("Il tuo ruolo non può farlo.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Installa" })).toHaveCount(0);
+    const lists = await page.goto("/vendite/price-lists");
+    expect(lists?.status()).toBe(200);
+    await expect(page.getByText("Il tuo ruolo non può farlo.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Aggiungi listino" })).toHaveCount(0);
+  } finally {
+    await warehouse.close();
   }
 });

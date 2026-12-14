@@ -1,0 +1,374 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Products, variants and price lists, and the company's one selected regime.
+// Amounts are integer minor units. The database checks the same limits again.
+import { randomUUID } from "node:crypto";
+import type pg from "pg";
+import type { PersonActor } from "./actions.ts";
+import { ActionDeniedError, ActionFailedError } from "./audit.ts";
+import {
+  PRICE_LIST_CREATED_REF,
+  PRICE_SET_REF,
+  PRODUCT_CREATED_REF,
+  REGIME_CHECKED_REF,
+  REGIME_SELECTED_REF,
+  VARIANT_CREATED_REF,
+} from "./catalog-actions.ts";
+import { asViewer } from "./contacts.ts";
+import { performAction } from "./core-actions.ts";
+import { MONEY_CAP } from "./tax.ts";
+
+// biome-ignore lint/suspicious/noControlCharactersInRegex: names must not contain controls.
+const NAME = /^[^\u0000-\u001F\u007F]{1,80}$/;
+
+export class CatalogInputError extends Error {
+  readonly code = "invalid" as const;
+
+  constructor(message: string) {
+    super(message);
+    this.name = "CatalogInputError";
+  }
+}
+
+export class CatalogDeniedError extends Error {
+  readonly code = "denied" as const;
+
+  constructor() {
+    super("the catalog change is not allowed");
+    this.name = "CatalogDeniedError";
+  }
+}
+
+function nameOf(value: unknown): string {
+  if (typeof value !== "string" || !NAME.test(value) || value.trim() === "") {
+    throw new CatalogInputError("a catalog name is 1 to 80 characters without controls");
+  }
+  return value;
+}
+
+function amountOf(value: unknown): string {
+  if (typeof value !== "bigint" || value < 0n || value > MONEY_CAP) {
+    throw new CatalogInputError("an amount is a non-negative minor-unit integer within the limit");
+  }
+  return value.toString();
+}
+
+function refusal(error: unknown): never {
+  const cause = error instanceof ActionFailedError ? error.cause : error;
+  const code =
+    typeof cause === "object" && cause !== null && "code" in cause ? cause.code : undefined;
+  if (code === "42501" || error instanceof ActionDeniedError) throw new CatalogDeniedError();
+  if (code === "22023" || error instanceof CatalogInputError) {
+    throw new CatalogInputError("the catalog change was refused");
+  }
+  throw error;
+}
+
+async function change(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  action: string,
+  targetId: string,
+  input: unknown,
+): Promise<void> {
+  try {
+    await performAction(pool, {
+      companyId,
+      actor,
+      via: "web",
+      action,
+      target: { kind: "catalog", id: targetId },
+      input,
+    });
+  } catch (error) {
+    refusal(error);
+  }
+}
+
+export async function createProduct(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  name: unknown,
+): Promise<string> {
+  const id = randomUUID();
+  await change(pool, companyId, actor, PRODUCT_CREATED_REF, id, { id, name: nameOf(name) });
+  return id;
+}
+
+export async function createVariant(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  productId: unknown,
+  name: unknown,
+): Promise<string> {
+  if (typeof productId !== "string" || productId === "") {
+    throw new CatalogInputError("a variant needs a product");
+  }
+  const id = randomUUID();
+  await change(pool, companyId, actor, VARIANT_CREATED_REF, id, {
+    id,
+    productId,
+    name: nameOf(name),
+  });
+  return id;
+}
+
+export async function createPriceList(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  name: unknown,
+  currency: unknown,
+  vatIncluded: unknown,
+): Promise<string> {
+  if (currency !== "EUR") throw new CatalogInputError("a price list is EUR");
+  if (typeof vatIncluded !== "boolean") {
+    throw new CatalogInputError("a price list says whether VAT is included");
+  }
+  const id = randomUUID();
+  await change(pool, companyId, actor, PRICE_LIST_CREATED_REF, id, {
+    id,
+    name: nameOf(name),
+    currency,
+    vatIncluded,
+  });
+  return id;
+}
+
+export async function setPrice(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  listId: unknown,
+  variantId: unknown,
+  amountMinor: unknown,
+): Promise<void> {
+  if (
+    typeof listId !== "string" ||
+    listId === "" ||
+    typeof variantId !== "string" ||
+    variantId === ""
+  ) {
+    throw new CatalogInputError("a price needs a list and a variant");
+  }
+  await change(pool, companyId, actor, PRICE_SET_REF, variantId, {
+    listId,
+    variantId,
+    amountMinor: amountOf(amountMinor),
+  });
+}
+
+/** The owner selects exactly one enabled regime. Nothing is chosen automatically. */
+export async function selectRegime(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  regimeId: unknown,
+): Promise<void> {
+  if (typeof regimeId !== "string" || !/^[a-z][a-z0-9]{0,15}$/.test(regimeId)) {
+    throw new CatalogInputError("a regime id is required");
+  }
+  await change(pool, companyId, actor, REGIME_SELECTED_REF, companyId, { regimeId });
+}
+
+/** The owner records that an accountant checked an unverified pack. */
+export async function checkRegime(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  pluginId: unknown,
+): Promise<void> {
+  if (typeof pluginId !== "string" || pluginId === "" || pluginId.length > 120) {
+    throw new CatalogInputError("a plugin id is required");
+  }
+  await change(pool, companyId, actor, REGIME_CHECKED_REF, companyId, { pluginId });
+}
+
+export interface CatalogProduct {
+  readonly id: string;
+  readonly name: string;
+}
+
+export interface CatalogVariant {
+  readonly id: string;
+  readonly productId: string;
+  readonly name: string;
+}
+
+export interface CatalogPriceList {
+  readonly id: string;
+  readonly name: string;
+  readonly currency: string;
+  readonly vatIncluded: boolean;
+}
+
+export interface CatalogPrice {
+  readonly id: string;
+  readonly priceListId: string;
+  readonly variantId: string;
+  readonly amountMinor: bigint;
+}
+
+export interface TaxRegimeRow {
+  readonly regimeId: string;
+  readonly pluginId: string;
+  readonly mark: string;
+  readonly state: string;
+  readonly verified: boolean;
+  readonly selected: boolean;
+}
+
+export interface TaxLineView {
+  readonly code: string;
+  readonly netMinor: bigint | null;
+  readonly vatMinor: bigint | null;
+  readonly grossMinor: bigint | null;
+}
+
+function minor(value: unknown): bigint | null {
+  if (typeof value === "bigint") return value;
+  if (typeof value === "string" && /^-?\d+$/.test(value)) return BigInt(value);
+  return null;
+}
+
+export async function listProducts(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+): Promise<readonly CatalogProduct[]> {
+  return asViewer(pool, companyId, actor, async (client) => {
+    const result = await client.query<{ id: string; name: string }>(
+      "select id, name from weft.catalog_products()",
+    );
+    return result.rows.map((row) => ({ id: row.id, name: row.name }));
+  });
+}
+
+export async function listVariants(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+): Promise<readonly CatalogVariant[]> {
+  return asViewer(pool, companyId, actor, async (client) => {
+    const result = await client.query<{ id: string; product_id: string; name: string }>(
+      "select id, product_id, name from weft.catalog_variants()",
+    );
+    return result.rows.map((row) => ({ id: row.id, productId: row.product_id, name: row.name }));
+  });
+}
+
+export async function listPriceLists(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+): Promise<readonly CatalogPriceList[]> {
+  return asViewer(pool, companyId, actor, async (client) => {
+    const result = await client.query<{
+      id: string;
+      name: string;
+      currency: string;
+      vat_included: boolean;
+    }>("select id, name, currency, vat_included from weft.catalog_price_lists()");
+    return result.rows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      currency: row.currency,
+      vatIncluded: row.vat_included,
+    }));
+  });
+}
+
+export async function listPrices(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+): Promise<readonly CatalogPrice[]> {
+  return asViewer(pool, companyId, actor, async (client) => {
+    const result = await client.query<{
+      id: string;
+      price_list_id: string;
+      variant_id: string;
+      amount_minor: string;
+    }>("select id, price_list_id, variant_id, amount_minor from weft.catalog_prices()");
+    return result.rows.flatMap((row) => {
+      const amount = minor(row.amount_minor);
+      if (amount === null) return [];
+      return [
+        {
+          id: row.id,
+          priceListId: row.price_list_id,
+          variantId: row.variant_id,
+          amountMinor: amount,
+        },
+      ];
+    });
+  });
+}
+
+export async function listTaxRegimes(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+): Promise<readonly TaxRegimeRow[]> {
+  return asViewer(pool, companyId, actor, async (client) => {
+    const result = await client.query<{
+      regime_id: string;
+      plugin_id: string;
+      mark: string;
+      state: string;
+      verified: boolean;
+      selected: boolean;
+    }>("select regime_id, plugin_id, mark, state, verified, selected from weft.tax_regimes()");
+    return result.rows.map((row) => ({
+      regimeId: row.regime_id,
+      pluginId: row.plugin_id,
+      mark: row.mark,
+      state: row.state,
+      verified: row.verified,
+      selected: row.selected,
+    }));
+  });
+}
+
+export async function readTaxReadiness(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+): Promise<string> {
+  return asViewer(pool, companyId, actor, async (client) => {
+    const result = await client.query<{ code: string }>("select weft.tax_readiness() as code");
+    return result.rows[0]?.code ?? "missing";
+  });
+}
+
+/** The line the selected pack computes. The database clock chooses the rate. */
+export async function readTaxLine(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  amountMinor: bigint,
+  vatIncluded: boolean,
+  category: string,
+): Promise<TaxLineView> {
+  return asViewer(pool, companyId, actor, async (client) => {
+    const result = await client.query<{
+      code: string;
+      net_minor: string | null;
+      vat_minor: string | null;
+      gross_minor: string | null;
+    }>("select code, net_minor, vat_minor, gross_minor from weft.tax_line($1, $2, $3)", [
+      amountMinor.toString(),
+      vatIncluded,
+      category,
+    ]);
+    const row = result.rows[0];
+    return {
+      code: row?.code ?? "invalid",
+      netMinor: minor(row?.net_minor),
+      vatMinor: minor(row?.vat_minor),
+      grossMinor: minor(row?.gross_minor),
+    };
+  });
+}

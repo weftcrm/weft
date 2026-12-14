@@ -34,6 +34,7 @@ it("Vendite ships a valid code manifest", () => {
   expect(checked.ok).toBe(true);
   if (!checked.ok) return;
   expect(checked.manifest.id).toBe("com.weft.vendite");
+  expect(checked.manifest.requiresCapabilities).toEqual({ "tax.regime": "^1" });
   expect(checked.manifest.providesCapabilities).toEqual({
     "sales.products": "1",
     "sales.deals": "1",

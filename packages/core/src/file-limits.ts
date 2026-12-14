@@ -34,14 +34,7 @@ export const FILE_MEDIA_TYPES = Object.freeze([
 export type FileMediaType = (typeof FILE_MEDIA_TYPES)[number];
 
 export type FileProblem =
-  | "unavailable"
-  | "too_big"
-  | "too_many"
-  | "type"
-  | "name"
-  | "empty"
-  | "malformed"
-  | "links";
+  "unavailable" | "too_big" | "too_many" | "type" | "name" | "empty" | "malformed" | "links";
 
 /** The upload is not one Weft stores. The message is a fixed label, never the bytes. */
 export class FileInputError extends Error {

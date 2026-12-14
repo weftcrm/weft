@@ -45,6 +45,7 @@ import { readRequestAppearance } from "../appearance/read";
 import { contactCustomSettingsFor } from "../contacts/custom/read";
 import { ContactIndexSettings, CustomFieldSettings } from "../contacts/custom/section";
 import { HistorySection } from "../history/section";
+import { catalogTaxReadiness } from "../vendite/access";
 import { changeOwnPasswordAction, changeThresholdsAction, unlockAction } from "./actions";
 import { DiskSection, readDiskFor } from "./disk";
 import { PluginsSection, readPluginsFor } from "./plugins";
@@ -279,6 +280,8 @@ export default async function SettingsPage({
       icon: "lock",
     });
   const company: SettingsLink[] = [];
+  if (person && (await catalogTaxReadiness(person)) !== "denied")
+    company.push({ href: "/vendite/tax", label: t("catalog.tax.title"), icon: "tag" });
   if (team) company.push({ href: "#team", label: t("settings.team.heading"), icon: "users" });
   if (plugins)
     company.push({

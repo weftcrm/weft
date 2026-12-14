@@ -1,0 +1,26 @@
+{
+  "schema": "tax.regime@1",
+  "purpose": "tax-regime",
+  "path": "regime.json",
+  "regime_id": "sm",
+  "mark": "unverified",
+  "currency": "EUR",
+  "rounding": "half_up",
+  "categories": [
+    {
+      "id": "ordinary",
+      "label": { "en": "Ordinary import tax", "it": "Imposta monofase ordinaria" }
+    }
+  ],
+  "rates": [
+    { "category": "ordinary", "rate_bps": 1700, "valid_from": "2011-11-22", "valid_to": null }
+  ],
+  "line_fields": ["vat_category", "vat_rate_bps"],
+  "document_fields": ["vat_mode", "legal_note"],
+  "legal_notes": [
+    {
+      "en": "Unverified. San Marino import tax (imposta monofase sulle importazioni) is not VAT. Published notices give an ordinary rate of 17% from 22 November 2011. This is not an accountant's check. The mark stays until the owner records that check.",
+      "it": "Non verificato. L'imposta monofase sulle importazioni di San Marino non è IVA. Gli avvisi pubblicati indicano l'aliquota ordinaria del 17% dal 22 novembre 2011. Non è il controllo di un commercialista. Il contrassegno resta finché il titolare non registra quel controllo."
+    }
+  ]
+}

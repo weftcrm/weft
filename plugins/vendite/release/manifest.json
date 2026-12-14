@@ -6,7 +6,9 @@
   "engines": {
     "weft": ">=0.1.0 <1.0.0"
   },
-  "requiresCapabilities": {},
+  "requiresCapabilities": {
+    "tax.regime": "^1"
+  },
   "providesCapabilities": {
     "sales.products": "1",
     "sales.deals": "1",

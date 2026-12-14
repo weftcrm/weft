@@ -469,7 +469,7 @@ describe("CC0 content holds only inert formats", () => {
   });
 
   it("accepts inert formats", async () => {
-    f.write("plugins/sales/content/data.json", '[{"a":1,"b":[true]}]\n');
+    f.write("plugins/sales/content/data.json", '{"title":"Quote"}\n');
     f.write("plugins/sales/content/texts/it.yaml", "title: Preventivo\n");
     f.write(
       "plugins/sales/content/logo.png",
@@ -1072,12 +1072,113 @@ describe("CC0 structured content has an approved shape", () => {
     }
   });
 
-  it("accepts texts and records", async () => {
+  it("accepts texts and refuses a generic records list", async () => {
     f.write("plugins/sales/content/it.yaml", "quote:\n  title: Preventivo\n  total: Totale\n");
     f.json("plugins/sales/content/samples.json", [{ name: "Sedia in faggio", price: 12000 }]);
+    const found = await f.errors();
+    expect(found.some((error) => error.includes("it.yaml"))).toBe(false);
+    expect(
+      found.some(
+        (error) =>
+          error.includes("plugins/sales/content/samples.json") &&
+          error.includes("not an approved content shape"),
+      ),
+    ).toBe(true);
+  });
+
+  it("accepts a tax regime document and refuses a document that fails its schema", async () => {
+    f.write("plugins/tax-fy/content/LICENSE", CC0_TEXT);
+    f.json("plugins/tax-fy/content/regime.json", regime({ path: "regime.json" }));
+    f.json("plugins/tax-fy/content/texts/menu.json", { title: { en: "Tax", it: "Imposta" } });
     expect(await f.errors()).toEqual([]);
   });
+
+  it("refuses a tax regime document whose path, schema, rate or code is wrong", async () => {
+    f.json("plugins/tax-fy/content/regime.json", regime({ path: "other.json" }));
+    f.json(
+      "plugins/tax-fy/content/unknown.json",
+      regime({ schema: "print.template@1", path: "unknown.json" }),
+    );
+    f.json("plugins/tax-fy/content/wide.json", regime({ path: "wide.json", rate_bps: 10001 }));
+    f.json("plugins/tax-fy/content/limit.json", regime({ path: "limit.json", rate_bps: 10000 }));
+    f.json("plugins/tax-fy/content/float.json", regime({ path: "float.json", rate_bps: 22.5 }));
+    f.write("plugins/tax-fy/content/run.js", "console.log(1)\n");
+    const found = await f.errors();
+    expect(
+      found.some(
+        (error) => error.includes("regime.json") && error.includes("content path does not match"),
+      ),
+    ).toBe(true);
+    expect(
+      found.some(
+        (error) => error.includes("unknown.json") && error.includes("unknown content schema"),
+      ),
+    ).toBe(true);
+    expect(
+      found.some(
+        (error) => error.includes("wide.json") && error.includes("rate_bps is out of range"),
+      ),
+    ).toBe(true);
+    expect(found.some((error) => error.includes("limit.json"))).toBe(false);
+    expect(
+      found.some(
+        (error) => error.includes("float.json") && error.includes("rate_bps is not an integer"),
+      ),
+    ).toBe(true);
+    expect(
+      found.some(
+        (error) => error.includes("run.js") && error.includes("not an allowed inert format"),
+      ),
+    ).toBe(true);
+  });
+
+  it("refuses a purpose document one byte past 16384 and does not refuse one at the limit for size", async () => {
+    const prefix = '{"schema":"tax.regime@1","pad":"';
+    const suffix = '"}';
+    const room = 16384 - Buffer.byteLength(prefix) - Buffer.byteLength(suffix);
+    const at = `${prefix}${"x".repeat(room)}${suffix}`;
+    const past = `${at} `;
+    expect(Buffer.byteLength(at)).toBe(16384);
+    expect(Buffer.byteLength(past)).toBe(16385);
+    f.write("plugins/tax-fy/content/at.json", at);
+    f.write("plugins/tax-fy/content/past.json", past);
+    const found = await f.errors();
+    expect(
+      found.some(
+        (error) => error.includes("past.json") && error.includes("content exceeds 16384 bytes"),
+      ),
+    ).toBe(true);
+    expect(
+      found.some(
+        (error) => error.includes("at.json") && error.includes("content exceeds 16384 bytes"),
+      ),
+    ).toBe(false);
+  });
 });
+
+function regime(overrides: { path: string; schema?: string; rate_bps?: number }) {
+  return {
+    schema: overrides.schema ?? "tax.regime@1",
+    purpose: "tax-regime",
+    path: overrides.path,
+    regime_id: "fy",
+    mark: "none",
+    currency: "EUR",
+    rounding: "half_up",
+    categories: [{ id: "ordinary", label: { en: "Ordinary", it: "Ordinaria" } }],
+    rates: [
+      {
+        category: "ordinary",
+        rate_bps: overrides.rate_bps ?? 1000,
+        valid_from: "2020-01-01",
+        valid_to: null,
+      },
+    ],
+    line_fields: ["vat_category"],
+    document_fields: ["legal_note"],
+    legal_notes: [{ en: "Fixture only.", it: "Solo un esempio." }],
+  };
+}
 
 describe("no stylesheet files in MIT paths until S02", () => {
   const BAN =

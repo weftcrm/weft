@@ -45,6 +45,7 @@ const SHIPPED = [
   "0037_plugin_integrity",
   "0038_vendite_settings",
   "0039_plugin_install_barrier",
+  "0040_catalog_tax",
 ];
 
 const databases: TestDatabase[] = [];

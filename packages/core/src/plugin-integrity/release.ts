@@ -13,13 +13,33 @@ export const OFFICIAL_RELEASE = [
     }
   },
   {
+    "id": "com.weft.tax-it",
+    "publisher": "weft",
+    "version": "0.1.0",
+    "folder": "tax-it",
+    "digest": "1904f919d2bac076b44b85c59042fbb63749d040d60a1666bcf4a36ac27c06c8",
+    "files": {
+      "manifest.json": "695847ad64d386453146b6f492dcd1c72f240f26140a96a1a7ca42c37cb9fe61"
+    }
+  },
+  {
+    "id": "com.weft.tax-sm",
+    "publisher": "weft",
+    "version": "0.1.0",
+    "folder": "tax-sm",
+    "digest": "1061c201d894f580f966b814811f2f4cac124859fed5f1ca459a4ee68c74c17f",
+    "files": {
+      "manifest.json": "2c474d9f8c98938941e8a84fdb77c71c1442306e200a054c50355e20daba96cf"
+    }
+  },
+  {
     "id": "com.weft.vendite",
     "publisher": "weft",
     "version": "0.1.0",
     "folder": "vendite",
-    "digest": "9790db13ad3baeef81d2b98f361cf4438ad3a0c5510776dd0bfa4e54124c95a2",
+    "digest": "c944ad4250f529e662f3477d73f22172dc4e0e3d458a8710b76686f25812bd6b",
     "files": {
-      "manifest.json": "178465fd19db4f3643766b5b0bd90feca3196ab5bbe3272aa2281c0134e394df",
+      "manifest.json": "cf9a9bf85724f1e82dea44918e26ece18fd70f1db58aa47c4e0e9e668a7ea2f1",
       "plugin.mjs": "8fc220975786d186eb65db3ea55e702847baf49e8c79beb3517e986a97e8d810"
     }
   }

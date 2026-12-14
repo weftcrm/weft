@@ -73,6 +73,7 @@ beforeAll(async () => {
   if (role === undefined) throw new Error("Missing ready Sales role");
   await setPersonRoles(business, company, owner, personId, [role.id]);
   sales = await actor(personId);
+  await installOfficialPlugin(business, company, owner, "com.weft.tax-it");
   await admin.query("drop index weft.companies_one_company");
 });
 
@@ -108,11 +109,14 @@ it("installs Vendite once, leaves it disabled when the barrier refuses, and keep
   expect(second).toEqual({ answer: "unchanged", menu: false });
   expect(await gateValue()).toBe("barrier_report_missing");
   const listed = await listPlugins(business, company, owner);
-  expect(listed).toEqual([expect.objectContaining({ plugin_id: VENDITE_ID, state: "disabled" })]);
+  expect(listed).toEqual([
+    expect.objectContaining({ plugin_id: "com.weft.tax-it", state: "enabled" }),
+    expect.objectContaining({ plugin_id: VENDITE_ID, state: "disabled" }),
+  ]);
   expect(await facts()).toEqual(
     expect.arrayContaining(["core.plugin.installed", "core.plugin.disabled"]),
   );
-  expect((await facts()).filter((id) => id === "core.plugin.installed")).toHaveLength(1);
+  expect((await facts()).filter((id) => id === "core.plugin.installed")).toHaveLength(2);
 
   vi.mocked(gate.targetBarrierStatus).mockResolvedValue("barrier_ready");
   const opened = await ensureVendite(business, company, owner);
@@ -221,6 +225,7 @@ async function freshOwner(name: string, email: string, companyName: string) {
   );
   const code = await issueInstallCode(runtime, id);
   const person = await actor(await createOwner(runtime, id, { code, name, email }, hash));
+  await installOfficialPlugin(business, id, person, "com.weft.tax-it");
   return { id, person };
 }
 
@@ -302,7 +307,11 @@ it("overlapping ensureVendite calls under a refusing barrier record only the ins
     expect(first.menu).toBe(false);
     expect(second.menu).toBe(false);
     expect(await venditeState(id, person)).toBe("disabled");
-    expect(await facts(id)).toEqual(["core.plugin.disabled", "core.plugin.installed"]);
+    expect(await facts(id)).toEqual([
+      "core.plugin.installed",
+      "core.plugin.disabled",
+      "core.plugin.installed",
+    ]);
   } finally {
     vi.mocked(gate.targetBarrierStatus).mockRestore();
     await holder.query("rollback").catch(() => undefined);
