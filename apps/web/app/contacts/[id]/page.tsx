@@ -2,7 +2,7 @@
 // The page of one contact (slices S14 to S16): its details, its status with
 // the form to change it and the history of its changes (who, when), its email
 // addresses and phone numbers, its notes, newest first, with the form to add
-// one when the person's roles allow it, its files with the form to attach one
+// one when the person's roles allow it, its deals, its files with the form to attach one
 // and the link to download it, its possible duplicates with the form
 // to merge one into it and the merges into it with the form to undo one, and
 // the place where plugins add their tabs (CONTACT_SLOTS of @weft/core).
@@ -30,12 +30,17 @@ import {
   type ContactStatus,
   contactRelationCursor,
   contactRelationSearch,
+  type Deal,
+  type DealStage,
+  listDealStages,
+  listDeals,
 } from "@weft/core";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { requestLocale } from "../../../i18n/request";
 import { type Translate, translator } from "../../../i18n/translate";
 import { SIGN_OUT_PATH } from "../../../lib/access";
+import { instanceCompanyId } from "../../../lib/company";
 import { badgeClass, statusName, statusOptions } from "../../../lib/contact-statuses";
 import {
   CONTACT_DONE,
@@ -47,6 +52,7 @@ import {
   hiddenDuplicateLine,
   seenDuplicateLabel,
 } from "../../../lib/contacts";
+import { businessPool } from "../../../lib/database";
 import { errorKey } from "../../../lib/forms";
 import { historyFor } from "../../../lib/history";
 import { Avatar } from "../../../ui/avatar";
@@ -59,6 +65,7 @@ import { Room } from "../../../ui/room";
 import { Submit } from "../../../ui/submit";
 import { changePhoneAction } from "../../history/actions";
 import { HistorySection } from "../../history/section";
+import { ContactDeals } from "../../vendite/deals/section";
 import {
   createFileLinkAction,
   mergeAction,
@@ -708,6 +715,15 @@ export default async function ContactPage({
   // first bounded page, reusing the same read on an ordinary visit.
   const relationPage = readContactRelationsFor(person, contact.id, relatedSearch, relationAfter);
   const activityPage = readContactActivitiesFor(person, contact.id, activityAfter, peoplePrefix);
+  const pool = businessPool();
+  const companyId = instanceCompanyId();
+  const dealRead: Promise<readonly [readonly Deal[], readonly DealStage[]]> =
+    pool === undefined || companyId === undefined
+      ? Promise.resolve([[] as readonly Deal[], [] as readonly DealStage[]])
+      : Promise.all([
+          listDeals(pool, companyId, person, contact.id),
+          listDealStages(pool, companyId, person),
+        ]);
   const [
     status,
     duplicates,
@@ -719,6 +735,7 @@ export default async function ContactPage({
     neighbours,
     firstRelations,
     firstActivities,
+    loadedDeals,
   ] = await Promise.all([
     readContactStatusFor(person, contact.id),
     readContactDuplicatesFor(person, contact.id),
@@ -730,7 +747,9 @@ export default async function ContactPage({
     readNeighbours(person, contact.id, query.from),
     relationAfter ? readContactRelationsFor(person, contact.id, "", null) : relationPage,
     activityAfter ? readContactActivitiesFor(person, contact.id, null, "") : activityPage,
+    dealRead,
   ]);
+  const [deals, stages] = loadedDeals;
   // With the time zone of the server beside it, as elsewhere in the app.
   const time = new Intl.DateTimeFormat(locale, {
     year: "numeric",
@@ -876,6 +895,20 @@ export default async function ContactPage({
         />
       ),
     });
+  panels.push({
+    id: "deals",
+    name: t("contacts.deals"),
+    count: String(deals.length),
+    content: (
+      <ContactDeals
+        t={t}
+        contactId={contact.id}
+        deals={deals}
+        stages={stages}
+        notice={query.deal}
+      />
+    ),
+  });
   if (history)
     panels.push({
       id: "record-history",
@@ -910,7 +943,9 @@ export default async function ContactPage({
             ? "relations"
             : query.historyAfter || query.historyAnswer
               ? "record-history"
-              : "overview";
+              : query.deal
+                ? "deals"
+                : "overview";
   const initial = panels.find((panel) => panel.id === selected)?.id ?? "overview";
   return (
     <Room

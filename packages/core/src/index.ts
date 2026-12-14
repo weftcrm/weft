@@ -623,6 +623,22 @@ export {
   setContactCustomValue,
 } from "./contact-custom.ts";
 export {
+  createDeal,
+  createDealStage,
+  type Deal,
+  DealDeniedError,
+  DealInputError,
+  type DealMove,
+  type DealStage,
+  type DealStageType,
+  listDealStages,
+  listDeals,
+  managesDealStages,
+  moveDeal,
+  moveDealStage,
+  renameDealStage,
+} from "./deals.ts";
+export {
   type ActorHistory,
   AUDIT_REASON_LIMIT,
   changeContactPhone,

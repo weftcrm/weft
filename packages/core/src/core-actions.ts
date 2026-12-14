@@ -58,6 +58,7 @@ import type {
   StatusMoveOutput,
 } from "./contact-statuses.ts";
 import type { ContactCreation, NoteInput } from "./contacts.ts";
+import { DEAL_ACTIONS } from "./deal-actions.ts";
 import type { MergedContact, MergeInput } from "./duplicates.ts";
 import { FILE_ACTIONS } from "./files-actions.ts";
 import type { ActorHistory } from "./history.ts";
@@ -1732,6 +1733,7 @@ const CORE = createActionRegistry([
   },
   ...APPEARANCE_ACTIONS,
   ...CATALOG_ACTIONS,
+  ...DEAL_ACTIONS,
 ]);
 
 /** A wrong password at sign-in, counted against the account (lockout.ts). */
