@@ -92,10 +92,10 @@ export function Timeline({
     email: t("contacts.field.email"),
   };
   return (
-    <section className="timeline" aria-labelledby="timeline-heading">
+    <section className="contact-feed" aria-labelledby="timeline-heading">
       <div className="record-heading">
         <h2 id="timeline-heading">{t("agenda.list")}</h2>
-        <fieldset className="timeline__filters" aria-label={t("contacts.timeline.group")}>
+        <fieldset className="contact-feed__filters" aria-label={t("contacts.timeline.group")}>
           {(["all", "call", "note", "email"] as const).map((key) => (
             <button
               type="button"

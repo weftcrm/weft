@@ -211,12 +211,12 @@ export function ActivityFeed({
       at: date.valueOf(),
       content: (
         <>
-          <span className="timeline__icon">
+          <span className="contact-feed__icon">
             <Icon name={icon} size={15} />
           </span>
-          <div className="timeline__entry">
-            <div className="timeline__title">{title}</div>
-            <span className="timeline__meta">
+          <div className="contact-feed__entry">
+            <div className="contact-feed__title">{title}</div>
+            <span className="contact-feed__meta">
               {author ? <>{author} · </> : null}
               {when.time}
             </span>

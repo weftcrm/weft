@@ -1123,7 +1123,7 @@ test.describe("contacts in a real browser", () => {
       "href",
       "mailto:anna@example.test",
     );
-    await expect(page.locator(".timeline").getByText("Ancora nessuna nota.")).toBeVisible();
+    await expect(page.locator(".contact-feed").getByText("Ancora nessuna nota.")).toBeVisible();
     await expect(page.getByRole("tab", { name: "Panoramica" })).toHaveAttribute(
       "aria-selected",
       "true",
@@ -1407,7 +1407,7 @@ test.describe("contacts in a real browser", () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(page.getByRole("heading", { level: 1, name: "Anna" })).toBeVisible();
     const email = page.getByRole("link", { name: "anna@example.test" });
-    const notes = page.locator(".timeline").getByText("Ha chiesto un preventivo.");
+    const notes = page.locator(".contact-feed").getByText("Ha chiesto un preventivo.");
     await expect(email).toBeVisible();
     await expect(notes).toBeVisible();
     const emailBox = await email.boundingBox();
@@ -1416,9 +1416,11 @@ test.describe("contacts in a real browser", () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
       390,
     );
-    await expect(page.locator(".timeline").getByText("Ha chiesto un preventivo.")).toBeVisible();
+    await expect(
+      page.locator(".contact-feed").getByText("Ha chiesto un preventivo."),
+    ).toBeVisible();
     await expectAccessible(page, "contact overview on a phone");
-    const feed = page.locator(".timeline");
+    const feed = page.locator(".contact-feed");
     await feed.getByRole("button", { name: "Email" }).click();
     await expect(feed.getByText("Ha chiesto un preventivo.")).toHaveCount(0);
     await feed.getByRole("button", { name: "Note" }).click();
@@ -1510,7 +1512,7 @@ test.describe("contacts in a real browser", () => {
       "[Email] Confermato il nuovo orario.",
     );
     await overview.click();
-    const timeline = page.locator(".timeline");
+    const timeline = page.locator(".contact-feed");
     await timeline.getByRole("button", { name: "Email" }).click();
     await expect(timeline.locator("li")).toHaveCount(1);
     await expect(timeline.getByText("Confermato il nuovo orario.")).toBeVisible();

@@ -14,11 +14,11 @@
 .record-missing,
 .related-contacts li,
 .related-contacts h2 a,
-.timeline__title,
+.contact-feed__title,
 .note-composer__tools,
 .note-composer__tools button,
 .note-composer fieldset,
-.timeline__filters {
+.contact-feed__filters {
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -41,13 +41,13 @@
 }
 .record-breadcrumb > a,
 .related-contacts a,
-.timeline a {
+.contact-feed a {
   text-decoration: none;
   color: inherit;
 }
 .record-breadcrumb > a:hover,
 .related-contacts a:hover,
-.timeline a:hover,
+.contact-feed a:hover,
 .channel a:hover {
   text-decoration: underline;
 }
@@ -113,7 +113,7 @@
 .record-trigger,
 .record-dialog__close,
 .note-composer fieldset button,
-.timeline__filters button {
+.contact-feed__filters button {
   background: transparent;
   font: inherit;
   color: inherit;
@@ -266,8 +266,8 @@
 }
 .record-heading,
 .upcoming__assignee,
-.timeline__meta,
-.timeline__entry p,
+.contact-feed__meta,
+.contact-feed__entry p,
 .related-contacts li > span:last-child,
 .contact__work .room__text {
   color: var(--text-secondary);
@@ -290,7 +290,7 @@
   color: var(--text-secondary);
 }
 .upcoming ul,
-.timeline ol,
+.contact-feed ol,
 .related-contacts ul {
   list-style: none;
   margin: 0;
@@ -327,7 +327,7 @@
   flex: 1;
 }
 .upcoming__title strong,
-.timeline__title {
+.contact-feed__title {
   font-weight: var(--type-body-strong-weight);
 }
 .upcoming__due {
@@ -411,7 +411,7 @@
   color: var(--text-secondary);
 }
 .note-composer fieldset,
-.timeline__filters {
+.contact-feed__filters {
   min-width: 0;
   padding: 0;
   margin: 0;
@@ -420,7 +420,7 @@
   flex-wrap: wrap;
 }
 .note-composer fieldset button,
-.timeline__filters button {
+.contact-feed__filters button {
   padding: 5px 8px;
   line-height: var(--type-small-line);
   border-radius: var(--radius-sm);
@@ -443,35 +443,35 @@
 }
 .note-composer fieldset button:hover,
 .note-composer .submit:hover,
-.timeline__filters button:hover {
+.contact-feed__filters button:hover {
   color: var(--accent-text);
 }
-.timeline__filters {
+.contact-feed__filters {
   background: var(--bg-subtle);
   padding: 2px;
   gap: 0;
   border-radius: var(--radius-sm);
 }
-.timeline__filters button {
+.contact-feed__filters button {
   padding: 4px 11px;
   border-radius: var(--radius-xs);
 }
-.timeline__filters button[aria-pressed="true"] {
+.contact-feed__filters button[aria-pressed="true"] {
   color: var(--text-primary);
   background: var(--bg-raised);
   box-shadow: 0 1px 3px var(--line-strong);
   font-weight: var(--type-body-strong-weight);
 }
-.timeline .record-heading {
+.contact-feed .record-heading {
   margin-bottom: var(--space-4);
 }
-.timeline li {
+.contact-feed li {
   display: flex;
   align-items: start;
   gap: var(--space-3);
   min-width: 0;
 }
-.timeline__icon {
+.contact-feed__icon {
   flex: none;
   display: grid;
   place-items: center;
@@ -481,7 +481,7 @@
   background: var(--bg-subtle);
   color: var(--text-secondary);
 }
-.timeline__entry {
+.contact-feed__entry {
   display: flex;
   align-items: baseline;
   gap: 4px 10px;
@@ -489,19 +489,19 @@
   flex: 1;
   min-width: 0;
 }
-.timeline__title {
+.contact-feed__title {
   flex-wrap: wrap;
   min-height: 20px;
   min-width: 0;
 }
-.timeline__entry p {
+.contact-feed__entry p {
   margin: 0;
   flex-basis: 100%;
   white-space: pre-line;
   font-size: var(--type-body-size);
   line-height: var(--type-body-line);
 }
-.timeline__meta {
+.contact-feed__meta {
   margin-left: auto;
 }
 #contact-plugins {
@@ -727,7 +727,7 @@
   .room--record .room__identity {
     flex-basis: 11rem;
   }
-  .timeline__meta {
+  .contact-feed__meta {
     margin-left: 0;
   }
 }
@@ -969,14 +969,14 @@
   .note-composer .keys {
     display: none;
   }
-  .timeline__entry {
+  .contact-feed__entry {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
   }
-  .timeline__meta {
+  .contact-feed__meta {
     order: 1;
   }
-  .timeline__filters button {
+  .contact-feed__filters button {
     padding-inline: 8px;
   }
   #contact-plugins {
