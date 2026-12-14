@@ -4154,7 +4154,9 @@ test("Giulia wins one deal on the board and Anna becomes a customer once", async
       .locator("article[data-deal]", { hasText: "Sedia in faggio" })
       .getByRole("link", { name: "Sedia in faggio" })
       .click();
-    await expect(page.getByText("Cliente", { exact: true })).toBeVisible();
+    await expectAt(page, CONTACT_PAGE);
+    // The status dialog and the timeline also say Cliente. The header badge is the one on the page.
+    await expect(page.locator("#open-status .badge")).toHaveText("Cliente");
   } finally {
     await context.close();
   }
