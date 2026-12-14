@@ -860,8 +860,9 @@ create function weft.tax_pack_code_refusal(p_manifest jsonb) returns text
   $$;
 revoke all on function weft.tax_pack_code_refusal(jsonb) from public;
 
+-- Volatile: it calls tax_provider_present, which reads the session.
 create function weft.tax_capability_refusal(p_manifest jsonb) returns text
-  language plpgsql stable security definer set search_path = ''
+  language plpgsql volatile security definer set search_path = ''
   as $$
   declare
     needed text;

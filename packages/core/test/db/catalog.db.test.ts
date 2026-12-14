@@ -423,6 +423,13 @@ it("tax provider presence requires a company and an open session", async () => {
   await expect(
     withCompany(business, id, (client) => client.query("select weft.tax_provider_present()")),
   ).rejects.toMatchObject({ code: "42501" });
+  const volatility = await business.query<{ provolatile: string }>(
+    `select p.provolatile
+       from pg_catalog.pg_proc p
+       join pg_catalog.pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'weft' and p.proname = 'tax_capability_refusal'`,
+  );
+  expect(volatility.rows.map((row) => row.provolatile)).toEqual(["v"]);
 });
 
 it("one company cannot read another company's catalog rows", async () => {

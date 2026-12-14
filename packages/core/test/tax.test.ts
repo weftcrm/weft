@@ -137,10 +137,34 @@ it("no regime document lives outside the tax packs", () => {
       categories: { id: string }[];
       rates: { rate_bps: number }[];
     };
+    // Two-letter regime ids (it, sm, and a fixture such as fy) are also locale
+    // codes. A scan of those two letters would match ordinary copy, so they
+    // stay unscanned. A longer id is still a country token.
     if (document.regime_id.length > 2) regimes.add(document.regime_id);
     for (const category of document.categories) categories.add(category.id);
     for (const rate of document.rates) rates.add(String(rate.rate_bps));
   }
+  // Official pack ids are named once, in the release registry.
+  const registry = "packages/core/src/plugin-integrity/release.ts";
+  const codeExt = new Set([".ts", ".tsx", ".js", ".mjs", ".cjs", ".sql", ".css", ".json"]);
+  const literal = new RegExp(
+    [...rates]
+      .flatMap((bps) => {
+        const basis = Number(bps);
+        // 400, 500 and 1000 collide with ordinary constants, and 4%, 5% and
+        // 10% with ordinary proportions. The "rate_bps" scan still catches
+        // those rates. 1700, 2100 and 2200 are the country rates.
+        if (basis < 1700) return [];
+        const percent = basis / 100;
+        const fraction = (basis / 10000).toFixed(2);
+        return [
+          `(?<![0-9A-Fa-fx{#])${basis}(?![0-9])`,
+          `(?<![0-9.])${fraction.replace(".", String.raw`\.`)}(?![0-9])`,
+          `(?<![0-9])${percent}%`,
+        ];
+      })
+      .join("|"),
+  );
   const walk = (folder: string) => {
     for (const entry of readdirSync(folder)) {
       if (skip.has(entry)) continue;
@@ -157,6 +181,7 @@ it("no regime document lives outside the tax packs", () => {
       if (rel.startsWith("plugins/tax-")) continue;
       if (rel.split("/").includes("test")) continue;
       const text = readFileSync(path, "utf8");
+      if (rel !== registry && text.includes("com.weft.tax-")) hits.push(`${rel}: com.weft.tax-`);
       for (const id of categories) {
         if (text.includes(`"${id}"`)) hits.push(`${rel}: ${id}`);
       }
@@ -168,6 +193,9 @@ it("no regime document lives outside the tax packs", () => {
           hits.push(`${rel}: ${bps}`);
         }
       }
+      const ext = entry.includes(".") ? entry.slice(entry.lastIndexOf(".")) : "";
+      // A plan sentence may name the demo rate. A code literal may not.
+      if (codeExt.has(ext) && literal.test(text)) hits.push(`${rel}: rate literal`);
     }
   };
   walk(root);

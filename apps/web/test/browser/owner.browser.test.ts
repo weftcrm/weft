@@ -3738,3 +3738,56 @@ test("shows the tax demo, the unverified mark and keyboard access at 390 px", as
     await context.close();
   }
 });
+
+test("denies tax and price lists to a warehouse person and hides the settings link", async ({
+  browser,
+  baseURL,
+}) => {
+  test.setTimeout(120_000);
+  const context = await ownerContext(browser, baseURL);
+  const password = randomBytes(16).toString("hex");
+  try {
+    const page = await context.newPage();
+    await page.goto("/settings");
+    const team = page.locator("section", { has: page.getByRole("heading", { name: "Squadra" }) });
+    await team.getByLabel("Nome", { exact: true }).fill("Nina");
+    await team.getByLabel("Email").fill("nina@bottega-esempio.example");
+    await typeQuietly(team.getByLabel("Prima password"), password);
+    await typeQuietly(team.getByLabel("Ripeti la password"), password);
+    await team.getByRole("button", { name: "Aggiungi la persona" }).click();
+    await expectAt(page, /\/settings\?done=person(#team)?$/);
+    const nina = team.locator("li[data-person]").filter({ hasText: "Nina" });
+    await expect(nina).toBeVisible();
+    await nina.getByLabel("Magazzino").check();
+    await nina.getByRole("button", { name: "Salva i ruoli" }).click();
+    await expectAt(page, /\/settings\?done=roles(#team)?$/);
+    await expect(nina.getByText("Ruoli: Magazzino")).toBeVisible();
+  } finally {
+    await context.close();
+  }
+  const warehouse = await browser.newContext({
+    baseURL: baseURL ?? ORIGIN,
+    locale: "it-IT",
+  });
+  try {
+    const page = await warehouse.newPage();
+    await signInAs(page, "nina@bottega-esempio.example", password);
+    await expectAt(page, /\/$/);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/settings");
+    const index = page.getByRole("button", { name: /Vai a un.impostazione/ });
+    await index.click();
+    await expect(index).toHaveAttribute("aria-expanded", "true");
+    await expect(page.getByRole("link", { name: "Regime fiscale", exact: true })).toHaveCount(0);
+    const tax = await page.goto("/vendite/tax");
+    expect(tax?.status()).toBe(200);
+    await expect(page.getByText("Il tuo ruolo non può farlo.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Installa" })).toHaveCount(0);
+    const lists = await page.goto("/vendite/price-lists");
+    expect(lists?.status()).toBe(200);
+    await expect(page.getByText("Il tuo ruolo non può farlo.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Aggiungi listino" })).toHaveCount(0);
+  } finally {
+    await warehouse.close();
+  }
+});
