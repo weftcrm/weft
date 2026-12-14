@@ -11,17 +11,19 @@ What you see of the contacts depends on your roles (see [Who sees what](#who-see
 
 ## The list
 
-**Contacts** lists the contacts you can see, sorted by name, and says how many it shows. It shows 200 at a time. When there are more, **Next page** shows the next 200, with the same filters, and **Back to the first page** goes back to the start. The list is a table. A row shows the name, the kind under the name, the status, the email or phone number, the site and the assignee, where those fields are visible, and an eye to preview the row. When your role can change a status, the row also has a checkbox. Select the name or use **J** and **K** followed by **Enter** to open it. To find a contact from another page, open the [command bar](/docs/accounts/appearance) and type `@` followed by your search.
+**Contacts** shows how many contacts you can see. The table shows up to 15 at a time. Choose **Name A–Z** to reverse the order. The arrows at the foot of the table keep the same filters and order as you move between pages.
 
-Saved views sit above the filters: **All**, **Mine**, **To call back** and **Customers**. **Mine** is the contacts assigned to you. **To call back** is the ready status In contact. **Customers** is the ready status Customer. A view only narrows filters the list already has. It does not add a column, a count, or a saved layout of your own. Open value and deals are not on this list.
+Choose a saved view above the search field. Each count covers the contacts visible to you across all pages. **All** includes every visible contact. **Mine** limits the list to your assignments. **To call back** uses the ready status **In contact**, and **Customers** uses **Customer**. You can narrow a view further with search and filters.
 
-When your role can change a status, select one or more rows on the page, choose the new status, confirm, and choose **Change the status**. Weft changes each selected contact only when your role reaches it. A contact you cannot change is left as it is. Assigning a different owner and deleting a contact are not available from the list.
+Each row shows initials, a name, a coloured status badge, an email address or phone number, a site and an assignee where your roles allow them. Choose a name to open the contact. From the keyboard, use **J** and **K** to move between rows and **Enter** to open one. Press **?** for shortcuts. To find a contact from another page, open the [command bar](/docs/accounts/appearance) and type `@` followed by your search.
 
-On a narrow screen the same table stacks into cards. The column names stay available to a screen reader.
+If you can change statuses, use the row checkboxes or press **X** on a focused row. The heading checkbox selects this page. In the floating bar, choose **Change status** or press **S**. Choose the new status, check the confirmation box and choose **Change the status**. Weft checks your permission on each contact and leaves any contact you cannot change as it is. **Esc** closes the dialog. With the dialog closed, **Esc** clears the selection.
+
+On a phone, the list uses compact rows. Tap the initials to select a contact when you have permission. Tap the name to open it. The **+** button adds a contact.
 
 Choose the eye beside a name or press **Space** on a focused contact to preview it without leaving the list. Use the arrows in the preview or press **J** and **K** to move through this page of results. Choose **Open contact** to see the record or press **Esc** to return to the row you reached. The preview uses only the contact fields available to you in the list. It works on Home too. Home keeps a short list, not this table.
 
-Press **/** to focus Search. On a phone, **Filters** reveals the other choices. They open automatically when one is in use.
+Press **/** to focus Search. Choose **Filter** or press **F** to open the filter menu. Apply your choices to see them beside the search field. Choose the × on a filter to remove it.
 
 The filters are:
 
@@ -36,7 +38,7 @@ A filter looks only at what you can see. When your roles do not let you read a c
 
 ## Adding a contact
 
-**Add a contact** is on the list when your roles let you add contacts at some site. The form asks for:
+Choose **New contact** or press **N** on the list when your role lets you add contacts at a site. The form asks for the following details.
 
 - whether it is a **person** or a **company**;
 - the **name**: one line, up to 200 characters;
@@ -56,11 +58,19 @@ When Weft has reached its disk cap, it refuses a new contact or a new note and s
 
 ## A contact's page
 
-**Write a note** and **Plan** take you directly to their forms when your role allows them. When you can read the status, the email or the phone, those also appear beside the name: the status as its badge, and **Email** and **Phone** as links that do not repeat the address as their name. Use the links below the name to jump to notes, activities, relations, files, history or plugin tabs. On a wide screen the notes and activities are on the left, and the email, phone and details are on the right. On a phone, email and phone links come before the note form and activities. There is no deals panel.
+**Overview** opens first. The breadcrumb takes you back to your list. The position and arrows beside it follow its search, filters and order. **K** opens the previous contact and **J** the next one.
+
+The header shows the available actions. **Call** (**C**) opens your phone app. **Email** (**M**) starts a message in your mail app. **Activities** (**T**) opens scheduling. **Note** (**N**) focuses the composer. Open the status badge to see changes. Press **S** to change the status if your role allows it.
+
+On a wide screen, **Upcoming** lists open work beside **Details** and **Relations**. Choose **Complete** on a task you can change. On a phone, upcoming work and the contact channels come first. Choose **Edit** beside **Details** or press **E** to update a phone number when you have permission.
+
+Use **Note**, **Call** or **Email** in the composer, then choose **save** or press **Ctrl Enter** or **⌘ Enter**. Logging a call or email adds a labelled note. It never dials a number or sends a message. The label counts towards the note limit. Filter the activity timeline by **All**, **Calls**, **Notes** or **Email**.
+
+Choose **Activities**, **Notes**, **Files**, **Relations** or **History** to work in that panel. With a tab focused, use Left and Right to switch panels or Home and End to jump to the first or last tab. Use **More actions** to reach plugin views.
 
 ![A contact on a phone, with shortcuts to write a note and plan an activity](../images/contact-phone.png)
 
-A contact's page shows:
+Your roles determine which details and actions you can see.
 
 - **Details**: the kind, the source, the site, who it is assigned to, the address, who added it and when.
 - **Status**: the contact's status, in its colour. When your roles let you change it, a list and **Change the status** set another one. Below, the **history** lists each change, newest first: from which status to which, who made it and when (see [The status of a contact](#the-status-of-a-contact)).
@@ -81,9 +91,9 @@ Every contact has one **status**. A new contact starts at the first status of ty
 
 Every company starts with these four statuses, in this order: **New** (open, blue), **In contact** (open, teal), **Customer** (customer, green) and **Lost** (lost, gray). Their names follow the language of the interface (**Nuovo**, **In contatto**, **Cliente**, **Perso** in Italian) until the owner gives one a name of the company's own.
 
-To change a contact's status, open its page, choose the new status under **Status** and press **Change the status**. Weft records the change in the contact's history, with your name and the time, and in the action log, in your name (`core.contact.status_changed`). Choosing the status the contact has already changes nothing and records nothing. You can change the status of a contact only when your roles let you change that contact, and also let you see its status: the same contacts, at the same sites, as for its notes (see [Who sees what](#who-sees-what)). A contact you cannot see is refused exactly as one that does not exist. When two people change the same contact's status at the same moment, Weft makes one change after the other, and the history lists them in that order.
+To change a contact's status, open its page, select the status badge, choose the new status and press **Change the status**. Weft records the change in the contact's history, with your name and the time, and in the action log, in your name (`core.contact.status_changed`). Choosing the status the contact has already changes nothing and records nothing. You can change the status of a contact only when your roles let you change that contact, and also let you see its status: the same contacts, at the same sites, as for its notes (see [Who sees what](#who-sees-what)). A contact you cannot see is refused exactly as one that does not exist. When two people change the same contact's status at the same moment, Weft makes one change after the other, and the history lists them in that order.
 
-For example, at Bottega Esempio, with the interface in Italian, Giulia opens Anna's page, chooses **In contatto** and presses **Cambia lo stato**. Anna's status shows **In contatto**, and the history reads "Da Nuovo a In contatto, Giulia" with the time. Luca, at Torino, cannot see Anna and cannot change her status.
+For example, at Bottega Esempio, with the interface in Italian, Giulia opens Anna's page, selects the status badge, chooses **In contatto** and presses **Cambia lo stato**. Anna's status shows **In contatto**, and the history reads "Da Nuovo a In contatto, Giulia" with the time. Luca, at Torino, cannot see Anna and cannot change her status.
 
 ### Managing the statuses
 
@@ -188,7 +198,7 @@ In this version a contact cannot be edited in other ways, reassigned, shared or 
 
 ## Activities and tasks
 
-From a contact's **Activities** section, enter a title, choose Call or Meeting, and set a date and time. The activity appears in your **Agenda**. Choose **Assign task** to set a due date and assign the task to yourself or search for a teammate by the start of their name.
+In the **Activities** tab, choose **Schedule activity**, select Call or Meeting, enter a title and set a date and time. Use the format shown in the field. The activity appears in your **Agenda**. Choose **Assign task** to set a due date and assign the task to yourself or search for a teammate by the start of their name.
 
 Open **Agenda** and choose a weekday, use the previous and next day buttons or enter an **Agenda date** and select **Show day**. Choose **Today** to return. The timeline groups your own calls, meetings and assigned tasks by their scheduled time. Each entry links back to the contact. The time zone is shown beside the saved time. The agenda groups entries by their saved local dates and sorts each day by when they occur. **Today** uses your site time zone if your sites all share one clock. It uses the company time zone if you have no sites or your sites use different clocks.
 
@@ -200,9 +210,9 @@ On the contact, open **Manage task** to mark it complete, change its title or du
 
 ## Record history and undo
 
-Open **Record history** on a contact to see its recorded changes. An entry shows the action, its outcome, the actor's visible name and the time in the company time zone. **Older entries** opens the next page. In Settings, each status has its own **Record history** link.
+Open the **History** tab on a contact to see its recorded changes. An entry shows the action, its outcome, the actor's visible name and the time in the company time zone. **Older entries** opens the next page. In Settings, each status has its own **Record history** link.
 
-To try undo, open a contact with a phone number. Choose **Edit phone**, change the number and save. In **Record history**, find **Phone number changed** and choose **Undo**. The previous number returns. The new history entry can reverse that undo. An undo requires current read and write access and matching saved contents. Changes that no longer match receive the same refusal as a missing change. Restoring those contents can make the original undo available again.
+To try undo, open a contact with a phone number. Choose **Edit** in **Details**, change the number and save. In **History**, find **Phone number changed** and choose **Undo**. The previous number returns. The new history entry can reverse that undo. An undo requires current read and write access and matching saved contents. Changes that no longer match receive the same refusal as a missing change. Restoring those contents can make the original undo available again.
 
 After undoing a merge, changing either contact's current status prevents reapplying that merge from history. Restoring the status makes that undo available again if the other saved contents still match.
 
