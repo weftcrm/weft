@@ -3701,7 +3701,7 @@ test("shows the tax demo, the unverified mark and keyboard access at 390 px", as
       .click();
     await expectAt(page, /\/vendite\/tax\?code=installed$/);
     await expect(page.getByText("Non verificato")).toBeVisible();
-    await expectVisibleFocus(page);
+    await expectVisibleFocus(page, "tax at 390 px");
     await page.goto("/vendite/products");
     await page.getByLabel("Nome del prodotto").fill("Sedia in faggio");
     await page.getByRole("button", { name: "Aggiungi prodotto" }).click();

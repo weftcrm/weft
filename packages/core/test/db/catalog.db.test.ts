@@ -359,7 +359,7 @@ it("a tax pack that declares an action is refused at install and in the database
   );
   expect(notes.rows[0]?.answer).toBe("installed");
   const plugins = await listPlugins(business, id, person);
-  expect(plugins.map((plugin) => plugin.plugin_id).sort()).toEqual(["com.example.notes"]);
+  expect(plugins?.map((plugin) => plugin.plugin_id).sort()).toEqual(["com.example.notes"]);
 });
 
 it("an official tax pack that ships plugin.mjs is refused", async () => {
