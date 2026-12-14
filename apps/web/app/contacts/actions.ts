@@ -128,6 +128,12 @@ const REFUSAL_PARAMETER = {
   files: "fileError",
 } as const;
 
+/** Keep the list context across a quick action, never an arbitrary return URL. */
+function listContext(form: FormData | undefined): string {
+  const from = form ? contactListReturn(text(form, "return")) : CONTACTS_PATH;
+  return from === CONTACTS_PATH ? "" : `&from=${encodeURIComponent(from)}`;
+}
+
 /**
  * Back to the page of `contact`, at the section of the form: the notes answer
  * a refusal with "error", the status with "status", a merge or its undo with
@@ -137,12 +143,12 @@ const backToContact = (
   contact: string,
   answer: { done: ContactDone } | { error: ContactError },
   section: keyof typeof REFUSAL_PARAMETER = "notes",
-): never =>
-  redirect(
-    "done" in answer
-      ? `${contactPath(contact)}?done=${answer.done}#${section}`
-      : `${contactPath(contact)}?${REFUSAL_PARAMETER[section]}=${answer.error}#${section}`,
-  );
+  form?: FormData,
+): never => {
+  const result =
+    "done" in answer ? `done=${answer.done}` : `${REFUSAL_PARAMETER[section]}=${answer.error}`;
+  redirect(`${contactPath(contact)}?${result}${listContext(form)}#${section}`);
+};
 
 /** Adds a contact, assigned to the person who sends the form; then opens its page. */
 export async function createContactAction(form: FormData): Promise<void> {
@@ -167,16 +173,16 @@ export async function addNoteAction(form: FormData): Promise<void> {
   const contact = readNoteContact(form);
   // A form that names no contact has no page to go back to.
   if (contact === undefined) return redirect(CONTACTS_PATH);
-  if (who === undefined) return backToContact(contact, { error: "unavailable" });
+  if (who === undefined) return backToContact(contact, { error: "unavailable" }, "notes", form);
   const read = readNoteForm(form);
-  if (!read.ok) return backToContact(contact, { error: read.error });
+  if (!read.ok) return backToContact(contact, { error: read.error }, "notes", form);
   let error: ContactError | undefined;
   try {
     await addContactNote(who.pool, who.companyId, who.actor, contact, read.value.body);
   } catch (caught) {
     error = refusal(caught);
   }
-  return backToContact(contact, error === undefined ? { done: "noted" } : { error });
+  return backToContact(contact, error === undefined ? { done: "noted" } : { error }, "notes", form);
 }
 
 /**
@@ -190,15 +196,20 @@ export async function setStatusAction(form: FormData): Promise<void> {
   // A form that names no contact has no page to go back to.
   if (contact === undefined) return redirect(CONTACTS_PATH);
   const read = readStatusForm(form);
-  if (who === undefined) return backToContact(contact, { error: "unavailable" }, "status");
-  if (!read.ok) return backToContact(contact, { error: read.error }, "status");
+  if (who === undefined) return backToContact(contact, { error: "unavailable" }, "status", form);
+  if (!read.ok) return backToContact(contact, { error: read.error }, "status", form);
   let error: ContactError | undefined;
   try {
     await setContactStatus(who.pool, who.companyId, who.actor, contact, read.value.status);
   } catch (caught) {
     error = refusal(caught);
   }
-  return backToContact(contact, error === undefined ? { done: "status" } : { error }, "status");
+  return backToContact(
+    contact,
+    error === undefined ? { done: "status" } : { error },
+    "status",
+    form,
+  );
 }
 
 const text = (form: FormData, name: string) => {
@@ -362,7 +373,8 @@ export async function changeTaskAction(form: FormData): Promise<void> {
   const who = await caller();
   const contact = readNoteContact(form);
   if (contact === undefined) return redirect(CONTACTS_PATH);
-  const back = (answer: string): never => redirect(`${contactPath(contact)}?${answer}#activities`);
+  const back = (answer: string): never =>
+    redirect(`${contactPath(contact)}?${answer}${listContext(form)}#activities`);
   if (who === undefined) return back("activity=unavailable");
   let revision: string;
   try {

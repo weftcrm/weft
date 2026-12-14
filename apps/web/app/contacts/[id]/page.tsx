@@ -322,12 +322,14 @@ function StatusBadge({ t, status }: { t: Translate; status: ContactStatus | unde
 function Status({
   t,
   contactId,
+  back,
   part,
   time,
   query,
 }: {
   t: Translate;
   contactId: string;
+  back: string;
   part: ContactStatusPart;
   time: Intl.DateTimeFormat;
   query: Query;
@@ -363,6 +365,7 @@ function Status({
       {view.canSet ? (
         <form className="form form--inline" action={setStatusAction} data-quick-submit="">
           <input type="hidden" name="contact" value={contactId} />
+          <input type="hidden" name="return" value={back} />
           <Select
             name="status"
             label={t("contacts.status.new")}
@@ -745,6 +748,7 @@ export default async function ContactPage({
   const phone = contact.channels.find((channel) => channel.kind === "phone");
   const editable = !!(history?.canEditPhone && phone);
   const done = errorKey(CONTACT_DONE, query.done);
+  const back = neighbours?.back ?? CONTACTS_PATH;
   const now = new Date();
   const panels: RecordPanel[] = [
     {
@@ -760,9 +764,11 @@ export default async function ContactPage({
           <div className="contact" id="overview">
             <div className="contact__work">
               {firstActivities ? (
-                <Upcoming locale={locale} activities={firstActivities} now={now} />
+                <Upcoming locale={locale} activities={firstActivities} now={now} back={back} />
               ) : null}
-              {contact.canNote ? <NoteForm locale={locale} contact={contact.id} /> : null}
+              {contact.canNote ? (
+                <NoteForm locale={locale} contact={contact.id} back={back} />
+              ) : null}
               <ActivityFeed
                 locale={locale}
                 contact={contact}
@@ -939,7 +945,14 @@ export default async function ContactPage({
             show={done === "status" || query.status !== undefined}
             trigger={<StatusBadge t={t} status={headerStatus} />}
           >
-            <Status t={t} contactId={contact.id} part={status} time={time} query={query} />
+            <Status
+              t={t}
+              contactId={contact.id}
+              part={status}
+              time={time}
+              query={query}
+              back={back}
+            />
           </RecordDialog>
         ) : null
       }

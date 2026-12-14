@@ -1502,14 +1502,22 @@ test.describe("contacts in a real browser", () => {
 
     // The composer logs the message as a labelled note. The timeline
     // recognises it after a full read, independently of the editor mode.
+    await page.goto("/contacts?view=mine&sort=desc");
+    await page.getByRole("link", { name: "Caffè Esempio", exact: true }).click();
+    const loaded = page.locator('[data-slot="contact.detail.tab"] > div:not([hidden])');
+    await expect(loaded).toBeAttached();
     const overview = page.getByRole("tab", { name: "Panoramica" });
-    await overview.click();
+    await expect(overview).toHaveAttribute("aria-selected", "true");
     await page.locator(".note-composer").getByRole("button", { name: "Email" }).click();
     await expect(note).toBeFocused();
     await note.fill("Confermato il nuovo orario.");
     await note.press("ControlOrMeta+Enter");
     await expect(page.locator(".notes__body").first()).toHaveText(
       "[Email] Confermato il nuovo orario.",
+    );
+    await expect(page.getByRole("link", { name: "Torna ai contatti" })).toHaveAttribute(
+      "href",
+      /view=mine.*sort=desc/,
     );
     await overview.click();
     const timeline = page.locator(".contact-feed");
@@ -1520,9 +1528,6 @@ test.describe("contacts in a real browser", () => {
     await expect(timeline.getByText("Confermato il nuovo orario.")).toHaveCount(0);
 
     // Previous and next follow the saved view and descending order.
-    await page.goto("/contacts?view=mine&sort=desc");
-    await page.getByRole("link", { name: "Caffè Esempio", exact: true }).click();
-    const loaded = page.locator('[data-slot="contact.detail.tab"] > div:not([hidden])');
     await expect(loaded).toBeAttached();
     await expect(page.locator(".contact-pager")).toContainText("1 di 2");
     await page.keyboard.press("j");

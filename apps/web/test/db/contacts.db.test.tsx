@@ -391,6 +391,16 @@ describe("contacts on the web", () => {
     await expectEnds(addNoteAction(form({ contact: anna, body: "   " })), {
       redirect: `/contacts/${anna}?error=note#notes`,
     });
+    const back = "/contacts?q=Anna&view=mine&sort=desc";
+    as(full.giulia);
+    await expectEnds(addNoteAction(form({ contact: anna, body: " ", return: back })), {
+      redirect: `/contacts/${anna}?error=note&from=${encodeURIComponent(back)}#notes`,
+    });
+    as(full.giulia);
+    await expectEnds(
+      addNoteAction(form({ contact: anna, body: " ", return: "https://example.test/contacts" })),
+      { redirect: `/contacts/${anna}?error=note#notes` },
+    );
     const noted = await page(full.giulia, anna, { done: "noted" });
     expectHolds(noted, "The note was added.");
     expectHolds(noted, '<p class="notes__body">Asked for a quote.\nCall back on Monday.</p>');

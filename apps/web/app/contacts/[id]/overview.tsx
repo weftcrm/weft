@@ -65,10 +65,12 @@ export function Upcoming({
   locale,
   activities,
   now,
+  back,
 }: {
   locale: Locale;
   activities: ContactActivities;
   now: Date;
+  back: string;
 }) {
   const t = translator(locale);
   const open = activities.rows
@@ -125,6 +127,7 @@ export function Upcoming({
                 </div>
                 {editable && entry.revision !== undefined ? (
                   <form action={changeTaskAction} data-quick-submit="">
+                    <input type="hidden" name="return" value={back} />
                     <TaskFields
                       contact={entry.contactId}
                       task={entry.id}
@@ -158,11 +161,20 @@ export function Upcoming({
   );
 }
 
-export function NoteForm({ locale, contact }: { locale: Locale; contact: string }) {
+export function NoteForm({
+  locale,
+  contact,
+  back,
+}: {
+  locale: Locale;
+  contact: string;
+  back: string;
+}) {
   const t = translator(locale);
   return (
     <form className="note-composer" action={addNoteAction} data-quick-submit="">
       <input type="hidden" name="contact" value={contact} />
+      <input type="hidden" name="return" value={back} />
       <Composer locale={locale} limit={CONTACT_LIMITS.note}>
         <Submit
           label={t("contacts.notes.submit")}
