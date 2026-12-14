@@ -146,7 +146,6 @@ function Filters({
             {t("contacts.filter.mine")}
           </label>
         </div>
-        {values.view !== "all" ? <input type="hidden" name="view" value={values.view} /> : null}
         <button
           type="submit"
           className="button contacts__apply"
@@ -165,7 +164,14 @@ function Filters({
   );
 }
 
-const LIST_ERRORS = ["denied", "failed", "unavailable", "status"] as const;
+const LIST_ERRORS = [
+  "denied",
+  "failed",
+  "unavailable",
+  "status",
+  "disk_full",
+  "disk_stale",
+] as const;
 
 function oneQuery(value: string | string[] | undefined): string {
   return typeof value === "string" ? value : "";
@@ -209,6 +215,15 @@ function ContactsList({
   const listError = LIST_ERRORS.find((key) => key === error);
   const bulk = oneQuery(query.bulk);
   const offer = bulkActionsFor({ status: list.canUpdateStatus });
+  const notice =
+    oneQuery(query.done) === "status"
+      ? "done"
+      : listError
+        ? "error"
+        : bulk === "partial" || bulk === "denied"
+          ? "bulk"
+          : "";
+  const denied = !list.canRead && rows.length === 0;
   return (
     <>
       <div className="directory__tools">
@@ -227,29 +242,29 @@ function ContactsList({
           </span>
         ) : null}
       </div>
-      {oneQuery(query.done) === "status" ? (
-        <p className="form__notice" role="status">
+      {notice === "done" ? (
+        <p id="contacts-notice" tabIndex={-1} className="form__notice" role="status">
           {t("contacts.done.status")}
         </p>
       ) : null}
-      {listError ? (
-        <p className="form__error" role="alert">
+      {notice === "error" && listError ? (
+        <p id="contacts-notice" tabIndex={-1} className="form__error" role="alert">
           {t(`contacts.error.${listError}`)}
         </p>
       ) : null}
-      {bulk === "partial" ? (
-        <p className="form__error" role="alert">
+      {notice === "bulk" && bulk === "partial" ? (
+        <p id="contacts-notice" tabIndex={-1} className="form__error" role="alert">
           {t("contacts.bulk.incomplete")}
         </p>
       ) : null}
-      {bulk === "denied" ? (
-        <p className="form__error" role="alert">
+      {notice === "bulk" && bulk === "denied" ? (
+        <p id="contacts-notice" tabIndex={-1} className="form__error" role="alert">
           {t("contacts.error.denied")}
         </p>
       ) : null}
-      {!list.canRead && rows.length === 0 ? (
+      {denied ? (
         <div className="empty">
-          <Icon name="users" size={28} />
+          <Icon name="lock" size={28} />
           <strong>{t("contacts.denied.heading")}</strong>
           <p>{t("contacts.denied.body")}</p>
         </div>
@@ -257,13 +272,24 @@ function ContactsList({
         <div className="empty">
           <Icon name={filtered(shown) ? "search" : "users"} size={28} />
           <strong>{filtered(shown) ? t("contacts.none") : t("contacts.empty")}</strong>
-          {!filtered(shown) && list.canAdd ? <p>{t("contacts.empty.hint")}</p> : null}
+          {!filtered(shown) && list.canAdd ? (
+            <>
+              <p>{t("contacts.empty.hint")}</p>
+              <AddContact t={t} />
+            </>
+          ) : null}
+          {filtered(shown) ? (
+            <a className="contacts__clear" href={CONTACTS_PATH}>
+              {t("contacts.filter.clear")}
+            </a>
+          ) : null}
         </div>
       ) : (
         <Directory
           rows={rows}
           statuses={list.statuses}
           t={t}
+          settled={notice}
           {...(offer.status
             ? {
                 bulk: {
@@ -307,6 +333,7 @@ export default async function ContactsPage({
     person === undefined ? null : contactCustomSettingsFor(person),
   ]);
   const shown = list?.values ?? values;
+  const denied = list !== undefined && !list.canRead && list.rows.length === 0;
   const indexedFields = custom?.indexes.filter((field) => field.active !== null) ?? [];
   return (
     <Room
@@ -324,8 +351,10 @@ export default async function ContactsPage({
         />
       ) : (
         <>
-          <Views t={t} values={shown} />
-          <Filters t={t} values={shown} sites={list.sites} statuses={list.statuses} />
+          {denied ? null : <Views t={t} values={shown} />}
+          {denied ? null : (
+            <Filters t={t} values={shown} sites={list.sites} statuses={list.statuses} />
+          )}
           <ContactsList t={t} list={list} values={shown} filters={filters} query={query} />
           {custom === null || indexedFields.length === 0 ? null : (
             <ContactIndexSearchForm

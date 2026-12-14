@@ -148,7 +148,8 @@ it("leaves the bulk status controls off the contact list until a row is selected
       }}
     />,
   );
-  expect(html).toContain(`aria-label="${t("contacts.bulk.selectAll")}"`);
+  expect(html).toContain(t("contacts.bulk.selectAll"));
+  expect(html).toContain('role="status"');
   expect(html).toContain('name="contact"');
   expect(html).not.toContain("contacts__bulk");
   expect(html).not.toContain("Confirm the status change");

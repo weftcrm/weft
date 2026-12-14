@@ -348,16 +348,16 @@ export function readBulkStatusForm(
   if (form.get("confirm") !== "1") return { ok: false, error: "status" };
   const status = text(form, "status");
   if (!UUID.test(status)) return { ok: false, error: "status" };
-  const contacts: string[] = [];
+  const contacts = new Set<string>();
   for (const value of form.getAll("contact")) {
     if (typeof value !== "string" || !UUID.test(value)) continue;
     const id = value.toLowerCase();
-    if (!contacts.includes(id)) contacts.push(id);
+    if (contacts.has(id)) continue;
+    if (contacts.size >= BULK_STATUS_LIMIT) return { ok: false, error: "failed" };
+    contacts.add(id);
   }
-  if (contacts.length === 0 || contacts.length > BULK_STATUS_LIMIT) {
-    return { ok: false, error: "failed" };
-  }
-  return { ok: true, value: { contacts, status: status.toLowerCase() } };
+  if (contacts.size === 0) return { ok: false, error: "failed" };
+  return { ok: true, value: { contacts: [...contacts], status: status.toLowerCase() } };
 }
 
 /**

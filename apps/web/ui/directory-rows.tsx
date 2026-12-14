@@ -37,6 +37,7 @@ interface Labels {
   next: string;
   preview: string;
   selectAll: string;
+  clear: string;
 }
 
 /** A bulk change of status. The database decides each contact again. */
@@ -66,12 +67,15 @@ export function DirectoryRows({
   showStatus,
   labels,
   bulk,
+  settled = "",
 }: {
   entries: readonly Entry[];
   compact: boolean;
   showStatus: boolean;
   labels: Labels;
   bulk?: ContactBulk;
+  /** Set after a bulk change lands, so the selection closes and focus moves. */
+  settled?: string;
 }) {
   const [index, select] = useState<number | null>(null);
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
@@ -101,6 +105,52 @@ export function DirectoryRows({
       selectAll.current.indeterminate = picked.size > 0 && !allPicked;
     }
   }, [allPicked, picked]);
+
+  useEffect(() => {
+    if (settled === "") return;
+    setPicked(new Set());
+    const banner = document.getElementById("contacts-notice");
+    const table = list.current?.closest("table");
+    const target = banner ?? table;
+    if (target instanceof HTMLElement) target.focus();
+  }, [settled]);
+
+  useEffect(() => {
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.repeat ||
+        event.isComposing ||
+        !singleKeys() ||
+        dialog.current?.open
+      )
+        return;
+      if (event.key === "Escape") {
+        if (picked.size === 0) return;
+        event.preventDefault();
+        setPicked(new Set());
+        return;
+      }
+      if (event.key.toLowerCase() !== "x" || bulk === undefined) return;
+      const active = document.activeElement;
+      if (!(active instanceof HTMLElement)) return;
+      const row = active.closest("tr.list__item");
+      const box = row?.querySelector<HTMLInputElement>('input[name="contact"]');
+      if (!box) return;
+      event.preventDefault();
+      const id = box.value;
+      setPicked((currentSet) => {
+        const next = new Set(currentSet);
+        if (currentSet.has(id)) next.delete(id);
+        else next.add(id);
+        return next;
+      });
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [bulk, picked]);
 
   function move(delta: number) {
     select((i) => (i === null ? null : Math.min(entries.length - 1, Math.max(0, i + delta))));
@@ -164,23 +214,23 @@ export function DirectoryRows({
     entry.phone?.value ??
     (entry.emailHidden && entry.phoneHidden ? labels.hidden : labels.none);
 
+  const reachLabel = (entry: Entry) =>
+    entry.email?.value ? labels.email : entry.phone?.value ? labels.phone : labels.reach;
+
+  const labelled = (label: string, value: string) => (
+    <>
+      <span className="contacts-table__label">{label}</span>
+      {value}
+    </>
+  );
+
   const table = (
-    <table className="contacts-table__grid" aria-label={labels.list} data-rows="">
+    <table className="contacts-table__grid" aria-label={labels.list} data-rows="" tabIndex={-1}>
       <thead>
         <tr>
           {bulk ? (
             <th scope="col">
-              <input
-                ref={selectAll}
-                type="checkbox"
-                aria-label={labels.selectAll}
-                checked={allPicked}
-                onChange={(event) =>
-                  setPicked(
-                    event.target.checked ? new Set(entries.map((entry) => entry.id)) : new Set(),
-                  )
-                }
-              />
+              <span className="visually-hidden">{labels.selectAll}</span>
             </th>
           ) : null}
           <th scope="col">{labels.name}</th>
@@ -195,9 +245,12 @@ export function DirectoryRows({
       </thead>
       <tbody ref={bindList}>
         {entries.map((entry, i) => (
-          <tr key={entry.href} className="list__item">
+          <tr
+            key={entry.href}
+            className={picked.has(entry.id) ? "list__item is-selected" : "list__item"}
+          >
             {bulk ? (
-              <td>
+              <td className="contacts-table__check">
                 <input
                   type="checkbox"
                   name="contact"
@@ -208,16 +261,22 @@ export function DirectoryRows({
                 />
               </td>
             ) : null}
-            <td>{person(entry, i)}</td>
+            <td className="contacts-table__name">{person(entry, i)}</td>
             {showStatus ? (
-              <td>
+              <td className="contacts-table__status">
                 <Status entry={entry} />
               </td>
             ) : null}
-            <td>{reach(entry)}</td>
-            <td>{entry.site ?? labels.hidden}</td>
-            <td>{entry.assignee ?? labels.hidden}</td>
-            <td>{peek(entry, i)}</td>
+            <td className="contacts-table__secondary">
+              {labelled(reachLabel(entry), reach(entry))}
+            </td>
+            <td className="contacts-table__secondary">
+              {labelled(labels.site, entry.site ?? labels.hidden)}
+            </td>
+            <td className="contacts-table__secondary">
+              {labelled(labels.assignee, entry.assignee ?? labels.hidden)}
+            </td>
+            <td className="contacts-table__peek">{peek(entry, i)}</td>
           </tr>
         ))}
       </tbody>
@@ -247,10 +306,28 @@ export function DirectoryRows({
       {bulk && !compact ? (
         <form action={bulk.action}>
           <input type="hidden" name="return" value={bulk.returnTo} />
+          <label className="contacts__select">
+            <input
+              ref={selectAll}
+              type="checkbox"
+              checked={allPicked}
+              onChange={(event) =>
+                setPicked(
+                  event.target.checked ? new Set(entries.map((entry) => entry.id)) : new Set(),
+                )
+              }
+            />
+            <span>{labels.selectAll}</span>
+          </label>
           {rows}
+          <p
+            className={picked.size > 0 ? "contacts__live" : "contacts__live visually-hidden"}
+            role="status"
+          >
+            {picked.size > 0 ? bulk.selected.replaceAll("{count}", String(picked.size)) : ""}
+          </p>
           {picked.size > 0 ? (
             <div className="contacts__bulk">
-              <p role="status">{bulk.selected.replaceAll("{count}", String(picked.size))}</p>
               <label>
                 {bulk.choose}
                 <select name="status" required defaultValue="">
@@ -270,6 +347,9 @@ export function DirectoryRows({
               </label>
               <button className="button button--primary" type="submit">
                 {bulk.submit}
+              </button>
+              <button className="button" type="button" onClick={() => setPicked(new Set())}>
+                {labels.clear}
               </button>
             </div>
           ) : null}

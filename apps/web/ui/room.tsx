@@ -11,6 +11,7 @@ export function Room({
   actions,
   leading,
   before,
+  titleAside,
   variant,
 }: {
   title: string;
@@ -19,6 +20,8 @@ export function Room({
   actions?: ReactNode;
   leading?: ReactNode;
   before?: ReactNode;
+  /** Sits on the same line as the title, for a status badge beside a name. */
+  titleAside?: ReactNode;
   variant?:
     | "entry"
     | "directory"
@@ -46,7 +49,10 @@ export function Room({
         <header className="room__header">
           {leading}
           <div className="room__identity">
-            <h1 className="room__title">{title}</h1>
+            <div className="room__name">
+              <h1 className="room__title">{title}</h1>
+              {titleAside}
+            </div>
             {intro ? <p className="room__intro">{intro}</p> : null}
           </div>
           {actions}

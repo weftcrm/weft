@@ -47,6 +47,7 @@ import ContactPage from "../../app/contacts/[id]/page";
 import { GET as pluginTabs } from "../../app/contacts/[id]/plugin-tabs/route";
 import {
   addNoteAction,
+  bulkStatusAction,
   checkDuplicatesAction,
   createContactAction,
   findContactsAction,
@@ -1205,6 +1206,86 @@ describe("duplicates on the web", () => {
       "Too many duplicate checks in a short time: contacts you do not see are not compared on this page for now.",
     );
     expectLacks(limited, "Already present at another site");
+  });
+});
+
+describe("bulk status and saved views on the list", () => {
+  it("refuse a bulk change from a read-only person, a bad status, and a session that is not full", async () => {
+    const lost = await readyStatus("lost");
+    const before = await count("select count(*)::integer as n from weft.contact_status_changes");
+    as(full.giulia);
+    await expectEnds(
+      bulkStatusAction(
+        form({ contact: anna, status: "not-a-status", confirm: "1", return: "/contacts" }),
+      ),
+      { redirect: "/contacts?error=status" },
+    );
+    as(full.giulia);
+    await expectEnds(
+      bulkStatusAction(
+        form({ contact: anna, status: randomUUID(), confirm: "1", return: "/contacts" }),
+      ),
+      { redirect: "/contacts?error=status" },
+    );
+    as(full.carla);
+    await expectEnds(
+      bulkStatusAction(form({ contact: anna, status: lost, confirm: "1", return: "/contacts" })),
+      { redirect: "/contacts?bulk=denied" },
+    );
+    expect(await count("select count(*)::integer as n from weft.contact_status_changes")).toBe(
+      before,
+    );
+    const restricted = await signIn(MARCO);
+    for (const cookie of [undefined, restricted]) {
+      as(cookie);
+      const error = await bulkStatusAction(
+        form({ contact: anna, status: lost, confirm: "1", return: "/contacts" }),
+      ).catch((caught: unknown) => caught);
+      expect(error instanceof ForbiddenError, "refused with 403").toBe(true);
+    }
+    expect(await count("select count(*)::integer as n from weft.contact_status_changes")).toBe(
+      before,
+    );
+  });
+
+  it("keep Mine, To call back and Customers to the people and statuses they name", async () => {
+    const mine = await list(full.marco, { view: "mine" });
+    expectHolds(mine, ">Mobili Esempio</a>");
+    expectLacks(mine, ">Anna</a>");
+    expectHolds(mine, 'aria-current="page">Mine');
+    expectLacks(mine, 'name="view"');
+    const giulia = await list(full.giulia, { view: "mine" });
+    expectHolds(giulia, ">Anna</a>");
+    expectLacks(giulia, "Mobili Esempio");
+    expectLacks(giulia, 'name="view"');
+    const callback = await list(full.marco, { view: "callback" });
+    expectHolds(callback, ">Anna</a>");
+    expectLacks(callback, ">Mobili Esempio</a>");
+    expectHolds(callback, 'aria-current="page">To call back');
+    expectLacks(callback, 'name="view"');
+    const customers = await list(full.marco, { view: "customers" });
+    expectHolds(customers, "Contacts shown: 0");
+    expectLacks(customers, ">Anna</a>");
+    expectLacks(customers, ">Mobili Esempio</a>");
+  });
+
+  it("change the contacts in reach and skip one at another site", async () => {
+    const mobili = await contactNamed("Mobili Esempio");
+    const lost = await readyStatus("lost");
+    const inContact = await readyStatus("in_contact");
+    as(full.giulia);
+    await expectEnds(
+      bulkStatusAction(
+        form({ contact: [anna, mobili], status: lost, confirm: "1", return: "/contacts" }),
+      ),
+      { redirect: "/contacts?bulk=partial" },
+    );
+    expectHolds(await list(full.marco, { status: lost }), ">Anna</a>");
+    expectLacks(await list(full.marco, { status: lost }), ">Mobili Esempio</a>");
+    as(full.giulia);
+    await expectEnds(setStatusAction(form({ contact: anna, status: inContact })), {
+      redirect: `/contacts/${anna}?done=status#status`,
+    });
   });
 });
 

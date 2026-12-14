@@ -106,12 +106,12 @@ export function readListFor(
   values?: FilterValues,
 ): Promise<ContactList | undefined> {
   return asPerson(async (pool, companyId) => {
-    const sitesP = readSites(pool, companyId, person);
-    const placesP = readContactSites(pool, companyId, person);
-    const statusesP = readContactStatuses(pool, companyId, person);
-    const bundlesP: Promise<Bundle[]> = values
-      ? readBundles(pool, companyId, person)
-      : Promise.resolve([]);
+    const [sites, places, statuses, bundles] = await Promise.all([
+      readSites(pool, companyId, person),
+      readContactSites(pool, companyId, person),
+      readContactStatuses(pool, companyId, person),
+      values ? readBundles(pool, companyId, person) : Promise.resolve([] as Bundle[]),
+    ]);
     let applied = values;
     let query = filters;
     if (
@@ -119,16 +119,10 @@ export function readListFor(
       values.status === "" &&
       (values.view === "callback" || values.view === "customers")
     ) {
-      applied = applySavedView(values, await statusesP);
+      applied = applySavedView(values, statuses);
       query = contactFiltersFrom(applied, person.id, filters.after);
     }
-    const [page, sites, places, statuses, bundles] = await Promise.all([
-      readContactPage(pool, companyId, person, query),
-      sitesP,
-      placesP,
-      statusesP,
-      bundlesP,
-    ]);
+    const page = await readContactPage(pool, companyId, person, query);
     return {
       rows: page.rows,
       next: page.next,

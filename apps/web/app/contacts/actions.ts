@@ -226,7 +226,12 @@ export async function bulkStatusAction(form: FormData): Promise<void> {
       await setContactStatus(who.pool, who.companyId, who.actor, contact, read.value.status);
       changed += 1;
     } catch (caught) {
-      refusal(caught);
+      const reason = refusal(caught);
+      // A bad status or a full disk stops the whole batch. One contact the
+      // person cannot change is skipped, and the others still go through.
+      if (reason === "status" || reason === "disk_full" || reason === "disk_stale") {
+        return answer("error", reason);
+      }
       refused = true;
     }
   }

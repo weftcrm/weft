@@ -30,6 +30,7 @@ export function Directory({
   statuses,
   compact = false,
   bulk,
+  settled = "",
 }: {
   t: Translate;
   rows: readonly ContactRow[];
@@ -37,6 +38,8 @@ export function Directory({
   compact?: boolean;
   /** A bulk change of status. Home and a person who cannot change a status omit it. */
   bulk?: ContactBulk;
+  /** Set after a bulk change lands, so the selection closes and focus moves. */
+  settled?: string;
 }) {
   const byId = new Map(statuses.map((status) => [status.id, status]));
   const showStatus = rows.some((row) => row.statusId && byId.has(row.statusId));
@@ -50,6 +53,7 @@ export function Directory({
         compact={compact}
         showStatus={showStatus}
         {...(compact || bulk === undefined ? {} : { bulk })}
+        settled={settled}
         labels={{
           list: t("contacts.list"),
           hidden: t("contacts.hidden"),
@@ -67,6 +71,7 @@ export function Directory({
           next: t("contacts.preview.next"),
           preview: t("contacts.preview"),
           selectAll: t("contacts.bulk.selectAll"),
+          clear: t("contacts.bulk.clear"),
         }}
         entries={rows.map((row) => {
           // Keep the database's masks. Send only readable labels and safe

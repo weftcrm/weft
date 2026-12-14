@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 "use client";
-import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { startTransition, useEffect, useState } from "react";
 import { isLocale, SOURCE_LOCALE } from "../../i18n/locale";
 import { translator } from "../../i18n/translate";
+import { Room } from "../../ui/room";
 
 /** The list failed to render. The message stays generic: no request id and no error text. */
 export default function ContactsError({
@@ -11,6 +13,7 @@ export default function ContactsError({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
+  const router = useRouter();
   const [locale, setLocale] = useState(SOURCE_LOCALE);
   useEffect(() => {
     const lang = document.documentElement.lang;
@@ -18,12 +21,21 @@ export default function ContactsError({
   }, []);
   const t = translator(locale);
   return (
-    <div className="empty" role="alert">
-      <strong>{t("contacts.error.load")}</strong>
-      <p>{t("contacts.error.load.hint")}</p>
-      <button className="button" type="button" onClick={() => reset()}>
-        {t("contacts.error.retry")}
-      </button>
-    </div>
+    <Room title={t("contacts.error.load")} intro={t("contacts.error.load.hint")}>
+      <div className="empty" role="alert">
+        <button
+          className="button button--primary"
+          type="button"
+          onClick={() => {
+            startTransition(() => {
+              router.refresh();
+              reset();
+            });
+          }}
+        >
+          {t("contacts.error.retry")}
+        </button>
+      </div>
+    </Room>
   );
 }

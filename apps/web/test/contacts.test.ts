@@ -283,6 +283,17 @@ describe("contact list filters", () => {
       delete: false,
     });
     expect(bulkActionsFor({ status: false }).status).toBe(false);
+    const many = new FormData();
+    for (let i = 0; i < 200; i += 1) {
+      many.append("contact", `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`);
+    }
+    many.append("contact", "00000000-0000-4000-8000-000000000000");
+    many.set("status", IN_CONTACT);
+    many.set("confirm", "1");
+    const held = readBulkStatusForm(many);
+    expect(held.ok ? held.value.contacts.length : 0).toBe(200);
+    many.append("contact", "00000000-0000-4000-8000-000000000201");
+    expect(readBulkStatusForm(many)).toEqual({ ok: false, error: "failed" });
   });
 
   it("sends a bulk form back only to the contacts list", () => {

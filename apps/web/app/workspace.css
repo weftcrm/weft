@@ -549,6 +549,31 @@
   border-top: 1px solid var(--line-default);
   vertical-align: middle;
 }
+.contacts-table__grid tr.list__item {
+  display: table-row;
+  gap: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+}
+.contacts-table__grid tr.list__item.is-selected,
+.contacts-table__grid tr.list__item:focus-within {
+  background: var(--accent-soft);
+}
+.contacts-table__grid tr.list__item:focus-within {
+  box-shadow: inset 0 0 0 2px var(--accent-text);
+}
+.contacts-table__grid .contacts-table__secondary {
+  color: var(--text-secondary);
+}
+.contacts-table__label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 .contacts-table .list__item .list__title {
   font-weight: var(--type-heading-weight);
 }
@@ -573,6 +598,16 @@
   display: block;
   margin-top: var(--space-1);
 }
+.contacts__select {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  max-width: 100%;
+  margin-bottom: var(--space-3);
+}
+.contacts__select span {
+  min-width: 0;
+}
 @media (max-width: 700px) {
   .contacts-table__grid thead {
     position: absolute;
@@ -583,19 +618,59 @@
     white-space: nowrap;
   }
   .contacts-table__grid,
-  .contacts-table__grid tbody,
-  .contacts-table__grid tr,
-  .contacts-table__grid td {
+  .contacts-table__grid tbody {
     display: block;
     width: auto;
   }
-  .contacts-table__grid tr {
+  .contacts-table__grid tr.list__item {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 2px var(--space-3);
+    width: auto;
     padding: var(--space-3) 0;
+    border: 0;
     border-top: 1px solid var(--line-default);
   }
   .contacts-table__grid td {
+    display: block;
+    width: auto;
     border: 0;
-    padding: 2px 0;
+    padding: 0;
+  }
+  .contacts-table__check {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .contacts-table__name {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .contacts-table__grid tr.list__item:has(.contacts-table__check) .contacts-table__name {
+    grid-column: 2;
+  }
+  .contacts-table__status,
+  .contacts-table__secondary {
+    grid-column: 1 / -1;
+  }
+  .contacts-table__peek {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+  }
+  .contacts-table__grid tr.list__item:has(.contacts-table__check) .contacts-table__peek {
+    grid-column: 3;
+  }
+  .contacts-table__label {
+    position: static;
+    display: inline;
+    width: auto;
+    height: auto;
+    margin-right: var(--space-2);
+    overflow: visible;
+    clip-path: none;
+    white-space: normal;
+    color: var(--text-secondary);
   }
 }
 .peek {

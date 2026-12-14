@@ -659,7 +659,6 @@ export default async function ContactPage({
   const headerEmail = contact.channels.find((channel) => channel.kind === "email");
   const headerPhone = contact.channels.find((channel) => channel.kind === "phone");
   const headerActions =
-    headerStatus !== undefined ||
     headerEmail !== undefined ||
     headerPhone !== undefined ||
     contact.canNote ||
@@ -676,10 +675,10 @@ export default async function ContactPage({
         </a>
       }
       leading={<Avatar name={contact.name} company={contact.kind === "company"} />}
+      {...(headerStatus ? { titleAside: <StatusBadge t={t} status={headerStatus} /> } : {})}
       actions={
         headerActions ? (
           <div className="contact__actions">
-            {headerStatus ? <StatusBadge t={t} status={headerStatus} /> : null}
             {headerEmail ? (
               <a className="button" href={channelHref(headerEmail)}>
                 <Icon name="mail" size={16} />

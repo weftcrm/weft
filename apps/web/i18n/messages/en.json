@@ -893,6 +893,7 @@
   "contacts.bulk.confirm": "Confirm the status change",
   "contacts.bulk.selectAll": "Select every contact on this page",
   "contacts.bulk.selectOne": "Select {name}",
+  "contacts.bulk.clear": "Clear selection",
   "contacts.bulk.incomplete": "Some selected contacts were not changed. The others were.",
   "contacts.loading": "Loading contacts",
   "contacts.error.load": "This page did not load.",
