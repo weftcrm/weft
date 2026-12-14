@@ -4120,8 +4120,13 @@ test("Giulia wins one deal on the board and Anna becomes a customer once", async
   try {
     const page = await context.newPage();
     await signInGiulia(page);
-    await page.goto("/contacts");
-    await page.getByRole("link", { name: "Anna", exact: true }).click();
+    // The list is one page. By this point two Annas exist, and Giulia's is not
+    // guaranteed to be on it. The command bar names the site.
+    await page.keyboard.press("ControlOrMeta+k");
+    const bar = page.getByRole("dialog", { name: "Cerca o salta" });
+    await bar.getByRole("combobox").fill("@Anna");
+    await bar.getByRole("option", { name: "Anna · Milano" }).click();
+    await expectAt(page, CONTACT_PAGE);
     await page.getByRole("tab", { name: /^Trattative/ }).click();
     await page.getByLabel("Titolo").fill("Sedia in faggio");
     await page.getByRole("button", { name: "Aggiungi trattativa" }).click();
