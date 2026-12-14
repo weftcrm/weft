@@ -291,8 +291,12 @@ export function DirectoryRows({
           <th className="contacts-table__reach" scope="col">
             {labels.reach}
           </th>
-          <th scope="col">{labels.site}</th>
-          <th scope="col">{labels.assignee}</th>
+          <th scope="col" className="contacts-table__site">
+            {labels.site}
+          </th>
+          <th scope="col" className="contacts-table__assignee">
+            {labels.assignee}
+          </th>
           <th className="contacts-table__peek" scope="col">
             <span className="visually-hidden">{labels.preview}</span>
           </th>

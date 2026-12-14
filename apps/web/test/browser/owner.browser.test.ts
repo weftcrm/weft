@@ -1497,6 +1497,42 @@ test.describe("contacts in a real browser", () => {
         .evaluate((body) => Array.from(body.textContent ?? "").length),
       "characters of the note kept",
     ).toBe(5_001);
+
+    // The composer logs the message as a labelled note. The timeline
+    // recognises it after a full read, independently of the editor mode.
+    const overview = page.getByRole("tab", { name: "Panoramica" });
+    await overview.click();
+    await page.locator(".note-composer").getByRole("button", { name: "Email" }).click();
+    await expect(note).toBeFocused();
+    await note.fill("Confermato il nuovo orario.");
+    await note.press("ControlOrMeta+Enter");
+    await expect(page.locator(".notes__body").first()).toHaveText(
+      "[Email] Confermato il nuovo orario.",
+    );
+    await overview.click();
+    const timeline = page.locator(".timeline");
+    await timeline.getByRole("button", { name: "Email" }).click();
+    await expect(timeline.locator("li")).toHaveCount(1);
+    await expect(timeline.getByText("Confermato il nuovo orario.")).toBeVisible();
+    await timeline.getByRole("button", { name: "Note" }).click();
+    await expect(timeline.getByText("Confermato il nuovo orario.")).toHaveCount(0);
+
+    // Previous and next follow the saved view and descending order.
+    await page.goto("/contacts?view=mine&sort=desc");
+    await page.getByRole("link", { name: "Caffè Esempio", exact: true }).click();
+    const loaded = page.locator('[data-slot="contact.detail.tab"] > div:not([hidden])');
+    await expect(loaded).toBeAttached();
+    await expect(page.locator(".contact-pager")).toContainText("1 di 2");
+    await page.keyboard.press("j");
+    await expect(page.getByRole("heading", { name: "Anna", level: 1 })).toBeVisible();
+    await expect(page.locator(".contact-pager")).toContainText("2 di 2");
+    await expect(loaded).toBeAttached();
+    await page.keyboard.press("k");
+    await expect(page.getByRole("heading", { name: "Caffè Esempio", level: 1 })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Torna ai contatti" })).toHaveAttribute(
+      "href",
+      /view=mine.*sort=desc/,
+    );
     expectNoPageErrors(errors);
   });
 

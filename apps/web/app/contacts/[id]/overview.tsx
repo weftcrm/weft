@@ -153,7 +153,7 @@ export function Upcoming({
       ) : (
         <p className="room__text">{t("contacts.upcoming.empty")}</p>
       )}
-      {open.length > 3 ? <a href="#activities">{t("activities.more")}</a> : null}
+      {open.length > 3 || activities.next ? <a href="#activities">{t("activities.more")}</a> : null}
     </section>
   );
 }
@@ -191,7 +191,9 @@ export function ActivityFeed({
   now: Date;
 }) {
   const t = translator(locale);
-  const format = recordDates(locale, now, activities?.timeZone ?? "UTC");
+  const zone = activities?.timeZone ?? "UTC";
+  const format = recordDates(locale, now, zone);
+  const zones = new Map([[zone, format]]);
   const entries: (TimelineItem & { at: number })[] = [];
   function entry(
     id: string,
@@ -239,6 +241,8 @@ export function ActivityFeed({
   for (const row of activities?.rows ?? []) {
     if (upcoming(row, now)) continue;
     const at = new Date(row.startsAt);
+    const inZone = zones.get(row.timeZone) ?? recordDates(locale, now, row.timeZone);
+    zones.set(row.timeZone, inZone);
     const title = row.kind === "task" ? `${t("contacts.timeline.task")} · ${row.title}` : row.title;
     entry(
       row.id,
@@ -248,7 +252,7 @@ export function ActivityFeed({
       title,
       row.assigneeName ?? t("contacts.hidden"),
       undefined,
-      recordDates(locale, now, row.timeZone)(at),
+      inZone(at),
     );
   }
   if (status) {

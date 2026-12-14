@@ -392,6 +392,30 @@
 .contacts-table__secondary {
   color: var(--text-secondary);
 }
+/* Leave room for complete column labels beside a narrow rail or on a tablet.
+   The preview always exposes the full value of long addresses and names. */
+@media (min-width: 741px) and (max-width: 1180px) {
+  .contacts-table__grid .contacts-table__name {
+    width: 23%;
+  }
+  .contacts-table__grid .contacts-table__status {
+    width: 104px;
+  }
+  .contacts-table__grid .contacts-table__site {
+    width: 82px;
+  }
+  .contacts-table__grid .contacts-table__assignee {
+    width: 104px;
+  }
+  .contacts-table__grid .contacts-table__reach {
+    width: auto;
+  }
+  .contacts-table__secondary {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
 .contacts-table__summary {
   display: none;
 }
@@ -536,7 +560,7 @@
   flex-wrap: wrap;
   margin-top: 14px;
 }
-.empty__create > span,
+.empty__create > span:not(.keys),
 .empty__create b {
   width: 100%;
 }
@@ -694,6 +718,7 @@
   }
   .contacts__search .keys,
   .contacts__toggle .keys,
+  .room--directory .empty .keys,
   .contacts__views a span,
   .contacts__sort span {
     display: none;

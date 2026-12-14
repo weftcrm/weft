@@ -700,23 +700,35 @@ export default async function ContactPage({
   if (contact === null) notFound();
   const relatedSearch = contactRelationSearch(query.relatedSearch);
   const relationAfter = contactRelationCursor(query.relationAfter);
+  const activityAfter = contactRelationCursor(query.activityAfter);
   const peoplePrefix = contactRelationSearch(query.assigneePrefix);
-  const [status, duplicates, relations, activities, history, customFields, files, neighbours] =
-    await Promise.all([
-      readContactStatusFor(person, contact.id),
-      readContactDuplicatesFor(person, contact.id),
-      readContactRelationsFor(person, contact.id, relatedSearch, relationAfter),
-      readContactActivitiesFor(
-        person,
-        contact.id,
-        contactRelationCursor(query.activityAfter),
-        peoplePrefix,
-      ),
-      historyFor(person, "contact", contact.id, query.historyAfter),
-      contactCustomFieldsFor(person, contact.id),
-      readContactFilesFor(person, contact.id),
-      readNeighbours(person, contact.id, query.from),
-    ]);
+  // Pagination belongs to its panel. Keep Overview and the tab counts on the
+  // first bounded page, reusing the same read on an ordinary visit.
+  const relationPage = readContactRelationsFor(person, contact.id, relatedSearch, relationAfter);
+  const activityPage = readContactActivitiesFor(person, contact.id, activityAfter, peoplePrefix);
+  const [
+    status,
+    duplicates,
+    relations,
+    activities,
+    history,
+    customFields,
+    files,
+    neighbours,
+    firstRelations,
+    firstActivities,
+  ] = await Promise.all([
+    readContactStatusFor(person, contact.id),
+    readContactDuplicatesFor(person, contact.id),
+    relationPage,
+    activityPage,
+    historyFor(person, "contact", contact.id, query.historyAfter),
+    contactCustomFieldsFor(person, contact.id),
+    readContactFilesFor(person, contact.id),
+    readNeighbours(person, contact.id, query.from),
+    relationAfter ? readContactRelationsFor(person, contact.id, "", null) : relationPage,
+    activityAfter ? readContactActivitiesFor(person, contact.id, null, "") : activityPage,
+  ]);
   // With the time zone of the server beside it, as elsewhere in the app.
   const time = new Intl.DateTimeFormat(locale, {
     year: "numeric",
@@ -747,12 +759,14 @@ export default async function ContactPage({
           ) : null}
           <div className="contact" id="overview">
             <div className="contact__work">
-              {activities ? <Upcoming locale={locale} activities={activities} now={now} /> : null}
+              {firstActivities ? (
+                <Upcoming locale={locale} activities={firstActivities} now={now} />
+              ) : null}
               {contact.canNote ? <NoteForm locale={locale} contact={contact.id} /> : null}
               <ActivityFeed
                 locale={locale}
                 contact={contact}
-                activities={activities ?? null}
+                activities={firstActivities ?? null}
                 status={status}
                 files={files ?? null}
                 now={now}
@@ -776,7 +790,7 @@ export default async function ContactPage({
                 canEditPhone={editable}
                 answer={query.phoneAnswer}
               />
-              {relations ? <RelatedContacts t={t} view={relations} /> : null}
+              {firstRelations ? <RelatedContacts t={t} view={firstRelations} /> : null}
               {customFields ? (
                 <ContactCustomFields
                   t={t}
@@ -800,11 +814,11 @@ export default async function ContactPage({
       ),
     },
   ];
-  if (activities)
+  if (activities && firstActivities)
     panels.push({
       id: "activities",
       name: t("agenda.list"),
-      count: `${activities.rows.length}${activities.next ? "+" : ""}`,
+      count: `${firstActivities.rows.length}${firstActivities.next ? "+" : ""}`,
       content: (
         <Activities
           t={t}
@@ -840,11 +854,11 @@ export default async function ContactPage({
       ),
     },
   );
-  if (relations)
+  if (relations && firstRelations)
     panels.push({
       id: "relations",
       name: t("contacts.relations"),
-      count: `${relations.relations.length}${relations.next ? "+" : ""}`,
+      count: `${firstRelations.relations.length}${firstRelations.next ? "+" : ""}`,
       content: (
         <Relations
           t={t}
