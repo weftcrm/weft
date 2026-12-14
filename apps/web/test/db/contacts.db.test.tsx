@@ -42,6 +42,7 @@ import pg from "pg";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST as authPost } from "../../app/api/auth/[...all]/route";
+import ContactsPage from "../../app/contacts/(list)/page";
 import ContactPage from "../../app/contacts/[id]/page";
 import { GET as pluginTabs } from "../../app/contacts/[id]/plugin-tabs/route";
 import {
@@ -54,7 +55,6 @@ import {
   unmergeAction,
 } from "../../app/contacts/actions";
 import NewContactPage from "../../app/contacts/new/page";
-import ContactsPage from "../../app/contacts/page";
 import {
   addPerson,
   addSite,

@@ -4,7 +4,7 @@ import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import AgendaPage, { generateMetadata as agendaMetadata } from "../app/agenda/page";
-import ContactsPage, { generateMetadata as contactsMetadata } from "../app/contacts/page";
+import ContactsPage, { generateMetadata as contactsMetadata } from "../app/contacts/(list)/page";
 import RootLayout, { generateMetadata as layoutMetadata } from "../app/layout";
 import NotificationsPage from "../app/notifications/page";
 import HomePage from "../app/page";

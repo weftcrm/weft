@@ -13,9 +13,9 @@
 // sees. Without a full session the room stays empty.
 import { CONTACT_KINDS, CONTACT_LIMITS, CONTACT_SOURCES, type ContactFilters } from "@weft/core";
 import type { Metadata } from "next";
-import { requestTranslator } from "../../i18n/request";
-import type { Translate } from "../../i18n/translate";
-import { statusOptions } from "../../lib/contact-statuses";
+import { requestTranslator } from "../../../i18n/request";
+import type { Translate } from "../../../i18n/translate";
+import { statusOptions } from "../../../lib/contact-statuses";
 import {
   bulkActionsFor,
   CONTACT_VIEWS,
@@ -25,18 +25,18 @@ import {
   listPath,
   readContactFilters,
   viewPath,
-} from "../../lib/contacts";
-import { Blocks } from "../../ui/blocks";
-import { AddContact, Directory } from "../../ui/directory";
-import { Icon } from "../../ui/icon";
-import { Input, Select } from "../../ui/input";
-import { command } from "../../ui/page-commands";
-import { Room } from "../../ui/room";
-import { bulkStatusAction } from "./actions";
-import { contactCustomSettingsFor } from "./custom/read";
-import { ContactIndexSearchForm } from "./custom/search-form";
-import { FilterToggle } from "./filter-toggle";
-import { type ContactList, readListFor, viewer } from "./read";
+} from "../../../lib/contacts";
+import { Blocks } from "../../../ui/blocks";
+import { AddContact, Directory } from "../../../ui/directory";
+import { Icon } from "../../../ui/icon";
+import { Input, Select } from "../../../ui/input";
+import { command } from "../../../ui/page-commands";
+import { Room } from "../../../ui/room";
+import { bulkStatusAction } from "../actions";
+import { contactCustomSettingsFor } from "../custom/read";
+import { ContactIndexSearchForm } from "../custom/search-form";
+import { FilterToggle } from "../filter-toggle";
+import { type ContactList, readListFor, viewer } from "../read";
 
 export const dynamic = "force-dynamic";
 
