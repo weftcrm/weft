@@ -32,8 +32,6 @@ import {
   contactRelationSearch,
   type Deal,
   type DealStage,
-  listDealStages,
-  listDeals,
 } from "@weft/core";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
@@ -65,6 +63,7 @@ import { Room } from "../../../ui/room";
 import { Submit } from "../../../ui/submit";
 import { changePhoneAction } from "../../history/actions";
 import { HistorySection } from "../../history/section";
+import { contactDealsWhenReady } from "../../vendite/deals/available";
 import { ContactDeals } from "../../vendite/deals/section";
 import {
   createFileLinkAction,
@@ -717,13 +716,10 @@ export default async function ContactPage({
   const activityPage = readContactActivitiesFor(person, contact.id, activityAfter, peoplePrefix);
   const pool = businessPool();
   const companyId = instanceCompanyId();
-  const dealRead: Promise<readonly [readonly Deal[], readonly DealStage[]]> =
+  const dealRead: Promise<readonly [readonly Deal[], readonly DealStage[]] | null> =
     pool === undefined || companyId === undefined
       ? Promise.resolve([[] as readonly Deal[], [] as readonly DealStage[]])
-      : Promise.all([
-          listDeals(pool, companyId, person, contact.id),
-          listDealStages(pool, companyId, person),
-        ]);
+      : contactDealsWhenReady(pool, companyId, person, contact.id);
   const [
     status,
     duplicates,
@@ -749,7 +745,8 @@ export default async function ContactPage({
     activityAfter ? readContactActivitiesFor(person, contact.id, null, "") : activityPage,
     dealRead,
   ]);
-  const [deals, stages] = loadedDeals;
+  const deals = loadedDeals?.[0];
+  const stages = loadedDeals?.[1];
   // With the time zone of the server beside it, as elsewhere in the app.
   const time = new Intl.DateTimeFormat(locale, {
     year: "numeric",
@@ -895,20 +892,21 @@ export default async function ContactPage({
         />
       ),
     });
-  panels.push({
-    id: "deals",
-    name: t("contacts.deals"),
-    count: String(deals.length),
-    content: (
-      <ContactDeals
-        t={t}
-        contactId={contact.id}
-        deals={deals}
-        stages={stages}
-        notice={query.deal}
-      />
-    ),
-  });
+  if (deals && stages)
+    panels.push({
+      id: "deals",
+      name: t("contacts.deals"),
+      count: String(deals.length),
+      content: (
+        <ContactDeals
+          t={t}
+          contactId={contact.id}
+          deals={deals}
+          stages={stages}
+          notice={query.deal}
+        />
+      ),
+    });
   if (history)
     panels.push({
       id: "record-history",

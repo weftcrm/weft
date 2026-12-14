@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { listDealStages, listDeals, managesDealStages } from "@weft/core";
 import type { Metadata } from "next";
 import { requestLocale, requestTranslator } from "../../../i18n/request";
 import type { MessageKey } from "../../../i18n/translate";
@@ -13,6 +12,7 @@ import { Submit } from "../../../ui/submit";
 import { viewer } from "../../contacts/read";
 import { HistorySection } from "../../history/section";
 import { createDealAction } from "./actions";
+import { dealBoardWhenReady } from "./available";
 import { DealViews, StageEditor } from "./view";
 
 export const dynamic = "force-dynamic";
@@ -51,11 +51,29 @@ export default async function DealsPage({
   const askedDeal = one(query?.deal);
   const currentId = askedDeal !== undefined && UUID.test(askedDeal) ? askedDeal : undefined;
   const ready = person !== undefined && pool !== undefined && companyId !== undefined;
-  const deals = ready
-    ? await listDeals(pool, companyId, person, filter === "" ? null : filter)
-    : [];
-  const stages = ready ? await listDealStages(pool, companyId, person) : [];
-  const canManage = ready ? await managesDealStages(pool, companyId, person) : false;
+  const board = ready
+    ? await dealBoardWhenReady(pool, companyId, person, filter === "" ? null : filter)
+    : { deals: [], stages: [], canManage: false };
+  if (board === null) {
+    return (
+      <Room
+        variant="editor"
+        title={t("deals.title")}
+        intro={t("deals.intro")}
+        before={
+          <a className="back" href="/vendite">
+            <Icon name="arrow-left" size={15} />
+            {t("catalog.back")}
+          </a>
+        }
+      >
+        <p className="form__error" role="status">
+          {t("deals.notice.unavailable")}
+        </p>
+      </Room>
+    );
+  }
+  const { deals, stages, canManage } = board;
   const history =
     ready && currentId !== undefined
       ? await historyFor(person, "deal", currentId, undefined)
