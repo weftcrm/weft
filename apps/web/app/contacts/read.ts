@@ -8,8 +8,10 @@
 // two-step sign-in, a deactivation) reads as nothing to show, like a database
 // that is not configured; any other failure is an error of the page.
 import {
+  type Bundle,
   bundlesOffer,
   type ContactDetail,
+  type ContactDirectory,
   type ContactDuplicates,
   type ContactField,
   type ContactFileCapabilityRow,
@@ -27,6 +29,7 @@ import {
   readBundles,
   readContact,
   readContactActivities,
+  readContactDirectory,
   readContactDuplicates,
   readContactFileCapabilities,
   readContactFiles,
@@ -41,7 +44,15 @@ import {
 } from "@weft/core";
 import { headers } from "next/headers";
 import { instanceCompanyId } from "../../lib/company";
-import { creatableFields } from "../../lib/contacts";
+import {
+  applySavedView,
+  contactFiltersFrom,
+  contactListReturn,
+  creatableFields,
+  type FilterValues,
+  readContactFilters,
+  savedViewStatus,
+} from "../../lib/contacts";
 import { businessPool } from "../../lib/database";
 import { logEvent } from "../../lib/log";
 import { personOf, readSession } from "../../lib/visitor";
@@ -73,6 +84,24 @@ async function asPerson<T>(
   }
 }
 
+// During an in-place upgrade this web process can serve the previous schema.
+// Fall back only when this specific new function is absent. Permission failures
+// and errors inside the function still follow the normal read handling.
+async function directoryWhenAvailable(...args: Parameters<typeof readContactDirectory>) {
+  try {
+    return await readContactDirectory(...args);
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      "code" in error &&
+      error.code === "42883" &&
+      error.message.includes("weft.contact_directory_for(")
+    )
+      return undefined;
+    throw error;
+  }
+}
+
 /** The list of the contacts page. */
 export interface ContactList {
   readonly rows: readonly ContactRow[];
@@ -84,20 +113,80 @@ export interface ContactList {
   readonly canAdd: boolean;
   /** The statuses of the company, in their order, to name and filter by. */
   readonly statuses: readonly ContactStatus[];
+  /**
+   * Hints for the list only. Home does not ask, and reads as allowed to see
+   * whatever the database returned. The database decides every action again.
+   */
+  readonly canRead: boolean;
+  readonly canUpdateStatus: boolean;
+  /** The saved view, with its ready status filled in when the company has one. */
+  readonly values?: FilterValues;
+  readonly directory?: ContactDirectory;
+}
+
+/** Resolve the same status, cursor and page size for the list and its record links. */
+function directoryQuery(
+  person: PersonActor,
+  filters: ContactFilters,
+  values: FilterValues | undefined,
+  statuses: readonly ContactStatus[],
+) {
+  if (!values) return { applied: undefined, query: filters };
+  const applied = applySavedView(values, statuses);
+  const query = { ...contactFiltersFrom(applied, person.id, filters.after), limit: 15 };
+  return { applied, query };
 }
 
 export function readListFor(
   person: PersonActor,
   filters: ContactFilters,
+  values?: FilterValues,
 ): Promise<ContactList | undefined> {
   return asPerson(async (pool, companyId) => {
-    const [page, sites, places, statuses] = await Promise.all([
-      readContactPage(pool, companyId, person, filters),
+    const [sites, places, statuses, bundles] = await Promise.all([
       readSites(pool, companyId, person),
       readContactSites(pool, companyId, person),
       readContactStatuses(pool, companyId, person),
+      values ? readBundles(pool, companyId, person) : Promise.resolve([] as Bundle[]),
     ]);
-    return { rows: page.rows, next: page.next, sites, canAdd: places.length > 0, statuses };
+    const { applied, query } = directoryQuery(person, filters, values, statuses);
+    const directory = values
+      ? await directoryWhenAvailable(pool, companyId, person, query, !!values.descending)
+      : undefined;
+    const page = directory ?? (await readContactPage(pool, companyId, person, query));
+    return {
+      ...(directory ? { directory } : {}),
+      rows: page.rows,
+      next: page.next,
+      sites,
+      canAdd: places.length > 0,
+      statuses,
+      canRead: values ? bundlesOffer(bundles, "contact", "read", []) : true,
+      canUpdateStatus: bundlesOffer(bundles, "contact", "update", ["status"]),
+      ...(applied === undefined ? {} : { values: applied }),
+    };
+  });
+}
+
+/** Read neighbours from the same masked list, even across a page boundary. */
+export function readNeighbours(person: PersonActor, contact: string, from: unknown) {
+  const back = contactListReturn(typeof from === "string" ? from : "");
+  const params = new URLSearchParams(back.split("?")[1]);
+  const { filters, values } = readContactFilters(Object.fromEntries(params), person.id);
+  return asPerson(async (pool, companyId) => {
+    const statuses = savedViewStatus(values)
+      ? await readContactStatuses(pool, companyId, person)
+      : [];
+    const { query } = directoryQuery(person, filters, values, statuses);
+    const directory = await directoryWhenAvailable(
+      pool,
+      companyId,
+      person,
+      query,
+      !!values.descending,
+      contact,
+    );
+    return directory ? { back, ...directory } : undefined;
   });
 }
 

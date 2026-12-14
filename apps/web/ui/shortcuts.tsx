@@ -251,11 +251,11 @@ export function Shortcuts({
         return;
       }
       if (event.key === "/") {
-        const search = document.querySelector<HTMLInputElement>(
-          "main input[type='search']:enabled",
-        );
+        const search = Array.from(
+          document.querySelectorAll<HTMLInputElement>("main input[type='search']:enabled"),
+        ).find((field) => !field.closest("[hidden], dialog:not([open])"));
         event.preventDefault();
-        if (search !== null) reveal(search);
+        if (search) reveal(search);
         else openBar();
         return;
       }
@@ -265,22 +265,26 @@ export function Shortcuts({
             "[data-rows] [data-row], [data-rows] a.list__title",
           ),
         ];
-        if (!rows.length) return;
-        event.preventDefault();
-        const index =
-          document.activeElement instanceof HTMLElement ? rows.indexOf(document.activeElement) : -1;
-        const next =
-          index === -1
-            ? key === "j"
-              ? 0
-              : rows.length - 1
-            : Math.min(rows.length - 1, Math.max(0, index + (key === "j" ? 1 : -1)));
-        rows[next]?.focus();
-        return;
+        if (rows.length) {
+          event.preventDefault();
+          const index =
+            document.activeElement instanceof HTMLElement
+              ? rows.indexOf(document.activeElement)
+              : -1;
+          const next =
+            index === -1
+              ? key === "j"
+                ? 0
+                : rows.length - 1
+              : Math.min(rows.length - 1, Math.max(0, index + (key === "j" ? 1 : -1)));
+          rows[next]?.focus();
+          return;
+        }
       }
       if (event.repeat || key.length !== 1) return;
       const local = pageCommands(texts.context).find(
-        (item) => item.keys?.[0]?.toLowerCase() === key,
+        (item) =>
+          item.keys?.[0]?.toLowerCase() === key || (key === "a" && item.id === "page-schedule"),
       );
       if (local) {
         event.preventDefault();

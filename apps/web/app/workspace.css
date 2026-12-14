@@ -8,7 +8,6 @@
   grid-template-columns: minmax(0, 1.4fr) minmax(310px, 1fr);
 }
 .desk__heading,
-.directory__tools,
 .pager,
 .start__links {
   display: flex;
@@ -300,96 +299,6 @@
   line-height: 1;
   font-weight: var(--type-heading-weight);
 }
-.contacts__search {
-  position: relative;
-}
-.contacts__search > .icon,
-.contacts__search > .keys {
-  position: absolute;
-  top: 50%;
-  transform: translateY(-50%);
-  color: var(--text-secondary);
-  pointer-events: none;
-}
-.contacts__search > .icon {
-  left: 10px;
-}
-.contacts__search > .keys {
-  right: 10px;
-}
-.contacts__search .field__input {
-  padding-inline: var(--space-8) var(--space-10);
-}
-:where(.contacts__search):focus-within .keys {
-  display: none;
-}
-.contacts__search :is(label, .field__hint) {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  clip-path: inset(50%);
-  overflow: hidden;
-}
-.contacts__filters .field {
-  min-width: 0;
-}
-.contacts__filters {
-  justify-items: stretch;
-  grid-template-columns: minmax(200px, 1fr) auto;
-  align-items: center;
-  gap: var(--space-3);
-  margin-bottom: var(--space-5);
-}
-.contacts__toggle {
-  display: none;
-}
-.contacts__apply {
-  grid-area: 1 / 2;
-}
-.contacts__apply .icon {
-  display: none;
-}
-.contacts__clear {
-  grid-column: 1 / -1;
-  justify-self: start;
-}
-.contacts__options {
-  grid-column: 1 / -1;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: end;
-  gap: var(--space-3);
-}
-.contacts__options .field {
-  flex: 1 1 11.5em;
-}
-.contacts__options .choices__option {
-  min-height: 34px;
-  text-wrap: balance;
-  font-size: var(--type-small-size);
-  line-height: var(--type-small-line);
-}
-.contacts__options input {
-  flex: none;
-}
-.directory__tools {
-  justify-content: space-between;
-  margin-block: var(--space-4) var(--space-2);
-}
-.directory__tools .keys {
-  align-items: center;
-  gap: 4px;
-  color: var(--text-secondary);
-  font-size: var(--type-small-size);
-}
-.directory__tools .keys kbd:nth-child(n + 3) {
-  margin-left: 8px;
-}
-.contacts__count {
-  color: var(--text-secondary);
-  margin: 0;
-  font-size: var(--type-small-size);
-}
 .directory {
   --columns: minmax(0, 1.25fr) minmax(0, 1.3fr) minmax(0, 0.7fr) minmax(0, 0.75fr);
   container-type: inline-size;
@@ -621,42 +530,8 @@
   .room--compose .form {
     grid-template-columns: minmax(0, 1fr);
   }
-  .directory__tools .keys,
   .room__header .keys {
     display: none;
-  }
-  .contacts__options {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .contacts__options .field__input {
-    padding-inline: var(--space-1);
-  }
-  .contacts__options .choices__option {
-    grid-column: 1 / -1;
-  }
-  .contacts__filters {
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: var(--space-2);
-  }
-  .contacts__search .keys {
-    display: none;
-  }
-  .contacts__search .field__input {
-    padding-right: 4px;
-    font-size: max(16px, var(--type-body-size));
-  }
-  .contacts__search .field__input::placeholder {
-    font-size: var(--type-small-size);
-  }
-  .contacts__apply {
-    padding-inline: 10px;
-  }
-  .contacts__apply > span {
-    display: none;
-  }
-  .contacts__apply .icon {
-    display: block;
   }
   .room--directory .room__identity,
   .room--agenda .room__identity,
@@ -694,18 +569,6 @@
   }
   .timeline__mark .icon {
     padding: 5px;
-  }
-}
-@media (max-width: 640px) and (scripting: enabled) {
-  .contacts__filters {
-    grid-template-columns: minmax(0, 1fr) auto auto;
-  }
-  .contacts__toggle {
-    display: inline-flex;
-    grid-area: 1 / 3;
-  }
-  .contacts__toggle[aria-expanded="false"] + .contacts__options {
-    display: none;
   }
 }
 @media (forced-colors: active) {

@@ -11,7 +11,7 @@ import { errorKey } from "../../../lib/forms";
 import { FormError, Input, Select } from "../../../ui/input";
 import { setRelationAction } from "../actions";
 
-function typeLabel(t: Translate, type: string, direction: RelationDirection): string {
+export function typeLabel(t: Translate, type: string, direction: RelationDirection): string {
   const label =
     type === "family" || type === "related" ? t(`contacts.relations.type.${type}`) : type;
   return direction === null ? label : t(`contacts.relations.${direction}`, { type: label });

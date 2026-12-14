@@ -4,22 +4,28 @@
 import type { Bundle } from "@weft/core";
 import { describe, expect, it } from "vitest";
 import { translator } from "../i18n/translate";
+import { localActivityTime, loggedNote } from "../lib/contact-log";
 import {
+  applySavedView,
+  bulkActionsFor,
   CONTACT_DONE,
   CONTACT_ERRORS,
   channelHref,
+  contactListReturn,
   contactPath,
   creatableFields,
   duplicateWarning,
   filtered,
   hiddenDuplicateLine,
   listPath,
+  readBulkStatusForm,
   readContactFilters,
   readContactForm,
   readDuplicateProbe,
   readMergeForm,
   readNoteForm,
   readRelationForm,
+  viewPath,
 } from "../lib/contacts";
 
 const MILANO = "6f1c1d8e-3b5a-4c2e-9d7f-0a1b2c3d4e5f";
@@ -117,6 +123,37 @@ describe("new contact form", () => {
 });
 
 describe("note form", () => {
+  it("only labels calls and email, and counts the label in the limit", () => {
+    for (const log of ["Chiamata", "Call", "Email"]) {
+      const result = readNoteForm(form({ contact: CONTACT, body: " Follow up ", log }));
+      expect(result).toEqual({ ok: true, value: { contact: CONTACT, body: `[${log}] Follow up` } });
+      if (result.ok)
+        expect(loggedNote(result.value.body)).toEqual({
+          kind: log === "Email" ? "email" : "call",
+          text: "Follow up",
+        });
+      for (const body of ["   ", "a".repeat(10_000)]) {
+        expect(readNoteForm(form({ contact: CONTACT, body, log }))).toEqual({
+          ok: false,
+          error: "note",
+        });
+      }
+    }
+    expect(readNoteForm(form({ contact: CONTACT, body: "Plain", log: "unknown" }))).toEqual({
+      ok: true,
+      value: { contact: CONTACT, body: "Plain" },
+    });
+    expect(loggedNote("[Draft] Text")).toEqual({ kind: "note", text: "[Draft] Text" });
+  });
+
+  it("preserves wall clock times from both languages for activity validation", () => {
+    for (const input of ["08/05/2030 10:00", "2030-05-08 10:00", "2030-05-08T10:00"]) {
+      expect(localActivityTime(input)).toBe("2030-05-08T10:00");
+    }
+    expect(localActivityTime("tomorrow")).toBe("tomorrow");
+    expect(localActivityTime(null)).toBeNull();
+  });
+
   it("keeps the lines of the note and names the contact in lowercase", () => {
     expect(
       readNoteForm(form({ contact: CONTACT.toUpperCase(), body: " Called.\r\nCall back. " })),
@@ -170,6 +207,7 @@ describe("contact list filters", () => {
       site: MILANO,
       status: IN_CONTACT,
       mine: true,
+      view: "all",
     });
     expect(filtered(values)).toBe(true);
   });
@@ -215,6 +253,88 @@ describe("contact list filters", () => {
     );
     expect(listPath(values)).toBe(`/contacts?q=anna+rossi&kind=person&status=${IN_CONTACT}&mine=1`);
     expect(listPath(readContactFilters({}, ME).values)).toBe("/contacts");
+  });
+
+  it("reads a saved view, and treats Mine as the contacts assigned to the person", () => {
+    const mine = readContactFilters({ view: "mine" }, ME);
+    expect(mine.values.view).toBe("mine");
+    expect(mine.values.mine).toBe(true);
+    expect(mine.filters).toEqual({ assigneeId: ME });
+    expect(filtered(mine.values)).toBe(true);
+    expect(listPath(mine.values)).toBe("/contacts?mine=1&view=mine");
+    expect(readContactFilters({ view: "later" }, ME).values.view).toBe("all");
+    expect(readContactFilters({ view: "mine" }, "").filters).toEqual({});
+  });
+
+  it("fills To call back and Customers from the ready status, unless a status was chosen", () => {
+    const statuses = [
+      { id: IN_CONTACT, readyKey: "in_contact" as const, parentId: null },
+      { id: CONTACT, readyKey: "in_contact" as const, parentId: IN_CONTACT },
+      { id: MILANO, readyKey: "customer" as const, parentId: null },
+    ];
+    const callback = applySavedView(readContactFilters({ view: "callback" }, ME).values, statuses);
+    expect(callback.status).toBe(IN_CONTACT);
+    const customers = applySavedView(
+      readContactFilters({ view: "customers" }, ME).values,
+      statuses,
+    );
+    expect(customers.status).toBe(MILANO);
+    const chosen = applySavedView(
+      readContactFilters({ view: "callback", status: MILANO }, ME).values,
+      statuses,
+    );
+    expect(chosen.status).toBe(MILANO);
+    expect(applySavedView(readContactFilters({ view: "callback" }, ME).values, []).status).toBe("");
+    expect(viewPath(readContactFilters({ q: "anna", view: "mine" }, ME).values, "all")).toBe(
+      "/contacts?q=anna",
+    );
+  });
+
+  it("reads a confirmed bulk change of status, and offers no assign or delete", () => {
+    const data = new FormData();
+    data.append("contact", CONTACT.toUpperCase());
+    data.append("contact", CONTACT);
+    data.append("contact", ME);
+    data.set("status", IN_CONTACT.toUpperCase());
+    data.set("confirm", "1");
+    expect(readBulkStatusForm(data)).toEqual({
+      ok: true,
+      value: { contacts: [CONTACT, ME], status: IN_CONTACT },
+    });
+    expect(readBulkStatusForm(form({ contact: CONTACT, status: IN_CONTACT }))).toEqual({
+      ok: false,
+      error: "status",
+    });
+    expect(readBulkStatusForm(form({ confirm: "1", status: IN_CONTACT }))).toEqual({
+      ok: false,
+      error: "failed",
+    });
+    expect(bulkActionsFor({ status: true })).toEqual({
+      status: true,
+      assign: false,
+      delete: false,
+    });
+    expect(bulkActionsFor({ status: false }).status).toBe(false);
+    const many = new FormData();
+    for (let i = 0; i < 200; i += 1) {
+      many.append("contact", `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`);
+    }
+    many.append("contact", "00000000-0000-4000-8000-000000000000");
+    many.set("status", IN_CONTACT);
+    many.set("confirm", "1");
+    const held = readBulkStatusForm(many);
+    expect(held.ok ? held.value.contacts.length : 0).toBe(200);
+    many.append("contact", "00000000-0000-4000-8000-000000000201");
+    expect(readBulkStatusForm(many)).toEqual({ ok: false, error: "failed" });
+  });
+
+  it("sends a bulk form back only to the contacts list", () => {
+    expect(contactListReturn(`/contacts?q=anna&view=mine`)).toBe("/contacts?q=anna&view=mine");
+    expect(contactListReturn("/contacts")).toBe("/contacts");
+    expect(contactListReturn("https://example.test/contacts")).toBe("/contacts");
+    expect(contactListReturn("//example.test/contacts")).toBe("/contacts");
+    expect(contactListReturn("/contacts?next=https://example.test")).toBe("/contacts");
+    expect(contactListReturn("/settings")).toBe("/contacts");
   });
 });
 

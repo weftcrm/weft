@@ -483,20 +483,7 @@ function listSize(limit: number | undefined): number {
   return limit;
 }
 
-/**
- * At most `rows` contacts `viewer` may see, sorted by the name they see (the
- * ones whose name they may not read last) and then by id, narrowed by
- * `filters`, after `filters.after` when given. The search loses its control
- * characters, which no name, address or number holds; a whole email address
- * is also looked for with its domain in ASCII (normalizeContactEmail()).
- */
-async function contactRows(
-  pool: pg.Pool,
-  companyId: string,
-  viewer: PersonActor,
-  filters: ContactFilters,
-  rows: number,
-): Promise<ContactRow[]> {
+function contactQuery(filters: ContactFilters) {
   const search =
     typeof filters.search === "string" ? filters.search.replace(CONTROLS, "").trim() : "";
   if (search.length > CONTACT_LIMITS.search) {
@@ -516,6 +503,75 @@ async function contactRows(
     filters.assigneeId === undefined ? null : requireUuid(filters.assigneeId, "contact");
   const statusId = filters.statusId === undefined ? null : requireUuid(filters.statusId, "contact");
   const after = filters.after === undefined ? null : requireUuid(filters.after, "contact");
+  return [
+    search === "" ? null : search,
+    email,
+    filters.kind ?? null,
+    filters.source ?? null,
+    siteId,
+    assigneeId,
+    statusId,
+    after,
+  ];
+}
+
+/** One bounded page and counters, or the neighbours of a contact in the same order. */
+export interface ContactDirectory extends ContactPage {
+  readonly counts: { all: number; mine: number; callback: number; customers: number };
+  readonly total: number;
+  readonly skipped: number;
+  readonly previous: string | null;
+  readonly position: number | null;
+  readonly before: string | null;
+  readonly after: string | null;
+}
+
+export async function readContactDirectory(
+  pool: pg.Pool,
+  companyId: string,
+  viewer: PersonActor,
+  filters: ContactFilters,
+  descending: boolean,
+  contact?: string,
+): Promise<ContactDirectory> {
+  const values = [
+    ...contactQuery(filters),
+    listSize(filters.limit),
+    descending,
+    contact === undefined ? null : requireUuid(contact, "contact"),
+  ];
+  return asViewer(pool, companyId, viewer, async (client) => {
+    type Directory = Omit<ContactDirectory, "rows"> & {
+      rows: (Omit<ContactRow, "createdAt"> & { createdAt: string })[];
+    };
+    const result = await client.query<{ directory: Directory }>(
+      "select weft.contact_directory_for($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) as directory",
+      values,
+    );
+    const directory = result.rows[0]?.directory;
+    if (!directory) throw new Error("Missing contact directory");
+    return {
+      ...directory,
+      rows: directory.rows.map((row) => ({ ...row, createdAt: new Date(row.createdAt) })),
+    };
+  });
+}
+
+/**
+ * At most `rows` contacts `viewer` may see, sorted by the name they see (the
+ * ones whose name they may not read last) and then by id, narrowed by
+ * `filters`, after `filters.after` when given. The search loses its control
+ * characters, which no name, address or number holds; a whole email address
+ * is also looked for with its domain in ASCII (normalizeContactEmail()).
+ */
+async function contactRows(
+  pool: pg.Pool,
+  companyId: string,
+  viewer: PersonActor,
+  filters: ContactFilters,
+  rows: number,
+): Promise<ContactRow[]> {
+  const values = [...contactQuery(filters), rows];
   const found = await asViewer(pool, companyId, viewer, async (client) => {
     const result = await client.query<{
       id: string;
@@ -535,17 +591,7 @@ async function contactRows(
       `select id, kind, name, source, site_id, site_name, assignee, assignee_name, email, phone,
               status_id, created_at, hidden
          from weft.contacts_for($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-      [
-        search === "" ? null : search,
-        email,
-        filters.kind ?? null,
-        filters.source ?? null,
-        siteId,
-        assigneeId,
-        statusId,
-        after,
-        rows,
-      ],
+      values,
     );
     return result.rows;
   });

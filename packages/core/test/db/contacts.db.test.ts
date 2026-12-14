@@ -43,6 +43,7 @@ import {
   performAction,
   RUNTIME_ROLE,
   readContact,
+  readContactDirectory,
   readContactPage,
   readContactSites,
   readContacts,
@@ -453,6 +454,68 @@ describe("contact list", () => {
     expect(await namesFor(people.sara)).toEqual(["Anna", "Mobili Esempio"]);
     expect(await namesFor(people.carla)).toEqual(["Anna", "Mobili Esempio"]);
     expect(await namesFor(people.bruno)).toEqual(["Falegnameria Esempio", "Paolo Bianchi"]);
+  });
+
+  it("uses the same masks for directory rows, totals, search and neighbours in both orders", async () => {
+    for (const who of Object.values(people)) {
+      const expected = await readContacts(business, COMPANY, who);
+      const page = await readContactDirectory(business, COMPANY, who, {}, false);
+      expect(page.rows).toEqual(expected);
+      expect(page.total).toBe(expected.length);
+      expect(page.counts).toEqual({
+        all: expected.length,
+        mine: expected.filter((row) => row.assigneeId === who.id).length,
+        callback: 0,
+        customers: 0,
+      });
+      const descending = await readContactDirectory(business, COMPANY, who, {}, true);
+      expect(descending.rows).toEqual([...expected].reverse());
+    }
+    const scoped = await readContactDirectory(
+      business,
+      COMPANY,
+      people.bruno,
+      { search: "@example.test" },
+      false,
+    );
+    expect(scoped.total).toBe(0);
+    expect(scoped.rows).toEqual([]);
+    const outside = await readContactDirectory(
+      business,
+      COMPANY,
+      people.luca,
+      {},
+      false,
+      contacts.anna,
+    );
+    expect(outside).toEqual(
+      await readContactDirectory(business, COMPANY, people.luca, {}, false, randomUUID()),
+    );
+    expect(outside.position).toBeNull();
+    expect(outside.before).toBeNull();
+    expect(outside.after).toBeNull();
+    const middle = await readContactDirectory(
+      business,
+      COMPANY,
+      people.marco,
+      { limit: 1 },
+      true,
+      contacts.mobili,
+    );
+    expect(middle.position).toBe(2);
+    expect(middle.before).toBe(contacts.paolo);
+    expect(middle.after).toBe(contacts.falegnameria);
+    expect(middle.rows).toEqual([]);
+    const third = await readContactDirectory(
+      business,
+      COMPANY,
+      people.marco,
+      { limit: 1, after: contacts.mobili },
+      true,
+    );
+    expect(third.rows.map((row) => row.id)).toEqual([contacts.falegnameria]);
+    expect(third.previous).toBe(contacts.paolo);
+    expect(third.next).toBe(contacts.falegnameria);
   });
 
   it("masks for the warehouse every field but the name and the address, where the data leaves the database", async () => {

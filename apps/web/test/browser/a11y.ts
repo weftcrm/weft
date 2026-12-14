@@ -173,7 +173,9 @@ export async function accessibilityFindings(page: Page): Promise<Finding[]> {
     for (const el of document.querySelectorAll(
       "a[href], button, input:not([type=hidden]), select, textarea, [role=combobox]",
     )) {
-      if (el.closest("dialog:not([open]), [inert]") !== null) continue;
+      // A streaming route keeps the finished page in a [hidden] container.
+      // Those controls are not on screen, same as a closed dialog or inert subtree.
+      if (el.closest("dialog:not([open]), [inert], [hidden]") !== null) continue;
       if (el instanceof HTMLInputElement && (el.type === "submit" || el.type === "button")) {
         if (el.value.trim() !== "") continue;
       }
@@ -324,6 +326,9 @@ export async function accessibilityFindings(page: Page): Promise<Finding[]> {
 
 /** The page passes every check. */
 export async function expectAccessible(page: Page, label: string): Promise<void> {
+  // Wait out the loading shell. A disabled submit also sets aria-busy and stays
+  // that way, so the wait is the shell inside main, not that button.
+  await page.locator("main [aria-busy='true']:not(.submit)").waitFor({ state: "hidden" });
   const findings = await accessibilityFindings(page);
   expect(findings, `accessibility of ${label}`).toEqual([]);
 }

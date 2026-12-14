@@ -1,51 +1,215 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 /* A record keeps its identity and channels beside the work. On phones the
    reading order is the source order, with the channels immediately available. */
+.room--record .room__body {
+  position: relative;
+}
+.record-breadcrumb,
+.record-breadcrumb > a,
+.contact__actions,
+.record-heading,
+.record-trigger,
+.record-menu button,
+.record-menu__workspace a,
+.record-missing,
+.related-contacts li,
+.related-contacts h2 a,
+.contact-feed__title,
+.note-composer__tools,
+.note-composer__tools button,
+.note-composer fieldset,
+.contact-feed__filters {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.record-breadcrumb {
+  padding: 0 var(--gutter);
+  min-height: 48px;
+  border-bottom: 1px solid var(--line-default);
+  color: var(--text-secondary);
+}
+.record-breadcrumb strong {
+  font-weight: var(--type-body-strong-weight);
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.record-breadcrumb .contact-pager {
+  flex: none;
+}
+.record-breadcrumb > a,
+.related-contacts a,
+.contact-feed a {
+  text-decoration: none;
+  color: inherit;
+}
+.record-breadcrumb > a:hover,
+.related-contacts a:hover,
+.contact-feed a:hover,
+.channel a:hover {
+  text-decoration: underline;
+}
+.record-breadcrumb > a .icon {
+  display: none;
+}
+.room--record .room__header {
+  min-height: 92px;
+  padding-block: var(--space-5);
+}
 .room--record .room__header > .avatar {
-  width: 52px;
-  height: 52px;
+  width: 48px;
+  height: 48px;
   font-size: var(--type-title-size);
 }
 :where(.room--record) .avatar > .icon {
   width: 52%;
   height: 52%;
 }
-.contact__actions,
-.section-links,
-.section-links a,
-.channel {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
+.room--record .room__title {
+  font-size: var(--type-title-lg-size);
+  line-height: var(--type-title-lg-line);
+  letter-spacing: var(--type-title-lg-tracking);
 }
-.contact__actions,
-.section-links {
+.room--record .room__intro .icon {
+  margin-right: 4px;
+  vertical-align: -2px;
+}
+.contact__actions {
+  gap: var(--space-4);
   flex-wrap: wrap;
 }
-.section-links {
-  position: relative;
-  border-block: 1px solid var(--line-default);
-  padding-block: var(--space-1);
-  margin-bottom: var(--space-6);
-  gap: var(--space-1);
+/* Note changes from light text on an accent to dark text on a light tile
+   at phone width. Interpolating both colours would erase the contrast. */
+.contact__actions > .button--primary {
+  transition: none;
 }
-.section-links a {
-  font-size: var(--type-small-size);
-  font-weight: var(--type-body-strong-weight);
+.record-menu {
+  position: relative;
+}
+.record-menu summary.button {
+  padding: 0;
+  width: 32px;
+  margin: 0;
+  list-style: none;
   color: var(--text-secondary);
-  min-height: 34px;
-  padding: var(--space-1) var(--space-3);
-  border-radius: var(--radius-sm);
+}
+.record-menu summary::-webkit-details-marker {
+  display: none;
+}
+.record-menu > div {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 4;
+  min-width: 205px;
+  background: var(--bg-raised);
+  padding: var(--space-1);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-popover);
+}
+.record-menu button,
+.record-trigger,
+.record-dialog__close,
+.note-composer fieldset button,
+.contact-feed__filters button {
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  border-radius: var(--radius-xs);
+}
+.record-menu__workspace {
+  display: none;
+}
+.record-menu__workspace a {
+  color: inherit;
   text-decoration: none;
 }
-:where(.section-links) a:hover,
-:where(.section-links) a:focus-visible {
-  background: var(--bg-subtle);
-  color: var(--text-primary);
+.record-menu__workspace a,
+.record-menu button {
+  width: 100%;
+  padding: 8px;
+  text-align: left;
 }
+.record-menu__workspace a:hover,
+.record-menu button:hover,
+.record-dialog__close:hover {
+  background: var(--bg-subtle);
+}
+.record-menu kbd {
+  margin-left: auto;
+}
+.record-trigger--status:hover {
+  outline: 1px solid var(--line-control);
+}
+.record-trigger--edit {
+  font-weight: var(--type-body-strong-weight);
+  min-height: 26px;
+}
+.record-trigger--edit:hover {
+  color: var(--accent-text);
+}
+.record-dialog {
+  width: min(440px, 100vw - 32px);
+  max-height: calc(100dvh - 60px);
+}
+.record-dialog .dialog__body {
+  padding: var(--space-6);
+}
+.record-dialog__close {
+  position: absolute;
+  right: 12px;
+  top: 12px;
+  width: 32px;
+  height: 32px;
+}
+.room--record .room__section {
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  background: transparent;
+}
+.record-dialog h2 {
+  padding-right: var(--space-6);
+}
+.record-dialog .form--inline {
+  align-items: end;
+  margin-block: var(--space-4);
+}
+.record-dialog .form--inline .field {
+  flex: 1;
+}
+.record-dialog .form--inline select {
+  width: 100%;
+}
+.record-dialog .submit {
+  justify-self: end;
+}
+.record-dialog .status__history {
+  max-height: 30dvh;
+  overflow: auto;
+}
+.room--record .room__header:has(.record-missing) {
+  flex-direction: column;
+  justify-content: center;
+  text-align: center;
+  min-height: 62dvh;
+}
+.room--record:has(.record-missing) :is(.room__identity, .room__name) {
+  flex: 0;
+  justify-content: center;
+}
+.room--record:has(.record-missing) .room__intro {
+  max-width: 44ch;
+}
+
 /* Keep the record index in reach on long pages. Reserve its height for
    fragment navigation, keyboard focus and the browser's Find command. */
-@media (min-width: 1180px) and (min-height: 580px) {
+@media (min-height: 580px) {
   .section-links {
     position: sticky;
     top: 0;
@@ -56,81 +220,303 @@
     scroll-padding-top: var(--space-12);
   }
 }
-:where(#contact-plugins:target) h2,
-:where(.room--record) .room__section:target > h2 {
-  color: var(--accent-text);
+.record-panel:not(#panel-overview) {
+  max-width: 860px;
+  padding: var(--gutter);
+}
+.record-panel:focus-visible {
+  outline-offset: -3px;
+}
+.record-notice {
+  margin: var(--space-3) var(--gutter) 0;
 }
 .contact {
   display: grid;
-  column-gap: clamp(24px, 4vw, 56px);
-  grid-template-columns: minmax(274px, 0.75fr) minmax(0, 1.45fr);
-  grid-template-rows: auto 1fr;
-  align-items: start;
+  grid-template-columns: minmax(0, 1fr) clamp(315px, 31.46%, 420px);
+  min-height: calc(100dvh - 180px);
 }
-.contact__work {
-  grid-area: 1 / 2 / 3 / 3;
-  min-width: 0;
-}
+.contact__work,
 .contact__facts {
   min-width: 0;
-  display: grid;
-  gap: var(--space-5);
+  padding: var(--space-5) var(--gutter) var(--space-8);
+}
+.contact__work {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+.contact__facts {
+  border-left: 1px solid var(--line-default);
+}
+.contact__facts > .room__section + .room__section {
+  margin-top: var(--space-5);
   padding-top: var(--space-5);
-}
-.contact__related {
-  display: grid;
-  gap: clamp(24px, 4vw, 56px);
-  grid-template-columns: repeat(auto-fit, minmax(min(345px, 100%), 1fr));
-  align-items: start;
-  margin-top: var(--space-6);
-  border-top: 1px solid var(--line-default);
-  padding-top: var(--space-6);
-}
-.room--record :where(.contact, .contact__related) .room__section {
-  padding: 0;
-  margin: 0;
-  border: none;
-  border-radius: var(--radius-md);
-}
-.room--record .room__body > :is(.room__section, #contact-plugins) {
-  margin-top: var(--space-6);
-}
-.contact__work :where(.room__section) + .room__section {
-  margin-top: var(--space-6);
-  padding-top: var(--space-5);
-  border-top: 1px solid var(--line-default);
-}
-.contact__facts .room__section {
-  padding-top: var(--space-4);
   border-top: 1px solid var(--line-default);
 }
 .contact__facts .room__heading,
-.contact__channels .room__heading {
+#contact-plugins .room__heading {
   font-size: var(--type-heading-size);
-  margin-bottom: var(--space-2);
+  line-height: var(--type-heading-line);
+  color: var(--text-primary);
 }
-.channel {
-  gap: var(--space-3);
+.record-heading {
+  justify-content: space-between;
+  min-height: 24px;
+  flex-wrap: wrap;
 }
-.channel .icon {
+.record-heading,
+.upcoming__assignee,
+.contact-feed__meta,
+.contact-feed__entry p,
+.related-contacts li > span:last-child,
+.contact__work .room__text {
+  color: var(--text-secondary);
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-line);
+}
+.record-heading h2 {
+  margin: 0;
+  font-size: var(--type-label-size);
+  line-height: var(--type-label-line);
+  letter-spacing: var(--type-label-tracking);
+  font-weight: var(--type-label-weight);
+  text-transform: uppercase;
+}
+.contact__channels .record-heading h2 {
+  text-transform: none;
+  letter-spacing: normal;
+}
+.contact__facts .room__text {
   color: var(--text-secondary);
 }
-.channel a {
-  padding-block: 2px;
+.upcoming ul,
+.contact-feed ol,
+.related-contacts ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-4);
+}
+.upcoming .record-heading {
+  margin-bottom: var(--space-3);
+}
+.upcoming li {
+  position: relative;
+  min-height: 52px;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 6px 12px;
+  border: 1px solid var(--line-default);
+  border-radius: var(--radius-md);
+}
+.upcoming__check {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--line-control);
+  border-radius: var(--radius-xs);
+}
+.upcoming__title {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  min-width: 0;
+  gap: 2px;
+  flex: 1;
+}
+.upcoming__title strong,
+.contact-feed__title {
   font-weight: var(--type-body-strong-weight);
-  text-decoration: none;
 }
-.channel a:hover {
-  text-decoration: underline;
+.upcoming__due {
+  grid-area: 1 / 2 / 3 / 3;
+  margin-left: 8px;
+  border-radius: var(--radius-xs);
+  padding: 2px 7px;
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-line);
+  font-weight: var(--type-body-strong-weight);
+  background: var(--hue-gray-bg);
+  color: var(--hue-gray-text);
 }
-.contact__channels details {
-  margin-left: 28px;
+.upcoming__due.is-soon {
+  background: var(--warning-soft);
+  color: var(--warning-text);
+}
+.upcoming__due.is-overdue {
+  background: var(--danger-soft);
+  color: var(--danger-text);
+}
+.upcoming .button {
+  gap: 8px;
+  color: var(--text-secondary);
+}
+.upcoming .button > span:nth-child(2) {
+  display: none;
+}
+.upcoming .button::before {
+  content: "";
+  position: absolute;
+  left: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 28px;
+  height: 32px;
+}
+.upcoming li:has(button:is(:hover, :focus-visible)) .upcoming__check {
+  background: var(--accent-soft);
+  border-color: var(--accent-default);
+}
+.upcoming > a {
+  display: inline-block;
+  margin-top: 8px;
+}
+.note-composer {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--line-control);
+  border-radius: var(--radius-md);
+}
+.note-composer:focus-within {
+  border-color: var(--accent-default);
+  box-shadow: 0 0 0 1px var(--accent-default);
+}
+.note-composer textarea {
+  display: block;
+  width: 100%;
+  resize: none;
+  min-height: 22px;
+  max-height: 15rem;
+  font: inherit;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  background: none;
+}
+.note-composer textarea::placeholder {
+  color: var(--text-muted);
+  opacity: 1;
+}
+.note-composer textarea:focus {
+  outline: 0;
+  box-shadow: none;
+}
+.note-composer__tools {
+  justify-content: space-between;
+  flex-wrap: wrap;
   font-size: var(--type-small-size);
   color: var(--text-secondary);
 }
-.contact__channels .room__list {
-  gap: var(--space-2);
+.note-composer fieldset,
+.contact-feed__filters {
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  gap: 6px;
+  flex-wrap: wrap;
 }
+.note-composer fieldset button,
+.contact-feed__filters button {
+  padding: 5px 8px;
+  line-height: var(--type-small-line);
+  border-radius: var(--radius-sm);
+  gap: 6px;
+}
+.note-composer fieldset button {
+  background: var(--bg-subtle);
+}
+.note-composer fieldset button[aria-pressed="true"] {
+  color: var(--accent-text);
+  background: var(--accent-soft);
+}
+.note-composer .submit {
+  min-height: 26px;
+  padding: 0;
+  color: inherit;
+  font-weight: var(--type-body-weight);
+  border: 0;
+  background: none;
+}
+.note-composer fieldset button:hover,
+.note-composer .submit:hover,
+.contact-feed__filters button:hover {
+  color: var(--accent-text);
+}
+.contact-feed__filters {
+  background: var(--bg-subtle);
+  padding: 2px;
+  gap: 0;
+  border-radius: var(--radius-sm);
+}
+.contact-feed__filters button {
+  padding: 4px 11px;
+  border-radius: var(--radius-xs);
+}
+.contact-feed__filters button[aria-pressed="true"] {
+  color: var(--text-primary);
+  background: var(--bg-raised);
+  box-shadow: 0 1px 3px var(--line-strong);
+  font-weight: var(--type-body-strong-weight);
+}
+.contact-feed .record-heading {
+  margin-bottom: var(--space-4);
+}
+.contact-feed li {
+  display: flex;
+  align-items: start;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.contact-feed__icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+}
+.contact-feed__entry {
+  display: flex;
+  align-items: baseline;
+  gap: 4px 10px;
+  flex-wrap: wrap;
+  flex: 1;
+  min-width: 0;
+}
+.contact-feed__title {
+  flex-wrap: wrap;
+  min-height: 20px;
+  min-width: 0;
+}
+.contact-feed__entry p {
+  margin: 0;
+  flex-basis: 100%;
+  white-space: pre-line;
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-line);
+}
+.contact-feed__meta {
+  margin-left: auto;
+}
+#contact-plugins {
+  margin-top: var(--space-2);
+}
+/* A loaded, empty plugin slot is reachable from More or P. A loading error,
+   an actual plugin tab and its refresh status stay visible in the overview. */
+#contact-plugins:not(:target, :focus-within):has(.slot > div:not([hidden]) > .slot__empty) {
+  display: none;
+}
+#contact-plugins .slot {
+  border-top: 1px solid var(--line-default);
+  padding-top: var(--space-4);
+}
+.contact__reach,
 .contact__details {
   display: grid;
   gap: var(--space-2);
@@ -149,29 +535,65 @@
   margin: 0;
   overflow-wrap: anywhere;
 }
-.contact__facts .form--inline,
-.contact__related .form--inline {
-  align-items: end;
+.contact__channels dl {
+  margin-top: var(--space-2);
+  gap: 10px;
+  font-size: var(--type-body-size);
+}
+.contact__channels h2 button {
+  display: none;
+}
+.contact__channels dd:has(.avatar) {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.contact__channels .avatar {
+  width: 20px;
+  height: 20px;
+  font-size: 10px;
+}
+.contact__channels .contact__detail {
+  grid-template-columns: 34% minmax(0, 1fr);
+}
+.contact__channels dt {
+  font-size: var(--type-small-size);
+}
+.channel--phone {
+  order: -1;
+}
+.channel--email {
+  order: -2;
+}
+.channel a {
+  color: var(--accent-text);
+  text-decoration: none;
+}
+.channel--phone a {
+  color: inherit;
+}
+.related-contacts ul {
+  gap: var(--space-3);
+}
+.related-contacts .avatar {
+  width: 20px;
+  height: 20px;
+  font-size: 10px;
+}
+.related-contacts h2 a {
+  justify-content: space-between;
+}
+.related-contacts li {
+  flex-wrap: wrap;
 }
 .contact__facts .field {
   min-width: 0;
 }
-.contact__facts .badge {
-  height: auto;
-  padding-block: 4px;
-  white-space: normal;
+.contact__facts .form--inline .field {
+  flex: 1 1 152px;
 }
-.contact__facts #status .room__heading:first-child,
-.contact__facts #status .contact__status {
-  display: inline-block;
-  margin: 0 var(--space-3) var(--space-3) 0;
-  vertical-align: middle;
-}
-.contact__facts #status h3.room__heading,
-:where(.contact__facts #status) .room__heading + p {
-  font-size: var(--type-small-size);
-  line-height: var(--type-small-line);
-  color: var(--text-secondary);
+.contact__facts .form--inline {
+  align-items: end;
 }
 .notes {
   display: grid;
@@ -202,24 +624,6 @@
   margin: 0;
   white-space: pre-line;
   overflow-wrap: anywhere;
-}
-.note-composer {
-  margin-bottom: var(--space-5);
-  padding: var(--space-4);
-  background: var(--bg-chrome);
-  border-radius: var(--radius-md);
-  gap: var(--space-3);
-}
-.note-composer .field__input {
-  min-height: 76px;
-  height: 5em;
-}
-.note-composer .submit {
-  justify-self: end;
-}
-.note-composer + p {
-  color: var(--text-secondary);
-  font-size: var(--type-small-size);
 }
 .schedule {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
@@ -294,62 +698,302 @@
     justify-self: start;
   }
 }
-@media (max-width: 950px) {
-  .contact {
-    grid-template-columns: minmax(0, 1fr);
-    row-gap: var(--space-5);
-  }
-  .contact__work {
-    grid-area: auto;
-  }
-  .contact__facts {
-    padding: 0;
-  }
-  .contact__facts .form--inline .field {
-    flex: 1 1 152px;
-  }
-  .contact__related {
-    gap: var(--space-6);
-  }
-}
-@media (max-width: 640px) {
-  .room--record .room__header > .avatar {
-    width: 40px;
-    height: 40px;
-  }
-  .room--record .room__identity {
-    flex-basis: calc(100% - 60px);
-  }
+@media (max-width: 1220px) {
   .contact__actions {
-    flex: 1 1 100%;
+    gap: var(--space-2);
   }
-  .contact__actions .button {
-    flex: auto;
-    padding-inline: var(--space-2);
-    font-size: var(--type-small-size);
-  }
-  .section-links {
-    margin-bottom: var(--space-4);
-  }
-  .section-links a {
-    flex: auto;
-    justify-content: center;
-    padding-inline: var(--space-1);
-    gap: var(--space-1);
-  }
-  .section-links .icon {
+  .contact__actions .keys,
+  .upcoming .keys {
     display: none;
   }
-  .note-composer {
-    padding: var(--space-3);
+  .contact {
+    grid-template-columns: minmax(0, 1fr) 300px;
+  }
+  .contact__work,
+  .contact__facts {
+    padding-inline: var(--space-4);
+  }
+  .upcoming li {
+    gap: 8px;
+  }
+  .upcoming .button {
+    padding-inline: 6px;
+  }
+}
+@media (max-width: 1010px) {
+  .contact {
+    grid-template-columns: minmax(0, 1fr) 280px;
+  }
+  .room--record .room__identity {
+    flex-basis: 11rem;
+  }
+  .contact-feed__meta {
+    margin-left: 0;
+  }
+}
+@media (max-width: 780px) {
+  .shell:has(.room--record .record-menu) .shell__header {
+    display: contents;
+  }
+  .shell:has(.room--record .record-menu) .shell__header > :not(.shell__nav, dialog) {
+    display: none;
+  }
+  .room--record:has(.record-menu) .record-breadcrumb {
+    min-height: 52px;
+    padding-right: 56px;
+    border-bottom: 0;
+  }
+  .record-breadcrumb > :is(strong, span, .contact-pager) {
+    display: none;
+  }
+  .record-breadcrumb > a {
+    font-size: var(--type-title-size);
+    gap: 4px;
+    color: var(--accent-text);
+  }
+  .record-breadcrumb > a .icon {
+    display: block;
+  }
+  .room--record .room__header {
+    padding-block: 0;
+    gap: 14px;
+  }
+  .room--record .room__header > .avatar {
+    width: 56px;
+    height: 56px;
+    font-size: var(--type-title-lg-size);
+  }
+  .room--record .room__name {
+    align-items: start;
+    gap: 4px;
+  }
+  .room--record .room__title {
+    flex-basis: 100%;
+    font-size: calc(22px * var(--text-scale));
+  }
+  .room--record .room__intro {
+    font-size: var(--type-small-size);
+    line-height: var(--type-small-line);
+  }
+  .room--record .room__intro .icon {
+    display: none;
+  }
+  .contact__actions {
+    width: 100%;
+    flex-wrap: nowrap;
+  }
+  .contact__actions > .button {
+    min-width: 0;
+    min-height: 60px;
+    flex: 1;
+    flex-direction: column;
+    font-size: var(--type-small-size);
+    padding: 6px 2px;
+    color: var(--text-primary);
+    background: var(--bg-subtle);
+    border: 0;
+    border-radius: var(--radius-md);
+  }
+  .room--record .room__header .contact__actions > .button {
+    gap: 6px;
+  }
+  .contact__actions > .button:hover {
+    background: var(--accent-soft);
+  }
+  .contact__actions > .button .icon {
+    width: 20px;
+    height: 20px;
+    color: var(--accent-text);
+  }
+  .record-menu__workspace {
+    display: block;
+    border-top: 1px solid var(--line-default);
+    padding-top: 4px;
+    margin-top: 4px;
+  }
+  .record-menu__workspace a,
+  .record-menu button {
+    min-height: 40px;
+  }
+  .record-menu kbd,
+  .record-trigger .keys {
+    display: none;
+  }
+  .record-menu > div {
+    max-height: calc(100dvh - 125px);
+    overflow: auto;
+  }
+  .record-menu {
+    position: absolute;
+    top: 6px;
+    right: var(--space-2);
+    z-index: 4;
+  }
+  .record-menu summary.button {
+    min-height: 40px;
+    width: 40px;
+    border: 0;
+    background: transparent;
+    color: inherit;
+  }
+  .room--record .section-links .contact-tab {
+    min-height: 43px;
+  }
+  .contact {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    gap: var(--space-4);
+    padding: var(--space-4);
+  }
+  .contact__work,
+  .contact__facts {
+    display: contents;
+  }
+  .contact__facts > .room__section + .room__section {
+    margin: 0;
+    padding-top: var(--space-4);
+  }
+  .contact__channels {
+    display: flex;
+    flex-direction: column;
+    order: -1;
+  }
+  .upcoming {
+    order: -2;
+  }
+  .upcoming ul {
+    gap: var(--space-2);
+  }
+  .upcoming li {
+    gap: 12px;
+    padding-block: 9px;
+    min-height: 60px;
+  }
+  .upcoming .record-heading {
+    margin-bottom: 8px;
+  }
+  .upcoming:has(ul) .record-heading {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .upcoming__title {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 4px;
+    align-items: baseline;
+  }
+  .upcoming__title strong {
+    flex-basis: 100%;
+  }
+  .upcoming__assignee::before {
+    content: "· ";
+  }
+  .upcoming__title .upcoming__due {
+    margin: 0;
+    background: none;
+    color: var(--text-secondary);
+    padding: 0;
+    font-weight: var(--type-body-weight);
+  }
+  .upcoming__due:first-letter {
+    text-transform: uppercase;
+  }
+  .upcoming__title .is-overdue {
+    color: var(--danger-text);
+  }
+  .upcoming .button {
+    padding-inline: 12px;
+    border-color: var(--line-strong);
+    color: var(--text-primary);
+  }
+  .upcoming .button > span:first-child {
+    display: none;
+  }
+  .upcoming .button > span:nth-child(2) {
+    display: inline;
+  }
+  .channel--phone {
+    order: -3;
+  }
+  .contact__channels dl {
+    margin-top: 4px;
+    gap: 0;
+  }
+  .contact__channels .contact__detail {
+    padding: 6px 0;
+  }
+  .contact__channels .channel {
+    display: block;
+    border-bottom: 1px solid var(--line-default);
+  }
+  .contact__channels .channel dd {
+    font-size: var(--type-title-size);
+    line-height: var(--type-title-line);
+  }
+  .contact__channels .channel a {
+    color: var(--accent-text);
+  }
+  .contact__channels .record-heading {
+    min-height: 32px;
+    margin-top: 4px;
+  }
+  .contact__channels .contact__reach {
+    order: -1;
+    margin-top: -6px;
+  }
+  .contact__channels h2 > span {
+    display: none;
+  }
+  .contact__channels h2 button {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    padding: 0;
+    border: 0;
+    min-height: 34px;
+    font: inherit;
+    color: inherit;
+    background: none;
+    cursor: pointer;
+  }
+  .contact__channels h2 button[aria-expanded="true"] .icon {
+    transform: rotate(180deg);
+  }
+  .contact__channels:has(h2 button[aria-expanded="false"]) #contact-fields {
+    display: none;
   }
   .note-composer .keys {
     display: none;
+  }
+  .contact-feed__entry {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .contact-feed__meta {
+    order: 1;
+  }
+  .contact-feed__filters button {
+    padding-inline: 8px;
+  }
+  #contact-plugins {
+    order: 1;
   }
   .schedule {
     padding: var(--space-3);
   }
   .history li {
     padding-left: var(--space-4);
+  }
+}
+@media (max-width: 390px) {
+  .note-composer__tools fieldset {
+    gap: 4px;
+  }
+  .note-composer fieldset button {
+    padding-inline: 6px;
   }
 }

@@ -42,10 +42,12 @@ import pg from "pg";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST as authPost } from "../../app/api/auth/[...all]/route";
+import ContactsPage from "../../app/contacts/(list)/page";
 import ContactPage from "../../app/contacts/[id]/page";
 import { GET as pluginTabs } from "../../app/contacts/[id]/plugin-tabs/route";
 import {
   addNoteAction,
+  bulkStatusAction,
   checkDuplicatesAction,
   createContactAction,
   findContactsAction,
@@ -54,7 +56,6 @@ import {
   unmergeAction,
 } from "../../app/contacts/actions";
 import NewContactPage from "../../app/contacts/new/page";
-import ContactsPage from "../../app/contacts/page";
 import {
   addPerson,
   addSite,
@@ -368,7 +369,12 @@ describe("contacts on the web", () => {
     expectHolds(added, "The contact was added and assigned to you.");
     expectHolds(added, "<dt>Source</dt><dd>Website</dd>");
     expectHolds(added, "<dt>Site</dt><dd>Milano</dd>");
-    expectHolds(added, "<dt>Assigned to</dt><dd>Giulia</dd>");
+    expect(
+      /<dt>Assigned to<\/dt><dd><span class="avatar badge--[a-z]+" aria-hidden="true">G<\/span>Giulia<\/dd>/.test(
+        added,
+      ),
+      "assignee avatar and name",
+    ).toBe(true);
     expectHolds(added, "<dt>Added by</dt><dd>Giulia</dd>");
     expectHolds(added, '<a href="mailto:anna@example.test">anna@example.test</a>');
     expectHolds(added, '<a href="tel:+390200000000">+39 02 0000 0000</a>');
@@ -385,6 +391,16 @@ describe("contacts on the web", () => {
     await expectEnds(addNoteAction(form({ contact: anna, body: "   " })), {
       redirect: `/contacts/${anna}?error=note#notes`,
     });
+    const back = "/contacts?q=Anna&view=mine&sort=desc";
+    as(full.giulia);
+    await expectEnds(addNoteAction(form({ contact: anna, body: " ", return: back })), {
+      redirect: `/contacts/${anna}?error=note&from=${encodeURIComponent(back)}#notes`,
+    });
+    as(full.giulia);
+    await expectEnds(
+      addNoteAction(form({ contact: anna, body: " ", return: "https://example.test/contacts" })),
+      { redirect: `/contacts/${anna}?error=note#notes` },
+    );
     const noted = await page(full.giulia, anna, { done: "noted" });
     expectHolds(noted, "The note was added.");
     expectHolds(noted, '<p class="notes__body">Asked for a quote.\nCall back on Monday.</p>');
@@ -401,7 +417,7 @@ describe("contacts on the web", () => {
     expect((await findContactsAction("Anna"))?.length).toBe(0);
     expect((await findContactsAction(" "))?.length).toBe(0);
     expectHolds(mine, `<a class="list__title" href="/contacts/${anna}">Anna</a>`);
-    expectHolds(mine, "Add a contact");
+    expectHolds(mine, "New contact");
 
     // Luca, at Torino: no Anna in his list, no page at her address, no note.
     const his = await list(full.luca);
@@ -472,7 +488,8 @@ describe("contacts on the web", () => {
     const hers = await list(full.carla);
     expectHolds(hers, "Contacts shown: 1");
     expectHolds(hers, ">Anna</a>");
-    expectLacks(hers, "Add a contact");
+    expectLacks(hers, "New contact");
+    expectLacks(hers, 'href="/contacts/new"');
     const annaForCarla = await page(full.carla, anna);
     expectHolds(annaForCarla, "Asked for a quote.");
     expectLacks(annaForCarla, "Add the note");
@@ -585,30 +602,52 @@ describe("contacts on the web", () => {
     await admin.query(
       `insert into weft.contacts (company_id, id, kind, name, site_id, assignee, created_by)
        select $1, gen_random_uuid(), 'company', 'Omonimo', $2, $3, $3
-         from generate_series(1, 201)`,
+         from generate_series(1, 211)`,
       [company, sites.Milano, marco],
     );
     try {
-      const first = await list(full.marco, { q: "omonimo" });
-      expectHolds(first, "Contacts shown: 200");
-      expectLacks(first, "Back to the first page");
-      const next = /<a class="contacts__next" href="([^"]+)">Next page<\/a>/.exec(first)?.[1];
-      expect(next?.startsWith("/contacts?q=omonimo&amp;after="), "a link to the next page").toBe(
-        true,
-      );
-      const after = new URLSearchParams((next ?? "").replaceAll("&amp;", "&").split("?")[1]).get(
-        "after",
-      );
-      const second = await list(full.marco, { q: "omonimo", after: after as string });
-      expectHolds(second, "Contacts shown: 1");
-      expectLacks(second, "Next page");
-      expectHolds(second, '<a href="/contacts?q=omonimo">Back to the first page</a>');
-
+      const cursors: string[] = [];
+      const names = new Set<string>();
+      let after = "";
+      for (let index = 0; index <= 14; index++) {
+        const html = await list(full.marco, { q: "omonimo", after });
+        const start = index * 15 + 1;
+        const size = index === 14 ? 1 : 15;
+        expectHolds(html, `Contacts shown: ${size}`);
+        expectHolds(html, `${start}–${start + size - 1} of 211`);
+        for (const match of html.matchAll(/class="list__title" href="\/contacts\/([0-9a-f-]+)/g)) {
+          names.add(match[1] as string);
+        }
+        expect(names.size).toBe(start + size - 1);
+        if (!index) expectLacks(html, "Back to the first page");
+        else if (index === 1)
+          expectHolds(html, 'aria-label="Back to the first page" href="/contacts?q=omonimo"');
+        else
+          expectHolds(
+            html,
+            `aria-label="Previous page" href="/contacts?q=omonimo&amp;after=${cursors[index - 2]}"`,
+          );
+        if (index === 14) {
+          expectLacks(html, "Next page");
+          break;
+        }
+        const next = /class="button contacts__next" href="([^"]+)" aria-label="Next page"/.exec(
+          html,
+        )?.[1];
+        expect(next?.startsWith("/contacts?q=omonimo&amp;after="), "a link to the next page").toBe(
+          true,
+        );
+        after =
+          new URLSearchParams(next?.replaceAll("&amp;", "&").split("?")[1]).get("after") ?? "";
+        expect(after).toMatch(/^[a-f0-9-]{36}$/);
+        cursors.push(after);
+      }
       await admin.query(
         "delete from weft.contacts where id = (select max(id::text)::uuid from weft.contacts where name = 'Omonimo')",
       );
-      const exact = await list(full.marco, { q: "omonimo" });
-      expectHolds(exact, "Contacts shown: 200");
+      const exact = await list(full.marco, { q: "omonimo", after: cursors[12] as string });
+      expectHolds(exact, "Contacts shown: 15");
+      expectHolds(exact, "196–210 of 210");
       expectLacks(exact, "Next page");
       expectLacks(exact, "Only the first");
     } finally {
@@ -740,7 +779,10 @@ describe("contact status on the web", () => {
       });
     }
     expect(await count(changes)).toBe(before);
-    expectHolds(await list(full.luca), "Contacts shown: 0");
+    const lucaList = await list(full.luca);
+    expectHolds(lucaList, "Contacts shown: 0");
+    expectLacks(lucaList, 'aria-label="Saved views"');
+    expectLacks(lucaList, 'aria-label="Find contacts"');
 
     const facts = await admin.query<{ action: string; n: number }>(
       `select action_id || '@' || action_version as action, count(*)::integer as n
@@ -811,6 +853,21 @@ describe("contact status on the web", () => {
     expectHolds(fresh, ">Mobili Esempio</a>");
     expectLacks(fresh, ">Anna</a>");
     expectHolds(fresh, ">Any status</option>");
+  });
+
+  it("use the saved view for a contact's position and neighbours unless a status overrides it", async () => {
+    // Only Anna is In contact. Other visible contacts are New, and none are Customers.
+    const callback = await page(full.marco, anna, { from: "/contacts?view=callback" });
+    expectHolds(callback, 'class="contact-pager"><span>1 of 1</span>');
+    expectLacks(callback, 'data-command="previous"');
+    expectLacks(callback, 'data-command="next"');
+
+    const customers = await page(full.marco, anna, { from: "/contacts?view=customers" });
+    expectLacks(customers, 'class="contact-pager"');
+    const override = await page(full.marco, anna, {
+      from: `/contacts?view=customers&status=${await readyStatus("in_contact")}`,
+    });
+    expectHolds(override, 'class="contact-pager"><span>1 of 1</span>');
   });
 
   it("let Marco rename, recolour, move and add statuses in Settings, the type staying; others see no such part", async () => {
@@ -1207,6 +1264,146 @@ describe("duplicates on the web", () => {
     expectLacks(limited, "Already present at another site");
   });
 });
+
+describe("bulk status and saved views on the list", () => {
+  it("refuse a bulk change from a read-only person, a bad status, and a session that is not full", async () => {
+    const lost = await readyStatus("lost");
+    const before = await count("select count(*)::integer as n from weft.contact_status_changes");
+    as(full.giulia);
+    await expectListAnswer(
+      bulkStatusAction(
+        form({ contact: anna, status: "not-a-status", confirm: "1", return: "/contacts" }),
+      ),
+      "error",
+      "status",
+    );
+    as(full.giulia);
+    await expectListAnswer(
+      bulkStatusAction(
+        form({ contact: anna, status: randomUUID(), confirm: "1", return: "/contacts" }),
+      ),
+      "error",
+      "status",
+    );
+    as(full.carla);
+    await expectListAnswer(
+      bulkStatusAction(form({ contact: anna, status: lost, confirm: "1", return: "/contacts" })),
+      "bulk",
+      "denied",
+    );
+    expect(await count("select count(*)::integer as n from weft.contact_status_changes")).toBe(
+      before,
+    );
+    const restricted = await signIn(MARCO);
+    for (const cookie of [undefined, restricted]) {
+      as(cookie);
+      const error = await bulkStatusAction(
+        form({ contact: anna, status: lost, confirm: "1", return: "/contacts" }),
+      ).catch((caught: unknown) => caught);
+      expect(error instanceof ForbiddenError, "refused with 403").toBe(true);
+    }
+    expect(await count("select count(*)::integer as n from weft.contact_status_changes")).toBe(
+      before,
+    );
+  });
+
+  it("keep Mine, To call back and Customers to the people and statuses they name", async () => {
+    const mine = await list(full.marco, { view: "mine" });
+    expectHolds(mine, ">Mobili Esempio</a>");
+    expectLacks(mine, ">Anna</a>");
+    expectHolds(mine, 'aria-current="page">Mine');
+    expectLacks(mine, 'name="view"');
+    const giulia = await list(full.giulia, { view: "mine" });
+    expectHolds(giulia, ">Anna</a>");
+    expectLacks(giulia, "Mobili Esempio");
+    expectLacks(giulia, 'name="view"');
+    const callback = await list(full.marco, { view: "callback" });
+    expectHolds(callback, ">Anna</a>");
+    expectLacks(callback, ">Mobili Esempio</a>");
+    expectHolds(callback, 'aria-current="page">To call back');
+    expectLacks(callback, 'name="view"');
+    const customers = await list(full.marco, { view: "customers" });
+    expectHolds(customers, "Contacts shown: 0");
+    expectLacks(customers, ">Anna</a>");
+    expectLacks(customers, ">Mobili Esempio</a>");
+  });
+
+  it("change the contacts in reach and skip one at another site", async () => {
+    const mobili = await contactNamed("Mobili Esempio");
+    const lost = await readyStatus("lost");
+    const inContact = await readyStatus("in_contact");
+    as(full.giulia);
+    await expectListAnswer(
+      bulkStatusAction(
+        form({ contact: [anna, mobili], status: lost, confirm: "1", return: "/contacts" }),
+      ),
+      "bulk",
+      "partial",
+    );
+    expectHolds(await list(full.marco, { status: lost }), ">Anna</a>");
+    expectLacks(await list(full.marco, { status: lost }), ">Mobili Esempio</a>");
+    as(full.giulia);
+    await expectEnds(setStatusAction(form({ contact: anna, status: inContact })), {
+      redirect: `/contacts/${anna}?done=status#status`,
+    });
+  });
+
+  it("hide the count, the views and the filters when the person cannot read contacts", async () => {
+    const nila = {
+      name: "Nila",
+      email: "nila@example.test",
+      password: "una password per Nila",
+    };
+    const role = await admin.query<{ id: string }>(
+      "insert into weft.roles (company_id, name) values ($1, 'Front desk notes') returning id::text",
+      [company],
+    );
+    const roleId = role.rows[0]?.id as string;
+    await admin.query(
+      `insert into weft.role_grants (company_id, role_id, resource, operation, fields, scope)
+       values ($1, $2, 'contact', 'update', '{notes}', 'site')`,
+      [company, roleId],
+    );
+    as(full.marco);
+    await expectEnds(addPerson(form({ ...nila, confirm: nila.password })), {
+      redirect: "/settings?done=person#team",
+    });
+    const id = await idOf(nila.email);
+    as(full.marco);
+    await expectEnds(setRoles(form({ person: id, role: roleId })), {
+      redirect: "/settings?done=roles#team",
+    });
+    as(full.marco);
+    await expectEnds(setSites(form({ person: id, site: sites.Milano as string })), {
+      redirect: "/settings?done=sites#team",
+    });
+    const html = await list(await signIn(nila));
+    expectHolds(html, "You cannot see the contacts");
+    expectLacks(html, "Contacts shown:");
+    expectLacks(html, 'aria-label="Saved views"');
+    expectLacks(html, 'aria-label="Find contacts"');
+  });
+});
+
+/** A bulk answer returns to the list with a fresh settlement token. The token stays out of the label. */
+async function expectListAnswer(run: Promise<unknown>, key: string, value: string): Promise<void> {
+  const error = await run.then(
+    () => undefined,
+    (caught: unknown) => caught,
+  );
+  const digest = (error as { digest?: unknown } | undefined)?.digest;
+  const match = typeof digest === "string" ? /^NEXT_REDIRECT;replace;([^;]*);/.exec(digest) : null;
+  let ok = false;
+  if (match?.[1]) {
+    const url = new URL(match[1], BASE);
+    const token = url.searchParams.get("n") ?? "";
+    ok =
+      url.pathname === "/contacts" &&
+      url.searchParams.get(key) === value &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(token);
+  }
+  expect(ok, `ends with the list answer ${key}`).toBe(true);
+}
 
 function lookupPluginTabs(cookie: string | undefined, id = anna) {
   as(cookie);

@@ -13,6 +13,7 @@
 // new contact at one of the person's sites, assigned to them, and leaves the
 // fact. A refused form comes back to its page with the reason only, never with
 // what was typed.
+import { randomUUID } from "node:crypto";
 import {
   ActionDeniedError,
   ActionFailedError,
@@ -42,15 +43,18 @@ import { redirect } from "next/navigation";
 import type pg from "pg";
 import { requestTranslator } from "../../i18n/request";
 import { instanceCompanyId } from "../../lib/company";
+import { localActivityTime } from "../../lib/contact-log";
 import { readStatusForm } from "../../lib/contact-statuses";
 import {
   CONTACTS_PATH,
   type ContactDone,
   type ContactError,
+  contactListReturn,
   contactPath,
   type DuplicateWarning,
   duplicateWarning,
   NEW_CONTACT_PATH,
+  readBulkStatusForm,
   readContactFilters,
   readContactForm,
   readDuplicateProbe,
@@ -124,6 +128,12 @@ const REFUSAL_PARAMETER = {
   files: "fileError",
 } as const;
 
+/** Keep the list context across a quick action, never an arbitrary return URL. */
+function listContext(form: FormData | undefined): string {
+  const from = form ? contactListReturn(text(form, "return")) : CONTACTS_PATH;
+  return from === CONTACTS_PATH ? "" : `&from=${encodeURIComponent(from)}`;
+}
+
 /**
  * Back to the page of `contact`, at the section of the form: the notes answer
  * a refusal with "error", the status with "status", a merge or its undo with
@@ -133,12 +143,12 @@ const backToContact = (
   contact: string,
   answer: { done: ContactDone } | { error: ContactError },
   section: keyof typeof REFUSAL_PARAMETER = "notes",
-): never =>
-  redirect(
-    "done" in answer
-      ? `${contactPath(contact)}?done=${answer.done}#${section}`
-      : `${contactPath(contact)}?${REFUSAL_PARAMETER[section]}=${answer.error}#${section}`,
-  );
+  form?: FormData,
+): never => {
+  const result =
+    "done" in answer ? `done=${answer.done}` : `${REFUSAL_PARAMETER[section]}=${answer.error}`;
+  redirect(`${contactPath(contact)}?${result}${listContext(form)}#${section}`);
+};
 
 /** Adds a contact, assigned to the person who sends the form; then opens its page. */
 export async function createContactAction(form: FormData): Promise<void> {
@@ -163,16 +173,16 @@ export async function addNoteAction(form: FormData): Promise<void> {
   const contact = readNoteContact(form);
   // A form that names no contact has no page to go back to.
   if (contact === undefined) return redirect(CONTACTS_PATH);
-  if (who === undefined) return backToContact(contact, { error: "unavailable" });
+  if (who === undefined) return backToContact(contact, { error: "unavailable" }, "notes", form);
   const read = readNoteForm(form);
-  if (!read.ok) return backToContact(contact, { error: read.error });
+  if (!read.ok) return backToContact(contact, { error: read.error }, "notes", form);
   let error: ContactError | undefined;
   try {
     await addContactNote(who.pool, who.companyId, who.actor, contact, read.value.body);
   } catch (caught) {
     error = refusal(caught);
   }
-  return backToContact(contact, error === undefined ? { done: "noted" } : { error });
+  return backToContact(contact, error === undefined ? { done: "noted" } : { error }, "notes", form);
 }
 
 /**
@@ -186,15 +196,62 @@ export async function setStatusAction(form: FormData): Promise<void> {
   // A form that names no contact has no page to go back to.
   if (contact === undefined) return redirect(CONTACTS_PATH);
   const read = readStatusForm(form);
-  if (who === undefined) return backToContact(contact, { error: "unavailable" }, "status");
-  if (!read.ok) return backToContact(contact, { error: read.error }, "status");
+  if (who === undefined) return backToContact(contact, { error: "unavailable" }, "status", form);
+  if (!read.ok) return backToContact(contact, { error: read.error }, "status", form);
   let error: ContactError | undefined;
   try {
     await setContactStatus(who.pool, who.companyId, who.actor, contact, read.value.status);
   } catch (caught) {
     error = refusal(caught);
   }
-  return backToContact(contact, error === undefined ? { done: "status" } : { error }, "status");
+  return backToContact(
+    contact,
+    error === undefined ? { done: "status" } : { error },
+    "status",
+    form,
+  );
+}
+
+const text = (form: FormData, name: string) => {
+  const value = form.get(name);
+  return typeof value === "string" ? value : "";
+};
+
+/**
+ * Changes the status of the contacts a list form names, in the name of the
+ * person who sends it. The database decides each one: a contact out of reach
+ * is skipped as one that does not exist. The form comes back to the list.
+ */
+export async function bulkStatusAction(form: FormData): Promise<void> {
+  const back = contactListReturn(text(form, "return"));
+  const who = await caller();
+  const read = readBulkStatusForm(form);
+  const answer = (key: string, value: string): never => {
+    const join = back.includes("?") ? "&" : "?";
+    // A new token on every submit, so a second change with the same outcome
+    // still closes the selection and moves focus.
+    redirect(`${back}${join}${key}=${encodeURIComponent(value)}&n=${randomUUID()}`);
+  };
+  if (who === undefined) return answer("error", "unavailable");
+  if (!read.ok) return answer("error", read.error);
+  let changed = 0;
+  let refused = false;
+  for (const contact of read.value.contacts) {
+    try {
+      await setContactStatus(who.pool, who.companyId, who.actor, contact, read.value.status);
+      changed += 1;
+    } catch (caught) {
+      const reason = refusal(caught);
+      // A bad status or a full disk stops the whole batch. One contact the
+      // person cannot change is skipped, and the others still go through.
+      if (reason === "status" || reason === "disk_full" || reason === "disk_stale") {
+        return answer("error", reason);
+      }
+      refused = true;
+    }
+  }
+  if (!refused) return answer("done", "status");
+  return answer("bulk", changed === 0 ? "denied" : "partial");
 }
 
 /**
@@ -300,7 +357,7 @@ export async function addActivityAction(form: FormData): Promise<void> {
     const input = activityInput({
       kind: form.get("kind"),
       title: form.get("title"),
-      localTime: form.get("localTime"),
+      localTime: localActivityTime(form.get("localTime")),
       assignee: form.get("assignee"),
     });
     await addContactActivity(who.pool, who.companyId, who.actor, contact, input);
@@ -316,7 +373,8 @@ export async function changeTaskAction(form: FormData): Promise<void> {
   const who = await caller();
   const contact = readNoteContact(form);
   if (contact === undefined) return redirect(CONTACTS_PATH);
-  const back = (answer: string): never => redirect(`${contactPath(contact)}?${answer}#activities`);
+  const back = (answer: string): never =>
+    redirect(`${contactPath(contact)}?${answer}${listContext(form)}#activities`);
   if (who === undefined) return back("activity=unavailable");
   let revision: string;
   try {
@@ -325,7 +383,7 @@ export async function changeTaskAction(form: FormData): Promise<void> {
       task: form.get("task"),
       revision: form.get("revision"),
       title: form.get("title"),
-      localTime: form.get("localTime"),
+      localTime: localActivityTime(form.get("localTime")),
       assignee: form.get("assignee"),
     });
     revision = await changeContactTask(who.pool, who.companyId, who.actor, contact, input);

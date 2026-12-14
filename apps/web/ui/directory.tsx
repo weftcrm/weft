@@ -2,23 +2,36 @@
 import { CONTACT_CREATED_REF, type ContactRow, type ContactStatus } from "@weft/core";
 import type { Translate } from "../i18n/translate";
 import { badgeClass, statusName } from "../lib/contact-statuses";
-import { channelHref, contactPath, NEW_CONTACT_PATH } from "../lib/contacts";
-import { DirectoryRows } from "./directory-rows";
+import { CONTACTS_PATH, channelHref, contactInList, NEW_CONTACT_PATH } from "../lib/contacts";
+import { type ContactBulk, DirectoryRows } from "./directory-rows";
 import { Icon } from "./icon";
 import { command } from "./page-commands";
 
-export function AddContact({ t }: { t: Translate }) {
+export function AddContact({
+  t,
+  shortcut = true,
+  directory = false,
+}: {
+  t: Translate;
+  shortcut?: boolean;
+  directory?: boolean;
+}) {
+  const name = t(directory ? "contacts.create" : "contacts.add");
+  const key = directory ? "N" : "C";
   return (
     <a
       className="button button--primary"
       href={NEW_CONTACT_PATH}
-      {...command("add", t("contacts.add"), "C", CONTACT_CREATED_REF)}
+      aria-label={name}
+      {...(shortcut ? command("add", name, key, CONTACT_CREATED_REF) : {})}
     >
       <Icon name="plus" />
-      {t("contacts.add")}
-      <span className="keys" aria-hidden="true">
-        <kbd className="kbd">C</kbd>
-      </span>
+      <span>{name}</span>
+      {shortcut ? (
+        <span className="keys" aria-hidden="true">
+          <kbd className="kbd">{key}</kbd>
+        </span>
+      ) : null}
     </a>
   );
 }
@@ -29,35 +42,46 @@ export function Directory({
   rows,
   statuses,
   compact = false,
+  bulk,
+  settled = "",
+  from = CONTACTS_PATH,
+  descending = false,
+  sort,
 }: {
   t: Translate;
   rows: readonly ContactRow[];
   statuses: readonly ContactStatus[];
   compact?: boolean;
+  /** A bulk change of status. Home and a person who cannot change a status omit it. */
+  bulk?: ContactBulk;
+  /** Set after a bulk change lands, so the selection closes and focus moves. */
+  settled?: string;
+  from?: string;
+  descending?: boolean;
+  sort?: string;
 }) {
   const byId = new Map(statuses.map((status) => [status.id, status]));
   const showStatus = rows.some((row) => row.statusId && byId.has(row.statusId));
   return (
     <div
-      className={compact ? "directory directory--compact" : "directory"}
+      className={compact ? "directory directory--compact" : "contacts-table"}
       data-status={showStatus}
     >
-      {!compact ? (
-        <div className="directory__columns eyebrow" aria-hidden="true">
-          <span>{t("contacts.field.name")}</span>
-          {showStatus ? <span>{t("contacts.field.status")}</span> : null}
-          <span>{t("contacts.table.reach")}</span>
-          <span>{t("contacts.field.site")}</span>
-          <span>{t("contacts.field.assignee")}</span>
-        </div>
-      ) : null}
       <DirectoryRows
+        key={rows.map((row) => row.id).join("\n")}
         compact={compact}
+        descending={descending}
+        sort={sort}
         showStatus={showStatus}
+        {...(compact || bulk === undefined ? {} : { bulk })}
+        settled={settled}
         labels={{
           list: t("contacts.list"),
           hidden: t("contacts.hidden"),
           none: t("contacts.value.none"),
+          name: t("contacts.field.name"),
+          status: t("contacts.field.status"),
+          reach: t("contacts.table.reach"),
           site: t("contacts.field.site"),
           assignee: t("contacts.field.assignee"),
           email: t("contacts.field.email"),
@@ -67,14 +91,22 @@ export function Directory({
           previous: t("contacts.preview.previous"),
           next: t("contacts.preview.next"),
           preview: t("contacts.preview"),
+          selectAll: t("contacts.bulk.selectAll"),
+          clear: t("contacts.bulk.clear"),
+          change: t("contacts.bulk.change"),
+          one: t("contacts.bulk.one"),
+          sort: t(descending ? "contacts.sort.asc" : "contacts.sort.desc"),
         }}
         entries={rows.map((row) => {
           // Keep the database's masks. Send only readable labels and safe
           // destinations, never the source row or an unreadable status ID.
           const status = row.statusId === null ? undefined : byId.get(row.statusId);
+          const name = row.name ?? t("contacts.hidden");
           return {
-            href: contactPath(row.id),
+            id: row.id,
+            href: contactInList(row.id, from),
             name: row.name,
+            selectLabel: t("contacts.bulk.selectOne", { name }),
             company: row.kind === "company",
             kind: t(`contacts.kind.${row.kind}`),
             site: row.siteName,

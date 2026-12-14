@@ -5,6 +5,7 @@ import "./fonts.css";
 import "./globals.css";
 import "./workspace.css";
 import "./record.css";
+import "./contacts.css";
 import "./theme.css";
 import "./administration.css";
 import { randomUUID } from "node:crypto";

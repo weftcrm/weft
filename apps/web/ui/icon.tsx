@@ -2,6 +2,9 @@
 // Shared with design/identity/source/lib.py (Lucide and Feather, see NOTICE).
 // Keyboard, exit, bell, command, meeting, eye and person are drawn here for Weft.
 const paths = {
+  alert: "M10 4q2-3 4 0l8 14q1 3-2 3H4q-3 0-2-3Z M12 9v4 M12 17h.1",
+  more: "M6 12a.8.8 0 1 1-1.6 0 .8.8 0 1 1 1.6 0 M13 12a.8.8 0 1 1-1.6 0 .8.8 0 1 1 1.6 0 M20 12a.8.8 0 1 1-1.6 0 .8.8 0 1 1 1.6 0",
+  pin: "M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 0 1 16 0 M15 10a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
   eye: "M2 12Q12 -3 22 12Q12 27 2 12Z M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
   search: "M19 11a8 8 0 1 1-16 0 8 8 0 0 1 16 0Z M21 21l-4.3-4.3",
   plus: "M12 5v14 M5 12h14",
