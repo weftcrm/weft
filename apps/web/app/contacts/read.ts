@@ -83,6 +83,24 @@ async function asPerson<T>(
   }
 }
 
+// During an in-place upgrade this web process can serve the previous schema.
+// Fall back only when this specific new function is absent. Permission failures
+// and errors inside the function still follow the normal read handling.
+async function directoryWhenAvailable(...args: Parameters<typeof readContactDirectory>) {
+  try {
+    return await readContactDirectory(...args);
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      "code" in error &&
+      error.code === "42883" &&
+      error.message.includes("weft.contact_directory_for(")
+    )
+      return undefined;
+    throw error;
+  }
+}
+
 /** The list of the contacts page. */
 export interface ContactList {
   readonly rows: readonly ContactRow[];
@@ -127,14 +145,9 @@ export function readListFor(
       applied = applySavedView(values, statuses);
       query = contactFiltersFrom(applied, person.id, filters.after);
     }
+    if (values) query = { ...query, limit: 15 };
     const directory = values
-      ? await readContactDirectory(
-          pool,
-          companyId,
-          person,
-          { ...query, limit: 15 },
-          !!values.descending,
-        )
+      ? await directoryWhenAvailable(pool, companyId, person, query, !!values.descending)
       : undefined;
     const page = directory ?? (await readContactPage(pool, companyId, person, query));
     return {
@@ -157,7 +170,7 @@ export function readNeighbours(person: PersonActor, contact: string, from: unkno
   const params = new URLSearchParams(back.split("?")[1]);
   const { filters, values } = readContactFilters(Object.fromEntries(params), person.id);
   return asPerson(async (pool, companyId) => {
-    const directory = await readContactDirectory(
+    const directory = await directoryWhenAvailable(
       pool,
       companyId,
       person,
@@ -165,7 +178,7 @@ export function readNeighbours(person: PersonActor, contact: string, from: unkno
       !!values.descending,
       contact,
     );
-    return { back, ...directory };
+    return directory ? { back, ...directory } : undefined;
   });
 }
 

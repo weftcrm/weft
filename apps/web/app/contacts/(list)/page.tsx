@@ -53,11 +53,13 @@ function Filters({
   values,
   sites,
   statuses,
+  sortable,
 }: {
   t: Translate;
   values: FilterValues;
   sites: ContactList["sites"];
   statuses: ContactList["statuses"];
+  sortable: boolean;
 }) {
   const status = statuses.find((item) => item.id === values.status);
   const site = sites.find((item) => item.id === values.site);
@@ -190,15 +192,17 @@ function Filters({
             </button>
           </div>
         </FilterToggle>
-        <a
-          className="contacts__sort"
-          href={reverse}
-          title={t(values.descending ? "contacts.sort.asc" : "contacts.sort.desc")}
-        >
-          <span>{t("contacts.sort")}</span>
-          {t(values.descending ? "contacts.sort.desc" : "contacts.sort.asc")}
-          <Icon name="chevron-down" size={14} />
-        </a>
+        {sortable ? (
+          <a
+            className="contacts__sort"
+            href={reverse}
+            title={t(values.descending ? "contacts.sort.asc" : "contacts.sort.desc")}
+          >
+            <span>{t("contacts.sort")}</span>
+            {t(values.descending ? "contacts.sort.desc" : "contacts.sort.asc")}
+            <Icon name="chevron-down" size={14} />
+          </a>
+        ) : null}
       </form>
     </search>
   );
@@ -254,19 +258,20 @@ function ContactsList({
   t,
   list,
   values,
-  directory,
+  after,
   format,
   query,
 }: {
   t: Translate;
   list: ContactList;
   values: FilterValues;
-  directory: ContactDirectory;
+  after: string | undefined;
   format: Intl.NumberFormat;
   query: Query;
 }) {
-  const { rows, next } = list;
-  const { skipped, previous, total } = directory;
+  const { rows, next, directory } = list;
+  const skipped = directory?.skipped ?? 0;
+  const previous = directory?.previous;
   const shown = list.values ?? values;
   const error = oneQuery(query.error);
   const listError = LIST_ERRORS.find((key) => key === error);
@@ -339,9 +344,13 @@ function ContactsList({
         <>
           <Directory
             rows={rows}
-            from={listPath(shown, oneQuery(query.after) || undefined)}
-            descending={!!shown.descending}
-            sort={listPath({ ...shown, descending: shown.descending ? undefined : true })}
+            from={listPath(shown, after)}
+            {...(directory
+              ? {
+                  descending: !!shown.descending,
+                  sort: listPath({ ...shown, descending: shown.descending ? undefined : true }),
+                }
+              : {})}
             statuses={list.statuses}
             t={t}
             settled={settled}
@@ -349,7 +358,7 @@ function ContactsList({
               ? {
                   bulk: {
                     action: bulkStatusAction,
-                    returnTo: listPath(shown, oneQuery(query.after) || undefined),
+                    returnTo: listPath(shown, after),
                     options: statusOptions(t, list.statuses),
                     selected: t("contacts.bulk.selected"),
                     confirm: t("contacts.bulk.confirm"),
@@ -413,14 +422,16 @@ function ContactsList({
               <span>{t("contacts.list.shortcuts")}</span>
             </div>
             <nav className="contact-pager" aria-label={t("contacts.pages")}>
-              <span>
-                {t("contacts.page.range", {
-                  start: format.format(rows.length ? skipped + 1 : 0),
-                  end: format.format(skipped + rows.length),
-                  total: format.format(total),
-                })}
-              </span>
-              {skipped ? (
+              {directory ? (
+                <span>
+                  {t("contacts.page.range", {
+                    start: format.format(rows.length ? skipped + 1 : 0),
+                    end: format.format(skipped + rows.length),
+                    total: format.format(directory.total),
+                  })}
+                </span>
+              ) : null}
+              {skipped || (!directory && after) ? (
                 <a
                   className="button"
                   aria-label={t(previous ? "contacts.page.previous" : "contacts.first")}
@@ -486,7 +497,7 @@ export default async function ContactsPage({
       }
       actions={list?.canAdd ? <AddContact t={t} directory /> : null}
     >
-      {!list?.directory ? (
+      {!list ? (
         <Blocks
           t={t}
           blocks={[
@@ -495,15 +506,23 @@ export default async function ContactsPage({
         />
       ) : (
         <>
-          {quiet ? null : <Views t={t} values={shown} directory={list.directory} format={format} />}
+          {quiet || !list.directory ? null : (
+            <Views t={t} values={shown} directory={list.directory} format={format} />
+          )}
           {quiet ? null : (
-            <Filters t={t} values={shown} sites={list.sites} statuses={list.statuses} />
+            <Filters
+              t={t}
+              values={shown}
+              sites={list.sites}
+              statuses={list.statuses}
+              sortable={!!list.directory}
+            />
           )}
           <ContactsList
             t={t}
             list={list}
             values={shown}
-            directory={list.directory}
+            after={filters.after}
             format={format}
             query={query}
           />
