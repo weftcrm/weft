@@ -21,8 +21,9 @@ export default function ContactsError({
   }, []);
   const t = translator(locale);
   return (
-    <Room title={t("contacts.error.load")} intro={t("contacts.error.load.hint")}>
-      <div className="empty" role="alert">
+    <Room title={t("contacts.error.load")} intro="">
+      <div className="empty">
+        <p role="alert">{t("contacts.error.load.hint")}</p>
         <button
           className="button button--primary"
           type="button"

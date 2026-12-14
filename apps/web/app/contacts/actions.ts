@@ -13,6 +13,7 @@
 // new contact at one of the person's sites, assigned to them, and leaves the
 // fact. A refused form comes back to its page with the reason only, never with
 // what was typed.
+import { randomUUID } from "node:crypto";
 import {
   ActionDeniedError,
   ActionFailedError,
@@ -215,7 +216,9 @@ export async function bulkStatusAction(form: FormData): Promise<void> {
   const read = readBulkStatusForm(form);
   const answer = (key: string, value: string): never => {
     const join = back.includes("?") ? "&" : "?";
-    redirect(`${back}${join}${key}=${encodeURIComponent(value)}`);
+    // A new token on every submit, so a second change with the same outcome
+    // still closes the selection and moves focus.
+    redirect(`${back}${join}${key}=${encodeURIComponent(value)}&n=${randomUUID()}`);
   };
   if (who === undefined) return answer("error", "unavailable");
   if (!read.ok) return answer("error", read.error);

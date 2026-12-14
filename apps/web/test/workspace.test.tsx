@@ -114,6 +114,7 @@ it("derives directory labels and actions only from the fields and controls on sc
     expect(html).not.toContain("tel:");
   }
   expect(renderToStaticMarkup(<AddContact t={t} />)).toContain('data-key="C"');
+  expect(renderToStaticMarkup(<AddContact t={t} shortcut={false} />)).not.toContain("data-command");
 });
 
 it("leaves the bulk status controls off the contact list until a row is selected", () => {

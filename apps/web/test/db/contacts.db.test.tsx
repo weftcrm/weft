@@ -741,7 +741,10 @@ describe("contact status on the web", () => {
       });
     }
     expect(await count(changes)).toBe(before);
-    expectHolds(await list(full.luca), "Contacts shown: 0");
+    const lucaList = await list(full.luca);
+    expectHolds(lucaList, "Contacts shown: 0");
+    expectLacks(lucaList, 'aria-label="Saved views"');
+    expectLacks(lucaList, 'aria-label="Find contacts"');
 
     const facts = await admin.query<{ action: string; n: number }>(
       `select action_id || '@' || action_version as action, count(*)::integer as n
@@ -1214,23 +1217,26 @@ describe("bulk status and saved views on the list", () => {
     const lost = await readyStatus("lost");
     const before = await count("select count(*)::integer as n from weft.contact_status_changes");
     as(full.giulia);
-    await expectEnds(
+    await expectListAnswer(
       bulkStatusAction(
         form({ contact: anna, status: "not-a-status", confirm: "1", return: "/contacts" }),
       ),
-      { redirect: "/contacts?error=status" },
+      "error",
+      "status",
     );
     as(full.giulia);
-    await expectEnds(
+    await expectListAnswer(
       bulkStatusAction(
         form({ contact: anna, status: randomUUID(), confirm: "1", return: "/contacts" }),
       ),
-      { redirect: "/contacts?error=status" },
+      "error",
+      "status",
     );
     as(full.carla);
-    await expectEnds(
+    await expectListAnswer(
       bulkStatusAction(form({ contact: anna, status: lost, confirm: "1", return: "/contacts" })),
-      { redirect: "/contacts?bulk=denied" },
+      "bulk",
+      "denied",
     );
     expect(await count("select count(*)::integer as n from weft.contact_status_changes")).toBe(
       before,
@@ -1274,11 +1280,12 @@ describe("bulk status and saved views on the list", () => {
     const lost = await readyStatus("lost");
     const inContact = await readyStatus("in_contact");
     as(full.giulia);
-    await expectEnds(
+    await expectListAnswer(
       bulkStatusAction(
         form({ contact: [anna, mobili], status: lost, confirm: "1", return: "/contacts" }),
       ),
-      { redirect: "/contacts?bulk=partial" },
+      "bulk",
+      "partial",
     );
     expectHolds(await list(full.marco, { status: lost }), ">Anna</a>");
     expectLacks(await list(full.marco, { status: lost }), ">Mobili Esempio</a>");
@@ -1287,7 +1294,63 @@ describe("bulk status and saved views on the list", () => {
       redirect: `/contacts/${anna}?done=status#status`,
     });
   });
+
+  it("hide the count, the views and the filters when the person cannot read contacts", async () => {
+    const nila = {
+      name: "Nila",
+      email: "nila@example.test",
+      password: "una password per Nila",
+    };
+    const role = await admin.query<{ id: string }>(
+      "insert into weft.roles (company_id, name) values ($1, 'Front desk notes') returning id::text",
+      [company],
+    );
+    const roleId = role.rows[0]?.id as string;
+    await admin.query(
+      `insert into weft.role_grants (company_id, role_id, resource, operation, fields, scope)
+       values ($1, $2, 'contact', 'update', '{notes}', 'site')`,
+      [company, roleId],
+    );
+    as(full.marco);
+    await expectEnds(addPerson(form({ ...nila, confirm: nila.password })), {
+      redirect: "/settings?done=person#team",
+    });
+    const id = await idOf(nila.email);
+    as(full.marco);
+    await expectEnds(setRoles(form({ person: id, role: roleId })), {
+      redirect: "/settings?done=roles#team",
+    });
+    as(full.marco);
+    await expectEnds(setSites(form({ person: id, site: sites.Milano as string })), {
+      redirect: "/settings?done=sites#team",
+    });
+    const html = await list(await signIn(nila));
+    expectHolds(html, "You cannot see the contacts");
+    expectLacks(html, "Contacts shown:");
+    expectLacks(html, 'aria-label="Saved views"');
+    expectLacks(html, 'aria-label="Find contacts"');
+  });
 });
+
+/** A bulk answer returns to the list with a fresh settlement token. The token stays out of the label. */
+async function expectListAnswer(run: Promise<unknown>, key: string, value: string): Promise<void> {
+  const error = await run.then(
+    () => undefined,
+    (caught: unknown) => caught,
+  );
+  const digest = (error as { digest?: unknown } | undefined)?.digest;
+  const match = typeof digest === "string" ? /^NEXT_REDIRECT;replace;([^;]*);/.exec(digest) : null;
+  let ok = false;
+  if (match?.[1]) {
+    const url = new URL(match[1], BASE);
+    const token = url.searchParams.get("n") ?? "";
+    ok =
+      url.pathname === "/contacts" &&
+      url.searchParams.get(key) === value &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(token);
+  }
+  expect(ok, `ends with the list answer ${key}`).toBe(true);
+}
 
 function lookupPluginTabs(cookie: string | undefined, id = anna) {
   as(cookie);

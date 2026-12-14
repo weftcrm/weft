@@ -1320,6 +1320,11 @@ test.describe("contacts in a real browser", () => {
     await page.getByLabel("Nuovo stato").selectOption({ label: "Perso" });
     await page.getByRole("checkbox", { name: "Conferma il cambio di stato" }).check();
     await page.getByRole("button", { name: "Cambia lo stato" }).click();
+    await expect(page.locator("#contacts-notice")).toBeFocused();
+    await expect(page.getByRole("checkbox", { name: "Conferma il cambio di stato" })).toHaveCount(
+      0,
+    );
+    await expect(page.getByRole("checkbox", { name: "Seleziona Anna" })).not.toBeChecked();
     await expect(row.locator(".badge")).toHaveText("Perso");
 
     await page.getByRole("link", { name: "Anna", exact: true }).click();
@@ -1336,7 +1341,16 @@ test.describe("contacts in a real browser", () => {
 
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(page.getByRole("heading", { level: 1, name: "Anna" })).toBeVisible();
-    await expect(page.getByRole("link", { name: "anna@example.test" })).toBeVisible();
+    const email = page.getByRole("link", { name: "anna@example.test" });
+    const notes = page.getByRole("heading", { name: "Note", exact: true });
+    await expect(email).toBeVisible();
+    await expect(notes).toBeVisible();
+    const emailBox = await email.boundingBox();
+    const notesBox = await notes.boundingBox();
+    expect(emailBox?.y ?? Number.POSITIVE_INFINITY).toBeLessThan(notesBox?.y ?? 0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      390,
+    );
     await expect(page.getByText("Ha chiesto un preventivo.")).toBeVisible();
     await page.goto("/contacts");
     await expect(page.getByRole("search", { name: "Trova contatti" })).toBeVisible();

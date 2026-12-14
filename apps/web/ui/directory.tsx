@@ -7,18 +7,20 @@ import { type ContactBulk, DirectoryRows } from "./directory-rows";
 import { Icon } from "./icon";
 import { command } from "./page-commands";
 
-export function AddContact({ t }: { t: Translate }) {
+export function AddContact({ t, shortcut = true }: { t: Translate; shortcut?: boolean }) {
   return (
     <a
       className="button button--primary"
       href={NEW_CONTACT_PATH}
-      {...command("add", t("contacts.add"), "C", CONTACT_CREATED_REF)}
+      {...(shortcut ? command("add", t("contacts.add"), "C", CONTACT_CREATED_REF) : {})}
     >
       <Icon name="plus" />
       {t("contacts.add")}
-      <span className="keys" aria-hidden="true">
-        <kbd className="kbd">C</kbd>
-      </span>
+      {shortcut ? (
+        <span className="keys" aria-hidden="true">
+          <kbd className="kbd">C</kbd>
+        </span>
+      ) : null}
     </a>
   );
 }

@@ -28,6 +28,7 @@ import {
 } from "../../../lib/contacts";
 import { Blocks } from "../../../ui/blocks";
 import { AddContact, Directory } from "../../../ui/directory";
+import { NoticeFocus } from "../../../ui/directory-rows";
 import { Icon } from "../../../ui/icon";
 import { Input, Select } from "../../../ui/input";
 import { command } from "../../../ui/page-commands";
@@ -224,24 +225,28 @@ function ContactsList({
           ? "bulk"
           : "";
   const denied = !list.canRead && rows.length === 0;
+  const settled = notice === "" ? "" : `${notice}:${oneQuery(query.n)}`;
   return (
     <>
-      <div className="directory__tools">
-        <p className="contacts__count" role="status">
-          {t("contacts.count", { count: rows.length })}
-        </p>
-        {rows.length ? (
-          <span className="keys" aria-hidden="true">
-            <kbd>J</kbd>
-            <kbd>K</kbd>
-            {t("contacts.list.move")}
-            <kbd>{t("shell.space")}</kbd>
-            {t("contacts.preview")}
-            <kbd>↵</kbd>
-            {t("contacts.list.open")}
-          </span>
-        ) : null}
-      </div>
+      {denied ? null : (
+        <div className="directory__tools">
+          <p className="contacts__count" role="status">
+            {t("contacts.count", { count: rows.length })}
+          </p>
+          {rows.length ? (
+            <span className="keys" aria-hidden="true">
+              <kbd>J</kbd>
+              <kbd>K</kbd>
+              {t("contacts.list.move")}
+              <kbd>{t("shell.space")}</kbd>
+              {t("contacts.preview")}
+              <kbd>↵</kbd>
+              {t("contacts.list.open")}
+            </span>
+          ) : null}
+        </div>
+      )}
+      {notice !== "" ? <NoticeFocus token={oneQuery(query.n)} /> : null}
       {notice === "done" ? (
         <p id="contacts-notice" tabIndex={-1} className="form__notice" role="status">
           {t("contacts.done.status")}
@@ -275,7 +280,7 @@ function ContactsList({
           {!filtered(shown) && list.canAdd ? (
             <>
               <p>{t("contacts.empty.hint")}</p>
-              <AddContact t={t} />
+              <AddContact t={t} shortcut={false} />
             </>
           ) : null}
           {filtered(shown) ? (
@@ -289,7 +294,7 @@ function ContactsList({
           rows={rows}
           statuses={list.statuses}
           t={t}
-          settled={notice}
+          settled={settled}
           {...(offer.status
             ? {
                 bulk: {
@@ -334,6 +339,8 @@ export default async function ContactsPage({
   ]);
   const shown = list?.values ?? values;
   const denied = list !== undefined && !list.canRead && list.rows.length === 0;
+  const bare = list !== undefined && list.rows.length === 0 && !filtered(shown);
+  const quiet = denied || bare;
   const indexedFields = custom?.indexes.filter((field) => field.active !== null) ?? [];
   return (
     <Room
@@ -351,8 +358,8 @@ export default async function ContactsPage({
         />
       ) : (
         <>
-          {denied ? null : <Views t={t} values={shown} />}
-          {denied ? null : (
+          {quiet ? null : <Views t={t} values={shown} />}
+          {quiet ? null : (
             <Filters t={t} values={shown} sites={list.sites} statuses={list.statuses} />
           )}
           <ContactsList t={t} list={list} values={shown} filters={filters} query={query} />

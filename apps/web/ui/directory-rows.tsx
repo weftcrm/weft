@@ -4,6 +4,16 @@ import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 import { Avatar } from "./avatar";
 import { Icon } from "./icon";
 
+/** Focuses the list notice after a bulk submit, including when the rows are gone. */
+export function NoticeFocus({ token }: { token: string }) {
+  useEffect(() => {
+    if (token === "") return;
+    const banner = document.getElementById("contacts-notice");
+    if (banner instanceof HTMLElement) banner.focus();
+  }, [token]);
+  return null;
+}
+
 type Channel = { href: string; value: string } | null;
 interface Entry {
   id: string;
@@ -109,10 +119,6 @@ export function DirectoryRows({
   useEffect(() => {
     if (settled === "") return;
     setPicked(new Set());
-    const banner = document.getElementById("contacts-notice");
-    const table = list.current?.closest("table");
-    const target = banner ?? table;
-    if (target instanceof HTMLElement) target.focus();
   }, [settled]);
 
   useEffect(() => {
@@ -128,9 +134,21 @@ export function DirectoryRows({
       )
         return;
       if (event.key === "Escape") {
+        // Another dialog (the command palette, help) owns Escape, and so does an open select.
+        if (
+          document.querySelector("dialog[open]") ||
+          document.activeElement instanceof HTMLSelectElement
+        )
+          return;
         if (picked.size === 0) return;
         event.preventDefault();
+        const active = document.activeElement;
+        const inBulk = active instanceof HTMLElement && active.closest(".contacts__bulk") !== null;
         setPicked(new Set());
+        if (inBulk) {
+          const next = selectAll.current ?? list.current?.closest("table");
+          if (next instanceof HTMLElement) next.focus();
+        }
         return;
       }
       if (event.key.toLowerCase() !== "x" || bulk === undefined) return;
@@ -219,7 +237,7 @@ export function DirectoryRows({
 
   const labelled = (label: string, value: string) => (
     <>
-      <span className="contacts-table__label">{label}</span>
+      <span className="contacts-table__label">{label} </span>
       {value}
     </>
   );
