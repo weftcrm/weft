@@ -203,6 +203,13 @@ GID, and the sixth is the broker GID.
    ephemeral key and passes its evidence in memory. The enrolled key signs the
    final verdict. The run uses no default builder cache. A passing run keeps
    the exact measured image under `weft-plugin-barrier-runtime:measured`.
+
+   The network positive control is two containers on the internal barrier
+   network. One listens and the other connects. The blocked probe uses the
+   address that connection reached. The host does not accept that traffic, so a
+   default-deny INPUT policy can stay in place. A failed run stores the failing
+   check name in the signed report and prints a short address-free reason on
+   standard error.
 4. Open a reviewed PR containing the generated `packages/core/barrier/target.json`
    and `packages/core/barrier/target.md`. Commit the report before running
    `install.sh` from that checkout, or deploy from a separate reviewed checkout.

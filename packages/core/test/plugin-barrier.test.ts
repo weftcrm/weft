@@ -3,7 +3,7 @@
 import { execFile, spawnSync } from "node:child_process";
 import { createPublicKey, generateKeyPairSync, type KeyObject } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -31,7 +31,16 @@ import {
   TARGET_LIMITS,
 } from "../src/plugin-runner/target-profile.ts";
 import { canaryEvidence } from "./barrier/canary-evidence.ts";
-import { allowedDocker } from "./barrier/native-controls.ts";
+import { barrierLabelProblems } from "./barrier/failure-label.ts";
+import {
+  allowedDocker,
+  bridgeClient,
+  containerAddress,
+  listenerInspect,
+  listenerRemove,
+  listenerRun,
+} from "./barrier/native-controls.ts";
+import { commandFailure, publicFailure } from "./barrier/public-failure.ts";
 import { publicConfig, signReport } from "./barrier/sign-report.ts";
 
 let key: KeyObject;
@@ -300,6 +309,143 @@ it("refuses each changed target fact or identity", async () => {
       ).toBe("barrier_report_mismatch");
     }
   }
+});
+
+it("labels every barrier probe before it can throw", async () => {
+  const source = await readFile(
+    fileURLToPath(new URL("./barrier/run.ts", import.meta.url)),
+    "utf8",
+  );
+  expect(barrierLabelProblems(source)).toEqual([]);
+  expect(barrierLabelProblems('await expect("x", await run(), "y")')).toEqual(["run( line 1"]);
+  expect(barrierLabelProblems('await expect("x", () => run(), "y")')).toEqual([]);
+  expect(barrierLabelProblems('await expect("x", () =>\nrun(), "y")')).toEqual([]);
+  expect(barrierLabelProblems('throw new Error("network_errno")')).toEqual(["throw line 1"]);
+  expect(barrierLabelProblems('await expect("x", await launchOutcome("y"), "z")')).toEqual([
+    "launchOutcome( line 1",
+  ]);
+  expect(barrierLabelProblems('await expect("x", () => launchOutcome("y"), "z")')).toEqual([]);
+  expect(
+    barrierLabelProblems(
+      'async function launchOutcome(){ throw new Error("x"); launcherReply(1); }',
+    ),
+  ).toEqual([]);
+  expect(barrierLabelProblems("const message = `$" + "{throw new Error('z')}`;")).toEqual([
+    "throw line 1",
+  ]);
+  expect(barrierLabelProblems("runner.runContact(target, token)")).toEqual(["runContact( line 1"]);
+  expect(barrierLabelProblems("reviewed.dispatchFact(company, fact)")).toEqual([
+    "dispatchFact( line 1",
+  ]);
+  expect(barrierLabelProblems('results.network_errno = "x"')).toEqual(["results. line 1"]);
+  expect(
+    barrierLabelProblems(
+      'await checking("network_errno", async () => { throw new Error("network_errno"); results.network_errno = "x"; })',
+    ),
+  ).toEqual([]);
+  expect(
+    barrierLabelProblems('await expect("x", await startEngineeringSupervisor(config), "y")'),
+  ).toEqual(["startEngineeringSupervisor( line 1"]);
+});
+
+it("publishes a barrier failure without addresses", () => {
+  const reason = publicFailure(new Error("connect ECONNREFUSED 172.18.0.1:17991 fd00:1::2"));
+  expect(reason).toBe("connect ECONNREFUSED [address]:17991 [address]");
+  expect(reason).not.toContain("172.18");
+  expect(reason).not.toContain("fd00");
+  expect(reason.length).toBeLessThanOrEqual(180);
+  expect(reason).not.toMatch(/[\n\r]/);
+  expect(publicFailure("not an error")).toBe("probe_command_failed");
+  for (const sample of ["::1", "[::1]", "fe80::", "2001:db8::", "::ffff:192.0.2.1"]) {
+    const redacted = publicFailure(new Error(`connect ${sample} refused`));
+    expect(redacted, sample).toContain("[address]");
+    expect(redacted, sample).not.toContain("::");
+    expect(redacted, sample).not.toContain("192.0.2.1");
+    expect(redacted, sample).not.toContain("fe80");
+  }
+  const host = hostname();
+  if (host.length > 0) {
+    const named = publicFailure(new Error(`zz${host}zz`));
+    expect(named).toContain("[host]");
+    expect(named.replaceAll("[host]", "").toLowerCase()).not.toContain(host.toLowerCase());
+  }
+  const fromCommand = Object.assign(new Error("docker run 10.0.0.8"), {
+    stderr: "bridge_listener_address\n",
+  });
+  expect(commandFailure(fromCommand)).toBe("bridge_listener_address");
+  const silent = Object.assign(new Error("docker run --network bridge ::1"), { stderr: "" });
+  expect(commandFailure(silent)).toBe("probe_command_failed");
+  expect(commandFailure(silent)).not.toContain("::1");
+  expect(commandFailure(new Error("docker run 10.0.0.8"))).toBe("probe_command_failed");
+});
+
+it("allows only the barrier listener and its captured address", () => {
+  const image = `sha256:${"b".repeat(64)}`;
+  const store = "/fixture";
+  const pid = 123;
+  const captured = "172.18.0.2";
+  expect(listenerRun(image)).toContain("--read-only");
+  expect(listenerRun(image)).toContain("no-new-privileges:true");
+  expect(listenerRun(image).join(" ")).toContain("c.on('error'");
+  expect(bridgeClient(image, captured)).toEqual(
+    expect.arrayContaining(["--cap-drop", "ALL", "--user", "65534:65534"]),
+  );
+  expect(bridgeClient(image, captured).join(" ")).toContain("process.stderr.write");
+  expect(allowedDocker(listenerRun(image), image, store, pid)).toBe(true);
+  expect(allowedDocker(listenerInspect(), image, store, pid)).toBe(true);
+  expect(allowedDocker(listenerRemove(), image, store, pid)).toBe(true);
+  expect(allowedDocker(["rm", "-f", "weft-plugin-other"], image, store, pid)).toBe(false);
+  expect(allowedDocker(bridgeClient(image, captured), image, store, pid)).toBe(false);
+  expect(allowedDocker(bridgeClient(image, captured), image, store, pid, captured)).toBe(true);
+  expect(allowedDocker(bridgeClient(image, "172.18.0.3"), image, store, pid, captured)).toBe(false);
+  expect(allowedDocker([...listenerRun(image), "extra"], image, store, pid)).toBe(false);
+  expect(
+    allowedDocker(
+      ["network", "inspect", "bridge", "--format", "{{(index .IPAM.Config 0).Gateway}}"],
+      image,
+      store,
+      pid,
+    ),
+  ).toBe(false);
+  expect(
+    allowedDocker(
+      [
+        "run",
+        "--rm",
+        "--network",
+        "bridge",
+        "--entrypoint",
+        "/usr/local/bin/node",
+        image,
+        "-e",
+        "connect(+process.argv[2])",
+        captured,
+      ],
+      image,
+      store,
+      pid,
+      captured,
+    ),
+  ).toBe(false);
+  for (const args of [
+    listenerRun(image),
+    listenerInspect(),
+    listenerRemove(),
+    bridgeClient(image, captured),
+  ]) {
+    expect(args.length).toBeLessThanOrEqual(40);
+    for (const arg of args) expect(arg.length).toBeLessThanOrEqual(1024);
+  }
+  expect(containerAddress(captured)).toBe(true);
+  expect(containerAddress("10.1.2.3")).toBe(true);
+  expect(containerAddress("192.168.0.1")).toBe(true);
+  expect(containerAddress("100.64.0.1")).toBe(true);
+  expect(containerAddress("127.0.0.1")).toBe(false);
+  expect(containerAddress("8.8.8.8")).toBe(false);
+  expect(containerAddress("0.0.0.0")).toBe(false);
+  expect(containerAddress("172.32.0.1")).toBe(false);
+  expect(containerAddress("100.128.0.1")).toBe(false);
+  expect(containerAddress("11.0.0.1")).toBe(false);
 });
 
 it("refuses Docker commands outside the native control allowlist", () => {

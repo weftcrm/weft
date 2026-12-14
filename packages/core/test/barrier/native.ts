@@ -25,11 +25,12 @@ import { TARGET_BASE, TARGET_DEADLINES } from "../../src/plugin-runner/target-pr
 import { canaryEvidence } from "./canary-evidence.ts";
 import {
   allowedDocker,
+  containerAddress,
   controlNetwork as controls,
-  inspectGateway,
   siblingFd,
   socketAccess,
 } from "./native-controls.ts";
+import { commandFailure, publicFailure } from "./public-failure.ts";
 import {
   ciPrivatePath,
   privateKey,
@@ -78,10 +79,16 @@ async function run(image: string, brokerUid: number) {
         WEFT_BARRIER_NATIVE: "1",
         DATABASE_URL: `postgres://postgres@localhost/postgres?host=${encodeURIComponent(`${stage}/db/socket`)}`,
       },
-      stdio: ["ignore", "ignore", "ignore", "ipc"],
+      stdio: ["ignore", "pipe", "pipe", "ipc"],
     },
   );
-  let gateway: string | undefined;
+  let listenerIp: string | undefined;
+  let stderr = "";
+  child.stdout?.on("data", () => undefined);
+  child.stderr?.setEncoding("utf8");
+  child.stderr?.on("data", (chunk: string) => {
+    if (stderr.length < 2048) stderr += chunk.slice(0, 2048 - stderr.length);
+  });
   const code = await new Promise<number | null>((resolve, reject) => {
     child.once("error", reject);
     child.once("exit", resolve);
@@ -99,7 +106,7 @@ async function run(image: string, brokerUid: number) {
           return;
         let output: string;
         try {
-          if (command === DOCKER && !allowedDocker(args, image, store, child.pid ?? 0, gateway))
+          if (command === DOCKER && !allowedDocker(args, image, store, child.pid ?? 0, listenerIp))
             throw new Error("unsupported_control");
           if (command === DOCKER && args[0] === "run") {
             output = await docker([
@@ -114,9 +121,15 @@ async function run(image: string, brokerUid: number) {
                   arg === "bridge" && tail[index - 1] === "--network" ? controls : arg,
                 ),
             ]);
-          } else if (command === DOCKER && ["ps", "image", "network"].includes(args[0] ?? "")) {
-            output = await docker(args.map((arg) => (arg === "bridge" ? controls : arg)));
-            if (args[0] === "network" && args[4] === inspectGateway) gateway = output;
+          } else if (
+            command === DOCKER &&
+            ["ps", "image", "inspect", "rm"].includes(args[0] ?? "")
+          ) {
+            const keep = args[0] === "inspect" || args[0] === "rm";
+            output = await docker(
+              keep ? args : args.map((arg) => (arg === "bridge" ? controls : arg)),
+            );
+            if (args[0] === "inspect") listenerIp = containerAddress(output) ? output : undefined;
           } else if (command === setpriv) {
             const target = Number(args[1]);
             if (
@@ -169,13 +182,18 @@ async function run(image: string, brokerUid: number) {
             throw new Error("unsupported_control");
           }
           if (child.connected) child.send({ id, output }, () => undefined);
-        } catch {
-          if (child.connected) child.send({ id, error: "probe_command_failed" }, () => undefined);
+        } catch (error) {
+          if (child.connected) child.send({ id, error: commandFailure(error) }, () => undefined);
         }
       })().catch(() => child.kill("SIGKILL"));
     });
   });
-  if (code !== 0) process.exitCode = 1;
+  if (code !== 0) {
+    process.exitCode = 1;
+    const detail = publicFailure(new Error(stderr.trim()));
+    const line = detail.startsWith("weft barrier:") ? detail : `weft barrier: ${detail}`;
+    process.stderr.write(`${line}\n`);
+  }
 }
 
 async function measuredReport(first?: string, second?: string) {
