@@ -4112,8 +4112,7 @@ test("Giulia wins one deal on the board and Anna becomes a customer once", async
   browser,
   baseURL,
 }) => {
-  // Sign-in, then the board. Two minutes runs out while the context closes.
-  test.setTimeout(180_000);
+  test.setTimeout(120_000);
   const context = await browser.newContext({
     baseURL: baseURL ?? ORIGIN,
     locale: "it-IT",
@@ -4121,12 +4120,13 @@ test("Giulia wins one deal on the board and Anna becomes a customer once", async
   try {
     const page = await context.newPage();
     await signInGiulia(page);
-    // The list is one page. By this point two Annas exist, and Giulia's is not
-    // guaranteed to be on it. The command bar names the site.
-    await page.keyboard.press("ControlOrMeta+k");
-    const bar = page.getByRole("dialog", { name: "Cerca o salta" });
-    await bar.getByRole("combobox").fill("@Anna");
-    await bar.getByRole("option", { name: "Anna · Milano" }).click();
+    // The list is one page, so the name alone is not on it. Search still
+    // shows Giulia's Anna. The command bar dialog then kept the browser open.
+    await page.goto("/contacts?q=Anna");
+    await page
+      .locator(".list__item", { hasText: "Milano" })
+      .getByRole("link", { name: "Anna", exact: true })
+      .click();
     await expectAt(page, CONTACT_PAGE);
     await page.getByRole("tab", { name: /^Trattative/ }).click();
     await page.getByLabel("Titolo").fill("Sedia in faggio");
@@ -4154,18 +4154,6 @@ test("Giulia wins one deal on the board and Anna becomes a customer once", async
       .click();
     await expect(page.getByText("Cliente", { exact: true })).toBeVisible();
   } finally {
-    // An open modal dialog keeps the browser from closing. Dismiss any, leave
-    // the page, then close the context.
-    for (const open of context.pages()) {
-      await open
-        .evaluate(() => {
-          for (const node of document.querySelectorAll("dialog[open]")) {
-            if (node instanceof HTMLDialogElement) node.close();
-          }
-        })
-        .catch(() => undefined);
-      await open.goto("about:blank").catch(() => undefined);
-    }
     await context.close();
   }
 });
