@@ -36,8 +36,8 @@ This is an early version. Today Weft has:
 - an install script for a test server with Docker Compose;
 - a status page, `/stato`, that shows whether the database is ready;
 - checking and explaining plugin manifests, installing, disabling, removing and restoring declarative plugins, and displaying tabs from enabled plugins on contact pages;
-- products, variants and euro price lists, with VAT included or excluded, after the company selects one tax regime; the Italy and San Marino packs ship as data, and San Marino stays unverified until the owner records the check; deals, quotes and orders are not in this version;
-- the official Sales plugin, installed by default and left off until the barrier report allows it; it requires a tax-regime pack and its four actions still answer that they are not ready;
+- products, variants and euro price lists, with VAT included or excluded; the line preview waits until the selected tax regime is ready; the Italy and San Marino packs ship as data, and San Marino stays unverified until the owner records the check; deals, quotes and orders are not in this version;
+- the official Sales plugin, installed on the first full session of a plugin manager only when an enabled pack provides `tax.regime` version 1 and has its regime document stored, otherwise answering `capability_missing`, and left off until the barrier report allows it; its four actions still answer that they are not ready;
 - editing contact phone numbers and defining and editing custom fields on contacts.
 
 When Sales is enabled, the barrier report is `barrier_ready`, and the artefact store is set, the web app starts the target runner for a declared Sales action. Until then that action does not run plugin code. Dedicated Linux engineering hosts and Linux CI can still run plugin code.
