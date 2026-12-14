@@ -1310,6 +1310,14 @@ test.describe("contacts in a real browser", () => {
     expect(Math.abs((nameHeader?.x ?? 0) - (nameCell?.x ?? 1))).toBeLessThan(2);
     await page.getByRole("checkbox", { name: "Seleziona Anna" }).check();
     await expectAccessible(page, "open bulk bar");
+    await page.getByRole("button", { name: "Annulla la selezione" }).click();
+    await expect(
+      page.getByRole("checkbox", { name: "Seleziona tutti i contatti in questa pagina" }),
+    ).toBeFocused();
+    await expect(page.getByRole("checkbox", { name: "Conferma il cambio di stato" })).toHaveCount(
+      0,
+    );
+    await page.getByRole("checkbox", { name: "Seleziona Anna" }).check();
     await page.keyboard.press("Escape");
     await expect(page.getByRole("checkbox", { name: "Conferma il cambio di stato" })).toHaveCount(
       0,

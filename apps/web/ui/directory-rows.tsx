@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 "use client";
-import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
+import { type KeyboardEvent, useCallback, useEffect, useId, useRef, useState } from "react";
 import { Avatar } from "./avatar";
 import { Icon } from "./icon";
 
@@ -96,6 +96,12 @@ export function DirectoryRows({
     list.current = node;
   };
   const selectAll = useRef<HTMLInputElement>(null);
+  const clearSelection = useCallback((returnFocus: boolean) => {
+    setPicked(new Set());
+    if (!returnFocus) return;
+    const next = selectAll.current ?? list.current?.closest("table");
+    if (next instanceof HTMLElement) next.focus();
+  }, []);
   const title = useId();
   const current = index === null ? undefined : entries[index];
   const allPicked = entries.length > 0 && entries.every((entry) => picked.has(entry.id));
@@ -144,11 +150,7 @@ export function DirectoryRows({
         event.preventDefault();
         const active = document.activeElement;
         const inBulk = active instanceof HTMLElement && active.closest(".contacts__bulk") !== null;
-        setPicked(new Set());
-        if (inBulk) {
-          const next = selectAll.current ?? list.current?.closest("table");
-          if (next instanceof HTMLElement) next.focus();
-        }
+        clearSelection(inBulk);
         return;
       }
       if (event.key.toLowerCase() !== "x" || bulk === undefined) return;
@@ -168,7 +170,7 @@ export function DirectoryRows({
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [bulk, picked]);
+  }, [bulk, clearSelection, picked]);
 
   function move(delta: number) {
     select((i) => (i === null ? null : Math.min(entries.length - 1, Math.max(0, i + delta))));
@@ -366,7 +368,7 @@ export function DirectoryRows({
               <button className="button button--primary" type="submit">
                 {bulk.submit}
               </button>
-              <button className="button" type="button" onClick={() => setPicked(new Set())}>
+              <button className="button" type="button" onClick={() => clearSelection(true)}>
                 {labels.clear}
               </button>
             </div>
