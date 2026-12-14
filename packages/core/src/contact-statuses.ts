@@ -197,13 +197,7 @@ export interface StatusMoveOutput {
 
 /** Which part of a change of status is not acceptable. */
 export type ContactStatusProblem =
-  | "status"
-  | "contact"
-  | "type"
-  | "parent"
-  | "label"
-  | "colour"
-  | "direction";
+  "status" | "contact" | "type" | "parent" | "label" | "colour" | "direction";
 
 /** A value the database would refuse, found before the call. */
 export class ContactStatusInputError extends TypeError {

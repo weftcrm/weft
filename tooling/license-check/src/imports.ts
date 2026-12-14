@@ -536,8 +536,7 @@ export function splitBareSpecifier(specifier: string): [string, string] {
 }
 
 export type Resolution =
-  | { kind: "builtin" }
-  | { kind: "files"; paths: string[]; problems: string[] };
+  { kind: "builtin" } | { kind: "files"; paths: string[]; problems: string[] };
 
 const EXTENSIONS = [
   "",

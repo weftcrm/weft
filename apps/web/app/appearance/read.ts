@@ -21,9 +21,7 @@ import { viewer } from "../contacts/read";
 
 /** What a request reads of the appearance: a person's, none, or a read that did not answer. */
 export type AppearanceRead =
-  | { state: "person"; appearance: Appearance }
-  | { state: "visitor" }
-  | { state: "unavailable" };
+  { state: "person"; appearance: Appearance } | { state: "visitor" } | { state: "unavailable" };
 
 /** The appearance read of the request's person, once per request. */
 export const readAppearanceState = cache(async (): Promise<AppearanceRead> => {
