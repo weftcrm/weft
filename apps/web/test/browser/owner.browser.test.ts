@@ -3678,6 +3678,9 @@ test("shows the tax demo, the unverified mark and keyboard access at 390 px", as
     const page = await context.newPage();
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/settings");
+    const index = page.getByRole("button", { name: /Vai a un.impostazione/ });
+    await index.click();
+    await expect(index).toHaveAttribute("aria-expanded", "true");
     await expect(page.getByRole("link", { name: "Regime fiscale", exact: true })).toHaveAttribute(
       "href",
       "/vendite/tax",
