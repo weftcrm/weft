@@ -4129,11 +4129,13 @@ test("Giulia wins one deal on the board and Anna becomes a customer once", async
       .click();
     await expectAt(page, CONTACT_PAGE);
     await page.getByRole("tab", { name: /^Trattative/ }).click();
-    await page.getByLabel("Titolo").fill("Sedia in faggio");
-    await page.getByRole("button", { name: "Aggiungi trattativa" }).click();
+    // The activity forms also label a field Titolo. Stay on this panel.
+    const dealsPanel = page.locator("#panel-deals");
+    await dealsPanel.getByLabel("Titolo").fill("Sedia in faggio");
+    await dealsPanel.getByRole("button", { name: "Aggiungi trattativa" }).click();
     await expect(page.getByRole("link", { name: "Sedia in faggio" })).toBeVisible();
-    await page.getByLabel("Titolo").fill("Tavolo in rovere");
-    await page.getByRole("button", { name: "Aggiungi trattativa" }).click();
+    await dealsPanel.getByLabel("Titolo").fill("Tavolo in rovere");
+    await dealsPanel.getByRole("button", { name: "Aggiungi trattativa" }).click();
     await expect(page.getByRole("link", { name: "Tavolo in rovere" })).toBeVisible();
     await page.getByRole("link", { name: "Apri la lavagna" }).click();
     const chair = page.locator("article[data-deal]", { hasText: "Sedia in faggio" });
