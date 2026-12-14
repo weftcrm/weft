@@ -3633,7 +3633,9 @@ test("renders bilingual contact tabs with keyboard access and drops Saluti on ca
     await expect(page.getByRole("tab", { name: "Saluti", exact: true })).toBeVisible();
 
     await manager.goto("/settings");
-    const vendite = plugins.locator("li").filter({ hasText: "Vendite" });
+    // Vendite stays uninstalled until a tax regime pack is present, whatever
+    // the barrier says. This company has no pack.
+    const vendite = plugins.locator("li").filter({ hasText: "com.weft.vendite" });
     const known = await manager.request.post("/vendite/action", {
       data: { operation: "sales.products.list@1" },
     });
@@ -3649,22 +3651,18 @@ test("renders bilingual contact tabs with keyboard access and drops Saluti on ca
     expect(pastLimit.headers()["cache-control"]).toBe("private, no-store");
     expect(await atLimit.json()).toEqual({ code: "invalid" });
     expect(await pastLimit.json()).toEqual({ code: "invalid" });
-    if (barrier === "barrier_ready") {
-      await expect(manager.locator('a[href="/vendite"]')).toHaveCount(1);
-    } else {
-      await expect(vendite.getByText("Disattivato", { exact: true })).toBeVisible();
-      await expect(manager.locator('a[href="/vendite"]')).toHaveCount(0);
-      expect(known.status()).toBe(403);
-      expect(known.headers()["cache-control"]).toBe("private, no-store");
-      expect(await known.json()).toEqual({ code: "plugin_disabled" });
-      await manager.goto("/vendite");
-      await expect(manager.getByRole("button", { name: "Prova Vendite", exact: true })).toHaveCount(
-        0,
-      );
-      await expect(manager.locator("[data-code='plugin_disabled']")).toHaveText(
-        "Vendite è spento. I dati restano salvati.",
-      );
-    }
+    await expect(vendite).toHaveCount(0);
+    await expect(manager.locator('a[href="/vendite"]')).toHaveCount(0);
+    expect(known.status()).toBe(403);
+    expect(known.headers()["cache-control"]).toBe("private, no-store");
+    expect(await known.json()).toEqual({ code: "plugin_disabled" });
+    await manager.goto("/vendite");
+    await expect(manager.getByRole("button", { name: "Prova Vendite", exact: true })).toHaveCount(
+      0,
+    );
+    await expect(manager.locator("[data-code='plugin_disabled']")).toHaveText(
+      "Vendite è spento. I dati restano salvati.",
+    );
   } finally {
     await context.close();
   }
