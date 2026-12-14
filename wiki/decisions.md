@@ -732,3 +732,13 @@ required: the release build includes every official plugin that has
 `release/` and `release-files.json`.
 
 Stop the old app, `work` and `retain` before applying `0038_vendite_settings` and `0039_plugin_install_barrier`.
+
+## S33 catalog and tax packs
+
+Products, variants, price lists and the selected tax regime are core `catalog` records in [`0040_catalog_tax.sql`](../packages/core/migrations/0040_catalog_tax.sql). They are not Vendite actions. Money is integer cents and the only currency is `EUR`. A price list stores whether VAT is included; included is the default. Tax is half-up basis points from the selected regime category. The company selects exactly one regime. There is no default regime, and a price preview runs only when `weft.tax_readiness()` is `ready`. Readiness is `missing`, `disabled`, `unverified` or `ready`.
+
+[`plugins/tax-it`](../plugins/tax-it) and [`plugins/tax-sm`](../plugins/tax-sm) are data-only providers of `tax.regime` version 1. Italy ordinary VAT is 2200 basis points from 2013-10-01 and has no unverified mark. San Marino ordinary import tax is 1700 basis points from 2011-11-22, is not VAT, and ships with mark `unverified` until `core.catalog.regime_checked@1`. Vendite `requiresCapabilities` is `tax.regime` `^1`. `weft.tax_capability_refusal` answers `capability_missing` unless that selector is satisfied and a provider is present. The four Vendite actions still answer `vendite_not_ready`. Deals, quotes and orders are not in this version.
+
+The licence gate admits `plugins/*/content` only when the file is inert. A purpose document must match `tax.regime@1` with purpose `tax-regime`. Generic records, documents over 16384 bytes, executables, shebangs, hidden files and package or build manifests are refused. The database document limit is 32768 bytes and is separate from that gate.
+
+A price list and a price can be saved before a regime is ready. Only the line preview calls `weft.tax_line` when readiness is `ready`. `weft.tax_regime_store` returns `regime_conflict` when another pack already stores that regime id. The document stays through disable and retention and is deleted on purge. `weft.tax_provider_present` is true only for an enabled pack that provides `tax.regime` version 1 and has that document. `0040_catalog_tax` grants 16 functions to `weft_business`. Stop the old app, `work` and `retain` before applying it. An old process refuses those grants on its next connection.

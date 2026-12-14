@@ -36,7 +36,8 @@ This is an early version. Today Weft has:
 - an install script for a test server with Docker Compose;
 - a status page, `/stato`, that shows whether the database is ready;
 - checking and explaining plugin manifests, installing, disabling, removing and restoring declarative plugins, and displaying tabs from enabled plugins on contact pages;
-- the official Sales plugin skeleton, installed by default and left off until the barrier report allows it, with no sales features yet;
+- products, variants and euro price lists, with VAT included or excluded; the line preview waits until the selected tax regime is ready; the Italy and San Marino packs ship as data, and San Marino stays unverified until the owner records the check; deals, quotes and orders are not in this version;
+- the official Sales plugin, installed on the first full session of a plugin manager only when an enabled pack provides `tax.regime` version 1 and has its regime document stored, otherwise answering `capability_missing`, and left off until the barrier report allows it; its four actions still answer that they are not ready;
 - editing contact phone numbers and defining and editing custom fields on contacts.
 
 When Sales is enabled, the barrier report is `barrier_ready`, and the artefact store is set, the web app starts the target runner for a declared Sales action. Until then that action does not run plugin code. Dedicated Linux engineering hosts and Linux CI can still run plugin code.
@@ -59,6 +60,9 @@ The interface is in English and Italian. Weft follows the language of the browse
 - [Company appearance](/docs/team/company-appearance): the ready themes, the action colour, font, text size and corners, the contrast check, applying and undoing.
 - [Contacts](/docs/crm/contacts): the list and its filters, adding a contact, a contact's page, its status and its notes, possible duplicates and merging two contacts, calls, meetings and tasks with the agenda, and who sees what.
 - [Record types](/docs/crm/record-types) covers the Visita demo, schema limits, additive versions and record history.
+- [Products](/docs/sales/products): products and variants.
+- [Price lists](/docs/sales/price-lists): euro lists, VAT included or excluded, and the line preview.
+- [Tax regime](/docs/sales/tax): one regime per company, the Italy and San Marino packs, and the unverified mark.
 - [Manage plugins](/docs/team/plugins): install, disable, remove and restore a declarative plugin.
 - [Plugins](/docs/developers/plugins): the plugin card, `weft plugin check` and the plugin SDK.
 
