@@ -267,8 +267,9 @@ async function restart(): Promise<void> {
 
 /**
  * The pages and route handlers of the app, found on disk: each page.tsx and
- * route.ts under app/, by its path. Better Auth's catch-all is checked on its
- * own.
+ * route.ts under app/, by its URL. A folder wrapped in parentheses is a route
+ * group: it organises files and is not part of the address. Better Auth's
+ * catch-all is checked on its own.
  */
 function appRoutes(): { pages: string[]; handlers: string[] } {
   const pages: string[] = [];
@@ -278,7 +279,10 @@ function appRoutes(): { pages: string[]; handlers: string[] } {
       const full = join(folder, entry.name);
       if (entry.isDirectory()) walk(full);
       else if (/^(page|route)\.tsx?$/.test(entry.name)) {
-        const path = `/${relative(APP, folder).split(sep).join("/")}`.replace(/\/$/, "") || "/";
+        const segments = relative(APP, folder)
+          .split(sep)
+          .filter((part) => part !== "" && !/^\([^)]+\)$/.test(part));
+        const path = `/${segments.join("/")}`.replace(/\/$/, "") || "/";
         (entry.name.startsWith("page") ? pages : handlers).push(path);
       }
     }
