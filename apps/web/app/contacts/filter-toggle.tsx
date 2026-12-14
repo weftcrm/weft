@@ -15,6 +15,8 @@ export function FilterToggle({
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  const [ready, setReady] = useState(false);
+  useEffect(() => setReady(true), []);
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -47,6 +49,7 @@ export function FilterToggle({
     <div className="contacts__menu">
       <button
         ref={trigger}
+        disabled={!ready}
         className="button contacts__toggle"
         type="button"
         aria-expanded={open}

@@ -1187,6 +1187,7 @@ test.describe("contacts in a real browser", () => {
     await expect(page.getByText("Nessun contatto corrisponde a questi filtri.")).toBeVisible();
     await page.locator(".empty").getByRole("link", { name: "Togli i filtri" }).click();
     await expectAt(page, /\/contacts$/);
+    await expect(filters.getByRole("button", { name: "Filtri", exact: true })).toBeEnabled();
     await page.keyboard.press("f");
     await expect(filters.getByLabel("Tipo", { exact: true })).toBeFocused();
     await filters.getByLabel("Provenienza").selectOption({ label: "Sito web" });
