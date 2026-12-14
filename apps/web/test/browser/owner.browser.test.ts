@@ -3733,7 +3733,7 @@ test("shows the tax demo, the unverified mark and keyboard access at 390 px", as
     await expectAt(page, /\/vendite\/price-lists\?code=created$/);
     await page.getByLabel("Categoria fiscale").fill("standard");
     await page.getByRole("button", { name: "Anteprima della riga" }).click();
-    await expect(page.getByText("21,64")).toBeVisible();
+    await expect(page.locator("li", { hasText: "Escluso" })).toContainText("21,64");
   } finally {
     await context.close();
   }
