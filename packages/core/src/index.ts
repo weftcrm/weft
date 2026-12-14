@@ -634,6 +634,8 @@ export {
   listDealStages,
   listDeals,
   managesDealStages,
+  mayCreateDeal,
+  mayReadDeals,
   moveDeal,
   moveDealStage,
   renameDealStage,

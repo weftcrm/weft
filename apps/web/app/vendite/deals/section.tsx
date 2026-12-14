@@ -19,12 +19,14 @@ export function ContactDeals({
   contactId,
   deals,
   stages,
+  canCreate,
   notice,
 }: {
   t: Translate;
   contactId: string;
   deals: readonly Deal[];
   stages: readonly DealStage[];
+  canCreate: boolean;
   notice: string | string[] | undefined;
 }) {
   const code = CODES.find((item) => item === one(notice));
@@ -57,12 +59,14 @@ export function ContactDeals({
       <p className="room__text">
         <a href={`/vendite/deals?contact=${contactId}`}>{t("deals.open")}</a>
       </p>
-      <form className="form" action={createDealAction} data-quick-submit="">
-        <input type="hidden" name="from" value="contact" />
-        <input type="hidden" name="contact" value={contactId} />
-        <Input name="title" label={t("deals.titleField")} autoComplete="off" maxLength={80} />
-        <Submit label={t("deals.create")} primary />
-      </form>
+      {canCreate ? (
+        <form className="form" action={createDealAction} data-quick-submit="">
+          <input type="hidden" name="from" value="contact" />
+          <input type="hidden" name="contact" value={contactId} />
+          <Input name="title" label={t("deals.titleField")} autoComplete="off" maxLength={80} />
+          <Submit label={t("deals.create")} primary />
+        </form>
+      ) : null}
     </section>
   );
 }

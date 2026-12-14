@@ -30,8 +30,6 @@ import {
   type ContactStatus,
   contactRelationCursor,
   contactRelationSearch,
-  type Deal,
-  type DealStage,
 } from "@weft/core";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
@@ -63,7 +61,7 @@ import { Room } from "../../../ui/room";
 import { Submit } from "../../../ui/submit";
 import { changePhoneAction } from "../../history/actions";
 import { HistorySection } from "../../history/section";
-import { contactDealsWhenReady } from "../../vendite/deals/available";
+import { type ContactDealBundle, contactDealsWhenReady } from "../../vendite/deals/available";
 import { ContactDeals } from "../../vendite/deals/section";
 import {
   createFileLinkAction,
@@ -716,9 +714,9 @@ export default async function ContactPage({
   const activityPage = readContactActivitiesFor(person, contact.id, activityAfter, peoplePrefix);
   const pool = businessPool();
   const companyId = instanceCompanyId();
-  const dealRead: Promise<readonly [readonly Deal[], readonly DealStage[]] | null> =
+  const dealRead: Promise<ContactDealBundle | null> =
     pool === undefined || companyId === undefined
-      ? Promise.resolve([[] as readonly Deal[], [] as readonly DealStage[]])
+      ? Promise.resolve(null)
       : contactDealsWhenReady(pool, companyId, person, contact.id);
   const [
     status,
@@ -745,8 +743,7 @@ export default async function ContactPage({
     activityAfter ? readContactActivitiesFor(person, contact.id, null, "") : activityPage,
     dealRead,
   ]);
-  const deals = loadedDeals?.[0];
-  const stages = loadedDeals?.[1];
+  const dealBundle = loadedDeals;
   // With the time zone of the server beside it, as elsewhere in the app.
   const time = new Intl.DateTimeFormat(locale, {
     year: "numeric",
@@ -892,17 +889,18 @@ export default async function ContactPage({
         />
       ),
     });
-  if (deals && stages)
+  if (dealBundle?.canRead)
     panels.push({
       id: "deals",
       name: t("contacts.deals"),
-      count: String(deals.length),
+      count: String(dealBundle.deals.length),
       content: (
         <ContactDeals
           t={t}
           contactId={contact.id}
-          deals={deals}
-          stages={stages}
+          deals={dealBundle.deals}
+          stages={dealBundle.stages}
+          canCreate={dealBundle.canCreate}
           notice={query.deal}
         />
       ),

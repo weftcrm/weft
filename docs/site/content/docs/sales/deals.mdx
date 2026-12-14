@@ -15,7 +15,7 @@ A new deal starts on the first in-progress stage.
 
 ## Board and list
 
-The board shows one column for each first-level stage. Drag a deal to another column, or select the stage and choose **Move**. **Mark won** moves the deal to the first won stage. The list shows the same deals without columns. J and K move through the cards when keyboard shortcuts are on.
+The board shows one column for each first-level stage. Drag a deal to another column, or select the stage and choose **Move**. **Mark won** is a secondary action and shows only while the deal is in progress and you can move it. The list is a table of the same deals: title, contact, stage and date. Each view has one primary action. On a contact, that action is **Add deal**, and only when you can add one. J and K move through the rows when keyboard shortcuts are on. M focuses the stage list of the row that has focus.
 
 ## Who can see a deal
 
@@ -23,7 +23,7 @@ A deal follows the contact it belongs to. At Bottega Esempio, Giulia works in sa
 
 ## Winning
 
-Moving a deal to a won stage also runs the core action that makes the contact a customer, when the contact is not a customer already. The deal does not write the contact itself. Undoing the move puts the deal back on the previous stage. It does not change the contact back. Undo the contact's status on the contact's history.
+The deal-move action runs the customer action in the same transaction, when the destination is won and the contact is not a customer already. The deal row still does not write the contact. Undoing the move puts the deal back on the previous stage and does not change the contact back. A second won deal does not change the status again. Undo the contact's status on the contact's history.
 
 Quotes and orders are not in this version.
 

@@ -51,9 +51,12 @@ export default async function DealsPage({
   const askedDeal = one(query?.deal);
   const currentId = askedDeal !== undefined && UUID.test(askedDeal) ? askedDeal : undefined;
   const ready = person !== undefined && pool !== undefined && companyId !== undefined;
+  const askedStage = one(query?.stage);
+  const stageId = askedStage !== undefined && UUID.test(askedStage) ? askedStage : undefined;
+  const stageFocus = one(query?.stages) === "1" && stageId !== undefined;
   const board = ready
     ? await dealBoardWhenReady(pool, companyId, person, filter === "" ? null : filter)
-    : { deals: [], stages: [], canManage: false };
+    : { deals: [], stages: [], canManage: false, canCreate: false, canRead: false };
   if (board === null) {
     return (
       <Room
@@ -73,10 +76,33 @@ export default async function DealsPage({
       </Room>
     );
   }
-  const { deals, stages, canManage } = board;
+  if (ready && !board.canRead) {
+    return (
+      <Room
+        variant="editor"
+        title={t("deals.title")}
+        intro={t("deals.intro")}
+        before={
+          <a className="back" href="/vendite">
+            <Icon name="arrow-left" size={15} />
+            {t("catalog.back")}
+          </a>
+        }
+      >
+        <p className="form__error" role="status">
+          {t("deals.unread")}
+        </p>
+      </Room>
+    );
+  }
+  const { deals, stages, canManage, canCreate } = board;
   const history =
-    ready && currentId !== undefined
+    ready && currentId !== undefined && !stageFocus
       ? await historyFor(person, "deal", currentId, undefined)
+      : null;
+  const stageHistory =
+    ready && stageFocus && stageId !== undefined
+      ? await historyFor(person, "deal_stage", stageId, undefined)
       : null;
   const key: MessageKey | undefined = code ? `deals.notice.${code}` : undefined;
   const listHref =
@@ -100,26 +126,32 @@ export default async function DealsPage({
           {t(key)}
         </p>
       ) : null}
-      <p className="deal-views">
-        <a href={boardHref} aria-current={view === "board" ? "page" : undefined}>
-          {t("deals.board")}
-        </a>
-        <a href={listHref} aria-current={view === "list" ? "page" : undefined}>
-          {t("deals.list")}
-        </a>
-      </p>
+      <nav aria-label={t("deals.title")}>
+        <ul className="contacts__views">
+          <li>
+            <a href={boardHref} aria-current={view === "board" ? "page" : undefined}>
+              {t("deals.board")}
+            </a>
+          </li>
+          <li>
+            <a href={listHref} aria-current={view === "list" ? "page" : undefined}>
+              {t("deals.list")}
+            </a>
+          </li>
+        </ul>
+      </nav>
       {deals.length === 0 ? <p className="room__text">{t("deals.empty")}</p> : null}
       <DealViews
         t={t}
+        locale={locale}
         deals={deals}
         stages={stages}
         view={view}
         filter={filter}
         currentId={currentId}
       />
-      {filter === "" ? (
-        <p className="room__text">{t("deals.addFromContact")}</p>
-      ) : (
+      {filter === "" ? <p className="deal-footnote">{t("deals.addFromContact")}</p> : null}
+      {filter !== "" && canCreate ? (
         <form className="form" action={createDealAction} data-quick-submit="">
           <input type="hidden" name="from" value="board" />
           <input type="hidden" name="view" value={view} />
@@ -128,7 +160,7 @@ export default async function DealsPage({
           <Input name="title" label={t("deals.titleField")} autoComplete="off" maxLength={80} />
           <Submit label={t("deals.create")} primary />
         </form>
-      )}
+      ) : null}
       {canManage ? (
         <StageEditor
           t={t}
@@ -136,6 +168,16 @@ export default async function DealsPage({
           view={view}
           filter={filter}
           open={one(query?.stages) === "1"}
+        />
+      ) : null}
+      {stageHistory && stageId ? (
+        <HistorySection
+          t={t}
+          locale={locale}
+          kind="deal_stage"
+          id={stageId}
+          history={stageHistory}
+          answer={one(query?.historyAnswer)}
         />
       ) : null}
       {history && currentId ? (

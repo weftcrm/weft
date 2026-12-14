@@ -350,8 +350,11 @@ create function weft.deal_create(p_call uuid, p_id uuid, p_contact uuid, p_title
 revoke all on function weft.deal_create(uuid, uuid, uuid, text) from public;
 
 -- Answers the stage it left, the stage it took, the contact, the type of the
--- destination, and t when the stage changed. A deal already on that stage
--- answers f and writes no move. This function does not change the contact.
+-- destination, t when the stage changed, and t when the destination is won
+-- and the contact is not a customer yet. A deal already on that stage answers
+-- f for the change and writes no move. This function does not change the
+-- contact. The action runs core.contact.became_customer in the same
+-- transaction when the sixth value is t.
 create function weft.deal_move(p_call uuid, p_deal uuid, p_stage uuid) returns text[]
   language plpgsql volatile security definer set search_path = ''
   as $$
@@ -362,6 +365,8 @@ create function weft.deal_move(p_call uuid, p_deal uuid, p_stage uuid) returns t
     site_id pg_catalog.uuid;
     assignee pg_catalog.uuid;
     stage_type pg_catalog.text;
+    contact_type pg_catalog.text;
+    needs_customer pg_catalog.text := 'f';
     next_seq pg_catalog.int4;
     kept pg_catalog.text[];
   begin
@@ -384,10 +389,32 @@ create function weft.deal_move(p_call uuid, p_deal uuid, p_stage uuid) returns t
     if stage_type is null then
       raise exception 'the stage does not exist' using errcode = 'P0002';
     end if;
+    -- Lock the contact before deciding the customer step, and check the move
+    -- again under that lock. A same-stage move still reports the flag.
+    if stage_type = 'won' then
+      select c.site_id, c.assignee, st.type
+        into site_id, assignee, contact_type
+        from weft.contacts c
+        join weft.contact_statuses st
+          on st.company_id = c.company_id and st.id = c.status_id
+       where c.id = found_deal.contact_id
+         for update of c;
+      if not found then
+        raise exception 'the contact does not exist' using errcode = 'P0002';
+      end if;
+      if not weft.grant_covers(
+        person, 'deal', 'update', '{stage}', found_deal.id, array[site_id], assignee
+      ) then
+        raise exception 'no bundle moves this deal' using errcode = '42501';
+      end if;
+      if contact_type is distinct from 'customer' then
+        needs_customer := 't';
+      end if;
+    end if;
     if found_deal.stage_id = p_stage then
       kept := array[
         found_deal.stage_id::pg_catalog.text, p_stage::pg_catalog.text,
-        found_deal.contact_id::pg_catalog.text, stage_type, 'f'
+        found_deal.contact_id::pg_catalog.text, stage_type, 'f', needs_customer
       ];
       update weft.team_effects e set previous = kept where e.id = p_call;
       return kept;
@@ -400,7 +427,7 @@ create function weft.deal_move(p_call uuid, p_deal uuid, p_stage uuid) returns t
     update weft.deals d set stage_id = p_stage where d.id = found_deal.id;
     kept := array[
       found_deal.stage_id::pg_catalog.text, p_stage::pg_catalog.text,
-      found_deal.contact_id::pg_catalog.text, stage_type, 't'
+      found_deal.contact_id::pg_catalog.text, stage_type, 't', needs_customer
     ];
     update weft.team_effects e set previous = kept where e.id = p_call;
     return kept;
@@ -560,7 +587,8 @@ create function weft.deals_for(p_contact uuid)
     contact_name text,
     stage_id uuid,
     title text,
-    created_at timestamptz
+    created_at timestamptz,
+    can_move boolean
   )
   language plpgsql stable security definer set search_path = ''
   as $$
@@ -570,7 +598,10 @@ create function weft.deals_for(p_contact uuid)
     perform weft.require_company();
     person := weft.require_full_person();
     return query
-      select d.id, d.contact_id, c.name, d.stage_id, d.title, d.created_at
+      select d.id, d.contact_id, c.name, d.stage_id, d.title, d.created_at,
+             weft.grant_covers(
+               person, 'deal', 'update', '{stage}', d.id, array[c.site_id], c.assignee
+             )
         from weft.deals d
         join weft.contacts c on c.company_id = d.company_id and c.id = d.contact_id
         join weft.deal_stages s on s.company_id = d.company_id and s.id = d.stage_id
@@ -581,6 +612,54 @@ create function weft.deals_for(p_contact uuid)
   end
   $$;
 revoke all on function weft.deals_for(uuid) from public;
+
+-- Stage names are labels for anyone who can read a deal or a stage. Row
+-- scope is applied when the deals themselves are listed. grant_covers with a
+-- null record is the wrong check: a site scope does not match null sites.
+create function weft.may_read_deals() returns boolean
+  language plpgsql stable security definer set search_path = ''
+  as $$
+  declare
+    person pg_catalog.uuid;
+  begin
+    perform weft.require_company();
+    person := weft.require_full_person();
+    return exists (
+      select from weft.person_bundles(person) b
+       where b.resource in ('deal', 'deal_stage')
+         and b.operation = 'read'
+    );
+  end
+  $$;
+revoke all on function weft.may_read_deals() from public;
+
+create function weft.may_create_deal(p_contact uuid) returns boolean
+  language plpgsql stable security definer set search_path = ''
+  as $$
+  declare
+    person pg_catalog.uuid;
+    site_id pg_catalog.uuid;
+    assignee pg_catalog.uuid;
+    merged pg_catalog.uuid;
+  begin
+    perform weft.require_company();
+    person := weft.require_full_person();
+    if p_contact is null then
+      return false;
+    end if;
+    select c.site_id, c.assignee, c.merged_into
+      into site_id, assignee, merged
+      from weft.contacts c
+     where c.id = p_contact;
+    if not found or merged is not null then
+      return false;
+    end if;
+    return weft.grant_covers(
+      person, 'deal', 'create', '{title}', null, array[site_id], assignee
+    );
+  end
+  $$;
+revoke all on function weft.may_create_deal(uuid) from public;
 
 create function weft.deal_stages_for()
   returns table (
@@ -595,8 +674,9 @@ create function weft.deal_stages_for()
   language plpgsql stable security definer set search_path = ''
   as $$
   begin
-    perform weft.require_company();
-    perform weft.require_full_person();
+    if not weft.may_read_deals() then
+      raise exception 'no bundle reads deal stages' using errcode = '42501';
+    end if;
     return query
       select s.id, s.parent_id, s.type, s.ready_key, s.label, s.colour, s.position
         from weft.deal_stages s
@@ -709,6 +789,203 @@ create function weft.history_inverse(p_person uuid, f weft.audit_facts) returns 
   $$;
 revoke all on function weft.history_inverse(uuid, weft.audit_facts) from public;
 
+-- A merge moves the absorbed contact's deals with the rest of its rows, and
+-- undo gives them back. Digests of the kinds already recorded stay as they were.
+alter table weft.contact_merge_moves drop constraint contact_merge_moves_kind;
+alter table weft.contact_merge_moves add constraint contact_merge_moves_kind
+  check (kind in ('channel', 'note', 'status_change', 'activity', 'deal'));
+
+create or replace function weft.merge_move_digest(p_kind text, p_row uuid) returns text
+  language plpgsql
+  stable
+  security definer
+  set search_path = ''
+  set timezone to 'UTC'
+  as $$
+  declare
+    found pg_catalog.jsonb;
+  begin
+    case p_kind
+      when 'channel' then
+        select pg_catalog.to_jsonb(ch) into found from weft.contact_channels ch where ch.id = p_row;
+      when 'note' then
+        select pg_catalog.to_jsonb(n) into found from weft.notes n where n.id = p_row;
+      when 'status_change' then
+        select pg_catalog.to_jsonb(h) into found from weft.contact_status_changes h where h.id = p_row;
+      when 'activity' then
+        select pg_catalog.to_jsonb(a) - 'revision' into found from weft.activities a where a.id = p_row;
+      when 'deal' then
+        select pg_catalog.to_jsonb(d) into found from weft.deals d where d.id = p_row;
+      else
+        return null;
+    end case;
+    if found is null then
+      return null;
+    end if;
+    return pg_catalog.encode(
+      pg_catalog.sha256(pg_catalog.convert_to(found::pg_catalog.text, 'UTF8')), 'hex'
+    );
+  end
+  $$;
+
+create or replace function weft.contact_merge(p_call uuid, p_survivor uuid, p_absorbed uuid) returns text[]
+  language plpgsql
+  volatile
+  security definer
+  set search_path = ''
+  as $$
+  declare
+    company pg_catalog.uuid := weft.team_effect(p_call, 'core.contact.merged', 'contact', p_survivor);
+    person pg_catalog.uuid := weft.require_person();
+  begin
+    if not weft.contact_merge_allowed(person, p_survivor, p_absorbed) then
+      raise exception 'no single bundle of the person''s roles merges these two contacts'
+        using errcode = '42501';
+    end if;
+    perform from weft.contacts c where c.id in (p_survivor, p_absorbed) order by c.id for update;
+    insert into weft.contact_merges (company_id, id, survivor_id, absorbed_id, merged_by)
+    values (company, p_call, p_survivor, p_absorbed, person);
+    with moved as (
+      update weft.contact_channels ch
+         set contact_id = p_survivor
+       where ch.contact_id = p_absorbed
+         and not exists (
+           select from weft.contact_channels o
+            where o.contact_id = p_survivor and o.kind = ch.kind and o.value = ch.value
+         )
+      returning ch.id
+    )
+    insert into weft.contact_merge_moves (company_id, merge_id, kind, row_id)
+    select company, p_call, 'channel', m.id from moved m;
+    with moved as (
+      update weft.notes n set contact_id = p_survivor where n.contact_id = p_absorbed returning n.id
+    )
+    insert into weft.contact_merge_moves (company_id, merge_id, kind, row_id)
+    select company, p_call, 'note', m.id from moved m;
+    with moved as (
+      update weft.contact_status_changes h
+         set contact_id = p_survivor, merged_from = coalesce(o.merged_from, p_absorbed)
+        from weft.contact_status_changes o
+       where o.id = h.id and h.contact_id = p_absorbed
+      returning h.id, o.merged_from
+    )
+    insert into weft.contact_merge_moves (company_id, merge_id, kind, row_id, merged_from)
+    select company, p_call, 'status_change', m.id, m.merged_from from moved m;
+    with moved as (
+      update weft.activities a set contact_id = p_survivor
+       where a.contact_id = p_absorbed returning a.id
+    )
+    insert into weft.contact_merge_moves (company_id, merge_id, kind, row_id)
+    select company, p_call, 'activity', m.id from moved m;
+    with moved as (
+      update weft.deals d set contact_id = p_survivor
+       where d.contact_id = p_absorbed returning d.id
+    )
+    insert into weft.contact_merge_moves (company_id, merge_id, kind, row_id)
+    select company, p_call, 'deal', m.id from moved m;
+    update weft.contact_merge_moves v
+       set digest = weft.merge_move_digest(v.kind, v.row_id)
+     where v.merge_id = p_call;
+    update weft.contacts c set merged_into = p_survivor where c.id = p_absorbed;
+    update weft.team_effects e set previous = array[p_absorbed::pg_catalog.text] where e.id = p_call;
+    return array[p_absorbed::pg_catalog.text];
+  end
+  $$;
+
+create or replace function weft.contact_unmerge(p_call uuid, p_survivor uuid, p_absorbed uuid) returns text[]
+  language plpgsql
+  volatile
+  security definer
+  set search_path = ''
+  as $$
+  declare
+    company pg_catalog.uuid := weft.team_effect(p_call, 'core.contact.unmerged', 'contact', p_survivor);
+    person pg_catalog.uuid := weft.require_person();
+    permitted weft.contact_merges%rowtype;
+    undone weft.contact_merges%rowtype;
+  begin
+    permitted := weft.contact_undo_permitted(person, p_survivor, p_absorbed);
+    if permitted.id is null then
+      raise exception 'no merge of these two contacts that the person may undo now'
+        using errcode = '42501';
+    end if;
+    perform from weft.contacts c where c.id in (p_survivor, p_absorbed) order by c.id for update;
+    perform from weft.contact_merges m where m.id = permitted.id for update;
+    perform from weft.contact_channels ch
+     where ch.id in (
+       select v.row_id from weft.contact_merge_moves v
+        where v.merge_id = permitted.id and v.kind = 'channel'
+     )
+     order by ch.id
+       for update;
+    perform from weft.notes n
+     where n.id in (
+       select v.row_id from weft.contact_merge_moves v
+        where v.merge_id = permitted.id and v.kind = 'note'
+     )
+     order by n.id
+       for update;
+    perform from weft.contact_status_changes h
+     where h.id in (
+       select v.row_id from weft.contact_merge_moves v
+        where v.merge_id = permitted.id and v.kind = 'status_change'
+     )
+     order by h.id
+       for update;
+    perform from weft.activities a
+     where a.id in (
+       select v.row_id from weft.contact_merge_moves v
+        where v.merge_id = permitted.id and v.kind = 'activity'
+     )
+     order by a.id for update;
+    perform from weft.deals d
+     where d.id in (
+       select v.row_id from weft.contact_merge_moves v
+        where v.merge_id = permitted.id and v.kind = 'deal'
+     )
+     order by d.id for update;
+    undone := weft.contact_undoable_merge(person, p_survivor, p_absorbed);
+    if undone.id is distinct from permitted.id then
+      raise exception 'no merge of these two contacts that the person may undo now'
+        using errcode = '42501';
+    end if;
+    update weft.contact_channels ch
+       set contact_id = p_absorbed
+     where ch.contact_id = p_survivor
+       and ch.id in (
+         select v.row_id from weft.contact_merge_moves v where v.merge_id = undone.id and v.kind = 'channel'
+       );
+    update weft.notes n
+       set contact_id = p_absorbed
+     where n.contact_id = p_survivor
+       and n.id in (
+         select v.row_id from weft.contact_merge_moves v where v.merge_id = undone.id and v.kind = 'note'
+       );
+    update weft.contact_status_changes h
+       set contact_id = p_absorbed, merged_from = v.merged_from
+      from weft.contact_merge_moves v
+     where v.merge_id = undone.id and v.kind = 'status_change' and v.row_id = h.id
+       and h.contact_id = p_survivor;
+    update weft.activities a set contact_id = p_absorbed
+     where a.contact_id = p_survivor and a.id in (
+       select v.row_id from weft.contact_merge_moves v
+        where v.merge_id = undone.id and v.kind = 'activity'
+     );
+    update weft.deals d set contact_id = p_absorbed
+     where d.contact_id = p_survivor and d.id in (
+       select v.row_id from weft.contact_merge_moves v
+        where v.merge_id = undone.id and v.kind = 'deal'
+     );
+    update weft.contacts c set merged_into = null where c.id = p_absorbed;
+    update weft.contact_merges m
+       set undone_at = pg_catalog.clock_timestamp(), undone_by = person, undo_call = p_call
+     where m.id = undone.id;
+    update weft.contact_merge_moves v set digest = null where v.merge_id = undone.id;
+    update weft.team_effects e set previous = array[p_absorbed::pg_catalog.text] where e.id = p_call;
+    return array[p_absorbed::pg_catalog.text];
+  end
+  $$;
+
 grant execute on function weft.deal_create(uuid, uuid, uuid, text) to weft_business;
 grant execute on function weft.deal_move(uuid, uuid, uuid) to weft_business;
 grant execute on function weft.deal_stage_create(uuid, uuid, text, uuid, text, text) to weft_business;
@@ -717,3 +994,5 @@ grant execute on function weft.deal_stage_move(uuid, uuid, text) to weft_busines
 grant execute on function weft.deals_for(uuid) to weft_business;
 grant execute on function weft.deal_stages_for() to weft_business;
 grant execute on function weft.manages_deal_stages() to weft_business;
+grant execute on function weft.may_read_deals() to weft_business;
+grant execute on function weft.may_create_deal(uuid) to weft_business;

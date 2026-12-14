@@ -15,7 +15,7 @@ import {
   moveDealStageAction,
   renameDealStageAction,
 } from "./actions";
-import { DealBoard } from "./board";
+import { DealBoard, DealRegion } from "./board";
 import { dealColumnId, dealStageName, dealStageOption } from "./names";
 
 const TYPES = ["in_progress", "won", "lost"] as const;
@@ -39,6 +39,73 @@ function BackFields({
   );
 }
 
+function MoveForm({
+  t,
+  deal,
+  stages,
+  view,
+  filter,
+}: {
+  t: Translate;
+  deal: Deal;
+  stages: readonly DealStage[];
+  view: "board" | "list";
+  filter: string;
+}) {
+  if (!deal.canMove) return null;
+  return (
+    <form
+      id={`deal-move-${deal.id}`}
+      className="deal-move"
+      action={moveDealAction}
+      data-quick-submit=""
+    >
+      <BackFields view={view} filter={filter} />
+      <input type="hidden" name="deal" value={deal.id} />
+      <select
+        className="field__input"
+        name="stage"
+        aria-label={t("deals.stage")}
+        defaultValue={deal.stageId}
+      >
+        {stages.map((item) => (
+          <option key={item.id} value={item.id}>
+            {dealStageOption(t, item, stages)}
+          </option>
+        ))}
+      </select>
+      <Submit label={t("deals.move")} />
+    </form>
+  );
+}
+
+function WonForm({
+  t,
+  deal,
+  stages,
+  view,
+  filter,
+  wonStageId,
+}: {
+  t: Translate;
+  deal: Deal;
+  stages: readonly DealStage[];
+  view: "board" | "list";
+  filter: string;
+  wonStageId: string | undefined;
+}) {
+  const stage = stages.find((item) => item.id === deal.stageId);
+  if (!deal.canMove || stage?.type !== "in_progress" || wonStageId === undefined) return null;
+  return (
+    <form action={moveDealAction}>
+      <BackFields view={view} filter={filter} />
+      <input type="hidden" name="deal" value={deal.id} />
+      <input type="hidden" name="stage" value={wonStageId} />
+      <Submit label={t("deals.won")} />
+    </form>
+  );
+}
+
 function DealCard({
   t,
   deal,
@@ -47,7 +114,6 @@ function DealCard({
   filter,
   current,
   wonStageId,
-  drag,
 }: {
   t: Translate;
   deal: Deal;
@@ -56,20 +122,16 @@ function DealCard({
   filter: string;
   current: boolean;
   wonStageId: string | undefined;
-  drag: boolean;
 }) {
   const stage = stages.find((item) => item.id === deal.stageId);
-  const options = stages.map((item) => ({
-    value: item.id,
-    label: dealStageOption(t, item, stages),
-  }));
   return (
     <article
       className={current ? "deal-card deal-card--current" : "deal-card"}
       data-deal={deal.id}
+      data-column={dealColumnId(deal.stageId, stages)}
       data-row=""
       tabIndex={-1}
-      draggable={drag}
+      draggable={deal.canMove}
     >
       <a className="deal-card__title" href={`/contacts/${deal.contactId}`}>
         {deal.title}
@@ -83,36 +145,22 @@ function DealCard({
           </>
         ) : null}
       </p>
-      <form
-        id={`deal-move-${deal.id}`}
-        className="deal-card__move"
-        action={moveDealAction}
-        data-quick-submit=""
-      >
-        <BackFields view={view} filter={filter} />
-        <input type="hidden" name="deal" value={deal.id} />
-        <Select
-          name="stage"
-          label={t("deals.stage")}
-          options={options}
-          defaultValue={deal.stageId}
-        />
-        <Submit label={t("deals.move")} />
-      </form>
-      {wonStageId === undefined ? null : (
-        <form action={moveDealAction}>
-          <BackFields view={view} filter={filter} />
-          <input type="hidden" name="deal" value={deal.id} />
-          <input type="hidden" name="stage" value={wonStageId} />
-          <Submit label={t("deals.won")} primary />
-        </form>
-      )}
+      <MoveForm t={t} deal={deal} stages={stages} view={view} filter={filter} />
+      <WonForm
+        t={t}
+        deal={deal}
+        stages={stages}
+        view={view}
+        filter={filter}
+        wonStageId={wonStageId}
+      />
     </article>
   );
 }
 
 export function DealViews({
   t,
+  locale,
   deals,
   stages,
   view,
@@ -120,6 +168,7 @@ export function DealViews({
   currentId,
 }: {
   t: Translate;
+  locale: string;
   deals: readonly Deal[];
   stages: readonly DealStage[];
   view: "board" | "list";
@@ -128,43 +177,97 @@ export function DealViews({
 }) {
   const tops = stages.filter((stage) => stage.parentId === null);
   const wonStageId = tops.find((stage) => stage.type === "won")?.id;
-  const card = (deal: Deal, drag: boolean) => (
-    <DealCard
-      key={deal.id}
-      t={t}
-      deal={deal}
-      stages={stages}
-      view={view}
-      filter={filter}
-      current={deal.id === currentId}
-      wonStageId={wonStageId}
-      drag={drag}
-    />
-  );
+  const when = new Intl.DateTimeFormat(locale, { dateStyle: "medium" });
   if (view === "list") {
     return (
-      <ul className="deal-list" data-rows="">
-        {deals.map((deal) => (
-          <li key={deal.id}>{card(deal, false)}</li>
-        ))}
-      </ul>
+      <DealRegion>
+        <div className="contacts-table">
+          <table className="contacts-table__grid deal-table" data-rows="">
+            <thead>
+              <tr>
+                <th>{t("deals.column.title")}</th>
+                <th>{t("deals.column.contact")}</th>
+                <th>{t("deals.column.stage")}</th>
+                <th>{t("deals.column.when")}</th>
+                <th className="deal-actions">
+                  <span className="visually-hidden">{t("deals.move")}</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {deals.map((deal) => {
+                const stage = stages.find((item) => item.id === deal.stageId);
+                return (
+                  <tr
+                    key={deal.id}
+                    className={deal.id === currentId ? "list__item is-selected" : "list__item"}
+                    data-row=""
+                    data-deal={deal.id}
+                    data-column={dealColumnId(deal.stageId, stages)}
+                    tabIndex={-1}
+                  >
+                    <td>
+                      <a className="list__title" href={`/contacts/${deal.contactId}`}>
+                        {deal.title}
+                      </a>
+                    </td>
+                    <td>{deal.contactName}</td>
+                    <td>
+                      {stage ? (
+                        <span className={badgeClass(stage.colour)}>{dealStageName(t, stage)}</span>
+                      ) : null}
+                    </td>
+                    <td>{when.format(new Date(deal.createdAt))}</td>
+                    <td className="deal-actions">
+                      <div className="deal-actions__row">
+                        <MoveForm t={t} deal={deal} stages={stages} view={view} filter={filter} />
+                        <WonForm
+                          t={t}
+                          deal={deal}
+                          stages={stages}
+                          view={view}
+                          filter={filter}
+                          wonStageId={wonStageId}
+                        />
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </DealRegion>
     );
   }
   return (
-    <DealBoard>
-      {tops.map((stage) => {
-        const cards = deals.filter((deal) => dealColumnId(deal.stageId, stages) === stage.id);
-        return (
-          <section key={stage.id} className="deal-column" data-stage={stage.id}>
-            <h2 className="deal-column__title">
-              <span className={badgeClass(stage.colour)}>{dealStageName(t, stage)}</span>
-              <span>{cards.length}</span>
-            </h2>
-            {cards.map((deal) => card(deal, true))}
-          </section>
-        );
-      })}
-    </DealBoard>
+    <DealRegion>
+      <DealBoard>
+        {tops.map((stage) => {
+          const cards = deals.filter((deal) => dealColumnId(deal.stageId, stages) === stage.id);
+          return (
+            <section key={stage.id} className="deal-column" data-stage={stage.id}>
+              <h2 className="deal-column__title">
+                <span className={badgeClass(stage.colour)}>{dealStageName(t, stage)}</span>
+                <span className="deal-column__count">{cards.length}</span>
+              </h2>
+              {cards.map((deal) => (
+                <DealCard
+                  key={deal.id}
+                  t={t}
+                  deal={deal}
+                  stages={stages}
+                  view={view}
+                  filter={filter}
+                  current={deal.id === currentId}
+                  wonStageId={wonStageId}
+                />
+              ))}
+            </section>
+          );
+        })}
+      </DealBoard>
+    </DealRegion>
   );
 }
 
@@ -186,6 +289,8 @@ export function StageEditor({
     value: colour,
     label: t(`deals.colour.${colour}`),
   }));
+  const viewPart = view === "list" ? "&view=list" : "";
+  const filterPart = filter === "" ? "" : `&contact=${filter}`;
   return (
     <details className="deal-stages" open={open}>
       <summary>{t("deals.stages.manage")}</summary>
@@ -207,7 +312,7 @@ export function StageEditor({
             ...tops.map((stage) => ({ value: stage.id, label: dealStageName(t, stage) })),
           ]}
         />
-        <Submit label={t("deals.stage.add")} primary />
+        <Submit label={t("deals.stage.add")} />
       </form>
       <ul className="deal-stage-list">
         {stages.map((stage) => (
@@ -243,6 +348,9 @@ export function StageEditor({
               <input type="hidden" name="direction" value="down" />
               <Submit label={t("deals.stage.down")} />
             </form>
+            <a href={`/vendite/deals?stages=1&stage=${stage.id}${viewPart}${filterPart}`}>
+              {t("history.heading")}
+            </a>
           </li>
         ))}
       </ul>

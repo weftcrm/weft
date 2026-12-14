@@ -44,6 +44,8 @@ export const DEAL_GRANTS: readonly string[] = [
   "function weft.deals_for(p_contact uuid): EXECUTE",
   "function weft.deal_stages_for(): EXECUTE",
   "function weft.manages_deal_stages(): EXECUTE",
+  "function weft.may_read_deals(): EXECUTE",
+  "function weft.may_create_deal(p_contact uuid): EXECUTE",
 ];
 
 /** Directory totals, page and neighbours, introduced in 0041. */

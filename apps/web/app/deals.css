@@ -1,4 +1,11 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
+.deal-region {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
 .deal-board {
   display: flex;
   gap: var(--space-3);
@@ -66,9 +73,106 @@
   list-style: none;
 }
 
-.deal-views {
+.deal-column__count {
+  color: var(--text-muted);
+  font-size: var(--type-small-size);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--type-body-weight);
+}
+
+.deal-footnote {
+  margin-top: var(--space-5);
+}
+
+.deal-move {
   display: flex;
-  gap: var(--space-3);
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.deal-move select {
+  width: auto;
+  flex: 1 1 8rem;
+  max-width: 12rem;
+}
+
+.deal-move .button,
+.deal-actions .button {
+  flex: none;
+  white-space: nowrap;
+}
+
+.contacts-table:has(.deal-table) {
+  overflow-x: auto;
+}
+
+.contacts-table__grid.deal-table {
+  table-layout: auto;
+}
+
+.deal-actions {
+  width: 1%;
+  white-space: nowrap;
+}
+
+.deal-actions__row,
+.deal-actions .deal-move {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* The contacts list becomes cards below 740px and clips every column that is
+   not a contact name. A deals row keeps its table so the move stays in view. */
+@media (max-width: 740px) {
+  .contacts-table:has(.deal-table) {
+    margin-inline: 0;
+    overflow-x: auto;
+  }
+
+  .deal-table.contacts-table__grid,
+  .deal-table.contacts-table__grid tbody {
+    display: table;
+  }
+
+  .deal-table.contacts-table__grid tbody {
+    display: table-row-group;
+  }
+
+  .deal-table.contacts-table__grid thead {
+    display: table-header-group;
+    position: static;
+    inset: auto;
+  }
+
+  .deal-table.contacts-table__grid thead th {
+    position: static;
+    width: auto;
+    height: auto;
+    padding: 3px 8px;
+    overflow: visible;
+    clip-path: none;
+    background: var(--bg-subtle);
+  }
+
+  .deal-table.contacts-table__grid tr.list__item {
+    display: table-row;
+    position: static;
+    min-height: 0;
+    height: auto;
+    padding: 0;
+    grid-template-columns: none;
+  }
+
+  .deal-table.contacts-table__grid .list__item td {
+    display: table-cell;
+    width: auto;
+    min-width: 0;
+    padding: 3px 8px;
+    border-bottom: 1px solid var(--line-default);
+  }
 }
 
 .deal-stages {

@@ -18,7 +18,10 @@
 // context, and a handler can neither end it nor use it after returning. Then the
 // audit writer of the database (weft.record_action()) writes the call's fact as
 // "succeeded", with the body the action keeps, and the transaction commits: the
-// effect and its fact are kept together or not at all.
+// effect and its fact are kept together or not at all. A handler may name
+// follow-up actions. The registry runs each one in that same transaction, on
+// an attempt of its own, before the call's fact is written. A follow that
+// fails rolls the call back with it. Nested follows stop at two levels.
 //
 // When that transaction does not commit (the handler throws, a statement fails,
 // the commit fails), perform() writes the fact again under the same id as
@@ -67,6 +70,7 @@ import type pg from "pg";
 import {
   type ActionData,
   type ActionDef,
+  type ActionFollow,
   type ActionInfo,
   type ActionOutcome,
   type Actor,
@@ -470,6 +474,143 @@ export function createActionRegistry(definitions: readonly ActionDef[]): ActionR
   const describe = (ref: string): ActionInfo | undefined =>
     typeof ref === "string" ? actions.get(ref)?.info : undefined;
 
+  /** Nested follows stop here: the call, then one follow, then one follow of that. */
+  const FOLLOW_DEPTH = 2;
+
+  /** Writes the call's fact and closes its attempt. The effect transaction is still open. */
+  async function finishCall(
+    client: pg.ClientBase,
+    finished: Call,
+    outcome: ActionOutcome | undefined,
+  ): Promise<void> {
+    const content = outcome?.content;
+    let body: string | null = null;
+    if (content !== undefined) {
+      if (finished.action.content === undefined) {
+        throw new Error(
+          `${finished.action.ref} returned content but declares none: an action keeps a body only where it declares one`,
+        );
+      }
+      const json = JSON.stringify(content);
+      if (json === undefined) {
+        throw new TypeError(`${finished.action.ref} returned content that is not JSON`);
+      }
+      body = json;
+    }
+    if (finished.actor.kind === "user") {
+      await client.query("select weft.finish_person_call($1, $2::jsonb)", [finished.id, body]);
+      return;
+    }
+    await record(client, finished, "succeeded", body);
+    await client.query("select weft.close_action_attempt($1)", [finished.id]);
+  }
+
+  /**
+   * Runs each follow in the call's transaction, on an attempt of its own,
+   * before the call is finished. A denial or a throw leaves the transaction
+   * to roll back, so the call and the follow are kept together or not at all.
+   */
+  async function carryFollows(
+    client: pg.ClientBase,
+    companyId: string,
+    actor: Actor,
+    via: Via,
+    follows: readonly ActionFollow[],
+    depth: number,
+  ): Promise<void> {
+    if (!Array.isArray(follows)) throw new Error("a follow is a list of actions");
+    if (depth > FOLLOW_DEPTH) throw new Error("a follow is nested too deep");
+    if (follows.length === 0) return;
+    for (const item of follows) {
+      if (typeof item !== "object" || item === null || typeof item.action !== "string") {
+        throw new Error("a follow names an action");
+      }
+      const target = snapshot<Target>(item.target, ["kind", "id"]);
+      const decision = decide(describe, { companyId, actor }, item.action, target);
+      if (!decision.allowed) throw new ActionDeniedError(item.action, decision.reason);
+      const checked = actions.get(decision.action.ref) as CheckedAction;
+      const followCall: Call = Object.freeze({
+        id: randomUUID(),
+        actor,
+        via,
+        action: checked.info,
+        target,
+      });
+      await admit(client, actor, checked.info, target);
+      await deniedOnRefusal(checked.info, async () => {
+        if (actor.kind === "user") {
+          await client.query("select weft.open_person_attempt($1, $2, $3, $4, $5, $6, $7, $8)", [
+            followCall.id,
+            via,
+            checked.info.id,
+            checked.info.version,
+            target.kind,
+            target.id,
+            ATTEMPT_OWNER,
+            ATTEMPT_LEASE_SECONDS,
+          ]);
+          return;
+        }
+        await client.query(
+          "select weft.open_action_attempt($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+          [
+            followCall.id,
+            actor.kind,
+            actorName(actor),
+            via,
+            checked.info.id,
+            checked.info.version,
+            target.kind,
+            target.id,
+            ATTEMPT_OWNER,
+            ATTEMPT_LEASE_SECONDS,
+          ],
+        );
+      });
+      const held = await client.query<{ held: boolean }>(
+        actor.kind === "user"
+          ? "select weft.touch_person_attempt($1, $2) as held"
+          : "select weft.touch_action_attempt($1, $2) as held",
+        [followCall.id, ATTEMPT_LEASE_SECONDS],
+      );
+      if (held.rows[0]?.held !== true) {
+        throw new Error(`${followCall.action.ref} was already reconciled`);
+      }
+      const scope = openData(client, checked);
+      let outcome: ActionOutcome | undefined;
+      try {
+        outcome = await checked.run(
+          scope.data,
+          Object.freeze({
+            callId: followCall.id,
+            actor,
+            via,
+            target,
+            input: item.input,
+          }),
+        );
+      } finally {
+        scope.close();
+      }
+      if (scope.refused()) {
+        throw new Error(
+          `${followCall.action.ref} tried a statement its transaction does not allow`,
+        );
+      }
+      const company = await client.query<{ company: string | null }>(
+        "select pg_catalog.current_setting($1, true) as company",
+        [COMPANY_SETTING],
+      );
+      if ((company.rows[0]?.company ?? "").toLowerCase() !== companyId.toLowerCase()) {
+        throw new Error(`${followCall.action.ref} changed the company of its transaction`);
+      }
+      if (outcome?.follow !== undefined) {
+        await carryFollows(client, companyId, actor, via, outcome.follow, depth + 1);
+      }
+      await finishCall(client, followCall, outcome);
+    }
+  }
+
   async function perform<Output = unknown>(pool: pg.Pool, request: ActionRequest): Promise<Output> {
     // Read once, so what is decided on is what runs and what the fact says.
     const {
@@ -589,28 +730,13 @@ export function createActionRegistry(definitions: readonly ActionDef[]): ActionR
           throw new Error(`${call.action.ref} changed the company of its transaction`);
         }
 
-        const content = outcome?.content;
+        // Follows finish first, each on its own attempt, still in this
+        // transaction. The call's fact is written after them (migration 0011).
+        if (outcome?.follow !== undefined) {
+          await carryFollows(client, companyId, actor, via, outcome.follow, 1);
+        }
+        await finishCall(client, call, outcome);
         const output = outcome?.output as Output;
-        let body: string | null = null;
-        if (content !== undefined) {
-          if (call.action.content === undefined) {
-            throw new Error(
-              `${call.action.ref} returned content but declares none: an action keeps a body only where it declares one`,
-            );
-          }
-          const json = JSON.stringify(content);
-          if (json === undefined)
-            throw new TypeError(`${call.action.ref} returned content that is not JSON`);
-          body = json;
-        }
-        if (actor.kind === "user") {
-          // The fact and the closed attempt, in one step, with the team's
-          // change of this transaction (migration 0011).
-          await client.query("select weft.finish_person_call($1, $2::jsonb)", [call.id, body]);
-        } else {
-          await record(client, call, "succeeded", body);
-          await client.query("select weft.close_action_attempt($1)", [call.id]);
-        }
         state.output = output;
         return output;
       });

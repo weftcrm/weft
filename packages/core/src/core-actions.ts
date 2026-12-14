@@ -1344,9 +1344,10 @@ const CONTACT_STATUS_CHANGED: ActionDef<StatusChangeInput, StatusChangeOutput> =
 
 /**
  * A contact becomes a customer: it moves to the first status of type
- * "customer", unless its status is of that type already. The core action a
- * plugin calls when a deal is won (S34, D7); admitted on the same bundles as a
- * change of status. The history row of the call keeps the status it replaced;
+ * "customer", unless its status is of that type already. A won deal runs it
+ * in the same transaction as the move (S34). A plugin may call it too.
+ * Admitted on the same bundles as a change of status. The history row of the
+ * call keeps the status it replaced;
  * a call that changed nothing has none, and leaves nothing to undo.
  */
 const CONTACT_BECAME_CUSTOMER: ActionDef<NoInput, BecameCustomerOutput> = {

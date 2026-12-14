@@ -79,8 +79,24 @@ const DEAL_MOVED_ACTION: ActionDef<{ stageId: string }, DealMoveOutput> = {
       call.target.id,
       call.input.stageId,
     ]);
-    const output = moved(written.rows[0]?.previous ?? null);
-    return { output, content: { previous: written.rows[0]?.previous ?? [] } };
+    const previous = written.rows[0]?.previous ?? [];
+    const output = moved(previous);
+    // The sixth value is t when the destination is won and the contact is not
+    // a customer yet. The registry runs that action in this same transaction.
+    if (previous[5] !== "t" || output.contactId === "") {
+      return { output, content: { previous } };
+    }
+    return {
+      output,
+      content: { previous },
+      follow: [
+        {
+          action: "core.contact.became_customer@1",
+          target: { kind: "contact", id: output.contactId },
+          input: {},
+        },
+      ],
+    };
   },
 };
 

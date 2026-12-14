@@ -7,7 +7,6 @@ import {
   createDealStage,
   DealDeniedError,
   DealInputError,
-  markContactCustomer,
   moveDeal,
   moveDealStage,
   renameDealStage,
@@ -74,8 +73,8 @@ export async function createDealAction(form: FormData): Promise<void> {
 }
 
 /**
- * Moves a deal. A destination whose type is won also runs the core customer
- * action. The deal row never writes the contact.
+ * Moves a deal. A won destination runs the customer action inside that move.
+ * The deal row never writes the contact.
  */
 export async function moveDealAction(form: FormData): Promise<void> {
   const requestHeaders = await headers();
@@ -89,10 +88,7 @@ export async function moveDealAction(form: FormData): Promise<void> {
   else {
     try {
       const result = await moveDeal(pool, companyId, person, dealId, text(form, "stage"));
-      if (result.type === "won") {
-        await markContactCustomer(pool, companyId, person, result.contactId);
-        code = "won";
-      }
+      if (result.type === "won") code = "won";
     } catch (error) {
       code = refused(error);
     }

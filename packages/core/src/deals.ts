@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Deals of a contact (S34). The database admits each change. Winning a deal
-// does not write the contact: the caller uses markContactCustomer (D7).
+// Deals of a contact (S34). The database admits each change. Moving a deal
+// onto a won stage runs core.contact.became_customer in the same transaction
+// when the contact is not already a customer. The deal row does not write the
+// contact. Undo of the move does not change the contact back.
 import { randomUUID } from "node:crypto";
 import type pg from "pg";
 import type { PersonActor } from "./actions.ts";
@@ -48,6 +50,8 @@ export interface Deal {
   readonly stageId: string;
   readonly title: string;
   readonly createdAt: string;
+  /** Whether this person may move the deal. A hint for the form, checked again on the move. */
+  readonly canMove: boolean;
 }
 
 export interface DealStage {
@@ -97,7 +101,13 @@ function refusal(error: unknown): never {
   const cause = error instanceof ActionFailedError ? error.cause : error;
   const code =
     typeof cause === "object" && cause !== null && "code" in cause ? cause.code : undefined;
-  if (code === "42501" || error instanceof ActionDeniedError) throw new DealDeniedError();
+  if (
+    code === "42501" ||
+    error instanceof ActionDeniedError ||
+    cause instanceof ActionDeniedError
+  ) {
+    throw new DealDeniedError();
+  }
   if (code === "22023" || code === "P0002" || code === "23514" || error instanceof DealInputError) {
     throw new DealInputError("the deal change was refused");
   }
@@ -254,6 +264,7 @@ interface DealRow {
   stage_id: string;
   title: string;
   created_at: Date | string;
+  can_move: boolean;
 }
 
 export async function listDeals(
@@ -265,7 +276,7 @@ export async function listDeals(
   if (contactId !== null) uuidOf(contactId, "a contact");
   return asViewer(pool, companyId, actor, async (client) => {
     const result = await client.query<DealRow>(
-      `select id, contact_id, contact_name, stage_id, title, created_at
+      `select id, contact_id, contact_name, stage_id, title, created_at, can_move
          from weft.deals_for($1)`,
       [contactId],
     );
@@ -277,6 +288,7 @@ export async function listDeals(
       title: row.title,
       createdAt:
         row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at),
+      canMove: row.can_move === true,
     }));
   });
 }
@@ -310,6 +322,34 @@ export async function listDealStages(
       colour: row.colour,
       position: row.stage_position,
     }));
+  });
+}
+
+/** Whether this person holds a deal or deal-stage read bundle. Stage names need it. */
+export async function mayReadDeals(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+): Promise<boolean> {
+  return asViewer(pool, companyId, actor, async (client) => {
+    const result = await client.query<{ may: boolean }>("select weft.may_read_deals() as may");
+    return result.rows[0]?.may === true;
+  });
+}
+
+/** Whether this person may add a deal on the contact. A merged contact is false. */
+export async function mayCreateDeal(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  contactId: string,
+): Promise<boolean> {
+  uuidOf(contactId, "a contact");
+  return asViewer(pool, companyId, actor, async (client) => {
+    const result = await client.query<{ may: boolean }>("select weft.may_create_deal($1) as may", [
+      contactId,
+    ]);
+    return result.rows[0]?.may === true;
   });
 }
 
