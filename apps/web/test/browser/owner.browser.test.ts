@@ -4154,6 +4154,18 @@ test("Giulia wins one deal on the board and Anna becomes a customer once", async
       .click();
     await expect(page.getByText("Cliente", { exact: true })).toBeVisible();
   } finally {
+    // An open modal dialog keeps the browser from closing. Dismiss any, leave
+    // the page, then close the context.
+    for (const open of context.pages()) {
+      await open
+        .evaluate(() => {
+          for (const node of document.querySelectorAll("dialog[open]")) {
+            if (node instanceof HTMLDialogElement) node.close();
+          }
+        })
+        .catch(() => undefined);
+      await open.goto("about:blank").catch(() => undefined);
+    }
     await context.close();
   }
 });
