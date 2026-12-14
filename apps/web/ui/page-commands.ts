@@ -13,6 +13,8 @@ const icons = {
   task: "check-circle",
   status: "tag",
   search: "search",
+  filter: "filter",
+  retry: "refresh",
   history: "history",
   files: "paperclip",
   next: "chevron-right",

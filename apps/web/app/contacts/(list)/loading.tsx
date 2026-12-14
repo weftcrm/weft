@@ -6,8 +6,8 @@ import { Room } from "../../../ui/room";
 export default async function ContactsLoading() {
   const t = await requestTranslator();
   return (
-    <Room title={t("contacts.title")} intro="">
-      <p className="room__text" aria-busy="true">
+    <Room variant="directory" title={t("contacts.title")} intro="">
+      <p className="empty" aria-busy="true">
         {t("contacts.loading")}
       </p>
     </Room>

@@ -8,7 +8,6 @@
   grid-template-columns: minmax(0, 1.4fr) minmax(310px, 1fr);
 }
 .desk__heading,
-.directory__tools,
 .pager,
 .start__links {
   display: flex;
@@ -300,96 +299,6 @@
   line-height: 1;
   font-weight: var(--type-heading-weight);
 }
-.contacts__search {
-  position: relative;
-}
-.contacts__search > .icon,
-.contacts__search > .keys {
-  position: absolute;
-  top: 50%;
-  transform: translateY(-50%);
-  color: var(--text-secondary);
-  pointer-events: none;
-}
-.contacts__search > .icon {
-  left: 10px;
-}
-.contacts__search > .keys {
-  right: 10px;
-}
-.contacts__search .field__input {
-  padding-inline: var(--space-8) var(--space-10);
-}
-:where(.contacts__search):focus-within .keys {
-  display: none;
-}
-.contacts__search :is(label, .field__hint) {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  clip-path: inset(50%);
-  overflow: hidden;
-}
-.contacts__filters .field {
-  min-width: 0;
-}
-.contacts__filters {
-  justify-items: stretch;
-  grid-template-columns: minmax(200px, 1fr) auto;
-  align-items: center;
-  gap: var(--space-3);
-  margin-bottom: var(--space-5);
-}
-.contacts__toggle {
-  display: none;
-}
-.contacts__apply {
-  grid-area: 1 / 2;
-}
-.contacts__apply .icon {
-  display: none;
-}
-.contacts__clear {
-  grid-column: 1 / -1;
-  justify-self: start;
-}
-.contacts__options {
-  grid-column: 1 / -1;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: end;
-  gap: var(--space-3);
-}
-.contacts__options .field {
-  flex: 1 1 11.5em;
-}
-.contacts__options .choices__option {
-  min-height: 34px;
-  text-wrap: balance;
-  font-size: var(--type-small-size);
-  line-height: var(--type-small-line);
-}
-.contacts__options input {
-  flex: none;
-}
-.directory__tools {
-  justify-content: space-between;
-  margin-block: var(--space-4) var(--space-2);
-}
-.directory__tools .keys {
-  align-items: center;
-  gap: 4px;
-  color: var(--text-secondary);
-  font-size: var(--type-small-size);
-}
-.directory__tools .keys kbd:nth-child(n + 3) {
-  margin-left: 8px;
-}
-.contacts__count {
-  color: var(--text-secondary);
-  margin: 0;
-  font-size: var(--type-small-size);
-}
 .directory {
   --columns: minmax(0, 1.25fr) minmax(0, 1.3fr) minmax(0, 0.7fr) minmax(0, 0.75fr);
   container-type: inline-size;
@@ -503,191 +412,6 @@
 .directory__peek:hover {
   color: var(--accent-text);
   background: var(--bg-surface);
-}
-.contacts__views {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  margin: 0 0 var(--space-4);
-  padding: 0;
-  list-style: none;
-}
-.contacts__views a {
-  display: inline-flex;
-  align-items: center;
-  min-height: 32px;
-  padding: 0 var(--space-3);
-  border: 1px solid var(--line-default);
-  border-radius: var(--radius-sm);
-  color: var(--text-secondary);
-  font-size: var(--type-small-size);
-  text-decoration: none;
-}
-.contacts__views a[aria-current="page"] {
-  color: var(--accent-text);
-  background: var(--accent-soft);
-  border-color: transparent;
-}
-.contacts-table {
-  container-type: inline-size;
-  min-width: 0;
-}
-.contacts-table__grid {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: var(--type-small-size);
-}
-.contacts-table__grid th {
-  text-align: start;
-  font-weight: var(--type-body-strong-weight);
-  color: var(--text-secondary);
-  background: var(--bg-chrome);
-  padding: var(--space-2) var(--space-3);
-}
-.contacts-table__grid td {
-  padding: var(--space-2) var(--space-3);
-  border-top: 1px solid var(--line-default);
-  vertical-align: middle;
-}
-.contacts-table__grid tr.list__item {
-  display: table-row;
-  gap: 0;
-  min-height: 0;
-  padding: 0;
-  border: 0;
-}
-.contacts-table__grid tr.list__item.is-selected,
-.contacts-table__grid tr.list__item:focus-within {
-  background: var(--accent-soft);
-}
-.contacts-table__grid tr.list__item:focus-within {
-  box-shadow: inset 0 0 0 2px var(--accent-text);
-}
-.contacts-table__grid .contacts-table__secondary {
-  color: var(--text-secondary);
-}
-.contacts-table__label {
-  display: none;
-}
-.contacts-table .list__item .list__title {
-  font-weight: var(--type-heading-weight);
-}
-.contacts-table .badge {
-  height: auto;
-  min-height: 20px;
-  white-space: normal;
-  padding-block: 4px;
-}
-.contacts__bulk {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: end;
-  gap: var(--space-3);
-  margin-top: var(--space-3);
-  padding: var(--space-3);
-  border: 1px solid var(--line-default);
-  border-radius: var(--radius-md);
-  background: var(--bg-surface);
-}
-.contacts__bulk select {
-  display: block;
-  margin-top: var(--space-1);
-}
-.contacts__select {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-2);
-  max-width: 100%;
-  margin-bottom: var(--space-3);
-}
-.contacts__select span {
-  min-width: 0;
-}
-@media (max-width: 700px) {
-  .contacts-table__grid thead {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-  .contacts-table__grid,
-  .contacts-table__grid tbody {
-    display: block;
-    width: auto;
-  }
-  .contacts-table__grid tr.list__item {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-    gap: 2px var(--space-3);
-    width: auto;
-    padding: var(--space-3) 0;
-    border: 0;
-    border-top: 1px solid var(--line-default);
-  }
-  .contacts-table__grid tr.list__item:has(.contacts-table__check) {
-    grid-template-columns: auto minmax(0, 1fr) auto;
-  }
-  .contacts-table__grid tr.list__item:has(.contacts-table__status) {
-    grid-template-columns: minmax(0, 1fr) auto auto;
-  }
-  .contacts-table__grid tr.list__item:has(.contacts-table__check):has(.contacts-table__status) {
-    grid-template-columns: auto minmax(0, 1fr) auto auto;
-  }
-  .contacts-table__grid td {
-    display: block;
-    width: auto;
-    border: 0;
-    padding: 0;
-  }
-  .contacts-table__check {
-    grid-column: 1;
-    grid-row: 1;
-  }
-  .contacts-table__name {
-    grid-column: 1;
-    grid-row: 1;
-    min-width: 0;
-  }
-  .contacts-table__grid tr.list__item:has(.contacts-table__check) .contacts-table__name {
-    grid-column: 2;
-  }
-  .contacts-table__status {
-    grid-column: 2;
-    grid-row: 1;
-    justify-self: end;
-    align-self: start;
-    min-width: 0;
-  }
-  .contacts-table__grid tr.list__item:has(.contacts-table__check) .contacts-table__status {
-    grid-column: 3;
-  }
-  .contacts-table__secondary {
-    grid-column: 1 / -1;
-  }
-  .contacts-table__peek {
-    grid-column: 2;
-    grid-row: 1;
-    justify-self: end;
-  }
-  .contacts-table__grid tr.list__item:has(.contacts-table__check) .contacts-table__peek {
-    grid-column: 3;
-  }
-  .contacts-table__grid tr.list__item:has(.contacts-table__status) .contacts-table__peek {
-    grid-column: 3;
-  }
-  .contacts-table__grid
-    tr.list__item:has(.contacts-table__check):has(.contacts-table__status)
-    .contacts-table__peek {
-    grid-column: 4;
-  }
-  .contacts-table__label {
-    display: inline;
-    margin-right: var(--space-2);
-    color: var(--text-secondary);
-  }
 }
 .peek {
   width: min(440px, calc(100vw - 32px));
@@ -806,42 +530,8 @@
   .room--compose .form {
     grid-template-columns: minmax(0, 1fr);
   }
-  .directory__tools .keys,
   .room__header .keys {
     display: none;
-  }
-  .contacts__options {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .contacts__options .field__input {
-    padding-inline: var(--space-1);
-  }
-  .contacts__options .choices__option {
-    grid-column: 1 / -1;
-  }
-  .contacts__filters {
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: var(--space-2);
-  }
-  .contacts__search .keys {
-    display: none;
-  }
-  .contacts__search .field__input {
-    padding-right: 4px;
-    font-size: max(16px, var(--type-body-size));
-  }
-  .contacts__search .field__input::placeholder {
-    font-size: var(--type-small-size);
-  }
-  .contacts__apply {
-    padding-inline: 10px;
-  }
-  .contacts__apply > span {
-    display: none;
-  }
-  .contacts__apply .icon {
-    display: block;
   }
   .room--directory .room__identity,
   .room--agenda .room__identity,
@@ -879,18 +569,6 @@
   }
   .timeline__mark .icon {
     padding: 5px;
-  }
-}
-@media (max-width: 640px) and (scripting: enabled) {
-  .contacts__filters {
-    grid-template-columns: minmax(0, 1fr) auto auto;
-  }
-  .contacts__toggle {
-    display: inline-flex;
-    grid-area: 1 / 3;
-  }
-  .contacts__toggle[aria-expanded="false"] + .contacts__options {
-    display: none;
   }
 }
 @media (forced-colors: active) {

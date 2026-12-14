@@ -40,6 +40,13 @@ export function contactPath(id: string): string {
   return `${CONTACTS_PATH}/${id}`;
 }
 
+/** Keep the filtered list with its links without mixing filters and form answers. */
+export function contactInList(id: string, from: string): string {
+  return from === CONTACTS_PATH
+    ? contactPath(id)
+    : `${contactPath(id)}?from=${encodeURIComponent(from)}`;
+}
+
 /** What a form of the contacts says when it worked. */
 export const CONTACT_DONE = [
   "created",
@@ -203,6 +210,7 @@ export interface FilterValues {
   readonly status: string;
   readonly mine: boolean;
   readonly view: ContactView;
+  readonly descending?: true | undefined;
 }
 
 const VIEW_STATUS: Partial<Record<ContactView, ReadyContactStatus>> = {
@@ -247,6 +255,7 @@ export function readContactFilters(
     status: UUID.test(status) ? status.toLowerCase() : "",
     mine,
     view,
+    ...(one(query, "sort") === "desc" ? { descending: true } : {}),
   };
   return {
     filters: contactFiltersFrom(values, me, UUID.test(after) ? after : undefined),
@@ -301,6 +310,7 @@ export function listPath(values: FilterValues, after?: string): string {
   if (values.status !== "") query.set("status", values.status);
   if (values.mine) query.set("mine", "1");
   if (values.view !== "all") query.set("view", values.view);
+  if (values.descending) query.set("sort", "desc");
   if (after !== undefined) query.set("after", after);
   const text = query.toString();
   return text === "" ? CONTACTS_PATH : `${CONTACTS_PATH}?${text}`;
@@ -311,7 +321,17 @@ export function viewPath(values: FilterValues, view: ContactView): string {
   return listPath({ ...values, view, mine: view === "mine", status: "" });
 }
 
-const LIST_QUERY = new Set(["q", "kind", "source", "site", "status", "mine", "after", "view"]);
+const LIST_QUERY = new Set([
+  "q",
+  "kind",
+  "source",
+  "site",
+  "status",
+  "mine",
+  "after",
+  "view",
+  "sort",
+]);
 
 /**
  * A return address for a form on the list: only this app's contacts list,

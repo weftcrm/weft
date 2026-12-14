@@ -11,11 +11,11 @@
 // contact no bundle of theirs reaches is not there, a field no matching bundle
 // names shows as not visible, and the filters match only what the person
 // sees. Without a full session the room stays empty.
-import { CONTACT_KINDS, CONTACT_LIMITS, CONTACT_SOURCES, type ContactFilters } from "@weft/core";
+import { CONTACT_KINDS, CONTACT_LIMITS, CONTACT_SOURCES, type ContactDirectory } from "@weft/core";
 import type { Metadata } from "next";
-import { requestTranslator } from "../../../i18n/request";
-import type { Translate } from "../../../i18n/translate";
-import { statusOptions } from "../../../lib/contact-statuses";
+import { requestLocale, requestTranslator } from "../../../i18n/request";
+import { type Translate, translator } from "../../../i18n/translate";
+import { statusName, statusOptions } from "../../../lib/contact-statuses";
 import {
   bulkActionsFor,
   CONTACT_VIEWS,
@@ -59,16 +59,45 @@ function Filters({
   sites: ContactList["sites"];
   statuses: ContactList["statuses"];
 }) {
+  const status = statuses.find((item) => item.id === values.status);
+  const site = sites.find((item) => item.id === values.site);
+  const chips: [string, Partial<FilterValues>][] = [];
+  if (values.status)
+    chips.push([
+      `${t("contacts.field.status")}: ${status ? statusName(t, status) : t("contacts.hidden")}`,
+      { status: "", view: values.view === "mine" ? "mine" : "all" },
+    ]);
+  if (values.site)
+    chips.push([
+      `${t("contacts.field.site")}: ${site?.name ?? t("contacts.hidden")}`,
+      { site: "" },
+    ]);
+  if (values.kind)
+    chips.push([`${t("contacts.field.kind")}: ${t(`contacts.kind.${values.kind}`)}`, { kind: "" }]);
+  if (values.source)
+    chips.push([
+      `${t("contacts.field.source")}: ${t(`contacts.source.${values.source}`)}`,
+      { source: "" },
+    ]);
+  if (values.mine && values.view !== "mine") chips.push([t("contacts.view.mine"), { mine: false }]);
+  const reverse = listPath({ ...values, descending: values.descending ? undefined : true });
+
   return (
     <search aria-label={t("contacts.filter.heading")}>
       <form
-        className="form contacts__filters"
+        className="contacts__filters"
         method="get"
         action={CONTACTS_PATH}
         {...command("search", t("shell.command.focus"), "/")}
       >
         <div className="contacts__search">
-          <Icon name="search" />
+          <button
+            type="submit"
+            className="contacts__search-icon"
+            aria-label={t("contacts.filter.apply")}
+          >
+            <Icon name="search" />
+          </button>
           <Input
             name="q"
             placeholder={t("contacts.filter.text")}
@@ -84,11 +113,19 @@ function Filters({
             <kbd>/</kbd>
           </span>
         </div>
-        <FilterToggle
-          label={t("contacts.filter.more")}
-          active={filtered({ ...values, search: "" })}
-        />
-        <div id="contact-filters" className="contacts__options">
+        {values.descending ? <input type="hidden" name="sort" value="desc" /> : null}
+        {chips.map(([label, change]) => (
+          <a
+            className="contacts__chip"
+            key={label}
+            href={listPath({ ...values, ...change })}
+            aria-label={t("contacts.filter.remove", { label })}
+          >
+            <span>{label}</span>
+            <Icon name="x" size={14} />
+          </a>
+        ))}
+        <FilterToggle label={t("contacts.filter.more")} title={t("contacts.filter.add")}>
           <Select
             name="kind"
             label={t("contacts.field.kind")}
@@ -146,20 +183,22 @@ function Filters({
             />
             {t("contacts.filter.mine")}
           </label>
-        </div>
-        <button
-          type="submit"
-          className="button contacts__apply"
-          aria-label={t("contacts.filter.apply")}
+          <div className="contacts__apply">
+            {filtered(values) ? <a href={CONTACTS_PATH}>{t("contacts.filter.clear")}</a> : null}
+            <button type="submit" className="button button--primary">
+              {t("contacts.filter.apply")}
+            </button>
+          </div>
+        </FilterToggle>
+        <a
+          className="contacts__sort"
+          href={reverse}
+          title={t(values.descending ? "contacts.sort.asc" : "contacts.sort.desc")}
         >
-          <Icon name="arrow-right" />
-          <span>{t("contacts.filter.apply")}</span>
-        </button>
-        {filtered(values) ? (
-          <a className="contacts__clear" href={CONTACTS_PATH}>
-            {t("contacts.filter.clear")}
-          </a>
-        ) : null}
+          <span>{t("contacts.sort")}</span>
+          {t(values.descending ? "contacts.sort.desc" : "contacts.sort.asc")}
+          <Icon name="chevron-down" size={14} />
+        </a>
       </form>
     </search>
   );
@@ -178,7 +217,17 @@ function oneQuery(value: string | string[] | undefined): string {
   return typeof value === "string" ? value : "";
 }
 
-function Views({ t, values }: { t: Translate; values: FilterValues }) {
+function Views({
+  t,
+  values,
+  directory,
+  format,
+}: {
+  t: Translate;
+  values: FilterValues;
+  directory: ContactDirectory;
+  format: Intl.NumberFormat;
+}) {
   return (
     <nav aria-label={t("contacts.view.heading")}>
       <ul className="contacts__views">
@@ -186,9 +235,13 @@ function Views({ t, values }: { t: Translate; values: FilterValues }) {
           <li key={view}>
             <a
               href={viewPath(values, view)}
+              aria-describedby={`count-${view}`}
               aria-current={values.view === view ? "page" : undefined}
             >
               {t(`contacts.view.${view}`)}
+              <span id={`count-${view}`} aria-hidden="true">
+                {format.format(directory.counts[view])}
+              </span>
             </a>
           </li>
         ))}
@@ -201,16 +254,19 @@ function ContactsList({
   t,
   list,
   values,
-  filters,
+  directory,
+  format,
   query,
 }: {
   t: Translate;
   list: ContactList;
   values: FilterValues;
-  filters: ContactFilters;
+  directory: ContactDirectory;
+  format: Intl.NumberFormat;
   query: Query;
 }) {
   const { rows, next } = list;
+  const { skipped, previous, total } = directory;
   const shown = list.values ?? values;
   const error = oneQuery(query.error);
   const listError = LIST_ERRORS.find((key) => key === error);
@@ -229,22 +285,9 @@ function ContactsList({
   return (
     <>
       {denied ? null : (
-        <div className="directory__tools">
-          <p className="contacts__count" role="status">
-            {t("contacts.count", { count: rows.length })}
-          </p>
-          {rows.length ? (
-            <span className="keys" aria-hidden="true">
-              <kbd>J</kbd>
-              <kbd>K</kbd>
-              {t("contacts.list.move")}
-              <kbd>{t("shell.space")}</kbd>
-              {t("contacts.preview")}
-              <kbd>↵</kbd>
-              {t("contacts.list.open")}
-            </span>
-          ) : null}
-        </div>
+        <span className="visually-hidden" role="status">
+          {t("contacts.count", { count: rows.length })}
+        </span>
       )}
       {notice !== "" ? <NoticeFocus token={oneQuery(query.n)} /> : null}
       {notice === "done" ? (
@@ -269,56 +312,143 @@ function ContactsList({
       ) : null}
       {denied ? (
         <div className="empty">
-          <Icon name="lock" size={28} />
+          <span className="empty__mark">
+            <Icon name="lock" size={22} />
+          </span>
           <strong>{t("contacts.denied.heading")}</strong>
           <p>{t("contacts.denied.body")}</p>
         </div>
-      ) : rows.length === 0 ? (
+      ) : rows.length === 0 && !filtered(shown) && !skipped ? (
         <div className="empty">
-          <Icon name={filtered(shown) ? "search" : "users"} size={28} />
-          <strong>{filtered(shown) ? t("contacts.none") : t("contacts.empty")}</strong>
-          {!filtered(shown) && list.canAdd ? (
-            <>
-              <p>{t("contacts.empty.hint")}</p>
-              <AddContact t={t} shortcut={false} />
-            </>
-          ) : null}
-          {filtered(shown) ? (
-            <a className="contacts__clear" href={CONTACTS_PATH}>
-              {t("contacts.filter.clear")}
+          <span className="empty__mark">
+            <Icon name="users" size={22} />
+          </span>
+          <strong>{t("contacts.empty")}</strong>
+          {list.canAdd ? (
+            <a className="empty__create" href="/contacts/new">
+              <Icon name="user-plus" />
+              <span className="keys" aria-hidden="true">
+                <kbd>N</kbd>
+              </span>
+              <b>{t("contacts.create.manual")}</b>
+              <span>{t("contacts.empty.hint")}</span>
             </a>
           ) : null}
         </div>
       ) : (
-        <Directory
-          rows={rows}
-          statuses={list.statuses}
-          t={t}
-          settled={settled}
-          {...(offer.status
-            ? {
-                bulk: {
-                  action: bulkStatusAction,
-                  returnTo: listPath(shown),
-                  options: statusOptions(t, list.statuses),
-                  selected: t("contacts.bulk.selected"),
-                  confirm: t("contacts.bulk.confirm"),
-                  choose: t("contacts.status.new"),
-                  submit: t("contacts.status.submit"),
-                },
-              }
-            : {})}
-        />
-      )}
-      {next === null && filters.after === undefined ? null : (
-        <nav className="contacts__pages" aria-label={t("contacts.pages")}>
-          {filters.after === undefined ? null : <a href={listPath(shown)}>{t("contacts.first")}</a>}
-          {next === null ? null : (
-            <a className="contacts__next" href={listPath(shown, next)}>
-              {t("contacts.next")}
-            </a>
+        <>
+          <Directory
+            rows={rows}
+            from={listPath(shown, oneQuery(query.after) || undefined)}
+            descending={!!shown.descending}
+            sort={listPath({ ...shown, descending: shown.descending ? undefined : true })}
+            statuses={list.statuses}
+            t={t}
+            settled={settled}
+            {...(offer.status && rows.length
+              ? {
+                  bulk: {
+                    action: bulkStatusAction,
+                    returnTo: listPath(shown, oneQuery(query.after) || undefined),
+                    options: statusOptions(t, list.statuses),
+                    selected: t("contacts.bulk.selected"),
+                    confirm: t("contacts.bulk.confirm"),
+                    choose: t("contacts.status.new"),
+                    submit: t("contacts.status.submit"),
+                  },
+                }
+              : {})}
+          />
+          {rows.length ? null : (
+            <div className="empty">
+              <span className="empty__mark">
+                <Icon name="search" size={22} />
+              </span>
+              <strong>
+                {shown.search
+                  ? t("contacts.filter.noResults", { search: shown.search })
+                  : t("contacts.none")}
+              </strong>
+              <p>{shown.search ? t("contacts.none") : t("contacts.filter.none")}</p>
+              <a className="empty__row" href={CONTACTS_PATH}>
+                <Icon name="x" />
+                {t("contacts.filter.clear")}
+              </a>
+              {list.canAdd ? (
+                <a className="empty__row" href="/contacts/new">
+                  <Icon name="user-plus" />
+                  {t("contacts.create")}
+                  <span className="keys" aria-hidden="true">
+                    <kbd>N</kbd>
+                  </span>
+                </a>
+              ) : null}
+            </div>
           )}
-        </nav>
+          <footer className="contacts__footer">
+            <div className="keys" aria-hidden="true">
+              {rows.length ? (
+                <>
+                  <kbd>J</kbd>
+                  <kbd>K</kbd>
+                  <span>{t("contacts.list.move")}</span>
+                  {offer.status ? (
+                    <>
+                      <kbd>X</kbd>
+                      <span>{t("contacts.list.select")}</span>
+                    </>
+                  ) : null}
+                  <kbd>↵</kbd>
+                  <span>{t("contacts.list.open")}</span>
+                </>
+              ) : (
+                <>
+                  <kbd>/</kbd>
+                  <span>{t("contacts.filter.search")}</span>
+                  <kbd>F</kbd>
+                  <span>{t("contacts.filter.add")}</span>
+                </>
+              )}
+              <kbd>?</kbd>
+              <span>{t("contacts.list.shortcuts")}</span>
+            </div>
+            <nav className="contact-pager" aria-label={t("contacts.pages")}>
+              <span>
+                {t("contacts.page.range", {
+                  start: format.format(rows.length ? skipped + 1 : 0),
+                  end: format.format(skipped + rows.length),
+                  total: format.format(total),
+                })}
+              </span>
+              {skipped ? (
+                <a
+                  className="button"
+                  aria-label={t(previous ? "contacts.page.previous" : "contacts.first")}
+                  href={listPath(shown, previous ?? undefined)}
+                >
+                  <Icon name="chevron-left" size={15} />
+                </a>
+              ) : (
+                <span className="button" aria-hidden="true" aria-disabled="true">
+                  <Icon name="chevron-left" size={15} />
+                </span>
+              )}
+              {next ? (
+                <a
+                  className="button contacts__next"
+                  href={listPath(shown, next)}
+                  aria-label={t("contacts.next")}
+                >
+                  <Icon name="chevron-right" size={15} />
+                </a>
+              ) : (
+                <span className="button" aria-hidden="true" aria-disabled="true">
+                  <Icon name="chevron-right" size={15} />
+                </span>
+              )}
+            </nav>
+          </footer>
+        </>
       )}
     </>
   );
@@ -329,7 +459,9 @@ export default async function ContactsPage({
 }: {
   searchParams?: Promise<Query>;
 } = {}) {
-  const t = await requestTranslator();
+  const locale = await requestLocale();
+  const t = translator(locale);
+  const format = new Intl.NumberFormat(locale, { useGrouping: "always" });
   const query = (await searchParams) ?? {};
   const person = await viewer();
   const { filters, values } = readContactFilters(query, person?.id ?? "");
@@ -339,17 +471,22 @@ export default async function ContactsPage({
   ]);
   const shown = list?.values ?? values;
   const denied = list !== undefined && !list.canRead && list.rows.length === 0;
-  const bare = list !== undefined && list.rows.length === 0 && !filtered(shown);
+  const bare = list?.directory?.counts.all === 0 && !filtered(shown);
   const quiet = denied || bare;
   const indexedFields = custom?.indexes.filter((field) => field.active !== null) ?? [];
   return (
     <Room
       variant="directory"
       title={t("contacts.title")}
-      intro={t("contacts.intro")}
-      actions={list?.canAdd ? <AddContact t={t} /> : null}
+      intro={list ? "" : t("contacts.intro")}
+      titleAside={
+        list?.directory && !denied ? (
+          <span className="contacts__count">{format.format(list.directory.counts.all)}</span>
+        ) : null
+      }
+      actions={list?.canAdd ? <AddContact t={t} directory /> : null}
     >
-      {list === undefined ? (
+      {!list?.directory ? (
         <Blocks
           t={t}
           blocks={[
@@ -358,29 +495,39 @@ export default async function ContactsPage({
         />
       ) : (
         <>
-          {quiet ? null : <Views t={t} values={shown} />}
+          {quiet ? null : <Views t={t} values={shown} directory={list.directory} format={format} />}
           {quiet ? null : (
             <Filters t={t} values={shown} sites={list.sites} statuses={list.statuses} />
           )}
-          <ContactsList t={t} list={list} values={shown} filters={filters} query={query} />
+          <ContactsList
+            t={t}
+            list={list}
+            values={shown}
+            directory={list.directory}
+            format={format}
+            query={query}
+          />
           {custom === null || indexedFields.length === 0 ? null : (
-            <ContactIndexSearchForm
-              fields={indexedFields.map(({ id, label }) => ({ id, label }))}
-              limits={custom.limits}
-              labels={{
-                heading: t("custom.index.search.heading"),
-                hint: t("custom.index.search.hint", { max: custom.indexLimits.results }),
-                field: t("custom.index.search.field"),
-                value: t("custom.index.search.value"),
-                button: t("custom.index.search.button"),
-                size: t("records.byteCount", { max: custom.limits.dataBytes }),
-                unavailable: t("records.byteCountUnavailable", { max: custom.limits.dataBytes }),
-                empty: t("custom.index.search.empty"),
-                invalid: t("custom.answer.json"),
-                limit: t("custom.answer.limit"),
-                denied: t("custom.answer.denied"),
-              }}
-            />
+            <details className="contacts__indexed">
+              <summary>{t("custom.index.search.heading")}</summary>
+              <ContactIndexSearchForm
+                fields={indexedFields.map(({ id, label }) => ({ id, label }))}
+                limits={custom.limits}
+                labels={{
+                  heading: t("custom.index.search.heading"),
+                  hint: t("custom.index.search.hint", { max: custom.indexLimits.results }),
+                  field: t("custom.index.search.field"),
+                  value: t("custom.index.search.value"),
+                  button: t("custom.index.search.button"),
+                  size: t("records.byteCount", { max: custom.limits.dataBytes }),
+                  unavailable: t("records.byteCountUnavailable", { max: custom.limits.dataBytes }),
+                  empty: t("custom.index.search.empty"),
+                  invalid: t("custom.answer.json"),
+                  limit: t("custom.answer.limit"),
+                  denied: t("custom.answer.denied"),
+                }}
+              />
+            </details>
           )}
         </>
       )}

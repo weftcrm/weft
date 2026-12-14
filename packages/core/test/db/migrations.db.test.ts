@@ -46,6 +46,7 @@ const SHIPPED = [
   "0038_vendite_settings",
   "0039_plugin_install_barrier",
   "0040_catalog_tax",
+  "0041_contact_directory",
 ];
 
 const databases: TestDatabase[] = [];

@@ -11,6 +11,7 @@ import {
   type Bundle,
   bundlesOffer,
   type ContactDetail,
+  type ContactDirectory,
   type ContactDuplicates,
   type ContactField,
   type ContactFileCapabilityRow,
@@ -28,6 +29,7 @@ import {
   readBundles,
   readContact,
   readContactActivities,
+  readContactDirectory,
   readContactDuplicates,
   readContactFileCapabilities,
   readContactFiles,
@@ -45,8 +47,10 @@ import { instanceCompanyId } from "../../lib/company";
 import {
   applySavedView,
   contactFiltersFrom,
+  contactListReturn,
   creatableFields,
   type FilterValues,
+  readContactFilters,
 } from "../../lib/contacts";
 import { businessPool } from "../../lib/database";
 import { logEvent } from "../../lib/log";
@@ -98,6 +102,7 @@ export interface ContactList {
   readonly canUpdateStatus: boolean;
   /** The saved view, with its ready status filled in when the company has one. */
   readonly values?: FilterValues;
+  readonly directory?: ContactDirectory;
 }
 
 export function readListFor(
@@ -122,8 +127,18 @@ export function readListFor(
       applied = applySavedView(values, statuses);
       query = contactFiltersFrom(applied, person.id, filters.after);
     }
-    const page = await readContactPage(pool, companyId, person, query);
+    const directory = values
+      ? await readContactDirectory(
+          pool,
+          companyId,
+          person,
+          { ...query, limit: 15 },
+          !!values.descending,
+        )
+      : undefined;
+    const page = directory ?? (await readContactPage(pool, companyId, person, query));
     return {
+      ...(directory ? { directory } : {}),
       rows: page.rows,
       next: page.next,
       sites,
@@ -133,6 +148,24 @@ export function readListFor(
       canUpdateStatus: bundlesOffer(bundles, "contact", "update", ["status"]),
       ...(applied === undefined ? {} : { values: applied }),
     };
+  });
+}
+
+/** Read neighbours from the same masked list, even across a page boundary. */
+export function readNeighbours(person: PersonActor, contact: string, from: unknown) {
+  const back = contactListReturn(typeof from === "string" ? from : "");
+  const params = new URLSearchParams(back.split("?")[1]);
+  const { filters, values } = readContactFilters(Object.fromEntries(params), person.id);
+  return asPerson(async (pool, companyId) => {
+    const directory = await readContactDirectory(
+      pool,
+      companyId,
+      person,
+      filters,
+      !!values.descending,
+      contact,
+    );
+    return { back, ...directory };
   });
 }
 

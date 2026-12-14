@@ -2,23 +2,34 @@
 import { CONTACT_CREATED_REF, type ContactRow, type ContactStatus } from "@weft/core";
 import type { Translate } from "../i18n/translate";
 import { badgeClass, statusName } from "../lib/contact-statuses";
-import { channelHref, contactPath, NEW_CONTACT_PATH } from "../lib/contacts";
+import { CONTACTS_PATH, channelHref, contactInList, NEW_CONTACT_PATH } from "../lib/contacts";
 import { type ContactBulk, DirectoryRows } from "./directory-rows";
 import { Icon } from "./icon";
 import { command } from "./page-commands";
 
-export function AddContact({ t, shortcut = true }: { t: Translate; shortcut?: boolean }) {
+export function AddContact({
+  t,
+  shortcut = true,
+  directory = false,
+}: {
+  t: Translate;
+  shortcut?: boolean;
+  directory?: boolean;
+}) {
+  const name = t(directory ? "contacts.create" : "contacts.add");
+  const key = directory ? "N" : "C";
   return (
     <a
       className="button button--primary"
       href={NEW_CONTACT_PATH}
-      {...(shortcut ? command("add", t("contacts.add"), "C", CONTACT_CREATED_REF) : {})}
+      aria-label={name}
+      {...(shortcut ? command("add", name, key, CONTACT_CREATED_REF) : {})}
     >
       <Icon name="plus" />
-      {t("contacts.add")}
+      <span>{name}</span>
       {shortcut ? (
         <span className="keys" aria-hidden="true">
-          <kbd className="kbd">C</kbd>
+          <kbd className="kbd">{key}</kbd>
         </span>
       ) : null}
     </a>
@@ -33,6 +44,9 @@ export function Directory({
   compact = false,
   bulk,
   settled = "",
+  from = CONTACTS_PATH,
+  descending = false,
+  sort,
 }: {
   t: Translate;
   rows: readonly ContactRow[];
@@ -42,6 +56,9 @@ export function Directory({
   bulk?: ContactBulk;
   /** Set after a bulk change lands, so the selection closes and focus moves. */
   settled?: string;
+  from?: string;
+  descending?: boolean;
+  sort?: string;
 }) {
   const byId = new Map(statuses.map((status) => [status.id, status]));
   const showStatus = rows.some((row) => row.statusId && byId.has(row.statusId));
@@ -53,6 +70,8 @@ export function Directory({
       <DirectoryRows
         key={rows.map((row) => row.id).join("\n")}
         compact={compact}
+        descending={descending}
+        sort={sort}
         showStatus={showStatus}
         {...(compact || bulk === undefined ? {} : { bulk })}
         settled={settled}
@@ -74,6 +93,9 @@ export function Directory({
           preview: t("contacts.preview"),
           selectAll: t("contacts.bulk.selectAll"),
           clear: t("contacts.bulk.clear"),
+          change: t("contacts.bulk.change"),
+          one: t("contacts.bulk.one"),
+          sort: t(descending ? "contacts.sort.asc" : "contacts.sort.desc"),
         }}
         entries={rows.map((row) => {
           // Keep the database's masks. Send only readable labels and safe
@@ -82,7 +104,7 @@ export function Directory({
           const name = row.name ?? t("contacts.hidden");
           return {
             id: row.id,
-            href: contactPath(row.id),
+            href: contactInList(row.id, from),
             name: row.name,
             selectLabel: t("contacts.bulk.selectOne", { name }),
             company: row.kind === "company",
