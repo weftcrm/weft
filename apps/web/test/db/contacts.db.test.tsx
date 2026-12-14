@@ -369,7 +369,9 @@ describe("contacts on the web", () => {
     expectHolds(added, "The contact was added and assigned to you.");
     expectHolds(added, "<dt>Source</dt><dd>Website</dd>");
     expectHolds(added, "<dt>Site</dt><dd>Milano</dd>");
-    expectHolds(added, "<dt>Assigned to</dt><dd>Giulia</dd>");
+    expect(added).toMatch(
+      /<dt>Assigned to<\/dt><dd><span class="avatar badge--[a-z]+" aria-hidden="true">G<\/span>Giulia<\/dd>/,
+    );
     expectHolds(added, "<dt>Added by</dt><dd>Giulia</dd>");
     expectHolds(added, '<a href="mailto:anna@example.test">anna@example.test</a>');
     expectHolds(added, '<a href="tel:+390200000000">+39 02 0000 0000</a>');

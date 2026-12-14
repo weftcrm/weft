@@ -29,6 +29,12 @@ function recordDates(locale: Locale, now: Date, timeZone: string) {
   });
   const clock = new Intl.DateTimeFormat(locale, { timeZone, hour: "2-digit", minute: "2-digit" });
   const short = new Intl.DateTimeFormat(locale, { timeZone, day: "numeric", month: "short" });
+  const weekday = new Intl.DateTimeFormat(locale, {
+    timeZone,
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+  });
   const long = new Intl.DateTimeFormat(locale, { timeZone, dateStyle: "long", timeStyle: "long" });
   const relative = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
   const today = Date.parse(day.format(now));
@@ -37,7 +43,9 @@ function recordDates(locale: Locale, now: Date, timeZone: string) {
     const label =
       Math.abs(days) <= 1
         ? `${relative.format(days, "day")} ${clock.format(date)}`
-        : short.format(date);
+        : days > 1 && days < 7
+          ? weekday.format(date)
+          : short.format(date);
     return {
       days,
       time: (
@@ -106,13 +114,15 @@ export function Upcoming({
                 )}
                 <div className="upcoming__title">
                   <strong>{entry.title}</strong>
-                  <span>{entry.assigneeName ?? t("contacts.hidden")}</span>
+                  <span
+                    className={`upcoming__due${days < 0 ? " is-overdue" : days < 2 ? " is-soon" : ""}`}
+                  >
+                    {time}
+                  </span>
+                  <span className="upcoming__assignee">
+                    {entry.assigneeName ?? t("contacts.hidden")}
+                  </span>
                 </div>
-                <span
-                  className={`upcoming__due${days < 0 ? " is-overdue" : days < 2 ? " is-soon" : ""}`}
-                >
-                  {time}
-                </span>
                 {editable && entry.revision !== undefined ? (
                   <form action={changeTaskAction} data-quick-submit="">
                     <TaskFields

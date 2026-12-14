@@ -1130,9 +1130,7 @@ test.describe("contacts in a real browser", () => {
     );
     await expect(page.locator(".record-panel:visible")).toHaveCount(1);
     const slot = page.locator('[data-slot="contact.detail.tab"]');
-    await expect(slot.getByRole("heading", { name: "Dai plugin" })).toBeVisible();
-
-    await expect(slot.locator(":scope > div:not([hidden])")).toBeVisible();
+    await expect(slot.locator(":scope > div:not([hidden])")).toBeAttached();
     const overview = page.getByRole("tab", { name: "Panoramica" });
     await overview.press("ArrowRight");
     await expect(page.getByRole("tab", { name: /^Attività/ })).toBeFocused();
@@ -1145,6 +1143,8 @@ test.describe("contacts in a real browser", () => {
     await expect(overview).toBeFocused();
     await page.keyboard.press("p");
     await expect(page.locator("#contact-plugins")).toBeFocused();
+    await expect(slot.getByRole("heading", { name: "Dai plugin" })).toBeVisible();
+    await expect(slot.locator(":scope > div:not([hidden])")).toBeVisible();
     await expect(page.locator(".section-links")).toBeInViewport();
 
     // The launcher opens the real form. A blank draft cannot be posted.
@@ -1640,6 +1640,10 @@ test.describe("contacts in a real browser", () => {
     const anna = new URL(page.url()).pathname;
     const activity = page.getByRole("form", { name: "Programma attività" });
     // The slot read finishes after hydration. The server HTML alone has no key listener.
+    await expect(
+      page.locator('[data-slot="contact.detail.tab"] > div:not([hidden])'),
+    ).toBeAttached();
+    await page.keyboard.press("p");
     await expect(
       page.locator('[data-slot="contact.detail.tab"] > div:not([hidden])'),
     ).toBeVisible();

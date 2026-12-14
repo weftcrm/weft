@@ -313,9 +313,12 @@
 .contacts-table__grid .list__item.is-selected {
   background: var(--bg-select);
 }
-.contacts-table__grid .list__item:has(:focus-visible) {
+.contacts-table__grid .list__item:has(.list__title:focus-visible) {
   outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
+}
+.contacts-table__grid .list__title:focus-visible {
+  outline-offset: 2px;
 }
 .contacts-table__grid .directory__person {
   gap: 10px;
@@ -489,7 +492,7 @@
   color: var(--text-primary);
   text-decoration: none;
   text-align: left;
-  width: 460px;
+  width: min(460px, 100%);
   margin: 0;
 }
 .empty .empty__create {
@@ -778,6 +781,9 @@
     grid-area: 1 / 1;
     align-self: start;
   }
+  .contacts-table__grid .list__title:focus-visible {
+    outline-offset: 2px;
+  }
   .contacts-table__grid .directory__person {
     gap: 12px;
     align-items: flex-start;
@@ -873,6 +879,8 @@
     min-height: 38px;
   }
   .room--directory .empty {
+    width: 100%;
+    min-width: 0;
     order: 6;
     flex-basis: 100%;
     min-height: 48dvh;

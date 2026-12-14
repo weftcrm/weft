@@ -145,11 +145,12 @@ export function RecordDialog({
         id={`open-${id}`}
         className={`record-trigger record-trigger--${id}`}
         aria-haspopup="dialog"
-        aria-label={label}
+        aria-label={id === "edit" ? label : undefined}
         onClick={open}
         {...(shortcut ? command(id, label, shortcut, reference) : {})}
       >
         {trigger}
+        {id === "status" ? <span className="visually-hidden"> · {label}</span> : null}
       </button>
       <dialog
         ref={dialog}
@@ -194,11 +195,13 @@ export function RecordMenu({
   status,
   edit,
   plugins,
+  workspace,
 }: {
   label: string;
   status: string | null;
   edit: string | null;
   plugins: string;
+  workspace: { home: string; search: string; help: string; exit: ReactNode };
 }) {
   const menu = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
@@ -221,11 +224,19 @@ export function RecordMenu({
     if (menu.current) menu.current.open = false;
     if (target !== "open-status") document.getElementById("tab-overview")?.click();
     requestAnimationFrame(() => {
+      if (target === "contact-plugins") window.location.hash = target;
       const element = document.getElementById(target);
       element?.focus();
       if (element instanceof HTMLButtonElement) element.click();
       else element?.scrollIntoView({ block: "nearest" });
     });
+  }
+  function showWorkspaceDialog(selector: ".shell__search" | ".shell__help") {
+    if (menu.current) {
+      menu.current.open = false;
+      menu.current.querySelector("summary")?.focus();
+    }
+    document.querySelector<HTMLButtonElement>(selector)?.click();
   }
   return (
     <details
@@ -265,7 +276,50 @@ export function RecordMenu({
           {plugins}
           <kbd>P</kbd>
         </button>
+        <div className="record-menu__workspace">
+          <a href="/" aria-label={workspace.home}>
+            <Icon name="home" />
+            {workspace.home}
+          </a>
+          <button
+            type="button"
+            aria-label={workspace.search}
+            onClick={() => showWorkspaceDialog(".shell__search")}
+          >
+            <Icon name="search" />
+            {workspace.search}
+          </button>
+          <button
+            type="button"
+            aria-label={workspace.help}
+            onClick={() => showWorkspaceDialog(".shell__help")}
+          >
+            <Icon name="keyboard" />
+            {workspace.help}
+          </button>
+          {workspace.exit}
+        </div>
       </div>
     </details>
+  );
+}
+
+/** The phone keeps channels in view while optional details collapse below them. */
+export function DataHeading({ label }: { label: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <span>{label}</span>
+      <button
+        type="button"
+        aria-label={label}
+        aria-controls="contact-fields"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        {label}
+        <Icon name="chevron-down" size={15} />
+      </button>
+    </>
   );
 }

@@ -421,43 +421,47 @@ function ContactsList({
               <kbd>?</kbd>
               <span>{t("contacts.list.shortcuts")}</span>
             </div>
-            <nav className="contact-pager" aria-label={t("contacts.pages")}>
-              {directory ? (
-                <span>
-                  {t("contacts.page.range", {
-                    start: format.format(rows.length ? skipped + 1 : 0),
-                    end: format.format(skipped + rows.length),
-                    total: format.format(directory.total),
-                  })}
-                </span>
-              ) : null}
-              {skipped || (!directory && after) ? (
-                <a
-                  className="button"
-                  aria-label={t(previous ? "contacts.page.previous" : "contacts.first")}
-                  href={listPath(shown, previous ?? undefined)}
-                >
-                  <Icon name="chevron-left" size={15} />
-                </a>
-              ) : (
-                <span className="button" aria-hidden="true" aria-disabled="true">
-                  <Icon name="chevron-left" size={15} />
-                </span>
-              )}
-              {next ? (
-                <a
-                  className="button contacts__next"
-                  href={listPath(shown, next)}
-                  aria-label={t("contacts.next")}
-                >
-                  <Icon name="chevron-right" size={15} />
-                </a>
-              ) : (
-                <span className="button" aria-hidden="true" aria-disabled="true">
-                  <Icon name="chevron-right" size={15} />
-                </span>
-              )}
-            </nav>
+            {directory?.total === 0 ? (
+              <span className="contact-pager">{t("contacts.list.empty")}</span>
+            ) : (
+              <nav className="contact-pager" aria-label={t("contacts.pages")}>
+                {directory ? (
+                  <span>
+                    {t("contacts.page.range", {
+                      start: format.format(rows.length ? skipped + 1 : 0),
+                      end: format.format(skipped + rows.length),
+                      total: format.format(directory.total),
+                    })}
+                  </span>
+                ) : null}
+                {skipped || (!directory && after) ? (
+                  <a
+                    className="button"
+                    aria-label={t(previous ? "contacts.page.previous" : "contacts.first")}
+                    href={listPath(shown, previous ?? undefined)}
+                  >
+                    <Icon name="chevron-left" size={15} />
+                  </a>
+                ) : (
+                  <span className="button" aria-hidden="true" aria-disabled="true">
+                    <Icon name="chevron-left" size={15} />
+                  </span>
+                )}
+                {next ? (
+                  <a
+                    className="button contacts__next"
+                    href={listPath(shown, next)}
+                    aria-label={t("contacts.next")}
+                  >
+                    <Icon name="chevron-right" size={15} />
+                  </a>
+                ) : (
+                  <span className="button" aria-hidden="true" aria-disabled="true">
+                    <Icon name="chevron-right" size={15} />
+                  </span>
+                )}
+              </nav>
+            )}
           </footer>
         </>
       )}

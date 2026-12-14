@@ -985,5 +985,6 @@
   "contacts.timeline.merged": "Stato del contatto unito",
   "contacts.timeline.file": "File allegato",
   "contacts.timeline.task": "Compito completato",
-  "contacts.record.time": "GG/MM/AAAA HH:mm"
+  "contacts.record.time": "GG/MM/AAAA HH:mm",
+  "contacts.list.empty": "0 risultati"
 }

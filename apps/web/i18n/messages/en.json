@@ -985,5 +985,6 @@
   "contacts.timeline.merged": "Merged contact’s status",
   "contacts.timeline.file": "File attached",
   "contacts.timeline.task": "Task completed",
-  "contacts.record.time": "YYYY-MM-DD HH:mm"
+  "contacts.record.time": "YYYY-MM-DD HH:mm",
+  "contacts.list.empty": "0 results"
 }

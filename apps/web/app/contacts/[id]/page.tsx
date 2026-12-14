@@ -35,6 +35,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { requestLocale } from "../../../i18n/request";
 import { type Translate, translator } from "../../../i18n/translate";
+import { SIGN_OUT_PATH } from "../../../lib/access";
 import { badgeClass, statusName, statusOptions } from "../../../lib/contact-statuses";
 import {
   CONTACT_DONE,
@@ -84,7 +85,13 @@ import {
 import { Activities } from "./activities";
 import { FileLinkOnce } from "./files/link";
 import { ActivityFeed, NoteForm, Upcoming } from "./overview";
-import { RecordDialog, RecordMenu, type RecordPanel, RecordTabs } from "./record-controls";
+import {
+  DataHeading,
+  RecordDialog,
+  RecordMenu,
+  type RecordPanel,
+  RecordTabs,
+} from "./record-controls";
 import { Relations, typeLabel } from "./relations";
 
 export const dynamic = "force-dynamic";
@@ -135,7 +142,7 @@ function Details({
     >
       <div className="record-heading">
         <h2 className="room__heading" id="contact-details">
-          {t("contacts.data")}
+          <DataHeading label={t("contacts.data")} />
         </h2>
         {canEditPhone && phones.length ? (
           <RecordDialog
@@ -193,7 +200,7 @@ function Details({
       {!contact.channels.length ? (
         <p className="room__text">{bothHidden ? hidden : t("contacts.channels.empty")}</p>
       ) : null}
-      <dl className="contact__details">
+      <dl className="contact__reach">
         {contact.channels.map((channel) => (
           <div key={channel.id} className={`contact__detail channel channel--${channel.kind}`}>
             <dt>{t(`contacts.field.${channel.kind}`)}</dt>
@@ -202,10 +209,17 @@ function Details({
             </dd>
           </div>
         ))}
+      </dl>
+      <dl className="contact__details" id="contact-fields">
         {rows.map(([label, value]) => (
           <div key={label} className="contact__detail">
             <dt>{label}</dt>
-            <dd>{value}</dd>
+            <dd>
+              {label === t("contacts.field.assignee") && contact.assigneeName ? (
+                <Avatar name={contact.assigneeName} />
+              ) : null}
+              {value}
+            </dd>
           </div>
         ))}
       </dl>
@@ -963,6 +977,19 @@ export default async function ContactPage({
           <RecordMenu
             label={t("contacts.more")}
             plugins={t("contacts.plugins")}
+            workspace={{
+              home: t("nav.home"),
+              search: t("shell.search"),
+              help: t("shell.shortcuts.heading"),
+              exit: (
+                <form method="post" action={SIGN_OUT_PATH}>
+                  <button type="submit" aria-label={t("twoFactor.signOut")}>
+                    <Icon name="exit" />
+                    {t("twoFactor.signOut")}
+                  </button>
+                </form>
+              ),
+            }}
             status={status?.view.canSet ? t("contacts.status.submit") : null}
             edit={editable ? t("history.phone.edit") : null}
           />
