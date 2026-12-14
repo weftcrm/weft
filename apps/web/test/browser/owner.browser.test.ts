@@ -1091,7 +1091,8 @@ test.describe("contacts in a real browser", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/contacts");
     await expect(page.getByText("Contatti mostrati: 0")).toBeVisible();
-    await page.locator(".room__header").getByRole("link", { name: "Aggiungi un contatto" }).click();
+    await expect(page.locator(".contacts__count")).toHaveText("0");
+    await page.locator(".room__header").getByRole("link", { name: "Nuovo contatto" }).click();
     await expectAt(page, /\/contacts\/new$/);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Aggiungi un contatto");
     await page.getByLabel("Tipo").selectOption({ label: "Persona" });
@@ -1186,13 +1187,19 @@ test.describe("contacts in a real browser", () => {
     await expect(page.getByText("Nessun contatto corrisponde a questi filtri.")).toBeVisible();
     await page.locator(".empty").getByRole("link", { name: "Togli i filtri" }).click();
     await expectAt(page, /\/contacts$/);
+    await page.keyboard.press("f");
+    await expect(filters.getByLabel("Tipo", { exact: true })).toBeFocused();
     await filters.getByLabel("Provenienza").selectOption({ label: "Sito web" });
     await filters.getByLabel("Solo i contatti assegnati a me").check();
-    await filters.getByRole("button", { name: "Filtra" }).click();
+    await filters.locator("#contact-filters").getByRole("button", { name: "Filtra" }).click();
     await expectAt(page, /\/contacts\?.*source=website.*mine=1/);
     await expect(page.getByText("Contatti mostrati: 1")).toBeVisible();
     await page.getByRole("link", { name: "Anna", exact: true }).click();
-    await expectAt(page, new RegExp(`${CONTACT_PAGE.source}$`));
+    await expectAt(page, new RegExp(`${CONTACT_PAGE.source}\\?from=`));
+    await expect(page.getByRole("link", { name: "Torna ai contatti" })).toHaveAttribute(
+      "href",
+      /source=website.*mine=1/,
+    );
     await expect(page.locator(".notes__body")).toHaveCount(1);
     expectNoPageErrors(errors);
 
@@ -1273,12 +1280,14 @@ test.describe("contacts in a real browser", () => {
     });
     await expect(row.locator(".badge")).toHaveText("In contatto");
     const filters = page.locator("form.contacts__filters");
+    await filters.getByRole("button", { name: "Filtri", exact: true }).click();
     await filters.getByLabel("Stato", { exact: true }).selectOption({ label: "In contatto" });
-    await filters.getByRole("button", { name: "Filtra" }).click();
+    await filters.locator("#contact-filters").getByRole("button", { name: "Filtra" }).click();
     await expectAt(page, /\/contacts\?.*status=/);
     await expect(page.getByRole("link", { name: "Anna", exact: true })).toBeVisible();
+    await filters.getByRole("button", { name: "Filtri", exact: true }).click();
     await filters.getByLabel("Stato", { exact: true }).selectOption({ label: "Perso" });
-    await filters.getByRole("button", { name: "Filtra" }).click();
+    await filters.locator("#contact-filters").getByRole("button", { name: "Filtra" }).click();
     await expect(page.getByRole("link", { name: "Anna", exact: true })).toHaveCount(0);
     expectNoPageErrors(errors);
   });
@@ -1325,6 +1334,10 @@ test.describe("contacts in a real browser", () => {
     await page.getByRole("checkbox", { name: "Seleziona Anna" }).focus();
     await page.keyboard.press("x");
     await expect(page.getByRole("checkbox", { name: "Seleziona Anna" })).toBeChecked();
+    await expect(page.getByRole("button", { name: "Cambia stato", exact: true })).toBeVisible();
+    await page.keyboard.press("s");
+    await expect(page.getByRole("dialog", { name: "Cambia stato" })).toBeVisible();
+    await expectAccessible(page, "bulk confirmation");
     await page.getByLabel("Nuovo stato").selectOption({ label: "Perso" });
     await page.getByRole("checkbox", { name: "Conferma il cambio di stato" }).check();
     await page.getByRole("button", { name: "Cambia lo stato" }).click();
@@ -1370,14 +1383,23 @@ test.describe("contacts in a real browser", () => {
     await expect(
       page.getByRole("checkbox", { name: "Seleziona tutti i contatti in questa pagina" }),
     ).toBeVisible();
-    await expect(page.locator("thead input")).toHaveCount(0);
+    await expect(page.locator("thead input")).toHaveCount(1);
+    await page.locator("thead input").check();
+    await expect(page.getByRole("checkbox", { name: "Seleziona Anna" })).toBeChecked();
+    await page.locator("thead input").uncheck();
     const card = page.locator("tr.list__item", {
       has: page.getByRole("link", { name: "Anna", exact: true }),
     });
     await expect(card).not.toHaveCSS("display", "flex");
-    await expect(card.getByText("Email", { exact: true })).toBeVisible();
-    await expect(card.getByText("Sede", { exact: true })).toBeVisible();
-    await expect(card.getByText("Assegnato a", { exact: true })).toBeVisible();
+    await expect(card.locator(".contacts-table__summary")).toHaveText("Milano · anna@example.test");
+    await card.getByRole("button", { name: "Anteprima · Anna" }).click();
+    const peek = page.getByRole("dialog", { name: "Anna" });
+    for (const label of ["Email", "Sede", "Assegnato a"]) {
+      await expect(peek.getByText(label, { exact: true })).toBeVisible();
+    }
+    await expect(peek.getByText("Giulia", { exact: true })).toBeVisible();
+    await expectAccessible(page, "phone contact preview");
+    await page.keyboard.press("Escape");
     expectNoPageErrors(errors);
   });
 
@@ -1978,6 +2000,7 @@ test.describe("contacts in a real browser", () => {
 
       const matches = async (value: string, expected: string[]) => {
         await contacts.goto("/contacts");
+        await contacts.locator(".contacts__indexed > summary").click();
         const search = contacts.getByRole("region", { name: "Cerca in un campo indicizzato" });
         await search.getByLabel("Valore JSON esatto").fill(JSON.stringify(value));
         await search.getByRole("button", { name: "Cerca nel campo" }).click();

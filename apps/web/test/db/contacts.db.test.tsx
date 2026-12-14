@@ -402,7 +402,7 @@ describe("contacts on the web", () => {
     expect((await findContactsAction("Anna"))?.length).toBe(0);
     expect((await findContactsAction(" "))?.length).toBe(0);
     expectHolds(mine, `<a class="list__title" href="/contacts/${anna}">Anna</a>`);
-    expectHolds(mine, "Add a contact");
+    expectHolds(mine, "New contact");
 
     // Luca, at Torino: no Anna in his list, no page at her address, no note.
     const his = await list(full.luca);
@@ -473,7 +473,8 @@ describe("contacts on the web", () => {
     const hers = await list(full.carla);
     expectHolds(hers, "Contacts shown: 1");
     expectHolds(hers, ">Anna</a>");
-    expectLacks(hers, "Add a contact");
+    expectLacks(hers, "New contact");
+    expectLacks(hers, 'href="/contacts/new"');
     const annaForCarla = await page(full.carla, anna);
     expectHolds(annaForCarla, "Asked for a quote.");
     expectLacks(annaForCarla, "Add the note");
@@ -586,30 +587,52 @@ describe("contacts on the web", () => {
     await admin.query(
       `insert into weft.contacts (company_id, id, kind, name, site_id, assignee, created_by)
        select $1, gen_random_uuid(), 'company', 'Omonimo', $2, $3, $3
-         from generate_series(1, 201)`,
+         from generate_series(1, 211)`,
       [company, sites.Milano, marco],
     );
     try {
-      const first = await list(full.marco, { q: "omonimo" });
-      expectHolds(first, "Contacts shown: 200");
-      expectLacks(first, "Back to the first page");
-      const next = /<a class="contacts__next" href="([^"]+)">Next page<\/a>/.exec(first)?.[1];
-      expect(next?.startsWith("/contacts?q=omonimo&amp;after="), "a link to the next page").toBe(
-        true,
-      );
-      const after = new URLSearchParams((next ?? "").replaceAll("&amp;", "&").split("?")[1]).get(
-        "after",
-      );
-      const second = await list(full.marco, { q: "omonimo", after: after as string });
-      expectHolds(second, "Contacts shown: 1");
-      expectLacks(second, "Next page");
-      expectHolds(second, '<a href="/contacts?q=omonimo">Back to the first page</a>');
-
+      const cursors: string[] = [];
+      const names = new Set<string>();
+      let after = "";
+      for (let index = 0; index <= 14; index++) {
+        const html = await list(full.marco, { q: "omonimo", after });
+        const start = index * 15 + 1;
+        const size = index === 14 ? 1 : 15;
+        expectHolds(html, `Contacts shown: ${size}`);
+        expectHolds(html, `${start}–${start + size - 1} of 211`);
+        for (const match of html.matchAll(/class="list__title" href="\/contacts\/([0-9a-f-]+)/g)) {
+          names.add(match[1] as string);
+        }
+        expect(names.size).toBe(start + size - 1);
+        if (!index) expectLacks(html, "Back to the first page");
+        else if (index === 1)
+          expectHolds(html, 'aria-label="Back to the first page" href="/contacts?q=omonimo"');
+        else
+          expectHolds(
+            html,
+            `aria-label="Previous page" href="/contacts?q=omonimo&amp;after=${cursors[index - 2]}"`,
+          );
+        if (index === 14) {
+          expectLacks(html, "Next page");
+          break;
+        }
+        const next = /class="button contacts__next" href="([^"]+)" aria-label="Next page"/.exec(
+          html,
+        )?.[1];
+        expect(next?.startsWith("/contacts?q=omonimo&amp;after="), "a link to the next page").toBe(
+          true,
+        );
+        after =
+          new URLSearchParams(next?.replaceAll("&amp;", "&").split("?")[1]).get("after") ?? "";
+        expect(after).toMatch(/^[a-f0-9-]{36}$/);
+        cursors.push(after);
+      }
       await admin.query(
         "delete from weft.contacts where id = (select max(id::text)::uuid from weft.contacts where name = 'Omonimo')",
       );
-      const exact = await list(full.marco, { q: "omonimo" });
-      expectHolds(exact, "Contacts shown: 200");
+      const exact = await list(full.marco, { q: "omonimo", after: cursors[12] as string });
+      expectHolds(exact, "Contacts shown: 15");
+      expectHolds(exact, "196–210 of 210");
       expectLacks(exact, "Next page");
       expectLacks(exact, "Only the first");
     } finally {

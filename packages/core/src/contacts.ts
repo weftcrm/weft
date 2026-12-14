@@ -571,6 +571,7 @@ async function contactRows(
   filters: ContactFilters,
   rows: number,
 ): Promise<ContactRow[]> {
+  const values = [...contactQuery(filters), rows];
   const found = await asViewer(pool, companyId, viewer, async (client) => {
     const result = await client.query<{
       id: string;
@@ -590,7 +591,7 @@ async function contactRows(
       `select id, kind, name, source, site_id, site_name, assignee, assignee_name, email, phone,
               status_id, created_at, hidden
          from weft.contacts_for($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-      [...contactQuery(filters), rows],
+      values,
     );
     return result.rows;
   });
