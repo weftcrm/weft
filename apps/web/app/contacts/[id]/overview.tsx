@@ -137,7 +137,7 @@ export function Upcoming({
                     <button
                       type="submit"
                       className="button button--ghost"
-                      aria-label={t("contacts.upcoming.complete")}
+                      aria-label={`${t("contacts.upcoming.complete")} · ${entry.title}`}
                       title={entry.title}
                     >
                       <span>{t("contacts.upcoming.complete")}</span>

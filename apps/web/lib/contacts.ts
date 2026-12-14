@@ -222,6 +222,11 @@ const VIEW_STATUS: Partial<Record<ContactView, ReadyContactStatus>> = {
   customers: "customer",
 };
 
+/** Only an implicit status needs the company's status list to resolve it. */
+export function savedViewStatus(values: FilterValues): ReadyContactStatus | undefined {
+  return values.status === "" ? VIEW_STATUS[values.view] : undefined;
+}
+
 /** One value of the address of the list, or "" when it is missing or repeated. */
 function one(query: Query, name: string): string {
   const value = query[name];
@@ -293,8 +298,8 @@ export function applySavedView(
   values: FilterValues,
   statuses: readonly Pick<ContactStatus, "id" | "readyKey" | "parentId">[],
 ): FilterValues {
-  const key = VIEW_STATUS[values.view];
-  if (key === undefined || values.status !== "") return values;
+  const key = savedViewStatus(values);
+  if (key === undefined) return values;
   const status =
     statuses.find((item) => item.readyKey === key && item.parentId === null) ??
     statuses.find((item) => item.readyKey === key);

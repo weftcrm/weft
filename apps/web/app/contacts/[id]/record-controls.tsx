@@ -156,6 +156,8 @@ export function RecordDialog({
         ref={dialog}
         className="dialog record-dialog"
         aria-label={label}
+        // Phone replies appear in Overview. Two submissions can redirect to the same URL.
+        onSubmit={id === "edit" ? () => dialog.current?.close() : undefined}
         onKeyDown={(event) => {
           if (
             event.key !== "Enter" ||
@@ -261,7 +263,11 @@ export function RecordMenu({
           </button>
         ) : null}
         {edit ? (
-          <button type="button" onClick={() => activate("open-edit")}>
+          <button
+            type="button"
+            {...command("edit", edit, "E")}
+            onClick={() => activate("open-edit")}
+          >
             <Icon name="pencil" />
             {edit}
             <kbd>E</kbd>

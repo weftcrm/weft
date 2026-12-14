@@ -909,6 +909,7 @@
     border-radius: 50%;
     opacity: 0;
   }
+  .contacts__selection:has(.contacts__bulk) td.contacts-table__check input,
   .contacts-table__grid td.contacts-table__check input:is(:focus-visible, :checked) {
     opacity: 1;
   }

@@ -149,7 +149,6 @@ function Details({
             id="edit"
             label={t("history.phone.edit")}
             close={t("shell.shortcuts.close")}
-            shortcut="E"
             trigger={
               <>
                 {t("contacts.edit")}

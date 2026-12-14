@@ -51,6 +51,7 @@ import {
   creatableFields,
   type FilterValues,
   readContactFilters,
+  savedViewStatus,
 } from "../../lib/contacts";
 import { businessPool } from "../../lib/database";
 import { logEvent } from "../../lib/log";
@@ -123,6 +124,19 @@ export interface ContactList {
   readonly directory?: ContactDirectory;
 }
 
+/** Resolve the same status, cursor and page size for the list and its record links. */
+function directoryQuery(
+  person: PersonActor,
+  filters: ContactFilters,
+  values: FilterValues | undefined,
+  statuses: readonly ContactStatus[],
+) {
+  if (!values) return { applied: undefined, query: filters };
+  const applied = applySavedView(values, statuses);
+  const query = { ...contactFiltersFrom(applied, person.id, filters.after), limit: 15 };
+  return { applied, query };
+}
+
 export function readListFor(
   person: PersonActor,
   filters: ContactFilters,
@@ -135,17 +149,7 @@ export function readListFor(
       readContactStatuses(pool, companyId, person),
       values ? readBundles(pool, companyId, person) : Promise.resolve([] as Bundle[]),
     ]);
-    let applied = values;
-    let query = filters;
-    if (
-      values &&
-      values.status === "" &&
-      (values.view === "callback" || values.view === "customers")
-    ) {
-      applied = applySavedView(values, statuses);
-      query = contactFiltersFrom(applied, person.id, filters.after);
-    }
-    if (values) query = { ...query, limit: 15 };
+    const { applied, query } = directoryQuery(person, filters, values, statuses);
     const directory = values
       ? await directoryWhenAvailable(pool, companyId, person, query, !!values.descending)
       : undefined;
@@ -170,11 +174,15 @@ export function readNeighbours(person: PersonActor, contact: string, from: unkno
   const params = new URLSearchParams(back.split("?")[1]);
   const { filters, values } = readContactFilters(Object.fromEntries(params), person.id);
   return asPerson(async (pool, companyId) => {
+    const statuses = savedViewStatus(values)
+      ? await readContactStatuses(pool, companyId, person)
+      : [];
+    const { query } = directoryQuery(person, filters, values, statuses);
     const directory = await directoryWhenAvailable(
       pool,
       companyId,
       person,
-      filters,
+      query,
       !!values.descending,
       contact,
     );

@@ -1500,9 +1500,21 @@ test.describe("contacts in a real browser", () => {
       "characters of the note kept",
     ).toBe(5_001);
 
+    // On a phone the first selection reveals the unchecked targets too.
+    await page.goto("/contacts?view=mine&sort=desc");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.getByRole("button", { name: "Filtri", exact: true })).toBeEnabled();
+    const other = page.getByRole("checkbox", { name: "Seleziona Caffè Esempio" });
+    await expect(other).toHaveCSS("opacity", "0");
+    await page.getByRole("checkbox", { name: "Seleziona Anna" }).check();
+    await expect(other).not.toBeChecked();
+    await expect(other).toHaveCSS("opacity", "1");
+    await page.keyboard.press("Escape");
+    await expect(other).toHaveCSS("opacity", "0");
+    await page.setViewportSize({ width: 1440, height: 900 });
+
     // The composer logs the message as a labelled note. The timeline
     // recognises it after a full read, independently of the editor mode.
-    await page.goto("/contacts?view=mine&sort=desc");
     await page.getByRole("link", { name: "Caffè Esempio", exact: true }).click();
     const loaded = page.locator('[data-slot="contact.detail.tab"] > div:not([hidden])');
     await expect(loaded).toBeAttached();
@@ -1799,7 +1811,16 @@ test.describe("contacts in a real browser", () => {
     await expect(row.locator("time")).toHaveAttribute("datetime", "2030-05-08T10:15:00Z");
     await page.getByRole("tab", { name: "Panoramica" }).click();
     const upcoming = page.locator(".upcoming li").filter({ hasText: "Preparare il riepilogo" });
-    await upcoming.getByRole("button", { name: "Completa", exact: true }).click();
+    const complete = upcoming.getByRole("button", {
+      name: "Completa · Preparare il riepilogo",
+      exact: true,
+    });
+    await complete.click();
+    await expect(row.getByText("Completato", { exact: true })).toBeVisible();
+    await undo.click();
+    await expect(row.getByText("Completato", { exact: true })).toHaveCount(0);
+    await page.getByRole("tab", { name: "Panoramica" }).click();
+    await complete.press("ControlOrMeta+Enter");
     await expect(row.getByText("Completato", { exact: true })).toBeVisible();
     await undo.click();
     await expect(row.getByText("Completato", { exact: true })).toHaveCount(0);
@@ -1883,9 +1904,34 @@ test.describe("contacts in a real browser", () => {
     await page.getByRole("link", { name: "Anna", exact: true }).click();
     const wrong = "+39 02 0000 0102";
     const original = "+39 02 0000 0000";
-    await page.getByRole("button", { name: "Modifica telefono", exact: true }).click();
+    const editPhone = page.getByRole("button", { name: "Modifica telefono", exact: true });
+    const dialog = page.getByRole("dialog", { name: "Modifica telefono" });
+    const phone = dialog.getByLabel("Numero di telefono", { exact: true });
+    await expect(
+      page.locator('[data-slot="contact.detail.tab"] > div:not([hidden])'),
+    ).toBeAttached();
+    await page.getByRole("tab", { name: /^Note/ }).click();
+    await expect(editPhone).toBeHidden();
+    await page.keyboard.press("e");
+    await expect(page.getByRole("tab", { name: "Panoramica" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    // The second failure redirects to the same URL. Both replies must be visible.
+    for (const invalid of ["non valido", "ancora errato"]) {
+      await expect(phone).toBeFocused();
+      await phone.fill(invalid);
+      const submitted = page.waitForResponse((response) => response.request().method() === "POST");
+      await dialog.getByRole("button", { name: "Salva telefono" }).click();
+      await submitted;
+      await expect(dialog).toBeHidden();
+      await expect(page.getByText("Inserisci un numero di telefono valido.")).toBeVisible();
+      await editPhone.click();
+    }
     await page.getByLabel("Numero di telefono", { exact: true }).fill(wrong);
     await page.getByRole("button", { name: "Salva telefono" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByText("Numero di telefono salvato.")).toBeVisible();
     await expect(page.getByRole("link", { name: wrong, exact: true })).toBeVisible();
     await page.getByRole("tab", { name: "Storico" }).click();
     const history = page.getByTestId("history-entries");
@@ -2726,6 +2772,20 @@ test.describe("appearance in a real browser", () => {
       await bar.getByRole("combobox").fill("agenda");
       await page.keyboard.press("Enter");
       await expectAt(page, /\/agenda$/);
+
+      // Escape dismisses a selection even when X and the other letters are off.
+      await page.goto("/contacts");
+      await expect(page.locator("html")).toHaveAttribute("data-shortcuts", "off");
+      await expect(page.getByRole("button", { name: "Filtri", exact: true })).toBeEnabled();
+      const selection = page.getByRole("checkbox", { name: "Seleziona Anna", exact: true });
+      await selection.check();
+      const cancel = page.getByRole("button", { name: "Annulla la selezione" });
+      await expect(cancel).toBeVisible();
+      await selection.press("x");
+      await expect(selection).toBeChecked();
+      await selection.press("Escape");
+      await expect(cancel).toBeHidden();
+      await expect(selection).not.toBeChecked();
 
       // On again, for the people after him.
       await page.goto("/settings");

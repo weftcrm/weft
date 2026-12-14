@@ -855,6 +855,21 @@ describe("contact status on the web", () => {
     expectHolds(fresh, ">Any status</option>");
   });
 
+  it("use the saved view for a contact's position and neighbours unless a status overrides it", async () => {
+    // Only Anna is In contact. Other visible contacts are New, and none are Customers.
+    const callback = await page(full.marco, anna, { from: "/contacts?view=callback" });
+    expectHolds(callback, 'class="contact-pager"><span>1 of 1</span>');
+    expectLacks(callback, 'data-command="previous"');
+    expectLacks(callback, 'data-command="next"');
+
+    const customers = await page(full.marco, anna, { from: "/contacts?view=customers" });
+    expectLacks(customers, 'class="contact-pager"');
+    const override = await page(full.marco, anna, {
+      from: `/contacts?view=customers&status=${await readyStatus("in_contact")}`,
+    });
+    expectHolds(override, 'class="contact-pager"><span>1 of 1</span>');
+  });
+
   it("let Marco rename, recolour, move and add statuses in Settings, the type staying; others see no such part", async () => {
     const inContact = await readyStatus("in_contact");
     const offered = await settings(full.marco);

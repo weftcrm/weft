@@ -145,18 +145,13 @@ export function DirectoryRows({
         event.altKey ||
         event.repeat ||
         event.isComposing ||
-        !singleKeys() ||
         document.querySelector("dialog[open]") ||
         document.querySelector(".contacts__toggle[aria-expanded=true]")
       )
         return;
       if (event.key === "Escape") {
         // Another dialog (the command palette, help) owns Escape, and so does an open select.
-        if (
-          document.querySelector("dialog[open]") ||
-          document.activeElement instanceof HTMLSelectElement
-        )
-          return;
+        if (document.activeElement instanceof HTMLSelectElement) return;
         if (picked.size === 0) return;
         event.preventDefault();
         const active = document.activeElement;
@@ -164,7 +159,7 @@ export function DirectoryRows({
         clearSelection(inBulk);
         return;
       }
-      if (event.key.toLowerCase() !== "x" || bulk === undefined) return;
+      if (!singleKeys() || event.key.toLowerCase() !== "x" || bulk === undefined) return;
       const active = document.activeElement;
       if (!(active instanceof HTMLElement)) return;
       const row = active.closest("tr.list__item");
