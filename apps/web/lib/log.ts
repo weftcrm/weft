@@ -22,6 +22,7 @@ import { BASE_ERROR_CODES } from "better-auth";
 export const LOG_EVENTS = [
   "appearance.failed",
   "appearance.unavailable",
+  "catalog.failed",
   "contacts.failed",
   "contacts.session-unavailable",
   "contacts.unavailable",
@@ -72,6 +73,8 @@ export const ERROR_NAMES: ReadonlySet<string> = new Set([
   "EdgeConfigError",
   "ForbiddenError",
   "ActionFailedError",
+  "CatalogDeniedError",
+  "CatalogInputError",
   "InstallCodeRefusedError",
   "CompanySetUpError",
   "TwoFactorKeyError",

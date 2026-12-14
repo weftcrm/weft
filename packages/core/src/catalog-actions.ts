@@ -1,0 +1,165 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Catalog actions (S33). Each one is audited. None of them can be undone from
+// the record history: removing a row, and correcting a recorded check, are
+// later slices. Choosing the regime again is how a selection is replaced.
+import type { ActionDef } from "./actions.ts";
+
+export const PRODUCT_CREATED = "core.catalog.product_created";
+export const VARIANT_CREATED = "core.catalog.variant_created";
+export const PRICE_LIST_CREATED = "core.catalog.price_list_created";
+export const PRICE_SET = "core.catalog.price_set";
+export const REGIME_SELECTED = "core.catalog.regime_selected";
+export const REGIME_CHECKED = "core.catalog.regime_checked";
+
+export const PRODUCT_CREATED_REF = `${PRODUCT_CREATED}@1`;
+export const VARIANT_CREATED_REF = `${VARIANT_CREATED}@1`;
+export const PRICE_LIST_CREATED_REF = `${PRICE_LIST_CREATED}@1`;
+export const PRICE_SET_REF = `${PRICE_SET}@1`;
+export const REGIME_SELECTED_REF = `${REGIME_SELECTED}@1`;
+export const REGIME_CHECKED_REF = `${REGIME_CHECKED}@1`;
+
+const KEEP = { keepDays: 365 } as const;
+const REMOVE_LATER = "removing a catalog row is a later slice";
+
+const PRODUCT_CREATED_ACTION: ActionDef<{ id: string; name: string }> = {
+  id: PRODUCT_CREATED,
+  version: 1,
+  target: "catalog",
+  allow: { system: [], grant: { resource: "catalog", operation: "create", fields: ["name"] } },
+  undo: { kind: "none", reason: REMOVE_LATER },
+  content: KEEP,
+  statements: {
+    create_product: "select weft.catalog_product_create($1, $2, $3) as previous",
+  },
+  async run(data, call) {
+    const written = await data.run<{ previous: string[] | null }>("create_product", [
+      call.callId,
+      call.input.id,
+      call.input.name,
+    ]);
+    return { content: { previous: written.rows[0]?.previous ?? [] } };
+  },
+};
+
+const VARIANT_CREATED_ACTION: ActionDef<{ id: string; productId: string; name: string }> = {
+  id: VARIANT_CREATED,
+  version: 1,
+  target: "catalog",
+  allow: { system: [], grant: { resource: "catalog", operation: "create", fields: ["name"] } },
+  undo: { kind: "none", reason: REMOVE_LATER },
+  content: KEEP,
+  statements: {
+    create_variant: "select weft.catalog_variant_create($1, $2, $3, $4) as previous",
+  },
+  async run(data, call) {
+    const written = await data.run<{ previous: string[] | null }>("create_variant", [
+      call.callId,
+      call.input.id,
+      call.input.productId,
+      call.input.name,
+    ]);
+    return { content: { previous: written.rows[0]?.previous ?? [] } };
+  },
+};
+
+const PRICE_LIST_CREATED_ACTION: ActionDef<{
+  id: string;
+  name: string;
+  currency: string;
+  vatIncluded: boolean;
+}> = {
+  id: PRICE_LIST_CREATED,
+  version: 1,
+  target: "catalog",
+  allow: {
+    system: [],
+    grant: {
+      resource: "catalog",
+      operation: "create",
+      fields: ["name", "currency", "vat_included"],
+    },
+  },
+  undo: { kind: "none", reason: REMOVE_LATER },
+  content: KEEP,
+  statements: {
+    create_list: "select weft.catalog_price_list_create($1, $2, $3, $4, $5) as previous",
+  },
+  async run(data, call) {
+    const written = await data.run<{ previous: string[] | null }>("create_list", [
+      call.callId,
+      call.input.id,
+      call.input.name,
+      call.input.currency,
+      call.input.vatIncluded,
+    ]);
+    return { content: { previous: written.rows[0]?.previous ?? [] } };
+  },
+};
+
+const PRICE_SET_ACTION: ActionDef<{ listId: string; variantId: string; amountMinor: string }> = {
+  id: PRICE_SET,
+  version: 1,
+  target: "catalog",
+  allow: { system: [], grant: { resource: "catalog", operation: "update", fields: ["amount"] } },
+  undo: { kind: "none", reason: REMOVE_LATER },
+  content: KEEP,
+  statements: {
+    set_price: "select weft.catalog_price_set($1, $2, $3, $4) as previous",
+  },
+  async run(data, call) {
+    const written = await data.run<{ previous: string[] | null }>("set_price", [
+      call.callId,
+      call.input.listId,
+      call.input.variantId,
+      call.input.amountMinor,
+    ]);
+    return { content: { previous: written.rows[0]?.previous ?? [] } };
+  },
+};
+
+const REGIME_SELECTED_ACTION: ActionDef<{ regimeId: string }> = {
+  id: REGIME_SELECTED,
+  version: 1,
+  target: "catalog",
+  allow: { system: [], grant: { resource: "catalog", operation: "update", fields: ["regime"] } },
+  undo: { kind: "none", reason: "Choose the regime again in settings" },
+  content: KEEP,
+  statements: {
+    select_regime: "select weft.catalog_regime_select($1, $2) as previous",
+  },
+  async run(data, call) {
+    const selected = await data.run<{ previous: string[] | null }>("select_regime", [
+      call.callId,
+      call.input.regimeId,
+    ]);
+    return { content: { previous: selected.rows[0]?.previous ?? [] } };
+  },
+};
+
+const REGIME_CHECKED_ACTION: ActionDef<{ pluginId: string }> = {
+  id: REGIME_CHECKED,
+  version: 1,
+  target: "catalog",
+  allow: { system: [], grant: { resource: "catalog", operation: "update", fields: ["regime"] } },
+  undo: { kind: "none", reason: "The recorded check stays until a later correction" },
+  content: KEEP,
+  statements: {
+    check_regime: "select weft.catalog_regime_check($1, $2) as previous",
+  },
+  async run(data, call) {
+    const checked = await data.run<{ previous: string[] | null }>("check_regime", [
+      call.callId,
+      call.input.pluginId,
+    ]);
+    return { content: { previous: checked.rows[0]?.previous ?? [] } };
+  },
+};
+
+export const CATALOG_ACTIONS = Object.freeze([
+  PRICE_LIST_CREATED_ACTION,
+  PRICE_SET_ACTION,
+  PRODUCT_CREATED_ACTION,
+  REGIME_CHECKED_ACTION,
+  REGIME_SELECTED_ACTION,
+  VARIANT_CREATED_ACTION,
+]);

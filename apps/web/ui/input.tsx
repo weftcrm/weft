@@ -27,7 +27,7 @@ export function Input({
   focusCommand?: ReturnType<typeof command>;
   type?: "text" | "email" | "password" | "number" | "tel" | "search" | "date" | "datetime-local";
   autoComplete: string;
-  inputMode?: "numeric" | "email";
+  inputMode?: "numeric" | "decimal" | "email";
   min?: number | string;
   max?: number | string;
   maxLength?: number;

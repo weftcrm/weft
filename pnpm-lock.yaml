@@ -267,6 +267,9 @@ importers:
 
   packages/core:
     dependencies:
+      '@weft/license-check':
+        specifier: workspace:*
+        version: link:../../tooling/license-check
       '@weft/plugin-manifest':
         specifier: workspace:*
         version: link:../plugin-manifest
@@ -361,6 +364,30 @@ importers:
         specifier: 5.1.2
         version: 5.1.2(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(yaml@2.9.1))
 
+  plugins/tax-it:
+    devDependencies:
+      '@weft/license-check':
+        specifier: workspace:*
+        version: link:../../tooling/license-check
+      '@weft/plugin-manifest':
+        specifier: workspace:*
+        version: link:../../packages/plugin-manifest
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(yaml@2.9.1))
+
+  plugins/tax-sm:
+    devDependencies:
+      '@weft/license-check':
+        specifier: workspace:*
+        version: link:../../tooling/license-check
+      '@weft/plugin-manifest':
+        specifier: workspace:*
+        version: link:../../packages/plugin-manifest
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(yaml@2.9.1))
+
   plugins/vendite:
     devDependencies:
       '@weft/plugin-manifest':
@@ -372,9 +399,6 @@ importers:
 
   tooling/license-check:
     dependencies:
-      typescript:
-        specifier: npm:@typescript/typescript6@6.0.2
-        version: '@typescript/typescript6@6.0.2'
       yaml:
         specifier: 2.9.1
         version: 2.9.1
@@ -385,6 +409,9 @@ importers:
       '@typescript/native':
         specifier: npm:typescript@7.0.2
         version: typescript@7.0.2
+      typescript:
+        specifier: npm:@typescript/typescript6@6.0.2
+        version: '@typescript/typescript6@6.0.2'
       vitest:
         specifier: 5.1.2
         version: 5.1.2(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(yaml@2.9.1))

@@ -1,0 +1,35 @@
+{
+  "schema": "tax.regime@1",
+  "purpose": "tax-regime",
+  "path": "regime.json",
+  "regime_id": "it",
+  "mark": "none",
+  "currency": "EUR",
+  "rounding": "half_up",
+  "categories": [
+    { "id": "standard", "label": { "en": "Standard", "it": "Ordinaria" } },
+    { "id": "reduced", "label": { "en": "Reduced", "it": "Ridotta" } },
+    { "id": "super_reduced", "label": { "en": "Super-reduced", "it": "Minima" } },
+    { "id": "intermediate", "label": { "en": "Intermediate", "it": "Intermedia" } }
+  ],
+  "rates": [
+    {
+      "category": "standard",
+      "rate_bps": 2100,
+      "valid_from": "2011-09-17",
+      "valid_to": "2013-09-30"
+    },
+    { "category": "standard", "rate_bps": 2200, "valid_from": "2013-10-01", "valid_to": null },
+    { "category": "reduced", "rate_bps": 1000, "valid_from": "2011-09-17", "valid_to": null },
+    { "category": "super_reduced", "rate_bps": 400, "valid_from": "2011-09-17", "valid_to": null },
+    { "category": "intermediate", "rate_bps": 500, "valid_from": "2016-01-01", "valid_to": null }
+  ],
+  "line_fields": ["vat_category", "vat_rate_bps"],
+  "document_fields": ["vat_mode", "legal_note"],
+  "legal_notes": [
+    {
+      "en": "These are the published Italian VAT categories (ordinary, reduced, super-reduced and intermediate). They are not a classification of a specific product. Confirm the category with your accountant before you rely on a document.",
+      "it": "Queste sono le aliquote IVA italiane pubblicate (ordinaria, ridotta, minima e intermedia). Non classificano un prodotto. Conferma la categoria con il commercialista prima di usare un documento."
+    }
+  ]
+}

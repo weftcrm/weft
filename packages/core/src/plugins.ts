@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { lstat, readFile } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 import {
   type CheckResult,
@@ -20,9 +21,11 @@ import {
   integrityUnavailable,
   officialCodePlugins,
   officialPlugin,
+  officialPluginPath,
 } from "./plugin-integrity/index.ts";
 import { targetBarrierStatus } from "./plugin-runner/gate.ts";
 import { repositoryRoot } from "./repository-root.ts";
+import { admitPluginContentDir, providesTaxRegime, taxPackDeclaresCode } from "./tax-content.ts";
 
 export type PluginState = "enabled" | "disabled" | "uninstalled_retained";
 export type PluginChange = "enable" | "disable" | "uninstall";
@@ -45,6 +48,9 @@ export const PLUGIN_ANSWERS = [
   INTEGRITY_REFUSAL,
   INTEGRITY_UNAVAILABLE,
   "release_mismatch",
+  "content_refused",
+  "capability_missing",
+  "regime_conflict",
 ] as const;
 export type PluginAnswer = (typeof PLUGIN_ANSWERS)[number];
 export type PluginInstallResult =
@@ -68,6 +74,27 @@ function answer(answer: PluginAnswer) {
   return { rows: [{ answer }] };
 }
 
+/** A tax pack is data. `release/plugin.mjs` is refused before the release hash runs. */
+async function officialTaxPackShipsCode(folder: string): Promise<boolean> {
+  const codeFile = await officialPluginPath(folder, "release", "plugin.mjs");
+  const shipped = await lstat(codeFile).then(
+    () => true,
+    (error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return false;
+      throw error;
+    },
+  );
+  if (!shipped) return false;
+  const manifestPath = await officialPluginPath(folder, "release", "manifest.json");
+  const stat = await lstat(manifestPath).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return undefined;
+    throw error;
+  });
+  if (!stat?.isFile()) return false;
+  const checked = checkManifestJson(await readFile(manifestPath, "utf8"));
+  return checked.ok && providesTaxRegime(checked.manifest);
+}
+
 function code(error: unknown): unknown {
   return typeof error === "object" && error !== null && "code" in error ? error.code : null;
 }
@@ -79,6 +106,15 @@ async function transition(work: () => Promise<{ rows: { answer: PluginAnswer }[]
     return { answer };
   } catch (error) {
     if (code(error) === "42501") return { answer: "denied" as const };
+    if (code(error) === "WEFT_CONTENT") {
+      const message = error instanceof Error ? error.message : "";
+      return {
+        answer:
+          message === "regime_conflict"
+            ? ("regime_conflict" as const)
+            : ("content_refused" as const),
+      };
+    }
     throw error;
   }
 }
@@ -98,6 +134,7 @@ export async function installPlugin(
     asViewer(business, companyId, actor, async (client) => {
       const candidate = official && (await integrityCandidate(client, id));
       if (official && candidate?.allowed) {
+        if (await officialTaxPackShipsCode(official.folder)) return answer("content_refused");
         const verified = await copyOfficialPlugin(official);
         if (verified.answer === INTEGRITY_UNAVAILABLE) return answer(verified.answer);
         if (verified.answer === INTEGRITY_REFUSAL) return refuseIntegrity(client, id, publisher);
@@ -116,15 +153,53 @@ function hasPreviousOfficialCard(stored: PluginManifest | null, current: PluginM
   return stored?.publisher === current.publisher && !isDeepStrictEqual(stored, current);
 }
 
+const STORED = new Set(["installed", "enabled", "restored", "unchanged"]);
+
 async function installCard(client: pg.PoolClient, manifest: PluginManifest) {
+  if (taxPackDeclaresCode(manifest)) return answer("content_refused");
+  const official = officialPlugin(manifest.id, manifest.publisher);
+  let document: unknown;
+  if (official && providesTaxRegime(manifest)) {
+    const codeFile = await officialPluginPath(official.folder, "release", "plugin.mjs");
+    const shipped = await lstat(codeFile).then(
+      () => true,
+      (error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return false;
+        throw error;
+      },
+    );
+    if (shipped) return answer("content_refused");
+  }
+  if (official) {
+    const admitted = await admitPluginContentDir(
+      await officialPluginPath(official.folder, "content"),
+      providesTaxRegime(manifest),
+    );
+    if ("problem" in admitted) return answer("content_refused");
+    document = admitted.document;
+  }
   const codePlugin = officialCodePlugins().some((plugin) => plugin.id === manifest.id);
   const enable = codePlugin
     ? (await targetBarrierStatus(repositoryRoot())) === "barrier_ready"
     : true;
-  return client.query<{ answer: PluginAnswer }>("select weft.plugin_install($1, $2) as answer", [
-    JSON.stringify(manifest),
-    enable,
-  ]);
+  const installed = await client.query<{ answer: PluginAnswer }>(
+    "select weft.plugin_install($1, $2) as answer",
+    [JSON.stringify(manifest), enable],
+  );
+  const result = installed.rows[0]?.answer;
+  if (document !== undefined && result !== undefined && STORED.has(result)) {
+    const stored = await client.query<{ answer: string }>(
+      "select weft.tax_regime_store($1, $2::jsonb) as answer",
+      [manifest.id, JSON.stringify(document)],
+    );
+    const store = stored.rows[0]?.answer;
+    if (store !== "stored") {
+      const error = new Error(store === "regime_conflict" ? "regime_conflict" : "invalid");
+      Object.assign(error, { code: "WEFT_CONTENT" });
+      throw error;
+    }
+  }
+  return installed;
 }
 
 async function integrityCandidate(client: pg.PoolClient, id: string) {
@@ -155,6 +230,7 @@ export async function installOfficialPlugin(
     asViewer(business, companyId, actor, async (client) => {
       const candidate = await integrityCandidate(client, id);
       if (!candidate?.allowed) return answer("denied");
+      if (await officialTaxPackShipsCode(official.folder)) return answer("content_refused");
       const verified = await copyOfficialPlugin(official);
       if (verified.answer === INTEGRITY_UNAVAILABLE) return answer(verified.answer);
       if (verified.answer === INTEGRITY_REFUSAL)
@@ -188,6 +264,7 @@ export async function changePlugin(
         const stored = candidate?.manifest;
         const official = stored && officialPlugin(pluginId, stored.publisher);
         if (candidate?.allowed && official) {
+          if (await officialTaxPackShipsCode(official.folder)) return answer("content_refused");
           const verified = await copyOfficialPlugin(official);
           if (verified.answer === INTEGRITY_UNAVAILABLE) return answer(verified.answer);
           if (verified.answer === INTEGRITY_REFUSAL)

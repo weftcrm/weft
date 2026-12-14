@@ -2,7 +2,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { contentProblem } from "./content.ts";
+import { contentProblem, manifestProvidesTaxRegime, taxManifestCodeProblem } from "./content.ts";
 import {
   checkMitPackageGraph,
   type DependencyContext,
@@ -147,6 +147,13 @@ export function isTestFile(file: string): boolean {
     /\.(test|spec)\.[cm]?[jt]sx?$/.test(file) ||
     file.split("/").some((segment) => segment === "test" || segment === "__tests__")
   );
+}
+
+/** Path of a file relative to the content directory that contains it. */
+function contentRelative(file: string): string {
+  const marker = "/content/";
+  const at = file.lastIndexOf(marker);
+  return at < 0 ? "" : file.slice(at + marker.length);
 }
 
 /** Tracked and untracked-but-not-ignored files, repository-relative with "/" separators. */
@@ -356,8 +363,32 @@ export async function checkRepository(
     }
     if (!stat.isFile()) continue;
 
+    if (basename(file) === "manifest.json") {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(readFileSync(abs, "utf8")) as unknown;
+      } catch {
+        parsed = undefined;
+      }
+      const declared = parsed === undefined ? undefined : taxManifestCodeProblem(parsed);
+      if (declared) errors.push(`${file}: ${declared}`);
+    }
+    if (file.endsWith("/release/plugin.mjs")) {
+      const sibling = join(dirname(abs), "manifest.json");
+      if (existsSync(sibling)) {
+        try {
+          const parsed = JSON.parse(readFileSync(sibling, "utf8")) as unknown;
+          if (manifestProvidesTaxRegime(parsed)) {
+            errors.push(`${file}: a tax regime pack must not ship executable code`);
+          }
+        } catch {
+          // Invalid JSON belongs to the manifest checks.
+        }
+      }
+    }
+
     if (isCodeFree(policy, file)) {
-      const problem = contentProblem(abs, stat.mode);
+      const problem = contentProblem(abs, stat.mode, contentRelative(file));
       if (problem)
         errors.push(`${file}: not allowed in code-free path ${match.root || file} (${problem})`);
       continue;

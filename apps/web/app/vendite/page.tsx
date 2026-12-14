@@ -96,6 +96,17 @@ export default async function VenditePage({
             </p>
           ) : null}
           <p className="room__text">{t("vendite.intro")}</p>
+          <ul className="room__text">
+            <li>
+              <a href="/vendite/products">{t("catalog.nav.products")}</a>
+            </li>
+            <li>
+              <a href="/vendite/price-lists">{t("catalog.nav.priceLists")}</a>
+            </li>
+            <li>
+              <a href="/vendite/tax">{t("catalog.nav.tax")}</a>
+            </li>
+          </ul>
           {access === "ready" ? (
             <form className="form" action={tryVendite}>
               <button
