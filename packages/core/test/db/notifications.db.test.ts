@@ -16,7 +16,7 @@ import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadShippedMigrations, migrate } from "../../src/admin.ts";
 import { asViewer } from "../../src/contacts.ts";
-import { PLUGIN_GRANTS } from "../../src/grants.ts";
+import { CATALOG_GRANTS, PLUGIN_GRANTS } from "../../src/grants.ts";
 import {
   addContactActivity,
   BUSINESS_ROLE,
@@ -328,7 +328,7 @@ describe("rollout", () => {
     for (const role of [RUNTIME_ROLE, BUSINESS_ROLE, JOBS_ROLE] as const) {
       const client = await database.connect(role);
       const held = (await sessionGrants(client)).map((grant) => grant.grant).sort();
-      const added = [...(S24_GRANTS[role] ?? []), ...LATER_GRANTS];
+      const added = [...(S24_GRANTS[role] ?? []), ...LATER_GRANTS, ...CATALOG_GRANTS];
       expect(held, role).toEqual(
         [...(INTENDED_GRANTS[role] ?? [])]
           .filter((grant) => !added.includes(grant) && !PLUGIN_GRANTS[role]?.includes(grant))

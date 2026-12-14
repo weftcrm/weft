@@ -75,10 +75,12 @@ create policy prices_tenant on weft.prices
 
 create table weft.tax_regime_documents (
   company_id uuid not null references weft.companies (id),
+  id uuid not null default gen_random_uuid(),
   plugin_id text not null,
   regime_id text not null,
   document jsonb not null,
   primary key (company_id, plugin_id),
+  constraint tax_regime_documents_id unique (company_id, id),
   constraint tax_regime_documents_regime unique (company_id, regime_id),
   constraint tax_regime_documents_size check (pg_catalog.octet_length(document::text) <= 16384)
 );
@@ -89,10 +91,13 @@ create policy tax_regime_documents_tenant on weft.tax_regime_documents
   with check (company_id = weft.current_company_id());
 
 create table weft.tax_regime_selection (
-  company_id uuid primary key references weft.companies (id),
+  company_id uuid not null references weft.companies (id),
+  id uuid not null default gen_random_uuid(),
   regime_id text not null,
   plugin_id text not null,
-  selected_at timestamptz not null default pg_catalog.statement_timestamp()
+  selected_at timestamptz not null default pg_catalog.statement_timestamp(),
+  primary key (company_id),
+  constraint tax_regime_selection_id unique (company_id, id)
 );
 alter table weft.tax_regime_selection enable row level security;
 alter table weft.tax_regime_selection force row level security;
@@ -102,10 +107,12 @@ create policy tax_regime_selection_tenant on weft.tax_regime_selection
 
 create table weft.tax_regime_checks (
   company_id uuid not null references weft.companies (id),
+  id uuid not null default gen_random_uuid(),
   plugin_id text not null,
   regime_id text not null,
   checked_at timestamptz not null default pg_catalog.statement_timestamp(),
-  primary key (company_id, plugin_id)
+  primary key (company_id, plugin_id),
+  constraint tax_regime_checks_id unique (company_id, id)
 );
 alter table weft.tax_regime_checks enable row level security;
 alter table weft.tax_regime_checks force row level security;

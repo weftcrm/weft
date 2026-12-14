@@ -14,6 +14,26 @@
 // column entry is a column-level grant, such as UPDATE (name).
 import { BUSINESS_ROLE, INDEXER_ROLE, JOBS_ROLE, RUNTIME_ROLE } from "./roles.ts";
 
+/** Grants 0040 adds for weft_business. Earlier rollout tests exclude them. */
+export const CATALOG_GRANTS: readonly string[] = [
+  "function weft.catalog_product_create(p_call uuid, p_id uuid, p_name text): EXECUTE",
+  "function weft.catalog_variant_create(p_call uuid, p_id uuid, p_product uuid, p_name text): EXECUTE",
+  "function weft.catalog_price_list_create(p_call uuid, p_id uuid, p_name text, p_currency text, p_vat_included boolean): EXECUTE",
+  "function weft.catalog_price_set(p_call uuid, p_list uuid, p_variant uuid, p_amount bigint): EXECUTE",
+  "function weft.catalog_regime_select(p_call uuid, p_regime text): EXECUTE",
+  "function weft.catalog_regime_check(p_call uuid, p_plugin text): EXECUTE",
+  "function weft.tax_regime_store(p_plugin_id text, p_document jsonb): EXECUTE",
+  "function weft.tax_provider_present(): EXECUTE",
+  "function weft.tax_readiness(): EXECUTE",
+  "function weft.tax_div_half_up(p_num bigint, p_den bigint): EXECUTE",
+  "function weft.tax_line(p_amount bigint, p_vat_included boolean, p_category text): EXECUTE",
+  "function weft.catalog_products(): EXECUTE",
+  "function weft.catalog_variants(): EXECUTE",
+  "function weft.catalog_price_lists(): EXECUTE",
+  "function weft.catalog_prices(): EXECUTE",
+  "function weft.tax_regimes(): EXECUTE",
+];
+
 const READ_MIGRATIONS = [
   "table weft_meta.schema_migrations: SELECT",
   "function weft.current_company_id(): EXECUTE",
@@ -352,22 +372,7 @@ export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Obje
     "function weft.person_appearance_set(p_mode text, p_single_key boolean): EXECUTE",
     "function weft.company_theme_set(p_call uuid, p_expected_revision uuid, p_accent text, p_label text, p_font text, p_size text, p_radius integer): EXECUTE",
     // 0040_catalog_tax: products, prices and the selected tax regime.
-    "function weft.catalog_product_create(p_call uuid, p_id uuid, p_name text): EXECUTE",
-    "function weft.catalog_variant_create(p_call uuid, p_id uuid, p_product uuid, p_name text): EXECUTE",
-    "function weft.catalog_price_list_create(p_call uuid, p_id uuid, p_name text, p_currency text, p_vat_included boolean): EXECUTE",
-    "function weft.catalog_price_set(p_call uuid, p_list uuid, p_variant uuid, p_amount bigint): EXECUTE",
-    "function weft.catalog_regime_select(p_call uuid, p_regime text): EXECUTE",
-    "function weft.catalog_regime_check(p_call uuid, p_plugin text): EXECUTE",
-    "function weft.tax_regime_store(p_plugin_id text, p_document jsonb): EXECUTE",
-    "function weft.tax_provider_present(): EXECUTE",
-    "function weft.tax_readiness(): EXECUTE",
-    "function weft.tax_div_half_up(p_num bigint, p_den bigint): EXECUTE",
-    "function weft.tax_line(p_amount bigint, p_vat_included boolean, p_category text): EXECUTE",
-    "function weft.catalog_products(): EXECUTE",
-    "function weft.catalog_variants(): EXECUTE",
-    "function weft.catalog_price_lists(): EXECUTE",
-    "function weft.catalog_prices(): EXECUTE",
-    "function weft.tax_regimes(): EXECUTE",
+    ...CATALOG_GRANTS,
     ...(PLUGIN_GRANTS[BUSINESS_ROLE] ?? []),
   ]),
 });
