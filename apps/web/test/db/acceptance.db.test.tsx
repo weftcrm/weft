@@ -377,6 +377,9 @@ describe("auth acceptance gate on the web", () => {
       "/stato",
       "/two-factor",
       "/vendite",
+      "/vendite/price-lists",
+      "/vendite/products",
+      "/vendite/tax",
     ]);
     expect(handlers).toEqual([
       "/api/auth/[...all]",

@@ -5,6 +5,9 @@
   "description": "CI check: MIT folders never import AGPL code, and every source file has the right SPDX header.",
   "license": "AGPL-3.0-only",
   "type": "module",
+  "exports": {
+    ".": "./src/content.ts"
+  },
   "scripts": {
     "check": "node src/cli.ts ../..",
     "typecheck": "tsc --noEmit",

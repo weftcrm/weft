@@ -58,8 +58,34 @@ const MANIFEST_KEYS = [
 const ACTIVE_CONTENT =
   /<\s*(script|iframe|object|embed|svg|math|style|link|meta|base|form)\b|<[^>]*\son[a-z]+\s*=|javascript\s*:|vbscript\s*:|data\s*:\s*text\/html/i;
 
+/** A purpose document may not be larger than the value the core will store. */
+export const CONTENT_BYTE_LIMIT = 16384;
+/** The only structured schema admitted under content/. Later slices register more beside it. */
+export const TAX_REGIME_SCHEMA = "tax.regime@1";
+
+const SHAPE =
+  "not an approved content shape (texts: nested objects of strings; purpose: a registered schema document)";
+// biome-ignore lint/suspicious/noControlCharactersInRegex: labels must not contain controls.
+const CONTROL = /[\u0000-\u001F\u007F]/;
+const REGIME_ID = /^[a-z][a-z0-9]{0,15}$/;
+const FIELD_ID = /^[a-z][a-z0-9_]{0,31}$/;
+const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+type PurposeCheck = (value: Record<string, unknown>, contentRelative: string) => string | undefined;
+
+/** Add a schema here. Do not admit a generic list of records again. */
+const PURPOSE_SCHEMAS: Readonly<
+  Record<string, { readonly purpose: string; readonly check: PurposeCheck }>
+> = Object.freeze({
+  [TAX_REGIME_SCHEMA]: Object.freeze({ purpose: "tax-regime", check: taxRegimeProblem }),
+});
+
 /** Why a file may not live in a code-free path, or undefined when it may. */
-export function contentProblem(path: string, mode: number): string | undefined {
+export function contentProblem(
+  path: string,
+  mode: number,
+  contentRelativePath = "",
+): string | undefined {
   if ((mode & 0o111) !== 0) return "executable file";
   const extension = extname(path).toLowerCase();
   const bytes = readFileSync(path);
@@ -72,7 +98,7 @@ export function contentProblem(path: string, mode: number): string | undefined {
     const text = bytes.toString("utf8");
     if (text.includes("\u0000")) return "binary data in a text format";
     if (ACTIVE_CONTENT.test(text)) return "active content (script, event handler, embedded markup)";
-    return structuredProblem(extension, text);
+    return structuredProblem(extension, text, contentRelativePath);
   }
   const magic = IMAGE_MAGIC[extension];
   if (magic) return magic(bytes) ? undefined : "image content does not match its extension";
@@ -80,18 +106,29 @@ export function contentProblem(path: string, mode: number): string | undefined {
 }
 
 /**
- * JSON and YAML must parse, must not be shaped like a package or build manifest, and must have
- * one of the approved content shapes:
- * - texts (translations, template wording): objects nested to any depth whose leaves are strings;
- * - records (sample data): a list of objects.
- * Tool configuration is neither (it mixes lists, numbers and booleans in a top-level object), so
- * a build file under a name this list does not know still fails.
+ * The same admission the licence gate uses, for a value already parsed. Install calls this so a
+ * document the gate would refuse is refused again before it is stored. It never throws.
  */
-function structuredProblem(extension: string, text: string): string | undefined {
+export function admitContentValue(value: unknown, contentRelative: string): string | undefined {
+  if (value === null || value === undefined) return undefined;
+  if (isPurposeDocument(value)) return purposeProblem(value, contentRelative);
+  if (isTexts(value)) return undefined;
+  return SHAPE;
+}
+
+/**
+ * JSON and YAML must parse, must not be shaped like a package or build manifest, and must be
+ * texts or one registered purpose document. A list of records is not a purpose.
+ */
+function structuredProblem(
+  extension: string,
+  text: string,
+  contentRelative: string,
+): string | undefined {
   let values: unknown[];
   if (extension === ".json") {
     try {
-      values = [JSON.parse(text)];
+      values = [JSON.parse(text) as unknown];
     } catch {
       return "invalid JSON";
     }
@@ -111,8 +148,11 @@ function structuredProblem(extension: string, text: string): string | undefined 
   }
   for (const value of values) {
     if (value === null || value === undefined) continue;
-    if (isTexts(value) || isRecords(value)) continue;
-    return "not an approved content shape (texts: nested objects of strings; records: a list of objects)";
+    if (isPurposeDocument(value) && Buffer.byteLength(text) > CONTENT_BYTE_LIMIT) {
+      return "content exceeds 16384 bytes";
+    }
+    const problem = admitContentValue(value, contentRelative);
+    if (problem) return problem;
   }
   return undefined;
 }
@@ -120,12 +160,189 @@ function structuredProblem(extension: string, text: string): string | undefined 
 function isTexts(value: unknown): boolean {
   if (typeof value === "string") return true;
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  if (isPurposeDocument(value)) return false;
   return Object.values(value).every(isTexts);
 }
 
-function isRecords(value: unknown): boolean {
+function isPurposeDocument(value: unknown): value is Record<string, unknown> {
   return (
-    Array.isArray(value) &&
-    value.every((item) => item !== null && typeof item === "object" && !Array.isArray(item))
+    !!value &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    ("schema" in value || "purpose" in value || "path" in value)
+  );
+}
+
+function purposeProblem(
+  value: Record<string, unknown>,
+  contentRelative: string,
+): string | undefined {
+  const schema = value.schema;
+  if (typeof schema !== "string" || !Object.hasOwn(PURPOSE_SCHEMAS, schema)) {
+    return "unknown content schema";
+  }
+  const registered = PURPOSE_SCHEMAS[schema];
+  if (!registered) return "unknown content schema";
+  if (value.purpose !== registered.purpose) return "content purpose does not match the schema";
+  const pathProblem = relativePathProblem(value.path, contentRelative);
+  if (pathProblem) return pathProblem;
+  return registered.check(value, contentRelative);
+}
+
+function relativePathProblem(path: unknown, contentRelative: string): string | undefined {
+  if (typeof path !== "string" || typeof contentRelative !== "string") {
+    return "content path does not match the file";
+  }
+  if (
+    path.length < 1 ||
+    path.length > 120 ||
+    path.startsWith("/") ||
+    path.includes("\\") ||
+    path.split("/").some((part) => part === "" || part === "." || part === "..")
+  ) {
+    return "content path does not match the file";
+  }
+  if (path !== contentRelative) return "content path does not match the file";
+  return undefined;
+}
+
+const REGIME_KEYS = [
+  "categories",
+  "currency",
+  "document_fields",
+  "legal_notes",
+  "line_fields",
+  "mark",
+  "path",
+  "purpose",
+  "rates",
+  "regime_id",
+  "rounding",
+  "schema",
+] as const;
+
+function taxRegimeProblem(value: Record<string, unknown>): string | undefined {
+  const keys = Object.keys(value).sort();
+  if (keys.length !== REGIME_KEYS.length || keys.some((key, index) => key !== REGIME_KEYS[index])) {
+    return keys.length > REGIME_KEYS.length
+      ? "tax regime document has an unexpected field"
+      : "tax regime document is missing a field";
+  }
+  if (typeof value.regime_id !== "string" || !REGIME_ID.test(value.regime_id)) {
+    return "tax regime regime_id is invalid";
+  }
+  if (value.mark !== "none" && value.mark !== "unverified") return "tax regime mark is invalid";
+  if (value.currency !== "EUR") return "tax regime currency is invalid";
+  if (value.rounding !== "half_up") return "tax regime rounding is invalid";
+  const categories = categoryProblem(value.categories);
+  if (typeof categories === "string") return categories;
+  const rates = rateProblem(value.rates, categories);
+  if (rates) return rates;
+  const lines = idListProblem(value.line_fields, "line_fields");
+  if (lines) return lines;
+  const documents = idListProblem(value.document_fields, "document_fields");
+  if (documents) return documents;
+  return noteProblem(value.legal_notes);
+}
+
+function categoryProblem(value: unknown): ReadonlySet<string> | string {
+  if (!Array.isArray(value) || value.length < 1 || value.length > 32) {
+    return "tax regime categories are invalid";
+  }
+  const ids = new Set<string>();
+  for (const category of value) {
+    if (!category || typeof category !== "object" || Array.isArray(category)) {
+      return "tax regime categories are invalid";
+    }
+    const record = category as Record<string, unknown>;
+    if (Object.keys(record).sort().join() !== "id,label")
+      return "tax regime categories are invalid";
+    if (typeof record.id !== "string" || !FIELD_ID.test(record.id) || ids.has(record.id)) {
+      return "tax regime categories are invalid";
+    }
+    if (!labels(record.label, 80)) return "tax regime categories are invalid";
+    ids.add(record.id);
+  }
+  return ids;
+}
+
+function rateProblem(value: unknown, categories: ReadonlySet<string>): string | undefined {
+  if (!Array.isArray(value) || value.length < 1 || value.length > 64) {
+    return "tax regime rates are invalid";
+  }
+  const ranges = new Map<string, { from: string; to: string }[]>();
+  for (const rate of value) {
+    if (!rate || typeof rate !== "object" || Array.isArray(rate))
+      return "tax regime rates are invalid";
+    const record = rate as Record<string, unknown>;
+    if (Object.keys(record).sort().join() !== "category,rate_bps,valid_from,valid_to") {
+      return "tax regime rates are invalid";
+    }
+    if (typeof record.category !== "string" || !categories.has(record.category)) {
+      return "tax regime rates are invalid";
+    }
+    if (typeof record.rate_bps !== "number" || !Number.isInteger(record.rate_bps)) {
+      return "tax regime rate_bps is not an integer";
+    }
+    if (record.rate_bps < 0 || record.rate_bps > 10000)
+      return "tax regime rate_bps is out of range";
+    if (!isDate(record.valid_from)) return "tax regime date is invalid";
+    if (record.valid_to !== null && !isDate(record.valid_to)) return "tax regime date is invalid";
+    if (typeof record.valid_to === "string" && record.valid_to < record.valid_from) {
+      return "tax regime date is invalid";
+    }
+    const list = ranges.get(record.category) ?? [];
+    const next = { from: record.valid_from, to: record.valid_to ?? "9999-12-31" };
+    if (list.some((range) => range.from <= next.to && next.from <= range.to)) {
+      return "tax regime rates overlap";
+    }
+    list.push(next);
+    ranges.set(record.category, list);
+  }
+  return undefined;
+}
+
+function idListProblem(value: unknown, name: string): string | undefined {
+  if (!Array.isArray(value) || value.length > 16) return `tax regime ${name} are invalid`;
+  const seen = new Set<string>();
+  for (const id of value) {
+    if (typeof id !== "string" || !FIELD_ID.test(id) || seen.has(id)) {
+      return `tax regime ${name} are invalid`;
+    }
+    seen.add(id);
+  }
+  return undefined;
+}
+
+function noteProblem(value: unknown): string | undefined {
+  if (!Array.isArray(value) || value.length < 1 || value.length > 8) {
+    return "tax regime legal_notes are invalid";
+  }
+  for (const note of value) {
+    if (!labels(note, 400)) return "tax regime legal_notes are invalid";
+  }
+  return undefined;
+}
+
+function labels(value: unknown, max: number): boolean {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  if (Object.keys(record).sort().join() !== "en,it") return false;
+  return [record.en, record.it].every(
+    (text) =>
+      typeof text === "string" && text.length >= 1 && text.length <= max && !CONTROL.test(text),
+  );
+}
+
+function isDate(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  const match = DATE.exec(value);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return (
+    date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
   );
 }

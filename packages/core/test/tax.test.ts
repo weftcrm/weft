@@ -1,0 +1,151 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join, relative, sep } from "node:path";
+import { expect, it } from "vitest";
+import { repositoryRoot } from "../src/repository-root.ts";
+import { MONEY_CAP, RATE_CAP, rateBpsAt, taxLine } from "../src/tax.ts";
+
+interface PackRate {
+  readonly category: string;
+  readonly rate_bps: number;
+  readonly valid_from: string;
+  readonly valid_to: string | null;
+}
+
+interface ExpectedLine {
+  readonly amount: bigint;
+  readonly included: boolean;
+  readonly net: bigint;
+  readonly vat: bigint;
+  readonly gross: bigint;
+}
+
+/** Written-out results. Not produced by taxLine. */
+const TABLE: Readonly<Record<number, readonly ExpectedLine[]>> = {
+  2200: [
+    { amount: 12_000n, included: true, net: 9_836n, vat: 2_164n, gross: 12_000n },
+    { amount: 12_000n, included: false, net: 12_000n, vat: 2_640n, gross: 14_640n },
+    { amount: 10_000n, included: true, net: 8_197n, vat: 1_803n, gross: 10_000n },
+    { amount: 10_000n, included: false, net: 10_000n, vat: 2_200n, gross: 12_200n },
+    { amount: 0n, included: true, net: 0n, vat: 0n, gross: 0n },
+  ],
+  1700: [
+    { amount: 12_000n, included: true, net: 10_256n, vat: 1_744n, gross: 12_000n },
+    { amount: 12_000n, included: false, net: 12_000n, vat: 2_040n, gross: 14_040n },
+    { amount: 10_000n, included: true, net: 8_547n, vat: 1_453n, gross: 10_000n },
+    { amount: 10_000n, included: false, net: 10_000n, vat: 1_700n, gross: 11_700n },
+    { amount: 0n, included: false, net: 0n, vat: 0n, gross: 0n },
+  ],
+};
+
+function pack(folder: string) {
+  const file = join(repositoryRoot(), "plugins", folder, "content", "regime.json");
+  return JSON.parse(readFileSync(file, "utf8")) as {
+    regime_id: string;
+    rounding: string;
+    rates: PackRate[];
+  };
+}
+
+it("tax line uses integer minor units and half-up for both packs", () => {
+  const italy = pack("tax-it");
+  const sanMarino = pack("tax-sm");
+  expect(rateBpsAt(italy, "standard", "2026-12-14")).toBe(2200);
+  expect(rateBpsAt(italy, "standard", "2012-01-01")).toBe(2100);
+  expect(rateBpsAt(sanMarino, "ordinary", "2026-12-14")).toBe(1700);
+  for (const document of [italy, sanMarino]) {
+    const rate = rateBpsAt(
+      document,
+      document.regime_id === "it" ? "standard" : "ordinary",
+      "2026-12-14",
+    );
+    expect(rate).not.toBeNull();
+    for (const line of TABLE[rate ?? 0] ?? []) {
+      expect(
+        taxLine({
+          amountMinor: line.amount,
+          vatIncluded: line.included,
+          rateBps: rate ?? 0,
+          rounding: document.rounding,
+        }),
+      ).toEqual({ ok: true, netMinor: line.net, vatMinor: line.vat, grossMinor: line.gross });
+    }
+  }
+  const chair = taxLine({
+    amountMinor: 12_000n,
+    vatIncluded: true,
+    rateBps: 2200,
+    rounding: "half_up",
+  });
+  expect(chair).toEqual({ ok: true, netMinor: 9_836n, vatMinor: 2_164n, grossMinor: 12_000n });
+  const net = taxLine({
+    amountMinor: 9_836n,
+    vatIncluded: false,
+    rateBps: 2200,
+    rounding: "half_up",
+  });
+  expect(net).toEqual({ ok: true, netMinor: 9_836n, vatMinor: 2_164n, grossMinor: 12_000n });
+});
+
+it("tax line refuses a rate and an amount one past the limit and accepts the limit", () => {
+  const atRate = taxLine({
+    amountMinor: 10_000n,
+    vatIncluded: true,
+    rateBps: RATE_CAP,
+    rounding: "half_up",
+  });
+  expect(atRate).toEqual({ ok: true, netMinor: 5_000n, vatMinor: 5_000n, grossMinor: 10_000n });
+  expect(
+    taxLine({ amountMinor: 10_000n, vatIncluded: true, rateBps: RATE_CAP + 1, rounding: "half_up" })
+      .ok,
+  ).toBe(false);
+  expect(
+    taxLine({ amountMinor: MONEY_CAP, vatIncluded: false, rateBps: 0, rounding: "half_up" }),
+  ).toEqual({ ok: true, netMinor: MONEY_CAP, vatMinor: 0n, grossMinor: MONEY_CAP });
+  expect(
+    taxLine({ amountMinor: MONEY_CAP + 1n, vatIncluded: false, rateBps: 0, rounding: "half_up" })
+      .ok,
+  ).toBe(false);
+  expect(
+    taxLine({ amountMinor: 1n, vatIncluded: true, rateBps: 22.5, rounding: "half_up" }).ok,
+  ).toBe(false);
+});
+
+it("rate lookup uses the latest range that covers the date", () => {
+  const document = {
+    rounding: "half_up",
+    rates: [
+      { category: "ordinary", rate_bps: 1000, valid_from: "2011-01-01", valid_to: "2011-12-31" },
+      { category: "ordinary", rate_bps: 1700, valid_from: "2011-11-22", valid_to: null },
+    ],
+  };
+  expect(rateBpsAt(document, "ordinary", "2011-12-01")).toBe(1700);
+  expect(rateBpsAt(document, "ordinary", "2011-06-01")).toBe(1000);
+  expect(rateBpsAt(document, "ordinary", "2010-12-31")).toBeNull();
+});
+
+it("no regime document lives outside the tax packs", () => {
+  const root = repositoryRoot();
+  const hits: string[] = [];
+  const skip = new Set(["node_modules", ".git", "dist", ".test-results"]);
+  const walk = (folder: string) => {
+    for (const entry of readdirSync(folder)) {
+      if (skip.has(entry)) continue;
+      const path = join(folder, entry);
+      const stat = statSync(path);
+      if (stat.isDirectory()) {
+        walk(path);
+        continue;
+      }
+      if (entry.endsWith(".test.ts") || entry.endsWith(".test.tsx")) continue;
+      const rel = relative(root, path).split(sep).join("/");
+      if (rel.startsWith("plugins/tax-")) continue;
+      if (rel.startsWith("tooling/license-check/")) continue;
+      if (rel.split("/").includes("test")) continue;
+      const text = readFileSync(path, "utf8");
+      if (text.includes('"regime_id"') && text.includes('"rate_bps"')) hits.push(rel);
+    }
+  };
+  walk(root);
+  expect(hits).toEqual([]);
+});

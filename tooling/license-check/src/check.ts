@@ -149,6 +149,13 @@ export function isTestFile(file: string): boolean {
   );
 }
 
+/** Path of a file relative to the content directory that contains it. */
+function contentRelative(file: string): string {
+  const marker = "/content/";
+  const at = file.lastIndexOf(marker);
+  return at < 0 ? "" : file.slice(at + marker.length);
+}
+
 /** Tracked and untracked-but-not-ignored files, repository-relative with "/" separators. */
 export function listRepositoryFiles(root: string): string[] {
   return gitFiles(root, ["--cached", "--others", "--exclude-standard"]).filter((file) => {
@@ -357,7 +364,7 @@ export async function checkRepository(
     if (!stat.isFile()) continue;
 
     if (isCodeFree(policy, file)) {
-      const problem = contentProblem(abs, stat.mode);
+      const problem = contentProblem(abs, stat.mode, contentRelative(file));
       if (problem)
         errors.push(`${file}: not allowed in code-free path ${match.root || file} (${problem})`);
       continue;
