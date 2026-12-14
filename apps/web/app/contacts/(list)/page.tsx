@@ -127,7 +127,12 @@ function Filters({
             <Icon name="x" size={14} />
           </a>
         ))}
-        <FilterToggle label={t("contacts.filter.more")} title={t("contacts.filter.add")}>
+        <FilterToggle
+          label={t("contacts.filter.more")}
+          title={t("contacts.filter.add")}
+          view={values.view}
+          status={values.status}
+        >
           <Select
             name="kind"
             label={t("contacts.field.kind")}

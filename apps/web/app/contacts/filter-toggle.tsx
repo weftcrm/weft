@@ -1,24 +1,43 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 "use client";
 import { type ReactNode, useEffect, useRef, useState } from "react";
+import type { ContactView } from "../../lib/contacts";
 import { Icon } from "../../ui/icon";
 import { command } from "../../ui/page-commands";
 
-/** Compact screens can fold the secondary filters. Active filters start in view. */
+/** Keep the filter fields in the search form even while the menu is closed. */
 export function FilterToggle({
   label,
   title,
+  view,
+  status,
   children,
 }: {
   label: string;
   title: string;
+  view: ContactView;
+  status: string;
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const [ready, setReady] = useState(false);
-  useEffect(() => setReady(true), []);
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const form = trigger.current?.form;
+    // Keep the tab on a search. A fixed hidden field would reapply a saved
+    // filter even after the person cleared its checkbox or changed the status.
+    function keepView({ formData }: FormDataEvent) {
+      if (
+        (view === "mine" && formData.get("mine") === "1") ||
+        ((view === "customers" || view === "callback") && formData.get("status") === status)
+      )
+        formData.set("view", view);
+    }
+    form?.addEventListener("formdata", keepView);
+    setReady(true);
+    return () => form?.removeEventListener("formdata", keepView);
+  }, [view, status]);
   useEffect(() => {
     if (!open) return;
     panel.current?.querySelector("select")?.focus({ preventScroll: true });

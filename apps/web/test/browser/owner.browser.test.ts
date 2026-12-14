@@ -1327,6 +1327,24 @@ test.describe("contacts in a real browser", () => {
 
     await page.getByRole("link", { name: "Miei", exact: true }).click();
     await expect(page.getByRole("link", { name: "Anna", exact: true })).toBeVisible();
+    const directory = page.locator("form.contacts__filters");
+    const filterButton = directory.getByRole("button", { name: "Filtri", exact: true });
+    await expect(filterButton).toBeEnabled();
+    await directory.getByLabel("Cerca").fill("Anna");
+    await directory.getByLabel("Cerca").press("Enter");
+    await expectAt(page, /\/contacts\?q=Anna.*mine=1.*view=mine/);
+    await expect(page.getByRole("link", { name: "Miei", exact: true })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    await filterButton.click();
+    await directory.getByLabel("Solo i contatti assegnati a me").uncheck();
+    await directory.locator("#contact-filters").getByRole("button", { name: "Filtra" }).click();
+    await expect(page.getByRole("link", { name: "Tutti", exact: true })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    await page.goto("/contacts");
     await page.getByRole("link", { name: "Da richiamare", exact: true }).click();
     await expect(page.getByRole("link", { name: "Anna", exact: true })).toBeVisible();
     await page.getByRole("link", { name: "Clienti", exact: true }).click();

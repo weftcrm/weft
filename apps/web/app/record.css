@@ -80,6 +80,11 @@
   gap: var(--space-4);
   flex-wrap: wrap;
 }
+/* Note changes from light text on an accent to dark text on a light tile
+   at phone width. Interpolating both colours would erase the contrast. */
+.contact__actions > .button--primary {
+  transition: none;
+}
 .record-menu {
   position: relative;
 }

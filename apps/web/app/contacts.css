@@ -317,8 +317,13 @@
   outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
 }
-.contacts-table__grid .list__title:focus-visible {
-  outline-offset: 2px;
+/* The name focuses the whole row. Other controls keep their own focus ring. */
+@media (forced-colors: none) {
+  .contacts-table__grid .list__title:focus-visible {
+    outline: none;
+    box-shadow: none;
+    text-decoration: underline;
+  }
 }
 .contacts-table__grid .directory__person {
   gap: 10px;
@@ -340,6 +345,36 @@
   height: 16px;
   cursor: pointer;
   accent-color: var(--accent-default);
+}
+@media (forced-colors: none) {
+  .contacts-table__check input {
+    appearance: none;
+    display: inline-grid;
+    place-items: center;
+    border: 1px solid var(--line-control);
+    border-radius: 4px;
+    background: var(--bg-surface);
+  }
+  .contacts-table__check input:is(:checked, :indeterminate) {
+    border-color: var(--accent-default);
+    background: var(--accent-default);
+    color: var(--accent-on);
+  }
+  .contacts-table__check input:checked::before {
+    content: "";
+    width: 30%;
+    height: 56%;
+    border: solid currentColor;
+    border-width: 0 2px 2px 0;
+    transform: translateY(-10%) rotate(45deg);
+  }
+  .contacts-table__check input:indeterminate::before {
+    content: "";
+    width: 65%;
+    height: 2px;
+    background: currentColor;
+    border-radius: 2px;
+  }
 }
 .contacts-table__grid .contacts-table__name {
   width: 24%;
@@ -781,9 +816,6 @@
     grid-area: 1 / 1;
     align-self: start;
   }
-  .contacts-table__grid .list__title:focus-visible {
-    outline-offset: 2px;
-  }
   .contacts-table__grid .directory__person {
     gap: 12px;
     align-items: flex-start;
@@ -849,6 +881,7 @@
   .contacts-table__grid td.contacts-table__check input {
     width: 36px;
     height: 36px;
+    border-radius: 50%;
     opacity: 0;
   }
   .contacts-table__grid td.contacts-table__check input:is(:focus-visible, :checked) {
