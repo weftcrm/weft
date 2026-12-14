@@ -115,3 +115,43 @@ it("derives directory labels and actions only from the fields and controls on sc
   }
   expect(renderToStaticMarkup(<AddContact t={t} />)).toContain('data-key="C"');
 });
+
+it("leaves the bulk status controls off the contact list until a row is selected", () => {
+  const row: ContactRow = {
+    id: "contact",
+    kind: "person",
+    name: "Anna",
+    siteId: "site",
+    siteName: "Milano",
+    assigneeId: "assignee",
+    assigneeName: "Giulia",
+    email: null,
+    phone: null,
+    source: null,
+    statusId: null,
+    createdAt: new Date(0),
+    hidden: [],
+  };
+  const html = renderToStaticMarkup(
+    <Directory
+      rows={[row]}
+      statuses={[]}
+      t={t}
+      bulk={{
+        action: async () => {},
+        returnTo: "/contacts",
+        options: [{ value: "in_contact", label: "In contact" }],
+        selected: "{count} selected",
+        confirm: "Confirm the status change",
+        choose: "New status",
+        submit: "Change the status",
+      }}
+    />,
+  );
+  expect(html).toContain(`aria-label="${t("contacts.bulk.selectAll")}"`);
+  expect(html).toContain('name="contact"');
+  expect(html).not.toContain("contacts__bulk");
+  expect(html).not.toContain("Confirm the status change");
+  expect(html).not.toContain('name="confirm"');
+  expect(html).not.toContain("New status");
+});

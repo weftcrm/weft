@@ -248,29 +248,31 @@ export function DirectoryRows({
         <form action={bulk.action}>
           <input type="hidden" name="return" value={bulk.returnTo} />
           {rows}
-          <div className="contacts__bulk" hidden={picked.size === 0}>
-            <p role="status">{bulk.selected.replaceAll("{count}", String(picked.size))}</p>
-            <label>
-              {bulk.choose}
-              <select name="status" required defaultValue="">
-                <option value="" disabled>
-                  {bulk.choose}
-                </option>
-                {bulk.options.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
+          {picked.size > 0 ? (
+            <div className="contacts__bulk">
+              <p role="status">{bulk.selected.replaceAll("{count}", String(picked.size))}</p>
+              <label>
+                {bulk.choose}
+                <select name="status" required defaultValue="">
+                  <option value="" disabled>
+                    {bulk.choose}
                   </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              <input type="checkbox" name="confirm" value="1" required />
-              {bulk.confirm}
-            </label>
-            <button className="button button--primary" type="submit">
-              {bulk.submit}
-            </button>
-          </div>
+                  {bulk.options.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                <input type="checkbox" name="confirm" value="1" required />
+                {bulk.confirm}
+              </label>
+              <button className="button button--primary" type="submit">
+                {bulk.submit}
+              </button>
+            </div>
+          ) : null}
         </form>
       ) : (
         rows
