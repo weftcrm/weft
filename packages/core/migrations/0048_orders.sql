@@ -11,6 +11,7 @@ create table weft.order_revisions (
   tax_snapshot jsonb not null,
   created_at timestamptz not null default pg_catalog.clock_timestamp(),
   foreign key (company_id, quote_id) references weft.quotes(company_id, id),
+  unique (company_id, id),
   unique (company_id, quote_id, revision)
 );
 alter table weft.order_revisions enable row level security;

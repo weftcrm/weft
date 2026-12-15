@@ -250,6 +250,7 @@ describe("row-level security", () => {
       "notification_mail_sent",
       "notification_preferences",
       "notifications",
+      "order_revisions",
       "outbox",
       "person_appearance",
       "pings",
