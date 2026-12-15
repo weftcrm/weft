@@ -198,6 +198,8 @@
   "quotes.sheet.download": "Scarica documento firmato",
   "quotes.sheet.hint": "PDF, JPEG o PNG, fino a 8 MB. Dopo l’accettazione questa revisione non può più essere modificata.",
   "quotes.notice.accepted": "Documento firmato caricato e preventivo accettato.",
+  "quotes.notice.empty": "Aggiungi almeno una riga prima di segnare il preventivo come accettato.",
+  "quotes.notice.no_totals": "Questo preventivo non ha dati fiscali e totali salvati, quindi non puoi segnarlo come accettato.",
   "quotes.notice.sheet": "Scegli un documento firmato in PDF, JPEG o PNG fino a 8 MB.",
   "history.action.quoteAccepted": "Documento firmato caricato e preventivo accettato",
   "quotes.status.cancelled": "Annullato",

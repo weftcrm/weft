@@ -752,6 +752,7 @@ export {
   type Quote,
   QuoteDeniedError,
   type QuoteDocument,
+  QuoteIncompleteError,
   QuoteInputError,
   type QuoteLine,
   type QuoteLineInput,

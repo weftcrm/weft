@@ -4575,6 +4575,11 @@ test("Giulia drafts a quote for Anna with two chairs while Sales is on", async (
       await quotesPanel.getByRole("button", { name: "Aggiungi preventivo" }).click(act);
       await expectAt(page, /\/vendite\/quotes\/[0-9a-f-]{36}\?code=created$/);
       await expect(page.getByText("Preventivo creato.")).toBeVisible();
+      await expect(
+        page.getByText("Aggiungi almeno una riga prima di segnare il preventivo come accettato."),
+      ).toBeVisible();
+      await expect(page.getByRole("button", { name: "Segna come accettato" })).toHaveCount(0);
+      await expect(page.locator("#signed-sheet")).toHaveCount(0);
     });
     const price = "Sedia in faggio · Naturale · Incluso";
     await test.step("quote-kind", async () => {
@@ -4603,6 +4608,10 @@ test("Giulia drafts a quote for Anna with two chairs while Sales is on", async (
       await add();
       await expect(page.getByText("Riga aggiunta.")).toBeVisible();
       await expect(page.locator("tr[data-line]")).toHaveCount(1);
+      await expect(
+        page.getByText("Aggiungi almeno una riga prima di segnare il preventivo come accettato."),
+      ).toHaveCount(0);
+      await expect(page.locator("#signed-sheet")).toBeVisible();
       await add();
       await expect(page.locator("tr[data-line]")).toHaveCount(2);
       await expect(page.locator("tr[data-line]").nth(0)).toContainText("Sedia in faggio");

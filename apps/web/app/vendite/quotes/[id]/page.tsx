@@ -36,6 +36,8 @@ const CODES = [
   "cancelled",
   "accepted",
   "sheet",
+  "empty",
+  "no_totals",
   "added",
   "removed",
   "printed",
@@ -115,6 +117,7 @@ export default async function QuoteEditorPage({
     );
   }
   const { quote, document, kinds, writable, revisions } = draft;
+  const incomplete = !document.totals ? "no_totals" : document.lines.length === 0 ? "empty" : null;
   const latest = revisions[revisions.length - 1];
   const prices = quote.canEdit && document.tax ? await priced(pool, companyId, person) : [];
   const history = await historyFor(person, "quote", quote.id, one(query?.historyAfter));
@@ -143,6 +146,8 @@ export default async function QuoteEditorPage({
     code === "tax_required" ||
     code === "number_taken" ||
     code === "sheet" ||
+    code === "empty" ||
+    code === "no_totals" ||
     code === "invalid" ||
     code === "unprintable" ||
     code === "denied" ||
@@ -151,7 +156,7 @@ export default async function QuoteEditorPage({
   const listHref = `/vendite/quotes?view=contact&contact=${quote.contactId}`;
   return (
     <Room variant="editor" title={quote.title} intro={t("quotes.editor.intro")} before={back}>
-      {key ? (
+      {key && !(quote.canEdit && writable && code === incomplete) ? (
         <p className={bad ? "form__error" : "form__notice"} role="status">
           {t(key, noticeValues)}
         </p>
@@ -234,33 +239,39 @@ export default async function QuoteEditorPage({
         <>
           <section className="room__section">
             <h2 className="room__heading">{t("quotes.accept")}</h2>
-            <form
-              method="post"
-              encType="multipart/form-data"
-              action={`/vendite/quotes/${quote.id}/accept`}
-              className="form"
-            >
-              <div className="field">
-                <label className="field__label" htmlFor="signed-sheet">
-                  {t("quotes.sheet")}
-                </label>
-                <input
-                  id="signed-sheet"
-                  className="field__input"
-                  type="file"
-                  name="file"
-                  required
-                  accept="application/pdf,image/jpeg,image/png"
-                  aria-describedby="sheet-hint"
-                />
-                <p className="field__hint" id="sheet-hint">
-                  {t("quotes.sheet.hint")}
-                </p>
-              </div>
-              <button className="button" type="submit">
-                {t("quotes.accept")}
-              </button>
-            </form>
+            {incomplete ? (
+              <p className="form__error" role="status">
+                {t(`quotes.notice.${incomplete}`)}
+              </p>
+            ) : (
+              <form
+                method="post"
+                encType="multipart/form-data"
+                action={`/vendite/quotes/${quote.id}/accept`}
+                className="form"
+              >
+                <div className="field">
+                  <label className="field__label" htmlFor="signed-sheet">
+                    {t("quotes.sheet")}
+                  </label>
+                  <input
+                    id="signed-sheet"
+                    className="field__input"
+                    type="file"
+                    name="file"
+                    required
+                    accept="application/pdf,image/jpeg,image/png"
+                    aria-describedby="sheet-hint"
+                  />
+                  <p className="field__hint" id="sheet-hint">
+                    {t("quotes.sheet.hint")}
+                  </p>
+                </div>
+                <button className="button" type="submit">
+                  {t("quotes.accept")}
+                </button>
+              </form>
+            )}
           </section>
           <div className="quote-actions">
             <form action={reviseQuoteAction}>

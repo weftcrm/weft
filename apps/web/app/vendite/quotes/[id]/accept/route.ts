@@ -5,6 +5,7 @@ import {
   FileInputError,
   type PersonActor,
   QuoteDeniedError,
+  QuoteIncompleteError,
   QuoteInputError,
   QuoteSalesOffError,
 } from "@weft/core";
@@ -91,6 +92,7 @@ export async function POST(
     if (error instanceof FileInputError) return result("sheet");
     if (error instanceof QuoteSalesOffError) return result("sales_off");
     if (error instanceof QuoteDeniedError) return result("denied");
+    if (error instanceof QuoteIncompleteError) return result(error.problem);
     if (error instanceof QuoteInputError) return result("invalid");
     logEvent("quote.failed", error);
     return result("unavailable");

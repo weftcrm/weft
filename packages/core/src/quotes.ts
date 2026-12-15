@@ -41,6 +41,16 @@ export class QuoteInputError extends Error {
   }
 }
 
+export class QuoteIncompleteError extends Error {
+  readonly problem: "empty" | "no_totals";
+
+  constructor(problem: "empty" | "no_totals") {
+    super("A quote needs lines and saved totals for acceptance");
+    this.name = "QuoteIncompleteError";
+    this.problem = problem;
+  }
+}
+
 export class QuoteTaxError extends Error {
   constructor() {
     super("A ready tax regime is required for a new quote");
@@ -193,6 +203,8 @@ export function refusal(error: unknown): never {
   }
   const code =
     typeof cause === "object" && cause !== null && "code" in cause ? cause.code : undefined;
+  if (code === "P3901") throw new QuoteIncompleteError("empty");
+  if (code === "P3902") throw new QuoteIncompleteError("no_totals");
   if (code === "P3601") throw new QuoteTaxError();
   if (
     code === "23505" &&

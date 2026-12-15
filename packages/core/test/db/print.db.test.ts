@@ -982,6 +982,65 @@ describe("signed quote", () => {
     );
   }
 
+  async function expectIncomplete(id: string, problem: "empty" | "no_totals", code: string) {
+    // Refuse before streaming, then bypass the pre-check with a ready receipt
+    // to prove quote_accept also checks the draft under its lock.
+    await expect(accept(id, giulia, Buffer.alloc(0))).rejects.toMatchObject({
+      name: "QuoteIncompleteError",
+      problem,
+    });
+    const upload = randomUUID();
+    await withCompany(runtime, first.id, async (client) => {
+      await client.query("select weft.quote_sheet_store($1,$2,$3,decode($4,'hex'),$5,$6)", [
+        upload,
+        id,
+        giulia.id,
+        sha,
+        bytes.length,
+        "application/pdf",
+      ]);
+      await client.query("select weft.quote_sheet_hold($1)", [upload]);
+    });
+    try {
+      await expect(
+        performAction(business, {
+          companyId: first.id,
+          actor: giulia,
+          via: "web",
+          action: "core.quote.accepted@1",
+          target: { kind: "quote", id },
+          input: { upload },
+        }),
+      ).rejects.toMatchObject({ cause: { code } });
+      expect(
+        (await admin.query("select status, signed_upload from weft.quotes where id=$1", [id]))
+          .rows[0],
+      ).toEqual({ status: "draft", signed_upload: null });
+    } finally {
+      await withCompany(runtime, first.id, (client) =>
+        client.query("select weft.file_upload_drop($1)", [upload]),
+      );
+    }
+  }
+
+  it("refuses acceptance without lines", async () => {
+    const id = await createQuote(business, first.id, giulia, hers, "Empty");
+    await expectIncomplete(id, "empty", "P3901");
+  });
+
+  it("refuses acceptance without saved totals", async () => {
+    const id = await createQuote(business, first.id, giulia, hers, "Legacy");
+    await addQuoteLine(business, first.id, giulia, id, {
+      kind: "vendite.note",
+      priceId: null,
+      body: "Delivery",
+      quantity: 1,
+    });
+    // Match a text draft created before 0044.
+    await admin.query("update weft.quotes set tax_snapshot=null where id=$1", [id]);
+    await expectIncomplete(id, "no_totals", "P3902");
+  });
+
   it("requires a real upload, audits its hash and freezes the revision and lines", async () => {
     const id = await chairs(first, giulia, "Signed", hers);
     await expect(

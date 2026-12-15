@@ -71,7 +71,7 @@ The [Vendite upgrade test](../packages/core/test/db/vendite-upgrade.db.test.ts) 
 
 S37 [numbering tests](../packages/core/test/db/numbering.db.test.ts) cover the default quote and order series on separate counters, the year rollover in the company time zone and numbers longer than N digits. They check consecutive numbers for concurrent sessions and no gap after a rollback or a failed save. Settings tests refuse people without the Sales settings grant, refuse invalid formats and prefixes in core and in the database, and audit a change that applies to new numbers only. Identifier tests refuse series or format edits that would repeat a number and an allocation whose number was already given, without skipping one. They compare the core and database keys over Unicode whitespace, dotted and dotless i, sigma, sharp s, ligatures and fullwidth forms. Further tests cover company and site isolation, cancellation, revision 2 with revision 1 readable, a revision refused without a ready tax pack, and Sales off. [`numbering.test.ts`](../packages/core/test/numbering.test.ts) checks formatting and the rule each invalid prefix or format breaks without a database. The migrations, security and status tests now expect `0045_quote_numbering`, three more protected tables and 45 migrations. The [CI install job](../.github/workflows/ci.yml) expects schema version 45.
 
-The [print and acceptance tests](../packages/core/test/db/print.db.test.ts) exercise file storage, hash verification, quote permissions, the storage cleaner and audit receipts. S39 also races acceptance against revision and attempts direct SQL changes to the accepted quote and its lines.
+The [print and acceptance tests](../packages/core/test/db/print.db.test.ts) exercise file storage, hash verification, quote permissions, the storage cleaner and audit receipts. S39 checks that an empty draft and an older draft without saved totals are refused both before upload and with a ready receipt. The tests observe PostgreSQL lock waits during acceptance, revision and direct line edits. They also check both directions of a contact merge, refusal of direct updates and truncation, and isolation of signed receipts from contact attachments.
 
 ## Browser tests
 
@@ -85,7 +85,7 @@ The S35 sealed [browser tests](../apps/web/test/browser/owner.browser.test.ts) r
 
 In S36 the first flow adds two €120 chairs on separate lines, then a text note. Each price includes 22% VAT and each line gets 10% off. The `quote-totals` step checks the default before-tax rule, €177.04 net, €38.96 VAT and **€216.00 total**. A single line with quantity two would round once and shift one cent from VAT to net.
 
-The S39 `quote-acceptance` step checks the required upload, accepts a draft, checks its hash and downloads the same bytes. It also checks that the editor removes the acceptance, revision and print buttons.
+The S39 browser test checks that an empty draft shows a warning in place of the upload form until the first line is added. The `quote-acceptance` step checks the required upload, accepts a draft, checks its hash and downloads the same bytes. It also checks that the editor removes the acceptance, revision and print buttons.
 
 In S37 the `quote-number` step checks the default number at revision 1. `numbering-settings` checks the defaults, refuses the same prefix while keeping the typed order prefix, refuses a format without `{year}`, then saves a new format. `quote-revision` creates a quote in that format, revises it with the same number, and cancels it, after which **New revision** is gone.
 

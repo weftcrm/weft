@@ -150,11 +150,34 @@ create function weft.quote_accept_allowed(p_quote uuid) returns boolean
   $$;
 revoke all on function weft.quote_accept_allowed(uuid) from public;
 
-create function weft.quote_can_accept(p_quote uuid) returns boolean
-  language sql stable security definer set search_path = ''
+-- Totals come from the frozen tax snapshot and line amounts. Zero is a
+-- valid total. Drafts created before 0044 have no snapshot at all.
+create function weft.quote_require_totals(p_quote uuid, p_tax jsonb) returns void
+  language plpgsql stable set search_path = ''
   as $$
-    select weft.quote_accept_allowed(p_quote)
-       and exists (select from weft.quotes q where q.id = p_quote and q.status = 'draft')
+  begin
+    if p_tax is null then
+      raise exception 'acceptance requires saved totals' using errcode = 'P3902';
+    end if;
+    if not exists (select from weft.quote_lines l where l.quote_id = p_quote) then
+      raise exception 'acceptance requires at least one line' using errcode = 'P3901';
+    end if;
+  end
+  $$;
+revoke all on function weft.quote_require_totals(uuid,jsonb) from public;
+
+create function weft.quote_can_accept(p_quote uuid) returns boolean
+  language plpgsql stable security definer set search_path = ''
+  as $$
+  declare
+    snapshot jsonb;
+  begin
+    if not weft.quote_accept_allowed(p_quote) then return false; end if;
+    select q.tax_snapshot into snapshot from weft.quotes q where q.id = p_quote and q.status = 'draft';
+    if not found then return false; end if;
+    perform weft.quote_require_totals(p_quote, snapshot);
+    return true;
+  end
   $$;
 revoke all on function weft.quote_can_accept(uuid) from public;
 grant execute on function weft.quote_can_accept(uuid) to weft_business;
@@ -181,6 +204,7 @@ create function weft.quote_accept(p_call uuid, p_quote uuid, p_upload uuid) retu
     if draft.status <> 'draft' then
       raise exception 'only a draft can be accepted' using errcode = '22023';
     end if;
+    perform weft.quote_require_totals(draft.id, draft.tax_snapshot);
     select u.* into sheet from weft.file_uploads u
       where u.company_id = company and u.id = p_upload and u.sheet_ready
         and u.signed_quote = draft.id and u.uploader = person for update;
