@@ -30,6 +30,7 @@ const LABELS = {
   "core.quote.created": "history.action.quoteCreated",
   "core.quote.revised": "history.action.quoteRevised",
   "core.quote.cancelled": "history.action.quoteCancelled",
+  "core.quote.printed": "history.action.quotePrinted",
   "core.quote_line.added": "history.action.quoteLineAdded",
   "core.quote_line.removed": "history.action.quoteLineRemoved",
   "core.company_theme.changed": "history.action.themeChanged",

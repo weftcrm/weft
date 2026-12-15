@@ -93,3 +93,19 @@
   gap: var(--space-3);
   margin-block: var(--space-4);
 }
+.quote-prints {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.quote-prints li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}

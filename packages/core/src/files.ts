@@ -703,6 +703,78 @@ export async function publishStoredFile(
   }
 }
 
+/**
+ * Stores bytes the server made itself (a quote print, S38) as the object for
+ * their hash: written to a temporary name under the root, then published as
+ * an upload is. The hash is computed here, never taken from the caller.
+ */
+export async function storeObjectBytes(
+  root: string,
+  companyId: string,
+  bytes: Uint8Array,
+): Promise<Buffer> {
+  if (bytes.byteLength < 1 || bytes.byteLength > FILE_LIMITS.maxBytes) {
+    throw new FileInputError(bytes.byteLength < 1 ? "empty" : "too_big");
+  }
+  const sha256 = createHash("sha256").update(bytes).digest();
+  const tmp = path.join(assertFileRoot(root), "tmp");
+  const name = randomUUID();
+  const tempPath = path.join(tmp, name);
+  try {
+    await inDirectory(tmp, true, async (directory) => {
+      const handle = await open(path.join(directory, name), "wx");
+      try {
+        await handle.writeFile(bytes);
+      } finally {
+        await handle.close();
+      }
+    });
+    await publishStoredFile(root, companyId, sha256, tempPath);
+  } catch (error) {
+    storeFailure(error);
+  } finally {
+    await unlinkQuiet(tempPath);
+  }
+  return sha256;
+}
+
+/**
+ * Opens the object for a hash when it is a regular file of the expected
+ * size, without following a symlink. Undefined when it is not there.
+ */
+export async function openStoredObject(
+  root: string,
+  companyId: string,
+  sha256: Buffer,
+  byteSize: number,
+): Promise<ReadableStream<Uint8Array> | undefined> {
+  if (sha256.length !== 32 || byteSize < 1 || byteSize > FILE_LIMITS.maxBytes) return undefined;
+  let handle: FileHandle;
+  try {
+    handle = await withObject(root, companyId, sha256, false, (object) =>
+      open(object, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK),
+    );
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ELOOP" || code === "ENOTDIR") return undefined;
+    if (typeof code === "string" && /^E[A-Z0-9]+$/.test(code)) throw new FileStoreError();
+    throw error;
+  }
+  try {
+    const info = await handle.stat();
+    if (!info.isFile() || info.size !== byteSize) {
+      await handle.close();
+      return undefined;
+    }
+  } catch (error) {
+    await handle.close().catch(() => undefined);
+    const code = (error as NodeJS.ErrnoException).code;
+    if (typeof code === "string" && /^E[A-Z0-9]+$/.test(code)) throw new FileStoreError();
+    throw error;
+  }
+  return Readable.toWeb(handle.createReadStream()) as ReadableStream<Uint8Array>;
+}
+
 function isMedia(value: string): value is FileMediaType {
   return (FILE_MEDIA_TYPES as readonly string[]).includes(value);
 }

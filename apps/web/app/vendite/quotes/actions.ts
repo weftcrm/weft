@@ -7,6 +7,7 @@ import {
   cancelQuote,
   createQuote,
   listQuoteLineKinds,
+  printQuote,
   QuoteDeniedError,
   QuoteInputError,
   QuoteNumberTakenError,
@@ -17,6 +18,7 @@ import {
 } from "@weft/core";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
+import { requestLocale } from "../../../i18n/request";
 import { instanceCompanyId } from "../../../lib/company";
 import { businessPool } from "../../../lib/database";
 import { logEvent } from "../../../lib/log";
@@ -209,5 +211,29 @@ export async function cancelQuoteAction(form: FormData): Promise<void> {
     }
   }
   if (quote) redirect(`/vendite/quotes/${quote}?code=${code}`);
+  redirect("/vendite/quotes?code=unavailable");
+}
+
+/**
+ * Prints this revision as a PDF in the language of the page and stores it.
+ * The same revision printed again gives the same file.
+ */
+export async function printQuoteAction(form: FormData): Promise<void> {
+  const requestHeaders = await headers();
+  await refuseRestricted(requestHeaders);
+  const person = await requirePerson(requestHeaders);
+  const pool = businessPool();
+  const companyId = instanceCompanyId();
+  const quote = uuid(text(form, "quote"));
+  let code = "printed";
+  if (pool === undefined || companyId === undefined || quote === undefined) code = "unavailable";
+  else {
+    try {
+      await printQuote(pool, companyId, person, quote, await requestLocale());
+    } catch (error) {
+      code = refused(error);
+    }
+  }
+  if (quote) redirect(`/vendite/quotes/${quote}?code=${code}#prints`);
   redirect("/vendite/quotes?code=unavailable");
 }

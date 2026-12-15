@@ -44,7 +44,7 @@
 //   test/browser/safe-expect.ts, which prints neither, since the CI log keeps
 //   what a failing matcher prints.
 import { type ChildProcess, spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
 import { fileURLToPath } from "node:url";
@@ -4345,6 +4345,93 @@ test("Giulia drafts a quote for Anna with two chairs while Sales is on", async (
       await expect(heading).toHaveAttribute("data-quote-number", /^PRV-\d{4}\/\d{4}$/);
       await expect(heading).toContainText("Revisione 1");
       await expect(heading).toContainText("Bozza");
+    });
+    /** Downloads the stored print of `item` and returns its bytes. */
+    const downloadPrint = async (item: ReturnType<Page["locator"]>) => {
+      const posted = page.waitForResponse(
+        (response) =>
+          new URL(response.url()).pathname === "/vendite/quotes/print" &&
+          response.request().method() === "POST",
+      );
+      const pendingFile = page.waitForEvent("download", { timeout: 15_000 });
+      await item.getByRole("button", { name: "Scarica" }).click(act);
+      const response = await posted;
+      expect(response.status()).toBe(200);
+      expect(response.headers()["content-type"]).toBe("application/pdf");
+      expect(response.headers()["content-disposition"]).toMatch(
+        /^attachment; filename="PRV-\d{4}-\d{4}-r1\.pdf"/,
+      );
+      expect(response.headers()["x-content-type-options"]).toBe("nosniff");
+      const stream = await (await pendingFile).createReadStream();
+      const chunks: Buffer[] = [];
+      for await (const chunk of stream) chunks.push(Buffer.from(chunk));
+      return Buffer.concat(chunks);
+    };
+    await test.step("quote-print", async () => {
+      const prints = page.locator("[data-quote-prints]");
+      await expect(prints).toContainText("Non ancora stampato.");
+      await prints.getByRole("button", { name: "Stampa PDF" }).click(act);
+      await expectAt(page, /\/vendite\/quotes\/[0-9a-f-]{36}\?code=printed#prints$/);
+      await expect(page.getByText("PDF stampato. Scaricalo qui sotto.")).toBeVisible();
+      const item = prints.locator("[data-quote-print]");
+      await expect(item).toHaveCount(1);
+      await expect(item).toContainText("Italiano");
+      const sha = (await item.getAttribute("data-quote-print")) ?? "";
+      expect(sha).toMatch(/^[0-9a-f]{64}$/);
+      // The same revision printed again is the same file.
+      await prints.getByRole("button", { name: "Stampa PDF" }).click(act);
+      await expect(page.getByText("PDF stampato. Scaricalo qui sotto.")).toBeVisible();
+      await expect(item).toHaveCount(1);
+      await expect(item).toHaveAttribute("data-quote-print", sha);
+      const bytes = await downloadPrint(item);
+      expect(bytes.subarray(0, 5).toString("latin1")).toBe("%PDF-");
+      expect(createHash("sha256").update(bytes).digest("hex")).toBe(sha);
+      const shotDir = process.env.WEFT_QUOTE_SHOT_DIR;
+      if (shotDir) await writeFile(`${shotDir}/quote-print.pdf`, bytes);
+    });
+    await test.step("print-settings", async () => {
+      const owner = await ownerContext(browser, `http://127.0.0.1:${READY_PORT}`);
+      try {
+        const admin = await owner.newPage();
+        await admin.setViewportSize({ width: 1280, height: 800 });
+        await admin.goto("/vendite", act);
+        await admin.getByRole("link", { name: "Impostazioni di stampa" }).click(act);
+        await expectAt(admin, /\/vendite\/print$/);
+        const terms = admin.getByLabel("Condizioni di vendita");
+        const details = admin.getByLabel("Dati dell'azienda");
+        await expect(terms).toHaveValue("");
+        await expect(details).toHaveValue("");
+        await details.fill("Via Esempio 1, 20100 Milano\nP. IVA 00000000000", act);
+        await terms.fill("Validità dell'offerta: 30 giorni.\nConsegna in 4 settimane.", act);
+        await admin.getByRole("button", { name: "Salva le impostazioni di stampa" }).click(act);
+        await expectAt(admin, /\/vendite\/print\?code=saved$/);
+        await expect(admin.getByText("Impostazioni di stampa salvate.")).toBeVisible();
+        await expect(terms).toHaveValue(
+          "Validità dell'offerta: 30 giorni.\nConsegna in 4 settimane.",
+        );
+        await expectVisibleFocus(admin, "print-settings");
+        await quoteShot(admin, "print-settings-light", "light", false);
+        await quoteShot(admin, "print-settings-dark", "dark", false);
+        await quoteShot(admin, "print-settings-phone", "light", true);
+      } finally {
+        await owner.close();
+      }
+      // A print after the change shows the new boxes, so it is a new file.
+      await page.setViewportSize({ width: 1280, height: 800 });
+      const prints = page.locator("[data-quote-prints]");
+      const before =
+        (await prints.locator("[data-quote-print]").getAttribute("data-quote-print")) ?? "";
+      await prints.getByRole("button", { name: "Stampa PDF" }).click(act);
+      await expect(page.getByText("PDF stampato. Scaricalo qui sotto.")).toBeVisible();
+      await expect(prints.locator("[data-quote-print]")).toHaveCount(2);
+      const after = prints.locator("[data-quote-print]").first();
+      await expect(after).not.toHaveAttribute("data-quote-print", before);
+      const bytes = await downloadPrint(after);
+      expect(createHash("sha256").update(bytes).digest("hex")).toBe(
+        await after.getAttribute("data-quote-print"),
+      );
+      const shotDir = process.env.WEFT_QUOTE_SHOT_DIR;
+      if (shotDir) await writeFile(`${shotDir}/quote-print-terms.pdf`, bytes);
     });
     await test.step("quote-editor-shots", async () => {
       await quoteShot(page, "quote-editor-light", "light", false);

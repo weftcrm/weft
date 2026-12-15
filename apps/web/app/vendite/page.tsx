@@ -110,6 +110,9 @@ export default async function VenditePage({
               <a href="/vendite/numbering">{t("numbering.nav")}</a>
             </li>
             <li>
+              <a href="/vendite/print">{t("printSettings.nav")}</a>
+            </li>
+            <li>
               <a href="/vendite/deals">{t("deals.nav")}</a>
             </li>
             <li>

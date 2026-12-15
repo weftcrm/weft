@@ -121,6 +121,20 @@ to be bundled and redistributed with software; they are not sold on their own.
   Nunito           Copyright 2014 The Nunito Project Authors
                    (https://github.com/googlefonts/nunito)
 
+Fonts in packages/core/print-fonts/ are embedded, as subsets, in the PDF of a
+printed quote (slice S38). They are IBM Plex Sans Regular and Bold in WOFF, as
+packaged by IBM (@ibm/plex-sans, version 2.0.0), unmodified, licensed under
+the SIL Open Font License, Version 1.1 (SPDX: OFL-1.1); the full licence text,
+with the family's copyright line, is beside them as ibm-plex-sans.OFL.txt.
+
+  IBM Plex Sans    Copyright 2017 IBM Corp. with Reserved Font Name "Plex"
+
+The PDF of a quote is made by PDFKit (https://pdfkit.org, MIT), with its MIT
+dependencies (fontkit and the packages it uses, linebreak, png-js, fflate and
+the @noble hashes and ciphers). They are installed from the npm registry, not
+copied here; CI checks that every package under PDFKit has a permissive
+licence (tooling/license-check).
+
 Unicode Character Database 17.0.0 (https://www.unicode.org/Public/17.0.0/ucd/):
 packages/plugin-ui/tools/ucd-17.0.0.txt and
 packages/plugin-ui/src/view-characters.ts both derive from these data.

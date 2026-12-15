@@ -14,9 +14,12 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { PERMISSIVE_DEPENDENCIES } from "../src/check.ts";
 import { npmRegistryLookup } from "../src/deps.ts";
 import { isCodeFree, loadPolicy, matchPolicy, type PolicyRule } from "../src/policy.ts";
 import { AGPL, AGPL_TEXT, CC0_TEXT, Fixture, MIT } from "./fixture.ts";
+
+const REPOSITORY = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 
 let f: Fixture;
 
@@ -1097,7 +1100,7 @@ describe("CC0 structured content has an approved shape", () => {
     f.json("plugins/tax-fy/content/regime.json", regime({ path: "other.json" }));
     f.json(
       "plugins/tax-fy/content/unknown.json",
-      regime({ schema: "print.template@1", path: "unknown.json" }),
+      regime({ schema: "order.template@1", path: "unknown.json" }),
     );
     f.json("plugins/tax-fy/content/wide.json", regime({ path: "wide.json", rate_bps: 10001 }));
     f.json("plugins/tax-fy/content/limit.json", regime({ path: "limit.json", rate_bps: 10000 }));
@@ -1153,6 +1156,127 @@ describe("CC0 structured content has an approved shape", () => {
         (error) => error.includes("at.json") && error.includes("content exceeds 16384 bytes"),
       ),
     ).toBe(false);
+  });
+});
+
+describe("print templates and sample records are admitted only by their own schemas", () => {
+  it("accepts the shipped Vendite template and sample", async () => {
+    for (const name of ["quote.json", "sample-quote.json"]) {
+      f.write(
+        `plugins/sales/content/print/${name}`,
+        readFileSync(join(REPOSITORY, "plugins/vendite/content/print", name)),
+      );
+    }
+    expect(await f.errors()).toEqual([]);
+  });
+
+  it("refuses a template with an unknown field, a missing label, a placeholder it does not know or another page", async () => {
+    const shipped = JSON.parse(
+      readFileSync(join(REPOSITORY, "plugins/vendite/content/print/quote.json"), "utf8"),
+    ) as Record<string, unknown> & { labels: { en: Record<string, string> } };
+    const at = (path: string) => ({ ...structuredClone(shipped), path });
+    const extra = { ...at("print/extra.json"), legal_text: "Default terms" };
+    const missing = at("print/missing.json");
+    delete (missing.labels as { en: Record<string, string> }).en.terms;
+    const token = at("print/token.json");
+    (token.labels as { en: Record<string, string> }).en.title = "Quote {customer}";
+    const letter = { ...at("print/letter.json"), page: "Letter" };
+    const asRecords = {
+      ...at("print/sample.json"),
+      schema: "print.sample@1",
+      purpose: "print-sample",
+    };
+    f.json("plugins/sales/content/print/extra.json", extra);
+    f.json("plugins/sales/content/print/missing.json", missing);
+    f.json("plugins/sales/content/print/token.json", token);
+    f.json("plugins/sales/content/print/letter.json", letter);
+    f.json("plugins/sales/content/print/sample.json", asRecords);
+    const found = await f.errors();
+    const has = (file: string, text: string) =>
+      found.some((error) => error.includes(file) && error.includes(text));
+    expect(has("extra.json", "print template has a missing or unexpected field")).toBe(true);
+    expect(has("missing.json", "print template labels are invalid")).toBe(true);
+    expect(has("token.json", "print template labels are invalid")).toBe(true);
+    expect(has("letter.json", "print template page is not A4")).toBe(true);
+    expect(has("sample.json", "print sample has a missing or unexpected field")).toBe(true);
+  });
+
+  it("refuses a sample whose line, language or purpose fails its schema", async () => {
+    const shipped = JSON.parse(
+      readFileSync(join(REPOSITORY, "plugins/vendite/content/print/sample-quote.json"), "utf8"),
+    ) as Record<string, unknown> & { lines: Record<string, unknown>[] };
+    const at = (path: string) => ({ ...structuredClone(shipped), path });
+    const negative = at("print/negative.json");
+    (negative.lines as Record<string, unknown>[])[0] = {
+      ...(negative.lines as Record<string, unknown>[])[0],
+      unit_minor: -1,
+    };
+    const french = { ...at("print/french.json"), language: "fr" };
+    const purpose = { ...at("print/purpose.json"), purpose: "print-template" };
+    f.json("plugins/sales/content/print/negative.json", negative);
+    f.json("plugins/sales/content/print/french.json", french);
+    f.json("plugins/sales/content/print/purpose.json", purpose);
+    const found = await f.errors();
+    const has = (file: string, text: string) =>
+      found.some((error) => error.includes(file) && error.includes(text));
+    expect(has("negative.json", "print sample lines are invalid")).toBe(true);
+    expect(has("french.json", "print sample language is invalid")).toBe(true);
+    expect(has("purpose.json", "content purpose does not match the schema")).toBe(true);
+  });
+});
+
+describe("the print renderer of the core keeps a permissive graph", () => {
+  function core(license: string, child?: string) {
+    f.json("packages/core/package.json", {
+      name: "@weft/core",
+      license: "AGPL-3.0-only",
+      dependencies: { pdfkit: "1.0.0" },
+    });
+    f.write("packages/core/src/index.ts", `${AGPL}export const core = 1;\n`);
+    f.lock.importers["packages/core"] = {
+      dependencies: { pdfkit: { specifier: "1.0.0", version: "1.0.0" } },
+    };
+    f.lock.packages["pdfkit@1.0.0"] = { resolution: { integrity: "sha512-p" } };
+    const dir = f.install("packages/core", "pdfkit", { name: "pdfkit", version: "1.0.0", license });
+    if (child === undefined) return;
+    f.lock.packages[`${child}@1.0.0`] = { resolution: { integrity: "sha512-c" } };
+    f.lock.snapshots["pdfkit@1.0.0"] = { dependencies: { [child]: "1.0.0" } };
+    f.json(`${dir}/../${child}/package.json`, {
+      name: child,
+      version: "1.0.0",
+      license: "GPL-3.0-only",
+    });
+    f.json(`${dir}/package.json`, {
+      name: "pdfkit",
+      version: "1.0.0",
+      license,
+      dependencies: { [child]: "1.0.0" },
+    });
+  }
+
+  it("names pdfkit of packages/core as a dependency that must stay permissive", () => {
+    expect(PERMISSIVE_DEPENDENCIES).toEqual([
+      { packagePath: "packages/core", dependency: "pdfkit" },
+    ]);
+  });
+
+  it("accepts an MIT renderer", async () => {
+    core("MIT");
+    expect(await f.errors()).toEqual([]);
+  });
+
+  it("refuses a copyleft renderer and a copyleft package below it", async () => {
+    core("GPL-3.0-only");
+    await f.expectError(
+      'packages/core -> pdfkit: dependency pdfkit@1.0.0 is licensed "GPL-3.0-only"',
+    );
+  });
+
+  it("refuses a copyleft package below an MIT renderer", async () => {
+    core("MIT", "fontlib");
+    await f.expectError(
+      'packages/core -> pdfkit -> fontlib: dependency fontlib@1.0.0 is licensed "GPL-3.0-only"',
+    );
   });
 });
 

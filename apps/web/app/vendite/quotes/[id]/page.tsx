@@ -5,7 +5,9 @@ import {
   listPriceLists,
   listPrices,
   listProducts,
+  listQuotePrints,
   listVariants,
+  type QuotePrint,
 } from "@weft/core";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
@@ -19,7 +21,7 @@ import { Room } from "../../../../ui/room";
 import { Submit } from "../../../../ui/submit";
 import { viewer } from "../../../contacts/read";
 import { HistorySection } from "../../../history/section";
-import { cancelQuoteAction, reviseQuoteAction } from "../actions";
+import { cancelQuoteAction, printQuoteAction, reviseQuoteAction } from "../actions";
 import { quoteDraftWhenReady } from "../available";
 import { QuoteLines, quoteLabel } from "../view";
 
@@ -31,6 +33,7 @@ const CODES = [
   "cancelled",
   "added",
   "removed",
+  "printed",
   "invalid",
   "denied",
   "sales_off",
@@ -109,6 +112,7 @@ export default async function QuoteEditorPage({
   const latest = revisions[revisions.length - 1];
   const prices = quote.canEdit && document.tax ? await priced(pool, companyId, person) : [];
   const history = await historyFor(person, "quote", quote.id, one(query?.historyAfter));
+  const prints = await listQuotePrints(pool, companyId, person, quote.id);
   const key: MessageKey | undefined = code ? `quotes.notice.${code}` : undefined;
   const bad =
     code === "tax_required" ||
@@ -175,6 +179,13 @@ export default async function QuoteEditorPage({
         kinds={kinds.filter((kind) => kind.itemRef === "text" || prices.length > 0)}
         prices={prices}
       />
+      <QuotePrints
+        t={t}
+        locale={locale}
+        quoteId={quote.id}
+        prints={prints}
+        printable={writable && quote.status !== "cancelled"}
+      />
       {quote.canEdit && writable ? (
         <div className="quote-actions">
           <form action={reviseQuoteAction}>
@@ -198,6 +209,61 @@ export default async function QuoteEditorPage({
         />
       ) : null}
     </Room>
+  );
+}
+
+/** The stored PDFs of this revision, each downloaded by a POST form. */
+function QuotePrints({
+  t,
+  locale,
+  quoteId,
+  prints,
+  printable,
+}: {
+  t: Awaited<ReturnType<typeof requestTranslator>>;
+  locale: string;
+  quoteId: string;
+  prints: readonly QuotePrint[];
+  printable: boolean;
+}) {
+  const when = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
+  const size = new Intl.NumberFormat(locale, { maximumFractionDigits: 0 });
+  return (
+    <section className="room__section" id="prints" data-quote-prints="">
+      <h2 className="room__heading">{t("quotes.print.heading")}</h2>
+      {printable ? (
+        <form action={printQuoteAction} className="quote-actions">
+          <input type="hidden" name="quote" value={quoteId} />
+          <Submit label={t("quotes.print.button")} />
+        </form>
+      ) : null}
+      {printable ? <p className="field__hint">{t("quotes.print.hint")}</p> : null}
+      {prints.length === 0 ? (
+        <p className="room__text">{t("quotes.print.empty")}</p>
+      ) : (
+        <ul className="quote-prints">
+          {prints.map((print) => (
+            <li key={print.id} data-quote-print={print.sha256}>
+              <span>
+                {t("quotes.print.item", {
+                  date: when.format(print.printedAt),
+                  language: t(`quotes.print.language.${print.language}`),
+                  size: `${size.format(Math.max(1, Math.round(print.byteSize / 1024)))} KB`,
+                })}
+              </span>
+              <form method="post" action="/vendite/quotes/print">
+                <input type="hidden" name="quote" value={quoteId} />
+                <input type="hidden" name="print" value={print.id} />
+                <button className="button" type="submit">
+                  <Icon name="file" size={15} />
+                  {t("quotes.print.download")}
+                </button>
+              </form>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 

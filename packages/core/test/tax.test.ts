@@ -194,8 +194,10 @@ it("no regime document lives outside the tax packs", () => {
         }
       }
       const ext = entry.includes(".") ? entry.slice(entry.lastIndexOf(".")) : "";
-      // A plan sentence may name the demo rate. A code literal may not.
-      if (codeExt.has(ext) && literal.test(text)) hits.push(`${rel}: rate literal`);
+      // A plan sentence may name the demo rate. A code literal may not. The
+      // version of a package in a manifest (pdfkit 0.21.0) is not a rate.
+      const code = entry === "package.json" ? text.replace(/"\d+\.\d+\.\d+"/g, '""') : text;
+      if (codeExt.has(ext) && literal.test(code)) hits.push(`${rel}: rate literal`);
     }
   };
   walk(root);

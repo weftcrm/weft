@@ -506,6 +506,7 @@ interface QuoteTax {
   rounding: "half_up";
   rule: QuoteRule;
   categories: { id: string; label: { en: string; it: string }; rate_bps: number }[];
+  legalNotes?: { en: string; it: string }[] | null;
 }
 
 interface StoredDocument {
@@ -601,6 +602,24 @@ function totals(doc: StoredDocument): QuoteDocument["totals"] {
   return { netMinor, vatMinor: payableMinor - netMinor, grossMinor, payableMinor, discountedRates };
 }
 
+/** The document weft.quote_document_for() returns, with its totals. */
+export function quoteDocumentOf(stored: unknown): QuoteDocument {
+  const doc = stored as StoredDocument;
+  const lines = doc.lines.map((row) => ({
+    id: row.id,
+    quoteId: row.quote_id,
+    position: row.line_position,
+    kind: row.kind,
+    priceId: row.price_id,
+    body: row.body,
+    quantity: row.quantity,
+    text: row.printable,
+    known: row.known,
+    money: row.money,
+  }));
+  return { lines, tax: doc.tax, discountBps: doc.discountBps, totals: totals(doc) };
+}
+
 export async function readQuoteDocument(
   pool: pg.Pool,
   companyId: string,
@@ -615,20 +634,7 @@ export async function readQuoteDocument(
         [quoteId],
       );
       const doc = result.rows[0]?.doc;
-      if (!doc) return null;
-      const lines = doc.lines.map((row) => ({
-        id: row.id,
-        quoteId: row.quote_id,
-        position: row.line_position,
-        kind: row.kind,
-        priceId: row.price_id,
-        body: row.body,
-        quantity: row.quantity,
-        text: row.printable,
-        known: row.known,
-        money: row.money,
-      }));
-      return { lines, tax: doc.tax, discountBps: doc.discountBps, totals: totals(doc) };
+      return doc ? quoteDocumentOf(doc) : null;
     });
   } catch (error) {
     if (typeof error === "object" && error !== null && "code" in error && error.code === "42501")

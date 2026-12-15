@@ -193,7 +193,9 @@ function specEntries(manifest: Manifest, field: string): [string, string][] {
 }
 
 /**
- * Verifies the dependency graph of an MIT package from pnpm-lock.yaml. The lockfile entry must
+ * Verifies the dependency graph of an MIT package from pnpm-lock.yaml. With `only`, verifies
+ * the graph of that one runtime dependency of any package the same way: an AGPL package uses
+ * it for a part that must stay permissive (the print renderer of S38). The lockfile entry must
  * match package.json. Every locked runtime package (dependencies, optional and peer, and all
  * their locked dependencies and optional variants, installed here or not) must have a
  * verifiable permissive licence: installed packages through the real installed link (whose
@@ -204,7 +206,11 @@ function specEntries(manifest: Manifest, field: string): [string, string][] {
  * workspace packages must be locked.
  * devDependencies are checked one level deep (they never ship).
  */
-export function checkMitPackageGraph(context: DependencyContext, packageDir: string): void {
+export function checkMitPackageGraph(
+  context: DependencyContext,
+  packageDir: string,
+  only?: string,
+): void {
   const top = rel(context, packageDir);
   const lockfile = context.lockfile;
   if (!lockfile) {
@@ -226,10 +232,22 @@ export function checkMitPackageGraph(context: DependencyContext, packageDir: str
       return;
     }
     const isTop = importerDir === packageDir;
-    const fields = isTop ? [...RUNTIME_FIELDS, "devDependencies" as const] : RUNTIME_FIELDS;
+    const fields =
+      isTop && only === undefined
+        ? [...RUNTIME_FIELDS, "devDependencies" as const]
+        : RUNTIME_FIELDS;
+    if (
+      isTop &&
+      only !== undefined &&
+      !specEntries(manifest, "dependencies").some(([n]) => n === only)
+    ) {
+      context.errors.push(`${via}: ${only} is not a runtime dependency of ${key}`);
+      return;
+    }
     const meta = (manifest.peerDependenciesMeta ?? {}) as Record<string, { optional?: boolean }>;
     for (const field of fields) {
       for (const [name, spec] of specEntries(manifest, field)) {
+        if (isTop && only !== undefined && name !== only) continue;
         const locked =
           importer[field]?.[name] ??
           (field === "peerDependencies"
@@ -261,6 +279,7 @@ export function checkMitPackageGraph(context: DependencyContext, packageDir: str
       }
     }
     for (const field of Object.keys(importer)) {
+      if (isTop && only !== undefined) break;
       for (const name of Object.keys(importer[field] ?? {})) {
         const declared = fields.some((f) => specEntries(manifest, f).some(([n]) => n === name));
         if (!declared && (isTop || field !== "devDependencies")) {

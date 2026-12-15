@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Quote actions (S35, S37). Adding a line can be undone while that line is
+// Quote actions (S35, S37, S38). Adding a line can be undone while that line is
 // still the one that was added on the current draft revision. Creating,
 // revising or cancelling a quote, registering a kind, changing the numbering
 // and removing a line cannot: numbers are never given back, and a removed
@@ -250,8 +250,80 @@ const NUMBERING_ACTION: ActionDef<{
   },
 };
 
+export const QUOTE_PRINTED = "core.quote.printed";
+export const QUOTE_PRINTED_REF = `${QUOTE_PRINTED}@1`;
+
+export interface QuotePrintInput {
+  readonly print: string;
+  readonly sha256: string;
+  readonly byteSize: number;
+  readonly language: "en" | "it";
+  readonly templateVersion: number;
+}
+
+// A print is a stored file of a read-only revision as it is now. Its row
+// names the bytes by their hash; the bytes reach the disk after the call.
+const QUOTE_PRINTED_ACTION: ActionDef<QuotePrintInput, string> = {
+  id: QUOTE_PRINTED,
+  version: 1,
+  target: "quote",
+  allow: {
+    system: [],
+    grant: { resource: "quote", operation: "read", fields: ["title", "lines"] },
+  },
+  undo: {
+    kind: "none",
+    reason: "A print is kept as it was made. Print the quote again after a change.",
+  },
+  content: KEEP,
+  statements: {
+    add_print: "select weft.quote_print_add($1, $2, $3, decode($4, 'hex'), $5, $6, $7) as previous",
+  },
+  async run(data, call) {
+    await requireSalesBarrier();
+    const written = await data.run<{ previous: string[] | null }>("add_print", [
+      call.callId,
+      call.target.id,
+      call.input.print,
+      call.input.sha256,
+      call.input.byteSize,
+      call.input.language,
+      call.input.templateVersion,
+    ]);
+    const previous = written.rows[0]?.previous ?? [];
+    return { output: previous[0] ?? "", content: { previous } };
+  },
+};
+
+export const PRINT_SETTINGS_CHANGED = "core.catalog.print_settings_changed";
+export const PRINT_SETTINGS_CHANGED_REF = `${PRINT_SETTINGS_CHANGED}@1`;
+
+const PRINT_SETTINGS_ACTION: ActionDef<{ terms: string; companyDetails: string }> = {
+  id: PRINT_SETTINGS_CHANGED,
+  version: 1,
+  target: "catalog",
+  allow: { system: [], grant: { resource: "catalog", operation: "update", fields: ["regime"] } },
+  undo: {
+    kind: "none",
+    reason: "Save the previous text again. Stored prints keep the text they were made with.",
+  },
+  content: KEEP,
+  statements: { change_print: "select weft.print_settings_change($1, $2, $3) as previous" },
+  async run(data, call) {
+    await requireSalesBarrier();
+    const result = await data.run<{ previous: string[] }>("change_print", [
+      call.callId,
+      call.input.terms,
+      call.input.companyDetails,
+    ]);
+    return { content: { previous: result.rows[0]?.previous ?? [] } };
+  },
+};
+
 export const QUOTE_ACTIONS = Object.freeze([
   NUMBERING_ACTION,
+  PRINT_SETTINGS_ACTION,
+  QUOTE_PRINTED_ACTION,
   QUOTE_RULE_ACTION,
   QUOTE_CANCELLED_ACTION,
   QUOTE_CREATED_ACTION,

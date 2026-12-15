@@ -1,0 +1,51 @@
+{
+  "schema": "print.sample@1",
+  "purpose": "print-sample",
+  "path": "print/sample-quote.json",
+  "template_id": "quote",
+  "language": "it",
+  "company": {
+    "name": "Bottega Esempio",
+    "details": "Via dei Mestieri 1, 00000 Città di Esempio\nPartita IVA 00000000000 (dato dimostrativo)"
+  },
+  "terms": "Validità dell'offerta: 30 giorni.\nConsegna in 4 settimane dalla conferma.\nPagamento: 30% all'ordine, saldo alla consegna.",
+  "contact": "Anna Bianchi",
+  "number": "PRV-2027/0001",
+  "revision": 2,
+  "date": "2027-03-15",
+  "title": "Sedie per la sala",
+  "rule": "before_tax",
+  "discount_bps": 500,
+  "legal_notes": [
+    {
+      "en": "Demo data. These figures are an example and not a tax classification.",
+      "it": "Dati dimostrativi. Questi importi sono un esempio e non una classificazione fiscale."
+    }
+  ],
+  "lines": [
+    {
+      "text": "Sedia in faggio, naturale",
+      "quantity": 2,
+      "unit_minor": 12000,
+      "vat_included": true,
+      "rate_bps": 2000,
+      "discount_bps": 0
+    },
+    {
+      "text": "Tavolo in rovere, 180 × 90 cm",
+      "quantity": 1,
+      "unit_minor": 64000,
+      "vat_included": false,
+      "rate_bps": 2000,
+      "discount_bps": 1000
+    },
+    {
+      "text": "Libro di istruzioni per la manutenzione",
+      "quantity": 1,
+      "unit_minor": 1500,
+      "vat_included": true,
+      "rate_bps": 700,
+      "discount_bps": 0
+    }
+  ]
+}

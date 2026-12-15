@@ -76,6 +76,15 @@ const STYLESHEET_BAN =
   "stylesheets are not allowed in MIT packages until S02 (the graphics slice), which may keep this ban";
 const DEPENDENCY_FIELDS = ["dependencies", "optionalDependencies", "peerDependencies"];
 const PERMITTED_DATA_LICENSES = ["Unicode-3.0"];
+/**
+ * Third-party packages that code under another licence uses for a part that must stay
+ * permissive: the dependency and its whole locked runtime graph pass the same checks as an MIT
+ * package's graph. The quote print renderer (S38) is pdfkit, MIT.
+ */
+export const PERMISSIVE_DEPENDENCIES: readonly {
+  readonly packagePath: string;
+  readonly dependency: string;
+}[] = [{ packagePath: "packages/core", dependency: "pdfkit" }];
 const MIT_COMPATIBLE_FILE_POLICY = new Set([
   ...MIT_COMPATIBLE_POLICY,
   "MIT AND Unicode-3.0",
@@ -509,6 +518,11 @@ export async function checkRepository(
     pending: [],
   };
   for (const dir of mitPackages) checkMitPackageGraph(context, realpathSync(dir));
+  for (const { packagePath, dependency } of PERMISSIVE_DEPENDENCIES) {
+    const dir = join(root, packagePath);
+    if (!existsSync(join(dir, "package.json"))) continue;
+    checkMitPackageGraph(context, realpathSync(dir), dependency);
+  }
   await runRegistryChecks(context);
 
   const mitRoots = [...ruleRoots].filter(([, { license }]) => license === "MIT").map(([r]) => r);

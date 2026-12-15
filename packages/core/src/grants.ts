@@ -34,7 +34,7 @@ export const CATALOG_GRANTS: readonly string[] = [
   "function weft.tax_regimes(): EXECUTE",
 ];
 
-/** Quote grants after 0043, 0044 and 0045 for weft_business. Earlier rollout tests exclude them. */
+/** Quote grants after 0043, 0044, 0045 and 0046 for weft_business. Earlier rollout tests exclude them. */
 export const QUOTE_GRANTS: readonly string[] = [
   "function weft.quote_line_add(p_call uuid, p_line uuid, p_quote uuid, p_kind text, p_price uuid, p_body text, p_quantity integer, p_category text, p_discount integer): EXECUTE",
   "function weft.quote_create(p_call uuid, p_id uuid, p_contact uuid, p_deal uuid, p_title text, p_discount integer): EXECUTE",
@@ -54,6 +54,15 @@ export const QUOTE_GRANTS: readonly string[] = [
   "function weft.document_key(p_text text): EXECUTE",
   "function weft.document_series_for(): EXECUTE",
   "function weft.document_series_change(p_call uuid, p_quote_prefix text, p_quote_template text, p_order_prefix text, p_order_template text): EXECUTE",
+  "function weft.print_settings_for(): EXECUTE",
+  "function weft.print_settings_change(p_call uuid, p_terms text, p_details text): EXECUTE",
+  "function weft.quote_print_source(p_quote uuid): EXECUTE",
+  "function weft.quote_print_add(p_call uuid, p_quote uuid, p_print uuid, p_sha256 bytea, p_byte_size bigint, p_language text, p_template_version integer): EXECUTE",
+  "function weft.quote_print_hold(p_print uuid): EXECUTE",
+  "function weft.quote_print_publish(p_print uuid): EXECUTE",
+  "function weft.quote_print_abandon(p_print uuid): EXECUTE",
+  "function weft.quote_prints_for(p_quote uuid): EXECUTE",
+  "function weft.quote_print_download(p_quote uuid, p_print uuid): EXECUTE",
 ];
 
 /** Grants 0042 adds for weft_business. Earlier rollout tests exclude them. */
