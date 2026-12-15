@@ -82,6 +82,23 @@ import { type ReleaseRoot, releaseRoot } from "./release-root";
 import { expectAt, expectNoPageErrors, pageErrors } from "./safe-expect";
 import { maskSecrets, nothingMasked, secretsInBrowser } from "./secrets";
 
+/** "rgb(r, g, b)" or "rgba(...)" to its channels. */
+const channels = (value: string): number[] =>
+  (/rgba?\(([^)]+)\)/.exec(value)?.[1] ?? "")
+    .split(/[\s,/]+/)
+    .filter(Boolean)
+    .map(Number);
+/** The WCAG contrast ratio of two opaque colours given as rgb(). */
+const contrast = (a: string, b: string): number => {
+  const lum = (c: number[]) =>
+    [0.2126, 0.7152, 0.0722].reduce((sum, weight, i) => {
+      const s = (c[i] ?? 0) / 255;
+      return sum + weight * (s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4);
+    }, 0);
+  const [x, y] = [lum(channels(a)), lum(channels(b))];
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+};
+
 const EMAIL = "marco@bottega-esempio.example";
 // Made for this run (CI makes it, masks it and searches the artefact for it).
 const PASSWORD = process.env.WEFT_BROWSER_PASSWORD || randomBytes(16).toString("hex");
@@ -1186,6 +1203,9 @@ test.describe("contacts in a real browser", () => {
       "href",
       anna,
     );
+    await expect(
+      page.getByRole("table").getByRole("link", { name: "anna@example.test" }),
+    ).toHaveAttribute("href", "mailto:anna@example.test");
     await page.keyboard.press("j");
     await expect(page.getByRole("link", { name: "Anna", exact: true })).toBeFocused();
     await page.keyboard.press("Space");
@@ -1195,6 +1215,7 @@ test.describe("contacts in a real browser", () => {
       "href",
       "mailto:anna@example.test",
     );
+    await expect(page.locator("tr[data-preview]")).toHaveCount(1);
     await expectAccessible(page, "a preview in the scoped contact list");
     await page.keyboard.press("Escape");
     await expect(page.getByRole("link", { name: "Anna", exact: true })).toBeFocused();
@@ -1428,6 +1449,13 @@ test.describe("contacts in a real browser", () => {
     await expect(
       page.locator(".contact-feed").getByText("Ha chiesto un preventivo."),
     ).toBeVisible();
+    const toggleDetails = page.locator('button[aria-controls="contact-fields"]');
+    await expect(page.locator("#contact-fields")).toBeHidden();
+    await toggleDetails.press("Enter");
+    await expect(page.locator("#contact-fields")).toBeVisible();
+    await toggleDetails.press("Space");
+    await expect(page.locator("#contact-fields")).toBeHidden();
+    await expect(toggleDetails).toBeFocused();
     await expectAccessible(page, "contact overview on a phone");
     const feed = page.locator(".contact-feed");
     await feed.getByRole("button", { name: "Email" }).click();
@@ -1459,6 +1487,7 @@ test.describe("contacts in a real browser", () => {
       has: page.getByRole("link", { name: "Anna", exact: true }),
     });
     await expect(card).not.toHaveCSS("display", "flex");
+    await expect(card.getByRole("link", { name: "anna@example.test" })).toHaveCount(0);
     await expect(card.locator(".contacts-table__summary")).toHaveText("Milano · anna@example.test");
     await card.getByRole("button", { name: "Anteprima · Anna" }).click();
     const peek = page.getByRole("dialog", { name: "Anna" });
@@ -1621,6 +1650,9 @@ test.describe("contacts in a real browser", () => {
       );
       await page.goto(lucaAnna);
       const duplicates = page.locator("#duplicates");
+      await page.getByRole("link", { name: "Verifica possibili doppioni" }).press("Enter");
+      await expect(duplicates).toBeFocused();
+      await expectAccessible(page, "visible duplicate suggestions");
       await duplicates.getByRole("link", { name: "Anna (Milano, assegnato a Giulia)" }).click();
       await expectAt(page, new RegExp(`${CONTACT_PAGE.source}$`));
       const giuliaAnna = new URL(page.url()).pathname;
@@ -2903,23 +2935,6 @@ test.describe("appearance in a real browser", () => {
       await luca.close();
     }
   });
-
-  /** "rgb(r, g, b)" or "rgba(...)" to its channels. */
-  const channels = (value: string): number[] =>
-    (/rgba?\(([^)]+)\)/.exec(value)?.[1] ?? "")
-      .split(/[\s,/]+/)
-      .filter(Boolean)
-      .map(Number);
-  /** The WCAG contrast ratio of two opaque colours given as rgb(). */
-  const contrast = (a: string, b: string): number => {
-    const lum = (c: number[]) =>
-      [0.2126, 0.7152, 0.0722].reduce((sum, weight, i) => {
-        const s = (c[i] ?? 0) / 255;
-        return sum + weight * (s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4);
-      }, 0);
-    const [x, y] = [lum(channels(a)), lum(channels(b))];
-    return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
-  };
 
   test("an open session takes a theme applied meanwhile at its next click in the menu", async ({
     browser,
@@ -4663,5 +4678,78 @@ test("refuses Giulia's quote changes once the barrier report is stale, and keeps
     await context.close();
     await stopApp(app);
     await release.remove();
+  }
+});
+
+test("keeps the last contact on a full page reachable during multiple selection", async ({
+  browser,
+  baseURL,
+}) => {
+  test.setTimeout(180_000);
+  const context = await ownerContext(browser, baseURL);
+  try {
+    const page = await context.newPage();
+    const errors = pageErrors(page);
+    for (let i = 1; i <= 15; i++) {
+      const suffix = String(i).padStart(2, "0");
+      await page.goto("/contacts/new");
+      await page.getByLabel("Sede").selectOption({ label: "Milano" });
+      await page.getByLabel("Nome", { exact: true }).fill(`Vetrina ${suffix}`);
+      await page.getByLabel("Email").fill(`vetrina${suffix}@example.test`);
+      await page.getByRole("button", { name: "Aggiungi il contatto" }).click();
+      await expectAt(page, new RegExp(`${CONTACT_PAGE.source}\\?done=created$`));
+    }
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto("/contacts?q=Vetrina");
+    const rows = page.locator("tbody tr.list__item");
+    await expect(rows).toHaveCount(15);
+    await rows.nth(1).getByRole("checkbox").check();
+    await rows.nth(2).getByRole("checkbox").press("x");
+    await expect(rows.nth(2).getByRole("checkbox")).toBeChecked();
+    const bar = page.locator(".contacts__bulk");
+    const last = rows.last();
+    await expect(last).toContainText("Vetrina 15");
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme });
+      const selection = await rows.nth(1).evaluate((row) => {
+        const first = row.querySelector("td");
+        const box = row.querySelector("input");
+        if (!first || !box) throw new Error("Missing row selection control");
+        return {
+          stripe: getComputedStyle(first).boxShadow,
+          fill: getComputedStyle(box).backgroundColor,
+          check: getComputedStyle(box).color,
+          row: getComputedStyle(row).backgroundColor,
+        };
+      });
+      expect(selection.stripe).toContain("inset");
+      expect(contrast(selection.fill, selection.row)).toBeGreaterThanOrEqual(3);
+      expect(contrast(selection.check, selection.fill)).toBeGreaterThanOrEqual(3);
+      await expect(bar).toBeInViewport({ ratio: 1 });
+      await expect(last).toBeInViewport({ ratio: 1 });
+      expect(
+        await last.evaluate((row) => {
+          const actions = document.querySelector(".contacts__bulk");
+          return (
+            !!actions && row.getBoundingClientRect().bottom <= actions.getBoundingClientRect().top
+          );
+        }),
+      ).toBe(true);
+      // A trial click checks the real hit target without opening an email app.
+      await last.locator('a[href^="mailto:"]').click({ trial: true });
+    }
+    await page.setViewportSize({ width: 1024, height: 600 });
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    await expect(last).toBeInViewport({ ratio: 1 });
+    await last.locator('a[href^="mailto:"]').click({ trial: true });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    await expect(bar).toBeInViewport({ ratio: 1 });
+    await last.getByRole("checkbox").check();
+    await expect(last.getByRole("checkbox")).toBeChecked();
+    await expectAccessible(page, "multiple selection on a phone");
+    expectNoPageErrors(errors);
+  } finally {
+    await context.close();
   }
 });
