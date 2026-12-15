@@ -609,8 +609,14 @@ function Duplicates({
     duplicates.seen.length === 0 && duplicates.elsewhere === null && !duplicates.limited;
   if (empty && merges.length === 0 && notice === undefined && error === undefined) return null;
   return (
-    <section className="room__section" id="duplicates" aria-labelledby="contact-duplicates">
+    <section
+      className="room__section"
+      id="duplicates"
+      tabIndex={-1}
+      aria-labelledby="contact-duplicates"
+    >
       <h2 className="room__heading" id="contact-duplicates">
+        <Icon name="users" />
         {t("contacts.duplicates")}
       </h2>
       {notice === undefined ? null : (
@@ -621,6 +627,9 @@ function Duplicates({
       <FormError
         text={error === undefined ? undefined : t(`contacts.error.${error}`, CONTACT_LIMITS)}
       />
+      {duplicates.seen.some((seen) => seen.canMerge) ? (
+        <p className="room__text">{t("contacts.duplicates.merge.hint")}</p>
+      ) : null}
       {duplicates.seen.length === 0 ? null : (
         <ul className="duplicates__list" data-testid="contact-duplicates">
           {duplicates.seen.map((seen) => (
@@ -631,6 +640,7 @@ function Duplicates({
                   <input type="hidden" name="contact" value={contactId} />
                   <input type="hidden" name="absorbed" value={seen.id} />
                   <button type="submit" className="button">
+                    <Icon name="link" size={15} />
                     {t("contacts.duplicates.merge")}
                   </button>
                 </form>
@@ -639,9 +649,6 @@ function Duplicates({
           ))}
         </ul>
       )}
-      {duplicates.seen.some((seen) => seen.canMerge) ? (
-        <p className="room__text">{t("contacts.duplicates.merge.hint")}</p>
-      ) : null}
       {duplicates.elsewhere === null ? null : (
         <p className="room__text" data-testid="contact-duplicate-hidden">
           {hiddenDuplicateLine(t, duplicates.elsewhere, ownSites)}
@@ -678,6 +685,7 @@ function Duplicates({
                     <input type="hidden" name="contact" value={contactId} />
                     <input type="hidden" name="absorbed" value={merge.absorbedId} />
                     <button type="submit" className="button">
+                      <Icon name="undo" size={15} />
                       {t("contacts.merges.undo")}
                     </button>
                   </form>
@@ -817,6 +825,13 @@ export default async function ContactPage({
                 canEditPhone={editable}
                 answer={query.phoneAnswer}
               />
+              {duplicates && duplicates.duplicates.seen.length > 0 ? (
+                <a className="duplicates-jump" href="#duplicates">
+                  <Icon name="users" size={15} />
+                  {t("contacts.duplicates.review")}
+                  <Icon name="chevron-down" size={15} />
+                </a>
+              ) : null}
               {firstRelations ? <RelatedContacts t={t} view={firstRelations} /> : null}
               {customFields ? (
                 <ContactCustomFields

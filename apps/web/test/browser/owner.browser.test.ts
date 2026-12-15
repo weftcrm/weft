@@ -1186,6 +1186,9 @@ test.describe("contacts in a real browser", () => {
       "href",
       anna,
     );
+    await expect(
+      page.getByRole("table").getByRole("link", { name: "anna@example.test" }),
+    ).toHaveAttribute("href", "mailto:anna@example.test");
     await page.keyboard.press("j");
     await expect(page.getByRole("link", { name: "Anna", exact: true })).toBeFocused();
     await page.keyboard.press("Space");
@@ -1195,6 +1198,7 @@ test.describe("contacts in a real browser", () => {
       "href",
       "mailto:anna@example.test",
     );
+    await expect(page.locator("tr[data-preview]")).toHaveCount(1);
     await expectAccessible(page, "a preview in the scoped contact list");
     await page.keyboard.press("Escape");
     await expect(page.getByRole("link", { name: "Anna", exact: true })).toBeFocused();
@@ -1428,6 +1432,13 @@ test.describe("contacts in a real browser", () => {
     await expect(
       page.locator(".contact-feed").getByText("Ha chiesto un preventivo."),
     ).toBeVisible();
+    const toggleDetails = page.locator('button[aria-controls="contact-fields"]');
+    await expect(page.locator("#contact-fields")).toBeHidden();
+    await toggleDetails.press("Enter");
+    await expect(page.locator("#contact-fields")).toBeVisible();
+    await toggleDetails.press("Space");
+    await expect(page.locator("#contact-fields")).toBeHidden();
+    await expect(toggleDetails).toBeFocused();
     await expectAccessible(page, "contact overview on a phone");
     const feed = page.locator(".contact-feed");
     await feed.getByRole("button", { name: "Email" }).click();
@@ -1459,6 +1470,7 @@ test.describe("contacts in a real browser", () => {
       has: page.getByRole("link", { name: "Anna", exact: true }),
     });
     await expect(card).not.toHaveCSS("display", "flex");
+    await expect(card.getByRole("link", { name: "anna@example.test" })).toHaveCount(0);
     await expect(card.locator(".contacts-table__summary")).toHaveText("Milano · anna@example.test");
     await card.getByRole("button", { name: "Anteprima · Anna" }).click();
     const peek = page.getByRole("dialog", { name: "Anna" });
@@ -1621,6 +1633,9 @@ test.describe("contacts in a real browser", () => {
       );
       await page.goto(lucaAnna);
       const duplicates = page.locator("#duplicates");
+      await page.getByRole("link", { name: "Verifica possibili doppioni" }).press("Enter");
+      await expect(duplicates).toBeFocused();
+      await expectAccessible(page, "visible duplicate suggestions");
       await duplicates.getByRole("link", { name: "Anna (Milano, assegnato a Giulia)" }).click();
       await expectAt(page, new RegExp(`${CONTACT_PAGE.source}$`));
       const giuliaAnna = new URL(page.url()).pathname;
