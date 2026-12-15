@@ -1,0 +1,21 @@
+---
+title: Acceptance checklist
+description: Review a sale across two sites on the test server and record the maintainer’s approval.
+---
+
+# Acceptance checklist
+
+On the test server, sign in as the owner. Open **Settings**, then **Acceptance checklist** under **Company**. In Italian, select **Collaudo delle vendite**. Only the owner can open or save this page.
+
+Use separate browser profiles for Marco, Giulia and Luca. Bottega Esempio and everyone in this example are fictional. Use a test document for the signature.
+
+1. Sign in as Marco with email, password and an authenticator code.
+2. In [Team](/docs/team/sites-roles-permissions), create Milano and Torino. Give Giulia the Sales role in Milano and Luca the Sales role in Torino. Choose a verified tax regime and prepare two [products](/docs/sales/products) with variants on a [price list](/docs/sales/price-lists).
+3. As Giulia, add Anna Bianchi as a contact in Milano. Choose Website as the source.
+4. Open a deal for Anna. On her Quotes tab, choose that deal. Add both products from the price list and apply a discount.
+5. [Print the quote](/docs/sales/print). As Giulia, attach the signed sheet and mark the quote accepted.
+6. Choose **Create order**. Compare the totals, check the deal is won and check Anna’s status is Customer.
+7. As Luca, search for Anna and try opening her contact, quote and order directly. Check that the sale is hidden. As Marco, check all records and download the signed sheet.
+8. As Marco, disable [Sales](/docs/team/plugins). Read the quote and download its saved PDF. Open the order and print its view. Enable Sales again and check that editing is available.
+
+Tick each step you have verified and choose **Save checklist**. You can save partial progress. Saving all eight checks records approval. Clear a check and save again to reopen the review. The audit records the owner and the previous and new selections for each change. Automated tests use their own installation and cannot approve the test server.

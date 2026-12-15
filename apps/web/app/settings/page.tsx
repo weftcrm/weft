@@ -280,6 +280,12 @@ export default async function SettingsPage({
       icon: "lock",
     });
   const company: SettingsLink[] = [];
+  if (overview)
+    company.push({
+      href: "/settings/acceptance",
+      label: t("acceptance.title"),
+      icon: "check-circle",
+    });
   if (person && (await catalogTaxReadiness(person)) !== "denied")
     company.push({ href: "/vendite/tax", label: t("catalog.tax.title"), icon: "tag" });
   if (person && (await numberingReadable(person)))

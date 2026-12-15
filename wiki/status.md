@@ -1,8 +1,8 @@
 # Status
 
-As of 2026-12-15, S41 is the latest slice. The work is split into slices, numbered S01 onwards. The current goal is the core plus a minimal Sales plugin.
+As of 2026-12-16, S42 is the latest slice. The work is split into slices, numbered S01 onwards. The current goal is the core plus a minimal Sales plugin.
 
-## On `main`
+## Phase 3 slices
 
 - **S01, database foundation:** [`packages/core`](../packages/core/README.md) with roles, migrations, companies and sites, row-level security, and the `/stato` status page.
 - **S02, app shell and i18n:** menu, empty Contacts and Agenda pages, the language choice in Settings, English and Italian, and the first [building blocks](../packages/plugin-ui/README.md).
@@ -54,6 +54,8 @@ As of 2026-12-15, S41 is the latest slice. The work is split into slices, number
 
 - **S41, Sales replacement** adds [0049](../packages/core/migrations/0049_sales_bindings.sql). Owners select Sales providers in [Plugins](../docs/site/content/docs/team/plugins.mdx). Disabling a provider suspends its dependants. Saved records remain readable and printable.
 
+- **S42, end-to-end acceptance** adds [0050](../packages/core/migrations/0050_acceptance.sql), the [owner checklist](../docs/site/content/docs/team/acceptance.mdx) and a required [Playwright sale](../apps/web/test/browser/owner.browser.test.ts) on a fresh install with two sites and five ready roles. CI runs it on PostgreSQL 19 and 18. The project maintainer must separately approve all eight steps on the test server.
+
 ## Contacts interface
 
 The [contact directory](../docs/site/content/docs/crm/contacts.mdx) shows saved views with counts, removable filters and page controls. Select rows to change a status after confirmation. The contact page opens on Overview with upcoming work, a composer, a timeline, details and relations. Activities, Notes, Files, Relations, Deals, Quotes and History have separate panels. Deals is shown when the person can read deals. The phone layout keeps the main actions and channels near the top. [Migration 0041](../packages/core/migrations/0041_contact_directory.sql) computes counts and adjacent contacts within the signed-in person's scope.
@@ -62,8 +64,6 @@ The UI refresh foundation is on `main` (pull request 61): a side menu that follo
 
 ## Next
 
-Planned, not on `main`, roughly in this order:
-
-- **S42:** end-to-end acceptance test.
+After phase 3, the [plan](../docs/piano-cuore.md) starts with the MCP server for external assistants.
 
 Update this page in the pull request that merges a slice. Back to the [Overview](./overview.md).

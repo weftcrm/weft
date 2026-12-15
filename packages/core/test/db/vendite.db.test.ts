@@ -392,7 +392,8 @@ it("restores only consumers suspended by automatic barrier shutdown and audits r
     );
     const reader = "com.example.review";
     const manual = "com.example.manual";
-    for (const name of [reader, manual]) {
+    const optedOut = "com.example.optout";
+    for (const name of [reader, manual, optedOut]) {
       expect(await installPlugin(business, id, person, review.replace(reader, name))).toEqual({
         answer: "installed",
       });
@@ -403,10 +404,14 @@ it("restores only consumers suspended by automatic barrier shutdown and audits r
     vi.mocked(gate.targetBarrierStatus).mockResolvedValue("barrier_report_stale");
     await ensureVendite(business, id, person);
     expect(await state(reader)).toBe("disabled");
+    expect(await changePlugin(business, id, person, "disable", optedOut)).toEqual({
+      answer: "unchanged",
+    });
     vi.mocked(gate.targetBarrierStatus).mockResolvedValue("barrier_ready");
     await ensureVendite(business, id, person);
     expect(await state(reader)).toBe("enabled");
     expect(await state(manual)).toBe("disabled");
+    expect(await state(optedOut)).toBe("disabled");
     const audit = await admin.query(
       "select f.action_id from weft.audit_facts f join weft.plugins p on p.id=f.target_id where f.company_id=$1 and p.plugin_id=$2 and f.outcome='succeeded' order by f.occurred_at",
       [id, reader],
@@ -416,6 +421,26 @@ it("restores only consumers suspended by automatic barrier shutdown and audits r
       "core.plugin.suspended",
       "core.plugin.enabled",
     ]);
+    vi.mocked(gate.targetBarrierStatus).mockResolvedValue("barrier_report_stale");
+    await ensureVendite(business, id, person);
+    vi.mocked(gate.targetBarrierStatus).mockResolvedValue("barrier_ready");
+    expect(await changePlugin(business, id, person, "enable", VENDITE_ID)).toEqual({
+      answer: "enabled",
+    });
+    expect(
+      (
+        await admin.query(
+          "select sales_resume from weft.plugins where company_id=$1 and plugin_id=$2",
+          [id, reader],
+        )
+      ).rows[0].sales_resume,
+    ).toBeNull();
+    vi.mocked(gate.targetBarrierStatus).mockResolvedValue("barrier_report_stale");
+    await ensureVendite(business, id, person);
+    vi.mocked(gate.targetBarrierStatus).mockResolvedValue("barrier_ready");
+    await ensureVendite(business, id, person);
+    expect(await state(reader)).toBe("disabled");
+    await changePlugin(business, id, person, "enable", reader);
     await venditeUserDisable(business, id, person);
     await changePlugin(business, id, person, "enable", VENDITE_ID);
     await ensureVendite(business, id, person);
@@ -438,5 +463,43 @@ it("restores only consumers suspended by automatic barrier shutdown and audits r
     ).toBe("plugin_integrity");
   } finally {
     vi.restoreAllMocks();
+  }
+});
+
+it("leaves a suspended consumer off after Sales is removed, restored and recovered again", async () => {
+  const barrier = vi.spyOn(gate, "targetBarrierStatus").mockResolvedValue("barrier_ready");
+  try {
+    const { id, person } = await freshOwner("Marco", "marco@restore.example", "Bottega Esempio");
+    await ensureVendite(business, id, person);
+    const review = await readFile(
+      new URL("../fixtures/quote-review.manifest.json", import.meta.url),
+      "utf8",
+    );
+    expect(await installPlugin(business, id, person, review)).toEqual({ answer: "installed" });
+    const reader = async () =>
+      (
+        await admin.query(
+          "select state,sales_resume from weft.plugins where company_id=$1 and plugin_id='com.example.review'",
+          [id],
+        )
+      ).rows[0];
+    barrier.mockResolvedValue("barrier_report_stale");
+    await ensureVendite(business, id, person);
+    expect(await reader()).toEqual({ state: "disabled", sales_resume: expect.any(String) });
+    expect(await changePlugin(business, id, person, "uninstall", VENDITE_ID)).toEqual({
+      answer: "uninstalled",
+    });
+    barrier.mockResolvedValue("barrier_ready");
+    expect(await installOfficialPlugin(business, id, person, VENDITE_ID)).toEqual({
+      answer: "restored",
+    });
+    expect(await reader()).toEqual({ state: "disabled", sales_resume: null });
+    barrier.mockResolvedValue("barrier_report_stale");
+    await ensureVendite(business, id, person);
+    barrier.mockResolvedValue("barrier_ready");
+    expect(await ensureVendite(business, id, person)).toEqual({ answer: "enabled", menu: true });
+    expect(await reader()).toEqual({ state: "disabled", sales_resume: null });
+  } finally {
+    barrier.mockRestore();
   }
 });

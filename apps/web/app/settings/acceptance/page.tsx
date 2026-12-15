@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { acceptanceChecklist } from "@weft/core";
+import { headers } from "next/headers";
+import { notFound, redirect } from "next/navigation";
+import { requestTranslator } from "../../../i18n/request";
+import { isOwner } from "../../../lib/auth";
+import { instanceCompanyId } from "../../../lib/company";
+import { businessPool } from "../../../lib/database";
+import { refuseRestricted, requirePerson } from "../../../lib/visitor";
+import { Icon } from "../../../ui/icon";
+import { Room } from "../../../ui/room";
+import { Submit } from "../../../ui/submit";
+
+const steps = [1, 2, 3, 4, 5, 6, 7, 8] as const;
+
+export async function generateMetadata() {
+  const t = await requestTranslator();
+  return { title: `${t("acceptance.title")} · Weft` };
+}
+
+async function checklist(value?: string) {
+  const request = await headers();
+  await refuseRestricted(request);
+  const person = await requirePerson(request);
+  const company = instanceCompanyId();
+  const pool = businessPool();
+  if (!company || !pool || !(await isOwner(person))) notFound();
+  const state = await acceptanceChecklist(pool, company, person, value);
+  if (state === null) notFound();
+  return state;
+}
+
+async function save(form: FormData) {
+  "use server";
+  await checklist(steps.map((step) => (form.has(String(step)) ? "1" : "0")).join(""));
+  redirect("/settings/acceptance?saved=1");
+}
+
+export default async function AcceptancePage({
+  searchParams,
+}: {
+  searchParams: Promise<{ saved?: string }>;
+}) {
+  const t = await requestTranslator();
+  const state = await checklist();
+  const complete = state === "11111111";
+  return (
+    <Room
+      variant="editor"
+      title={t("acceptance.title")}
+      intro={t("acceptance.intro")}
+      before={
+        <a className="back" href="/settings">
+          <Icon name="arrow-left" size={15} />
+          {t("settings.title")}
+        </a>
+      }
+    >
+      <section className="room__section">
+        <form className="form" action={save}>
+          <fieldset className="choices acceptance" key={state}>
+            <legend className="field__label">{t("acceptance.company")}</legend>
+            {steps.map((step) => (
+              <label className="choices__option" key={step}>
+                <input
+                  type="checkbox"
+                  name={String(step)}
+                  defaultChecked={state[step - 1] === "1"}
+                />
+                {t(`acceptance.step.${step}`)}
+              </label>
+            ))}
+          </fieldset>
+          {complete || (await searchParams).saved === "1" ? (
+            <p className="form__notice" role="status">
+              {t(complete ? "acceptance.approved" : "acceptance.saved")}
+            </p>
+          ) : null}
+          <Submit label={t("acceptance.save")} primary />
+        </form>
+      </section>
+    </Room>
+  );
+}

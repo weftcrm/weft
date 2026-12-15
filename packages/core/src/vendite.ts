@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { isDeepStrictEqual } from "node:util";
 import type pg from "pg";
 import type { PersonActor } from "./actions.ts";
 import { asViewer } from "./contacts.ts";
@@ -6,13 +7,7 @@ import { copyOfficialPlugin, INTEGRITY_REFUSAL, officialPlugin } from "./plugin-
 import { RunnerError } from "./plugin-runner/errors.ts";
 import * as gate from "./plugin-runner/gate.ts";
 import * as runner from "./plugin-runner/index.ts";
-import {
-  changePlugin,
-  listPlugins,
-  type PluginAnswer,
-  pluginDeclarations,
-  pluginSlot,
-} from "./plugins.ts";
+import { listPlugins, type PluginAnswer, pluginDeclarations, pluginSlot } from "./plugins.ts";
 import { repositoryRoot } from "./repository-root.ts";
 
 export const VENDITE_ID = "com.weft.vendite";
@@ -198,20 +193,53 @@ export async function ensureVendite(
       };
     });
     if (settled.answer === "needs_enable") {
-      const enabled = await changePlugin(pool, companyId, actor, "enable", VENDITE_ID);
-      if (enabled.answer === "enabled" || enabled.answer === "unchanged") {
-        await asViewer(pool, companyId, actor, async (client) => {
-          const saved = await writeGate(client, "ready");
-          if (saved !== "saved" && saved !== "missing") {
-            throw new Error("vendite settings were not saved");
+      // Check the installed release under the team lock, then enable and
+      // consume the outage marker atomically. A manual enable never sets this flag.
+      // Hash the files before taking the team lock. Compare the verified card
+      // with the current installation and recheck the outage marker under lock.
+      const verified = await copyOfficialPlugin(official);
+      const readiness = await gate.targetBarrierStatus(repositoryRoot());
+      const enabled = await asViewer(
+        pool,
+        companyId,
+        actor,
+        async (client): Promise<PluginAnswer> => {
+          const {
+            rows: [candidate],
+          } = await client.query("select * from weft.plugin_integrity_candidate($1)", [VENDITE_ID]);
+          if (!candidate?.allowed) return "denied";
+          const marker = await gateOn(client);
+          if (!marker || !barrierCode(marker)) return "unchanged";
+          if (verified.answer !== "verified") {
+            if (verified.answer === INTEGRITY_REFUSAL)
+              await client.query("select weft.plugin_integrity_refuse($1,$2,true)", [
+                VENDITE_ID,
+                official.publisher,
+              ]);
+            return verified.answer;
           }
-        });
-        return {
-          answer: enabled.answer === "enabled" ? "enabled" : "unchanged",
-          menu: true,
-        };
-      }
-      return { answer: enabled.answer, menu: false };
+          if (!isDeepStrictEqual(candidate.manifest, verified.manifest)) return "release_mismatch";
+          if (readiness !== "barrier_ready") return "denied";
+          await client.query("select pg_catalog.set_config('weft.sales_auto_enable','yes',true)");
+          const result = await client.query<{ answer: PluginAnswer }>(
+            "select weft.plugin_change('enable',$1) as answer",
+            [VENDITE_ID],
+          );
+          const answer = result.rows[0]?.answer ?? "missing";
+          if (answer === "enabled" && (await writeGate(client, "ready")) !== "saved")
+            throw new Error("vendite settings were not saved");
+          return answer;
+        },
+      );
+      return {
+        answer: enabled,
+        menu:
+          enabled === "enabled" ||
+          (enabled === "unchanged" &&
+            (await listPlugins(pool, companyId, actor))?.some(
+              (p) => p.plugin_id === VENDITE_ID && p.state === "enabled",
+            ) === true),
+      };
     }
     const menu = venditeMenuVisible(settled.state, barrier);
     return {

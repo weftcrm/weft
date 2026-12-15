@@ -1159,6 +1159,24 @@ input[type="radio"] {
   gap: 6px;
 }
 
+.acceptance {
+  display: grid;
+  gap: 0;
+  min-width: 0;
+}
+
+.acceptance .choices__option {
+  align-items: baseline;
+  padding-block: var(--space-3);
+  border-bottom: 1px solid var(--line-default);
+  cursor: pointer;
+}
+
+.acceptance input {
+  flex: none;
+  accent-color: var(--accent-default);
+}
+
 /* Contacts (S14): the filters of the list, the page of a contact, its notes, and the place plugins fill. */
 
 .contacts__pages {
