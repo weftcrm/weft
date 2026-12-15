@@ -24,6 +24,7 @@ const CODES = [
   "denied",
   "sales_off",
   "tax_required",
+  "number_taken",
   "unavailable",
 ] as const;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -92,6 +93,7 @@ export default async function QuotesPage({
   const key: MessageKey | undefined = code ? `quotes.notice.${code}` : undefined;
   const bad =
     code === "tax_required" ||
+    code === "number_taken" ||
     code === "invalid" ||
     code === "denied" ||
     code === "sales_off" ||

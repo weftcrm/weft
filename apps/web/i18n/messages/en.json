@@ -170,6 +170,7 @@
   "quotes.notice.invalid": "That quote change is not valid.",
   "quotes.notice.denied": "You cannot change that quote.",
   "quotes.notice.unavailable": "Quotes are not available.",
+  "quotes.notice.number_taken": "The next quote number was already given in this company, so no quote was created. Ask the owner to change the quote format.",
   "quotes.notice.tax_required": "Ask the owner to select an enabled, verified tax regime before creating a quote.",
   "quotes.notice.sales_off": "Sales is off, so that quote was not changed.",
   "quotes.readOnly": "Sales is off. Quotes stay readable, and they cannot be changed until Sales is on again.",
@@ -1145,5 +1146,6 @@
   "numbering.notice.template_invalid": "That format has an unknown code or is too long.",
   "numbering.notice.template_prefix": "A format contains the prefix code exactly once.",
   "numbering.notice.template_seq": "A format contains exactly one number code.",
-  "numbering.notice.template_year": "A format contains the year code."
+  "numbering.notice.template_year": "A format contains the year code.",
+  "numbering.notice.number_repeat": "This format would repeat a number this company already gave, or a number of the other series. Choose a different prefix or format."
 }

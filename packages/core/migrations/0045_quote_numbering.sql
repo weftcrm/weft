@@ -8,6 +8,41 @@
 -- number. The previous revision keeps its snapshot, lines and totals and no
 -- longer changes. Orders arrive in S40: their series is configured and
 -- validated now, and nothing allocates from it yet.
+--
+-- A displayed number is unique in its company across both series and every
+-- format a series ever had: document_numbers reserves the key of each number
+-- given, in the same transaction, and every revision of a quote shares the
+-- reservation of its first revision (its lineage).
+
+-- Whitespace as a JavaScript \s and String.prototype.trim() see it, the
+-- nonbreaking and ideographic spaces included. documentTrim() of @weft/core
+-- uses the same set.
+create function weft.document_trim(p_text text) returns text
+  language sql immutable strict set search_path = ''
+  as $$
+    select pg_catalog.regexp_replace(
+      p_text,
+      '^[\u0009-\u000d    -     　﻿]+|[\u0009-\u000d    -     　﻿]+$',
+      '', 'g'
+    )
+  $$;
+revoke all on function weft.document_trim(text) from public;
+
+-- The key two prefixes or two numbers are compared by: the compatibility
+-- composition (NFKC), without any whitespace, each character in lowercase by
+-- the simple mapping of Unicode (the builtin collation pg_c_utf8, the same
+-- on every server). " prv " with nonbreaking spaces, "PRV" and a fullwidth
+-- "ＰＲＶ" give "prv". documentKey() of @weft/core makes the same.
+create function weft.document_key(p_text text) returns text
+  language sql immutable strict set search_path = ''
+  as $$
+    select pg_catalog.lower(
+      pg_catalog.regexp_replace(
+        pg_catalog.normalize(p_text, 'NFKC'), '[\u0009-\u000d    -     　﻿]+', '', 'g'
+      ) collate pg_catalog.pg_c_utf8
+    )
+  $$;
+revoke all on function weft.document_key(text) from public;
 
 -- Tokens: {prefix} once, {seq} or {seq:N} (N from 1 to 9) once, {year} at
 -- least once, and literal text without braces or controls. A number longer
@@ -25,12 +60,14 @@ create function weft.document_template_valid(p_template text) returns boolean
   $$;
 revoke all on function weft.document_template_valid(text) from public;
 
--- Stored trimmed. Compared with the other series after trimming and ignoring case.
+-- Stored trimmed of every whitespace. Compared with the other series by
+-- document_key().
 create function weft.document_prefix_valid(p_prefix text) returns boolean
   language sql immutable set search_path = ''
   as $$
     select p_prefix is not null
-       and pg_catalog.char_length(pg_catalog.btrim(p_prefix)) between 1 and 16
+       and pg_catalog.char_length(weft.document_trim(p_prefix)) between 1 and 16
+       and weft.document_key(p_prefix) <> ''
        and p_prefix !~ '[[:cntrl:]{}]'
   $$;
 revoke all on function weft.document_prefix_valid(text) from public;
@@ -57,7 +94,7 @@ create function weft.document_number_render(
       pg_catalog.replace(
         pg_catalog.regexp_replace(p_template, '\{seq(:[1-9])?\}', digits),
         '{year}', pg_catalog.lpad(p_year::text, 4, '0')),
-      '{prefix}', pg_catalog.btrim(p_prefix));
+      '{prefix}', weft.document_trim(p_prefix));
   end
   $$;
 revoke all on function weft.document_number_render(text, text, integer, integer) from public;
@@ -74,7 +111,7 @@ create table weft.document_series (
   constraint document_series_company_id_id_key unique (company_id, id),
   constraint document_series_kind check (kind in ('quote', 'order')),
   constraint document_series_prefix check (
-    weft.document_prefix_valid(prefix) and prefix = pg_catalog.btrim(prefix)
+    weft.document_prefix_valid(prefix) and prefix = weft.document_trim(prefix)
   ),
   constraint document_series_template check (weft.document_template_valid(template))
 );
@@ -105,6 +142,31 @@ create policy document_counters_tenant on weft.document_counters
   using (company_id = weft.current_company_id())
   with check (company_id = weft.current_company_id());
 
+-- Every number given in the company, by its key, whatever its series and the
+-- format that rendered it. A key is given once: to one order, or to one
+-- quote and all its revisions (document_id is the first revision).
+create table weft.document_numbers (
+  company_id uuid not null references weft.companies (id),
+  id uuid not null default pg_catalog.gen_random_uuid(),
+  number_key text not null,
+  number text not null,
+  kind text not null,
+  document_id uuid not null,
+  primary key (company_id, number_key),
+  constraint document_numbers_company_id_id_key unique (company_id, id),
+  constraint document_numbers_document unique (company_id, document_id),
+  constraint document_numbers_kind check (kind in ('quote', 'order')),
+  constraint document_numbers_key check (
+    number_key = weft.document_key(number) and number_key <> ''
+  )
+);
+
+alter table weft.document_numbers enable row level security;
+alter table weft.document_numbers force row level security;
+create policy document_numbers_tenant on weft.document_numbers
+  using (company_id = weft.current_company_id())
+  with check (company_id = weft.current_company_id());
+
 create function weft.document_series_of(p_company uuid, p_kind text)
   returns table (prefix text, template text)
   language sql stable set search_path = ''
@@ -117,9 +179,13 @@ create function weft.document_series_of(p_company uuid, p_kind text)
 revoke all on function weft.document_series_of(uuid, text) from public;
 
 -- Locks the counter row of the series and the company-local year of the
--- instant until the transaction ends. A rollback gives the number back, and
--- a waiting session then takes it.
-create function weft.document_number_next(p_kind text, p_instant timestamptz)
+-- instant until the transaction ends, and reserves the number for
+-- p_document. A rollback gives the number back, and a waiting session then
+-- takes it. A number whose key was already given (another series, or an
+-- earlier format of this one, rendered the same identifier) is refused with
+-- 23505 on document_numbers_pkey: the transaction fails and the counter
+-- does not move, so no number is skipped.
+create function weft.document_number_next(p_kind text, p_instant timestamptz, p_document uuid)
   returns table (number text, year integer, seq integer)
   language plpgsql volatile set search_path = ''
   as $$
@@ -128,8 +194,9 @@ create function weft.document_number_next(p_kind text, p_instant timestamptz)
     local_year integer;
     given integer;
     series record;
+    rendered text;
   begin
-    if p_kind is null or p_kind not in ('quote', 'order') or p_instant is null then
+    if p_kind is null or p_kind not in ('quote', 'order') or p_instant is null or p_document is null then
       raise exception 'a number needs a series and an instant' using errcode = '22023';
     end if;
     select pg_catalog.date_part('year', p_instant at time zone c.time_zone)::integer
@@ -143,18 +210,26 @@ create function weft.document_number_next(p_kind text, p_instant timestamptz)
     on conflict on constraint document_counters_pkey do update set last_seq = k.last_seq + 1
     returning k.last_seq into given;
     select * into series from weft.document_series_of(company, p_kind);
-    return query select weft.document_number_render(series.template, series.prefix, local_year, given),
-                        local_year, given;
+    rendered := weft.document_number_render(series.template, series.prefix, local_year, given);
+    insert into weft.document_numbers (company_id, number_key, number, kind, document_id)
+    values (company, weft.document_key(rendered), rendered, p_kind, p_document)
+    on conflict on constraint document_numbers_pkey do nothing;
+    if not found then
+      raise exception 'the number % was already given in this company', rendered
+        using errcode = '23505', constraint = 'document_numbers_pkey';
+    end if;
+    return query select rendered, local_year, given;
   end
   $$;
-revoke all on function weft.document_number_next(text, timestamptz) from public;
+revoke all on function weft.document_number_next(text, timestamptz, uuid) from public;
 
 alter table weft.quotes
   add column number text,
   add column number_year integer,
   add column number_seq integer,
   add column revision integer not null default 1,
-  add column revision_of uuid;
+  add column revision_of uuid,
+  add column lineage uuid;
 
 alter table weft.quotes drop constraint quotes_status;
 alter table weft.quotes add constraint quotes_status
@@ -182,8 +257,11 @@ begin
     )
     update weft.quotes q
        set number = weft.document_number_render('{prefix}-{year}/{seq:4}', 'PRV', o.y, o.n),
-           number_year = o.y, number_seq = o.n
+           number_year = o.y, number_seq = o.n, lineage = q.id
       from ordered o where q.id = o.id;
+    insert into weft.document_numbers (company_id, number_key, number, kind, document_id)
+    select company, weft.document_key(q.number), q.number, 'quote', q.id
+      from weft.quotes q where q.company_id = company;
     insert into weft.document_counters (company_id, kind, year, last_seq)
     select company, 'quote', q.number_year, pg_catalog.max(q.number_seq)
       from weft.quotes q where q.company_id = company
@@ -198,6 +276,7 @@ alter table weft.quotes
   alter column number set not null,
   alter column number_year set not null,
   alter column number_seq set not null,
+  alter column lineage set not null,
   add constraint quotes_number check (
     pg_catalog.char_length(number) between 1 and 120 and number !~ '[[:cntrl:]]'
     and number_year between 1 and 9999 and number_seq >= 1
@@ -207,13 +286,16 @@ alter table weft.quotes
   ),
   add constraint quotes_revision_of foreign key (company_id, revision_of)
     references weft.quotes (company_id, id),
-  add constraint quotes_number_revision unique (company_id, number_year, number_seq, revision);
+  add constraint quotes_lineage foreign key (company_id, lineage)
+    references weft.document_numbers (company_id, document_id),
+  add constraint quotes_lineage_revision unique (company_id, lineage, revision);
 
 create index quotes_revision_of_idx on weft.quotes (company_id, revision_of);
 
--- A first revision takes the next number of the quote series. A later one
--- carries the number of the revision it follows. Runs before the snapshot
--- trigger, inside the creating transaction.
+-- A first revision takes the next number of the quote series and reserves
+-- it for its lineage, itself. A later one carries the number and lineage of
+-- the revision it follows. Runs before the snapshot trigger, inside the
+-- creating transaction. The number, revision and lineage never change.
 create function weft.quote_number() returns trigger
   language plpgsql set search_path = ''
   as $$
@@ -222,7 +304,8 @@ create function weft.quote_number() returns trigger
     given record;
   begin
     if new.revision_of is null then
-      select * into given from weft.document_number_next('quote', new.created_at);
+      select * into given from weft.document_number_next('quote', new.created_at, new.id);
+      new.lineage := new.id;
       new.number := given.number;
       new.number_year := given.year;
       new.number_seq := given.seq;
@@ -239,12 +322,29 @@ create function weft.quote_number() returns trigger
        or new.status is distinct from 'draft' then
       raise exception 'a revision keeps the number of the revision it follows' using errcode = '22023';
     end if;
+    new.lineage := previous.lineage;
     return new;
   end
   $$;
 revoke all on function weft.quote_number() from public;
 create trigger quote_number before insert on weft.quotes
   for each row execute function weft.quote_number();
+
+create function weft.quote_number_fixed() returns trigger
+  language plpgsql set search_path = ''
+  as $$
+  begin
+    if new.number is distinct from old.number or new.number_year is distinct from old.number_year
+       or new.number_seq is distinct from old.number_seq or new.revision is distinct from old.revision
+       or new.revision_of is distinct from old.revision_of or new.lineage is distinct from old.lineage then
+      raise exception 'a quote keeps its number, revision and lineage' using errcode = '22023';
+    end if;
+    return new;
+  end
+  $$;
+revoke all on function weft.quote_number_fixed() from public;
+create trigger quote_number_fixed before update on weft.quotes
+  for each row execute function weft.quote_number_fixed();
 
 -- Only the current draft revision gains or loses a line. A superseded or
 -- cancelled revision keeps the lines it had.
@@ -429,7 +529,8 @@ create function weft.quotes_for(p_contact uuid)
     can_edit boolean,
     number text,
     revision integer,
-    revision_of uuid
+    revision_of uuid,
+    lineage uuid
   )
   language plpgsql stable security definer set search_path = ''
   as $$
@@ -450,7 +551,7 @@ create function weft.quotes_for(p_contact uuid)
              q.status = 'draft' and weft.grant_covers(
                person, 'quote', 'update', '{lines}', q.id, array[c.site_id], c.assignee
              ),
-             q.number, q.revision, q.revision_of
+             q.number, q.revision, q.revision_of, q.lineage
         from weft.quotes q
         join weft.contacts c on c.company_id = q.company_id and c.id = q.contact_id
        where c.merged_into is null
@@ -477,9 +578,11 @@ create function weft.history_inverse(p_person uuid, f weft.audit_facts) returns 
   $$;
 revoke all on function weft.history_inverse(uuid, weft.audit_facts) from public;
 
--- Both series as configured, defaults included. The Sales settings grant
--- (the tax settings grant: catalog update of the regime) reads and saves them.
-create function weft.document_series_for() returns table (kind text, prefix text, template text)
+-- Both series as configured, defaults included, with the company-local year
+-- now. The Sales settings grant (the tax settings grant: catalog update of
+-- the regime) reads and saves them.
+create function weft.document_series_for()
+  returns table (kind text, prefix text, template text, local_year integer)
   language plpgsql stable security definer set search_path = ''
   as $$
   declare
@@ -490,17 +593,24 @@ create function weft.document_series_for() returns table (kind text, prefix text
       raise exception 'Sales settings grant required' using errcode = '42501';
     end if;
     return query
-      select k.kind, s.prefix, s.template
+      select k.kind, s.prefix, s.template,
+             pg_catalog.date_part(
+               'year', pg_catalog.statement_timestamp() at time zone c.time_zone
+             )::integer
         from (values ('quote', 1), ('order', 2)) k (kind, ord)
         cross join lateral weft.document_series_of(company, k.kind) s
+        join weft.companies c on c.id = company
        order by k.ord;
   end
   $$;
 revoke all on function weft.document_series_for() from public;
 grant execute on function weft.document_series_for() to weft_business;
 
--- Saves both series at once. Prefixes are trimmed, non-empty and differ
--- after trimming and ignoring case. Existing numbers never change.
+-- Saves both series at once. Prefixes are trimmed of every whitespace,
+-- non-empty, and differ by document_key(). Existing numbers never change.
+-- A repeat that can be seen now is refused: the next 1000 numbers of each
+-- series this year must differ from each other and from every number
+-- already given. A repeat further on is refused when it is allocated.
 create function weft.document_series_change(
   p_call uuid, p_quote_prefix text, p_quote_template text, p_order_prefix text, p_order_template text
 ) returns text[]
@@ -511,6 +621,10 @@ create function weft.document_series_change(
     person uuid := weft.require_full_person();
     old_quote record;
     old_order record;
+    quote_prefix text := weft.document_trim(p_quote_prefix);
+    order_prefix text := weft.document_trim(p_order_prefix);
+    local_year integer;
+    repeated boolean;
     kept text[];
   begin
     if not weft.grant_covers(person, 'catalog', 'update', '{regime}', company, null, null) then
@@ -522,23 +636,47 @@ create function weft.document_series_change(
     if not weft.document_prefix_valid(p_quote_prefix) or not weft.document_prefix_valid(p_order_prefix) then
       raise exception 'a prefix is 1 to 16 characters without braces or controls' using errcode = '22023';
     end if;
-    if pg_catalog.lower(pg_catalog.btrim(p_quote_prefix)) = pg_catalog.lower(pg_catalog.btrim(p_order_prefix)) then
+    if weft.document_key(p_quote_prefix) = weft.document_key(p_order_prefix) then
       raise exception 'quotes and orders need different prefixes' using errcode = '22023';
     end if;
     if not weft.document_template_valid(p_quote_template) or not weft.document_template_valid(p_order_template) then
       raise exception 'a format needs {prefix}, one sequence token and {year}' using errcode = '22023';
     end if;
+    select pg_catalog.date_part('year', pg_catalog.statement_timestamp() at time zone c.time_zone)::integer
+      into local_year from weft.companies c where c.id = company;
+    with upcoming as (
+      select s.kind,
+             weft.document_key(weft.document_number_render(
+               s.template, s.prefix, local_year, coalesce(k.last_seq, 0) + g.n
+             )) as number_key
+        from (values ('quote', quote_prefix, p_quote_template),
+                     ('order', order_prefix, p_order_template)) s (kind, prefix, template)
+        left join weft.document_counters k
+          on k.company_id = company and k.kind = s.kind and k.year = local_year
+        cross join pg_catalog.generate_series(1, 1000) g (n)
+    )
+    select exists (
+             select from upcoming a join upcoming b on a.number_key = b.number_key and a.kind < b.kind
+           )
+        or exists (
+             select from upcoming a
+               join weft.document_numbers d on d.company_id = company and d.number_key = a.number_key
+           )
+      into repeated;
+    if repeated then
+      raise exception 'this numbering would repeat a number of this company'
+        using errcode = '23505', constraint = 'document_numbers_pkey';
+    end if;
     select * into old_quote from weft.document_series_of(company, 'quote');
     select * into old_order from weft.document_series_of(company, 'order');
     insert into weft.document_series as s (company_id, kind, prefix, template)
-    values (company, 'quote', pg_catalog.btrim(p_quote_prefix), p_quote_template),
-           (company, 'order', pg_catalog.btrim(p_order_prefix), p_order_template)
+    values (company, 'quote', quote_prefix, p_quote_template),
+           (company, 'order', order_prefix, p_order_template)
     on conflict (company_id, kind) do update
       set prefix = excluded.prefix, template = excluded.template,
           updated_at = pg_catalog.statement_timestamp();
     kept := array[old_quote.prefix, old_quote.template, old_order.prefix, old_order.template,
-                  pg_catalog.btrim(p_quote_prefix), p_quote_template,
-                  pg_catalog.btrim(p_order_prefix), p_order_template];
+                  quote_prefix, p_quote_template, order_prefix, p_order_template];
     update weft.team_effects e set previous = kept where e.id = p_call;
     return kept;
   end

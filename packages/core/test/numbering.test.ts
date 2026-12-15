@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import {
   checkNumbering,
   DEFAULT_TEMPLATE,
+  documentKey,
+  documentTrim,
   formatNumber,
   NumberingInputError,
   prefixProblem,
@@ -72,5 +74,45 @@ describe("document number format", () => {
       checkNumbering({ quote: series(" PRV ", "quote"), order: series("ORD", "order") }).quote
         .prefix,
     ).toBe("PRV");
+  });
+});
+
+describe("prefix and number keys", () => {
+  it("prints a prefix with $ patterns as typed, as the database does", () => {
+    expect(formatNumber({ prefix: "$&", template: DEFAULT_TEMPLATE }, 2027, 1)).toBe(
+      "$&-2027/0001",
+    );
+    expect(formatNumber({ prefix: "$1$$", template: "{prefix}{year}{seq}" }, 2027, 2)).toBe(
+      "$1$$20272",
+    );
+  });
+
+  it("trims every Unicode whitespace and compares keys without whitespace or case", () => {
+    expect(documentTrim("\u00a0PRV\u3000")).toBe("PRV");
+    expect(documentTrim("\u2007\u202fP R\ufeff")).toBe("P R");
+    expect(documentKey("\u00a0prv\u00a0")).toBe("prv");
+    expect(documentKey("\uff30\uff32\uff36")).toBe("prv");
+    expect(documentKey("AB-2027/ 11")).toBe("ab-2027/11");
+    expect(samePrefix("PRV", "\u00a0prv\u00a0")).toBe(true);
+    expect(samePrefix("\u3000ORD\u00a0", "ord")).toBe(true);
+    expect(prefixProblem("\u00a0\u3000")).toBe("prefix_empty");
+    const error = (() => {
+      try {
+        checkNumbering({
+          quote: { kind: "quote", prefix: "PRV", template: DEFAULT_TEMPLATE },
+          order: { kind: "order", prefix: "\u00a0prv\u00a0", template: DEFAULT_TEMPLATE },
+        });
+      } catch (caught) {
+        return caught;
+      }
+      return null;
+    })();
+    expect((error as NumberingInputError).problem).toBe("prefix_same");
+    expect(
+      checkNumbering({
+        quote: { kind: "quote", prefix: "\u00a0OFF\u3000", template: DEFAULT_TEMPLATE },
+        order: { kind: "order", prefix: "ORD", template: DEFAULT_TEMPLATE },
+      }).quote.prefix,
+    ).toBe("OFF");
   });
 });

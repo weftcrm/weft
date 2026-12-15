@@ -30,12 +30,21 @@ Weft refuses a configuration when it is saved, for either series:
 - the format does not contain exactly one number code, `{seq}` or `{seq:N}`;
 - the format does not contain `{year}` (every series is yearly);
 - the format uses another code, a brace outside a code, or more than 60 characters;
-- a prefix is empty after trimming spaces, longer than 16 characters, or contains a brace;
-- the quote and order prefixes are the same once spaces around them are trimmed and case is ignored, so a quote and an order never show the same identifier.
+- a prefix is empty after trimming whitespace, longer than 16 characters, or contains a brace;
+- the quote and order prefixes are the same once whitespace is removed, compatible characters are unified and case is ignored: `PRV`, `prv` with nonbreaking spaces around it and a fullwidth `ＰＲＶ` are the same prefix;
+- the next 1,000 numbers of this year in either series would repeat a number the company already gave, or a number of the other series. For example, quote prefix `A` with `{prefix}B-{year}/{seq}1` and order prefix `AB` with `{prefix}-{year}/{seq}1` both print `AB-2027/11` first, and removing the final `1` from a quote format that already gave `AB-2027/11` would print it again for quote 11.
+
+Prefixes are saved without leading or trailing whitespace of any kind, including nonbreaking and ideographic spaces.
 
 The page names the rule that failed and keeps what you typed. The database checks the same rules again, so a configuration saved another way is refused too. Saving is audited with the previous and the new prefixes and formats. It cannot be undone from history: save the previous values again.
 
 A change of prefix or format applies to new numbers only. A document never changes its number.
+
+## One identifier per document
+
+A number printed on a document identifies it in the company, across the quote and order series and every format they ever had. Weft reserves each number in the database when it is given, compared without whitespace and ignoring case, and refuses to give it to another document. All revisions of a quote share the number of its first revision. If a series ever renders a number already given, for example after a format change further than the next 1,000 numbers could show, creating the document is refused, nothing is saved and no number is skipped: change the format and create it again.
+
+The example on the page shows the first number of the current year in the company's time zone.
 
 ## Gap-free numbers
 
@@ -49,7 +58,7 @@ Quotes are never deleted, so every number given stays in use. Drafts created bef
 
 ## Revisions
 
-**New revision** on a draft creates revision 2 with the same number. The quote's page shows the number, the revision and the status, with links to every revision. Lists show each number once, at its latest revision.
+**New revision** on a draft creates revision 2 with the same number. The quote's page shows the number, the revision and the status, with links to every revision of that quote. Revisions are linked to the quote they revise, never matched by their printed number. Lists show each quote once, at its latest revision.
 
 - The previous revision becomes **superseded**. It keeps its tax snapshot, lines and totals and stays readable. It can no longer change, and undo of a line added to it is no longer offered.
 - The new revision copies every line with its saved item, unit price, VAT mode, tax category and line discount, and the document discount. It takes a new tax snapshot of the selected pack on the day it is created, so a missing, disabled or unverified pack refuses it, as it refuses a new quote. Its VAT follows that snapshot. When the company now uses line discounts only, the new revision has no document discount.

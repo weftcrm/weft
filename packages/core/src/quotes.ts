@@ -48,6 +48,20 @@ export class QuoteTaxError extends Error {
   }
 }
 
+/**
+ * The quote series rendered a number this company already gave (another
+ * series, or an earlier format, printed the same identifier). Nothing was
+ * saved and no number was skipped; the numbering needs a different format.
+ */
+export class QuoteNumberTakenError extends Error {
+  readonly code = "number_taken" as const;
+
+  constructor() {
+    super("the next quote number was already given in this company");
+    this.name = "QuoteNumberTakenError";
+  }
+}
+
 export class QuoteDeniedError extends Error {
   readonly code = "denied" as const;
 
@@ -75,6 +89,8 @@ export interface Quote {
   readonly revision: number;
   /** The revision this one follows, or null for the first. */
   readonly revisionOf: string | null;
+  /** The first revision of this quote: every revision shares it. Its own id on a schema before 0045. */
+  readonly lineage: string;
 }
 
 const STATUSES: readonly QuoteStatus[] = ["draft", "superseded", "cancelled"];
@@ -178,6 +194,15 @@ function refusal(error: unknown): never {
   const code =
     typeof cause === "object" && cause !== null && "code" in cause ? cause.code : undefined;
   if (code === "P3601") throw new QuoteTaxError();
+  if (
+    code === "23505" &&
+    typeof cause === "object" &&
+    cause !== null &&
+    "constraint" in cause &&
+    cause.constraint === "document_numbers_pkey"
+  ) {
+    throw new QuoteNumberTakenError();
+  }
   // 55000: Vendite is not enabled for quote writes.
   if (code === "55000") throw new QuoteSalesOffError();
   if (
@@ -397,6 +422,7 @@ export async function listQuotes(
       number?: string | null;
       revision?: number | null;
       revision_of?: string | null;
+      lineage?: string | null;
     }>("select * from weft.quotes_for($1)", [contactId]);
     return result.rows.flatMap((row) => {
       const status = STATUSES.find((item) => item === row.status);
@@ -414,6 +440,7 @@ export async function listQuotes(
           number: row.number ?? null,
           revision: row.revision ?? 1,
           revisionOf: row.revision_of ?? null,
+          lineage: row.lineage ?? row.id,
         },
       ];
     });

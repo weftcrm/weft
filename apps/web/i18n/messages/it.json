@@ -170,6 +170,7 @@
   "quotes.notice.invalid": "Questa modifica del preventivo non è valida.",
   "quotes.notice.denied": "Non puoi modificare questo preventivo.",
   "quotes.notice.unavailable": "I preventivi non sono disponibili.",
+  "quotes.notice.number_taken": "Il prossimo numero di preventivo è già stato usato in questa azienda, quindi il preventivo non è stato creato. Chiedi al titolare di cambiare il formato dei preventivi.",
   "quotes.notice.tax_required": "Prima di creare un preventivo, chiedi al titolare di scegliere un regime fiscale attivo e verificato.",
   "quotes.notice.sales_off": "Vendite è spento, quindi il preventivo non è cambiato.",
   "quotes.readOnly": "Vendite è spento. I preventivi restano leggibili e non si possono modificare finché Vendite non torna attivo.",
@@ -1145,5 +1146,6 @@
   "numbering.notice.template_invalid": "Quel formato ha un codice sconosciuto o è troppo lungo.",
   "numbering.notice.template_prefix": "Un formato contiene il codice del prefisso esattamente una volta.",
   "numbering.notice.template_seq": "Un formato contiene esattamente un codice del numero.",
-  "numbering.notice.template_year": "Un formato contiene il codice dell'anno."
+  "numbering.notice.template_year": "Un formato contiene il codice dell'anno.",
+  "numbering.notice.number_repeat": "Questo formato ripeterebbe un numero già usato da questa azienda o dall'altra serie. Scegli un prefisso o un formato diverso."
 }

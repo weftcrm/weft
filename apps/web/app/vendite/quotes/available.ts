@@ -180,12 +180,10 @@ export async function quoteDraftWhenReady(
     const kinds = writable ? await productKinds(pool, companyId, person) : [];
     const [quote] = readOnly([found], writable);
     if (quote === undefined) return { status: "denied" };
-    const revisions =
-      found.number === null
-        ? [quote]
-        : quotes
-            .filter((item) => item.number === found.number && item.contactId === found.contactId)
-            .sort((a, b) => a.revision - b.revision);
+    // Linked by document identity (the first revision), never by the printed number.
+    const revisions = quotes
+      .filter((item) => item.lineage === found.lineage)
+      .sort((a, b) => a.revision - b.revision);
     return { status: "ready", quote, document, kinds, writable, revisions };
   } catch (error) {
     if (quoteFunctionMissing(error)) return null;

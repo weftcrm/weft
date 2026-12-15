@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Numbering and revisions (S37). Quote and order series, gap-free allocation
 // under concurrency and rollback, year rollover in the company time zone,
-// validation at save, isolation between companies and sites, cancellation
-// and revisions, and Sales off.
+// validation at save, displayed identifiers unique per company across both
+// series and every format, Unicode whitespace in prefixes, isolation between
+// companies and sites, cancellation and revisions, and Sales off.
 import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it, type MockInstance, vi } from "vitest";
@@ -21,6 +22,7 @@ import {
   createQuote,
   createSite,
   createVariant,
+  formatNumber,
   installOfficialPlugin,
   issueInstallCode,
   listPrices,
@@ -31,6 +33,7 @@ import {
   performAction,
   QuoteDeniedError,
   QuoteInputError,
+  QuoteNumberTakenError,
   QuoteSalesOffError,
   QuoteTaxError,
   RUNTIME_ROLE,
@@ -69,6 +72,7 @@ let business: pg.Pool;
 let admin: pg.Pool;
 let first: Company;
 let second: Company;
+let third: Company;
 let giulia: PersonActor;
 let luca: PersonActor;
 let paolo: PersonActor;
@@ -152,8 +156,8 @@ async function allocate(
 ): Promise<{ number: string; year: number; seq: number }> {
   await client.query("select set_config('weft.company_id', $1, true)", [companyId]);
   const result = await client.query<{ number: string; year: number; seq: number }>(
-    "select * from weft.document_number_next($1, $2)",
-    [kind, instant],
+    "select * from weft.document_number_next($1, $2, $3)",
+    [kind, instant, randomUUID()],
   );
   const row = result.rows[0];
   if (row === undefined) throw new Error("no number");
@@ -213,6 +217,7 @@ beforeAll(async () => {
   barrier = vi.spyOn(gate, "targetBarrierStatus").mockResolvedValue("barrier_ready");
   first = await company("Bottega Esempio", "marco@example.test");
   second = await company("Seconda Bottega", "marco@seconda.example.test");
+  third = await company("Terza Bottega Completa", "marco@terza.example.test");
   const torino = await createSite(business, first.id, first.owner, "Torino");
   giulia = await member(first, "Giulia", "sales", first.milano);
   paolo = await member(first, "Paolo", "site_manager", first.milano);
@@ -371,6 +376,7 @@ describe("settings", () => {
     expect(await readNumbering(business, second.id, second.owner)).toEqual({
       quote: { kind: "quote", prefix: "PRV", template: DEFAULT },
       order: { kind: "order", prefix: "ORD", template: DEFAULT },
+      year: await localYear(second.id),
     });
     expect(await readNumbering(business, first.id, giulia)).toBeNull();
     expect(await readNumbering(business, first.id, paolo)).toBeNull();
@@ -432,6 +438,7 @@ describe("settings", () => {
     expect(await readNumbering(business, second.id, second.owner)).toEqual({
       quote: { kind: "quote", prefix: "PRV", template: DEFAULT },
       order: { kind: "order", prefix: "ORD", template: DEFAULT },
+      year: await localYear(second.id),
     });
   });
 
@@ -452,6 +459,7 @@ describe("settings", () => {
     expect(await readNumbering(business, second.id, second.owner)).toEqual({
       quote: { kind: "quote", prefix: "P", template: "{prefix}-{year}-{seq:6}" },
       order: { kind: "order", prefix: "O", template: "{prefix}{year}.{seq}" },
+      year,
     });
     const facts = await admin.query<{ previous: string[] }>(
       `select c.body->'previous' as previous from weft.audit_facts f
@@ -469,6 +477,189 @@ describe("settings", () => {
       orderPrefix: "ORD",
       orderTemplate: DEFAULT,
     });
+  });
+});
+
+/** The settings action as a client could send it, without the core checks. */
+function rawNumbering(company: Company, input: Record<string, string>) {
+  return performAction(business, {
+    companyId: company.id,
+    actor: company.owner,
+    via: "web",
+    action: "core.catalog.numbering_changed@1",
+    target: { kind: "catalog", id: company.id },
+    input,
+  });
+}
+
+async function problemOf(promise: Promise<unknown>): Promise<string | undefined> {
+  const error = await promise.then(
+    () => undefined,
+    (caught: unknown) => caught,
+  );
+  return error instanceof NumberingInputError ? error.problem : String(error);
+}
+
+async function lastSeq(companyId: string, year: number): Promise<number | undefined> {
+  const result = await admin.query<{ last_seq: number }>(
+    "select last_seq from weft.document_counters where company_id = $1 and kind = 'quote' and year = $2",
+    [companyId, year],
+  );
+  return result.rows[0]?.last_seq;
+}
+
+describe("unique identifiers", () => {
+  const plain = { orderPrefix: "ORD", orderTemplate: DEFAULT };
+
+  it("refuses quote and order series that would print the same identifier, in core and in the database", async () => {
+    const colliding = {
+      quotePrefix: "A",
+      quoteTemplate: "{prefix}B-{year}/{seq}1",
+      orderPrefix: "AB",
+      orderTemplate: "{prefix}-{year}/{seq}1",
+    };
+    expect(await problemOf(changeNumbering(business, third.id, third.owner, colliding))).toBe(
+      "number_repeat",
+    );
+    await expect(rawNumbering(third, colliding)).rejects.toThrow();
+    // Case and whitespace do not make two identifiers different.
+    await expect(
+      rawNumbering(third, {
+        ...colliding,
+        orderPrefix: "ab",
+        orderTemplate: "{prefix}-{year}/ {seq}1",
+      }),
+    ).rejects.toThrow();
+    expect((await readNumbering(business, third.id, third.owner))?.quote).toEqual({
+      kind: "quote",
+      prefix: "PRV",
+      template: DEFAULT,
+    });
+  });
+
+  it("refuses a template edit that would give an earlier number again", async () => {
+    const year = await localYear(third.id);
+    await changeNumbering(business, third.id, third.owner, {
+      quotePrefix: "A",
+      quoteTemplate: "{prefix}B-{year}/{seq}1",
+      ...plain,
+    });
+    const one = await createQuote(business, third.id, third.owner, third.anna, "Uno");
+    expect(await numberOf(third, third.owner, one)).toBe(`AB-${year}/11`);
+    // Without the final 1, quote 11 would print AB-<year>/11 again.
+    expect(
+      await problemOf(
+        changeNumbering(business, third.id, third.owner, {
+          quotePrefix: "A",
+          quoteTemplate: "{prefix}B-{year}/{seq}",
+          ...plain,
+        }),
+      ),
+    ).toBe("number_repeat");
+    await expect(
+      rawNumbering(third, { quotePrefix: "A", quoteTemplate: "{prefix}B-{year}/{seq}", ...plain }),
+    ).rejects.toThrow();
+    expect((await readNumbering(business, third.id, third.owner))?.quote.template).toBe(
+      "{prefix}B-{year}/{seq}1",
+    );
+  });
+
+  it("refuses an allocation whose identifier was already given, without skipping a number", async () => {
+    const year = await localYear(third.id);
+    await changeNumbering(business, third.id, third.owner, {
+      quotePrefix: "A",
+      quoteTemplate: "{prefix}B-{year}/{seq}2",
+      ...plain,
+    });
+    const before = await lastSeq(third.id, year);
+    expect(before).toBe(1);
+    // An order of S40 took this identifier, in other case and spacing.
+    await withCompany(admin, third.id, (client) =>
+      client.query(
+        `insert into weft.document_numbers (company_id, number_key, number, kind, document_id)
+         values ($1, weft.document_key($2), $2, 'order', $3)`,
+        [third.id, `ab-${year}/ 22`, randomUUID()],
+      ),
+    );
+    await expect(
+      createQuote(business, third.id, third.owner, third.anna, "Doppio"),
+    ).rejects.toBeInstanceOf(QuoteNumberTakenError);
+    expect(await lastSeq(third.id, year)).toBe(before);
+    await changeNumbering(business, third.id, third.owner, {
+      quotePrefix: "A",
+      quoteTemplate: "{prefix}B-{year}/{seq}3",
+      ...plain,
+    });
+    const two = await createQuote(business, third.id, third.owner, third.anna, "Due");
+    expect(await numberOf(third, third.owner, two)).toBe(`AB-${year}/23`);
+  });
+
+  it("links revisions by document identity and keeps one identifier per document in the database", async () => {
+    const one = await createQuote(business, third.id, third.owner, third.anna, "Revisioni");
+    const two = await reviseQuote(business, third.id, third.owner, one);
+    const other = await createQuote(business, third.id, third.owner, third.anna, "Altro");
+    const quotes = await listQuotes(business, third.id, third.owner, third.anna);
+    const find = (id: string) => quotes.find((q) => q.id === id);
+    expect(find(one)?.lineage).toBe(one);
+    expect(find(two)?.lineage).toBe(one);
+    expect(find(other)?.lineage).toBe(other);
+    expect(find(two)?.number).toBe(find(one)?.number);
+    expect(find(other)?.number).not.toBe(find(one)?.number);
+    // The database keeps the number and lineage of a quote, and a key once.
+    const refused = (sql: string, values: unknown[]) =>
+      expect(withCompany(admin, third.id, (client) => client.query(sql, values))).rejects.toThrow();
+    await refused("update weft.quotes set number = $2 where id = $1", [other, find(one)?.number]);
+    await refused("update weft.quotes set lineage = $2 where id = $1", [other, one]);
+    await refused(
+      `insert into weft.document_numbers (company_id, number_key, number, kind, document_id)
+       values ($1, weft.document_key($2), $2, 'order', $3)`,
+      [third.id, `\u00a0${(find(one)?.number ?? "").toLowerCase()}`, randomUUID()],
+    );
+    const reserved = await admin.query<{ document_id: string }>(
+      "select document_id from weft.document_numbers where company_id = $1 and number = $2",
+      [third.id, find(one)?.number],
+    );
+    expect(reserved.rows).toEqual([{ document_id: one }]);
+  });
+
+  it("normalises every Unicode whitespace and case in prefixes, in core and in the database", async () => {
+    const base = { quoteTemplate: DEFAULT, orderTemplate: DEFAULT };
+    const same: [string, string][] = [
+      ["PRV", "\u00a0prv\u00a0"],
+      ["\u3000ORD\u00a0", "ord"],
+      ["\u2007Q\u202f", "q"],
+      ["\uff30\uff32\uff36", "prv"],
+    ];
+    for (const [quotePrefix, orderPrefix] of same) {
+      const input = { ...base, quotePrefix, orderPrefix };
+      expect(await problemOf(changeNumbering(business, third.id, third.owner, input))).toBe(
+        "prefix_same",
+      );
+      await expect(rawNumbering(third, input), JSON.stringify(input)).rejects.toThrow();
+      const swapped = { ...base, quotePrefix: orderPrefix, orderPrefix: quotePrefix };
+      await expect(rawNumbering(third, swapped), JSON.stringify(swapped)).rejects.toThrow();
+    }
+    await expect(
+      rawNumbering(third, { ...base, quotePrefix: "\u00a0\u3000", orderPrefix: "ORD" }),
+    ).rejects.toThrow();
+    await rawNumbering(third, { ...base, quotePrefix: "\u00a0OFF\u3000", orderPrefix: "ORD" });
+    const saved = await readNumbering(business, third.id, third.owner);
+    expect(saved?.quote.prefix).toBe("OFF");
+    const quote = await createQuote(business, third.id, third.owner, third.anna, "Spazi");
+    expect(await numberOf(third, third.owner, quote)).toMatch(/^OFF-\d{4}\/\d{4}$/);
+  });
+
+  it("previews the number the database prints, in the company-local year", async () => {
+    for (const prefix of ["$&", "$1$$", "A$`B"]) {
+      const sql = await admin.query<{ n: string }>(
+        "select weft.document_number_render($1, $2, 2027, 3) as n",
+        [DEFAULT, prefix],
+      );
+      expect(sql.rows[0]?.n).toBe(formatNumber({ prefix, template: DEFAULT }, 2027, 3));
+    }
+    expect((await readNumbering(business, third.id, third.owner))?.year).toBe(
+      await localYear(third.id),
+    );
   });
 });
 

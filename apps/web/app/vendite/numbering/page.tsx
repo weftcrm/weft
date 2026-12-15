@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {
   formatNumber,
-  type Numbering,
   quoteWritesOpen,
   readNumbering,
+  type SavedNumbering,
   type Series,
   type SeriesKind,
 } from "@weft/core";
@@ -29,6 +29,7 @@ const PROBLEMS = [
   "template_prefix",
   "template_seq",
   "template_year",
+  "number_repeat",
 ] as const;
 const CODES = ["saved", "sales_off", "denied", "unavailable", ...PROBLEMS] as const;
 const TOKENS = [
@@ -114,7 +115,7 @@ export default async function NumberingPage({
   const query = await searchParams;
   const code = notice(one(query?.code));
   const ready = person !== undefined && pool !== undefined && companyId !== undefined;
-  const saved: Numbering | null = ready ? await readNumbering(pool, companyId, person) : null;
+  const saved: SavedNumbering | null = ready ? await readNumbering(pool, companyId, person) : null;
   const writable = ready && saved !== null ? await quoteWritesOpen(pool, companyId, person) : false;
   const back = (
     <a className="back" href="/vendite">
@@ -148,7 +149,8 @@ export default async function NumberingPage({
     prefix: typed("orderPrefix", saved.order.prefix),
     template: typed("orderTemplate", saved.order.template),
   };
-  const year = new Date().getFullYear();
+  // The company-local year, as the database numbers in.
+  const year = saved.year;
   const key: MessageKey | undefined = code ? `numbering.notice.${code}` : undefined;
   return (
     <Room variant="editor" title={t("numbering.title")} intro={t("numbering.intro")} before={back}>

@@ -30,6 +30,11 @@ export interface Numbering {
   readonly order: Series;
 }
 
+/** Both series with the company-local year at the time they were read. */
+export interface SavedNumbering extends Numbering {
+  readonly year: number;
+}
+
 /** Why a configuration is refused. Each code names one rule. */
 export type NumberingProblem =
   | "prefix_empty"
@@ -38,7 +43,8 @@ export type NumberingProblem =
   | "template_invalid"
   | "template_prefix"
   | "template_seq"
-  | "template_year";
+  | "template_year"
+  | "number_repeat";
 
 export class NumberingInputError extends Error {
   readonly code = "invalid" as const;
@@ -70,10 +76,32 @@ function count(text: string, pattern: RegExp): number {
   return text.match(pattern)?.length ?? 0;
 }
 
+/**
+ * The text without leading and trailing whitespace: every character a
+ * JavaScript \s matches, the nonbreaking and ideographic spaces included.
+ * weft.document_trim() makes the same in the database.
+ */
+export function documentTrim(text: string): string {
+  return text.trim();
+}
+
+/**
+ * The key two prefixes or two numbers are compared by: the compatibility
+ * composition (NFKC), without any whitespace, each character in lowercase
+ * by the simple mapping of Unicode. weft.document_key() makes the same.
+ */
+export function documentKey(text: string): string {
+  const bare = text.normalize("NFKC").replace(/\s+/g, "");
+  // One code point at a time, so no rule of context applies, as pg_c_utf8.
+  let lower = "";
+  for (const character of bare) lower += character.toLowerCase();
+  return lower;
+}
+
 /** The first rule a prefix breaks, or null. The prefix is compared trimmed. */
 export function prefixProblem(prefix: string): NumberingProblem | null {
-  const trimmed = prefix.trim();
-  if (trimmed === "") return "prefix_empty";
+  const trimmed = documentTrim(prefix);
+  if (trimmed === "" || documentKey(trimmed) === "") return "prefix_empty";
   if ([...trimmed].length > 16 || CONTROL.test(prefix) || /[{}]/.test(prefix)) {
     return "prefix_invalid";
   }
@@ -92,9 +120,9 @@ export function templateProblem(template: string): NumberingProblem | null {
   return null;
 }
 
-/** Same comparison as the database: trimmed, case ignored. */
+/** Same comparison as the database: documentKey(). */
 export function samePrefix(a: string, b: string): boolean {
-  return a.trim().toLowerCase() === b.trim().toLowerCase();
+  return documentKey(a) === documentKey(b);
 }
 
 /** Throws NumberingInputError for the first rule the pair breaks. */
@@ -107,8 +135,8 @@ export function checkNumbering(numbering: Numbering): Numbering {
     throw new NumberingInputError("prefix_same", null);
   }
   return {
-    quote: { ...numbering.quote, prefix: numbering.quote.prefix.trim() },
-    order: { ...numbering.order, prefix: numbering.order.prefix.trim() },
+    quote: { ...numbering.quote, prefix: documentTrim(numbering.quote.prefix) },
+    order: { ...numbering.order, prefix: documentTrim(numbering.order.prefix) },
   };
 }
 
@@ -124,10 +152,12 @@ export function formatNumber(series: Omit<Series, "kind">, year: number, seq: nu
   }
   const width = Number(series.template.match(/\{seq:([1-9])\}/)?.[1] ?? 0);
   const digits = String(seq).padStart(width, "0");
+  const prefix = documentTrim(series.prefix);
+  // Replacement callbacks, so a $ in a prefix is printed as typed.
   return series.template
-    .replace(/\{seq(?::[1-9])?\}/, digits)
-    .replaceAll("{year}", String(year).padStart(4, "0"))
-    .replace("{prefix}", series.prefix.trim());
+    .replace(/\{seq(?::[1-9])?\}/, () => digits)
+    .replaceAll("{year}", () => String(year).padStart(4, "0"))
+    .replace("{prefix}", () => prefix);
 }
 
 function sqlCode(error: unknown): unknown {
@@ -135,21 +165,32 @@ function sqlCode(error: unknown): unknown {
   return typeof cause === "object" && cause !== null && "code" in cause ? cause.code : undefined;
 }
 
-/** Both series, defaults included. Null without the Sales settings grant. */
+/**
+ * Both series, defaults included, and the company-local year now. Null
+ * without the Sales settings grant.
+ */
 export async function readNumbering(
   pool: pg.Pool,
   companyId: string,
   actor: PersonActor,
-): Promise<Numbering | null> {
+): Promise<SavedNumbering | null> {
   try {
     return await asViewer(pool, companyId, actor, async (client) => {
-      const result = await client.query<{ kind: SeriesKind; prefix: string; template: string }>(
-        "select * from weft.document_series_for()",
-      );
+      const result = await client.query<{
+        kind: SeriesKind;
+        prefix: string;
+        template: string;
+        local_year: number;
+      }>("select * from weft.document_series_for()");
       const quote = result.rows.find((row) => row.kind === "quote");
       const order = result.rows.find((row) => row.kind === "order");
       if (!quote || !order) return null;
-      return { quote, order };
+      const series = (row: typeof quote): Series => ({
+        kind: row.kind,
+        prefix: row.prefix,
+        template: row.template,
+      });
+      return { quote: series(quote), order: series(order), year: quote.local_year };
     });
   } catch (error) {
     if (sqlCode(error) === "42501") return null;
@@ -203,6 +244,7 @@ export async function changeNumbering(
       cause instanceof ActionDeniedError
     )
       throw new NumberingDeniedError();
+    if (code === "23505") throw new NumberingInputError("number_repeat", null);
     if (code === "22023" || code === "23514") {
       throw new NumberingInputError("template_invalid", null);
     }

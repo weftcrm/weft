@@ -14,6 +14,7 @@ const CODES = [
   "denied",
   "sales_off",
   "tax_required",
+  "number_taken",
   "unavailable",
 ] as const;
 
@@ -45,6 +46,7 @@ export function ContactQuotes({
   const code = CODES.find((item) => item === one(notice));
   const bad =
     code === "tax_required" ||
+    code === "number_taken" ||
     code === "invalid" ||
     code === "denied" ||
     code === "sales_off" ||

@@ -9,6 +9,7 @@ import {
   listQuoteLineKinds,
   QuoteDeniedError,
   QuoteInputError,
+  QuoteNumberTakenError,
   QuoteSalesOffError,
   QuoteTaxError,
   removeQuoteLine,
@@ -66,9 +67,10 @@ function failPath(form: FormData, code: string): string {
 
 function refused(
   error: unknown,
-): "tax_required" | "invalid" | "denied" | "sales_off" | "unavailable" {
+): "tax_required" | "number_taken" | "invalid" | "denied" | "sales_off" | "unavailable" {
   if (error instanceof QuoteSalesOffError) return "sales_off";
   if (error instanceof QuoteTaxError) return "tax_required";
+  if (error instanceof QuoteNumberTakenError) return "number_taken";
   if (error instanceof QuoteInputError) return "invalid";
   if (error instanceof QuoteDeniedError || error instanceof ActionDeniedError) return "denied";
   logEvent("quote.failed", error);

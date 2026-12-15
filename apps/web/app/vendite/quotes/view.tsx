@@ -28,7 +28,7 @@ export function quoteLabel(t: Translate, quote: Quote): string {
     : quote.number;
 }
 
-/** A list shows each number once: a superseded revision is read from its quote. */
+/** A list shows each quote once: a superseded revision is read from its quote. */
 export function currentRevisions(quotes: readonly Quote[]): readonly Quote[] {
   return quotes.filter((quote) => quote.status !== "superseded");
 }
