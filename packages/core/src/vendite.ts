@@ -13,6 +13,13 @@ import {
   pluginDeclarations,
   pluginSlot,
 } from "./plugins.ts";
+import {
+  QuoteDeniedError,
+  QuoteInputError,
+  registerQuoteLineKind,
+  SALES_QUOTES_CAPABILITY,
+  VENDITE_PRODUCT_KIND,
+} from "./quotes.ts";
 import { repositoryRoot } from "./repository-root.ts";
 
 export const VENDITE_ID = "com.weft.vendite";
@@ -203,6 +210,7 @@ export async function ensureVendite(
             throw new Error("vendite settings were not saved");
           }
         });
+        await registerProductKind(pool, companyId, actor);
         return {
           answer: enabled.answer === "enabled" ? "enabled" : "unchanged",
           menu: true,
@@ -210,12 +218,33 @@ export async function ensureVendite(
       }
       return { answer: enabled.answer, menu: false };
     }
+    const menu = venditeMenuVisible(settled.state, barrier);
+    if (menu) await registerProductKind(pool, companyId, actor);
     return {
       answer: settled.answer,
-      menu: venditeMenuVisible(settled.state, barrier),
+      menu,
     };
   } catch (error) {
     if (denied(error)) return { answer: "denied", menu: false };
+    throw error;
+  }
+}
+
+/** The product line of a quote, once Sales is on. A person who cannot register a kind leaves the install as it was. */
+async function registerProductKind(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+): Promise<void> {
+  try {
+    await registerQuoteLineKind(pool, companyId, actor, {
+      key: VENDITE_PRODUCT_KIND,
+      capability: SALES_QUOTES_CAPABILITY,
+      printable: true,
+      itemRef: "price",
+    });
+  } catch (error) {
+    if (error instanceof QuoteDeniedError || error instanceof QuoteInputError) return;
     throw error;
   }
 }

@@ -12,7 +12,13 @@ import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadShippedMigrations, migrate } from "../../src/admin.ts";
 import { asViewer } from "../../src/contacts.ts";
-import { CATALOG_GRANTS, DEAL_GRANTS, DIRECTORY_GRANT, PLUGIN_GRANTS } from "../../src/grants.ts";
+import {
+  CATALOG_GRANTS,
+  DEAL_GRANTS,
+  DIRECTORY_GRANT,
+  PLUGIN_GRANTS,
+  QUOTE_GRANTS,
+} from "../../src/grants.ts";
 import {
   AppearanceInputError,
   appearanceAvailable,
@@ -221,6 +227,7 @@ describe("rollout", () => {
               !PLUGIN_GRANTS[role]?.includes(grant) &&
               !CATALOG_GRANTS.includes(grant) &&
               !DEAL_GRANTS.includes(grant) &&
+              !QUOTE_GRANTS.includes(grant) &&
               grant !== DIRECTORY_GRANT,
           )
           .sort(),

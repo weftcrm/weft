@@ -684,6 +684,25 @@ export {
   sweepNotifications,
 } from "./notifications.ts";
 export {
+  addQuoteLine,
+  createQuote,
+  listQuoteLineKinds,
+  listQuoteLines,
+  listQuotes,
+  mayCreateQuote,
+  mayReadQuotes,
+  type Quote,
+  QuoteDeniedError,
+  QuoteInputError,
+  type QuoteLine,
+  type QuoteLineInput,
+  type QuoteLineKind,
+  registerQuoteLineKind,
+  removeQuoteLine,
+  SALES_QUOTES_CAPABILITY,
+  VENDITE_PRODUCT_KIND,
+} from "./quotes.ts";
+export {
   type ContractRecord,
   listContractRecords,
   type RecordCommand,

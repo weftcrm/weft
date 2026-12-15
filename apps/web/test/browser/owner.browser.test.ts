@@ -4103,6 +4103,11 @@ test("denies tax and price lists to a warehouse person and hides the settings li
     expect(deals?.status()).toBe(200);
     await expect(page.getByText("Il tuo ruolo non include le trattative.")).toBeVisible();
     await expect(page.getByRole("button", { name: "Sposta" })).toHaveCount(0);
+    const quotes = await page.goto("/vendite/quotes");
+    expect(quotes?.status()).toBe(200);
+    await expect(page.getByText("Il tuo ruolo non include i preventivi.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Aggiungi preventivo" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Aggiungi riga" })).toHaveCount(0);
   } finally {
     await warehouse.close();
   }
@@ -4157,6 +4162,50 @@ test("Giulia wins one deal on the board and Anna becomes a customer once", async
     await expectAt(page, CONTACT_PAGE);
     // The status dialog and the timeline also say Cliente. The header badge is the one on the page.
     await expect(page.locator("#open-status .badge")).toHaveText("Cliente");
+  } finally {
+    await context.close();
+  }
+});
+
+test("Giulia drafts a quote for Anna with two chairs", async ({ browser, baseURL }) => {
+  test.setTimeout(120_000);
+  const context = await browser.newContext({
+    baseURL: baseURL ?? ORIGIN,
+    locale: "it-IT",
+  });
+  try {
+    const page = await context.newPage();
+    await signInGiulia(page);
+    await page.goto("/contacts?q=Anna");
+    await page
+      .locator(".list__item", { hasText: "Milano" })
+      .getByRole("link", { name: "Anna", exact: true })
+      .click();
+    await expectAt(page, CONTACT_PAGE);
+    await page.getByRole("tab", { name: /^Preventivi/ }).click();
+    const quotesPanel = page.locator("#panel-quotes");
+    await quotesPanel.getByLabel("Titolo").fill("Due sedie");
+    await quotesPanel.getByRole("button", { name: "Aggiungi preventivo" }).click();
+    await expectAt(page, /\/vendite\/quotes\/[0-9a-f-]{36}\?code=created$/);
+    await expect(page.getByText("Preventivo creato.")).toBeVisible();
+    const price = "Sedia in faggio · Naturale · Incluso";
+    const add = async () => {
+      await page.locator('select[name="kind"]').selectOption({ label: "Prodotto" });
+      await page.locator('select[name="price"]').selectOption({ label: price });
+      await page.getByLabel("Testo").fill("Sedia in faggio");
+      await page.getByRole("button", { name: "Aggiungi riga" }).click();
+    };
+    await add();
+    await expect(page.getByText("Riga aggiunta.")).toBeVisible();
+    await expect(page.locator("tr[data-line]")).toHaveCount(1);
+    await add();
+    await expect(page.locator("tr[data-line]")).toHaveCount(2);
+    await expect(page.locator("tr[data-line]").nth(0)).toContainText("Sedia in faggio");
+    await expect(page.locator("tr[data-line]").nth(1)).toContainText("Sedia in faggio");
+    await expect(page.locator("tr[data-line]").nth(0)).toContainText("Prodotto");
+    await page.goto("/vendite/quotes");
+    await expect(page.getByRole("link", { name: "Due sedie" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Anna", exact: true })).toBeVisible();
   } finally {
     await context.close();
   }

@@ -16,7 +16,13 @@ import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadShippedMigrations, migrate } from "../../src/admin.ts";
 import { asViewer } from "../../src/contacts.ts";
-import { CATALOG_GRANTS, DEAL_GRANTS, DIRECTORY_GRANT, PLUGIN_GRANTS } from "../../src/grants.ts";
+import {
+  CATALOG_GRANTS,
+  DEAL_GRANTS,
+  DIRECTORY_GRANT,
+  PLUGIN_GRANTS,
+  QUOTE_GRANTS,
+} from "../../src/grants.ts";
 import {
   addContactActivity,
   BUSINESS_ROLE,
@@ -334,6 +340,7 @@ describe("rollout", () => {
         DIRECTORY_GRANT,
         ...CATALOG_GRANTS,
         ...DEAL_GRANTS,
+        ...QUOTE_GRANTS,
       ];
       expect(held, role).toEqual(
         [...(INTENDED_GRANTS[role] ?? [])]

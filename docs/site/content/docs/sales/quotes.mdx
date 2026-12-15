@@ -1,0 +1,26 @@
+---
+title: Quotes
+description: Draft quotes, line kinds, and a line that names a price-list item by id.
+---
+
+# Quotes
+
+A draft quote belongs to one contact and may name one deal of that contact. Open a contact and choose **Quotes**, or open **Sales** and then **Quotes**. The list has two tabs, **All** and **Contact**. **All** does not create a quote. **Contact** does, when a contact is chosen and you can add one. Each view has one primary action.
+
+## Lines
+
+A line has a kind, a quantity from 1 to 9999, and text of 1 to 500 characters. A kind is a dotted name, and it is not under `core.`. An enabled plugin registers a kind for a capability it provides. When Sales is on, the kind `vendite.product` is registered for `sales.quotes`. That kind stores the id of one price-list item. The stored text is what a reader sees. A kind that is not registered stays readable as that same text, and it stores no price id. A registered text kind also stores no price id.
+
+Discounts, VAT and totals are not in this version. Quote numbers are not in this version.
+
+The editor shows the contact, the draft status and the lines. **Add line** is the primary action when you can change the quote. Removing a line is not primary. J and K move through the rows when keyboard shortcuts are on. Ctrl or ⌘ with Enter submits the add-line form.
+
+## Who can see a quote
+
+A quote follows the contact it belongs to. At Bottega Esempio, Giulia works in sales at Milano and Luca works in sales at Torino. Giulia's quote for Anna Bianchi stays in Milano. Luca does not see it. A site manager sees the quotes of their sites. Read only can read those quotes and cannot add a line. Warehouse has no quotes.
+
+## History
+
+Creating a quote, adding a line and removing a line are actions. Adding a line can be undone while that line is unchanged. Undoing it removes the line. Creating a quote cannot be undone from this history. Removing a line cannot be undone: add the line again.
+
+Merging two contacts moves the absorbed contact's quotes to the one that stays, when one role can update the lines of both. Undoing that merge puts those quotes back while they are unchanged.

@@ -4,7 +4,15 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { Icon } from "../../../ui/icon";
 import { command } from "../../../ui/page-commands";
 
-type Tab = "overview" | "activities" | "notes" | "files" | "relations" | "deals" | "record-history";
+type Tab =
+  | "overview"
+  | "activities"
+  | "notes"
+  | "files"
+  | "relations"
+  | "deals"
+  | "quotes"
+  | "record-history";
 export type RecordPanel = { id: Tab; name: string; count?: string; content: ReactNode };
 
 const shortcuts = {

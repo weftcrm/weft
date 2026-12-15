@@ -72,6 +72,7 @@ import type {
   UnlockInput,
 } from "./lockout.ts";
 import type { ResetCompletedInput, ResetRequestedInput } from "./password-reset.ts";
+import { QUOTE_ACTIONS } from "./quote-actions.ts";
 import { RECORD_ACTIONS } from "./record-actions.ts";
 import type {
   CodeRefusedInput,
@@ -1737,6 +1738,7 @@ const CORE = createActionRegistry([
   ...APPEARANCE_ACTIONS,
   ...CATALOG_ACTIONS,
   ...DEAL_ACTIONS,
+  ...QUOTE_ACTIONS,
 ]);
 
 /** A wrong password at sign-in, counted against the account (lockout.ts). */
