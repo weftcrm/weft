@@ -58,6 +58,7 @@ const paths = {
     "M4 5h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V7q0-2 2-2Z M6 9h.1 M10 9h.1 M14 9h.1 M18 9h.1 M6 12h.1 M10 12h.1 M14 12h.1 M18 12h.1 M8 15h8",
   exit: "M10 4H5v16h5 M9 12h12 M16 7l5 5-5 5",
   bell: "M4 17h16l-2-4V9a6 6 0 0 0-12 0v4z M10 20q2 2 4 0",
+  panel: "M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2 M9 4v16 M5.8 8h.4 M5.8 12h.4",
   command: "M5 5l7 7-7 7 M13 19h6",
   meeting: "M4 6h11v12H4Z M15 10l6-3v10l-6-3Z",
   person: "M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M4 21q0-6 8-6t8 6",

@@ -7,10 +7,13 @@
 import type { Appearance, AppearanceMode } from "@weft/core";
 import {
   type CompanyTheme,
+  color,
   companyTheme,
+  mix,
   ThemeInputError,
   type ThemeProblem,
   themeVariables,
+  WHITE,
 } from "@weft/theme";
 import { SETTINGS_PATH } from "./access";
 
@@ -24,6 +27,22 @@ export const PREFERENCES_ANCHOR = "settings-preferences";
  * The choice is read again at each change, so a later choice of the person wins.
  */
 export const MODE_SCRIPT = `(function(){var d=document.documentElement,m=window.matchMedia("(prefers-color-scheme: dark)");function s(){if(d.getAttribute("data-mode-choice")==="system"){d.setAttribute("data-mode",m.matches?"dark":"light")}}s();m.addEventListener("change",s)})();`;
+
+/** The navigation stays dark in both modes. Keep the highest background and
+ * the faintest text within known bounds even for very pale company accents. */
+export function navigationTokens(accent: string) {
+  const ink = mix(color("bg/chrome", "dark"), accent, 0.19);
+  return {
+    "--nav-ink": ink,
+    "--nav-hover": mix(ink, WHITE, 0.07),
+    "--nav-active": mix(ink, WHITE, 0.14),
+    "--nav-edge": mix(ink, WHITE, 0.23),
+    "--nav-key": mix(ink, WHITE, 0.77),
+    "--nav-text": mix(ink, WHITE, 0.88),
+    "--nav-mark": mix(accent, WHITE, 0.64),
+    "--nav-bright": WHITE,
+  };
+}
 
 /** The attributes of the root element of every page for an appearance. */
 export function rootAttributes(appearance: Appearance): {
@@ -39,7 +58,7 @@ export function rootAttributes(appearance: Appearance): {
     "data-mode-choice": appearance.mode,
     "data-theme": "company",
     "data-shortcuts": appearance.singleKey ? "on" : "off",
-    style: themeVariables(appearance.theme),
+    style: { ...themeVariables(appearance.theme), ...navigationTokens(appearance.theme.accent) },
   };
 }
 
