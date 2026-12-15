@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { listPriceLists, listPrices, listProducts, listVariants } from "@weft/core";
+import {
+  CatalogDeniedError,
+  listPriceLists,
+  listPrices,
+  listProducts,
+  listVariants,
+} from "@weft/core";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { requestLocale, requestTranslator } from "../../../../i18n/request";
@@ -124,22 +130,27 @@ async function priced(
   companyId: string,
   person: NonNullable<Awaited<ReturnType<typeof viewer>>>,
 ): Promise<readonly { value: string; label: string }[]> {
-  const [products, variants, lists, prices] = await Promise.all([
-    listProducts(pool, companyId, person),
-    listVariants(pool, companyId, person),
-    listPriceLists(pool, companyId, person),
-    listPrices(pool, companyId, person),
-  ]);
-  return prices.flatMap((price) => {
-    const variant = variants.find((item) => item.id === price.variantId);
-    const product = variant ? products.find((item) => item.id === variant.productId) : undefined;
-    const list = lists.find((item) => item.id === price.priceListId);
-    if (!variant || !product || !list) return [];
-    return [
-      {
-        value: price.id,
-        label: `${product.name} · ${variant.name} · ${list.name}`,
-      },
-    ];
-  });
+  try {
+    const [products, variants, lists, prices] = await Promise.all([
+      listProducts(pool, companyId, person),
+      listVariants(pool, companyId, person),
+      listPriceLists(pool, companyId, person),
+      listPrices(pool, companyId, person),
+    ]);
+    return prices.flatMap((price) => {
+      const variant = variants.find((item) => item.id === price.variantId);
+      const product = variant ? products.find((item) => item.id === variant.productId) : undefined;
+      const list = lists.find((item) => item.id === price.priceListId);
+      if (!variant || !product || !list) return [];
+      return [
+        {
+          value: price.id,
+          label: `${product.name} · ${variant.name} · ${list.name}`,
+        },
+      ];
+    });
+  } catch (error) {
+    if (error instanceof CatalogDeniedError) return [];
+    throw error;
+  }
 }

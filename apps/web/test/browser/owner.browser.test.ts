@@ -4173,39 +4173,68 @@ test("Giulia drafts a quote for Anna with two chairs", async ({ browser, baseURL
     baseURL: baseURL ?? ORIGIN,
     locale: "it-IT",
   });
+  const act = { timeout: 15_000 };
   try {
     const page = await context.newPage();
-    await signInGiulia(page);
-    await page.goto("/contacts?q=Anna");
-    await page
-      .locator(".list__item", { hasText: "Milano" })
-      .getByRole("link", { name: "Anna", exact: true })
-      .click();
-    await expectAt(page, CONTACT_PAGE);
-    await page.getByRole("tab", { name: /^Preventivi/ }).click();
-    const quotesPanel = page.locator("#panel-quotes");
-    await quotesPanel.getByLabel("Titolo").fill("Due sedie");
-    await quotesPanel.getByRole("button", { name: "Aggiungi preventivo" }).click();
-    await expectAt(page, /\/vendite\/quotes\/[0-9a-f-]{36}\?code=created$/);
-    await expect(page.getByText("Preventivo creato.")).toBeVisible();
+    await test.step("quote-sign-in", async () => {
+      await signInGiulia(page);
+    });
+    await test.step("quote-tab", async () => {
+      await page.goto("/contacts?q=Anna", act);
+      await page
+        .locator(".list__item", { hasText: "Milano" })
+        .getByRole("link", { name: "Anna", exact: true })
+        .click(act);
+      await expectAt(page, CONTACT_PAGE);
+      const tab = page.getByRole("tab", { name: /^Preventivi/ });
+      await expect(tab).toBeVisible();
+      await tab.click(act);
+      await expect(page.locator("#panel-quotes").getByLabel("Titolo")).toBeVisible();
+    });
+    await test.step("quote-create", async () => {
+      const quotesPanel = page.locator("#panel-quotes");
+      await quotesPanel.getByLabel("Titolo").fill("Due sedie", act);
+      await quotesPanel.getByRole("button", { name: "Aggiungi preventivo" }).click(act);
+      await expectAt(page, /\/vendite\/quotes\/[0-9a-f-]{36}\?code=created$/);
+      await expect(page.getByText("Preventivo creato.")).toBeVisible();
+    });
     const price = "Sedia in faggio · Naturale · Incluso";
+    await test.step("quote-kind", async () => {
+      await expect(page.locator('select[name="kind"]')).toBeVisible();
+      await expect(page.locator('select[name="kind"] option', { hasText: "Prodotto" })).toHaveCount(
+        1,
+      );
+    });
+    await test.step("quote-price", async () => {
+      await expect(page.locator('select[name="price"]')).toBeVisible();
+      await expect(page.locator('select[name="price"] option', { hasText: price })).toHaveCount(1);
+    });
+    const form = page.locator("form", { has: page.locator('select[name="kind"]') });
     const add = async () => {
-      await page.locator('select[name="kind"]').selectOption({ label: "Prodotto" });
-      await page.locator('select[name="price"]').selectOption({ label: price });
-      await page.getByLabel("Testo").fill("Sedia in faggio");
-      await page.getByRole("button", { name: "Aggiungi riga" }).click();
+      await page.locator('select[name="kind"]').selectOption({ label: "Prodotto" }, act);
+      await page.locator('select[name="price"]').selectOption({ label: price }, act);
+      await form.getByLabel("Testo").fill("Sedia in faggio", act);
+      await page.getByRole("button", { name: "Aggiungi riga" }).click(act);
     };
-    await add();
-    await expect(page.getByText("Riga aggiunta.")).toBeVisible();
-    await expect(page.locator("tr[data-line]")).toHaveCount(1);
-    await add();
-    await expect(page.locator("tr[data-line]")).toHaveCount(2);
-    await expect(page.locator("tr[data-line]").nth(0)).toContainText("Sedia in faggio");
-    await expect(page.locator("tr[data-line]").nth(1)).toContainText("Sedia in faggio");
-    await expect(page.locator("tr[data-line]").nth(0)).toContainText("Prodotto");
-    await page.goto("/vendite/quotes");
-    await expect(page.getByRole("link", { name: "Due sedie" })).toBeVisible();
-    await expect(page.getByRole("link", { name: "Anna", exact: true })).toBeVisible();
+    await test.step("quote-line", async () => {
+      await add();
+      await expect(page.getByText("Riga aggiunta.")).toBeVisible();
+      await expect(page.locator("tr[data-line]")).toHaveCount(1);
+      await add();
+      await expect(page.locator("tr[data-line]")).toHaveCount(2);
+      await expect(page.locator("tr[data-line]").nth(0)).toContainText("Sedia in faggio");
+      await expect(page.locator("tr[data-line]").nth(1)).toContainText("Sedia in faggio");
+      await expect(page.locator("tr[data-line]").nth(0)).toContainText("Prodotto");
+      const shotDir = process.env.WEFT_QUOTE_SHOT_DIR;
+      if (shotDir) await page.screenshot({ path: `${shotDir}/quote-editor.png`, fullPage: true });
+    });
+    await test.step("quote-list", async () => {
+      await page.goto("/vendite/quotes", act);
+      await expect(page.getByRole("link", { name: "Due sedie" })).toBeVisible();
+      await expect(page.getByRole("link", { name: "Anna", exact: true })).toBeVisible();
+      const shotDir = process.env.WEFT_QUOTE_SHOT_DIR;
+      if (shotDir) await page.screenshot({ path: `${shotDir}/quote-list.png`, fullPage: true });
+    });
   } finally {
     await context.close();
   }

@@ -14,8 +14,13 @@ import {
   mayReadQuotes,
   type PersonActor,
   type Quote,
+  QuoteDeniedError,
+  QuoteInputError,
   type QuoteLine,
   type QuoteLineKind,
+  registerQuoteLineKind,
+  SALES_QUOTES_CAPABILITY,
+  VENDITE_PRODUCT_KIND,
 } from "@weft/core";
 import type pg from "pg";
 
@@ -27,6 +32,7 @@ function quoteFunctionMissing(error: unknown): boolean {
     (error.message.includes("weft.quotes_for(") ||
       error.message.includes("weft.quote_lines_for(") ||
       error.message.includes("weft.quote_line_kinds_for(") ||
+      error.message.includes("weft.quote_line_kind_register(") ||
       error.message.includes("weft.may_read_quotes(") ||
       error.message.includes("weft.may_create_quote("))
   );
@@ -37,6 +43,30 @@ export interface ContactQuoteBundle {
   readonly deals: readonly Deal[];
   readonly canCreate: boolean;
   readonly canRead: boolean;
+}
+
+/** The product kind, registered on the first draft that does not have it yet. */
+async function productKinds(
+  pool: pg.Pool,
+  companyId: string,
+  person: PersonActor,
+): Promise<readonly QuoteLineKind[]> {
+  const listed = async () => (await listQuoteLineKinds(pool, companyId, person)) ?? [];
+  const kinds = await listed();
+  if (kinds.some((kind) => kind.key === VENDITE_PRODUCT_KIND)) return kinds;
+  try {
+    await registerQuoteLineKind(pool, companyId, person, {
+      key: VENDITE_PRODUCT_KIND,
+      capability: SALES_QUOTES_CAPABILITY,
+      printable: true,
+      itemRef: "price",
+    });
+  } catch (error) {
+    if (error instanceof QuoteDeniedError || error instanceof QuoteInputError) return kinds;
+    if (quoteFunctionMissing(error)) return kinds;
+    throw error;
+  }
+  return listed();
 }
 
 const CLOSED: ContactQuoteBundle = {
@@ -69,9 +99,9 @@ export async function contactQuotesWhenReady(
   contactId: string,
 ): Promise<ContactQuoteBundle | null> {
   try {
-    await ensureVendite(pool, companyId, person);
     const canRead = await mayReadQuotes(pool, companyId, person);
     if (!canRead) return CLOSED;
+    await ensureVendite(pool, companyId, person);
     const [quotes, canCreate, deals] = await Promise.all([
       listQuotes(pool, companyId, person, contactId),
       mayCreateQuote(pool, companyId, person, contactId),
@@ -93,9 +123,9 @@ export async function quotesWhenReady(
 ): Promise<ContactQuoteBundle | null> {
   if (contactId !== null) return contactQuotesWhenReady(pool, companyId, person, contactId);
   try {
-    await ensureVendite(pool, companyId, person);
     const canRead = await mayReadQuotes(pool, companyId, person);
     if (!canRead) return CLOSED;
+    await ensureVendite(pool, companyId, person);
     const quotes = await listQuotes(pool, companyId, person, null);
     return { quotes, deals: [], canCreate: false, canRead: true };
   } catch (error) {
@@ -121,15 +151,15 @@ export async function quoteDraftWhenReady(
   quoteId: string,
 ): Promise<QuoteDraft | null> {
   try {
-    await ensureVendite(pool, companyId, person);
     const canRead = await mayReadQuotes(pool, companyId, person);
     if (!canRead) return { status: "denied" };
+    await ensureVendite(pool, companyId, person);
     const quotes = await listQuotes(pool, companyId, person, null);
     const quote = quotes.find((item) => item.id === quoteId);
     if (quote === undefined) return { status: "denied" };
     const lines = await listQuoteLines(pool, companyId, person, quoteId);
     if (lines === null) return { status: "denied" };
-    const kinds = (await listQuoteLineKinds(pool, companyId, person)) ?? [];
+    const kinds = await productKinds(pool, companyId, person);
     return { status: "ready", quote, lines, kinds };
   } catch (error) {
     if (quoteFunctionMissing(error)) return null;
