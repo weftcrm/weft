@@ -80,7 +80,9 @@ export function PreferencesSection({
       {appearance.canChangeTheme ? (
         <p className="settings__theme">
           <a href={APPEARANCE_PATH}>
-            <Icon name="palette" />
+            <span className="settings__specimen" aria-hidden="true">
+              Aa
+            </span>
             {t("appearance.title")}
             <Icon name="arrow-right" size={15} />
           </a>

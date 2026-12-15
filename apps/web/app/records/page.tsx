@@ -64,9 +64,9 @@ function JsonInput({
   );
 }
 
-function Submit({ children }: { children: ReactNode }) {
+function Submit({ children, primary }: { children: ReactNode; primary?: boolean }) {
   return (
-    <button className="button" type="submit">
+    <button className={primary ? "button button--primary" : "button"} type="submit">
       {children}
     </button>
   );
@@ -118,7 +118,7 @@ function TypeForms({ t, catalog }: { t: Translate; catalog: RecordTypesView }) {
             limits={catalog.limits}
             t={t}
           />
-          <Submit>{t("records.define")}</Submit>
+          <Submit primary>{t("records.define")}</Submit>
         </Command>
       </section>
     );
@@ -140,7 +140,7 @@ function TypeForms({ t, catalog }: { t: Translate; catalog: RecordTypesView }) {
           limits={catalog.limits}
           t={t}
         />
-        <Submit>{t("records.publish")}</Submit>
+        <Submit primary>{t("records.publish")}</Submit>
       </Command>
     </section>
   );
@@ -156,10 +156,7 @@ function RecordPanel({
   limits: RecordTypesView["limits"];
 }) {
   return (
-    <section className="room__section">
-      <Link href={`/records?type=${item.typeId}&version=${item.versionId}`}>
-        {t("records.backType")}
-      </Link>
+    <section className="room__section record-instance">
       {item.data === null ? (
         <p>{t("records.archived")}</p>
       ) : (
@@ -174,12 +171,7 @@ function RecordPanel({
             limits={limits}
             t={t}
           />
-          <Submit>{t("records.change")}</Submit>
-        </Command>
-      ) : null}
-      {item.delete ? (
-        <Command operation="delete" target={item.id} record={item.id}>
-          <Submit>{t("records.delete")}</Submit>
+          <Submit primary>{t("records.change")}</Submit>
         </Command>
       ) : null}
       {item.links.length > 0 ? (
@@ -204,6 +196,11 @@ function RecordPanel({
         <Command operation="link" target={item.id} record={item.id}>
           <Input name="otherId" label={t("records.otherId")} required autoComplete="off" />
           <Submit>{t("records.link")}</Submit>
+        </Command>
+      ) : null}
+      {item.delete ? (
+        <Command operation="delete" target={item.id} record={item.id}>
+          <Submit>{t("records.delete")}</Submit>
         </Command>
       ) : null}
     </section>
@@ -267,12 +264,22 @@ export default async function RecordsRoom({ searchParams }: { searchParams: Prom
     <Room
       variant="records"
       before={
-        item === null && chosen === null ? (
+        item !== null ? (
+          <Link className="back" href={`/records?type=${item.typeId}&version=${item.versionId}`}>
+            <Icon name="arrow-left" size={15} />
+            {t("records.backType")}
+          </Link>
+        ) : chosen !== null ? (
+          <Link className="back" href="/records">
+            <Icon name="arrow-left" size={15} />
+            {t("records.title")}
+          </Link>
+        ) : (
           <a className="back" href="/settings">
             <Icon name="arrow-left" size={15} />
             {t("appearance.back")}
           </a>
-        ) : null
+        )
       }
       title={item !== null ? t("records.record") : (chosen?.name ?? t("records.title"))}
       intro={item === null ? t("records.intro") : t("records.pinned", { number: item.version })}
@@ -311,7 +318,6 @@ export default async function RecordsRoom({ searchParams }: { searchParams: Prom
             )
           ) : (
             <section className="room__section">
-              <Link href="/records">{t("records.title")}</Link>
               {chosen.active ? (
                 <>
                   <h2 className="room__heading">{t("records.versions")}</h2>
@@ -341,7 +347,8 @@ export default async function RecordsRoom({ searchParams }: { searchParams: Prom
                           {page.ids.map((id) => (
                             <li key={id}>
                               <Link data-row="" href={`/records?record=${id}`}>
-                                {id}
+                                <code>{id}</code>
+                                <Icon name="chevron-right" size={15} />
                               </Link>
                             </li>
                           ))}
@@ -359,8 +366,8 @@ export default async function RecordsRoom({ searchParams }: { searchParams: Prom
                       {chosen.sites.length === 0 ? null : (
                         <Command operation="create" type={chosen.id}>
                           <input type="hidden" name="versionId" value={version.id} />
-                          <label>
-                            {t("records.site")}{" "}
+                          <label className="field">
+                            <span className="field__label">{t("records.site")}</span>
                             <select className="field__input" name="siteId" required>
                               {chosen.sites.map(({ id, name }) => (
                                 <option value={id} key={id}>
@@ -376,7 +383,7 @@ export default async function RecordsRoom({ searchParams }: { searchParams: Prom
                             limits={catalog.limits}
                             t={t}
                           />
-                          <Submit>{t("records.create")}</Submit>
+                          <Submit primary>{t("records.create")}</Submit>
                         </Command>
                       )}
                     </>

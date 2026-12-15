@@ -296,11 +296,19 @@ export default async function SettingsPage({
   if (disk)
     company.push({ href: "#settings-disk", label: t("settings.disk.heading"), icon: "grid" });
   const records: SettingsLink[] = [];
-  if (custom)
-    records.push(
-      { href: "#contact-custom-settings", label: t("custom.settings.heading"), icon: "sliders" },
-      { href: "#contact-index-settings", label: t("custom.index.heading"), icon: "search" },
-    );
+  if (custom) {
+    records.push({
+      href: "#contact-custom-settings",
+      label: t("custom.settings.heading"),
+      icon: "sliders",
+    });
+    if (custom.indexes.length)
+      records.push({
+        href: "#contact-index-settings",
+        label: t("custom.index.heading"),
+        icon: "search",
+      });
+  }
   if (statuses)
     records.push({
       href: `#${STATUSES_ANCHOR}`,

@@ -47,7 +47,10 @@ export function JsonEditor({
         cols={42}
         required
         spellCheck={false}
+        aria-invalid={size === null || undefined}
         aria-describedby={`${id}-size`}
+        // Browsers can reveal only the caret, leaving the rest under the phone navigation.
+        onFocus={(event) => event.currentTarget.scrollIntoView({ block: "nearest" })}
         onChange={(event) => setSize(count(event.currentTarget.value))}
       />
       <output className="field__hint" id={`${id}-size`} data-testid={`record-${name}-size`}>

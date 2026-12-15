@@ -38,6 +38,7 @@ import { businessPool } from "../../lib/database";
 import type { TeamDone, TeamError } from "../../lib/forms";
 import { PASSWORD_LENGTH } from "../../lib/password";
 import { Avatar } from "../../ui/avatar";
+import { Icon } from "../../ui/icon";
 import { FormError, Input } from "../../ui/input";
 import { command } from "../../ui/page-commands";
 import {
@@ -50,6 +51,7 @@ import {
   setRoles,
   setSites,
 } from "./actions";
+import { People } from "./people";
 
 interface Team {
   bundles: Bundle[];
@@ -172,7 +174,7 @@ function PersonAccessPart({
   if (access === undefined) return null;
   const { id, active, secondFactor, required } = access;
   return (
-    <>
+    <div className="team__access">
       {active === null ? null : (
         <p className="team__detail" data-active={String(active)}>
           {`${t("settings.team.access.status")}: ${t(
@@ -201,7 +203,7 @@ function PersonAccessPart({
           label={t(active ? "settings.team.access.deactivate" : "settings.team.access.reactivate")}
         />
       ) : null}
-    </>
+    </div>
   );
 }
 
@@ -331,75 +333,86 @@ export function TeamSection({
       {members.length === 0 ? (
         <p className="room__text">{t("settings.team.people.none")}</p>
       ) : (
-        <ul className="team__list" data-team="people">
-          {members.map((member) => (
-            <li className="team__person" key={member.id} data-person={member.id}>
-              <p className="team__name">
-                <Avatar name={member.name} />
-                <strong>{member.name ?? hidden}</strong>
-                {member.email === null ? null : <span>{` · ${member.email}`}</span>}
-              </p>
-              <p className="team__detail">
-                {`${t("settings.team.roles")}: ${
-                  member.roleIds === null
-                    ? hidden
-                    : namesOf(roles, member.roleIds, role).join(", ") ||
-                      t("settings.team.roles.none")
-                }`}
-              </p>
-              <p className="team__detail">
-                {`${t("settings.team.person.sites")}: ${
-                  member.siteIds === null
-                    ? hidden
-                    : namesOf(sites, member.siteIds, site).join(", ") ||
-                      t("settings.team.person.sites.none")
-                }`}
-              </p>
-              {audit ? (
-                <p>
-                  <a href={`/settings/audit?actor=${member.id}`}>{t("history.audit.heading")}</a>
-                </p>
-              ) : null}
-              <PersonAccessPart
-                t={t}
-                access={accessOf.get(member.id)}
-                self={member.id === me}
-                canReset={canReset}
-                canActivate={canActivate}
-              />
-              {canSetRoles && member.roleIds !== null ? (
-                <form className="form" action={setRoles}>
-                  <input type="hidden" name="person" value={member.id} />
-                  <Choices
-                    legend={t("settings.team.roles")}
-                    name="role"
-                    options={roles}
-                    chosen={member.roleIds}
-                    label={role}
-                  />
-                  <button type="submit" className="button">
-                    {t("settings.team.roles.save")}
-                  </button>
-                </form>
-              ) : null}
-              {canSetSites && member.siteIds !== null && sites.length > 0 ? (
-                <form className="form" action={setSites}>
-                  <input type="hidden" name="person" value={member.id} />
-                  <Choices
-                    legend={t("settings.team.person.sites")}
-                    name="site"
-                    options={sites}
-                    chosen={member.siteIds}
-                    label={site}
-                  />
-                  <button type="submit" className="button">
-                    {t("settings.team.person.sites.save")}
-                  </button>
-                </form>
-              ) : null}
-            </li>
-          ))}
-        </ul>
+        <People
+          label={t("settings.team.filter")}
+          empty={t("settings.team.noMatches")}
+          rows={members.map((member) => ({
+            id: member.id,
+            text: [member.name, member.email].filter(Boolean).join(" "),
+            content: (
+              <>
+                <div className="team__identity">
+                  <Avatar name={member.name} />
+                  <div>
+                    <p className="team__name">
+                      <strong>{member.name ?? hidden}</strong>
+                      {member.email === null ? null : <span>{` · ${member.email}`}</span>}
+                    </p>
+                    <p className="team__detail">
+                      {`${t("settings.team.roles")}: ${
+                        member.roleIds === null
+                          ? hidden
+                          : namesOf(roles, member.roleIds, role).join(", ") ||
+                            t("settings.team.roles.none")
+                      }`}
+                    </p>
+                    <p className="team__detail">
+                      {`${t("settings.team.person.sites")}: ${
+                        member.siteIds === null
+                          ? hidden
+                          : namesOf(sites, member.siteIds, site).join(", ") ||
+                            t("settings.team.person.sites.none")
+                      }`}
+                    </p>
+                  </div>
+                  {audit ? (
+                    <a className="team__audit" href={`/settings/audit?actor=${member.id}`}>
+                      <Icon name="history" size={15} />
+                      {t("history.audit.heading")}
+                    </a>
+                  ) : null}
+                </div>
+                <PersonAccessPart
+                  t={t}
+                  access={accessOf.get(member.id)}
+                  self={member.id === me}
+                  canReset={canReset}
+                  canActivate={canActivate}
+                />
+                {canSetRoles && member.roleIds !== null ? (
+                  <form className="form" action={setRoles}>
+                    <input type="hidden" name="person" value={member.id} />
+                    <Choices
+                      legend={t("settings.team.roles")}
+                      name="role"
+                      options={roles}
+                      chosen={member.roleIds}
+                      label={role}
+                    />
+                    <button type="submit" className="button">
+                      {t("settings.team.roles.save")}
+                    </button>
+                  </form>
+                ) : null}
+                {canSetSites && member.siteIds !== null && sites.length > 0 ? (
+                  <form className="form" action={setSites}>
+                    <input type="hidden" name="person" value={member.id} />
+                    <Choices
+                      legend={t("settings.team.person.sites")}
+                      name="site"
+                      options={sites}
+                      chosen={member.siteIds}
+                      label={site}
+                    />
+                    <button type="submit" className="button">
+                      {t("settings.team.person.sites.save")}
+                    </button>
+                  </form>
+                ) : null}
+              </>
+            ),
+          }))}
+        />
       )}
 
       <RequirementPart

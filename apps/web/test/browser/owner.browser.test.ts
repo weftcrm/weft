@@ -234,6 +234,19 @@ test.describe("first owner in a real browser", () => {
     await page.getByRole("button", { name: "Esci" }).click();
     await expectAt(page, /\/sign-in$/);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Accedi");
+    const artwork = page.locator(".room--entry .loom--entry");
+    await expect(artwork).toBeVisible();
+    await expect(artwork).toHaveAttribute("aria-hidden", "true");
+    await expect(artwork).toHaveCSS("background-color", "rgb(252, 252, 250)");
+    await expect(artwork).toHaveCSS("height", `${page.viewportSize()?.height}px`);
+    const layers = artwork.locator("img");
+    await expect(layers).toHaveCount(3);
+    for (const layer of await layers.all()) {
+      await layer.evaluate((image: HTMLImageElement) => image.decode());
+      await expect(layer).toHaveCSS("object-fit", "cover");
+      await expect(layer).toHaveCSS("animation-name", "none");
+      expect(await layer.boundingBox()).toEqual(await artwork.boundingBox());
+    }
     await expectAccessible(page, "sign in");
     expect((await page.goto("/setup"))?.status()).toBe(404);
 
@@ -246,6 +259,27 @@ test.describe("first owner in a real browser", () => {
     await expect(page.getByText(`Hai fatto l'accesso come Marco (${EMAIL}).`)).toBeVisible();
     expectNoPageErrors(errors);
   });
+  test("entry layers stay inside the narrow strip above each form", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    for (const route of ["/sign-in", "/forgot-password", "/reset-password"]) {
+      await page.goto(route);
+      const strip = page.locator(".room--entry .loom--entry");
+      const box = await strip.boundingBox();
+      expect(box?.width).toBe(390);
+      expect(box?.height).toBeCloseTo(route === "/reset-password" ? 100 : 844 * 0.18, 1);
+      const layers = strip.locator("img");
+      await expect(layers).toHaveCount(3);
+      for (const layer of await layers.all()) {
+        await expect(layer).toHaveCSS("animation-name", "none");
+        expect(await layer.boundingBox()).toEqual(box);
+      }
+      const body = await page.locator(".entry__body").boundingBox();
+      expect(body?.y).toBe(box?.height);
+      await expect(page.getByRole("heading", { level: 1 })).toBeInViewport({ ratio: 1 });
+    }
+  });
+
   test("enrols the code of the app from the restricted session, sees the recovery codes once, then signs in with one", async ({
     page,
   }) => {
@@ -2176,6 +2210,21 @@ test.describe("contacts in a real browser", () => {
       const custom = settings.getByRole("region", { name: "Campi personalizzati dei contatti" });
       const textarea = custom.getByLabel("Schema dei campi dei contatti");
       const base = JSON.parse(await textarea.inputValue());
+      await settings.setViewportSize({ width: 390, height: 844 });
+      await settings.getByRole("button", { name: /Vai a un.impostazione/ }).press("Enter");
+      await settings
+        .getByRole("link", { name: "Campi personalizzati dei contatti" })
+        .press("Enter");
+      await expect(custom).toBeFocused();
+      await settings.keyboard.press("Tab");
+      await expect(textarea).toBeFocused();
+      const bounds = await textarea.boundingBox();
+      const navigation = await settings.locator(".shell__nav").boundingBox();
+      if (!bounds || !navigation) throw new Error("Missing editor or navigation");
+      expect(bounds.y + bounds.height).toBeLessThanOrEqual(navigation.y);
+      await textarea.fill("{");
+      await expect(textarea).toHaveAttribute("aria-invalid", "true");
+      await settings.setViewportSize({ width: 1280, height: 900 });
       await textarea.fill(
         JSON.stringify({
           ...base,
@@ -2185,6 +2234,7 @@ test.describe("contacts in a real browser", () => {
           },
         }),
       );
+      await expect(textarea).not.toHaveAttribute("aria-invalid", "true");
       await custom.getByRole("button", { name: "Pubblica campi dei contatti" }).click();
       await expect(custom.getByRole("status").filter({ hasText: "Salvato." })).toBeVisible();
 
@@ -2656,6 +2706,16 @@ test.describe("appearance in a real browser", () => {
       await expectAccessible(page, "the theme editor, light");
 
       // The ready theme Caldo, previewed only on the editor's own element.
+      const previewRail = page.locator('[data-theme="preview"] .preview__side');
+      const savedInk = await previewRail.evaluate((node) => getComputedStyle(node).backgroundColor);
+      const liveRail = page.locator(".shell__header");
+      await expect(liveRail).toHaveCSS("background-color", savedInk);
+      const modeChoice = page.getByRole("group", { name: "Colori dell'anteprima" });
+      await modeChoice.getByText("Scuro", { exact: true }).click();
+      await expect(previewRail).not.toHaveCSS("background-color", savedInk);
+      await expect(liveRail).toHaveCSS("background-color", savedInk);
+      await modeChoice.getByText("Chiaro", { exact: true }).click();
+      await expect(previewRail).toHaveCSS("background-color", savedInk);
       await page.getByRole("button", { name: "Caldo" }).click();
       await expect(page.getByRole("button", { name: "Caldo" })).toHaveAttribute(
         "aria-pressed",
@@ -2663,12 +2723,24 @@ test.describe("appearance in a real browser", () => {
       );
       const preview = page.locator('[data-theme="preview"]');
       await expect(preview).toHaveAttribute("style", /--radius-base:\s*10px/);
+      await expect(previewRail).not.toHaveCSS("background-color", savedInk);
+      await expect(previewRail.locator(".preview__nav--on")).toHaveCSS("border-radius", "10px");
+      await expect(previewRail).toHaveCSS("font-family", /Nunito/);
+      await expect(liveRail).toHaveCSS("background-color", savedInk);
       const compare = page.getByRole("button", { name: "Vedi tema salvato" });
+      const knob = page.locator(".theme__compare .switch-track");
+      const position = () => knob.evaluate((el) => getComputedStyle(el, "::before").transform);
+      await expect(knob).toHaveCSS("width", "38px");
+      await expect(knob).toHaveCSS("height", "22px");
+      expect(await position()).toBe("none");
       await compare.click();
+      await expect.poll(position).toBe("matrix(1, 0, 0, 1, 16, 0)");
+      await expect(previewRail).toHaveCSS("background-color", savedInk);
       await expect(preview).toHaveAttribute("style", /--radius-base:\s*6px/);
       await page.keyboard.press("v");
       await expect(preview).toHaveAttribute("style", /--radius-base:\s*10px/);
       await expect(compare).toHaveAttribute("aria-pressed", "false");
+      await expect.poll(position).toBe("none");
       expect(await token(page, "--accent-default")).toBe("#4f5bd5");
       await expect(
         page.getByRole("status").filter({ hasText: "Modifiche non applicate: 4" }),
@@ -2716,9 +2788,24 @@ test.describe("appearance in a real browser", () => {
         "Nunito",
       );
 
-      // A yellow that fails the contrast check: the warning and its proposals; Apply stays off.
+      // The public swatches and the native picker use the same draft and validator.
       await page.locator("summary", { hasText: "Colore delle azioni" }).click();
       const hex = page.getByLabel("Codice del colore");
+      const picker = page.getByLabel("Colore personalizzato");
+      await page.getByRole("button", { name: "Arancione #FF9558" }).press("Space");
+      await expect(hex).toHaveValue("#FF9558");
+      await expect(picker).toHaveValue("#ff9558");
+      await expect(page.getByTestId("contrast-warning")).toBeVisible();
+      await expect(page.getByRole("button", { name: "Applica…" })).toBeDisabled();
+      await picker.fill("#10786a");
+      await expect(hex).toHaveValue("#10786A");
+      await expect(page.getByRole("button", { name: "Verde petrolio #10786A" })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+      await expect(page.getByRole("button", { name: "Applica…" })).toBeEnabled();
+
+      // A yellow that fails the contrast check: the warning and its proposals; Apply stays off.
       await hex.fill("#FFD60A");
       const warning = page.getByTestId("contrast-warning");
       await expect(warning).toBeVisible();
@@ -4120,6 +4207,11 @@ test("shows the tax demo, the unverified mark and keyboard access at 390 px", as
     const index = page.getByRole("button", { name: /Vai a un.impostazione/ });
     await index.click();
     await expect(index).toHaveAttribute("aria-expanded", "true");
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Escape");
+    await expect(index).toHaveAttribute("aria-expanded", "false");
+    await expect(index).toBeFocused();
+    await index.press("Enter");
     await expect(page.getByRole("link", { name: "Regime fiscale", exact: true })).toHaveAttribute(
       "href",
       "/vendite/tax",
@@ -4204,7 +4296,16 @@ test("denies tax and price lists to a warehouse person and hides the settings li
     await expectAt(page, /\/settings\?done=person(#team)?$/);
     const nina = team.locator("li[data-person]").filter({ hasText: "Nina" });
     await expect(nina).toBeVisible();
+    const filter = team.getByRole("searchbox", { name: "Cerca nella squadra" });
+    await filter.fill("NINA@");
+    await expect(team.locator("li[data-person]:visible")).toHaveCount(1);
     await nina.getByLabel("Magazzino").check();
+    await filter.fill("xyz-none");
+    await expect(nina).toBeHidden();
+    await expect(team.getByText("Nessun risultato", { exact: true })).toBeVisible();
+    await filter.press("Escape");
+    await expect(filter).toHaveValue("");
+    await expect(nina.getByLabel("Magazzino")).toBeChecked();
     await nina.getByRole("button", { name: "Salva i ruoli" }).click();
     await expectAt(page, /\/settings\?done=roles(#team)?$/);
     await expect(nina.getByText("Ruoli: Magazzino")).toBeVisible();
