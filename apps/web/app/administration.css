@@ -328,7 +328,7 @@
   border-top: 1px solid var(--line-default);
 }
 .team__list [data-required="true"] span {
-  color: var(--accent-text);
+  color: var(--text-primary);
   font-weight: var(--type-body-strong-weight);
 }
 .team__add-person {
