@@ -20,7 +20,7 @@ export default async function ContactNotFound() {
       }
       leading={
         <span className="empty__mark">
-          <Icon name="lock" size={22} />
+          <Icon name="search" size={22} />
         </span>
       }
       actions={

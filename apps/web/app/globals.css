@@ -408,12 +408,12 @@ html:not([data-shortcuts="off"]) .shortcuts__off {
       width: 32px;
       overflow: hidden;
     }
-    & .logo {
+    & .shell__brand .logo {
       flex: none;
       height: 40px;
       margin-left: 2px;
     }
-    & .logo__word,
+    & .shell__brand .logo__word,
     & :is(.shell__search, .shell__help) span,
     & .shell__label,
     & .shell__menu .keys,
@@ -772,7 +772,7 @@ summary {
 }
 /* Native disclosures expand immediately. The plus is decorative and never
    becomes part of the summary's accessible name. Menus keep their own icon. */
-details:not(.theme__section) > summary:not(.button) {
+details > summary:not(.button) {
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -783,7 +783,7 @@ details:not(.theme__section) > summary:not(.button) {
 details > summary::-webkit-details-marker {
   display: none;
 }
-details:not(.theme__section) > summary:not(.button)::after {
+details > summary:not(.button)::after {
   content: "";
   flex: none;
   margin-left: auto;
@@ -802,7 +802,7 @@ details[open] > summary:not(.button)::after {
   }
 }
 @media (forced-colors: active) {
-  details:not(.theme__section) > summary:not(.button)::after {
+  details > summary:not(.button)::after {
     forced-color-adjust: none;
     color: ButtonText;
   }
@@ -1139,15 +1139,9 @@ input[type="radio"] {
 }
 
 .team__person {
-  padding: 12px 16px;
   border: 1px solid var(--line-default);
   border-radius: var(--radius-md);
   background: var(--bg-surface);
-}
-
-.team__name,
-.team__detail {
-  margin: 0 0 4px;
 }
 
 .choices {
@@ -1401,30 +1395,19 @@ input[type="radio"] {
 
 .notifications {
   display: grid;
-  gap: 8px;
-  margin: 12px 0;
+  margin: 0;
   padding: 0;
   list-style: none;
 }
 
 .notification {
   display: grid;
-  gap: 4px;
-  padding: 12px;
-  border: 1px solid var(--line-default);
-  border-radius: var(--radius-md);
   background: var(--bg-surface);
 }
 
-.notification--unread {
-  border-left: 3px solid var(--accent-default);
-}
-
 .notification__new {
-  justify-self: start;
   color: var(--accent-text);
-  font-size: var(--type-label-size);
-  font-weight: 600;
+  font-weight: var(--type-heading-weight);
 }
 
 .notification__text,
@@ -1660,21 +1643,21 @@ input[type="radio"] {
   align-items: center;
   max-width: none;
 }
-.weave {
-  display: block;
+/* A settled crop, even on the first render after a form submission. */
+.room--entry .loom--entry {
   width: 100%;
-  height: 100%;
-  pointer-events: none;
-  color: var(--accent-text);
-  background: var(--accent-soft);
-}
-.room--entry .weave {
   height: 100dvh;
+  aspect-ratio: auto;
   align-self: start;
+  overflow: clip;
   position: sticky;
   top: 0;
-  background: var(--accent-default);
-  color: var(--accent-on);
+  background: var(--bg-chrome);
+}
+.room--entry .loom--entry img {
+  object-fit: cover;
+  /* Keep the orange crossing inside the column even at tablet widths. */
+  object-position: 66% 52%;
 }
 .entry__body {
   justify-self: center;
@@ -1691,6 +1674,15 @@ input[type="radio"] {
 .entry__body .room__title {
   font-size: calc(1.25 * var(--type-display-size));
   line-height: 1.2;
+  font-weight: var(--type-display-weight);
+  letter-spacing: -0.035em;
+}
+.entry__body .room__heading {
+  font-size: var(--type-title-size);
+  letter-spacing: var(--type-title-tracking);
+}
+.entry__body :is(.field__label, .button) {
+  font-weight: var(--type-body-strong-weight);
 }
 .entry__body .room__intro {
   margin-top: var(--space-2);
@@ -1731,11 +1723,12 @@ input[type="radio"] {
     display: flex;
     flex-direction: column;
   }
-  .room--entry .weave {
-    position: static;
+  .room--entry .loom--entry {
+    position: relative;
+    flex: none;
     height: clamp(72px, 18dvh, 156px);
   }
-  .room--entry:has([name="confirm"], .entry__reset) .weave {
+  .room--entry:has([name="confirm"], .entry__reset) .loom--entry {
     height: min(12dvh, 100px);
   }
   .entry__body:has(.entry__reset) .room__title {

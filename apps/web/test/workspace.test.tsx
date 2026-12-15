@@ -144,6 +144,24 @@ it("derives directory labels and actions only from the fields and controls on sc
     expect(html).not.toContain("mailto:");
     expect(html).not.toContain("tel:");
   }
+  const call = renderToStaticMarkup(
+    <Directory
+      rows={[{ ...row, phone: "+39 02 0000 1000", hidden: ["email"] }]}
+      statuses={[]}
+      t={t}
+    />,
+  );
+  expect(call).toContain('href="tel:');
+  expect(call).not.toContain("mailto:");
+  const email = renderToStaticMarkup(
+    <Directory
+      rows={[{ ...row, email: "anna@example.test", hidden: ["phone"] }]}
+      statuses={[]}
+      t={t}
+    />,
+  );
+  expect(email).toContain('href="mailto:anna@example.test"');
+  expect(email).not.toContain("tel:");
   expect(renderToStaticMarkup(<AddContact t={t} />)).toContain('data-key="C"');
   expect(renderToStaticMarkup(<AddContact t={t} shortcut={false} />)).not.toContain("data-command");
 });

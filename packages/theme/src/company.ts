@@ -113,6 +113,15 @@ export const SWATCHES = Object.freeze([
   { key: "terracotta", hex: "#B4532A" },
 ] as const);
 
+/** The public demo's first row. Orange needs a correction before applying,
+ * just as when it is typed into the colour field. */
+export const STUDIO_SWATCHES = Object.freeze([
+  SWATCHES[0],
+  { key: "petrol", hex: "#10786A" },
+  { key: "orange", hex: "#FF9558" },
+  { key: "damson", hex: "#8A3262" },
+] as const);
+
 /** A colour typed as "#RGB" or "#RRGGBB" (the # optional), as "#RRGGBB", or null. */
 export function normalizeHex(value: unknown): string | null {
   if (typeof value !== "string") return null;

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Icon, type IconName } from "../../ui/icon";
 
 export interface SettingsLink {
@@ -18,6 +18,7 @@ export function SectionIndex({
   label: string;
   groups: readonly { label: string; links: SettingsLink[] }[];
 }) {
+  const toggle = useRef<HTMLButtonElement>(null);
   const [expanded, setExpanded] = useState(false);
   const [active, setActive] = useState<string>();
   useEffect(() => {
@@ -50,9 +51,30 @@ export function SectionIndex({
     };
   }, [groups]);
 
+  useEffect(() => {
+    const menu = toggle.current?.parentElement;
+    if (!expanded || !menu) return;
+    function close(event: KeyboardEvent) {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      setExpanded(false);
+      toggle.current?.focus();
+    }
+    function leave(event: FocusEvent) {
+      if (event.relatedTarget instanceof Node && !menu?.contains(event.relatedTarget))
+        setExpanded(false);
+    }
+    menu.addEventListener("keydown", close);
+    menu.addEventListener("focusout", leave);
+    return () => {
+      menu.removeEventListener("keydown", close);
+      menu.removeEventListener("focusout", leave);
+    };
+  }, [expanded]);
+
   return (
     <nav className="settings-index" aria-label={label}>
       <button
+        ref={toggle}
         className="button settings-index__toggle"
         type="button"
         aria-expanded={expanded}

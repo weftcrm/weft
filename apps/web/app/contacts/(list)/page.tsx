@@ -129,7 +129,7 @@ function Filters({
         ))}
         <FilterToggle
           label={t("contacts.filter.more")}
-          title={t("contacts.filter.add")}
+          title={t("contacts.filter.more")}
           view={values.view}
           status={values.status}
         >
@@ -200,6 +200,7 @@ function Filters({
         {sortable ? (
           <a
             className="contacts__sort"
+            data-descending={values.descending || undefined}
             href={reverse}
             title={t(values.descending ? "contacts.sort.asc" : "contacts.sort.desc")}
           >

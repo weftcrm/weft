@@ -82,6 +82,23 @@ import { type ReleaseRoot, releaseRoot } from "./release-root";
 import { expectAt, expectNoPageErrors, pageErrors } from "./safe-expect";
 import { maskSecrets, nothingMasked, secretsInBrowser } from "./secrets";
 
+/** "rgb(r, g, b)" or "rgba(...)" to its channels. */
+const channels = (value: string): number[] =>
+  (/rgba?\(([^)]+)\)/.exec(value)?.[1] ?? "")
+    .split(/[\s,/]+/)
+    .filter(Boolean)
+    .map(Number);
+/** The WCAG contrast ratio of two opaque colours given as rgb(). */
+const contrast = (a: string, b: string): number => {
+  const lum = (c: number[]) =>
+    [0.2126, 0.7152, 0.0722].reduce((sum, weight, i) => {
+      const s = (c[i] ?? 0) / 255;
+      return sum + weight * (s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4);
+    }, 0);
+  const [x, y] = [lum(channels(a)), lum(channels(b))];
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+};
+
 const EMAIL = "marco@bottega-esempio.example";
 // Made for this run (CI makes it, masks it and searches the artefact for it).
 const PASSWORD = process.env.WEFT_BROWSER_PASSWORD || randomBytes(16).toString("hex");
@@ -217,6 +234,19 @@ test.describe("first owner in a real browser", () => {
     await page.getByRole("button", { name: "Esci" }).click();
     await expectAt(page, /\/sign-in$/);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Accedi");
+    const artwork = page.locator(".room--entry .loom--entry");
+    await expect(artwork).toBeVisible();
+    await expect(artwork).toHaveAttribute("aria-hidden", "true");
+    await expect(artwork).toHaveCSS("background-color", "rgb(252, 252, 250)");
+    await expect(artwork).toHaveCSS("height", `${page.viewportSize()?.height}px`);
+    const layers = artwork.locator("img");
+    await expect(layers).toHaveCount(3);
+    for (const layer of await layers.all()) {
+      await layer.evaluate((image: HTMLImageElement) => image.decode());
+      await expect(layer).toHaveCSS("object-fit", "cover");
+      await expect(layer).toHaveCSS("animation-name", "none");
+      expect(await layer.boundingBox()).toEqual(await artwork.boundingBox());
+    }
     await expectAccessible(page, "sign in");
     expect((await page.goto("/setup"))?.status()).toBe(404);
 
@@ -229,6 +259,27 @@ test.describe("first owner in a real browser", () => {
     await expect(page.getByText(`Hai fatto l'accesso come Marco (${EMAIL}).`)).toBeVisible();
     expectNoPageErrors(errors);
   });
+  test("entry layers stay inside the narrow strip above each form", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    for (const route of ["/sign-in", "/forgot-password", "/reset-password"]) {
+      await page.goto(route);
+      const strip = page.locator(".room--entry .loom--entry");
+      const box = await strip.boundingBox();
+      expect(box?.width).toBe(390);
+      expect(box?.height).toBeCloseTo(route === "/reset-password" ? 100 : 844 * 0.18, 1);
+      const layers = strip.locator("img");
+      await expect(layers).toHaveCount(3);
+      for (const layer of await layers.all()) {
+        await expect(layer).toHaveCSS("animation-name", "none");
+        expect(await layer.boundingBox()).toEqual(box);
+      }
+      const body = await page.locator(".entry__body").boundingBox();
+      expect(body?.y).toBe(box?.height);
+      await expect(page.getByRole("heading", { level: 1 })).toBeInViewport({ ratio: 1 });
+    }
+  });
+
   test("enrols the code of the app from the restricted session, sees the recovery codes once, then signs in with one", async ({
     page,
   }) => {
@@ -1186,6 +1237,9 @@ test.describe("contacts in a real browser", () => {
       "href",
       anna,
     );
+    await expect(
+      page.getByRole("table").getByRole("link", { name: "anna@example.test" }),
+    ).toHaveAttribute("href", "mailto:anna@example.test");
     await page.keyboard.press("j");
     await expect(page.getByRole("link", { name: "Anna", exact: true })).toBeFocused();
     await page.keyboard.press("Space");
@@ -1195,6 +1249,7 @@ test.describe("contacts in a real browser", () => {
       "href",
       "mailto:anna@example.test",
     );
+    await expect(page.locator("tr[data-preview]")).toHaveCount(1);
     await expectAccessible(page, "a preview in the scoped contact list");
     await page.keyboard.press("Escape");
     await expect(page.getByRole("link", { name: "Anna", exact: true })).toBeFocused();
@@ -1428,6 +1483,13 @@ test.describe("contacts in a real browser", () => {
     await expect(
       page.locator(".contact-feed").getByText("Ha chiesto un preventivo."),
     ).toBeVisible();
+    const toggleDetails = page.locator('button[aria-controls="contact-fields"]');
+    await expect(page.locator("#contact-fields")).toBeHidden();
+    await toggleDetails.press("Enter");
+    await expect(page.locator("#contact-fields")).toBeVisible();
+    await toggleDetails.press("Space");
+    await expect(page.locator("#contact-fields")).toBeHidden();
+    await expect(toggleDetails).toBeFocused();
     await expectAccessible(page, "contact overview on a phone");
     const feed = page.locator(".contact-feed");
     await feed.getByRole("button", { name: "Email" }).click();
@@ -1459,6 +1521,7 @@ test.describe("contacts in a real browser", () => {
       has: page.getByRole("link", { name: "Anna", exact: true }),
     });
     await expect(card).not.toHaveCSS("display", "flex");
+    await expect(card.getByRole("link", { name: "anna@example.test" })).toHaveCount(0);
     await expect(card.locator(".contacts-table__summary")).toHaveText("Milano · anna@example.test");
     await card.getByRole("button", { name: "Anteprima · Anna" }).click();
     const peek = page.getByRole("dialog", { name: "Anna" });
@@ -1621,6 +1684,9 @@ test.describe("contacts in a real browser", () => {
       );
       await page.goto(lucaAnna);
       const duplicates = page.locator("#duplicates");
+      await page.getByRole("link", { name: "Verifica possibili doppioni" }).press("Enter");
+      await expect(duplicates).toBeFocused();
+      await expectAccessible(page, "visible duplicate suggestions");
       await duplicates.getByRole("link", { name: "Anna (Milano, assegnato a Giulia)" }).click();
       await expectAt(page, new RegExp(`${CONTACT_PAGE.source}$`));
       const giuliaAnna = new URL(page.url()).pathname;
@@ -2144,6 +2210,21 @@ test.describe("contacts in a real browser", () => {
       const custom = settings.getByRole("region", { name: "Campi personalizzati dei contatti" });
       const textarea = custom.getByLabel("Schema dei campi dei contatti");
       const base = JSON.parse(await textarea.inputValue());
+      await settings.setViewportSize({ width: 390, height: 844 });
+      await settings.getByRole("button", { name: /Vai a un.impostazione/ }).press("Enter");
+      await settings
+        .getByRole("link", { name: "Campi personalizzati dei contatti" })
+        .press("Enter");
+      await expect(custom).toBeFocused();
+      await settings.keyboard.press("Tab");
+      await expect(textarea).toBeFocused();
+      const bounds = await textarea.boundingBox();
+      const navigation = await settings.locator(".shell__nav").boundingBox();
+      if (!bounds || !navigation) throw new Error("Missing editor or navigation");
+      expect(bounds.y + bounds.height).toBeLessThanOrEqual(navigation.y);
+      await textarea.fill("{");
+      await expect(textarea).toHaveAttribute("aria-invalid", "true");
+      await settings.setViewportSize({ width: 1280, height: 900 });
       await textarea.fill(
         JSON.stringify({
           ...base,
@@ -2153,6 +2234,7 @@ test.describe("contacts in a real browser", () => {
           },
         }),
       );
+      await expect(textarea).not.toHaveAttribute("aria-invalid", "true");
       await custom.getByRole("button", { name: "Pubblica campi dei contatti" }).click();
       await expect(custom.getByRole("status").filter({ hasText: "Salvato." })).toBeVisible();
 
@@ -2624,6 +2706,16 @@ test.describe("appearance in a real browser", () => {
       await expectAccessible(page, "the theme editor, light");
 
       // The ready theme Caldo, previewed only on the editor's own element.
+      const previewRail = page.locator('[data-theme="preview"] .preview__side');
+      const savedInk = await previewRail.evaluate((node) => getComputedStyle(node).backgroundColor);
+      const liveRail = page.locator(".shell__header");
+      await expect(liveRail).toHaveCSS("background-color", savedInk);
+      const modeChoice = page.getByRole("group", { name: "Colori dell'anteprima" });
+      await modeChoice.getByText("Scuro", { exact: true }).click();
+      await expect(previewRail).not.toHaveCSS("background-color", savedInk);
+      await expect(liveRail).toHaveCSS("background-color", savedInk);
+      await modeChoice.getByText("Chiaro", { exact: true }).click();
+      await expect(previewRail).toHaveCSS("background-color", savedInk);
       await page.getByRole("button", { name: "Caldo" }).click();
       await expect(page.getByRole("button", { name: "Caldo" })).toHaveAttribute(
         "aria-pressed",
@@ -2631,12 +2723,24 @@ test.describe("appearance in a real browser", () => {
       );
       const preview = page.locator('[data-theme="preview"]');
       await expect(preview).toHaveAttribute("style", /--radius-base:\s*10px/);
+      await expect(previewRail).not.toHaveCSS("background-color", savedInk);
+      await expect(previewRail.locator(".preview__nav--on")).toHaveCSS("border-radius", "10px");
+      await expect(previewRail).toHaveCSS("font-family", /Nunito/);
+      await expect(liveRail).toHaveCSS("background-color", savedInk);
       const compare = page.getByRole("button", { name: "Vedi tema salvato" });
+      const knob = page.locator(".theme__compare .switch-track");
+      const position = () => knob.evaluate((el) => getComputedStyle(el, "::before").transform);
+      await expect(knob).toHaveCSS("width", "38px");
+      await expect(knob).toHaveCSS("height", "22px");
+      expect(await position()).toBe("none");
       await compare.click();
+      await expect.poll(position).toBe("matrix(1, 0, 0, 1, 16, 0)");
+      await expect(previewRail).toHaveCSS("background-color", savedInk);
       await expect(preview).toHaveAttribute("style", /--radius-base:\s*6px/);
       await page.keyboard.press("v");
       await expect(preview).toHaveAttribute("style", /--radius-base:\s*10px/);
       await expect(compare).toHaveAttribute("aria-pressed", "false");
+      await expect.poll(position).toBe("none");
       expect(await token(page, "--accent-default")).toBe("#4f5bd5");
       await expect(
         page.getByRole("status").filter({ hasText: "Modifiche non applicate: 4" }),
@@ -2684,9 +2788,24 @@ test.describe("appearance in a real browser", () => {
         "Nunito",
       );
 
-      // A yellow that fails the contrast check: the warning and its proposals; Apply stays off.
+      // The public swatches and the native picker use the same draft and validator.
       await page.locator("summary", { hasText: "Colore delle azioni" }).click();
       const hex = page.getByLabel("Codice del colore");
+      const picker = page.getByLabel("Colore personalizzato");
+      await page.getByRole("button", { name: "Arancione #FF9558" }).press("Space");
+      await expect(hex).toHaveValue("#FF9558");
+      await expect(picker).toHaveValue("#ff9558");
+      await expect(page.getByTestId("contrast-warning")).toBeVisible();
+      await expect(page.getByRole("button", { name: "Applica…" })).toBeDisabled();
+      await picker.fill("#10786a");
+      await expect(hex).toHaveValue("#10786A");
+      await expect(page.getByRole("button", { name: "Verde petrolio #10786A" })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+      await expect(page.getByRole("button", { name: "Applica…" })).toBeEnabled();
+
+      // A yellow that fails the contrast check: the warning and its proposals; Apply stays off.
       await hex.fill("#FFD60A");
       const warning = page.getByTestId("contrast-warning");
       await expect(warning).toBeVisible();
@@ -2903,23 +3022,6 @@ test.describe("appearance in a real browser", () => {
       await luca.close();
     }
   });
-
-  /** "rgb(r, g, b)" or "rgba(...)" to its channels. */
-  const channels = (value: string): number[] =>
-    (/rgba?\(([^)]+)\)/.exec(value)?.[1] ?? "")
-      .split(/[\s,/]+/)
-      .filter(Boolean)
-      .map(Number);
-  /** The WCAG contrast ratio of two opaque colours given as rgb(). */
-  const contrast = (a: string, b: string): number => {
-    const lum = (c: number[]) =>
-      [0.2126, 0.7152, 0.0722].reduce((sum, weight, i) => {
-        const s = (c[i] ?? 0) / 255;
-        return sum + weight * (s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4);
-      }, 0);
-    const [x, y] = [lum(channels(a)), lum(channels(b))];
-    return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
-  };
 
   test("an open session takes a theme applied meanwhile at its next click in the menu", async ({
     browser,
@@ -4105,6 +4207,11 @@ test("shows the tax demo, the unverified mark and keyboard access at 390 px", as
     const index = page.getByRole("button", { name: /Vai a un.impostazione/ });
     await index.click();
     await expect(index).toHaveAttribute("aria-expanded", "true");
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Escape");
+    await expect(index).toHaveAttribute("aria-expanded", "false");
+    await expect(index).toBeFocused();
+    await index.press("Enter");
     await expect(page.getByRole("link", { name: "Regime fiscale", exact: true })).toHaveAttribute(
       "href",
       "/vendite/tax",
@@ -4136,6 +4243,9 @@ test("shows the tax demo, the unverified mark and keyboard access at 390 px", as
     await page.getByLabel("Nome della variante").fill("Naturale");
     await page.getByRole("button", { name: "Aggiungi variante" }).click();
     await expectAt(page, /\/vendite\/products\?code=created$/);
+    // Two submits can return to the same ?code=created address. Wait for
+    // the saved row before leaving or submitting the preview from this page.
+    await expect(page.getByText("Naturale", { exact: true })).toBeVisible();
     await page.goto("/vendite/price-lists");
     await page.getByLabel("Nome del listino").fill("Incluso");
     await page.getByRole("button", { name: "Aggiungi listino" }).click();
@@ -4186,7 +4296,16 @@ test("denies tax and price lists to a warehouse person and hides the settings li
     await expectAt(page, /\/settings\?done=person(#team)?$/);
     const nina = team.locator("li[data-person]").filter({ hasText: "Nina" });
     await expect(nina).toBeVisible();
+    const filter = team.getByRole("searchbox", { name: "Cerca nella squadra" });
+    await filter.fill("NINA@");
+    await expect(team.locator("li[data-person]:visible")).toHaveCount(1);
     await nina.getByLabel("Magazzino").check();
+    await filter.fill("xyz-none");
+    await expect(nina).toBeHidden();
+    await expect(team.getByText("Nessun risultato", { exact: true })).toBeVisible();
+    await filter.press("Escape");
+    await expect(filter).toHaveValue("");
+    await expect(nina.getByLabel("Magazzino")).toBeChecked();
     await nina.getByRole("button", { name: "Salva i ruoli" }).click();
     await expectAt(page, /\/settings\?done=roles(#team)?$/);
     await expect(nina.getByText("Ruoli: Magazzino")).toBeVisible();
@@ -4207,6 +4326,9 @@ test("denies tax and price lists to a warehouse person and hides the settings li
     await index.click();
     await expect(index).toHaveAttribute("aria-expanded", "true");
     await expect(page.getByRole("link", { name: "Regime fiscale", exact: true })).toHaveCount(0);
+    await page.goto("/vendite/products");
+    await expect(page.getByText("Il tuo ruolo non può farlo.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Aggiungi prodotto" })).toHaveCount(0);
     const tax = await page.goto("/vendite/tax");
     expect(tax?.status()).toBe(200);
     await expect(page.getByText("Il tuo ruolo non può farlo.")).toBeVisible();
@@ -4260,12 +4382,71 @@ test("Giulia wins one deal on the board and Anna becomes a customer once", async
     await expect(page.getByRole("link", { name: "Tavolo in rovere" })).toBeVisible();
     await page.getByRole("link", { name: "Apri la lavagna" }).click();
     const chair = page.locator("article[data-deal]", { hasText: "Sedia in faggio" });
-    await chair.locator("select[name=stage]").selectOption({ label: "Proposta" });
-    await chair.getByRole("button", { name: "Sposta" }).click();
+    const newStage = page
+      .locator(".deal-column")
+      .filter({ has: page.getByRole("heading", { name: /^Nuova/ }) });
+    const proposal = page
+      .locator(".deal-column")
+      .filter({ has: page.getByRole("heading", { name: /^Proposta/ }) });
+    const chairLink = chair.getByRole("link", { name: "Sedia in faggio" });
+    const grip = chair.locator(".deal-grip");
+    await expect(newStage.getByRole("link", { name: "Sedia in faggio" })).toBeVisible();
+    const dealId = await chair.getAttribute("data-deal");
+    await page.goto(`/vendite/deals?deal=${dealId}`);
+    await expect(chair).toHaveAttribute("data-current", "true");
+    await page.keyboard.press("Tab");
+    await expect(page.locator(".shell__skip")).toBeFocused();
+    await grip.dragTo(proposal);
+    await expect(proposal.getByRole("link", { name: "Sedia in faggio" })).toBeVisible();
     await expect(page.getByText("Trattativa spostata.")).toBeVisible();
+    await expect(page.locator("[data-moving], [data-drop]")).toHaveCount(0);
+    await expect(chairLink).toBeFocused();
+    // Reloading the result retains the selection but starts at the skip link.
+    await page.reload();
+    await expect(chair).toHaveAttribute("data-current", "true");
+    await page.keyboard.press("Tab");
+    await expect(page.locator(".shell__skip")).toBeFocused();
+
+    await page.getByRole("link", { name: "Elenco", exact: true }).click();
+    const row = page.locator("tr[data-deal]", { hasText: "Sedia in faggio" });
+    await row.getByRole("link").press("m");
+    const listStage = row.getByRole("combobox", { name: "Fase" });
+    await expect(listStage).toBeFocused();
+    await listStage.press("n");
+    await expect(listStage.locator("option:checked")).toHaveText("Nuova");
+    await row.getByRole("button", { name: "Sposta" }).press("Enter");
+    await expect(row.locator(".badge")).toHaveText("Nuova");
+    await expect(row.getByRole("link")).toBeFocused();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expectAccessible(page, "deal list on a phone");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      390,
+    );
+    await expect(row.locator(".deal-card__title")).toBeVisible();
+    await page.getByRole("link", { name: "Lavagna", exact: true }).click();
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await chairLink.press("m");
+    const stage = chair.getByRole("combobox", { name: "Fase" });
+    await expect(stage).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(chair.locator("summary")).toBeFocused();
+    await expect(stage).toBeHidden();
+    await chair.locator("summary").press("Enter");
+    await page.keyboard.press("Tab");
+    await expect(stage).toBeFocused();
+    await expectAccessible(page, "stage chooser on a deal card");
+    await stage.press("p");
+    await expect(stage.locator("option:checked")).toHaveText("Proposta");
+    await page.keyboard.press("Tab");
+    await expect(chair.getByRole("button", { name: "Sposta" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(proposal.getByRole("link", { name: "Sedia in faggio" })).toBeVisible();
+    await expect(page.getByText("Trattativa spostata.")).toBeVisible();
+    await expect(chairLink).toBeFocused();
     const moved = page.locator("article[data-deal]", { hasText: "Sedia in faggio" });
     await moved.getByRole("button", { name: "Segna vinta" }).click();
     await expect(page.getByText("Trattativa vinta. Il contatto è un cliente.")).toBeVisible();
+    await expect(chairLink).toBeFocused();
     await expect(
       page
         .locator("article[data-deal]", { hasText: "Sedia in faggio" })
@@ -4663,5 +4844,78 @@ test("refuses Giulia's quote changes once the barrier report is stale, and keeps
     await context.close();
     await stopApp(app);
     await release.remove();
+  }
+});
+
+test("keeps the last contact on a full page reachable during multiple selection", async ({
+  browser,
+  baseURL,
+}) => {
+  test.setTimeout(180_000);
+  const context = await ownerContext(browser, baseURL);
+  try {
+    const page = await context.newPage();
+    const errors = pageErrors(page);
+    for (let i = 1; i <= 15; i++) {
+      const suffix = String(i).padStart(2, "0");
+      await page.goto("/contacts/new");
+      await page.getByLabel("Sede").selectOption({ label: "Milano" });
+      await page.getByLabel("Nome", { exact: true }).fill(`Vetrina ${suffix}`);
+      await page.getByLabel("Email").fill(`vetrina${suffix}@example.test`);
+      await page.getByRole("button", { name: "Aggiungi il contatto" }).click();
+      await expectAt(page, new RegExp(`${CONTACT_PAGE.source}\\?done=created$`));
+    }
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto("/contacts?q=Vetrina");
+    const rows = page.locator("tbody tr.list__item");
+    await expect(rows).toHaveCount(15);
+    await rows.nth(1).getByRole("checkbox").check();
+    await rows.nth(2).getByRole("checkbox").press("x");
+    await expect(rows.nth(2).getByRole("checkbox")).toBeChecked();
+    const bar = page.locator(".contacts__bulk");
+    const last = rows.last();
+    await expect(last).toContainText("Vetrina 15");
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme });
+      const selection = await rows.nth(1).evaluate((row) => {
+        const first = row.querySelector("td");
+        const box = row.querySelector("input");
+        if (!first || !box) throw new Error("Missing row selection control");
+        return {
+          stripe: getComputedStyle(first).boxShadow,
+          fill: getComputedStyle(box).backgroundColor,
+          check: getComputedStyle(box).color,
+          row: getComputedStyle(row).backgroundColor,
+        };
+      });
+      expect(selection.stripe).toContain("inset");
+      expect(contrast(selection.fill, selection.row)).toBeGreaterThanOrEqual(3);
+      expect(contrast(selection.check, selection.fill)).toBeGreaterThanOrEqual(3);
+      await expect(bar).toBeInViewport({ ratio: 1 });
+      await expect(last).toBeInViewport({ ratio: 1 });
+      expect(
+        await last.evaluate((row) => {
+          const actions = document.querySelector(".contacts__bulk");
+          return (
+            !!actions && row.getBoundingClientRect().bottom <= actions.getBoundingClientRect().top
+          );
+        }),
+      ).toBe(true);
+      // A trial click checks the real hit target without opening an email app.
+      await last.locator('a[href^="mailto:"]').click({ trial: true });
+    }
+    await page.setViewportSize({ width: 1024, height: 600 });
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    await expect(last).toBeInViewport({ ratio: 1 });
+    await last.locator('a[href^="mailto:"]').click({ trial: true });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    await expect(bar).toBeInViewport({ ratio: 1 });
+    await last.getByRole("checkbox").check();
+    await expect(last.getByRole("checkbox")).toBeChecked();
+    await expectAccessible(page, "multiple selection on a phone");
+    expectNoPageErrors(errors);
+  } finally {
+    await context.close();
   }
 });

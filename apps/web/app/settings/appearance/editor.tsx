@@ -37,12 +37,14 @@ import {
   RADIUS_MIN,
   SIZES,
   type SizeKey,
+  STUDIO_SWATCHES,
   SWATCHES,
   scaledStyle,
   themeCorrection,
   themeVariables,
 } from "@weft/theme";
 import { type CSSProperties, useEffect, useId, useMemo, useRef, useState } from "react";
+import { appearanceVariables } from "../../../lib/appearance";
 import { Avatar } from "../../../ui/avatar";
 import { Icon } from "../../../ui/icon";
 import { Logo } from "../../../ui/logo";
@@ -65,7 +67,7 @@ function fill(
 }
 
 function sizeValue(t: (key: string) => string, size: SizeKey): string {
-  return `${t(`appearance.size.${size}`)} · ${scaledStyle(13, 20, size)[0]}`;
+  return `${t(`appearance.size.${size}`)} · ${scaledStyle(14, 20, size)[0]}`;
 }
 
 /** The screens the preview draws. */
@@ -92,7 +94,7 @@ function Preview({
   passes: boolean;
   t: (key: string) => string;
 }) {
-  const style = themeVariables(theme) as CSSProperties;
+  const style = appearanceVariables(theme) as CSSProperties;
   return (
     <div
       className="preview"
@@ -107,7 +109,7 @@ function Preview({
           <Logo className="logo" />
           <span className="preview__nav">
             <Icon name="home" size={15} />
-            {t("nav.home")}
+            <span>{t("nav.home")}</span>
           </span>
           {PREVIEW_SCREENS.map((item) => (
             <span
@@ -115,12 +117,12 @@ function Preview({
               className={screen === item ? "preview__nav preview__nav--on" : "preview__nav"}
             >
               <Icon name={item === "contacts" ? "users" : "calendar"} size={15} />
-              {t(`nav.${item}`)}
+              <span>{t(`nav.${item}`)}</span>
             </span>
           ))}
           <span className="preview__nav">
             <Icon name="sliders" size={15} />
-            {t("nav.settings")}
+            <span>{t("nav.settings")}</span>
           </span>
         </div>
         <div className="preview__main">
@@ -149,9 +151,7 @@ function Preview({
                 <div key={name} data-kind={kind} className="preview__row">
                   <span className="timeline__mark">
                     <Icon
-                      name={
-                        kind === "call" ? "phone" : kind === "meeting" ? "meeting" : "check-circle"
-                      }
+                      name={kind === "call" ? "phone" : kind === "meeting" ? "meeting" : "tickbox"}
                       size={16}
                     />
                   </span>
@@ -240,6 +240,22 @@ export function ThemeEditor({
     setDraft(value);
   }
 
+  function swatchButton(swatch: (typeof SWATCHES | typeof STUDIO_SWATCHES)[number]) {
+    const name = t(`appearance.swatch.${swatch.key}`);
+    return (
+      <button
+        key={swatch.key}
+        type="button"
+        className="theme__swatch"
+        aria-pressed={draft.accent === swatch.hex}
+        aria-label={`${name} ${swatch.hex}`}
+        title={name}
+        style={{ "--swatch": swatch.hex } as CSSProperties}
+        onClick={() => change({ accent: swatch.hex })}
+      />
+    );
+  }
+
   function undo() {
     const last = past.at(-1);
     if (last === undefined) return;
@@ -306,7 +322,7 @@ export function ThemeEditor({
 
   return (
     <div className="theme">
-      <div className="theme__panel" id="theme-controls">
+      <div className="theme__panel" id="theme-controls" tabIndex={-1}>
         <details className="theme__section" open>
           <summary>
             {t("appearance.presets")}
@@ -330,7 +346,8 @@ export function ThemeEditor({
                   aria-hidden="true"
                   style={themeVariables(PRESETS[key]) as CSSProperties}
                 >
-                  Aa
+                  <span>Aa</span>
+                  <span className="theme__lines" />
                 </span>
                 {t(`appearance.preset.${key}`)}
               </button>
@@ -344,6 +361,7 @@ export function ThemeEditor({
           onToggle={(event) => setColourOpen(event.currentTarget.open)}
         >
           <summary>
+            <Icon name="palette" size={16} />
             {t("appearance.colour")}
             {dot(changes.includes("accent"))}
             <span className="theme__value">
@@ -353,18 +371,22 @@ export function ThemeEditor({
           </summary>
           <div className="theme__content">
             <fieldset className="theme__swatches" aria-label={t("appearance.swatches")}>
-              {SWATCHES.map((swatch) => (
-                <button
-                  key={swatch.key}
-                  type="button"
-                  className="theme__swatch"
-                  aria-pressed={draft.accent === swatch.hex}
-                  aria-label={`${t(`appearance.swatch.${swatch.key}`)} ${swatch.hex}`}
-                  title={t(`appearance.swatch.${swatch.key}`)}
-                  style={{ "--swatch": swatch.hex } as CSSProperties}
-                  onClick={() => change({ accent: swatch.hex })}
-                />
-              ))}
+              <span className="theme__palette">
+                {STUDIO_SWATCHES.map(swatchButton)}
+                <label className="theme__picker" title={t("appearance.colour.custom")}>
+                  <Icon name="picker" size={18} />
+                  <input
+                    type="color"
+                    aria-label={t("appearance.colour.custom")}
+                    value={draft.accent}
+                    onChange={(event) => {
+                      const accent = normalizeHex(event.target.value);
+                      if (accent !== null) change({ accent });
+                    }}
+                  />
+                </label>
+              </span>
+              <span className="theme__palette">{SWATCHES.slice(1).map(swatchButton)}</span>
             </fieldset>
             <div className="field">
               <label className="field__label" htmlFor={`${id}-hex`}>
@@ -460,6 +482,7 @@ export function ThemeEditor({
 
         <details className="theme__section">
           <summary>
+            <Icon name="type" size={16} />
             {t("appearance.font")}
             {dot(changes.includes("font"))}
             <span className="theme__value">{FONT_NAMES[draft.font]}</span>
@@ -485,6 +508,7 @@ export function ThemeEditor({
 
         <details className="theme__section">
           <summary>
+            <Icon name="size" size={16} />
             {t("appearance.size")}
             {dot(changes.includes("size"))}
             <span className="theme__value">{sizeValue(t, draft.size)}</span>
@@ -506,6 +530,7 @@ export function ThemeEditor({
 
         <details className="theme__section">
           <summary>
+            <Icon name="radius" size={16} />
             {t("appearance.radius")}
             {dot(changes.includes("radius"))}
             <span className="theme__value">
@@ -573,7 +598,12 @@ export function ThemeEditor({
           </a>
         </div>
       </div>
-      <section className="theme__preview" id="theme-preview" aria-labelledby={`${id}-preview`}>
+      <section
+        className="theme__preview"
+        id="theme-preview"
+        tabIndex={-1}
+        aria-labelledby={`${id}-preview`}
+      >
         <div className="preview__head">
           <h2 className="room__heading" id={`${id}-preview`}>
             {t("appearance.preview")}
@@ -590,7 +620,7 @@ export function ThemeEditor({
               "V",
             )}
           >
-            <Icon name="history" size={15} />
+            <span aria-hidden="true" className="switch-track" />
             {t(savedView ? "appearance.preview.draft" : "appearance.preview.current")}
             <span className="keys" aria-hidden="true">
               <kbd>V</kbd>
@@ -666,11 +696,17 @@ export function ThemeEditor({
           <ul className="theme__changes">
             {changes.map((setting) => (
               <li key={setting}>
-                {settingName[setting]}: {before[setting]} → {after[setting]}
+                <span>{settingName[setting]}: </span>
+                <span>
+                  {before[setting]} → <strong>{after[setting]}</strong>
+                </span>
               </li>
             ))}
           </ul>
-          <p>{t("appearance.confirm.check")}</p>
+          <p className="theme__pass">
+            <Icon name="check-circle" />
+            {t("appearance.confirm.check")}
+          </p>
           <p>{t("appearance.confirm.who")}</p>
           <input type="hidden" name="revision" value={revision ?? ""} />
           <input type="hidden" name="accent" value={draft.accent} />

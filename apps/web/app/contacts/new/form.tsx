@@ -12,8 +12,9 @@
 // The check never stops the creation. Without JavaScript, or when the check
 // fails, the form is sent as it is, and the server decides as for any other
 // contact (actions.ts).
-import { type ReactNode, useRef, useState, useTransition } from "react";
+import { type ReactNode, useEffect, useRef, useState, useTransition } from "react";
 import type { DuplicateWarning } from "../../../lib/contacts";
+import { Icon } from "../../../ui/icon";
 import { Submit } from "../../../ui/submit";
 
 /** The values of a form, in order, as one string to compare. */
@@ -51,6 +52,13 @@ export function NewContactForm({
   const checked = useRef(false);
   const [warning, setWarning] = useState<DuplicateWarning | null>(null);
   const [pending, startTransition] = useTransition();
+
+  useEffect(() => {
+    // A warning adds several lines before the submit. Keep the new label in
+    // view without moving keyboard focus or changing how confirmation works.
+    if (warning)
+      form.current?.querySelector('button[type="submit"]')?.scrollIntoView({ block: "nearest" });
+  }, [warning]);
 
   const send = () => {
     checked.current = true;
@@ -94,14 +102,20 @@ export function NewContactForm({
       {children}
       {warning === null ? null : (
         <div className="duplicates" role="status" data-testid="duplicate-warning">
-          <p className="duplicates__title">{texts.title}</p>
+          <p className="duplicates__title">
+            <Icon name="alert" />
+            {texts.title}
+          </p>
           {warning.seen.length === 0 ? null : (
             <>
               <p className="duplicates__text">{texts.seen}</p>
               <ul className="duplicates__list">
                 {warning.seen.map((seen) => (
                   <li key={seen.href}>
-                    <a href={seen.href}>{seen.label}</a>
+                    <a href={seen.href}>
+                      {seen.label}
+                      <Icon name="arrow-right" size={14} />
+                    </a>
                   </li>
                 ))}
               </ul>

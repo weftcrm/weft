@@ -3,8 +3,10 @@
 // to the enrolment page (to the sign-in page for a visitor who is not signed
 // in), or a 503 when sign-in cannot be checked. Plain HTML, in the visitor's
 // language, with no script.
+
 import { LOCALE_COOKIE, resolveLocale } from "../i18n/locale";
 import { translator } from "../i18n/translate";
+import { STANDALONE_BRAND, STANDALONE_STYLE } from "../ui/standalone";
 import { ENROLMENT_PATH, SIGN_IN_PATH, type Visitor } from "./access";
 
 function cookieValue(header: string | null, name: string): string | undefined {
@@ -48,7 +50,7 @@ export function refusalPage(
     ? [SIGN_IN_PATH, t("forbidden.signIn")]
     : [ENROLMENT_PATH, t("forbidden.enrol")];
   const link = status === 403 ? `<p><a href="${href}">${escapeHtml(label)}</a></p>` : "";
-  const html = `<!doctype html><html lang="${locale}"><head><meta charset="utf-8"><title>${escapeHtml(title)} · Weft</title></head><body><main><h1>${escapeHtml(title)}</h1><p>${escapeHtml(text)}</p>${link}</main></body></html>`;
+  const html = `<!doctype html><html lang="${locale}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(title)} · Weft</title><style>${STANDALONE_STYLE}</style></head><body><main>${STANDALONE_BRAND}<h1>${escapeHtml(title)}</h1><p>${escapeHtml(text)}</p>${link}</main></body></html>`;
   return new Response(html, {
     status,
     headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },

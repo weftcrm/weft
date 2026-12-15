@@ -99,7 +99,7 @@ export function Upcoming({
               activities.editableTasks.includes(entry.id) &&
               entry.revision !== undefined;
             return (
-              <li key={entry.id}>
+              <li key={entry.id} data-kind={entry.kind}>
                 {editable ? (
                   <span className="upcoming__check" aria-hidden="true" />
                 ) : (

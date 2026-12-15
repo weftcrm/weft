@@ -2,6 +2,7 @@
 import type { Deal, DealStage } from "@weft/core";
 import type { Translate } from "../../../i18n/translate";
 import { badgeClass } from "../../../lib/contact-statuses";
+import { Icon } from "../../../ui/icon";
 import { Input } from "../../../ui/input";
 import { Submit } from "../../../ui/submit";
 import { createDealAction } from "./actions";
@@ -33,7 +34,13 @@ export function ContactDeals({
   const bad = code === "invalid" || code === "denied" || code === "unavailable";
   return (
     <section className="room__section" id="deals" tabIndex={-1}>
-      <h2 className="room__heading">{t("contacts.deals")}</h2>
+      <div className="deal-contact-heading">
+        <h2 className="room__heading">{t("contacts.deals")}</h2>
+        <a className="button" href={`/vendite/deals?contact=${contactId}`}>
+          <Icon name="deal" />
+          {t("deals.open")}
+        </a>
+      </div>
       {code ? (
         <p className={bad ? "form__error" : "form__notice"} role="status">
           {t(`deals.notice.${code}`)}
@@ -56,11 +63,12 @@ export function ContactDeals({
           );
         })}
       </ul>
-      <p className="room__text">
-        <a href={`/vendite/deals?contact=${contactId}`}>{t("deals.open")}</a>
-      </p>
       {canCreate ? (
-        <form className="form" action={createDealAction} data-quick-submit="">
+        <form
+          className="form form--inline deal-create"
+          action={createDealAction}
+          data-quick-submit=""
+        >
           <input type="hidden" name="from" value="contact" />
           <input type="hidden" name="contact" value={contactId} />
           <Input name="title" label={t("deals.titleField")} autoComplete="off" maxLength={80} />
