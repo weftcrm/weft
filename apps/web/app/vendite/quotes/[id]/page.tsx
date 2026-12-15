@@ -29,6 +29,7 @@ const CODES = [
   "invalid",
   "denied",
   "sales_off",
+  "tax_required",
   "unavailable",
 ] as const;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -98,12 +99,16 @@ export default async function QuoteEditorPage({
       </Room>
     );
   }
-  const { quote, lines, kinds, writable } = draft;
-  const prices = quote.canEdit ? await priced(pool, companyId, person) : [];
+  const { quote, document, kinds, writable } = draft;
+  const prices = quote.canEdit && document.tax ? await priced(pool, companyId, person) : [];
   const history = await historyFor(person, "quote", quote.id, one(query?.historyAfter));
   const key: MessageKey | undefined = code ? `quotes.notice.${code}` : undefined;
   const bad =
-    code === "invalid" || code === "denied" || code === "sales_off" || code === "unavailable";
+    code === "tax_required" ||
+    code === "invalid" ||
+    code === "denied" ||
+    code === "sales_off" ||
+    code === "unavailable";
   const listHref = `/vendite/quotes?view=contact&contact=${quote.contactId}`;
   return (
     <Room variant="editor" title={quote.title} intro={t("quotes.editor.intro")} before={back}>
@@ -124,7 +129,14 @@ export default async function QuoteEditorPage({
           {t("quotes.readOnly")}
         </p>
       )}
-      <QuoteLines t={t} quote={quote} lines={lines} kinds={kinds} prices={prices} />
+      <QuoteLines
+        t={t}
+        quote={quote}
+        locale={locale}
+        document={document}
+        kinds={kinds.filter((kind) => kind.itemRef === "text" || prices.length > 0)}
+        prices={prices}
+      />
       {history ? (
         <HistorySection
           t={t}

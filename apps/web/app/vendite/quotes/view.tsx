@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { type Quote, type QuoteLine, type QuoteLineKind, VENDITE_PRODUCT_KIND } from "@weft/core";
+import {
+  type Quote,
+  type QuoteDocument,
+  type QuoteLineKind,
+  VENDITE_PRODUCT_KIND,
+} from "@weft/core";
+import type { Locale } from "../../../i18n/locale";
 import type { Translate } from "../../../i18n/translate";
+import { formatMinor } from "../../../lib/money";
 import { Submit } from "../../../ui/submit";
 import { removeQuoteLineAction } from "./actions";
 import { QuoteLineForm } from "./line-form";
@@ -66,16 +73,22 @@ export function QuoteTable({
 export function QuoteLines({
   t,
   quote,
-  lines,
+  document,
+  locale,
   kinds,
   prices,
 }: {
   t: Translate;
   quote: Quote;
-  lines: readonly QuoteLine[];
+  document: QuoteDocument;
+  locale: Locale;
   kinds: readonly QuoteLineKind[];
   prices: readonly { value: string; label: string }[];
 }) {
+  const { lines, tax, totals, discountBps } = document;
+  const percent = (bps: number) => `${formatMinor(BigInt(bps), locale).replace(/[.,]00$/, "")}%`;
+  const amount = (minor: bigint | string) =>
+    `${formatMinor(BigInt(minor), locale)} ${tax?.currency}`;
   const options = [
     ...kinds.map((kind) => ({ value: kind.key, label: kindLabel(t, kind.key) })),
     { value: "text", label: t("quotes.kind.text") },
@@ -104,7 +117,23 @@ export function QuoteLines({
                 data-line={line.id}
                 tabIndex={-1}
               >
-                <td>{line.text}</td>
+                <td>
+                  {line.text}
+                  {line.money ? (
+                    <div className="deal-footnote">
+                      {amount(line.money.unitMinor)} ·{" "}
+                      {line.money.vatIncluded
+                        ? t("catalog.priceLists.vatIncluded")
+                        : t("catalog.priceLists.vatExcluded")}{" "}
+                      {percent(line.money.rateBps)}
+                      {line.money.discountBps
+                        ? ` · ${t("quotes.discount.label")} ${percent(line.money.discountBps)}`
+                        : null}
+                      <br />
+                      <strong>{amount(line.money.grossMinor)}</strong>
+                    </div>
+                  ) : null}
+                </td>
                 <td>{line.quantity}</td>
                 <td>
                   {line.known ? kindLabel(t, line.kind) : t("quotes.line.asText")}
@@ -124,8 +153,37 @@ export function QuoteLines({
           </tbody>
         </table>
       </div>
+      {tax && totals ? (
+        <section className="room__section" data-quote-totals="">
+          <h2 className="room__heading">
+            {t("quotes.total")} · {amount(totals.payableMinor)}
+          </h2>
+          <p className="room__text">
+            {t("catalog.net")} {amount(totals.netMinor)} · {t("catalog.vat")}{" "}
+            {amount(totals.vatMinor)}
+          </p>
+          <p className="deal-footnote">
+            {t(`quotes.rule.${tax.rule}`)}
+            {tax.rule !== "none" ? ` · ${percent(discountBps)}` : null}
+          </p>
+          {tax.rule === "after_tax" && discountBps > 0 ? (
+            <p className="room__text">
+              {t("quotes.gross")} {amount(totals.grossMinor)} · {t("quotes.discount.label")}{" "}
+              {amount(totals.grossMinor - totals.payableMinor)}
+            </p>
+          ) : null}
+        </section>
+      ) : (
+        <p className="room__text">{t("quotes.legacy")}</p>
+      )}
       {quote.canEdit ? (
         <QuoteLineForm
+          categories={
+            tax?.categories.map((c) => ({
+              value: c.id,
+              label: `${c.label[locale]} · ${percent(c.rate_bps)}`,
+            })) ?? []
+          }
           quoteId={quote.id}
           options={options}
           prices={prices}
@@ -134,6 +192,8 @@ export function QuoteLines({
             kind: t("quotes.line.kind"),
             kindKey: t("quotes.line.kindKey"),
             price: t("quotes.line.price"),
+            category: t("quotes.category"),
+            discount: t("quotes.discount.line"),
             text: t("quotes.line.text"),
             quantity: t("quotes.line.quantity"),
             add: t("quotes.line.add"),

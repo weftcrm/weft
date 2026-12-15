@@ -11,17 +11,21 @@ export function QuoteLineForm({
   quoteId,
   options,
   prices,
+  categories,
   textKinds,
   labels,
 }: {
   quoteId: string;
   options: readonly { value: string; label: string }[];
+  categories: readonly { value: string; label: string }[];
   prices: readonly { value: string; label: string }[];
   textKinds: readonly string[];
   labels: {
     kind: string;
     kindKey: string;
     price: string;
+    category: string;
+    discount: string;
     text: string;
     quantity: string;
     add: string;
@@ -36,10 +40,10 @@ export function QuoteLineForm({
     const text = new Set(["text", ...textKindsKey.split("\n").filter((key) => key !== "")]);
     const kind = new FormData(form).get("kind");
     const field = form.querySelector("[data-quote-price]");
-    const select = form.querySelector('select[name="price"]');
+
     const hide = typeof kind === "string" && text.has(kind);
     if (field instanceof HTMLElement) field.hidden = hide;
-    if (select instanceof HTMLSelectElement) select.disabled = hide;
+    if (field instanceof HTMLFieldSetElement) field.disabled = hide;
   }, [textKindsKey]);
 
   return (
@@ -53,10 +57,10 @@ export function QuoteLineForm({
         const text = new Set(["text", ...textKinds]);
         const kind = new FormData(form).get("kind");
         const field = form.querySelector("[data-quote-price]");
-        const select = form.querySelector('select[name="price"]');
+
         const hide = typeof kind === "string" && text.has(kind);
         if (field instanceof HTMLElement) field.hidden = hide;
-        if (select instanceof HTMLSelectElement) select.disabled = hide;
+        if (field instanceof HTMLFieldSetElement) field.disabled = hide;
       }}
     >
       <input type="hidden" name="quote" value={quoteId} />
@@ -69,9 +73,21 @@ export function QuoteLineForm({
         required={false}
       />
       {prices.length > 0 ? (
-        <div data-quote-price="">
-          <Select name="price" label={labels.price} options={prices} required={false} />
-        </div>
+        <fieldset data-quote-price="">
+          <div className="form">
+            <Select name="price" label={labels.price} options={prices} required={false} />
+            <Select name="category" label={labels.category} options={categories} />
+            <Input
+              name="discount"
+              label={labels.discount}
+              autoComplete="off"
+              inputMode="decimal"
+              maxLength={6}
+              required={false}
+              placeholder="0"
+            />
+          </div>
+        </fieldset>
       ) : null}
       <Input name="body" label={labels.text} autoComplete="off" maxLength={500} />
       <Input

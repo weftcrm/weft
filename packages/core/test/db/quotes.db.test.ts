@@ -8,6 +8,7 @@ import {
   BUSINESS_ROLE,
   ContactInputError,
   changePlugin,
+  changeQuoteRule,
   createContact,
   createDeal,
   createOwner,
@@ -36,12 +37,16 @@ import {
   QuoteDeniedError,
   QuoteInputError,
   QuoteSalesOffError,
+  QuoteTaxError,
+  quoteRule,
   quoteWritesOpen,
   RUNTIME_ROLE,
   readContactMerges,
+  readQuoteDocument,
   readRecordHistory,
   readRoles,
   removeQuoteLine,
+  selectRegime,
   setPersonRoles,
   setPersonSites,
   setPrice,
@@ -143,6 +148,7 @@ beforeAll(async () => {
   expect(await installOfficialPlugin(business, companyId, owner, VENDITE_ID)).toEqual({
     answer: "installed",
   });
+  await selectRegime(business, companyId, owner, "it");
   const product = await createProduct(business, companyId, owner, CHAIR);
   const variant = await createVariant(business, companyId, owner, product, "Naturale");
   const list = await createPriceList(business, companyId, owner, "Listino", "EUR", true);
@@ -157,12 +163,14 @@ beforeAll(async () => {
   firstChair = await addQuoteLine(business, companyId, giulia, quoteId, {
     kind: KIND,
     priceId,
+    category: "standard",
     body: CHAIR,
     quantity: 1,
   });
   secondChair = await addQuoteLine(business, companyId, giulia, quoteId, {
     kind: KIND,
     priceId,
+    category: "standard",
     body: CHAIR,
     quantity: 1,
   });
@@ -280,6 +288,7 @@ it("undoes an added quote line", async () => {
   const extra = await addQuoteLine(business, companyId, giulia, quoteId, {
     kind: KIND,
     priceId,
+    category: "standard",
     body: CHAIR,
     quantity: 1,
   });
@@ -552,6 +561,7 @@ it("drops quote line bodies when the audit retention sweep runs", async () => {
   const line = await addQuoteLine(business, companyId, giulia, quoteId, {
     kind: KIND,
     priceId,
+    category: "standard",
     body: CHAIR,
     quantity: 1,
   });
@@ -721,6 +731,7 @@ it("keeps a line kind live only while its own provider declares it", async () =>
   const studioLine = await addQuoteLine(business, companyId, giulia, quoteId, {
     kind: "studio.chair",
     priceId,
+    category: "standard",
     body: "Sedia dello studio",
     quantity: 1,
   });
@@ -814,6 +825,7 @@ it("keeps quotes read only while Sales is disabled, whatever other plugin provid
   const bench = await addQuoteLine(business, companyId, giulia, quoteId, {
     kind: "atelier.bench",
     priceId,
+    category: "standard",
     body: "Panca dell'atelier",
     quantity: 1,
   });
@@ -1005,9 +1017,197 @@ it("keeps a line kind with its publisher when another publisher reuses the plugi
   }
 });
 
+const draftMoney = (discount = 0) =>
+  createQuote(business, companyId, giulia, anna, "Sedie", null, discount);
+const documentOf = (id: string) => readQuoteDocument(business, companyId, giulia, id);
+const chair = (
+  id: string,
+  item = priceId,
+  quantity = 2,
+  discountBps = 1000,
+  category = "standard",
+) =>
+  addQuoteLine(business, companyId, giulia, id, {
+    kind: KIND,
+    priceId: item,
+    body: CHAIR,
+    quantity,
+    discountBps,
+    category,
+  });
+
+it("freezes the document rule and applies each discount at its selected step", async () => {
+  expect(await quoteRule(business, companyId, owner, null)).toBe("before_tax");
+  expect(await quoteRule(business, companyId, giulia, null)).toBeNull();
+  expect(await quoteRule(business, companyId, luca, anna)).toBeNull();
+  await expect(changeQuoteRule(business, companyId, giulia, "none")).rejects.toBeInstanceOf(
+    QuoteDeniedError,
+  );
+  const before = await draftMoney(500);
+  await changeQuoteRule(business, companyId, owner, "after_tax");
+  const audit = await database.connect("admin");
+  const ruleFact = await audit.query(
+    `select c.body from weft.audit_facts f
+      join weft.audit_content c on c.company_id=f.company_id and c.fact_id=f.id
+      where f.company_id=$1 and f.action_id='core.catalog.quote_rule_changed' and f.outcome='succeeded'`,
+    [companyId],
+  );
+  await audit.end();
+  expect(ruleFact.rows).toEqual([{ body: { previous: ["before_tax", "after_tax"] } }]);
+  const after = await draftMoney(500);
+  expect(await readQuoteDocument(business, companyId, luca, after)).toBeNull();
+  await changeQuoteRule(business, companyId, owner, "none");
+  await expect(draftMoney(1)).rejects.toBeInstanceOf(QuoteInputError);
+  const none = await draftMoney();
+  await changeQuoteRule(business, companyId, owner, "before_tax");
+  for (const [id, rule, netMinor, vatMinor, grossMinor, payableMinor] of [
+    [before, "before_tax", 16820n, 3700n, 20520n, 20520n],
+    [after, "after_tax", 17705n, 3895n, 21600n, 20520n],
+    [none, "none", 17705n, 3895n, 21600n, 21600n],
+  ] as const) {
+    await chair(id);
+    expect(await documentOf(id)).toMatchObject({
+      tax: {
+        rule,
+        regimeId: "it",
+        pluginId: "com.weft.tax-it",
+        version: "0.1.0",
+        currency: "EUR",
+        rounding: "half_up",
+      },
+      totals: { netMinor, vatMinor, grossMinor, payableMinor },
+    });
+    expect(await readQuoteDocument(business, companyId, luca, id)).toBeNull();
+  }
+  const history = await readRecordHistory(business, companyId, giulia, "quote", before, null);
+  const added = history?.rows.find((row) => row.action === "core.quote_line.added");
+  await undoHistory(business, companyId, giulia, "quote", before, added?.id ?? "");
+  expect((await documentOf(before))?.totals?.payableMinor).toBe(0n);
+});
+
+it("rounds extended lines half up and sums mixed rates and list modes", async () => {
+  const variant = (await listPrices(business, companyId, owner)).find(
+    (p) => p.id === priceId,
+  )?.variantId;
+  if (!variant) throw new Error("Missing chair");
+  const list = await createPriceList(business, companyId, owner, "Netto", "EUR", false);
+  await setPrice(business, companyId, owner, list, variant, 5n);
+  const item = (await listPrices(business, companyId, owner)).find(
+    (p) => p.priceListId === list,
+  )?.id;
+  if (!item) throw new Error("Missing net price");
+  const id = await draftMoney();
+  const sequential = await draftMoney(1000);
+  await chair(sequential, item, 1, 1000, "reduced");
+  expect((await documentOf(sequential))?.totals?.payableMinor).toBe(6n);
+  await chair(id, item, 1, 1000, "reduced");
+  await chair(id);
+  await chair(id, item, 3, 10000);
+  const doc = await documentOf(id);
+  expect(doc?.lines[0]?.money).toMatchObject({
+    unitMinor: "5",
+    vatIncluded: false,
+    discountBps: 1000,
+    rateBps: 1000,
+    netMinor: "5",
+    vatMinor: "1",
+    grossMinor: "6",
+  });
+  expect(doc?.lines[2]?.money?.grossMinor).toBe("0");
+  expect(doc?.totals).toEqual({
+    netMinor: 17710n,
+    vatMinor: 3896n,
+    grossMinor: 21606n,
+    payableMinor: 21606n,
+  });
+  await expect(chair(id, item, 1, 10001)).rejects.toBeInstanceOf(QuoteInputError);
+  await expect(chair(id, item, 1, 0, "absent")).rejects.toBeInstanceOf(QuoteInputError);
+  await expect(chair(id, item, 1, -1)).rejects.toBeInstanceOf(QuoteInputError);
+  await expect(
+    addQuoteLine(business, companyId, giulia, id, {
+      kind: UNKNOWN,
+      body: NOTE,
+      priceId: null,
+      quantity: 1,
+      discountBps: 1,
+    }),
+  ).rejects.toBeInstanceOf(QuoteInputError);
+  expect(await documentOf(id)).toEqual(doc);
+});
+
+it("keeps the first 120 euro line and takes 130 for the next with the original pack", async () => {
+  const id = await draftMoney();
+  await chair(id, priceId, 1, 0);
+  const first = await documentOf(id);
+  const price = (await listPrices(business, companyId, owner)).find((p) => p.id === priceId);
+  if (!price) throw new Error("Missing price");
+  const admin = await database.connect("admin");
+  await setPrice(business, companyId, owner, price.priceListId, price.variantId, 13000n);
+  try {
+    await admin.query("begin");
+    await admin.query("update weft.price_lists set vat_included=false where id=$1", [
+      price.priceListId,
+    ]);
+    await admin.query(
+      `update weft.plugins set manifest=jsonb_set(manifest,'{version}','"0.9.9"') where plugin_id='com.weft.tax-it'`,
+    );
+    await admin.query(
+      `update weft.tax_regime_documents set document=jsonb_set(document,'{rates,1,rate_bps}','1500') where regime_id='it'`,
+    );
+    await admin.query("commit");
+    expect(await documentOf(id)).toEqual(first);
+    await chair(id, priceId, 1, 0);
+    const doc = await documentOf(id);
+    expect(doc?.lines.map((l) => l.money)).toMatchObject([
+      { unitMinor: "12000", rateBps: 2200, vatIncluded: true, grossMinor: "12000" },
+      { unitMinor: "13000", rateBps: 2200, vatIncluded: false, grossMinor: "15860" },
+    ]);
+    expect(doc?.totals?.payableMinor).toBe(27860n);
+    const later = await draftMoney();
+    await chair(later, priceId, 1, 0);
+    expect((await documentOf(later))?.lines[0]?.money?.rateBps).toBe(1500);
+  } finally {
+    await admin.query("update weft.price_lists set vat_included=true where id=$1", [
+      price.priceListId,
+    ]);
+    await admin.query(
+      `update weft.plugins set manifest=jsonb_set(manifest,'{version}','"0.1.0"') where plugin_id='com.weft.tax-it'`,
+    );
+    await admin.query(
+      `update weft.tax_regime_documents set document=jsonb_set(document,'{rates,1,rate_bps}','2200') where regime_id='it'`,
+    );
+    await admin.end();
+    await setPrice(business, companyId, owner, price.priceListId, price.variantId, 12000n);
+  }
+});
+
+it("reads frozen totals but refuses creation when the pack is disabled, unverified or missing", async () => {
+  const id = await draftMoney();
+  await chair(id);
+  const first = await documentOf(id);
+  const refused = async () => {
+    expect(await documentOf(id)).toEqual(first);
+    await expect(draftMoney()).rejects.toBeInstanceOf(QuoteTaxError);
+  };
+  await installOfficialPlugin(business, companyId, owner, "com.weft.tax-sm");
+  await changePlugin(business, companyId, owner, "disable", "com.weft.tax-it");
+  await refused();
+  await changePlugin(business, companyId, owner, "enable", "com.weft.tax-it");
+  await selectRegime(business, companyId, owner, "sm");
+  await refused();
+  await changePlugin(business, companyId, owner, "uninstall", "com.weft.tax-sm");
+  await refused();
+  await selectRegime(business, companyId, owner, "it");
+});
+
 it("refuses a quote write when sales quotes are not enabled", async () => {
+  const snapshot = await documentOf(quoteId);
   const disabled = await venditeUserDisable(business, companyId, owner);
   expect(disabled.answer === "disabled" || disabled.answer === "unchanged").toBe(true);
+  expect((await documentOf(quoteId))?.totals).toEqual(snapshot?.totals);
+  await expect(changeQuoteRule(business, companyId, owner, "none")).rejects.toBeInstanceOf(
+    QuoteSalesOffError,
+  );
   const id = randomUUID();
   await expect(
     performAction(business, {

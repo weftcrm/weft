@@ -9,6 +9,7 @@ import {
   QuoteDeniedError,
   QuoteInputError,
   QuoteSalesOffError,
+  QuoteTaxError,
   removeQuoteLine,
 } from "@weft/core";
 import { headers } from "next/headers";
@@ -16,6 +17,7 @@ import { redirect } from "next/navigation";
 import { instanceCompanyId } from "../../../lib/company";
 import { businessPool } from "../../../lib/database";
 import { logEvent } from "../../../lib/log";
+import { parseEuros } from "../../../lib/money";
 import { refuseRestricted, requirePerson } from "../../../lib/visitor";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -27,6 +29,16 @@ function text(form: FormData, name: string): string {
 
 function uuid(value: string): string | undefined {
   return UUID.test(value) ? value : undefined;
+}
+
+// Percentages and euros both have two decimal places. Parse digits before
+// converting the bounded integer basis points to a database integer.
+function percentage(form: FormData): number {
+  const raw = text(form, "discount").trim();
+  if (!raw) return 0;
+  const bps = parseEuros(raw);
+  if (bps === null || bps > 10000n) throw new QuoteInputError("invalid discount");
+  return Number(bps);
 }
 
 function count(form: FormData): number {
@@ -50,8 +62,11 @@ function failPath(form: FormData, code: string): string {
   return `/vendite/quotes?${params.toString()}`;
 }
 
-function refused(error: unknown): "invalid" | "denied" | "sales_off" | "unavailable" {
+function refused(
+  error: unknown,
+): "tax_required" | "invalid" | "denied" | "sales_off" | "unavailable" {
   if (error instanceof QuoteSalesOffError) return "sales_off";
+  if (error instanceof QuoteTaxError) return "tax_required";
   if (error instanceof QuoteInputError) return "invalid";
   if (error instanceof QuoteDeniedError || error instanceof ActionDeniedError) return "denied";
   logEvent("quote.failed", error);
@@ -78,6 +93,7 @@ export async function createQuoteAction(form: FormData): Promise<void> {
         text(form, "contact"),
         text(form, "title"),
         deal === "" ? null : deal,
+        percentage(form),
       );
     } catch (error) {
       code = refused(error);
@@ -114,6 +130,8 @@ export async function addQuoteLineAction(form: FormData): Promise<void> {
       await addQuoteLine(pool, companyId, person, quote, {
         kind,
         priceId: price,
+        category: textKind ? null : text(form, "category"),
+        discountBps: textKind ? 0 : percentage(form),
         body: text(form, "body"),
         quantity: count(form),
       });

@@ -259,6 +259,7 @@ describe("action registry", () => {
       "core.catalog.price_list_created@1",
       "core.catalog.price_set@1",
       "core.catalog.product_created@1",
+      "core.catalog.quote_rule_changed@1",
       "core.catalog.regime_checked@1",
       "core.catalog.regime_selected@1",
       "core.catalog.variant_created@1",

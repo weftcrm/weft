@@ -5,7 +5,7 @@ description: One tax regime per company, the Italy and San Marino packs, and the
 
 # Tax regime
 
-Open **Settings**, then **Tax regime**, or open **Sales** and choose **Tax regime**. A company uses exactly one regime. There is no default. Nothing is calculated until the owner selects one and that pack is enabled.
+Open **Settings**, then **Tax regime**, or open **Sales** and choose **Tax regime**. A company uses exactly one regime. There is no default. A new quote needs a selected, enabled and verified pack. Existing quotes use their stored tax rules.
 
 Two data packs ship with Weft. Both provide `tax.regime` version 1. They do not classify a product.
 
@@ -19,6 +19,12 @@ The page reports one of four states:
 - **missing**: no regime is selected, or the selected pack is gone;
 - **disabled**: the selected pack is not enabled;
 - **unverified**: the selected pack is still marked unverified and the owner has not recorded the check;
-- **ready**: the selected regime can be used for a line preview.
+- **ready**: the selected regime can be used for a line preview and a new quote.
 
 The **Owner** role installs packs, selects the regime and records the check. A person who cannot read the catalog, including **Warehouse**, sees a refusal and no install button. The Settings link is hidden for that person.
+
+## Discounts on new quotes
+
+With Sales on, the owner or an administrator with the tax settings grant can change the company rule here. Choose line discounts only, a document discount on each line before calculating tax (default), or a document discount on the final tax-inclusive total. Save the rule. Weft records the change in the audit log. To restore the previous rule, select it again.
+
+Each [quote](/docs/sales/quotes) keeps its original rule, rates, rounding and pack version. Changing the setting or replacing the pack affects new drafts only. Each new priced line saves its own price and VAT mode.

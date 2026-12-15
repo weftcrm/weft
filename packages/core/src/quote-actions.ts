@@ -25,6 +25,8 @@ export interface QuoteLineAddInput {
   readonly priceId: string | null;
   readonly body: string;
   readonly quantity: number;
+  readonly category: string | null;
+  readonly discountBps: number;
 }
 
 export interface QuoteLineKindInput {
@@ -40,6 +42,7 @@ const QUOTE_CREATED_ACTION: ActionDef<{
   contactId: string;
   dealId: string | null;
   title: string;
+  discountBps: number;
 }> = {
   id: QUOTE_CREATED,
   version: 1,
@@ -51,7 +54,7 @@ const QUOTE_CREATED_ACTION: ActionDef<{
   },
   content: KEEP,
   statements: {
-    create_quote: "select weft.quote_create($1, $2, $3, $4, $5) as previous",
+    create_quote: "select weft.quote_create($1, $2, $3, $4, $5, $6) as previous",
   },
   async run(data, call) {
     await requireSalesBarrier();
@@ -61,6 +64,7 @@ const QUOTE_CREATED_ACTION: ActionDef<{
       call.input.contactId,
       call.input.dealId,
       call.input.title,
+      call.input.discountBps ?? 0,
     ]);
     return { content: { previous: written.rows[0]?.previous ?? [] } };
   },
@@ -74,7 +78,7 @@ const QUOTE_LINE_ADDED_ACTION: ActionDef<QuoteLineAddInput> = {
   undo: { kind: "inverse", action: QUOTE_LINE_REMOVED_REF },
   content: KEEP,
   statements: {
-    add_line: "select weft.quote_line_add($1, $2, $3, $4, $5, $6, $7) as previous",
+    add_line: "select weft.quote_line_add($1, $2, $3, $4, $5, $6, $7, $8, $9) as previous",
   },
   async run(data, call) {
     await requireSalesBarrier();
@@ -86,6 +90,8 @@ const QUOTE_LINE_ADDED_ACTION: ActionDef<QuoteLineAddInput> = {
       call.input.priceId,
       call.input.body,
       call.input.quantity,
+      call.input.category ?? null,
+      call.input.discountBps ?? 0,
     ]);
     return { content: { previous: written.rows[0]?.previous ?? [] } };
   },
@@ -142,7 +148,30 @@ const QUOTE_LINE_KIND_REGISTERED_ACTION: ActionDef<QuoteLineKindInput, string> =
   },
 };
 
+export const QUOTE_RULE_CHANGED = "core.catalog.quote_rule_changed";
+const QUOTE_RULE_ACTION: ActionDef<{ rule: string }> = {
+  id: QUOTE_RULE_CHANGED,
+  version: 1,
+  target: "catalog",
+  allow: { system: [], grant: { resource: "catalog", operation: "update", fields: ["regime"] } },
+  undo: {
+    kind: "none",
+    reason: "Select the previous rule in tax settings. Existing quotes keep their rule.",
+  },
+  content: KEEP,
+  statements: { change_rule: "select weft.quote_rule_change($1, $2) as previous" },
+  async run(data, call) {
+    await requireSalesBarrier();
+    const result = await data.run<{ previous: string[] }>("change_rule", [
+      call.callId,
+      call.input.rule,
+    ]);
+    return { content: { previous: result.rows[0]?.previous ?? [] } };
+  },
+};
+
 export const QUOTE_ACTIONS = Object.freeze([
+  QUOTE_RULE_ACTION,
   QUOTE_CREATED_ACTION,
   QUOTE_LINE_ADDED_ACTION,
   QUOTE_LINE_KIND_REGISTERED_ACTION,
