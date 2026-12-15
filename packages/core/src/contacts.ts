@@ -277,6 +277,7 @@ export type ContactProblem =
   | "contact"
   | "merge"
   | "merge_quote"
+  | "merge_accepted"
   | "relation";
 
 /** A value the database would refuse, found before the call. */

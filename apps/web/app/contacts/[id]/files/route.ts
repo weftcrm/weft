@@ -19,6 +19,7 @@ import { contactPath } from "../../../../lib/contacts";
 import { businessPool, runtimePool } from "../../../../lib/database";
 import {
   contactFileError,
+  contentLengthOf,
   fileEdgeError,
   fileId,
   rejectFileMethod,
@@ -35,13 +36,6 @@ function redirectTo(origin: string, path: string): Response {
   const response = NextResponse.redirect(new URL(path, origin), 303);
   response.headers.set("cache-control", "no-store");
   return response;
-}
-
-function contentLengthOf(headers: Headers): number | null {
-  const raw = headers.get("content-length");
-  if (raw === null || !/^\d{1,15}$/.test(raw)) return null;
-  const value = Number(raw);
-  return Number.isSafeInteger(value) ? value : null;
 }
 
 export async function POST(

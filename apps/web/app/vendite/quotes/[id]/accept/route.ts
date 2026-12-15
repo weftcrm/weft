@@ -14,7 +14,13 @@ import { AuthConfigError, authSettings } from "../../../../../lib/auth";
 import { instanceCompanyId } from "../../../../../lib/company";
 
 import { businessPool, runtimePool } from "../../../../../lib/database";
-import { fileEdgeError, fileId, rejectFileMethod, streamOf } from "../../../../../lib/files";
+import {
+  contentLengthOf,
+  fileEdgeError,
+  fileId,
+  rejectFileMethod,
+  streamOf,
+} from "../../../../../lib/files";
 import { logEvent } from "../../../../../lib/log";
 import { ForbiddenError, requirePerson } from "../../../../../lib/visitor";
 
@@ -78,6 +84,8 @@ export async function POST(
       quote,
       streamOf(request.body),
       request.headers.get("content-type") ?? "",
+      undefined,
+      contentLengthOf(request.headers),
     );
   } catch (error) {
     if (error instanceof FileInputError) return result("sheet");

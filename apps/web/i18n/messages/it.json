@@ -394,6 +394,7 @@
   "contacts.relations.change": "Cambia tipo",
   "contacts.relations.remove": "Rimuovi relazione",
   "contacts.error.merge": "Questi due contatti non si possono unire, o quell'unione non si può annullare ora. Nulla è cambiato.",
+  "contacts.error.merge_accepted": "Questo contatto ha un preventivo accettato e non può essere unito a un altro contatto.",
   "contacts.error.merge_quote": "Un preventivo creato dopo questa unione usa una trattativa spostata dall'unione, quindi l'unione resta. Nulla è cambiato.",
   "contacts.duplicates": "Possibili doppioni",
   "contacts.duplicates.review": "Verifica possibili doppioni",

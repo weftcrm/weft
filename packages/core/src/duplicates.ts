@@ -122,6 +122,7 @@ export interface SeenDuplicate {
 /** A possible duplicate the person may merge, on the page of a contact. */
 export interface SeenContactDuplicate extends SeenDuplicate {
   readonly canMerge: boolean;
+  readonly mergeProblem?: "merge_accepted";
 }
 
 /**
@@ -295,9 +296,11 @@ export async function readContactDuplicates(
       site_label: string | null;
       assignee_display_name: string | null;
       can_merge: boolean;
+      problem: string | null;
       limited: boolean;
     }>(
-      `select seen, contact_id, name, site_label, assignee_display_name, can_merge, limited
+      `select seen, contact_id, name, site_label, assignee_display_name, can_merge, limited,
+              case when seen and not can_merge then weft.contact_merge_problem($1, contact_id, false) end as problem
          from weft.contact_duplicates_for($1)`,
       [contactId.toLowerCase()],
     );
@@ -316,6 +319,7 @@ export async function readContactDuplicates(
         siteName: row.site_label,
         assigneeName: row.assignee_display_name,
         canMerge: row.can_merge,
+        ...(row.problem === "merge_accepted" ? { mergeProblem: row.problem } : {}),
       });
     } else if (!row.seen) {
       elsewhere = { siteName: row.site_label, assigneeName: row.assignee_display_name };
@@ -393,6 +397,7 @@ async function mergeProblem(
     if (errorCode(error) === "42501") throw new ActionDeniedError(action, "database");
     throw error;
   }
+  if (problem === "merge_accepted") throw new ContactInputError("merge_accepted");
   if (problem === "merge_quote") throw new ContactInputError("merge_quote");
   if (problem !== null) throw new ContactInputError("merge");
 }
@@ -419,14 +424,25 @@ export async function mergeContacts(
   if (survivor === absorbed) throw new ContactInputError("merge");
   await mergeProblem(pool, companyId, actor, CONTACT_MERGED_REF, survivor, absorbed, false);
   const input: MergeInput = { absorbedId: absorbed };
-  await performAction(pool, {
-    companyId,
-    actor,
-    via: "web",
-    action: CONTACT_MERGED_REF,
-    target: { kind: "contact", id: survivor },
-    input,
-  });
+  try {
+    await performAction(pool, {
+      companyId,
+      actor,
+      via: "web",
+      action: CONTACT_MERGED_REF,
+      target: { kind: "contact", id: survivor },
+      input,
+    });
+  } catch (error) {
+    // Acceptance may have committed between the pre-check and the team lock.
+    await mergeProblem(pool, companyId, actor, CONTACT_MERGED_REF, survivor, absorbed, false).catch(
+      (reason) => {
+        if (reason instanceof ContactInputError && reason.problem === "merge_accepted")
+          throw reason;
+      },
+    );
+    throw error;
+  }
 }
 
 /**

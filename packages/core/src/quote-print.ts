@@ -38,7 +38,7 @@ import { PRINT_SETTINGS_CHANGED_REF, QUOTE_PRINTED_REF } from "./quote-actions.t
 import { QuoteSalesOffError, requireSalesBarrier } from "./quote-gate.ts";
 import { QuoteDeniedError, QuoteInputError, quoteDocumentOf } from "./quotes.ts";
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: boxes keep line breaks and tabs only.
 const BOX_CONTROL = /[\u0000-\u0008\u000B-\u001F\u007F]/;
 

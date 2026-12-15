@@ -132,6 +132,33 @@ insert into weft_meta.actions
    grant_operation, grant_fields, changes_team)
 values ('core.quote.accepted', 1, 'quote', '{}', 365, 'quote', 'update', '{lines}', true);
 
+-- Check one revision by primary key, before streaming and again under lock.
+create function weft.quote_accept_allowed(p_quote uuid) returns boolean
+  language plpgsql stable security definer set search_path = ''
+  as $$
+  declare
+    person uuid := weft.require_full_person();
+  begin
+    return exists (
+      select from weft.quotes q
+      join weft.contacts c on c.company_id = q.company_id and c.id = q.contact_id
+      where q.company_id = weft.require_company() and q.id = p_quote and c.merged_into is null
+        and weft.grant_covers(person, 'quote', 'update', '{lines}', q.id, array[c.site_id], c.assignee)
+        and weft.grant_covers(person, 'quote', 'read', '{title,lines}', q.id, array[c.site_id], c.assignee)
+    );
+  end
+  $$;
+revoke all on function weft.quote_accept_allowed(uuid) from public;
+
+create function weft.quote_can_accept(p_quote uuid) returns boolean
+  language sql stable security definer set search_path = ''
+  as $$
+    select weft.quote_accept_allowed(p_quote)
+       and exists (select from weft.quotes q where q.id = p_quote and q.status = 'draft')
+  $$;
+revoke all on function weft.quote_can_accept(uuid) from public;
+grant execute on function weft.quote_can_accept(uuid) to weft_business;
+
 create function weft.quote_accept(p_call uuid, p_quote uuid, p_upload uuid) returns text[]
   language plpgsql volatile security definer set search_path = ''
   as $$
@@ -148,11 +175,7 @@ create function weft.quote_accept(p_call uuid, p_quote uuid, p_upload uuid) retu
     perform weft.disk_admits('upload');
     -- Same lock as quote_revise, quote_cancel and line edits. Check state after waiting.
     select q.* into draft from weft.quotes q where q.id = p_quote for update;
-    if not found or not exists (
-      select from weft.contacts c where c.id = draft.contact_id and c.merged_into is null
-        and weft.grant_covers(person,'quote','update','{lines}',draft.id,array[c.site_id],c.assignee)
-        and weft.grant_covers(person,'quote','read','{title,lines}',draft.id,array[c.site_id],c.assignee)
-    ) then
+    if not found or not weft.quote_accept_allowed(p_quote) then
       raise exception 'quote access required' using errcode = '42501';
     end if;
     if draft.status <> 'draft' then
@@ -238,5 +261,141 @@ create or replace function weft.file_drop_hold(p_sha256 bytea) returns boolean
       return false;
     end if;
     return true;
+  end
+  $$;
+
+-- TRUNCATE skips row triggers. Protect the document, lines and stored prints
+-- even when an owner regains the table privilege.
+revoke truncate on weft.quotes, weft.quote_lines, weft.quote_prints from weft_migrator;
+create function weft.quote_refuse_truncate() returns trigger
+  language plpgsql set search_path = ''
+  as $$
+  begin
+    raise exception 'quote documents cannot be truncated (%)', tg_table_name using errcode = '42501';
+  end
+  $$;
+revoke all on function weft.quote_refuse_truncate() from public;
+create trigger quotes_no_truncate before truncate on weft.quotes
+  for each statement execute function weft.quote_refuse_truncate();
+create trigger quote_lines_no_truncate before truncate on weft.quote_lines
+  for each statement execute function weft.quote_refuse_truncate();
+create trigger quote_prints_no_truncate before truncate on weft.quote_prints
+  for each statement execute function weft.quote_refuse_truncate();
+
+-- Only the absorbed contact moves. Reveal the specific reason only to
+-- someone otherwise allowed to merge and able to see the accepted quote.
+alter function weft.contact_merge_allowed(uuid, uuid, uuid) rename to contact_merge_permitted;
+create function weft.contact_merge_reason(p_person uuid, p_survivor uuid, p_absorbed uuid)
+  returns text language plpgsql stable security definer set search_path = ''
+  as $$
+  declare
+    visible boolean;
+  begin
+    if not weft.contact_merge_permitted(p_person, p_survivor, p_absorbed) then
+      return 'merge';
+    end if;
+    select pg_catalog.bool_or(weft.grant_covers(
+      p_person, 'quote', 'read', '{title}', q.id, array[c.site_id], c.assignee
+    )) into visible
+      from weft.quotes q
+      join weft.contacts c on c.company_id = q.company_id and c.id = q.contact_id
+     where q.contact_id = p_absorbed and q.status = 'accepted';
+    if visible is true then return 'merge_accepted'; end if;
+    if visible is false then return 'merge'; end if;
+    return null;
+  end
+  $$;
+revoke all on function weft.contact_merge_reason(uuid, uuid, uuid) from public;
+
+-- Both the duplicate list and the merge action check this condition.
+create function weft.contact_merge_allowed(p_person uuid, p_survivor uuid, p_absorbed uuid)
+  returns boolean language sql stable security definer set search_path = ''
+  as $$
+    select weft.contact_merge_reason(p_person, p_survivor, p_absorbed) is null
+  $$;
+revoke all on function weft.contact_merge_allowed(uuid, uuid, uuid) from public;
+
+create or replace function weft.contact_merge_problem(p_survivor uuid, p_absorbed uuid, p_undo boolean)
+  returns text
+  language plpgsql
+  stable
+  security definer
+  set search_path = ''
+  as $$
+  declare
+    viewer pg_catalog.uuid;
+    permitted weft.contact_merges%rowtype;
+  begin
+    perform weft.require_company();
+    viewer := weft.require_full_person();
+    if coalesce(p_undo, false) then
+      if (weft.contact_undoable_merge(viewer, p_survivor, p_absorbed)).id is null then
+        permitted := weft.contact_undo_permitted(viewer, p_survivor, p_absorbed);
+        if permitted.id is not null
+           and weft.contact_merge_later_quote_seen(viewer, permitted.id)
+           and not exists (
+             select from weft.contact_merge_moves v
+              where v.merge_id = permitted.id
+                and (
+                  v.digest is null
+                  or v.digest is distinct from weft.merge_move_digest(v.kind, v.row_id)
+                )
+           ) then
+          return 'merge_quote';
+        end if;
+        return 'merge';
+      end if;
+      return null;
+    end if;
+    return weft.contact_merge_reason(viewer, p_survivor, p_absorbed);
+  end
+  $$;
+
+-- Keep the S23 contact path separate from signed sheet receipts.
+create or replace function weft.contact_file_add(
+  p_call uuid,
+  p_contact uuid,
+  p_file uuid,
+  p_upload uuid,
+  p_display_name text
+) returns text[]
+  language plpgsql volatile security definer set search_path = ''
+  as $$
+  declare
+    person uuid;
+    company uuid;
+    cleaned text;
+    stored_sha bytea;
+    stored_size bigint;
+    stored_type text;
+  begin
+    if p_file is null or p_upload is null then
+      raise exception 'file' using errcode = '22023';
+    end if;
+    cleaned := weft.file_clean_name(p_display_name);
+    perform weft.lock_team(weft.require_company());
+    person := weft.require_full_person();
+    perform weft.file_contact_readable(person, p_contact);
+    company := weft.team_effect(p_call, 'core.contact.file_added', 'contact', p_contact);
+    delete from weft.file_uploads u
+     where u.company_id = company
+       and u.id = p_upload and u.signed_quote is null
+    returning u.sha256, u.byte_size, u.media_type
+      into stored_sha, stored_size, stored_type;
+    if stored_sha is null then
+      raise exception 'file' using errcode = '22023';
+    end if;
+    perform pg_catalog.pg_advisory_xact_lock(
+      pg_catalog.hashtext(company::text || pg_catalog.encode(stored_sha, 'hex'))::bigint
+    );
+    insert into weft.files (
+      company_id, id, contact_id, sha256, byte_size, media_type, display_name, added_by, attach_call
+    ) values (
+      company, p_file, p_contact, stored_sha, stored_size, stored_type, cleaned, person, p_call
+    );
+    update weft.team_effects e
+       set previous = array[p_file::text]
+     where e.id = p_call;
+    return array[p_file::text];
   end
   $$;

@@ -240,19 +240,23 @@ export default async function QuoteEditorPage({
               action={`/vendite/quotes/${quote.id}/accept`}
               className="form"
             >
-              <label className="field">
-                {t("quotes.sheet")}
+              <div className="field">
+                <label className="field__label" htmlFor="signed-sheet">
+                  {t("quotes.sheet")}
+                </label>
                 <input
+                  id="signed-sheet"
+                  className="field__input"
                   type="file"
                   name="file"
                   required
                   accept="application/pdf,image/jpeg,image/png"
                   aria-describedby="sheet-hint"
                 />
-              </label>
-              <p className="field__hint" id="sheet-hint">
-                {t("quotes.sheet.hint")}
-              </p>
+                <p className="field__hint" id="sheet-hint">
+                  {t("quotes.sheet.hint")}
+                </p>
+              </div>
               <button className="button" type="submit">
                 {t("quotes.accept")}
               </button>

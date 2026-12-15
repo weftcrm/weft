@@ -17,7 +17,7 @@ import {
 } from "./files.ts";
 import { QUOTE_ACCEPTED, QUOTE_ACCEPTED_REF } from "./quote-actions.ts";
 import { QuoteSalesOffError, requireSalesBarrier } from "./quote-gate.ts";
-import { storedObjectIs } from "./quote-print.ts";
+import { storedObjectIs, UUID } from "./quote-print.ts";
 import { QuoteDeniedError, refusal } from "./quotes.ts";
 
 /** Stream one multipart sheet. No client-supplied path, hash or receipt. */
@@ -30,6 +30,7 @@ export async function acceptQuote(
   body: AsyncIterable<Uint8Array>,
   contentType: string,
   root = fileRoot(),
+  contentLength: number | null = null,
 ): Promise<void> {
   await requireSalesBarrier();
   try {
@@ -38,10 +39,7 @@ export async function acceptQuote(
         QUOTE_ACCEPTED,
         quote,
       ]);
-      const allowed = await client.query(
-        "select 1 from weft.quotes_for(null) where id = $1 and can_edit",
-        [quote],
-      );
+      const allowed = await client.query("select 1 where weft.quote_can_accept($1)", [quote]);
       if (!allowed.rowCount) throw new QuoteDeniedError();
       const sales = await client.query<{ open: boolean }>(
         "select weft.quote_writes_open() as open",
@@ -52,7 +50,7 @@ export async function acceptQuote(
   } catch (error) {
     refusal(error);
   }
-  const sheet = await receiveContactUpload(body, contentType, { root });
+  const sheet = await receiveContactUpload(body, contentType, { root, contentLength });
   const upload = randomUUID();
   try {
     // Reserve before linking, so S23 can recover even if the server stops.
@@ -102,6 +100,7 @@ export async function signedSheet(
   actor: PersonActor,
   quote: string,
 ) {
+  if (!UUID.test(quote)) return undefined;
   return asViewer(pool, companyId, actor, async (client) => {
     const result = await client.query<{
       sha256: Buffer;

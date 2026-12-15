@@ -394,6 +394,7 @@
   "contacts.relations.change": "Change type",
   "contacts.relations.remove": "Remove relation",
   "contacts.error.merge": "These two contacts cannot be merged, or that merge cannot be undone now. Nothing changed.",
+  "contacts.error.merge_accepted": "This contact has an accepted quote and cannot be merged into another contact.",
   "contacts.error.merge_quote": "A quote made after this merge uses a deal the merge moved, so the merge stays. Nothing changed.",
   "contacts.duplicates": "Possible duplicates",
   "contacts.duplicates.review": "Review possible duplicates",
