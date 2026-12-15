@@ -687,7 +687,7 @@
   .room--home .room__body:has(> .weave) {
     grid-template-columns: minmax(0, 1fr);
     min-height: auto;
-    margin-top: var(--space-6);
+    margin-top: clamp(var(--space-6), 5dvh, var(--space-12));
   }
   .room--home .room__body:has(> .weave) .room__title {
     font-size: calc(var(--page-title) * 1.3);

@@ -9,14 +9,14 @@ export function ActivityList({
   t,
   locale,
   agenda = false,
-  sharedZone = false,
+  sharedZoneId,
   controls,
 }: {
   rows: readonly Activity[];
   t: Translate;
   locale: string;
   agenda?: boolean;
-  sharedZone?: boolean;
+  sharedZoneId?: string | undefined;
   controls?: (entry: Activity) => ReactNode;
 }) {
   if (rows.length === 0) return <p className="list list--empty">{t("agenda.empty")}</p>;
@@ -31,6 +31,7 @@ export function ActivityList({
   return (
     <ul
       className={agenda ? "timeline timeline--day" : "timeline"}
+      aria-describedby={sharedZoneId}
       data-rows=""
       data-testid={agenda ? "agenda-entries" : "contact-activities"}
     >
@@ -61,7 +62,7 @@ export function ActivityList({
                 </span>
               ) : null}
               <span className="timeline__kind">{t(`activities.kind.${entry.kind}`)}</span>
-              <span className={sharedZone ? "visually-hidden" : undefined}>{entry.timeZone}</span>
+              {sharedZoneId ? null : <span>{entry.timeZone}</span>}
               {entry.completed ? (
                 <span className="badge badge--green">{t("activities.completed")}</span>
               ) : null}
