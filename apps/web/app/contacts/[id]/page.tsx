@@ -833,14 +833,6 @@ export default async function ContactPage({
                 </a>
               ) : null}
               {firstRelations ? <RelatedContacts t={t} view={firstRelations} /> : null}
-              {customFields ? (
-                <ContactCustomFields
-                  t={t}
-                  contact={contact.id}
-                  view={customFields}
-                  answer={query.customValue}
-                />
-              ) : null}
               {duplicates ? (
                 <Duplicates
                   t={t}
@@ -848,6 +840,14 @@ export default async function ContactPage({
                   part={duplicates}
                   time={time}
                   query={query}
+                />
+              ) : null}
+              {customFields ? (
+                <ContactCustomFields
+                  t={t}
+                  contact={contact.id}
+                  view={customFields}
+                  answer={query.customValue}
                 />
               ) : null}
             </aside>

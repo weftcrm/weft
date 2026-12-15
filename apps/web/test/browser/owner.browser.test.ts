@@ -4680,3 +4680,62 @@ test("refuses Giulia's quote changes once the barrier report is stale, and keeps
     await release.remove();
   }
 });
+
+test("keeps the last contact on a full page reachable during multiple selection", async ({
+  browser,
+  baseURL,
+}) => {
+  test.setTimeout(180_000);
+  const context = await ownerContext(browser, baseURL);
+  try {
+    const page = await context.newPage();
+    const errors = pageErrors(page);
+    for (let i = 1; i <= 15; i++) {
+      const suffix = String(i).padStart(2, "0");
+      await page.goto("/contacts/new");
+      await page.getByLabel("Sede").selectOption({ label: "Milano" });
+      await page.getByLabel("Nome", { exact: true }).fill(`Vetrina ${suffix}`);
+      await page.getByLabel("Email").fill(`vetrina${suffix}@example.test`);
+      await page.getByRole("button", { name: "Aggiungi il contatto" }).click();
+      await expectAt(page, new RegExp(`${CONTACT_PAGE.source}\\?done=created$`));
+    }
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto("/contacts?q=Vetrina");
+    const rows = page.locator("tbody tr.list__item");
+    await expect(rows).toHaveCount(15);
+    await rows.nth(1).getByRole("checkbox").check();
+    await rows.nth(2).getByRole("checkbox").press("x");
+    await expect(rows.nth(2).getByRole("checkbox")).toBeChecked();
+    const bar = page.locator(".contacts__bulk");
+    const last = rows.last();
+    await expect(last).toContainText("Vetrina 15");
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme });
+      await expect(bar).toBeInViewport({ ratio: 1 });
+      await expect(last).toBeInViewport({ ratio: 1 });
+      expect(
+        await last.evaluate((row) => {
+          const actions = document.querySelector(".contacts__bulk");
+          return (
+            !!actions && row.getBoundingClientRect().bottom <= actions.getBoundingClientRect().top
+          );
+        }),
+      ).toBe(true);
+      // A trial click checks the real hit target without opening an email app.
+      await last.locator('a[href^="mailto:"]').click({ trial: true });
+    }
+    await page.setViewportSize({ width: 1024, height: 600 });
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    await expect(last).toBeInViewport({ ratio: 1 });
+    await last.locator('a[href^="mailto:"]').click({ trial: true });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    await expect(bar).toBeInViewport({ ratio: 1 });
+    await last.getByRole("checkbox").check();
+    await expect(last.getByRole("checkbox")).toBeChecked();
+    await expectAccessible(page, "multiple selection on a phone");
+    expectNoPageErrors(errors);
+  } finally {
+    await context.close();
+  }
+});

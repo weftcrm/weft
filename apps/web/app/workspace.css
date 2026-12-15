@@ -762,6 +762,9 @@
   justify-self: stretch;
   min-height: 42px;
 }
+[data-shortcuts="off"] .peek__key {
+  display: none;
+}
 @media (max-width: 640px) {
   .peek {
     width: calc(100vw - var(--space-4));
@@ -774,7 +777,7 @@
   .peek__tools {
     padding: var(--space-2) var(--space-3);
   }
-  .peek__tools .keys {
+  .peek__key {
     display: none;
   }
   .peek__tools .button {

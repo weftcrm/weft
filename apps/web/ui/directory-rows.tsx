@@ -496,7 +496,7 @@ export function DirectoryRows({
                 onClick={() => move(-1)}
               >
                 <Icon name="chevron-left" />
-                <span className="keys" aria-hidden="true">
+                <span className="peek__key" aria-hidden="true">
                   <kbd>K</kbd>
                 </span>
               </button>
@@ -508,7 +508,7 @@ export function DirectoryRows({
                 aria-disabled={index === entries.length - 1}
                 onClick={() => move(1)}
               >
-                <span className="keys" aria-hidden="true">
+                <span className="peek__key" aria-hidden="true">
                   <kbd>J</kbd>
                 </span>
                 <Icon name="chevron-right" />
