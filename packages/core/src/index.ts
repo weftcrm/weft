@@ -700,7 +700,6 @@ export {
   type SavedNumbering,
   type Series,
   type SeriesKind,
-  samePrefix,
   templateProblem,
 } from "./numbering.ts";
 export { QuoteSalesOffError, salesBarrierReady } from "./quote-gate.ts";

@@ -86,22 +86,19 @@ export function documentTrim(text: string): string {
 }
 
 /**
- * The key two prefixes or two numbers are compared by: the compatibility
- * composition (NFKC), without any whitespace, each character in lowercase
- * by the simple mapping of Unicode. weft.document_key() makes the same.
+ * The key two prefixes or two numbers are compared by. It has one
+ * definition, weft.document_key() in the database, and this asks it, so
+ * core never compares by a key of its own.
  */
-export function documentKey(text: string): string {
-  const bare = text.normalize("NFKC").replace(/\s+/g, "");
-  // One code point at a time, so no rule of context applies, as pg_c_utf8.
-  let lower = "";
-  for (const character of bare) lower += character.toLowerCase();
-  return lower;
+export async function documentKey(db: pg.Pool | pg.PoolClient, text: string): Promise<string> {
+  const result = await db.query<{ key: string }>("select weft.document_key($1) as key", [text]);
+  return result.rows[0]?.key ?? "";
 }
 
 /** The first rule a prefix breaks, or null. The prefix is compared trimmed. */
 export function prefixProblem(prefix: string): NumberingProblem | null {
   const trimmed = documentTrim(prefix);
-  if (trimmed === "" || documentKey(trimmed) === "") return "prefix_empty";
+  if (trimmed === "") return "prefix_empty";
   if ([...trimmed].length > 16 || CONTROL.test(prefix) || /[{}]/.test(prefix)) {
     return "prefix_invalid";
   }
@@ -120,19 +117,15 @@ export function templateProblem(template: string): NumberingProblem | null {
   return null;
 }
 
-/** Same comparison as the database: documentKey(). */
-export function samePrefix(a: string, b: string): boolean {
-  return documentKey(a) === documentKey(b);
-}
-
-/** Throws NumberingInputError for the first rule the pair breaks. */
+/**
+ * Throws NumberingInputError for the first rule one series breaks. Whether
+ * the two prefixes are the same is decided by the database alone
+ * (weft.document_key()), and the save names it as prefix_same.
+ */
 export function checkNumbering(numbering: Numbering): Numbering {
   for (const series of [numbering.quote, numbering.order]) {
     const problem = prefixProblem(series.prefix) ?? templateProblem(series.template);
     if (problem) throw new NumberingInputError(problem, series.kind);
-  }
-  if (samePrefix(numbering.quote.prefix, numbering.order.prefix)) {
-    throw new NumberingInputError("prefix_same", null);
   }
   return {
     quote: { ...numbering.quote, prefix: documentTrim(numbering.quote.prefix) },
@@ -158,6 +151,13 @@ export function formatNumber(series: Omit<Series, "kind">, year: number, seq: nu
     .replace(/\{seq(?::[1-9])?\}/, () => digits)
     .replaceAll("{year}", () => String(year).padStart(4, "0"))
     .replace("{prefix}", () => prefix);
+}
+
+function sqlConstraint(error: unknown): unknown {
+  const cause = error instanceof ActionFailedError ? error.cause : error;
+  return typeof cause === "object" && cause !== null && "constraint" in cause
+    ? cause.constraint
+    : undefined;
 }
 
 function sqlCode(error: unknown): unknown {
@@ -244,7 +244,14 @@ export async function changeNumbering(
       cause instanceof ActionDeniedError
     )
       throw new NumberingDeniedError();
+    const constraint = sqlConstraint(error);
     if (code === "23505") throw new NumberingInputError("number_repeat", null);
+    if (constraint === "document_series_prefix_same") {
+      throw new NumberingInputError("prefix_same", null);
+    }
+    if (constraint === "document_series_prefix") {
+      throw new NumberingInputError("prefix_invalid", null);
+    }
     if (code === "22023" || code === "23514") {
       throw new NumberingInputError("template_invalid", null);
     }

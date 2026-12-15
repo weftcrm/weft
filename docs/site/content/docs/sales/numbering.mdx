@@ -31,7 +31,7 @@ Weft refuses a configuration when it is saved, for either series:
 - the format does not contain `{year}` (every series is yearly);
 - the format uses another code, a brace outside a code, or more than 60 characters;
 - a prefix is empty after trimming whitespace, longer than 16 characters, or contains a brace;
-- the quote and order prefixes are the same once whitespace is removed, compatible characters are unified and case is ignored: `PRV`, `prv` with nonbreaking spaces around it and a fullwidth `ＰＲＶ` are the same prefix;
+- the quote and order prefixes are the same once whitespace is removed, compatible characters are unified (NFKC) and case is ignored: `PRV`, `prv` with nonbreaking spaces around it and a fullwidth `ＰＲＶ` are the same prefix, and so are `İ` and `i` with a combining dot above. The database makes this comparison, the same one for prefixes and for whole numbers;
 - the next 1,000 numbers of this year in either series would repeat a number the company already gave, or a number of the other series. For example, quote prefix `A` with `{prefix}B-{year}/{seq}1` and order prefix `AB` with `{prefix}-{year}/{seq}1` both print `AB-2027/11` first, and removing the final `1` from a quote format that already gave `AB-2027/11` would print it again for quote 11.
 
 Prefixes are saved without leading or trailing whitespace of any kind, including nonbreaking and ideographic spaces.

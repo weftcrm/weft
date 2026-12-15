@@ -22,6 +22,7 @@ import {
   createQuote,
   createSite,
   createVariant,
+  documentKey,
   formatNumber,
   installOfficialPlugin,
   issueInstallCode,
@@ -514,6 +515,7 @@ async function problemOf(promise: Promise<unknown>): Promise<string | undefined>
     () => undefined,
     (caught: unknown) => caught,
   );
+  if (error === undefined) return undefined;
   return error instanceof NumberingInputError ? error.problem : String(error);
 }
 
@@ -664,6 +666,112 @@ describe("unique identifiers", () => {
     expect(saved?.quote.prefix).toBe("OFF");
     const quote = await createQuote(business, third.id, third.owner, third.anna, "Spazi");
     expect(await numberOf(third, third.owner, quote)).toMatch(/^OFF-\d{4}\/\d{4}$/);
+  });
+
+  it("computes one key in core and the database over tricky code points", async () => {
+    const sqlKey = async (text: string) =>
+      (await admin.query<{ key: string }>("select weft.document_key($1) as key", [text])).rows[0]
+        ?.key;
+    const texts = [
+      "\u0130",
+      "i\u0307",
+      "I\u0307",
+      "i",
+      "I",
+      "\u0131",
+      "\u03a3",
+      "\u03c3",
+      "\u03c2",
+      "\u1e9e",
+      "\u00df",
+      "ss",
+      "SS",
+      "\ufb01",
+      "fi",
+      "\uff30\uff32\uff36",
+      "prv",
+      "\u00a0P R\u3000V\u202f",
+      "\u2167",
+      "viii",
+    ];
+    for (const text of texts) {
+      expect(await documentKey(business, text), JSON.stringify(text)).toBe(await sqlKey(text));
+    }
+    const key = (text: string) => documentKey(business, text);
+    // Equal keys.
+    for (const [a, b] of [
+      ["\u0130", "i\u0307"],
+      ["I\u0307", "\u0130"],
+      ["\u03a3", "\u03c3"],
+      ["\u1e9e", "\u00df"],
+      ["\ufb01", "fi"],
+      ["\uff30\uff32\uff36", "prv"],
+      ["\u00a0P R\u3000V\u202f", "prv"],
+      ["\u2167", "viii"],
+    ] as const) {
+      expect(await key(a), `${a} ${b}`).toBe(await key(b));
+    }
+    // Different keys.
+    for (const [a, b] of [
+      ["\u0130", "i"],
+      ["\u0131", "i"],
+      ["\u03c2", "\u03c3"],
+      ["\u00df", "ss"],
+    ] as const) {
+      expect(await key(a), `${a} ${b}`).not.toBe(await key(b));
+    }
+  });
+
+  it("refuses prefixes, formats and reservations exactly when the database key is equal", async () => {
+    const pairs: [string, string][] = [
+      ["\u0130", "i\u0307"],
+      ["\u0130", "i"],
+      ["\u0131", "i"],
+      ["\u03a3", "\u03c2"],
+      ["\u03a3", "\u03c3"],
+      ["\u1e9e", "\u00df"],
+      ["\u00df", "ss"],
+      ["\ufb01", "fi"],
+      ["\uff30", "p"],
+      ["P\u00a0", "p"],
+      ["\u3000Q", "q"],
+    ];
+    for (const [quotePrefix, orderPrefix] of pairs) {
+      const same =
+        (await documentKey(business, quotePrefix)) === (await documentKey(business, orderPrefix));
+      const input = { quotePrefix, quoteTemplate: DEFAULT, orderPrefix, orderTemplate: DEFAULT };
+      const label = JSON.stringify(input);
+      expect(await problemOf(changeNumbering(business, third.id, third.owner, input)), label).toBe(
+        same ? "prefix_same" : undefined,
+      );
+      const swapped = { ...input, quotePrefix: orderPrefix, orderPrefix: quotePrefix };
+      const raw = rawNumbering(third, swapped);
+      if (same) await expect(raw, label).rejects.toThrow();
+      else await raw;
+    }
+    // A template literal that the key folds into the other series' prefix.
+    expect(
+      await problemOf(
+        changeNumbering(business, third.id, third.owner, {
+          quotePrefix: "A",
+          quoteTemplate: "{prefix}\u0130B-{year}/{seq:4}",
+          orderPrefix: "B",
+          orderTemplate: "Ai\u0307{prefix}-{year}/{seq:4}",
+        }),
+      ),
+    ).toBe("number_repeat");
+    // A reservation is refused under the same key.
+    const number = `Z\u0130-${randomUUID()}`;
+    const reserve = (text: string) =>
+      withCompany(admin, third.id, (client) =>
+        client.query(
+          `insert into weft.document_numbers (company_id, number_key, number, kind, document_id)
+           values ($1, weft.document_key($2), $2, 'order', $3)`,
+          [third.id, text, randomUUID()],
+        ),
+      );
+    await reserve(number);
+    await expect(reserve(number.replace("\u0130", "i\u0307"))).rejects.toThrow();
   });
 
   it("previews the number the database prints, in the company-local year", async () => {

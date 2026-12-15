@@ -27,22 +27,30 @@ create function weft.document_trim(p_text text) returns text
     )
   $$;
 revoke all on function weft.document_trim(text) from public;
+grant execute on function weft.document_trim(text) to weft_business;
 
--- The key two prefixes or two numbers are compared by: the compatibility
--- composition (NFKC), without any whitespace, each character in lowercase by
--- the simple mapping of Unicode (the builtin collation pg_c_utf8, the same
--- on every server). " prv " with nonbreaking spaces, "PRV" and a fullwidth
--- "ＰＲＶ" give "prv". documentKey() of @weft/core makes the same.
+-- The key two prefixes or two numbers are compared by, the only definition
+-- of it: documentKey() of @weft/core calls this function. The compatibility
+-- composition (NFKC), without any whitespace, with the capital I with dot
+-- above (U+0130) written as i and a combining dot above (its full lowercase,
+-- so "İ" and "i̇" are one key), each character then in lowercase by the
+-- simple mapping of Unicode (the builtin collation pg_c_utf8, the same on
+-- every server). " prv " with nonbreaking spaces, "PRV" and a fullwidth
+-- "ＰＲＶ" give "prv"; "ﬁ" gives "fi"; "ẞ" gives "ß".
 create function weft.document_key(p_text text) returns text
   language sql immutable strict set search_path = ''
   as $$
     select pg_catalog.lower(
-      pg_catalog.regexp_replace(
-        pg_catalog.normalize(p_text, 'NFKC'), '[\u0009-\u000d    -     　﻿]+', '', 'g'
+      pg_catalog.replace(
+        pg_catalog.regexp_replace(
+          pg_catalog.normalize(p_text, 'NFKC'), '[\u0009-\u000d    -     　﻿]+', '', 'g'
+        ),
+        pg_catalog.chr(304), 'i' || pg_catalog.chr(775)
       ) collate pg_catalog.pg_c_utf8
     )
   $$;
 revoke all on function weft.document_key(text) from public;
+grant execute on function weft.document_key(text) to weft_business;
 
 -- Tokens: {prefix} once, {seq} or {seq:N} (N from 1 to 9) once, {year} at
 -- least once, and literal text without braces or controls. A number longer
@@ -634,13 +642,16 @@ create function weft.document_series_change(
       raise exception 'Sales is off' using errcode = '55000';
     end if;
     if not weft.document_prefix_valid(p_quote_prefix) or not weft.document_prefix_valid(p_order_prefix) then
-      raise exception 'a prefix is 1 to 16 characters without braces or controls' using errcode = '22023';
+      raise exception 'a prefix is 1 to 16 characters without braces or controls'
+        using errcode = '22023', constraint = 'document_series_prefix';
     end if;
     if weft.document_key(p_quote_prefix) = weft.document_key(p_order_prefix) then
-      raise exception 'quotes and orders need different prefixes' using errcode = '22023';
+      raise exception 'quotes and orders need different prefixes'
+        using errcode = '22023', constraint = 'document_series_prefix_same';
     end if;
     if not weft.document_template_valid(p_quote_template) or not weft.document_template_valid(p_order_template) then
-      raise exception 'a format needs {prefix}, one sequence token and {year}' using errcode = '22023';
+      raise exception 'a format needs {prefix}, one sequence token and {year}'
+        using errcode = '22023', constraint = 'document_series_template';
     end if;
     select pg_catalog.date_part('year', pg_catalog.statement_timestamp() at time zone c.time_zone)::integer
       into local_year from weft.companies c where c.id = company;

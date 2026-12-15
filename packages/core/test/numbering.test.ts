@@ -3,12 +3,9 @@ import { describe, expect, it } from "vitest";
 import {
   checkNumbering,
   DEFAULT_TEMPLATE,
-  documentKey,
   documentTrim,
   formatNumber,
-  NumberingInputError,
   prefixProblem,
-  samePrefix,
   templateProblem,
 } from "../src/numbering.ts";
 
@@ -51,25 +48,25 @@ describe("document number format", () => {
     expect(templateProblem("{prefix}\t{year}{seq}")).toBe("template_invalid");
   });
 
-  it("names the rule a prefix breaks and compares prefixes trimmed and without case", () => {
+  it("names the rule a prefix breaks", () => {
     expect(prefixProblem("PRV")).toBeNull();
     expect(prefixProblem("  ")).toBe("prefix_empty");
     expect(prefixProblem("")).toBe("prefix_empty");
     expect(prefixProblem("P{")).toBe("prefix_invalid");
     expect(prefixProblem("x".repeat(17))).toBe("prefix_invalid");
-    expect(samePrefix(" prv", "PRV ")).toBe(true);
-    expect(samePrefix("PRV", "ORD")).toBe(false);
   });
 
-  it("refuses the same prefix for both series and trims what it keeps", () => {
+  it("trims what it keeps and leaves the same-prefix rule to the database", () => {
     const series = (prefix: string, kind: "quote" | "order") => ({
       kind,
       prefix,
       template: DEFAULT_TEMPLATE,
     });
-    expect(() =>
-      checkNumbering({ quote: series("prv", "quote"), order: series(" PRV ", "order") }),
-    ).toThrow(NumberingInputError);
+    // weft.document_key() alone decides it; changeNumbering names it prefix_same.
+    expect(
+      checkNumbering({ quote: series("prv", "quote"), order: series(" PRV ", "order") }).order
+        .prefix,
+    ).toBe("PRV");
     expect(
       checkNumbering({ quote: series(" PRV ", "quote"), order: series("ORD", "order") }).quote
         .prefix,
@@ -87,27 +84,10 @@ describe("prefix and number keys", () => {
     );
   });
 
-  it("trims every Unicode whitespace and compares keys without whitespace or case", () => {
+  it("trims every Unicode whitespace", () => {
     expect(documentTrim("\u00a0PRV\u3000")).toBe("PRV");
     expect(documentTrim("\u2007\u202fP R\ufeff")).toBe("P R");
-    expect(documentKey("\u00a0prv\u00a0")).toBe("prv");
-    expect(documentKey("\uff30\uff32\uff36")).toBe("prv");
-    expect(documentKey("AB-2027/ 11")).toBe("ab-2027/11");
-    expect(samePrefix("PRV", "\u00a0prv\u00a0")).toBe(true);
-    expect(samePrefix("\u3000ORD\u00a0", "ord")).toBe(true);
     expect(prefixProblem("\u00a0\u3000")).toBe("prefix_empty");
-    const error = (() => {
-      try {
-        checkNumbering({
-          quote: { kind: "quote", prefix: "PRV", template: DEFAULT_TEMPLATE },
-          order: { kind: "order", prefix: "\u00a0prv\u00a0", template: DEFAULT_TEMPLATE },
-        });
-      } catch (caught) {
-        return caught;
-      }
-      return null;
-    })();
-    expect((error as NumberingInputError).problem).toBe("prefix_same");
     expect(
       checkNumbering({
         quote: { kind: "quote", prefix: "\u00a0OFF\u3000", template: DEFAULT_TEMPLATE },
