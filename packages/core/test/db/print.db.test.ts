@@ -12,6 +12,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it, type MockInstance, vi } from "vitest";
+import * as files from "../../src/files.ts";
 import {
   addQuoteLine,
   BUSINESS_ROLE,
@@ -681,6 +682,31 @@ describe("a reprint of bytes that are no longer stored", () => {
     const again = await printQuote(business, first.id, first.owner, quote, "it", root);
     expect(again.id).toBe(print.id);
     expect(await printFacts(first, quote)).toEqual(["succeeded", "succeeded"]);
+  });
+});
+
+describe("a stored object that fails while it is checked", () => {
+  it("abandons the reservation at once and records no print when reading it back throws", async () => {
+    const quote = await chairs(first, first.owner, "Lettura interrotta");
+    const failing = vi.spyOn(files, "openStoredObject").mockResolvedValueOnce(
+      new ReadableStream<Uint8Array>({
+        pull(controller) {
+          controller.error(new Error("read failed"));
+        },
+      }),
+    );
+    try {
+      const error = await printQuote(business, first.id, first.owner, quote, "it", root).catch(
+        (caught: unknown) => caught,
+      );
+      expect(error).toMatchObject({ message: "read failed" });
+    } finally {
+      failing.mockRestore();
+    }
+    expect(await rowsOf(quote)).toEqual([]);
+    expect(await printFacts(first, quote)).toEqual([]);
+    const print = await printQuote(business, first.id, first.owner, quote, "it", root);
+    expect(await rowsOf(quote)).toEqual([{ id: print.id, published: true }]);
   });
 });
 

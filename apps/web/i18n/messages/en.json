@@ -1184,6 +1184,7 @@
   "printSettings.reprint": "A quote printed after a change shows the new text; earlier prints keep the text they were printed with.",
   "printSettings.save": "Save print settings",
   "printSettings.notice.saved": "Print settings saved. New prints use them.",
+  "printSettings.notice.notSaved": "Neither box was saved: new prints still use the settings saved before.",
   "printSettings.notice.sales_off": "Sales is off, so the print settings were not changed.",
   "printSettings.notice.denied": "Your role cannot change the print settings.",
   "printSettings.notice.unavailable": "Print settings are not available.",

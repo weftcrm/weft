@@ -2,7 +2,9 @@
 "use client";
 // The form of the print settings. A refused save comes back as form state:
 // the notice names the problem, and both boxes hold the draft as it was sent,
-// so nothing typed is lost and nothing refused goes into the address.
+// so nothing typed is lost and nothing refused goes into the address. The
+// form shows one notice, of the last save only: a refusal after a save
+// replaces its success notice, which would otherwise claim the refused text.
 import { useActionState } from "react";
 import { TextArea } from "../../../ui/input";
 import { Submit } from "../../../ui/submit";
@@ -19,6 +21,10 @@ export interface PrintSettingsTexts {
   termsHint: string;
   reprint: string;
   save: string;
+  /** The notice of a save that went through. */
+  saved: string;
+  /** Said with every refusal: neither box changed. */
+  notSaved: string;
   /** Each notice, with `{characters}` where the refused characters go. */
   problems: Record<PrintSettingsProblemCode, string>;
 }
@@ -42,7 +48,12 @@ export function PrintSettingsForm({
     <form className="form" action={send}>
       {problem ? (
         <p className="form__error" role="status" data-print-settings-problem={problem}>
-          {texts.problems[problem].replace("{characters}", state.characters ?? "")}
+          {texts.problems[problem].replace("{characters}", state.characters ?? "")}{" "}
+          {texts.notSaved}
+        </p>
+      ) : state.saved ? (
+        <p className="form__notice" role="status" data-print-settings-saved="">
+          {texts.saved}
         </p>
       ) : null}
       <TextArea

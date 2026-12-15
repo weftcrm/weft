@@ -4728,8 +4728,9 @@ test("Giulia drafts a quote for Anna with two chairs while Sales is on", async (
         await details.fill("Via Esempio 1, 20100 Milano\nP. IVA 00000000000", act);
         await terms.fill("Validità dell'offerta: 30 giorni.\nConsegna in 4 settimane.", act);
         await admin.getByRole("button", { name: "Salva le impostazioni di stampa" }).click(act);
-        await expectAt(admin, /\/vendite\/print\?code=saved$/);
-        await expect(admin.getByText("Impostazioni di stampa salvate.")).toBeVisible();
+        const savedNotice = admin.locator("[data-print-settings-saved]");
+        await expect(savedNotice).toContainText("Impostazioni di stampa salvate.");
+        await expectAt(admin, /\/vendite\/print$/);
         await expect(terms).toHaveValue(
           "Validità dell'offerta: 30 giorni.\nConsegna in 4 settimane.",
         );
@@ -4737,6 +4738,27 @@ test("Giulia drafts a quote for Anna with two chairs while Sales is on", async (
         await quoteShot(admin, "print-settings-light", "light", false);
         await quoteShot(admin, "print-settings-dark", "dark", false);
         await quoteShot(admin, "print-settings-phone", "light", true);
+        // A refusal right after that save, on the same page: one notice, of
+        // the refusal only, saying neither box was saved; both drafts stay;
+        // a reload shows the boxes of the save before.
+        await terms.fill("Validità dell'offerta: 90 giorni.", act);
+        await details.fill("東京 2", act);
+        await save.click(act);
+        const after = admin.locator('[data-print-settings-problem="details_font"]');
+        await expect(after).toContainText("Nessuno dei due riquadri è stato salvato");
+        await expect(savedNotice).toHaveCount(0);
+        await expect(admin.locator("[data-print-settings-problem]")).toHaveCount(1);
+        await expect(admin.getByText("Impostazioni di stampa salvate.")).toHaveCount(0);
+        await expect(terms).toHaveValue("Validità dell'offerta: 90 giorni.");
+        await expect(details).toHaveValue("東京 2");
+        await expectAt(admin, /\/vendite\/print$/);
+        await admin.reload(act);
+        await expect(admin.locator("[data-print-settings-problem]")).toHaveCount(0);
+        await expect(savedNotice).toHaveCount(0);
+        await expect(terms).toHaveValue(
+          "Validità dell'offerta: 30 giorni.\nConsegna in 4 settimane.",
+        );
+        await expect(details).toHaveValue("Via Esempio 1, 20100 Milano\nP. IVA 00000000000");
       } finally {
         await owner.close();
       }
@@ -4780,7 +4802,8 @@ test("Giulia drafts a quote for Anna with two chairs while Sales is on", async (
         await admin.getByLabel("Dati dell'azienda").fill("", act);
         await admin.getByLabel("Condizioni di vendita").fill("", act);
         await admin.getByRole("button", { name: "Salva le impostazioni di stampa" }).click(act);
-        await expectAt(admin, /\/vendite\/print\?code=saved$/);
+        await expect(admin.locator("[data-print-settings-saved]")).toBeVisible();
+        await expect(admin.getByLabel("Condizioni di vendita")).toHaveValue("");
       } finally {
         await restore.close();
       }

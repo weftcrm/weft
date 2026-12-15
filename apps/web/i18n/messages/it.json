@@ -1184,6 +1184,7 @@
   "printSettings.reprint": "Un preventivo stampato dopo una modifica mostra il nuovo testo; le stampe precedenti tengono il testo con cui sono state stampate.",
   "printSettings.save": "Salva le impostazioni di stampa",
   "printSettings.notice.saved": "Impostazioni di stampa salvate. Le nuove stampe le usano.",
+  "printSettings.notice.notSaved": "Nessuno dei due riquadri è stato salvato: le nuove stampe usano ancora le impostazioni salvate prima.",
   "printSettings.notice.sales_off": "Vendite è spento, quindi le impostazioni di stampa non sono cambiate.",
   "printSettings.notice.denied": "Il tuo ruolo non può cambiare le impostazioni di stampa.",
   "printSettings.notice.unavailable": "Le impostazioni di stampa non sono disponibili.",

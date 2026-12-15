@@ -50,7 +50,7 @@ The owner, or anyone whose role holds the Sales settings grant (the same grant t
 
 A print holds exactly what it shows and the template it was made with. Printing again with the same complete input gives exactly the same bytes, so the same SHA-256 hash: the same revision (its number, date, title, lines and money), the same language, the contact's name and the company's name as they are at print time, the same company details and terms of sale, and the same template version. Weft keeps one stored print for those bytes, and lists it once. The PDF holds no print time: its creation date is the date of the revision, and its streams are not compressed, so the result does not depend on the server's clock or compression library. The template and its version are written in the PDF's properties.
 
-A print is a new file when what it shows changes: another language, a renamed contact or company, other company details or terms of sale, a new template version, or another revision. A change the PDF does not show gives the same file: for example, spaces at the start of a box or at the end of a line, or blank lines, which the PDF leaves out. Earlier prints stay as they were printed.
+A print is a new file when what it shows changes: another language, a renamed contact or company, other company details or terms of sale, a new template version, or another revision. A change the PDF does not show gives the same file: for example, spaces at the start of a box or at the end of a line, or blank lines at the start or end of a box, which the PDF leaves out. A blank line inside a box is printed, so adding one gives a new file. Earlier prints stay as they were printed.
 
 ## Storage
 

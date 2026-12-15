@@ -8,7 +8,6 @@ import {
 } from "@weft/core";
 import type { Metadata } from "next";
 import { requestTranslator } from "../../../i18n/request";
-import type { MessageKey } from "../../../i18n/translate";
 import { instanceCompanyId } from "../../../lib/company";
 import { businessPool } from "../../../lib/database";
 import { Icon } from "../../../ui/icon";
@@ -18,11 +17,6 @@ import type { PrintSettingsProblemCode } from "./actions";
 import { PrintSettingsForm } from "./form";
 
 export const dynamic = "force-dynamic";
-
-/** The one notice the address carries: a refusal stays in the form's state. */
-const CODES = ["saved"] as const;
-
-type Code = (typeof CODES)[number];
 
 const PROBLEMS: readonly PrintSettingsProblemCode[] = [
   "sales_off",
@@ -34,30 +28,16 @@ const PROBLEMS: readonly PrintSettingsProblemCode[] = [
   "details_font",
 ];
 
-function one(value: string | string[] | undefined): string | undefined {
-  return Array.isArray(value) ? value[0] : value;
-}
-
-function notice(value: string | undefined): Code | undefined {
-  return CODES.find((code) => code === value);
-}
-
 export async function generateMetadata(): Promise<Metadata> {
   const t = await requestTranslator();
   return { title: `${t("printSettings.title")} · Weft` };
 }
 
-export default async function PrintSettingsPage({
-  searchParams,
-}: {
-  searchParams?: Promise<Record<string, string | string[] | undefined>>;
-}) {
+export default async function PrintSettingsPage() {
   const t = await requestTranslator();
   const person = await viewer();
   const pool = businessPool();
   const companyId = instanceCompanyId();
-  const query = await searchParams;
-  const code = notice(one(query?.code));
   const ready = person !== undefined && pool !== undefined && companyId !== undefined;
   const saved: PrintSettings | null = ready
     ? await readPrintSettings(pool, companyId, person)
@@ -83,7 +63,6 @@ export default async function PrintSettingsPage({
       </Room>
     );
   }
-  const key: MessageKey | undefined = code ? `printSettings.notice.${code}` : undefined;
   const problems = Object.fromEntries(
     PROBLEMS.map((problem) => [
       problem,
@@ -97,11 +76,6 @@ export default async function PrintSettingsPage({
       intro={t("printSettings.intro")}
       before={back}
     >
-      {key ? (
-        <p className="form__notice" role="status">
-          {t(key)}
-        </p>
-      ) : null}
       {writable ? null : (
         <p className="form__notice" data-print-settings="read-only">
           {t("quotes.readOnly")}
@@ -115,6 +89,8 @@ export default async function PrintSettingsPage({
           termsHint: t("printSettings.terms.hint"),
           reprint: t("printSettings.reprint"),
           save: t("printSettings.save"),
+          saved: t("printSettings.notice.saved"),
+          notSaved: t("printSettings.notice.notSaved"),
           problems,
         }}
         saved={{ terms: saved.terms, companyDetails: saved.companyDetails }}

@@ -393,7 +393,14 @@ export async function printQuote(
   // The stored object must be these bytes, also when an earlier print or
   // file stored them: a missing or damaged object (after a partial restore,
   // say) is refused, and no print is recorded for it.
-  if (!(await storedObjectIs(root, companyId, sha256, bytes.byteLength))) {
+  let stored: boolean;
+  try {
+    stored = await storedObjectIs(root, companyId, sha256, bytes.byteLength);
+  } catch (error) {
+    await release();
+    throw error;
+  }
+  if (!stored) {
     await release();
     throw new FileStoreError();
   }

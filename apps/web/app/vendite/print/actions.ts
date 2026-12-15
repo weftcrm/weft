@@ -7,8 +7,8 @@ import {
   PrintSettingsInputError,
   QuoteSalesOffError,
 } from "@weft/core";
+import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
-import { redirect } from "next/navigation";
 import { instanceCompanyId } from "../../../lib/company";
 import { businessPool } from "../../../lib/database";
 import { logEvent } from "../../../lib/log";
@@ -21,8 +21,12 @@ function text(form: FormData, name: string): string {
   return typeof value === "string" ? value : "";
 }
 
-/** Why a save was refused, and the draft to correct. Never in the address. */
+/**
+ * The outcome of the last save: saved, or why it was refused with the draft
+ * to correct. Never in the address.
+ */
 export interface PrintSettingsState {
+  readonly saved?: boolean;
   readonly problem?: PrintSettingsProblemCode;
   /** The characters the PDF font cannot print, space-separated, at most 20. */
   readonly characters?: string;
@@ -70,5 +74,7 @@ export async function changePrintSettingsAction(
     logEvent("print.failed", error);
     return refuse("unavailable");
   }
-  redirect("/vendite/print?code=saved");
+  // The page reads the saved boxes again; the form shows this save's notice.
+  revalidatePath("/vendite/print");
+  return { saved: true, attempt: previous.attempt + 1 };
 }
