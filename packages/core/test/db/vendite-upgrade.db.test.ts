@@ -33,6 +33,7 @@ import {
   pluginNeedsReleaseRestore,
   RUNTIME_ROLE,
   readQuoteDocument,
+  salesOptions,
   selectRegime,
   setPrice,
   VENDITE_ID,
@@ -136,6 +137,9 @@ beforeAll(async () => {
     );
   });
   await migrate(migrator, migrations);
+  expect(
+    (await salesOptions(business, company, owner)).find((row) => row.plugin === VENDITE_ID)?.bound,
+  ).toEqual(["sales.products", "sales.deals", "sales.quotes", "sales.orders"]);
   expect(await readQuoteDocument(business, company, owner, oldQuote)).toMatchObject({
     tax: null,
     totals: null,

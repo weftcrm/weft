@@ -267,9 +267,9 @@ To upgrade from S34 to S35, stop the app, `work` and `retain` before applying
 migration. The migration grants 9 functions to `weft_business`. An old
 process refuses those grants on its next database connection.
 
-For each upgrade from S35 through S40, stop the app, `work` and `retain`
+For each upgrade from S35 through S41, stop the app, `work` and `retain`
 before running `pnpm db:migrate`. This applies pending migrations in order,
-from `0044_quote_money` through `0048_orders`. For S39 to S40, `0048_orders`
+from `0044_quote_money` through `0049_sales_bindings`. For S39 to S40, `0048_orders`
 grants three new functions to `weft_business`. Old processes refuse those
 grants on their next connection. Start the new processes after migration.
 
@@ -291,3 +291,7 @@ On an engineering host that runs S29, set `WEFT_PLUGIN_ARTEFACT_STORE` to
 the runner's existing absolute artefact store to share it with the app.
 An app without a configured store uses a private temporary directory for
 declarative verification.
+
+The S41 migration adds four business functions. Existing Sales installations keep their assignments and enabled or disabled state. Restart all processes with the new release after applying migration 49.
+
+After migration 49, deal and catalog changes require a ready isolation report and enabled providers selected for `sales.deals` and `sales.products` respectively. Check the report and the assignments in **Settings** before resuming writes. A report outage also suspends dependent plugins. When Sales recovers automatically, eligible plugins suspended by that outage resume.

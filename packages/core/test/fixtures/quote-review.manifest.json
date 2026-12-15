@@ -1,0 +1,32 @@
+{
+  "format": 2,
+  "id": "com.example.review",
+  "version": "1.0.0",
+  "publisher": "example",
+  "engines": { "weft": ">=0.1.0 <1.0.0" },
+  "requiresCapabilities": { "sales.quotes": "^1" },
+  "providesCapabilities": {},
+  "events": { "emits": [], "subscribes": [] },
+  "data": {
+    "grants": [{ "resource": "sales.quote", "op": "read", "fields": ["number", "lines"] }],
+    "export": false,
+    "search": [],
+    "adds": { "recordTypes": [], "lineKinds": [] }
+  },
+  "actions": [],
+  "ui": [
+    {
+      "slot": "contact.detail.tab",
+      "kind": "declarative",
+      "view": "./views/review.json",
+      "content": {
+        "title": { "en": "Quote review", "it": "Verifica preventivi" },
+        "messages": {
+          "en": { "review": "Check the quote number and lines." },
+          "it": { "review": "Verifica il numero e le righe del preventivo." }
+        },
+        "blocks": [{ "component": "list", "label": "review", "items": [], "empty": "review" }]
+      }
+    }
+  ]
+}

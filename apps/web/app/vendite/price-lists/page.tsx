@@ -1,5 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { listPriceLists, listPrices, listVariants, readBundles, readTaxLine } from "@weft/core";
+import {
+  catalogWritesOpen,
+  listPriceLists,
+  listPrices,
+  listVariants,
+  readBundles,
+  readTaxLine,
+} from "@weft/core";
 import type { Metadata } from "next";
 import { requestLocale, requestTranslator } from "../../../i18n/request";
 import type { MessageKey } from "../../../i18n/translate";
@@ -16,7 +23,7 @@ import { createPriceListAction, setPriceAction } from "./actions";
 
 export const dynamic = "force-dynamic";
 
-const CODES = ["created", "invalid", "denied", "unavailable"] as const;
+const CODES = ["catalog_off", "created", "invalid", "denied", "unavailable"] as const;
 const READINESS = ["missing", "disabled", "unverified", "ready"] as const;
 
 function readinessKey(code: string): MessageKey {
@@ -52,6 +59,7 @@ export default async function PriceListsPage({
     categoryRaw !== undefined && CATEGORY.test(categoryRaw) ? categoryRaw : undefined;
   const code = notice(Array.isArray(raw) ? raw[0] : raw);
   const ready = person !== undefined && pool !== undefined && companyId !== undefined;
+  const writable = ready && (await catalogWritesOpen(pool, companyId, person));
   const controls = catalogControls(ready ? await readBundles(pool, companyId, person) : []);
   const readiness = ready ? await catalogTaxReadiness(person) : "missing";
   const denied = readiness === "denied";
@@ -88,6 +96,9 @@ export default async function PriceListsPage({
         </a>
       }
     >
+      {controls.read && !writable && !key ? (
+        <p className="form__notice">{t("catalog.notice.catalog_off")}</p>
+      ) : null}
       {key ? (
         <p className={code === "created" ? "form__notice" : "form__error"} role="status">
           {t(key)}
@@ -174,7 +185,8 @@ export default async function PriceListsPage({
               </button>
             </form>
           </section>
-          {controls.addList || (controls.setPrice && lists.length > 0 && variants.length > 0) ? (
+          {writable &&
+          (controls.addList || (controls.setPrice && lists.length > 0 && variants.length > 0)) ? (
             <div className="catalog__forms">
               {controls.addList ? (
                 <form className="form" action={createPriceListAction}>

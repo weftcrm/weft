@@ -20,6 +20,7 @@ export async function historyFor(
   kind: HistoryKind,
   id: string,
   after: unknown,
+  dealWritableHint?: boolean,
 ) {
   const context = historyContext();
   if (context === undefined) return null;
@@ -31,6 +32,7 @@ export async function historyFor(
       kind,
       id,
       contactRelationCursor(after),
+      dealWritableHint,
     );
   } catch (error) {
     if ((error as { code?: string } | null)?.code === "42501") return null;

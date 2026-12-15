@@ -2,7 +2,9 @@
 // Deal actions (S34). A move can be undone while the deal is still on the
 // stage that move chose. Creating a deal, and editing the stage list, cannot:
 // removing a stage is a later slice, and a rename is replaced by renaming again.
+
 import type { ActionDef } from "./actions.ts";
+import { requireSalesBarrier } from "./quote-gate.ts";
 
 export const DEAL_CREATED = "core.deal.created";
 export const DEAL_MOVED = "core.deal.moved";
@@ -53,6 +55,7 @@ const DEAL_CREATED_ACTION: ActionDef<{ id: string; contactId: string; title: str
     create_deal: "select weft.deal_create($1, $2, $3, $4) as previous",
   },
   async run(data, call) {
+    await requireSalesBarrier();
     const written = await data.run<{ previous: string[] | null }>("create_deal", [
       call.callId,
       call.target.id,
@@ -74,6 +77,7 @@ const DEAL_MOVED_ACTION: ActionDef<{ stageId: string }, DealMoveOutput> = {
     move_deal: "select weft.deal_move($1, $2, $3) as previous",
   },
   async run(data, call) {
+    await requireSalesBarrier();
     const written = await data.run<{ previous: string[] | null }>("move_deal", [
       call.callId,
       call.target.id,
@@ -121,6 +125,7 @@ const DEAL_STAGE_CREATED_ACTION: ActionDef<{
     create_stage: "select weft.deal_stage_create($1, $2, $3, $4, $5, $6) as previous",
   },
   async run(data, call) {
+    await requireSalesBarrier();
     const written = await data.run<{ previous: string[] | null }>("create_stage", [
       call.callId,
       call.target.id,
@@ -147,6 +152,7 @@ const DEAL_STAGE_CHANGED_ACTION: ActionDef<{ label: string; colour: string }> = 
     change_stage: "select weft.deal_stage_change($1, $2, $3, $4) as previous",
   },
   async run(data, call) {
+    await requireSalesBarrier();
     const written = await data.run<{ previous: string[] | null }>("change_stage", [
       call.callId,
       call.target.id,
@@ -171,6 +177,7 @@ const DEAL_STAGE_MOVED_ACTION: ActionDef<{ direction: string }> = {
     move_stage: "select weft.deal_stage_move($1, $2, $3) as previous",
   },
   async run(data, call) {
+    await requireSalesBarrier();
     const written = await data.run<{ previous: string[] | null }>("move_stage", [
       call.callId,
       call.target.id,

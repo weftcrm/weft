@@ -69,11 +69,11 @@ A quote follows the contact it belongs to. A quote that names a deal uses that d
 
 ## When Sales is off
 
-Sales is off while the Vendite plugin is disabled, and while this server's code-plugin barrier report is not ready, for example when an update makes the report stale. Weft checks the report again at every quote change, so a change is refused from the first request after the report goes stale. It does not wait for an owner or a plugin manager to open a page. Quote changes follow Vendite only: another plugin that provides `sales.quotes` adds line kinds while Sales is on, and does not turn quote changes on while Vendite is disabled.
+Quote changes require an enabled provider selected for `sales.quotes` and a ready code-plugin barrier report. Order changes also require `sales.orders`. The [owner can replace a provider](/docs/team/plugins#change-a-sales-provider). Weft checks the report again on every change.
 
 While Sales is off, quotes and their lines stay readable on the contact page, in the quote list and in the editor. Each of them says that Sales is off and that quotes cannot be changed until Sales is on again. They offer no way to create a quote, add or remove a line, or undo a quote change. A form that was already open is refused when it is sent: "Sales is off, so that quote was not changed." An undo sent from an open history is refused too, and the quote does not change.
 
-Contact merges are the one exception, and they follow deals. Merging two contacts, and undoing a merge, still move quotes while Sales is off, as they move deals. A later release closes deal and quote changes made by a merge while Sales is off.
+A contact merge or undo that would move a read-only deal or quote fails in full. An accepted quote and any orders attached to it always stay on their original contact.
 
 ## History
 

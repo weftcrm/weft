@@ -753,7 +753,7 @@ A price list and a price can be saved before a regime is ready. Only the line pr
 
 **2026-12-15.** [Migration 0043](../packages/core/migrations/0043_quotes.sql) binds each line kind to its first provider and publisher. The enabled provider must still declare the kind at the registered capability version. This prevents a reused plugin ID from taking over old lines. Unavailable kinds still display their stored text.
 
-Only enabled Vendite with `sales.quotes` opens quote writes in PostgreSQL. Other providers can add kinds. [Quote operations](../packages/core/src/quotes.ts) check the live barrier before dispatch and [actions](../packages/core/src/quote-actions.ts) check again inside the call so direct calls and history undo obey the same rule. Until S41, contact merge and its undo still move quotes with deals while Sales is off.
+S35 required enabled Vendite for quote changes. S41 generalises this check to the selected provider. The live barrier still applies to direct actions and undo.
 
 ## S36 quote money
 
@@ -814,3 +814,11 @@ The compact navigation choice is per device, kept in browser storage, and never 
 [Migration 0048](../packages/core/migrations/0048_orders.sql) locks the immutable accepted quote. Each order revision stores its own lines and tax snapshot. A unique company, source revision and order revision tuple prevents duplicate creation or branching. The first revision uses the signed amounts even if the current pack changed. An amendment preserves the stored money of every retained line and the signed document discount. Only added lines take the current price, VAT mode, category rate and discount rule. The current snapshot supplies the amendment form and is checked again on save. A final discount applies once to the subtotal of lines governed by the after-tax rule. Lines governed by another rule keep their saved net and VAT. Both creation and amendment require tax readiness.
 
 The registry targets the source quote for access and history. The creation action follows with the existing deal move, which requests the customer change when needed. Without a linked deal it requests the customer change directly. The order number, snapshot, changes and success facts commit together. The order references the exact deal move by company, deal and sequence under the deal lock. The deferred foreign key checks the follow at commit. That move has no history inverse. A deal already won needs no new move. Each amendment receipt includes the operation and the full added or removed line.
+
+## S41 Sales replacement
+
+**[proposal]** The owner explicitly selects one enabled provider per company and Sales capability in Settings. [Migration 0049](../packages/core/migrations/0049_sales_bindings.sql) preserves the default Sales assignments on upgrade. A second installation cannot silently take over. A disabled provider keeps its assignments until replaced. A manager re-enables consumers after a manual shutdown. Automatic barrier recovery restores only eligible consumers suspended by that outage, with lifecycle facts. The first-install default does not repeat after a purge.
+
+The [binding check](../packages/core/src/sales-bindings.ts) uses the core version-one reader under the lifecycle lock. A replacement must declare the matching record type and read fields in [its manifest](../docs/site/content/docs/developers/plugins.mdx). The official package retains its built-in reader. Saved text keeps external line kinds readable. A document switch verifies saved lines, order revisions and signed object hashes before changing the assignment. Record ids, numbers, stored bytes and audit facts stay in place. The code-plugin barrier continues to apply to writes.
+
+Deal writes require `sales.deals`. Products, variants, lists and prices require `sales.products`, including for core catalog actions. Both need a ready barrier. Tax pack setup remains available before Sales installation.

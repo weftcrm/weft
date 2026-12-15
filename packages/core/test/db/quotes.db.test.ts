@@ -1380,7 +1380,7 @@ it("refuses a quote write when sales quotes are not enabled", async () => {
   expect(await listQuoteLines(business, companyId, giulia, quoteId)).not.toBeNull();
 });
 
-it("moves quotes with a contact merge while Sales is off, as deals do until S41", async () => {
+it("blocks contact merge and undo that would move sales records while Sales is off", async () => {
   expect(await changePlugin(business, companyId, owner, "enable", VENDITE_ID)).toEqual({
     answer: "enabled",
   });
@@ -1398,12 +1398,15 @@ it("moves quotes with a contact merge while Sales is off, as deals do until S41"
   const disabled = await venditeUserDisable(business, companyId, owner);
   expect(disabled.answer).toBe("disabled");
   expect(await quoteWritesOpen(business, companyId, owner)).toBe(false);
-  // The merge is a contact change. It still moves the quote with the contact.
+  await expect(mergeContacts(business, companyId, owner, survivor, sara)).rejects.toThrow();
+  await changePlugin(business, companyId, owner, "enable", VENDITE_ID);
   await mergeContacts(business, companyId, owner, survivor, sara);
-  expect((await listQuotes(business, companyId, owner, survivor)).map((quote) => quote.id)).toEqual(
-    [moved],
-  );
+  await venditeUserDisable(business, companyId, owner);
+  await expect(unmergeContacts(business, companyId, owner, survivor, sara)).rejects.toThrow();
+  expect((await listQuotes(business, companyId, owner, survivor))[0]?.id).toBe(moved);
+  await changePlugin(business, companyId, owner, "enable", VENDITE_ID);
   await unmergeContacts(business, companyId, owner, survivor, sara);
+  await venditeUserDisable(business, companyId, owner);
   expect((await listQuotes(business, companyId, owner, sara)).map((quote) => quote.id)).toEqual([
     moved,
   ]);

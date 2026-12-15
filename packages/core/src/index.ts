@@ -590,6 +590,7 @@ export {
   type CatalogPriceList,
   type CatalogProduct,
   type CatalogVariant,
+  catalogWritesOpen,
   checkRegime,
   createPriceList,
   createProduct,
@@ -631,6 +632,7 @@ export {
   type DealMove,
   type DealStage,
   type DealStageType,
+  dealWritesOpen,
   listDealStages,
   listDeals,
   managesDealStages,
@@ -788,5 +790,6 @@ export {
   recordCommand,
   writeRecordContract,
 } from "./records.ts";
+export { bindSalesProvider, resolveSalesProvider, salesOptions } from "./sales-bindings.ts";
 export { MONEY_CAP, RATE_CAP, rateBpsAt, taxLine } from "./tax.ts";
 export { officialTaxProviders } from "./tax-content.ts";

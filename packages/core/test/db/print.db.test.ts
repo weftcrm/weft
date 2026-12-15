@@ -18,6 +18,7 @@ import {
   acceptQuote,
   addQuoteLine,
   BUSINESS_ROLE,
+  bindSalesProvider,
   cancelQuote,
   changePlugin,
   changePrintSettings,
@@ -34,6 +35,7 @@ import {
   createVariant,
   FileStoreError,
   installOfficialPlugin,
+  installPlugin,
   issueInstallCode,
   JOBS_ROLE,
   listPrices,
@@ -50,6 +52,7 @@ import {
   PrintSettingsDeniedError,
   PrintSettingsInputError,
   performAction,
+  pluginSlot,
   printQuote,
   QuoteDeniedError,
   QuoteInputError,
@@ -67,8 +70,10 @@ import {
   readQuoteDocument,
   readRecordHistory,
   readRoles,
+  resolveSalesProvider,
   reviseOrder,
   reviseQuote,
+  salesOptions,
   selectRegime,
   setPersonRoles,
   setPersonSites,
@@ -77,6 +82,8 @@ import {
   undoHistory,
   unmergeContacts,
   VENDITE_ID,
+  venditeAccess,
+  venditeMenu,
   venditeUserDisable,
   withCompany,
 } from "../../src/index.ts";
@@ -1314,7 +1321,7 @@ describe("signed quote", () => {
     );
     await setPersonRoles(business, id, owner, writer.id, [role]);
     const restricted = await actor(writer.id);
-    expect((await readOrder(business, id, restricted, quote))?.canEdit).toBe(true);
+    expect((await readOrder(business, id, restricted, quote))?.canEdit).toBe(false);
     await expect(createOrder(business, id, restricted, quote)).rejects.toBeInstanceOf(
       QuoteDeniedError,
     );
@@ -1487,6 +1494,156 @@ describe("signed quote", () => {
     const sheet = await openSignedSheet(business, first.id, giulia, id, root);
     if (!sheet) throw new Error("signed sheet missing");
     expect(await bytesOf(sheet.body)).toEqual(bytes);
+  });
+
+  it("rebinds a quote consumer and preserves the signed bytes, external lines, order and number", async () => {
+    const { id, owner } = first;
+    const reader = "com.example.review";
+    const replacement = "com.example.documents";
+    const card = (
+      plugin: string,
+      requiresCapabilities: Record<string, string>,
+      providesCapabilities: Record<string, string>,
+      lineKinds: unknown[] = [],
+    ) =>
+      JSON.stringify({
+        format: 2,
+        id: plugin,
+        version: "1.0.0",
+        publisher: "example",
+        engines: { weft: ">=0.1.0 <1.0.0" },
+        requiresCapabilities,
+        providesCapabilities,
+        events: { emits: [], subscribes: [] },
+        data: { grants: [], export: false, search: [], adds: { recordTypes: [], lineKinds } },
+        actions: [],
+      });
+    const install = (manifest: string) => installPlugin(business, id, owner, manifest);
+    const change = (action: "enable" | "disable", plugin: string) =>
+      changePlugin(business, id, owner, action, plugin);
+    const bind = (plugin: string, cap: string) =>
+      bindSalesProvider(business, id, owner, plugin, cap, root);
+    expect(
+      await install(
+        await readFile(new URL("../fixtures/quote-review.manifest.json", import.meta.url), "utf8"),
+      ),
+    ).toEqual({
+      answer: "installed",
+    });
+    expect(
+      await install(
+        card("com.example.workshop", {}, { "sales.quotes": "1" }, [
+          {
+            key: "workshop.fabric",
+            schema: "./views/fabric.json",
+            printable: true,
+            capability: "sales.quotes",
+            version: "1",
+            itemRef: "text",
+          },
+        ]),
+      ),
+    ).toEqual({ answer: "installed" });
+    expect(await install(card("com.example.incomplete", {}, { "sales.quotes": "1" }))).toEqual({
+      answer: "installed",
+    });
+    const types = ["sales.quote", "sales.order"];
+    const candidate = JSON.parse(
+      card(replacement, {}, { "sales.quotes": "1", "sales.orders": "1" }),
+    );
+    candidate.data.adds.recordTypes = types;
+    candidate.data.grants = types.map((resource) => ({
+      resource,
+      op: "read",
+      fields: ["number", "lines"],
+    }));
+    expect(await install(JSON.stringify(candidate))).toEqual({ answer: "installed" });
+    candidate.id = "com.example.partial";
+    candidate.data.grants[0].fields = ["number"];
+    expect(await install(JSON.stringify(candidate))).toEqual({ answer: "installed" });
+    const quote = await chairs(first, giulia, "Fabric", hers);
+    const line = await addQuoteLine(business, id, giulia, quote, {
+      kind: "workshop.fabric",
+      body: "Linen",
+      priceId: null,
+      quantity: 1,
+    });
+    await accept(quote);
+    const order = await createOrder(business, id, giulia, quote);
+    const before = await numberOf(first, quote);
+    const resolve = () => resolveSalesProvider(business, id, owner, reader, "sales.quotes");
+    const tab = async () =>
+      (await pluginSlot(business, id, giulia, "contact.detail.tab")).some(
+        (row) => row.plugin_id === reader,
+      );
+    expect(await tab()).toBe(true);
+    expect(await resolve()).toBe(VENDITE_ID);
+    expect(
+      (await salesOptions(business, id, owner)).find((row) => row.plugin === VENDITE_ID)
+        ?.dependants,
+    ).toEqual([reader]);
+    expect(await change("disable", VENDITE_ID)).toEqual({ answer: "disabled" });
+    try {
+      expect(await tab()).toBe(false);
+      expect(await resolve()).toBeNull();
+      expect(await change("enable", reader)).toEqual({ answer: "capability_missing" });
+      expect(await bindSalesProvider(business, id, giulia, replacement, "sales.quotes", root)).toBe(
+        "denied",
+      );
+      expect(
+        await bindSalesProvider(
+          business,
+          id,
+          owner,
+          replacement,
+          "sales.quotes",
+          path.join(root, "absent"),
+        ),
+      ).toBe("incompatible");
+      expect(await bind("com.example.partial", "sales.quotes")).toBe("incompatible");
+      expect(await bind("com.example.incomplete", "sales.quotes")).toBe("incompatible");
+      expect(await bind("com.example.workshop", "sales.quotes")).toBe("incompatible");
+      expect(
+        (
+          await admin.query(
+            "select from weft.audit_facts where company_id=$1 and action_id='core.plugin.bound' and outcome='failed'",
+            [id],
+          )
+        ).rowCount,
+      ).toBe(5);
+      expect(await bind(replacement, "sales.quotes")).toBe("bound");
+      expect(await venditeMenu(business, id, giulia)).toBe(true);
+      expect(await venditeAccess(business, id, giulia)).toBe("replacement");
+      expect((await readOrder(business, id, giulia, quote))?.canEdit).toBe(false);
+      expect(await bind(replacement, "sales.orders")).toBe("bound");
+      expect(await change("enable", reader)).toEqual({ answer: "enabled" });
+      expect(await tab()).toBe(true);
+      expect(await resolve()).toBe(replacement);
+      const facts = await admin.query(
+        "select action_id from weft.audit_facts where company_id=$1 and action_id in ('core.plugin.bound','core.plugin.suspended') and outcome='succeeded' order by action_id",
+        [id],
+      );
+      expect(facts.rows.map((row) => row.action_id)).toEqual([
+        "core.plugin.bound",
+        "core.plugin.bound",
+        "core.plugin.suspended",
+      ]);
+      expect(await numberOf(first, quote)).toBe(before);
+      const saved = await readOrder(business, id, giulia, quote);
+      expect(saved).toMatchObject({ id: order, canEdit: true });
+      expect(saved?.document?.lines.some((row) => row.id === line && row.text === "Linen")).toBe(
+        true,
+      );
+      const sheet = await openSignedSheet(business, id, giulia, quote, root);
+      if (!sheet) throw new Error("Missing signed sheet");
+      expect(await bytesOf(sheet.body)).toEqual(bytes);
+      expect(await createQuote(business, id, giulia, hers, "Replacement")).toBeTruthy();
+    } finally {
+      await change("enable", VENDITE_ID);
+      await bind(VENDITE_ID, "sales.quotes");
+      await bind(VENDITE_ID, "sales.orders");
+      await change("disable", reader);
+    }
   });
 
   it("keeps the original sheet while Sales is off and refuses a damaged object", async () => {

@@ -10,6 +10,7 @@ import {
   CORE_ACTIONS,
   performAction,
 } from "./core-actions.ts";
+import { dealWritesOpen } from "./deals.ts";
 import { FileInputError } from "./file-limits.ts";
 import { QuoteSalesOffError, salesBarrierReady } from "./quote-gate.ts";
 
@@ -107,6 +108,7 @@ export async function readRecordHistory(
   kind: HistoryKind,
   record: string,
   after?: string | null,
+  dealWritableHint?: boolean,
 ): Promise<RecordHistory | null> {
   const id = contactRelationCursor(record);
   if (historyKind(kind) === null || id === null) return null;
@@ -118,7 +120,12 @@ export async function readRecordHistory(
     return result.rows[0]?.view ?? null;
   });
   // While Sales is off a quote's lines stay as they are, so no undo is offered.
-  if (view !== null && kind === "quote" && !(await salesBarrierReady())) {
+  if (
+    view !== null &&
+    ((kind === "quote" && !(await salesBarrierReady())) ||
+      ((kind === "deal" || kind === "deal_stage") &&
+        !(dealWritableHint ?? (await dealWritesOpen(pool, companyId, person)))))
+  ) {
     return { ...view, rows: view.rows.map((row) => ({ ...row, canUndo: false })) };
   }
   return view;

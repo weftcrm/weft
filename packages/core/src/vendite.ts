@@ -60,7 +60,8 @@ function denied(error: unknown): boolean {
 
 const INSTALL_ANSWERS = ["installed", "enabled", "unchanged", "restored", "disabled"] as const;
 
-export type VenditeAccess = "ready" | "plugin_disabled" | "denied" | (typeof BARRIER_CODES)[number];
+export type VenditeAccess =
+  "replacement" | "ready" | "plugin_disabled" | "denied" | (typeof BARRIER_CODES)[number];
 
 async function writeGate(client: pg.PoolClient, code: string): Promise<string> {
   const saved = await client.query<{ answer: string }>(
@@ -70,7 +71,9 @@ async function writeGate(client: pg.PoolClient, code: string): Promise<string> {
   return saved.rows[0]?.answer ?? "missing";
 }
 
-async function disableVendite(client: pg.PoolClient): Promise<string> {
+async function disableVendite(client: pg.PoolClient, automatic = true): Promise<string> {
+  if (automatic)
+    await client.query("select pg_catalog.set_config('weft.sales_auto_disable','yes',true)");
   const disabled = await client.query<{ answer: string }>(
     "select weft.plugin_change('disable', $1) as answer",
     [VENDITE_ID],
@@ -144,7 +147,7 @@ export async function ensureVendite(
           return { answer: event as PluginAnswer, state: "disabled" };
         }
         if ((await gateOn(client)) === "user") {
-          const turned = await disableVendite(client);
+          const turned = await disableVendite(client, false);
           if (turned !== "disabled" && turned !== "unchanged" && turned !== "missing") {
             throw new Error("vendite was not disabled");
           }
@@ -221,7 +224,18 @@ export async function ensureVendite(
   }
 }
 
-/** True only when the menu slot lists Vendite and the barrier is ready. */
+async function replacementEnabled(pool: pg.Pool, company: string, actor: PersonActor) {
+  return asViewer(
+    pool,
+    company,
+    actor,
+    async (client) =>
+      (await client.query<{ live: boolean }>("select weft.sales_available(null) as live")).rows[0]
+        ?.live === true,
+  );
+}
+
+/** The ready barrier permits a Sales menu for Vendite or a bound replacement. */
 export async function venditeMenu(
   pool: pg.Pool,
   companyId: string,
@@ -231,7 +245,10 @@ export async function venditeMenu(
   if (barrier !== "barrier_ready") return false;
   try {
     const rows = await pluginSlot(pool, companyId, actor, "app.menu");
-    return rows.some((row) => row.plugin_id === VENDITE_ID);
+    return (
+      rows.some((row) => row.plugin_id === VENDITE_ID) ||
+      (await replacementEnabled(pool, companyId, actor))
+    );
   } catch (error) {
     if (denied(error)) return false;
     throw error;
@@ -251,10 +268,11 @@ export async function venditeAccess(
     if (denied(error)) return "denied";
     throw error;
   }
-  if (!rows.some((row) => row.plugin_id === VENDITE_ID)) return "plugin_disabled";
+  const official = rows.some((row) => row.plugin_id === VENDITE_ID);
+  if (!official && !(await replacementEnabled(pool, companyId, actor))) return "plugin_disabled";
   const barrier = await gate.targetBarrierStatus(repositoryRoot());
   if (barrier !== "barrier_ready") return barrier;
-  return "ready";
+  return official ? "ready" : "replacement";
 }
 
 /** Records a person's disable, then disables. Data stays. */

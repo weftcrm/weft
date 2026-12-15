@@ -25,6 +25,7 @@ import { Room } from "../../../../ui/room";
 import { Submit } from "../../../../ui/submit";
 import { viewer } from "../../../contacts/read";
 import { HistorySection } from "../../../history/section";
+import { PrintView } from "../../print-view";
 import {
   cancelQuoteAction,
   createOrderAction,
@@ -202,6 +203,7 @@ export default async function QuoteEditorPage({
           <a href={`/contacts/${quote.contactId}`}>{quote.contactName}</a>
           <span>{t("quotes.revision.label", { n: String(order.revision) })}</span>
         </p>
+        <PrintView label={t("sales.printView")} />
         {order.revisions.length > 1 ? (
           <nav className="quote-revisions" aria-label={t("quotes.revision.list")}>
             <span>{t("quotes.revision.list")}</span>
@@ -256,6 +258,9 @@ export default async function QuoteEditorPage({
         {" · "}
         <a href={listHref}>{t("quotes.contactView")}</a>
       </p>
+      {!writable && quote.status !== "accepted" && prints.length === 0 ? (
+        <PrintView label={t("sales.printView")} />
+      ) : null}
       {order?.id && order.number ? (
         <p className="quote-actions">
           <a className="button button--primary" href={`/vendite/quotes/${id}?order=${order.id}`}>

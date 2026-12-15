@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 "use server";
 
-import { CatalogDeniedError, CatalogInputError, createProduct, createVariant } from "@weft/core";
+import {
+  CatalogDeniedError,
+  CatalogInputError,
+  createProduct,
+  createVariant,
+  QuoteSalesOffError,
+} from "@weft/core";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { instanceCompanyId } from "../../../lib/company";
@@ -27,7 +33,8 @@ export async function createProductAction(form: FormData): Promise<void> {
     try {
       await createProduct(pool, companyId, person, text(form, "name"));
     } catch (error) {
-      if (error instanceof CatalogInputError) code = "invalid";
+      if (error instanceof QuoteSalesOffError) code = "catalog_off";
+      else if (error instanceof CatalogInputError) code = "invalid";
       else if (error instanceof CatalogDeniedError) code = "denied";
       else {
         logEvent("catalog.failed", error);
@@ -51,7 +58,8 @@ export async function createVariantAction(form: FormData): Promise<void> {
     try {
       await createVariant(pool, companyId, person, text(form, "product"), text(form, "name"));
     } catch (error) {
-      if (error instanceof CatalogInputError) code = "invalid";
+      if (error instanceof QuoteSalesOffError) code = "catalog_off";
+      else if (error instanceof CatalogInputError) code = "invalid";
       else if (error instanceof CatalogDeniedError) code = "denied";
       else {
         logEvent("catalog.failed", error);
