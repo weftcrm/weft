@@ -34,12 +34,17 @@ describe("the app's design tokens", () => {
       ...SWATCHES.map((swatch) => swatch.hex),
       ...Object.values(PRESETS).map((theme) => theme.accent),
     ]) {
-      const t = navigationTokens(accent);
-      for (const bg of [t["--nav-ink"], t["--nav-hover"], t["--nav-active"]]) {
-        for (const fg of [t["--nav-key"], t["--nav-text"], t["--nav-bright"]]) {
-          expect(ratio(fg, bg)).toBeGreaterThanOrEqual(4.5);
+      const theme = { ...PRESETS.indigo, accent };
+      const light = navigationTokens(theme, "light");
+      const dark = navigationTokens(theme, "dark");
+      expect(light["--nav-ink"]).not.toBe(dark["--nav-ink"]);
+      for (const t of [light, dark]) {
+        for (const bg of [t["--nav-ink"], t["--nav-hover"], t["--nav-active"]]) {
+          for (const fg of [t["--nav-key"], t["--nav-text"], t["--nav-bright"]]) {
+            expect(ratio(fg, bg)).toBeGreaterThanOrEqual(4.5);
+          }
+          expect(ratio(t["--nav-mark"], bg)).toBeGreaterThanOrEqual(3);
         }
-        expect(ratio(t["--nav-mark"], bg)).toBeGreaterThanOrEqual(3);
       }
     }
   });
