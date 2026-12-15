@@ -86,9 +86,16 @@ it("keeps local time, instant and zone distinct on the time scale and both timel
   const plan = (items: Activity[]) =>
     renderToStaticMarkup(<DayPlan rows={items} t={t} locale="en" />);
   expect(plan(rows)).toContain('class="day-zone"');
+  const shared = plan([entry, { ...entry, id: "second" }]);
+  expect(shared.match(/Europe\/Rome/g)).toHaveLength(1);
+  const zoneId = /class="day-zone" id="([^"]+)"/.exec(shared)?.[1];
+  expect(zoneId).toBeDefined();
+  expect(shared).toContain(`aria-describedby="${zoneId}"`);
+  expect(shared.slice(shared.indexOf("<ul"))).not.toContain("Europe/Rome");
   const other = { ...entry, id: "another", timeZone: "Europe/London" };
   const mixed = plan([...rows, other]);
   expect(mixed).not.toContain('class="day-zone"');
+  expect(mixed).not.toContain("aria-describedby");
   expect(mixed).toContain("Europe/Rome");
   expect(mixed).toContain("Europe/London");
   expect(renderToStaticMarkup(<DayScale rows={rows} />)).toContain("left:50%");

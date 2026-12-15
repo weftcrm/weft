@@ -1777,6 +1777,8 @@ test.describe("contacts in a real browser", () => {
     await page.setViewportSize({ width: 1280, height: 900 });
     const entries = page.getByTestId("agenda-entries");
     await expect(entries.locator("li")).toHaveCount(1);
+    await expect(entries).toHaveAccessibleDescription("Europe/Rome");
+    await expect(entries.locator("li")).not.toContainText("Europe/Rome");
     await expect(entries).toContainText("Richiamare Anna");
     await expect(entries.getByRole("link", { name: "Anna", exact: true })).toHaveAttribute(
       "href",

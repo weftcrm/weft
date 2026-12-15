@@ -153,18 +153,25 @@ export function DayPlan({
 }) {
   const zone = rows[0]?.timeZone;
   const shared = zone !== undefined && rows.every((row) => row.timeZone === zone);
+  const zoneId = useId();
   return (
     <>
       <div className="day-overview">
         <DayScale rows={rows} />
         {shared ? (
-          <span className="day-zone">
+          <span className="day-zone" id={zoneId} aria-hidden="true">
             <Icon name="clock" size={14} />
             {zone}
           </span>
         ) : null}
       </div>
-      <ActivityList rows={rows.slice(0, limit)} t={t} locale={locale} agenda sharedZone={shared} />
+      <ActivityList
+        rows={rows.slice(0, limit)}
+        t={t}
+        locale={locale}
+        agenda
+        sharedZoneId={shared ? zoneId : undefined}
+      />
     </>
   );
 }
