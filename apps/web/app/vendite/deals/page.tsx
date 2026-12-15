@@ -188,6 +188,7 @@ export default async function DealsPage({
         view={view}
         filter={filter}
         currentId={currentId}
+        moved={code === "moved" || code === "won"}
       />
       {suggestContact ? (
         <p className="deal-footnote">
