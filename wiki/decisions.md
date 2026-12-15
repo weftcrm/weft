@@ -779,6 +779,24 @@ The database defines the document key once, in `weft.document_key()`: NFKC, no U
 
 All revisions of a quote share the reservation of its first revision. Revisions are linked by `revision_of` and `lineage`, never by their printed number.
 
+## S38 quote print
+
+**2026-12-15.** [Migration 0046](../packages/core/migrations/0046_quote_print.sql) reserves a print before the PDF is stored. [`printQuote`](../packages/core/src/quote-print.ts) stores the bytes, reads the stored object back, and publishes only when the digest and size match. Publication is the audited action `core.quote.printed@1`. A failed or thrown check releases the reservation at once. `weft.quote_print_reap`, granted to `weft_jobs`, deletes reservations still unpublished after one hour and queues their bytes only when nothing else names them.
+
+**Reason:** a fact must name bytes that are still in the store. The reservation is written before the bytes go to disk, so the file sweeper keeps them. The read-back refuses a missing or damaged object, including one an earlier print stored, and no fact is recorded for it.
+
+**2026-12-15.** A character the IBM Plex Sans files cannot draw is refused before anything is reserved. [`printCoverage`](../packages/core/src/print.ts) reads that coverage from the font files with fontkit. The same refusal applies when either print-settings box is saved. The PDF never drops the character.
+
+**Reason:** a missing glyph would print a document that is not the quote. The font files say which characters they contain, so the check does not keep a second list.
+
+**2026-12-15.** Page size, type sizes, colours and labels live in [`plugins/vendite/content/print/quote.json`](../plugins/vendite/content/print/quote.json). That file is CC0 content, admitted only as `print.template@1`. The demo sample is admitted as `print.sample@1`. The labels say Tax, in English and in Italian, and never VAT.
+
+**Reason:** the template is data, not code. A tax pack may compute a tax that is not VAT, so the printed word stays neutral.
+
+**2026-12-15.** PDFKit 0.21.0 draws the layout with compression off. `CreationDate` and `ModDate` are the revision date, and the font subsets come from that input. The renderer does not read a clock, a random source or the locale of the machine.
+
+**Reason:** the same input then yields the same bytes, so two prints of one revision can share one stored object and one sha256.
+
 ## Workspace palette and compact navigation
 
 **2026-12-15.** The running app uses the `WORKSPACE` palette in [`tokens.py`](../design/identity/source/tokens.py), aligned with the public site. The original `COLOR` palette stays the contract for saved company themes, shared by Python, TypeScript and PostgreSQL, so saved themes and the database check do not change. For a custom theme, `workspaceTokens` in [`packages/theme`](../packages/theme/src/company.ts) checks custom text against tint, active tabs and soft panels and moves it toward black or white when needed. The chosen fill and label stay as saved.
