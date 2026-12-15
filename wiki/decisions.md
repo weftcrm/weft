@@ -778,3 +778,9 @@ Allocation locks the counter row of the company, series and year with a row lock
 The database defines the document key once, in `weft.document_key()`: NFKC, no Unicode whitespace, U+0130 written as i with a combining dot, then lowercase. [Core](../packages/core/src/numbering.ts) calls it instead of copying it, because JavaScript and PostgreSQL lowercase U+0130 differently. `weft.document_numbers` reserves each displayed number by that key per company, so one number identifies one document across both series and every format.
 
 All revisions of a quote share the reservation of its first revision. Revisions are linked by `revision_of` and `lineage`, never by their printed number.
+
+## Workspace palette and compact navigation
+
+**2026-12-15.** The running app uses the `WORKSPACE` palette in [`tokens.py`](../design/identity/source/tokens.py), aligned with the public site. The original `COLOR` palette stays the contract for saved company themes, shared by Python, TypeScript and PostgreSQL, so saved themes and the database check do not change. For a custom theme, `workspaceTokens` in [`packages/theme`](../packages/theme/src/company.ts) checks custom text against tint, active tabs and soft panels and moves it toward black or white when needed. The chosen fill and label stay as saved.
+
+The compact navigation choice is per device, kept in browser storage, and never in the database. Dark checked rows use `bg/select` `#161930`: on the active-tab colour `#303452` the checkbox fill `#4F5BD5` reaches only 2.18:1, and on `#161930` it reaches 3.1:1.

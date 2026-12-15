@@ -52,6 +52,8 @@ As of 2026-12-15, S37 is the latest slice. The work is split into slices, number
 
 The [contact directory](../docs/site/content/docs/crm/contacts.mdx) shows saved views with counts, removable filters and page controls. Select rows to change a status after confirmation. The contact page opens on Overview with upcoming work, a composer, a timeline, details and relations. Activities, Notes, Files, Relations, Deals, Quotes and History have separate panels. Deals is shown when the person can read deals. The phone layout keeps the main actions and channels near the top. [Migration 0041](../packages/core/migrations/0041_contact_directory.sql) computes counts and adjacent contacts within the signed-in person's scope.
 
+The UI refresh foundation is on `main` (pull request 61): a side menu that follows the company theme, compact navigation, the workspace palette and the reworked command bar. The follow-up UI pull requests 63, 64 and 65 are open; 62 (Home and Agenda) is merged.
+
 ## Next
 
 Planned, not on `main`, roughly in this order:
