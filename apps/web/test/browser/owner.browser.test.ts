@@ -4340,6 +4340,12 @@ test("Giulia drafts a quote for Anna with two chairs while Sales is on", async (
       await expect(totals).toContainText("Totale · 216,00 EUR");
       await expect(totals).toContainText("prima del calcolo IVA");
     });
+    await test.step("quote-number", async () => {
+      const heading = page.locator("[data-quote-number]");
+      await expect(heading).toHaveAttribute("data-quote-number", /^PRV-\d{4}\/\d{4}$/);
+      await expect(heading).toContainText("Revisione 1");
+      await expect(heading).toContainText("Bozza");
+    });
     await test.step("quote-editor-shots", async () => {
       await quoteShot(page, "quote-editor-light", "light", false);
       await quoteShot(page, "quote-editor-dark", "dark", false);
@@ -4364,6 +4370,79 @@ test("Giulia drafts a quote for Anna with two chairs while Sales is on", async (
       await quoteShot(page, "quote-contact-light", "light", false);
       await quoteShot(page, "quote-contact-dark", "dark", false);
       await quoteShot(page, "quote-contact-phone", "light", true);
+    });
+    await test.step("numbering-settings", async () => {
+      const owner = await ownerContext(browser, `http://127.0.0.1:${READY_PORT}`);
+      try {
+        const admin = await owner.newPage();
+        await admin.setViewportSize({ width: 1280, height: 800 });
+        await admin.goto("/vendite/numbering", act);
+        const quote = admin.locator('[data-series="quote"]');
+        const order = admin.locator('[data-series="order"]');
+        const save = admin.getByRole("button", { name: "Salva numerazione" });
+        await expect(quote.getByLabel("Prefisso")).toHaveValue("PRV");
+        await expect(quote.getByLabel("Formato")).toHaveValue("{prefix}-{year}/{seq:4}");
+        await expect(order.getByLabel("Prefisso")).toHaveValue("ORD");
+        await expect(admin.locator('[data-numbering-example="quote"]')).toContainText(
+          /PRV-\d{4}\/0001/,
+        );
+        await expect(admin.locator('[data-numbering-example="order"]')).toContainText(
+          /ORD-\d{4}\/0001/,
+        );
+        await order.getByLabel("Prefisso").fill(" prv ", act);
+        await save.click(act);
+        await expectAt(admin, /\/vendite\/numbering\?code=prefix_same/);
+        await expect(admin.locator("p.form__error")).toHaveText(
+          "Preventivi e ordini hanno prefissi diversi, anche ignorando maiuscole e spazi.",
+        );
+        await expect(order.getByLabel("Prefisso")).toHaveValue(" prv ");
+        await quote.getByLabel("Formato").fill("{prefix}-{seq:4}", act);
+        await order.getByLabel("Prefisso").fill("ORD", act);
+        await save.click(act);
+        await expectAt(admin, /\/vendite\/numbering\?code=template_year/);
+        await expect(admin.locator("p.form__error")).toHaveText(
+          "Un formato contiene il codice dell'anno.",
+        );
+        await quote.getByLabel("Prefisso").fill("OFF", act);
+        await quote.getByLabel("Formato").fill("{prefix}{year}-{seq:3}", act);
+        await save.click(act);
+        await expectAt(admin, /\/vendite\/numbering\?code=saved$/);
+        await expect(quote.getByLabel("Prefisso")).toHaveValue("OFF");
+        await expect(admin.locator('[data-numbering-example="quote"]')).toContainText(
+          /OFF\d{4}-001/,
+        );
+        await expectVisibleFocus(admin, "numbering");
+        await quoteShot(admin, "numbering-light", "light", false);
+        await quoteShot(admin, "numbering-dark", "dark", false);
+        await quoteShot(admin, "numbering-phone", "light", true);
+      } finally {
+        await owner.close();
+      }
+    });
+    await test.step("quote-revision", async () => {
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await openAnnaQuotes(page);
+      const quotesPanel = page.locator("#panel-quotes");
+      await quotesPanel.getByLabel("Titolo").fill("Tavolo", act);
+      await quotesPanel.getByRole("button", { name: "Aggiungi preventivo" }).click(act);
+      await expectAt(page, /\/vendite\/quotes\/[0-9a-f-]{36}\?code=created$/);
+      const heading = page.locator("[data-quote-number]");
+      await expect(heading).toHaveAttribute("data-quote-number", /^OFF\d{4}-\d{3}$/);
+      const number = await heading.getAttribute("data-quote-number");
+      await page.getByRole("button", { name: "Nuova revisione" }).click(act);
+      await expectAt(page, /\/vendite\/quotes\/[0-9a-f-]{36}\?code=revised$/);
+      await expect(heading).toHaveAttribute("data-quote-number", number ?? "");
+      await expect(heading).toContainText("Revisione 2");
+      await expect(page.getByRole("navigation", { name: "Revisioni" })).toBeVisible();
+      await quoteShot(page, "quote-revision-light", "light", false);
+      await quoteShot(page, "quote-revision-dark", "dark", false);
+      await quoteShot(page, "quote-revision-phone", "light", true);
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await page.getByRole("button", { name: "Annulla preventivo", exact: true }).click(act);
+      await expectAt(page, /\/vendite\/quotes\/[0-9a-f-]{36}\?code=cancelled$/);
+      await expect(heading).toHaveAttribute("data-quote-number", number ?? "");
+      await expect(heading).toContainText("Annullato");
+      await expect(page.getByRole("button", { name: "Nuova revisione" })).toHaveCount(0);
     });
   } finally {
     await context.close();
