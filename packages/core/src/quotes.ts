@@ -426,31 +426,80 @@ interface StoredDocument {
   }[];
 }
 
+interface DiscountedRate {
+  rateBps: number;
+  netMinor: bigint;
+  vatMinor: bigint;
+  grossMinor: bigint;
+}
+
 export interface QuoteDocument {
   lines: readonly QuoteLine[];
   tax: QuoteTax | null;
   discountBps: number;
-  totals: { netMinor: bigint; vatMinor: bigint; grossMinor: bigint; payableMinor: bigint } | null;
+  totals: {
+    netMinor: bigint;
+    vatMinor: bigint;
+    grossMinor: bigint;
+    payableMinor: bigint;
+    discountedRates?: readonly DiscountedRate[];
+  } | null;
 }
 
-/** Sum only frozen line amounts. An after-tax discount changes the amount due once, leaving VAT intact. */
+/** Allocate the rounded discount, never a separately rounded percentage per rate.
+ * Equal remainders go to the lower rate, independent of line order. */
+function discountByRate(
+  groups: Map<number, bigint>,
+  gross: bigint,
+  discount: bigint,
+): DiscountedRate[] {
+  let remaining = discount;
+  const shares = Array.from(groups, ([rateBps, amount]) => {
+    const numerator = amount * discount;
+    const share = numerator / gross;
+    remaining -= share;
+    return { rateBps, amount, share, remainder: numerator % gross };
+  });
+  shares.sort((a, b) =>
+    a.remainder === b.remainder ? a.rateBps - b.rateBps : a.remainder > b.remainder ? -1 : 1,
+  );
+  for (const group of shares) {
+    if (remaining === 0n) break;
+    group.share += 1n;
+    remaining -= 1n;
+  }
+  return shares
+    .sort((a, b) => a.rateBps - b.rateBps)
+    .map(({ rateBps, amount, share }) => {
+      const grossMinor = amount - share;
+      const netMinor = divRoundHalfUp(grossMinor * 10000n, 10000n + BigInt(rateBps));
+      if (netMinor === null) throw new QuoteInputError("invalid quote rate");
+      return { rateBps, netMinor, vatMinor: grossMinor - netMinor, grossMinor };
+    });
+}
+
+/** Use the frozen line splits unless a final discount changes the gross. */
 function totals(doc: StoredDocument): QuoteDocument["totals"] {
   if (!doc.tax) return null;
+  if (doc.tax.rounding !== "half_up") throw new QuoteInputError("invalid quote snapshot");
   let netMinor = 0n;
   let vatMinor = 0n;
+  const groups = new Map<number, bigint>();
   for (const { money } of doc.lines) {
     if (!money) continue;
     netMinor += BigInt(money.netMinor);
     vatMinor += BigInt(money.vatMinor);
+    groups.set(money.rateBps, (groups.get(money.rateBps) ?? 0n) + BigInt(money.grossMinor));
   }
   const grossMinor = netMinor + vatMinor;
-  const payableMinor =
-    doc.tax.rule === "after_tax"
-      ? divRoundHalfUp(grossMinor * (10000n - BigInt(doc.discountBps)), 10000n)
-      : grossMinor;
-  if (payableMinor === null || doc.tax.rounding !== "half_up")
-    throw new QuoteInputError("invalid quote snapshot");
-  return { netMinor, vatMinor, grossMinor, payableMinor };
+  if (doc.tax.rule !== "after_tax" || !doc.discountBps || !grossMinor) {
+    return { netMinor, vatMinor, grossMinor, payableMinor: grossMinor };
+  }
+  const payableMinor = divRoundHalfUp(grossMinor * (10000n - BigInt(doc.discountBps)), 10000n);
+  if (payableMinor === null) throw new QuoteInputError("invalid quote discount");
+  const discountedRates = discountByRate(groups, grossMinor, grossMinor - payableMinor);
+  netMinor = discountedRates.reduce((sum, group) => sum + group.netMinor, 0n);
+  return { netMinor, vatMinor: payableMinor - netMinor, grossMinor, payableMinor, discountedRates };
 }
 
 export async function readQuoteDocument(

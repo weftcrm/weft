@@ -293,7 +293,7 @@ it("tax line ignores a caller clock and uses the statement date", async () => {
   expect(await installPlugin(business, id, person, FY_CARD)).toEqual({ answer: "installed" });
   const tomorrow = await asViewer(business, id, person, (client) =>
     client.query<{ day: string }>(
-      "select (timezone('UTC', pg_catalog.statement_timestamp())::date + 1)::text as day",
+      "select (timezone('Europe/Rome', pg_catalog.statement_timestamp())::date + 1)::text as day",
     ),
   );
   const day = tomorrow.rows[0]?.day;

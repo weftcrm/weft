@@ -169,6 +169,13 @@ export function QuoteLines({
             {t(`quotes.rule.${tax.rule}`)}
             {tax.rule !== "none" ? ` · ${percent(discountBps)}` : null}
           </p>
+          {totals.discountedRates?.map((group) => (
+            <p className="room__text" key={group.rateBps}>
+              <strong>{percent(group.rateBps)}</strong> · {t("catalog.net")}{" "}
+              {amount(group.netMinor)} · {t("catalog.vat")} {amount(group.vatMinor)} ·{" "}
+              {t("quotes.total")} {amount(group.grossMinor)}
+            </p>
+          ))}
           {tax.rule === "after_tax" && discountBps > 0 ? (
             <p className="room__text">
               {t("quotes.gross")} {amount(totals.grossMinor)} · {t("quotes.discount.label")}{" "}

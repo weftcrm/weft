@@ -1062,7 +1062,7 @@ it("freezes the document rule and applies each discount at its selected step", a
   await changeQuoteRule(business, companyId, owner, "before_tax");
   for (const [id, rule, netMinor, vatMinor, grossMinor, payableMinor] of [
     [before, "before_tax", 16820n, 3700n, 20520n, 20520n],
-    [after, "after_tax", 17705n, 3895n, 21600n, 20520n],
+    [after, "after_tax", 16820n, 3700n, 21600n, 20520n],
     [none, "none", 17705n, 3895n, 21600n, 21600n],
   ] as const) {
     await chair(id);
@@ -1083,6 +1083,147 @@ it("freezes the document rule and applies each discount at its selected step", a
   const added = history?.rows.find((row) => row.action === "core.quote_line.added");
   await undoHistory(business, companyId, giulia, "quote", before, added?.id ?? "");
   expect((await documentOf(before))?.totals?.payableMinor).toBe(0n);
+});
+
+it("recomputes net and VAT after a final discount and handles full and zero discounts", async () => {
+  await changeQuoteRule(business, companyId, owner, "after_tax");
+  try {
+    for (const [discount, netMinor, vatMinor, payableMinor] of [
+      [1000, 26557n, 5843n, 32400n],
+      [10000, 0n, 0n, 0n],
+      [0, 29508n, 6492n, 36000n],
+    ] as const) {
+      const id = await draftMoney(discount);
+      expect((await documentOf(id))?.totals?.payableMinor).toBe(0n);
+      await chair(id, priceId, 3, 0);
+      expect((await documentOf(id))?.totals).toMatchObject({
+        netMinor,
+        vatMinor,
+        payableMinor,
+        grossMinor: 36000n,
+      });
+    }
+  } finally {
+    await changeQuoteRule(business, companyId, owner, "before_tax");
+  }
+});
+
+it("allocates discount cents by largest remainder with stable rate ties across line orders", async () => {
+  const variant = (await listPrices(business, companyId, owner)).find(
+    (p) => p.id === priceId,
+  )?.variantId;
+  if (!variant) throw new Error("Missing chair");
+  const list = await createPriceList(business, companyId, owner, "Piccoli importi", "EUR", true);
+  await setPrice(business, companyId, owner, list, variant, 1n);
+  const item = (await listPrices(business, companyId, owner)).find(
+    (p) => p.priceListId === list,
+  )?.id;
+  if (!item) throw new Error("Missing price");
+  await changeQuoteRule(business, companyId, owner, "after_tax");
+  try {
+    const mixed = await draftMoney(1000);
+    await chair(mixed, priceId, 2, 0, "reduced");
+    await chair(mixed, priceId, 1, 0);
+    expect((await documentOf(mixed))?.totals).toEqual({
+      netMinor: 28488n,
+      vatMinor: 3912n,
+      grossMinor: 36000n,
+      payableMinor: 32400n,
+      discountedRates: [
+        { rateBps: 1000, netMinor: 19636n, vatMinor: 1964n, grossMinor: 21600n },
+        { rateBps: 2200, netMinor: 8852n, vatMinor: 1948n, grossMinor: 10800n },
+      ],
+    });
+    // At 10 cents gross the 1 cent discount is tied. At 11 cents the
+    // larger share belongs to the higher rate. At 15 cents, 13.5 rounds to 14.
+    for (const [standard, reducedGross, standardGross, netMinor, vatMinor] of [
+      [5, 4n, 5n, 8n, 1n],
+      [6, 5n, 5n, 9n, 1n],
+      [10, 5n, 9n, 12n, 2n],
+    ] as const) {
+      const inputs = [
+        [2, "reduced"],
+        [standard, "standard"],
+        [3, "reduced"],
+      ] as const;
+      for (const rows of [inputs, [inputs[1], inputs[2], inputs[0]]]) {
+        const id = await draftMoney(1000);
+        for (const [qty, category] of rows) await chair(id, item, qty, 0, category);
+        const totals = (await documentOf(id))?.totals;
+        expect(totals).toMatchObject({
+          netMinor,
+          vatMinor,
+          payableMinor: netMinor + vatMinor,
+          discountedRates: [
+            { rateBps: 1000, grossMinor: reducedGross },
+            { rateBps: 2200, grossMinor: standardGross },
+          ],
+        });
+        for (const group of totals?.discountedRates ?? []) {
+          expect(group.netMinor + group.vatMinor).toBe(group.grossMinor);
+        }
+      }
+    }
+  } finally {
+    await changeQuoteRule(business, companyId, owner, "before_tax");
+  }
+});
+
+it("keeps the document and line discounts, category and frozen unit in audit receipts after removal", async () => {
+  const id = await draftMoney(375);
+  const line = await chair(id, priceId, 1, 1250, "reduced");
+  await removeQuoteLine(business, companyId, giulia, id, line);
+  const admin = await database.connect("admin");
+  try {
+    const receipts = await admin.query(
+      `select f.action_id, c.body->'previous' as receipt
+      from weft.audit_facts f join weft.audit_content c on c.fact_id=f.id
+      where f.target_id=$1 and f.outcome='succeeded' order by f.action_id`,
+      [id],
+    );
+    const lineReceipt = [line, KIND, priceId, CHAIR, "1", "reduced", "1250", "12000"];
+    expect(receipts.rows).toEqual([
+      { action_id: "core.quote.created", receipt: ["Sedie", anna, "", "375"] },
+      { action_id: "core.quote_line.added", receipt: lineReceipt },
+      { action_id: "core.quote_line.removed", receipt: lineReceipt },
+    ]);
+    const facts = await admin.query(
+      "select category, discount_bps, unit_minor from weft.quote_line_facts where line_id=$1",
+      [line],
+    );
+    expect(facts.rows).toEqual(
+      Array(2).fill({ category: "reduced", discount_bps: 1250, unit_minor: "12000" }),
+    );
+  } finally {
+    await admin.end();
+  }
+});
+
+it("switches the saved rate at company midnight while the UTC day stays the same", async () => {
+  const admin = await database.connect("admin");
+  try {
+    // Freeze only this fixture's database clock for quote creation. The
+    // action accepts no caller-supplied timestamp. Use a non-default zone.
+    await admin.query("update weft.companies set time_zone='Asia/Tokyo' where id=$1", [companyId]);
+    await admin.query(
+      "alter table weft.quotes alter column created_at set default timestamptz '2013-09-30 14:59:59+00'",
+    );
+    const before = await draftMoney();
+    await admin.query(
+      "alter table weft.quotes alter column created_at set default timestamptz '2013-09-30 15:00:00+00'",
+    );
+    const after = await draftMoney();
+    await chair(before);
+    await chair(after);
+    expect((await documentOf(before))?.lines[0]?.money?.rateBps).toBe(2100);
+    expect((await documentOf(after))?.lines[0]?.money?.rateBps).toBe(2200);
+  } finally {
+    await admin.query("update weft.companies set time_zone=default where id=$1", [companyId]);
+    await admin.query(
+      "alter table weft.quotes alter column created_at set default pg_catalog.statement_timestamp()",
+    );
+    await admin.end();
+  }
 });
 
 it("rounds extended lines half up and sums mixed rates and list modes", async () => {

@@ -15,7 +15,7 @@ Each registered kind keeps the plugin that declared it and the capability versio
 
 ## Prices, discounts and VAT
 
-Creating a quote requires a [ready tax regime](/docs/sales/tax). The draft saves the selected regime and pack ID, pack version, rates valid on the creation date (UTC), rounding rule, currency and company discount rule. If the rule allows a document discount, enter its percentage when creating the draft.
+Creating a quote requires a [ready tax regime](/docs/sales/tax). The draft saves the selected regime and pack ID, pack version, rates valid on the creation date in the company’s time zone, rounding rule, currency and company discount rule. If the rule allows a document discount, enter its percentage when creating the draft. To change it, create a new draft.
 
 Choose **Product**, a price-list item and a tax category. Check the category for the product. Weft takes the price and VAT mode from the list when you add the line. If you add a chair at €120, change its list price to €130 and add another, the first stays €120 and the second costs €130. The saved quote uses its own rates even for later lines. Notes and other text lines contribute nothing.
 
@@ -23,7 +23,9 @@ Discounts run from 0 to 100%, with up to two decimal places. Weft multiplies uni
 
 - **Line discounts only** leaves the discounted lines as they are.
 - **Document discount on each line before tax calculation** is the default. Weft applies the second percentage to each discounted line in that list's VAT mode.
-- **Document discount on the total including tax** reduces the amount due once, after summing the gross lines. Net and VAT stay unchanged. The editor shows the gross amount before this discount too.
+- **Document discount on the total including tax** applies once to the sum of the gross lines. Weft rounds the amount due, then divides the discount among VAT rates in proportion to each rate’s gross amount. It allocates whole cents first. The largest fractional remainders receive the remaining cents, with lower rates first in a tie. Weft then recalculates net and VAT from each discounted gross. The editor shows the original total, discount and adjusted amounts by rate.
+
+For example, a 10% document discount on €360 including 22% VAT gives **€324 due**. The new net is €265.57 and VAT is €58.43. A 100% discount reduces both to zero.
 
 Weft stores percentages as basis points and money as integer cents in EUR. Both supplied packs round half up. Each discount rounds the remaining amount to cents. For example, €0.05 less 10% stays €0.05. On a VAT-included list Weft rounds the net amount and takes VAT as the difference. On a VAT-excluded list it rounds the tax and adds it to the net. It sums the rounded lines, even when rates differ.
 
@@ -47,6 +49,6 @@ Contact merges are the one exception, and they follow deals. Merging two contact
 
 ## History
 
-Creating a quote, adding a line and removing a line are actions. Adding a line can be undone while that line is unchanged and Sales is on. Undoing it removes the line. Creating a quote cannot be undone from this history. Removing a line cannot be undone: add the line again.
+Creating a quote, adding a line and removing a line are actions. The creation receipt records the document discount. Adding or removing a priced line records its tax category, line discount and saved unit price. Adding a line can be undone while that line is unchanged and Sales is on. Undoing it removes the line. Creating a quote cannot be undone from this history. Removing a line cannot be undone: add the line again.
 
 Merging two contacts moves the absorbed contact's quotes to the one that stays, when one role can update the lines of both. Undoing that merge puts those quotes back while they are unchanged. A later quote that links a deal the merge moved makes the merge permanent. That merge no longer offers Undo. If you can undo the merge and can read that quote with its deal, an undo sent anyway answers: "A quote made after this merge uses a deal the merge moved, so the merge stays. Nothing changed." Anyone else, including a role that cannot read quotes, gets the usual refusal, which names no quote.

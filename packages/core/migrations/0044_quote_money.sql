@@ -128,6 +128,91 @@ create function weft.quote_rule_change(p_call uuid, p_rule text) returns text[]
 revoke all on function weft.quote_rule_change(uuid, text) from public;
 grant execute on function weft.quote_rule_change(uuid, text) to weft_business;
 
+-- The catalog preview and quote snapshot use the same local calendar.
+-- Only the definer functions supply the instant.
+create function weft.tax_company_date(p_instant timestamptz) returns date
+  language sql stable set search_path = ''
+  as $$
+    select (p_instant at time zone c.time_zone)::date
+      from weft.companies c where c.id = weft.require_company()
+  $$;
+revoke all on function weft.tax_company_date(timestamptz) from public;
+
+create or replace function weft.tax_line(p_amount bigint, p_vat_included boolean, p_category text)
+  returns table (code text, net_minor bigint, vat_minor bigint, gross_minor bigint)
+  language plpgsql stable security definer set search_path = ''
+  as $$
+  declare
+    company pg_catalog.uuid := weft.require_company();
+    person pg_catalog.uuid := weft.require_full_person();
+    ready text;
+    document jsonb;
+    rate integer;
+    today date := weft.tax_company_date(pg_catalog.statement_timestamp());
+    net bigint;
+    vat bigint;
+  begin
+    if person is null then
+      return query select 'missing', null::bigint, null::bigint, null::bigint;
+      return;
+    end if;
+    if not weft.catalog_can_read() then
+      raise exception 'catalog read required' using errcode = '42501';
+    end if;
+    ready := weft.tax_readiness();
+    if ready is distinct from 'ready' then
+      return query select ready, null::bigint, null::bigint, null::bigint;
+      return;
+    end if;
+    if p_amount is null or p_amount < 0 or p_amount > 999999999999 or p_vat_included is null
+       or p_category is null or p_category !~ '^[a-z][a-z0-9_]{0,31}$' then
+      return query select 'invalid', null::bigint, null::bigint, null::bigint;
+      return;
+    end if;
+    select d.document into document
+      from weft.tax_regime_selection s
+      join weft.tax_regime_documents d
+        on d.company_id = s.company_id and d.plugin_id = s.plugin_id and d.regime_id = s.regime_id
+     where s.company_id = company;
+    if document is null or document->>'rounding' is distinct from 'half_up' then
+      return query select 'invalid', null::bigint, null::bigint, null::bigint;
+      return;
+    end if;
+    select (r->>'rate_bps')::integer into rate
+      from pg_catalog.jsonb_array_elements(document->'rates') r
+     where r->>'category' = p_category
+       and pg_catalog.jsonb_typeof(r->'rate_bps') = 'number'
+       and weft.tax_date(r->>'valid_from') <= today
+       and (
+         pg_catalog.jsonb_typeof(r->'valid_to') = 'null'
+         or weft.tax_date(r->>'valid_to') >= today
+       )
+     order by weft.tax_date(r->>'valid_from') desc
+     limit 1;
+    if rate is null or rate < 0 or rate > 10000 then
+      return query select 'invalid', null::bigint, null::bigint, null::bigint;
+      return;
+    end if;
+    if p_vat_included then
+      net := weft.tax_div_half_up(p_amount * 10000, 10000 + rate);
+      if net is null then
+        return query select 'invalid', null::bigint, null::bigint, null::bigint;
+        return;
+      end if;
+      vat := p_amount - net;
+      return query select 'ready', net, vat, p_amount;
+      return;
+    end if;
+    vat := weft.tax_div_half_up(p_amount * rate, 10000);
+    if vat is null then
+      return query select 'invalid', null::bigint, null::bigint, null::bigint;
+      return;
+    end if;
+    return query select 'ready', p_amount, vat, p_amount + vat;
+  end
+  $$;
+revoke all on function weft.tax_line(bigint, boolean, text) from public;
+
 -- Runs inside quote_create after the Sales, site and grant checks. Keep
 -- the active categories and labels in pack order, with the creation-day
 -- rate for each. No clock or tax value comes from the caller.
@@ -135,7 +220,7 @@ create function weft.quote_snapshot() returns trigger
   language plpgsql set search_path = ''
   as $$
   declare
-    today date := pg_catalog.timezone('UTC', new.created_at)::date;
+    today date := weft.tax_company_date(new.created_at);
     pack jsonb;
     plugin text;
     version text;
@@ -193,6 +278,14 @@ create function weft.quote_discount(p_amount bigint, p_discount integer, p_rule 
   $$;
 revoke all on function weft.quote_discount(bigint, integer, text) from public;
 
+alter table weft.quote_line_facts
+  add column category text,
+  add column discount_bps integer,
+  add column unit_minor bigint;
+
+-- The original entry point is internal so every creation has a discount receipt.
+revoke execute on function weft.quote_create(uuid, uuid, uuid, uuid, text) from weft_business;
+
 -- Keep creation, site checks and the audit receipt in one transaction.
 create function weft.quote_create(
   p_call uuid, p_id uuid, p_contact uuid, p_deal uuid, p_title text, p_discount integer
@@ -208,6 +301,8 @@ create function weft.quote_create(
     if not found then
       raise exception 'invalid document discount' using errcode = '22023';
     end if;
+    kept := kept || array[p_discount::text];
+    update weft.team_effects set previous = kept where id = p_call;
     return kept;
   end
   $$;
@@ -298,8 +393,75 @@ create function weft.quote_line_add(
       category = p_category, rate_bps = rate, discount_bps = p_discount,
       net_minor = net, vat_minor = vat, gross_minor = net + vat
      where id = p_line and quote_id = p_quote;
+    update weft.quote_line_facts set category = p_category, discount_bps = p_discount, unit_minor = unit
+     where id = p_call and line_id = p_line;
+    kept := kept || array[p_category, p_discount::text, unit::text];
+    update weft.team_effects set previous = kept where id = p_call;
     return kept;
   end
   $$;
 revoke all on function weft.quote_line_add(uuid, uuid, uuid, text, uuid, text, integer, text, integer) from public;
 grant execute on function weft.quote_line_add(uuid, uuid, uuid, text, uuid, text, integer, text, integer) to weft_business;
+
+-- Preserve the removed amounts in the receipt, including on undo.
+create or replace function weft.quote_line_remove(p_call uuid, p_quote uuid, p_line uuid) returns text[]
+  language plpgsql volatile security definer set search_path = ''
+  as $$
+  declare
+    company pg_catalog.uuid := weft.team_effect(p_call, 'core.quote_line.removed', 'quote', p_quote);
+    person pg_catalog.uuid := weft.require_full_person();
+    found_quote weft.quotes%rowtype;
+    found_line weft.quote_lines%rowtype;
+    site_id pg_catalog.uuid;
+    assignee pg_catalog.uuid;
+    kept pg_catalog.text[];
+  begin
+    if not weft.quote_sales_on() then
+      raise exception 'sales quotes are not enabled' using errcode = '55000';
+    end if;
+    if p_quote is null or p_line is null then
+      raise exception 'a line is removed from its quote' using errcode = '22023';
+    end if;
+    select q.* into found_quote from weft.quotes q where q.id = p_quote for update;
+    if not found then
+      raise exception 'the quote does not exist' using errcode = 'P0002';
+    end if;
+    select c.site_id, c.assignee into site_id, assignee
+      from weft.contacts c
+     where c.id = found_quote.contact_id and c.merged_into is null;
+    if not found then
+      raise exception 'a merged contact has no line to remove' using errcode = '22023';
+    end if;
+    if not weft.grant_covers(
+      person, 'quote', 'update', '{lines}', found_quote.id, array[site_id], assignee
+    ) then
+      raise exception 'no bundle removes a line from this quote' using errcode = '42501';
+    end if;
+    select l.* into found_line
+      from weft.quote_lines l
+     where l.id = p_line and l.quote_id = found_quote.id
+       for update;
+    if not found then
+      raise exception 'the line does not exist' using errcode = 'P0002';
+    end if;
+    delete from weft.quote_lines l where l.id = found_line.id;
+    insert into weft.quote_line_facts (
+      company_id, id, quote_id, line_id, op, kind, price_id, body, quantity,
+      category, discount_bps, unit_minor
+    ) values (
+      company, p_call, found_quote.id, found_line.id, 'removed', found_line.kind,
+      found_line.price_id, found_line.body, found_line.quantity,
+      found_line.category, found_line.discount_bps, found_line.unit_minor
+    );
+    kept := array[
+      found_line.id::pg_catalog.text, found_line.kind,
+      coalesce(found_line.price_id::pg_catalog.text, ''), found_line.body,
+      found_line.quantity::pg_catalog.text
+    ];
+    if found_line.unit_minor is not null then
+      kept := kept || array[found_line.category, found_line.discount_bps::text, found_line.unit_minor::text];
+    end if;
+    update weft.team_effects e set previous = kept where e.id = p_call;
+    return kept;
+  end
+  $$;

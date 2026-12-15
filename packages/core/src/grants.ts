@@ -36,7 +36,6 @@ export const CATALOG_GRANTS: readonly string[] = [
 
 /** Quote grants after 0043 and 0044 for weft_business. Earlier rollout tests exclude them. */
 export const QUOTE_GRANTS: readonly string[] = [
-  "function weft.quote_create(p_call uuid, p_id uuid, p_contact uuid, p_deal uuid, p_title text): EXECUTE",
   "function weft.quote_line_add(p_call uuid, p_line uuid, p_quote uuid, p_kind text, p_price uuid, p_body text, p_quantity integer, p_category text, p_discount integer): EXECUTE",
   "function weft.quote_create(p_call uuid, p_id uuid, p_contact uuid, p_deal uuid, p_title text, p_discount integer): EXECUTE",
   "function weft.quote_document_for(p_quote uuid): EXECUTE",
