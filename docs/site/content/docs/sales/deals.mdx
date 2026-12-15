@@ -23,7 +23,7 @@ A deal is listed when a deal read grant covers its title. The grant uses the sit
 
 ## Winning
 
-The deal-move action runs the customer action in the same transaction, when the destination is won and the contact is not a customer already. The deal row still does not write the contact. Undoing the move puts the deal back on the previous stage and does not change the contact back. A second won deal does not change the status again. Undo the contact's status on the contact's history.
+The deal-move action runs the customer action in the same transaction, when the destination is won and the contact is not a customer already. The deal row still does not write the contact. Undoing a manual move puts the deal back on the previous stage and leaves the contact a customer. A move made by creating an order cannot be undone. A second won deal does not change the status again. Undo the contact's status on the contact's history.
 
 Merging two contacts moves the absorbed contact's deals to the one that stays. Undoing that merge puts those deals back. A moved deal blocks that undo only while it differs from its state at merge time. Putting the stage back restores that fingerprint, so the deal no longer blocks the undo. Other moved rows can still block undo. If a later quote links to a moved deal, the merge becomes permanent even if the deal is unchanged.
 

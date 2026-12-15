@@ -7,6 +7,11 @@ create table weft.order_revisions (
   id uuid primary key default pg_catalog.gen_random_uuid(),
   revision integer not null check (revision between 1 and 9999),
   number text not null,
+  won_deal uuid,
+  won_seq integer,
+  check ((won_deal is null) = (won_seq is null) and (revision = 1 or won_seq is null)),
+  foreign key (company_id, won_deal, won_seq) references weft.deal_moves(company_id, deal_id, seq)
+    deferrable initially deferred,
   document jsonb not null,
   tax_snapshot jsonb not null,
   created_at timestamptz not null default pg_catalog.clock_timestamp(),
@@ -39,8 +44,65 @@ create function weft.order_sales_on() returns boolean language sql stable set se
   $$;
 revoke all on function weft.order_sales_on() from public;
 
--- Amendments use S37 pricing. Retain the unit price and VAT mode of existing
--- lines, resolve a new price only for an addition, and apply the new snapshot.
+-- Share the S36 rate selection between the editable order form and the
+-- snapshot trigger. An unavailable preview must not block a stored read.
+create function weft.document_tax_snapshot(p_company uuid, p_at timestamptz) returns jsonb
+  language plpgsql stable set search_path = ''
+  as $$
+  declare
+    today date := weft.tax_company_date(p_at);
+    pack jsonb;
+    plugin text;
+    version text;
+    categories jsonb;
+  begin
+    if weft.selected_tax_readiness() <> 'ready' then
+      return null;
+    end if;
+    select d.document, d.plugin_id, p.manifest->>'version' into pack, plugin, version
+      from weft.tax_regime_selection s
+      join weft.tax_regime_documents d using (company_id, plugin_id, regime_id)
+      join weft.plugins p using (company_id, plugin_id)
+     where s.company_id = p_company;
+    select pg_catalog.jsonb_agg(c.value || pg_catalog.jsonb_build_object('rate_bps', r.rate)
+                                order by c.ordinality)
+      into categories
+      from pg_catalog.jsonb_array_elements(pack->'categories') with ordinality c
+      cross join lateral (
+        select (v->>'rate_bps')::integer as rate
+          from pg_catalog.jsonb_array_elements(pack->'rates') v
+         where v->>'category' = c.value->>'id'
+           and weft.tax_date(v->>'valid_from') <= today
+           and (v->>'valid_to' is null or weft.tax_date(v->>'valid_to') >= today)
+         order by weft.tax_date(v->>'valid_from') desc limit 1
+      ) r;
+    if categories is null or version is null or pack->>'rounding' is distinct from 'half_up' then
+      return null;
+    end if;
+    return pg_catalog.jsonb_build_object(
+      'pluginId', plugin, 'version', version, 'regimeId', pack->>'regime_id',
+      'currency', pack->>'currency', 'rounding', pack->>'rounding',
+      'rule', (select c.quote_discount_rule from weft.companies c where c.id = p_company),
+      'categories', categories, 'legalNotes', pack->'legal_notes'
+    );
+  end
+  $$;
+revoke all on function weft.document_tax_snapshot(uuid,timestamptz) from public;
+
+create or replace function weft.quote_snapshot() returns trigger
+  language plpgsql set search_path = ''
+  as $$
+  begin
+    new.tax_snapshot := weft.document_tax_snapshot(new.company_id, new.created_at);
+    if new.tax_snapshot is null then
+      raise exception 'a ready tax regime is required' using errcode = 'P3601';
+    end if;
+    return new;
+  end
+  $$;
+
+-- Existing lines retain their complete money and discount treatment.
+-- Only a newly added price reads the current rates and company rule.
 create function weft.order_amend(p_doc jsonb, p_tax jsonb, p_change jsonb, p_quote uuid)
   returns jsonb language plpgsql volatile set search_path = ''
   as $$
@@ -52,10 +114,9 @@ create function weft.order_amend(p_doc jsonb, p_tax jsonb, p_change jsonb, p_quo
     qty integer := (p_change->>'quantity')::integer;
     reduction integer := (p_change->>'discountBps')::integer;
     body text := pg_catalog.btrim(p_change->>'body');
-    discount integer := case when p_tax->>'rule' = 'none' then 0 else (p_doc->>'discountBps')::integer end;
+    discount integer := (p_doc->>'discountBps')::integer;
     lines jsonb := p_doc->'lines';
-    result jsonb := '[]';
-    line jsonb;
+    position integer;
     money jsonb;
     unit bigint;
     included boolean;
@@ -65,9 +126,13 @@ create function weft.order_amend(p_doc jsonb, p_tax jsonb, p_change jsonb, p_quo
     vat bigint;
   begin
     if removed is not null then
-      if not exists (select from pg_catalog.jsonb_array_elements(lines) l where l->>'id' = removed::text) then
+      select ordinality::integer - 1 into position
+        from pg_catalog.jsonb_array_elements(lines) with ordinality l
+       where l.value->>'id' = removed::text;
+      if not found then
         raise exception 'unknown order line' using errcode = '22023';
       end if;
+      lines := lines - position;
     else
       if not weft.quote_kind_key(kind_key) or not weft.quote_text(body)
          or qty is null or qty not between 1 and 9999 or reduction is null or reduction not between 0 and 10000 then
@@ -88,27 +153,16 @@ create function weft.order_amend(p_doc jsonb, p_tax jsonb, p_change jsonb, p_quo
           where p.id=price and l.currency=p_tax->>'currency';
         if not found then raise exception 'invalid price' using errcode = '22023'; end if;
         money := pg_catalog.jsonb_build_object('unitMinor', unit::text, 'vatIncluded', included,
+          'rule', p_tax->>'rule',
           'category', p_change->>'category', 'discountBps', reduction);
-      elsif reduction <> 0 or p_change->>'category' is not null then
-        raise exception 'text has no discount or tax' using errcode = '22023';
-      end if;
-      lines := lines || pg_catalog.jsonb_build_object('id', pg_catalog.gen_random_uuid(),
-        'kind', kind_key, 'price_id', price, 'quote_id', p_quote, 'body', body, 'printable', body,
-        'quantity', qty, 'known', k.id is not null, 'money', money);
-    end if;
-    for line in select * from pg_catalog.jsonb_array_elements(lines) loop
-      if line->>'id' = removed::text then continue; end if;
-      money := line->'money';
-      if money->>'unitMinor' is not null then
         select (c->>'rate_bps')::integer into rate
           from pg_catalog.jsonb_array_elements(p_tax->'categories') c where c->>'id' = money->>'category';
         if rate is null then raise exception 'invalid tax category' using errcode = '22023'; end if;
-        amount := weft.quote_discount((money->>'unitMinor')::bigint * (line->>'quantity')::integer,
-          (money->>'discountBps')::integer, p_tax->>'rounding');
+        amount := weft.quote_discount(unit * qty, reduction, p_tax->>'rounding');
         if p_tax->>'rule' = 'before_tax' then
           amount := weft.quote_discount(amount, discount, p_tax->>'rounding');
         end if;
-        if (money->>'vatIncluded')::boolean then
+        if included then
           net := weft.tax_div_half_up(amount * 10000, 10000 + rate);
           vat := amount - net;
         else
@@ -117,11 +171,16 @@ create function weft.order_amend(p_doc jsonb, p_tax jsonb, p_change jsonb, p_quo
         end if;
         money := money || pg_catalog.jsonb_build_object('rateBps', rate, 'netMinor', net::text,
           'vatMinor', vat::text, 'grossMinor', (net + vat)::text);
+      elsif reduction <> 0 or p_change->>'category' is not null then
+        raise exception 'text has no discount or tax' using errcode = '22023';
       end if;
-      result := result || (line || pg_catalog.jsonb_build_object('money', money,
-        'line_position', pg_catalog.jsonb_array_length(result) + 1));
-    end loop;
-    return pg_catalog.jsonb_build_object('lines', result, 'tax', p_tax, 'discountBps', discount);
+      select coalesce(pg_catalog.max((l->>'line_position')::integer),0)+1 into position
+        from pg_catalog.jsonb_array_elements(lines) l;
+      lines := lines || pg_catalog.jsonb_build_object('id', pg_catalog.gen_random_uuid(),
+        'line_position', position, 'kind', kind_key, 'price_id', price, 'quote_id', p_quote, 'body', body, 'printable', body,
+        'quantity', qty, 'known', k.id is not null, 'money', money);
+    end if;
+    return pg_catalog.jsonb_set(p_doc, '{lines}', lines);
   end
   $$;
 revoke all on function weft.order_amend(jsonb,jsonb,jsonb,uuid) from public;
@@ -177,6 +236,9 @@ create function weft.order_write(p_call uuid, p_quote uuid, p_previous uuid, p_c
     saved weft.order_revisions%rowtype;
     next_revision integer := 1;
     won uuid;
+    current_stage uuid;
+    move_seq integer;
+    changed jsonb;
     kept text[];
   begin
     if not weft.order_sales_on() then raise exception 'Sales is off' using errcode = '55000'; end if;
@@ -189,14 +251,31 @@ create function weft.order_write(p_call uuid, p_quote uuid, p_previous uuid, p_c
         where company_id=company and quote_id=p_quote and id=p_previous;
       if not found then raise exception 'invalid revision' using errcode = '22023'; end if;
     elsif source.deal_id is not null then
-      select s.id into won from weft.deal_stages s join weft.deals d on d.company_id=s.company_id
+      select s.id, d.stage_id into won, current_stage from weft.deal_stages s join weft.deals d on d.company_id=s.company_id
         where d.id=source.deal_id and s.type='won'
-        order by (s.id=d.stage_id) desc, s.top desc, s.position limit 1;
+        order by (s.id=d.stage_id) desc, s.top desc, s.position limit 1 for update of d;
       if not found then raise exception 'won stage required' using errcode = '22023'; end if;
+      -- The deal row is locked until the follow commits. Reserve the same
+      -- sequence as deal_move and require that move at commit, except on a no-op.
+      if current_stage <> won then
+        select coalesce(pg_catalog.max(m.seq),0)+1 into move_seq
+          from weft.deal_moves m where m.deal_id=source.deal_id;
+      end if;
     end if;
-    insert into weft.order_revisions(company_id,quote_id,revision,document)
-      values(company,p_quote,next_revision,p_change) returning * into saved;
+    insert into weft.order_revisions(company_id,quote_id,revision,document,won_deal,won_seq)
+      values(company,p_quote,next_revision,p_change,
+        case when move_seq is not null then source.deal_id end,move_seq) returning * into saved;
     kept := array[saved.id::text, saved.number, saved.revision::text];
+    if p_previous is not null then
+      if p_change->>'remove' is not null then
+        select l.value into changed from weft.order_revisions r
+          cross join lateral pg_catalog.jsonb_array_elements(r.document->'lines') l
+         where r.id=p_previous and (l.value->>'id')::uuid=(p_change->>'remove')::uuid;
+        kept := kept || array['removed',changed::text];
+      else
+        kept := kept || array['added',(saved.document->'lines'->-1)::text];
+      end if;
+    end if;
     update weft.team_effects set previous=kept where id=p_call;
     return kept || array[source.contact_id::text, source.deal_id::text, won::text];
   end
@@ -211,6 +290,7 @@ create function weft.order_for(p_quote uuid, p_revision uuid)
     person uuid := weft.require_full_person();
     selected weft.order_revisions%rowtype;
     revisions jsonb;
+    editable boolean;
   begin
     if not exists (select from weft.quotes q join weft.contacts c on c.id=q.contact_id
       where q.company_id=weft.require_company() and q.id=p_quote and q.status='accepted'
@@ -221,8 +301,11 @@ create function weft.order_for(p_quote uuid, p_revision uuid)
     if not found and p_revision is not null then return null; end if;
     select pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object('id',id,'revision',revision) order by revision)
       into revisions from weft.order_revisions where quote_id=p_quote;
-    return pg_catalog.jsonb_build_object('canEdit', weft.quote_accept_allowed(p_quote)
-      and weft.order_sales_on() and coalesce(selected.revision,0)=coalesce(pg_catalog.jsonb_array_length(revisions),0),
+    editable := weft.quote_accept_allowed(p_quote)
+      and weft.order_sales_on() and coalesce(selected.revision,0)=coalesce(pg_catalog.jsonb_array_length(revisions),0);
+    return pg_catalog.jsonb_build_object('canEdit', editable,
+      'categories', case when editable and selected.id is not null and weft.catalog_can_read()
+        then weft.document_tax_snapshot(selected.company_id,pg_catalog.statement_timestamp())->'categories' end,
       'revisions',coalesce(revisions,'[]'),'id',selected.id,'number',selected.number,
       'revision',selected.revision,'document',selected.document);
   end
@@ -246,3 +329,21 @@ create function weft.orders_for() returns table (
   $$;
 revoke all on function weft.orders_for() from public;
 grant execute on function weft.orders_for() to weft_business;
+
+-- Only the specific move made by order creation loses its history inverse.
+create index order_won_move on weft.order_revisions(company_id, won_deal, won_seq)
+  where won_seq is not null;
+alter function weft.history_inverse(uuid,weft.audit_facts) rename to history_inverse_s39;
+create function weft.history_inverse(p_person uuid, f weft.audit_facts) returns jsonb
+  language plpgsql stable set search_path = ''
+  as $$
+  begin
+    if f.action_id='core.deal.moved' and exists (
+      select from weft.deal_moves m join weft.order_revisions r
+        on r.company_id=m.company_id and r.won_deal=m.deal_id and r.won_seq=m.seq
+       where m.company_id=f.company_id and m.id=f.id
+    ) then return null; end if;
+    return weft.history_inverse_s39(p_person,f);
+  end
+  $$;
+revoke all on function weft.history_inverse(uuid,weft.audit_facts) from public;

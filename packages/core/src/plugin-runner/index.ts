@@ -369,7 +369,7 @@ async function startPluginRunner(
                 await bounded(client, signal);
                 const listed = await client.query(
                   ref === "sales.orders.list@1"
-                    ? "select * from weft.orders_for()"
+                    ? "select id, quote_id, contact_id, title, number, revision from weft.orders_for()"
                     : "select id, contact_id, title, status from weft.quotes_for(null)",
                 );
                 return listed.rows;

@@ -140,7 +140,8 @@ export default async function QuoteEditorPage({
       : null;
   if (requestedOrder !== undefined && !order?.id) notFound();
   const prices =
-    (quote.canEdit || (requestedOrder && order?.canEdit)) && document.tax
+    (quote.canEdit || (requestedOrder && order?.canEdit && order.categories?.length)) &&
+    document.tax
       ? await priced(pool, companyId, person)
       : [];
   const history = await historyFor(person, "quote", quote.id, one(query?.historyAfter));
@@ -225,6 +226,7 @@ export default async function QuoteEditorPage({
           locale={locale}
           quote={{ ...quote, canEdit: editable }}
           orderId={order.id}
+          categories={order.categories ?? []}
           document={order.document}
           kinds={kinds.filter((kind) => kind.itemRef === "text" || prices.length > 0)}
           prices={prices}

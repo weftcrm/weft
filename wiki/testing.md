@@ -91,7 +91,7 @@ In S37 the `quote-number` step checks the default number at revision 1. `numberi
 
 In S38 the same sealed quote flow prints the PDF twice and checks one hash, downloads the file, refuses a character the font cannot draw in each Print settings box, saves both boxes, and prints a new file that contains them. Emptying the boxes makes the next print the first file again.
 
-S40 extends the [signed quote tests](../packages/core/test/db/print.db.test.ts) with concurrent order creation, a failed customer action after allocation, site isolation, deal and customer changes, totals, immutable revisions, the three tax failures and Sales off. The action registry tests check grants and retention. The sealed browser test creates the order, adds a cushion in revision 2 and opens the unchanged first revision.
+S40 extends the [signed quote tests](../packages/core/test/db/print.db.test.ts) with concurrent order creation, a failed customer action after allocation, site isolation, read-only and partial grants, direct customer changes without a deal, protected deal moves, amendment receipts, signed totals across rate and discount-rule changes, immutable revisions, the three tax failures and Sales off. The action registry tests check grants and retention. The sealed browser test creates the order, adds a cushion in revision 2 and opens the unchanged first revision.
 
 The S39 browser test checks that an empty draft shows a warning in place of the upload form until the first line is added. The `quote-acceptance` step checks the required upload, accepts a draft, checks its hash and downloads the same bytes. It also checks that the editor removes the acceptance, revision and print buttons.
 

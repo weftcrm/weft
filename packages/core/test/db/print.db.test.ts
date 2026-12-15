@@ -21,6 +21,7 @@ import {
   cancelQuote,
   changePlugin,
   changePrintSettings,
+  changeQuoteRule,
   createContact,
   createDeal,
   createOrder,
@@ -64,6 +65,7 @@ import {
   readPrintedText,
   readPrintSettings,
   readQuoteDocument,
+  readRecordHistory,
   readRoles,
   reviseOrder,
   reviseQuote,
@@ -72,6 +74,7 @@ import {
   setPersonSites,
   setPrice,
   sweepStoredFiles,
+  undoHistory,
   unmergeContacts,
   VENDITE_ID,
   venditeUserDisable,
@@ -1048,6 +1051,13 @@ describe("signed quote", () => {
       (await readContactStatuses(business, id, giulia)).find((s) => s.id === status?.statusId)
         ?.type,
     ).toBe("customer");
+    const history = await readRecordHistory(business, id, giulia, "deal", deal, null);
+    const move = history?.rows.find(
+      (row) => row.action === "core.deal.moved" && row.outcome === "succeeded",
+    );
+    if (!move) throw new Error("Missing order move");
+    expect(move.canUndo).toBe(false);
+    await expect(undoHistory(business, id, giulia, "deal", deal, move.id)).rejects.toThrow();
     const product = await createProduct(business, id, first.owner, "Cushion");
     const variant = await createVariant(business, id, first.owner, product, "Blue");
     const list = await createPriceList(business, id, first.owner, "Accessories", "EUR", true);
@@ -1111,6 +1121,21 @@ describe("signed quote", () => {
     expect((await readOrder(business, id, giulia, quote))?.document?.totals).toEqual(
       original.document?.totals,
     );
+    const receipts = await admin.query(
+      `select c.body->'previous' as receipt
+      from weft.audit_facts f join weft.audit_content c on c.fact_id=f.id
+      where f.target_id=$1 and f.action_id='core.order.revised' and f.outcome='succeeded'
+      order by c.body->'previous'->>2`,
+      [quote],
+    );
+    expect(receipts.rows.map((row) => row.receipt[3])).toEqual(["added", "removed"]);
+    for (const { receipt } of receipts.rows)
+      expect(JSON.parse(receipt[4])).toMatchObject({
+        id: current?.document?.lines[1]?.id,
+        body: "Cushion",
+        price_id: cushion?.id,
+        money: { unitMinor: "1000", category: "standard" },
+      });
   });
 
   it("guards order creation and revision while stored orders stay readable", async () => {
@@ -1165,6 +1190,164 @@ describe("signed quote", () => {
     await createOrder(business, id, giulia, next);
     const number = (await readOrder(business, id, giulia, next))?.number;
     expect(Number(number?.split("/")[1])).toBe(Number(stored?.number?.split("/")[1]) + 1);
+  });
+
+  it("applies changed discount rules only to new order lines", async () => {
+    const { id, owner, priceId } = first;
+    const product = await createProduct(business, id, owner, "Extra cushion");
+    const variant = await createVariant(business, id, owner, product, "Green");
+    const list = await createPriceList(business, id, owner, "Order additions", "EUR", true);
+    await setPrice(business, id, owner, list, variant, 1000n);
+    const cushion = (await listPrices(business, id, owner)).find(
+      (row) => row.variantId === variant,
+    );
+    const addition = {
+      kind: "vendite.product",
+      priceId: cushion?.id,
+      category: "standard",
+      quantity: 1,
+      body: "Cushion",
+    };
+    try {
+      for (const rule of ["before_tax", "after_tax"]) {
+        await changeQuoteRule(business, id, owner, rule);
+        const quote = await createQuote(business, id, giulia, hers, "Signed discount", null, 1000);
+        await addQuoteLine(business, id, giulia, quote, {
+          ...addition,
+          priceId,
+          body: CHAIR,
+          quantity: 2,
+        });
+        await accept(quote);
+        const previous = await createOrder(business, id, giulia, quote);
+        const signed = await readQuoteDocument(business, id, giulia, quote);
+        await changeQuoteRule(business, id, owner, "none");
+        const second = await reviseOrder(business, id, giulia, quote, previous, addition);
+        const revised = (await readOrder(business, id, giulia, quote))?.document;
+        expect(revised?.discountBps).toBe(1000);
+        expect(revised?.tax?.rule).toBe(rule);
+        expect(revised?.lines[0]).toEqual(signed?.lines[0]);
+        expect(revised?.lines[1]?.money?.grossMinor).toBe("1000");
+        expect(revised?.totals?.payableMinor).toBe(22600n);
+        await changeQuoteRule(
+          business,
+          id,
+          owner,
+          rule === "before_tax" ? "after_tax" : "before_tax",
+        );
+        await reviseOrder(business, id, giulia, quote, second, addition);
+        const latest = (await readOrder(business, id, giulia, quote))?.document;
+        expect(latest?.lines.slice(0, 2)).toEqual(revised?.lines);
+        expect(latest?.totals?.payableMinor).toBe(23500n);
+      }
+    } finally {
+      await changeQuoteRule(business, id, owner, "before_tax");
+    }
+  });
+
+  it("previews the current rate and preserves signed VAT on order amendments", async () => {
+    const { id, priceId } = first;
+    const quote = await chairs(first, giulia, "Signed VAT", hers);
+    await accept(quote);
+    const signed = await readQuoteDocument(business, id, giulia, quote);
+    const setRate = (rate: number) =>
+      admin.query(
+        `update weft.tax_regime_documents
+      set document=jsonb_set(document,'{rates,1,rate_bps}',to_jsonb($2::integer))
+      where company_id=$1 and regime_id='it'`,
+        [id, rate],
+      );
+    try {
+      await setRate(1500);
+      const previous = await createOrder(business, id, giulia, quote);
+      const preview = await readOrder(business, id, giulia, quote);
+      expect(preview?.document).toEqual(signed);
+      expect(preview?.categories?.find((c) => c.id === "standard")?.rate_bps).toBe(1500);
+      await reviseOrder(business, id, giulia, quote, previous, {
+        kind: "vendite.product",
+        priceId,
+        category: "standard",
+        body: CHAIR,
+        quantity: 1,
+      });
+      const doc = (await readOrder(business, id, giulia, quote))?.document;
+      expect(doc?.lines[0]).toEqual(signed?.lines[0]);
+      expect(doc?.lines[0]?.money?.rateBps).toBe(2200);
+      expect(doc?.lines[1]?.money).toMatchObject({
+        rateBps: 1500,
+        netMinor: "10435",
+        vatMinor: "1565",
+      });
+      expect(doc?.totals?.vatMinor).toBe((signed?.totals?.vatMinor ?? 0n) + 1565n);
+    } finally {
+      await setRate(2200);
+    }
+  });
+
+  it("checks order permissions and makes a new contact a customer without a deal", async () => {
+    const { id, owner, milano } = first;
+    const contact = await createContact(business, id, giulia, {
+      kind: "person",
+      name: "Order fixture",
+      siteId: milano,
+    });
+    const statuses = await readContactStatuses(business, id, giulia);
+    const status = async () => {
+      const selected = await readContactStatus(business, id, giulia, contact);
+      return statuses.find((row) => row.id === selected?.statusId)?.type;
+    };
+    expect(await status()).toBe("open");
+    const quote = await chairs(first, giulia, "No deal", contact);
+    await accept(quote);
+    const reader = await member(first, "Reader", "read_only", milano);
+    await expect(createOrder(business, id, reader, quote)).rejects.toBeInstanceOf(QuoteDeniedError);
+    const writer = await member(first, "Writer", "read_only", milano);
+    const role = randomUUID();
+    await admin.query("insert into weft.roles(company_id,id,name) values ($1,$2,'Order writer')", [
+      id,
+      role,
+    ]);
+    await admin.query(
+      `insert into weft.role_grants(company_id,role_id,resource,operation,fields,scope) values
+      ($1,$2,'quote','read','{title,lines}','all'),($1,$2,'quote','update','{lines}','all')`,
+      [id, role],
+    );
+    await setPersonRoles(business, id, owner, writer.id, [role]);
+    const restricted = await actor(writer.id);
+    expect((await readOrder(business, id, restricted, quote))?.canEdit).toBe(true);
+    await expect(createOrder(business, id, restricted, quote)).rejects.toBeInstanceOf(
+      QuoteDeniedError,
+    );
+    expect(await status()).toBe("open");
+    const previous = await createOrder(business, id, giulia, quote);
+    expect(await status()).toBe("customer");
+    expect(await readOrder(business, id, reader, quote)).toMatchObject({
+      id: previous,
+      canEdit: false,
+    });
+    for (const person of [reader, luca]) {
+      await expect(
+        reviseOrder(business, id, person, quote, previous, {
+          kind: "vendite.note",
+          priceId: null,
+          body: "Note",
+          quantity: 1,
+        }),
+      ).rejects.toBeInstanceOf(QuoteDeniedError);
+    }
+    const deal = await createDeal(business, id, giulia, contact, "Permission test");
+    const linked = await createQuote(business, id, giulia, contact, "Linked", deal);
+    await addQuoteLine(business, id, giulia, linked, {
+      kind: "vendite.note",
+      priceId: null,
+      body: "Delivery",
+      quantity: 1,
+    });
+    await accept(linked);
+    await expect(createOrder(business, id, restricted, linked)).rejects.toBeInstanceOf(
+      QuoteDeniedError,
+    );
+    expect((await readOrder(business, id, giulia, linked))?.id).toBeNull();
   });
 
   async function expectIncomplete(id: string, problem: "empty" | "no_totals", code: string) {

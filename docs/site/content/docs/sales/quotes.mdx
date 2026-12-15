@@ -57,7 +57,11 @@ Creating the order moves the linked deal to a stage of type **Won** and the cont
 
 To add a cushion, open the latest order revision, choose **Product**, select its price and tax category, and enter the description and quantity. Choose **Add line in a new revision**. Revision 2 keeps the order number. Select **Revision 1** to see the original. Removing a line also saves a new revision. History on the quote records both creation and amendments.
 
-Each amendment takes a fresh tax snapshot using the same rules as a quote revision. Creating or revising an order requires a ready tax regime and Sales enabled. You can still read saved revisions when Sales is off or the selected pack is missing, disabled or unverified.
+An amendment keeps the signed document discount and each retained line’s saved price, discount and VAT. Only added lines use the current price list, tax rates and discount rule. The form shows current tax categories and rates. Weft checks them again when you save. A discount after tax applies only to the subtotal of lines using that rule.
+
+For example, the signed chairs cost €216 after a 10% document discount. If the owner switches to line discounts only, adding a €10 cushion brings the order to €226. The chairs still cost €216.
+
+The amendment receipt records which line you added or removed, including its description and any saved price and tax category. Creating or revising an order requires a ready tax regime and Sales enabled. You can still read saved revisions when Sales is off or the selected pack is missing, disabled or unverified.
 
 ## Who can see a quote
 

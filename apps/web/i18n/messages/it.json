@@ -202,7 +202,7 @@
   "orders.add": "Aggiungi riga in una nuova revisione",
   "orders.remove": "Rimuovi in una nuova revisione",
   "orders.off": "Vendite è spento. Gli ordini sono in sola lettura.",
-  "orders.hint": "Ogni modifica salva una nuova revisione e conserva la precedente.",
+  "orders.hint": "Ogni modifica salva una nuova revisione. Le righe esistenti conservano prezzi, sconti e IVA. Le regole attuali valgono per le nuove righe.",
   "history.action.orderCreated": "Ordine creato",
   "history.action.orderRevised": "Ordine revisionato",
   "quotes.notice.ordered": "Ordine creato.",

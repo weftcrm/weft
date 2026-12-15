@@ -338,7 +338,7 @@ const QUOTE_ACCEPTED_ACTION: ActionDef<{ upload: string }> = {
 
 type OrderInput = {
   previous: string | null;
-  change: QuoteLineAddInput | { remove: string } | null;
+  change: Omit<QuoteLineAddInput, "lineId"> | { remove: string } | null;
 };
 
 function orderAction(
@@ -361,22 +361,25 @@ function orderAction(
         call.input.change,
       ]);
       const receipt = saved.rows[0]?.receipt;
-      if (!receipt?.[0] || !receipt[3]) throw new Error("Missing order receipt");
-      const result = { output: receipt[0], content: { previous: receipt.slice(0, 3) } };
+      // The final three fields route the follows. Only the preceding
+      // revision metadata and line change belong in the audit receipt.
+      const [contact, deal, stageId] = receipt?.slice(-3) ?? [];
+      if (!receipt?.[0] || !contact) throw new Error("Missing order receipt");
+      const result = { output: receipt[0], content: { previous: receipt.slice(0, -3) } };
       if (id === "core.order.revised") return result;
       // The deal action itself follows with the customer action if needed.
       return {
         ...result,
         follow: [
-          receipt[4]
+          deal
             ? {
                 action: "core.deal.moved@1",
-                target: { kind: "deal", id: receipt[4] },
-                input: { stageId: receipt[5] },
+                target: { kind: "deal", id: deal },
+                input: { stageId },
               }
             : {
                 action: "core.contact.became_customer@1",
-                target: { kind: "contact", id: receipt[3] },
+                target: { kind: "contact", id: contact },
                 input: {},
               },
         ],

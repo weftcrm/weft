@@ -268,9 +268,8 @@ export async function createQuote(
   return id;
 }
 
-function lineInput(line: QuoteLineInput, id: string) {
+function lineInput(line: QuoteLineInput) {
   return {
-    lineId: id,
     kind: kindOf(line.kind),
     priceId: optionalUuid(line.priceId, "a price"),
     body: bodyOf(line.body),
@@ -297,7 +296,7 @@ export async function addQuoteLine(
       via: "web",
       action: QUOTE_LINE_ADDED_REF,
       target: { kind: "quote", id: uuidOf(quoteId, "a quote") },
-      input: lineInput(line, id),
+      input: { lineId: id, ...lineInput(line) },
     });
   } catch (error) {
     refusal(error);
@@ -504,6 +503,8 @@ export async function changeQuoteRule(
 }
 
 interface QuoteLineMoney {
+  /** An order addition may use a different rule from the signed document. */
+  rule?: QuoteRule;
   unitMinor: string;
   vatIncluded: boolean;
   category: string;
@@ -601,19 +602,46 @@ function totals(doc: StoredDocument): QuoteDocument["totals"] {
   let netMinor = 0n;
   let vatMinor = 0n;
   const groups = new Map<number, bigint>();
+  const fixed = new Map<number, DiscountedRate>();
+  let eligible = 0n;
   for (const { money } of doc.lines) {
     if (!money) continue;
-    netMinor += BigInt(money.netMinor);
-    vatMinor += BigInt(money.vatMinor);
-    groups.set(money.rateBps, (groups.get(money.rateBps) ?? 0n) + BigInt(money.grossMinor));
+    const net = BigInt(money.netMinor);
+    const vat = BigInt(money.vatMinor);
+    const gross = BigInt(money.grossMinor);
+    const rate = money.rateBps;
+    netMinor += net;
+    vatMinor += vat;
+    if ((money.rule ?? doc.tax.rule) === "after_tax") {
+      groups.set(rate, (groups.get(rate) ?? 0n) + gross);
+      eligible += gross;
+    } else {
+      const row = fixed.get(rate) ?? { rateBps: rate, netMinor: 0n, vatMinor: 0n, grossMinor: 0n };
+      row.netMinor += net;
+      row.vatMinor += vat;
+      row.grossMinor += gross;
+      fixed.set(rate, row);
+    }
   }
   const grossMinor = netMinor + vatMinor;
-  if (doc.tax.rule !== "after_tax" || !doc.discountBps || !grossMinor) {
+  if (!doc.discountBps || !eligible) {
     return { netMinor, vatMinor, grossMinor, payableMinor: grossMinor };
   }
-  const payableMinor = divRoundHalfUp(grossMinor * (10000n - BigInt(doc.discountBps)), 10000n);
-  if (payableMinor === null) throw new QuoteInputError("invalid quote discount");
-  const discountedRates = discountByRate(groups, grossMinor, grossMinor - payableMinor);
+  // Apply the signed percentage once to the eligible subtotal. Other lines
+  // keep their exact net and VAT, even when they share an eligible rate.
+  const due = divRoundHalfUp(eligible * (10000n - BigInt(doc.discountBps)), 10000n);
+  if (due === null) throw new QuoteInputError("invalid quote discount");
+  const payableMinor = grossMinor - eligible + due;
+  for (const row of discountByRate(groups, eligible, eligible - due)) {
+    const other = fixed.get(row.rateBps);
+    if (other) {
+      row.netMinor += other.netMinor;
+      row.vatMinor += other.vatMinor;
+      row.grossMinor += other.grossMinor;
+    }
+    fixed.set(row.rateBps, row);
+  }
+  const discountedRates = [...fixed.values()].sort((a, b) => a.rateBps - b.rateBps);
   netMinor = discountedRates.reduce((sum, group) => sum + group.netMinor, 0n);
   return { netMinor, vatMinor: payableMinor - netMinor, grossMinor, payableMinor, discountedRates };
 }
@@ -750,6 +778,7 @@ export async function quoteWritesOpen(
 }
 
 export interface OrderView {
+  readonly categories: QuoteTax["categories"] | null;
   readonly canEdit: boolean;
   readonly revisions: readonly { id: string; revision: number }[];
   readonly id: string | null;
@@ -821,9 +850,7 @@ export async function reviseOrder(
       input: {
         previous: uuidOf(previous, "an order"),
         change:
-          "remove" in change
-            ? { remove: uuidOf(change.remove, "a line") }
-            : lineInput(change, randomUUID()),
+          "remove" in change ? { remove: uuidOf(change.remove, "a line") } : lineInput(change),
       },
     });
   } catch (error) {

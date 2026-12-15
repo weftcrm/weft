@@ -202,7 +202,7 @@
   "orders.add": "Add line in a new revision",
   "orders.remove": "Remove in a new revision",
   "orders.off": "Sales is off. Orders are read only.",
-  "orders.hint": "Each change saves a new revision and keeps the previous one.",
+  "orders.hint": "Each change saves a new revision. Existing lines keep their prices, discounts and VAT. Current rules apply to new lines.",
   "history.action.orderCreated": "Order created",
   "history.action.orderRevised": "Order revised",
   "quotes.notice.ordered": "Order created.",

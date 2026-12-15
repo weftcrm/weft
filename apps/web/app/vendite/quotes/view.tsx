@@ -89,6 +89,7 @@ export function QuoteLines({
   t,
   quote,
   orderId,
+  categories,
   document,
   locale,
   kinds,
@@ -97,6 +98,7 @@ export function QuoteLines({
   t: Translate;
   quote: Quote;
   orderId?: string;
+  categories?: NonNullable<QuoteDocument["tax"]>["categories"];
   document: QuoteDocument;
   locale: Locale;
   kinds: readonly QuoteLineKind[];
@@ -146,6 +148,9 @@ export function QuoteLines({
                       {line.money.discountBps
                         ? ` · ${t("quotes.discount.label")} ${percent(line.money.discountBps)}`
                         : null}
+                      {line.money.rule && line.money.rule !== tax?.rule
+                        ? ` · ${t(`quotes.rule.${line.money.rule}`)}`
+                        : null}
                       <br />
                       <strong>{amount(line.money.grossMinor)}</strong>
                     </div>
@@ -194,7 +199,7 @@ export function QuoteLines({
               {t("quotes.total")} {amount(group.grossMinor)}
             </p>
           ))}
-          {tax.rule === "after_tax" && discountBps > 0 ? (
+          {totals.discountedRates && discountBps > 0 ? (
             <p className="room__text">
               {t("quotes.gross")} {amount(totals.grossMinor)} · {t("quotes.discount.label")}{" "}
               {amount(totals.grossMinor - totals.payableMinor)}
@@ -207,7 +212,7 @@ export function QuoteLines({
       {quote.canEdit ? (
         <QuoteLineForm
           categories={
-            tax?.categories.map((c) => ({
+            (categories ?? tax?.categories)?.map((c) => ({
               value: c.id,
               label: `${c.label[locale]} · ${percent(c.rate_bps)}`,
             })) ?? []
