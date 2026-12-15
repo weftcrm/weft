@@ -86,6 +86,7 @@ export default async function AgendaPage({
           </div>
           <section aria-labelledby="day-list">
             <h2 className="room__heading" id="day-list">
+              <Icon name="tickbox" size={19} />
               {t("agenda.list")}
             </h2>
             {agenda.rows.length ? (

@@ -43,9 +43,7 @@ export function ActivityList({
           </time>
           <span className="timeline__mark">
             <Icon
-              name={
-                entry.kind === "task" ? "check-circle" : entry.kind === "call" ? "phone" : "meeting"
-              }
+              name={entry.kind === "task" ? "tickbox" : entry.kind === "call" ? "phone" : "meeting"}
               size={16}
             />
           </span>

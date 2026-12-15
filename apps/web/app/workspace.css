@@ -3,9 +3,32 @@
 .desk,
 .agenda {
   display: grid;
-  gap: clamp(var(--space-6), 3.2vw, var(--space-12));
-  align-items: start;
-  grid-template-columns: minmax(0, 1.4fr) minmax(332px, 1fr);
+  align-items: stretch;
+  grid-template-columns: minmax(0, 1.4fr) minmax(344px, 1fr);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+}
+.desk > section,
+.agenda > section {
+  padding: 22px clamp(16px, 2vw, 26px);
+}
+.desk > section[aria-labelledby="desk-directory"] {
+  border-inline-start: 1px solid var(--line-strong);
+  border-start-end-radius: inherit;
+  border-end-end-radius: inherit;
+  background: var(--bg-subtle);
+}
+:where(.desk__heading, .agenda > section) .room__heading {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  font-size: var(--type-desk-size);
+  line-height: var(--type-desk-line);
+  letter-spacing: -0.02em;
+  font-weight: 580;
+}
+:where(.desk__heading, .agenda > section) .room__heading .icon {
+  color: var(--desk-mark);
 }
 .desk__heading,
 .pager,
@@ -31,8 +54,8 @@
   align-items: center;
   gap: var(--space-1_5);
   min-height: 28px;
-  font-weight: var(--weight-emphasis);
-  font-size: var(--type-small-size);
+  font-weight: 540;
+  font-size: var(--type-body-size);
   text-decoration: none;
 }
 .back {
@@ -52,10 +75,11 @@
   grid-template-columns: minmax(0, 1fr) 32%;
   margin-bottom: var(--space-8);
   background: var(--accent-soft);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-strong);
   overflow: hidden;
 }
-.start > div {
+.start__copy {
   padding: var(--space-6);
   align-self: center;
 }
@@ -64,8 +88,9 @@
   color: var(--text-primary);
   margin: 0 0 var(--space-4);
 }
-.start .weave {
+.start .loom--small {
   max-height: 240px;
+  width: 100%;
   align-self: center;
 }
 .room--home .room__intro::first-letter,
@@ -73,39 +98,122 @@
 .calendar h2::first-letter {
   text-transform: uppercase;
 }
-.room--home .room__body:has(> .weave) {
+/* The anonymous view shares its centre seam and paper with the site. Size
+   the heading against the space left by the expanded or compact rail. */
+.shell__content:has(.loom--welcome) {
+  padding-block: 0;
+  padding-inline: clamp(22px, 5.55%, 94px);
+  background: var(--bg-chrome);
+}
+.room--home:has(.loom--welcome) {
+  max-width: 1250px;
+  container-type: inline-size;
+}
+.room__body:has(> .loom--welcome) {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
-  gap: var(--space-6) var(--space-10);
+  grid-template-columns: 46% 54%;
   justify-items: start;
   align-content: center;
-  min-height: calc(100dvh - var(--space-12) * 2);
+  align-items: center;
+  min-height: 100dvh;
+  padding-block: clamp(22px, 2.2vw, 40px) clamp(24px, 2.2vw, 40px);
 }
-.room--home .room__body:has(> .weave) .room__header {
-  align-self: end;
+.welcome__label svg {
+  flex-shrink: 0;
+  margin-right: 3px;
+}
+.room__body:has(> .loom--welcome) .room__header {
   margin: 0;
+  display: block;
 }
-.room--home .room__body:has(> .weave) .room__title {
-  font-size: clamp(var(--page-title), 4.5vw, calc(var(--page-title) * 2));
-  line-height: 1.08;
-  text-wrap: balance;
+.room__body:has(> .loom--welcome) .room__title {
+  margin: 30px 0 27px -0.048em;
+  font-size: calc(min(8.25cqi, 103px) * var(--text-scale));
+  line-height: 0.97;
+  font-weight: var(--type-display-weight);
+  letter-spacing: -0.063em;
+  word-spacing: 0.018em;
 }
-.room--home .room__body:has(> .weave) .room__intro {
-  max-width: 36ch;
-  margin-top: var(--space-5);
+.room__body:has(> .loom--welcome) .room__title::after {
+  content: "." / "";
+  color: var(--accent-text);
+}
+.room__body:has(> .loom--welcome) .room__intro {
+  max-width: 42ch;
+  margin: 0;
+  font-size: calc(clamp(17px, 1.4vw, 20px) * var(--text-scale));
+  line-height: 1.55;
+  font-weight: 430;
+  text-wrap: pretty;
+}
+.button--entry {
+  gap: 26px;
+  padding: 15px 20px;
+  margin-top: 34px;
   font-size: var(--type-title-size);
-  line-height: var(--type-title-line);
+  font-weight: 570;
+  border: none;
 }
-:where(.room--home .room__body) > .button {
-  align-self: start;
-  gap: var(--space-6);
+.button--entry:where(:not(:hover, :focus-visible)) {
+  box-shadow: var(--shadow-action);
 }
-.room--home .room__body > .weave {
-  grid-area: 1 / 2 / span 2;
-  height: clamp(340px, 70dvh, 700px);
-  border-radius: var(--radius-lg);
-  color: var(--accent-on);
-  background: var(--accent-default);
+.button--entry:hover:where(:not(:focus-visible)) {
+  box-shadow:
+    0 0 0 3px var(--bg-chrome),
+    0 0 0 4px var(--text-secondary);
+}
+.loom--welcome {
+  grid-area: 1 / 2 / span 3;
+  width: 110%;
+  margin-left: -3%;
+}
+@media (max-width: 960px) {
+  .room__body:has(> .loom--welcome) .room__intro {
+    font-size: var(--type-desk-size);
+  }
+  .button--entry {
+    gap: 16px;
+    padding: 13px 15px;
+    margin-top: 27px;
+    font-size: var(--type-body-size);
+  }
+}
+@media (max-width: 900px) {
+  .shell__content:has(.loom--welcome) {
+    padding-bottom: calc(88px + env(safe-area-inset-bottom));
+  }
+  .room__body:has(> .loom--welcome) {
+    min-height: calc(100dvh - 156px - env(safe-area-inset-bottom));
+  }
+}
+@media (max-width: 760px) {
+  .shell__content:has(.loom--welcome) {
+    padding-inline: max(21px, 5.55vw);
+  }
+  .room--home:has(.loom--welcome) {
+    max-width: 540px;
+  }
+  .room__body:has(> .loom--welcome) {
+    grid-template-columns: minmax(0, 1fr);
+    padding-block: 44px 25px;
+  }
+  .room__body:has(> .loom--welcome) .room__intro {
+    max-width: 47ch;
+  }
+  .room__body:has(> .loom--welcome) .room__title {
+    font-size: min(20cqi, calc(clamp(54px, 15.85vw, 86px) * var(--text-scale)));
+    margin: 19px 0 20px -0.043em;
+  }
+  .button--entry {
+    gap: 18px;
+    padding: 13px 16px;
+    margin-top: 24px;
+  }
+  .loom--welcome {
+    grid-area: auto;
+    margin: 22px 0 0 -4.5%;
+    width: 109%;
+  }
 }
 .empty {
   display: flex;
@@ -136,17 +244,24 @@
 .empty a {
   margin-top: var(--space-3);
 }
-.desk section[aria-labelledby="desk-directory"] {
-  border-inline-start: 1px solid var(--line-default);
-  padding-inline-start: clamp(var(--space-4), 2.4vw, var(--space-8));
+.desk .list {
+  background: transparent;
+}
+.desk .list__item:where(:hover, :focus-within) {
+  background: var(--bg-surface);
+}
+.calendar .room__heading {
+  display: block;
 }
 .agenda {
   grid-template-columns: minmax(330px, 0.9fr) minmax(0, 1.55fr);
 }
 .agenda__dates {
   padding: var(--space-5);
-  background: var(--bg-chrome);
-  border-radius: var(--radius-lg);
+  background: var(--bg-subtle);
+  border-inline-end: 1px solid var(--line-strong);
+  border-start-start-radius: inherit;
+  border-end-start-radius: inherit;
 }
 .agenda__dates .form {
   align-items: end;
@@ -167,8 +282,13 @@
 .pager {
   gap: var(--space-1);
 }
+.pager .button,
+.agenda__dates :where(.form) .button {
+  min-height: 42px;
+}
 .pager .button:where(:has(.icon)) {
-  padding-inline: var(--space-2);
+  min-width: 42px;
+  padding: var(--space-2);
 }
 .month {
   width: 100%;
@@ -182,8 +302,9 @@
 }
 .month th,
 .week span {
-  font-size: var(--type-label-size);
-  line-height: var(--type-label-line);
+  font-family: var(--font-mono);
+  font-size: var(--type-mono-size);
+  line-height: var(--type-mono-line);
   letter-spacing: 0.04em;
   font-weight: var(--type-label-weight);
   text-transform: uppercase;
@@ -213,8 +334,8 @@
   grid-template-columns: repeat(7, minmax(0, 1fr));
   padding: var(--space-1);
   gap: var(--space-1);
-  background: var(--bg-chrome);
-  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  border-radius: var(--radius-sm);
 }
 .agenda__dates .week {
   display: none;
@@ -237,9 +358,16 @@
   box-shadow: inset 0 0 0 1px var(--line-control);
 }
 :is(.week, .month) a[aria-current] {
-  background: var(--accent-default);
-  color: var(--accent-on);
+  background: var(--bg-active);
+  color: var(--text-primary);
   font-weight: var(--type-heading-weight);
+  box-shadow: inset 0 -3px var(--desk-mark);
+}
+:is(.week, .month) a[aria-current]:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 3px;
+  position: relative;
+  z-index: 1;
 }
 :where(.week a)[aria-current] span {
   color: inherit;
@@ -320,6 +448,8 @@
 .timeline :where(time) strong {
   font-size: var(--type-heading-size);
   color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-weight: 550;
 }
 .timeline__mark {
   position: relative;
@@ -350,15 +480,17 @@
 .timeline__mark .icon {
   width: var(--marker);
   height: var(--marker);
-  padding: 7px;
+  padding: 6px;
   background: var(--symbol);
-  border-radius: var(--radius-full);
+  border-radius: var(--radius-sm);
 }
 .timeline__body {
   padding: 4px 0 var(--space-6);
 }
 .timeline__body > strong {
-  font-weight: var(--type-heading-weight);
+  font-size: var(--type-desk-size);
+  line-height: var(--type-desk-line);
+  font-weight: var(--type-desk-weight);
 }
 .timeline__meta {
   display: flex;
@@ -398,9 +530,7 @@
   padding: 0;
 }
 .timeline--day :where(.timeline__body) > strong {
-  font-size: var(--type-title-size);
-  line-height: var(--type-title-line);
-  letter-spacing: -0.015em;
+  letter-spacing: -0.02em;
 }
 .timeline--day .timeline__meta {
   margin-top: 0;
@@ -654,14 +784,23 @@
   .agenda {
     grid-template-columns: minmax(0, 1fr);
   }
-  .desk section[aria-labelledby="desk-directory"] {
-    padding-inline-start: 0;
+  .desk > section[aria-labelledby="desk-directory"] {
     border-inline-start: 0;
+    border-top: 1px solid var(--line-strong);
+    border-radius: 0 0 var(--radius-sm) var(--radius-sm);
+  }
+  .agenda {
+    border: 0;
+    gap: var(--space-6);
+  }
+  .agenda > section {
+    padding: 0;
   }
   .calendar {
     display: none;
   }
   .agenda__dates {
+    border-inline-end: 0;
     padding: 0;
     background: transparent;
   }
@@ -675,26 +814,21 @@
   }
 }
 @media (max-width: 640px) {
+  .desk > section {
+    padding: var(--space-4) var(--space-3);
+  }
+  .timeline__body > strong {
+    font-size: var(--type-heading-size);
+    line-height: var(--type-heading-line);
+  }
   .start {
     grid-template-columns: 1fr;
   }
-  .start .weave {
+  .start .loom--small {
     display: none;
   }
-  .start > div {
+  .start__copy {
     padding: var(--space-4);
-  }
-  .room--home .room__body:has(> .weave) {
-    grid-template-columns: minmax(0, 1fr);
-    min-height: auto;
-    margin-top: clamp(var(--space-6), 5dvh, var(--space-12));
-  }
-  .room--home .room__body:has(> .weave) .room__title {
-    font-size: calc(var(--page-title) * 1.3);
-  }
-  .room--home .room__body > .weave {
-    grid-area: auto;
-    height: clamp(200px, 34dvh, 360px);
   }
   .day-overview {
     gap: var(--space-2);

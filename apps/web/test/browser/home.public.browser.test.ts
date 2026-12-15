@@ -99,4 +99,58 @@ test.describe("home page in a real browser", () => {
     await expect(menu.getByRole("link")).toHaveText(["Contatti", "Agenda", "Impostazioni"]);
     expect(errors).toEqual([]);
   });
+
+  test("the welcome weaves once without moving the way in", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.goto("/");
+    const artwork = page.getByRole("img", { name: /Fili indaco e pervinca/ });
+    const layers = artwork.locator("img");
+    await expect(layers).toHaveCount(3);
+    await page.evaluate(() => document.fonts.ready);
+    const action = page.getByRole("link", { name: "Accedi", exact: true });
+    await expect(action).toBeInViewport({ ratio: 1 });
+    const before = await action.boundingBox();
+    const sequence = await layers.evaluateAll(async (images: HTMLImageElement[]) => {
+      await Promise.all(images.map((image) => image.decode()));
+      return images.map((image) => {
+        const style = getComputedStyle(image);
+        return [
+          image.alt,
+          style.animationName,
+          style.animationDelay,
+          style.animationDuration,
+          style.animationFillMode,
+          style.animationIterationCount,
+        ];
+      });
+    });
+    expect(sequence).toEqual([
+      ["", "weave-in", "0s", "0.5s", "backwards", "1"],
+      ["", "weft-in", "0.12s", "0.86s", "backwards", "1"],
+      ["", "draw-in", "0.53s", "0.67s", "backwards", "1"],
+    ]);
+    await expect
+      .poll(() => artwork.evaluate((el) => el.getAnimations({ subtree: true }).length))
+      .toBe(0);
+    expect(await action.boundingBox()).toEqual(before);
+  });
+
+  test("reduced motion starts with the finished mark on a narrow phone", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/");
+    const artwork = page.getByRole("img", { name: /Fili indaco e pervinca/ });
+    const layers = artwork.locator("img");
+    await expect(layers).toHaveCount(3);
+    for (const layer of await layers.all()) {
+      await expect(layer).toHaveCSS("animation-name", "none");
+      await expect(layer).toHaveCSS("clip-path", "none");
+      await expect(layer).toHaveCSS("opacity", "1");
+    }
+    const action = page.getByRole("link", { name: "Accedi", exact: true });
+    await action.hover();
+    await expect(action.locator("svg")).toHaveCSS("transform", "none");
+    await expect(action).toBeInViewport({ ratio: 1 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  });
 });

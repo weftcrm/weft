@@ -228,6 +228,8 @@
   "catalog.notice.regime_conflict": "That regime is already provided by another pack.",
   "catalog.notice.missing": "That pack is not available.",
   "home.title": "Welcome to Weft",
+  "home.product": "Open source modular CRM",
+  "home.weave": "Indigo and periwinkle threads form the Weft chevron. An orange thread runs through both.",
   "home.intro": "Choose a section from the menu. Sign in to open your workspace.",
   "contacts.title": "Contacts",
   "contacts.intro": "The people and companies you work with.",

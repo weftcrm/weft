@@ -6,8 +6,8 @@ import { logEvent } from "../lib/log";
 import { DayPlan, dayTitle, Week } from "../ui/day";
 import { AddContact, Directory } from "../ui/directory";
 import { Icon } from "../ui/icon";
+import { Loom, Stitch } from "../ui/loom";
 import { Room } from "../ui/room";
-import { Weave } from "../ui/weave";
 import { readRequestAppearance } from "./appearance/read";
 import { readAgendaFor, readListFor, viewer } from "./contacts/read";
 
@@ -22,12 +22,22 @@ export default async function HomePage() {
   const person = await viewer();
   if (!person) {
     return (
-      <Room variant="home" title={t("home.title")} intro={t("home.intro")}>
-        <a className="button button--primary" href="/sign-in">
+      <Room
+        variant="home"
+        title={t("home.title")}
+        intro={t("home.intro")}
+        before={
+          <div className="eyebrow welcome__label">
+            <Stitch index={0} />
+            {t("home.product")}
+          </div>
+        }
+      >
+        <a className="button button--primary button--entry" href="/sign-in">
           {t("signIn.submit")}
-          <Icon name="arrow-right" />
+          <Icon name="arrow-right" size={18} />
         </a>
-        <Weave />
+        <Loom variant="welcome" label={t("home.weave")} />
       </Room>
     );
   }
@@ -49,7 +59,7 @@ export default async function HomePage() {
     >
       {starting ? (
         <section className="start">
-          <div>
+          <div className="start__copy">
             <h2 className="room__heading">{t(needsSite ? "home.start" : "home.contact")}</h2>
             <p>{t(needsSite ? "home.start.hint" : "home.contact.hint")}</p>
             <div className="start__links">
@@ -63,13 +73,14 @@ export default async function HomePage() {
               </a>
             </div>
           </div>
-          <Weave />
+          <Loom variant="small" />
         </section>
       ) : null}
       <div className="desk">
         <section aria-labelledby="desk-today">
           <div className="desk__heading">
             <h2 className="room__heading" id="desk-today">
+              <Icon name="tickbox" size={19} />
               {t("agenda.list")}
             </h2>
             <a href="/agenda">
@@ -105,6 +116,7 @@ export default async function HomePage() {
         <section aria-labelledby="desk-directory">
           <div className="desk__heading">
             <h2 className="room__heading" id="desk-directory">
+              <Icon name="users" size={19} />
               {t("nav.contacts")}
             </h2>
             <a href="/contacts">
