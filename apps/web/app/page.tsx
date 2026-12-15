@@ -3,8 +3,7 @@ import { requestLocale } from "../i18n/request";
 import { translator } from "../i18n/translate";
 import { APPEARANCE_PATH } from "../lib/appearance";
 import { logEvent } from "../lib/log";
-import { ActivityList } from "../ui/activity-list";
-import { DayScale, dayTitle, Week } from "../ui/day";
+import { DayPlan, dayTitle, Week } from "../ui/day";
 import { AddContact, Directory } from "../ui/directory";
 import { Icon } from "../ui/icon";
 import { Room } from "../ui/room";
@@ -85,10 +84,12 @@ export default async function HomePage() {
               <Week day={agenda.day} locale={locale} t={t} />
               {agenda.rows.length ? (
                 <>
-                  <DayScale rows={agenda.rows} />
-                  <ActivityList rows={agenda.rows.slice(0, 6)} t={t} locale={locale} agenda />
+                  <DayPlan rows={agenda.rows} t={t} locale={locale} limit={6} />
                   {agenda.next || agenda.rows.length > 6 ? (
-                    <a href="/agenda">{t("activities.more")}</a>
+                    <a className="day-more" href="/agenda">
+                      {t("activities.more")}
+                      <Icon name="arrow-right" size={15} />
+                    </a>
                   ) : null}
                 </>
               ) : (
