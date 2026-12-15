@@ -27,37 +27,3 @@ export function Weave() {
     </svg>
   );
 }
-
-/** Thread runs cross at the same angle as the original chevron. */
-export function EntryWeave() {
-  const edges = Array.from({ length: 66 }, (_, i) => {
-    const turn = 556 - i * 9;
-    const rise = (turn + 32) * 0.47;
-    return <path key={turn} d={`M-32 ${450 - rise}L${turn} 450L-32 ${450 + rise}`} />;
-  });
-  const crossing = Array.from({ length: 35 }, (_, i) => {
-    const start = 527 + i * 5;
-    return <path key={start} d={`M-32 ${start}L682 ${start - 336}`} />;
-  });
-  return (
-    <svg
-      aria-hidden="true"
-      className="weave"
-      focusable="false"
-      viewBox="0 0 640 900"
-      preserveAspectRatio="xMidYMid slice"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.4"
-    >
-      <g stroke="var(--accent-default)" strokeWidth="2.6">
-        {edges}
-      </g>
-      <g opacity=".82">{crossing}</g>
-      <g stroke="var(--nav-bright)" opacity=".66" transform="translate(0 900) scale(1 -1)">
-        {crossing}
-      </g>
-      <g strokeWidth="2.2">{edges.slice(0, 10)}</g>
-    </svg>
-  );
-}

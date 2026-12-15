@@ -43,7 +43,7 @@ import {
   themeVariables,
 } from "@weft/theme";
 import { type CSSProperties, useEffect, useId, useMemo, useRef, useState } from "react";
-import { navigationTokens } from "../../../lib/appearance";
+import { appearanceVariables } from "../../../lib/appearance";
 import { Avatar } from "../../../ui/avatar";
 import { Icon } from "../../../ui/icon";
 import { Logo } from "../../../ui/logo";
@@ -93,7 +93,7 @@ function Preview({
   passes: boolean;
   t: (key: string) => string;
 }) {
-  const style = { ...themeVariables(theme), ...navigationTokens(theme.accent) } as CSSProperties;
+  const style = appearanceVariables(theme) as CSSProperties;
   return (
     <div
       className="preview"

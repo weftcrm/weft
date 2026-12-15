@@ -234,6 +234,10 @@ test.describe("first owner in a real browser", () => {
     await page.getByRole("button", { name: "Esci" }).click();
     await expectAt(page, /\/sign-in$/);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Accedi");
+    const artwork = page.locator(".room--entry .weave");
+    await expect(artwork).toBeVisible();
+    await expect(artwork).toHaveAttribute("viewBox", "0 0 760 840");
+    await expect(artwork).toHaveCSS("background-color", "rgb(79, 91, 213)");
     await expectAccessible(page, "sign in");
     expect((await page.goto("/setup"))?.status()).toBe(404);
 
@@ -2672,8 +2676,16 @@ test.describe("appearance in a real browser", () => {
       await expectAccessible(page, "the theme editor, light");
 
       // The ready theme Caldo, previewed only on the editor's own element.
-      const rail = page.locator('[data-theme="preview"] .preview__side');
-      const savedInk = await rail.evaluate((node) => getComputedStyle(node).backgroundColor);
+      const previewRail = page.locator('[data-theme="preview"] .preview__side');
+      const savedInk = await previewRail.evaluate((node) => getComputedStyle(node).backgroundColor);
+      const liveRail = page.locator(".shell__header");
+      await expect(liveRail).toHaveCSS("background-color", savedInk);
+      const modeChoice = page.getByRole("group", { name: "Colori dell'anteprima" });
+      await modeChoice.getByText("Scuro", { exact: true }).click();
+      await expect(previewRail).not.toHaveCSS("background-color", savedInk);
+      await expect(liveRail).toHaveCSS("background-color", savedInk);
+      await modeChoice.getByText("Chiaro", { exact: true }).click();
+      await expect(previewRail).toHaveCSS("background-color", savedInk);
       await page.getByRole("button", { name: "Caldo" }).click();
       await expect(page.getByRole("button", { name: "Caldo" })).toHaveAttribute(
         "aria-pressed",
@@ -2681,10 +2693,13 @@ test.describe("appearance in a real browser", () => {
       );
       const preview = page.locator('[data-theme="preview"]');
       await expect(preview).toHaveAttribute("style", /--radius-base:\s*10px/);
-      await expect(rail).not.toHaveCSS("background-color", savedInk);
+      await expect(previewRail).not.toHaveCSS("background-color", savedInk);
+      await expect(previewRail.locator(".preview__nav--on")).toHaveCSS("border-radius", "10px");
+      await expect(previewRail).toHaveCSS("font-family", /Nunito/);
+      await expect(liveRail).toHaveCSS("background-color", savedInk);
       const compare = page.getByRole("button", { name: "Vedi tema salvato" });
       await compare.click();
-      await expect(rail).toHaveCSS("background-color", savedInk);
+      await expect(previewRail).toHaveCSS("background-color", savedInk);
       await expect(preview).toHaveAttribute("style", /--radius-base:\s*6px/);
       await page.keyboard.press("v");
       await expect(preview).toHaveAttribute("style", /--radius-base:\s*10px/);

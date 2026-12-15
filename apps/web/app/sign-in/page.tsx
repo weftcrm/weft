@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Sign in with email and password. There is no sign-up: people get an account
 // from the owner (S11), and the first owner from the install code (/setup).
-
 import type { Metadata } from "next";
 import Link from "next/link";
 import { requestLocale } from "../../i18n/request";
 import { translator } from "../../i18n/translate";
 import { FORGOT_PASSWORD_PATH } from "../../lib/access";
 import { errorKey, SIGN_IN_ERRORS } from "../../lib/forms";
-import { Icon } from "../../ui/icon";
 import { FormError, Input } from "../../ui/input";
 import { Room } from "../../ui/room";
 import { signIn } from "./actions";
@@ -51,7 +49,6 @@ export default async function SignInPage({
         />
         <button type="submit" className="button button--primary">
           {t("signIn.submit")}
-          <Icon name="arrow-right" />
         </button>
       </form>
       <p className="room__text">

@@ -2,7 +2,6 @@
 // The setup page: the holder of the install code creates the company's first
 // owner. It exists only until that happens; then, and whenever the company or
 // the database is not configured, it answers 404.
-
 import { isCompanySetUp } from "@weft/core";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
@@ -12,7 +11,6 @@ import { instanceCompanyId } from "../../lib/company";
 import { runtimePool } from "../../lib/database";
 import { errorKey, SETUP_ERRORS } from "../../lib/forms";
 import { PASSWORD_LENGTH } from "../../lib/password";
-import { Icon } from "../../ui/icon";
 import { FormError, Input } from "../../ui/input";
 import { Room } from "../../ui/room";
 import { setUpOwner } from "./actions";
@@ -64,7 +62,6 @@ export default async function SetupPage({
         />
         <button type="submit" className="button button--primary">
           {t("setup.submit")}
-          <Icon name="arrow-right" />
         </button>
       </form>
     </Room>

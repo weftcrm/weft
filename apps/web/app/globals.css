@@ -1639,7 +1639,7 @@ input[type="radio"] {
 .room--entry {
   display: grid;
   min-height: 100dvh;
-  grid-template-columns: minmax(0, 0.94fr) minmax(440px, 1.06fr);
+  grid-template-columns: minmax(0, 1fr) minmax(440px, 1fr);
   align-items: center;
   max-width: none;
 }
@@ -1656,48 +1656,36 @@ input[type="radio"] {
   align-self: start;
   position: sticky;
   top: 0;
-  background: var(--nav-ink);
-  color: var(--nav-mark);
+  background: var(--accent-default);
+  color: var(--accent-on);
 }
 .entry__body {
   justify-self: center;
-  width: min(400px, 100% - var(--space-12));
+  width: min(390px, 100% - var(--space-12));
   padding-block: var(--space-10);
 }
 .entry__brand {
   padding: 0;
-  margin-bottom: var(--space-8);
+  margin-bottom: var(--space-10);
 }
 .entry__brand .logo {
-  height: 34px;
+  height: 32px;
 }
 .entry__body .room__title {
-  font-size: calc(1.35 * var(--type-display-size));
+  font-size: calc(1.25 * var(--type-display-size));
   line-height: 1.2;
+  font-weight: var(--type-display-weight);
+  letter-spacing: -0.035em;
+}
+.entry__body .room__heading {
+  font-size: var(--type-title-size);
+  letter-spacing: var(--type-title-tracking);
+}
+.entry__body :is(.field__label, .button) {
+  font-weight: var(--type-body-strong-weight);
 }
 .entry__body .room__intro {
   margin-top: var(--space-2);
-  font-size: var(--type-title-size);
-  line-height: var(--type-title-line);
-}
-.entry__body .field__label {
-  font-size: var(--type-body-size);
-}
-.entry__body .room__text[role="status"] {
-  padding: var(--space-3);
-  border-radius: var(--radius-sm);
-  color: var(--success-text);
-  background: var(--success-soft);
-}
-.entry__body .room__text a {
-  font-weight: var(--weight-emphasis);
-}
-.entry__body .form__error + .room__text {
-  margin-top: var(--space-4);
-}
-.entry__body :is([autocomplete="one-time-code"], [name="code"]) {
-  font-family: var(--font-mono);
-  letter-spacing: 0.075em;
 }
 /* Reserve two fields, their labels, the password hint and the submit button
    while the browser reads the reset fragment. The server never sees it. */
@@ -1713,7 +1701,7 @@ input[type="radio"] {
 }
 .entry__body .button,
 .entry__body .field__input {
-  min-height: 44px;
+  min-height: 42px;
 }
 .entry__body .button {
   margin-top: var(--space-1);
@@ -1737,20 +1725,19 @@ input[type="radio"] {
   }
   .room--entry .weave {
     position: static;
-    height: clamp(80px, 16dvh, 145px);
+    height: clamp(72px, 18dvh, 156px);
   }
   .room--entry:has([name="confirm"], .entry__reset) .weave {
-    height: min(10dvh, 86px);
+    height: min(12dvh, 100px);
   }
   .entry__body:has(.entry__reset) .room__title {
     font-size: var(--type-display-size);
   }
   .entry__body {
-    width: min(400px, 100% - var(--space-10));
-    padding-block: var(--space-6);
+    padding-block: var(--space-8);
   }
   .entry__brand {
-    margin-bottom: var(--space-4);
+    margin-bottom: var(--space-6);
   }
 }
 
