@@ -13,7 +13,7 @@
 .record-menu__workspace a,
 .record-missing,
 .related-contacts li,
-.related-contacts h2 a,
+.related-contacts :where(h2) a,
 .contact-feed__title,
 .note-composer__tools,
 .note-composer__tools button,
@@ -25,7 +25,8 @@
 }
 .record-breadcrumb {
   padding: 0 var(--gutter);
-  min-height: 48px;
+  min-height: 46px;
+  background: var(--bg-chrome);
   border-bottom: 1px solid var(--line-default);
   color: var(--text-secondary);
 }
@@ -45,39 +46,39 @@
   text-decoration: none;
   color: inherit;
 }
-.record-breadcrumb > a:hover,
-.related-contacts a:hover,
-.contact-feed a:hover,
-.channel a:hover {
+:where(.record-breadcrumb) > a:hover,
+:where(.related-contacts) a:hover,
+:where(.contact-feed) a:hover,
+:where(.channel) a:hover {
   text-decoration: underline;
 }
 .record-breadcrumb > a .icon {
   display: none;
 }
 .room--record .room__header {
-  min-height: 92px;
-  padding-block: var(--space-5);
+  min-height: 94px;
+  padding-block: var(--space-4);
 }
-.room--record .room__header > .avatar {
-  width: 48px;
-  height: 48px;
-  font-size: var(--type-title-size);
+:where(.room--record) .room__header > .avatar {
+  width: 56px;
+  height: 56px;
+  font-size: var(--type-title-lg-size);
 }
 :where(.room--record) .avatar > .icon {
   width: 52%;
   height: 52%;
 }
 .room--record .room__title {
-  font-size: var(--type-title-lg-size);
-  line-height: var(--type-title-lg-line);
-  letter-spacing: var(--type-title-lg-tracking);
+  font-size: var(--type-display-size);
+  line-height: var(--type-display-line);
+  letter-spacing: var(--type-display-tracking);
 }
-.room--record .room__intro .icon {
+:where(.room--record) .room__intro .icon {
   margin-right: 4px;
   vertical-align: -2px;
 }
 .contact__actions {
-  gap: var(--space-4);
+  gap: var(--space-2);
   flex-wrap: wrap;
 }
 /* Note changes from light text on an accent to dark text on a light tile
@@ -112,7 +113,7 @@
 .record-menu button,
 .record-trigger,
 .record-dialog__close,
-.note-composer fieldset button,
+.note-composer :where(fieldset) button,
 .contact-feed__filters button {
   background: transparent;
   font: inherit;
@@ -136,8 +137,8 @@
   text-align: left;
 }
 .record-menu__workspace a:hover,
-.record-menu button:hover,
-.record-dialog__close:hover {
+:where(.record-menu) button:hover,
+.record-dialog__close:where(:hover) {
   background: var(--bg-subtle);
 }
 .record-menu kbd {
@@ -154,7 +155,7 @@
   color: var(--accent-text);
 }
 .record-dialog {
-  width: min(440px, 100vw - 32px);
+  width: min(480px, 100vw - 32px);
   max-height: calc(100dvh - 60px);
 }
 .record-dialog .dialog__body {
@@ -175,12 +176,17 @@
 }
 .record-dialog h2 {
   padding-right: var(--space-6);
+  font-size: var(--type-title-lg-size);
+  line-height: var(--type-title-lg-line);
+}
+.record-dialog :where(.field, .field__input) {
+  width: 100%;
 }
 .record-dialog .form--inline {
   align-items: end;
   margin-block: var(--space-4);
 }
-.record-dialog .form--inline .field {
+:where(.record-dialog) .form--inline .field {
   flex: 1;
 }
 .record-dialog .form--inline select {
@@ -220,9 +226,40 @@
     scroll-padding-top: var(--space-12);
   }
 }
-.record-panel:not(#panel-overview) {
-  max-width: 860px;
+.record-panel:where(:not(#panel-overview)) {
+  max-width: 880px;
   padding: var(--gutter);
+}
+:where(.record-panel:not(#panel-overview)) > .room__section > h2 {
+  font-size: var(--type-title-lg-size);
+  line-height: var(--type-title-lg-line);
+  margin-bottom: var(--space-5);
+}
+#activities > details,
+#relations .duplicates__item,
+#files form[encType] {
+  margin-top: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  background: var(--bg-chrome);
+  border-radius: var(--radius-md);
+}
+#activities > details > summary {
+  color: var(--accent-text);
+  font-weight: var(--weight-emphasis);
+}
+#activities > details[open] > summary {
+  color: var(--text-primary);
+}
+#files input::file-selector-button {
+  margin-right: var(--space-3);
+  padding: var(--space-1) var(--space-2);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font: inherit;
+  font-weight: var(--weight-emphasis);
+  border-radius: var(--radius-xs);
+  border: 0;
+  cursor: pointer;
 }
 .record-panel:focus-visible {
   outline-offset: -3px;
@@ -232,7 +269,7 @@
 }
 .contact {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(315px, 31.46%, 420px);
+  grid-template-columns: minmax(0, 1fr) clamp(330px, 34%, 420px);
   min-height: calc(100dvh - 180px);
 }
 .contact__work,
@@ -243,20 +280,21 @@
 .contact__work {
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
+  gap: var(--space-5);
 }
 .contact__facts {
   border-left: 1px solid var(--line-default);
+  background: var(--bg-chrome);
 }
-.contact__facts > .room__section + .room__section {
+.contact__facts > .room__section ~ .room__section {
   margin-top: var(--space-5);
   padding-top: var(--space-5);
   border-top: 1px solid var(--line-default);
 }
 .contact__facts .room__heading,
 #contact-plugins .room__heading {
-  font-size: var(--type-heading-size);
-  line-height: var(--type-heading-line);
+  font-size: var(--type-title-size);
+  line-height: var(--type-title-line);
   color: var(--text-primary);
 }
 .record-heading {
@@ -276,15 +314,11 @@
 }
 .record-heading h2 {
   margin: 0;
-  font-size: var(--type-label-size);
-  line-height: var(--type-label-line);
-  letter-spacing: var(--type-label-tracking);
-  font-weight: var(--type-label-weight);
-  text-transform: uppercase;
-}
-.contact__channels .record-heading h2 {
-  text-transform: none;
-  letter-spacing: normal;
+  font-size: var(--type-title-size);
+  line-height: var(--type-title-line);
+  letter-spacing: var(--type-title-tracking);
+  font-weight: var(--type-title-weight);
+  color: var(--text-primary);
 }
 .contact__facts .room__text {
   color: var(--text-secondary);
@@ -299,20 +333,42 @@
   gap: var(--space-4);
 }
 .upcoming .record-heading {
-  margin-bottom: var(--space-3);
+  margin-bottom: var(--space-2);
+}
+.upcoming ul {
+  gap: 0;
+  border-block: 1px solid var(--line-default);
 }
 .upcoming li {
   position: relative;
-  min-height: 52px;
+  min-height: 58px;
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  padding: 6px 12px;
-  border: 1px solid var(--line-default);
-  border-radius: var(--radius-md);
+  padding: var(--space-2) 0;
+}
+.upcoming :where(li) + li {
+  border-top: 1px solid var(--line-default);
+}
+.upcoming li > .icon {
+  width: 30px;
+  height: 30px;
+  padding: 7px;
+  border-radius: var(--radius-full);
+  background: var(--hue-blue-bg);
+  color: var(--hue-blue-text);
+}
+.upcoming [data-kind="meeting"] > .icon {
+  background: var(--hue-violet-bg);
+  color: var(--hue-violet-text);
+}
+.upcoming [data-kind="task"] > .icon {
+  background: var(--hue-teal-bg);
+  color: var(--hue-teal-text);
 }
 .upcoming__check {
   flex: none;
+  margin-inline: 7px;
   width: 16px;
   height: 16px;
   border: 1px solid var(--line-control);
@@ -328,7 +384,7 @@
 }
 .upcoming__title strong,
 .contact-feed__title {
-  font-weight: var(--type-body-strong-weight);
+  font-weight: var(--weight-emphasis);
 }
 .upcoming__due {
   grid-area: 1 / 2 / 3 / 3;
@@ -350,8 +406,8 @@
   color: var(--danger-text);
 }
 .upcoming .button {
-  gap: 8px;
-  color: var(--text-secondary);
+  gap: var(--space-2);
+  color: var(--accent-text);
 }
 .upcoming .button > span:nth-child(2) {
   display: none;
@@ -359,10 +415,10 @@
 .upcoming .button::before {
   content: "";
   position: absolute;
-  left: 6px;
+  left: 0;
   top: 50%;
   transform: translateY(-50%);
-  width: 28px;
+  width: 30px;
   height: 32px;
 }
 .upcoming li:has(button:is(:hover, :focus-visible)) .upcoming__check {
@@ -375,9 +431,10 @@
 }
 .note-composer {
   display: grid;
-  gap: var(--space-2);
-  padding: var(--space-3);
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
   border: 1px solid var(--line-control);
+  background: var(--bg-surface);
   border-radius: var(--radius-md);
 }
 .note-composer:focus-within {
@@ -419,32 +476,34 @@
   gap: 6px;
   flex-wrap: wrap;
 }
-.note-composer fieldset button,
+.note-composer :where(fieldset) button,
 .contact-feed__filters button {
   padding: 5px 8px;
   line-height: var(--type-small-line);
   border-radius: var(--radius-sm);
   gap: 6px;
 }
-.note-composer fieldset button {
-  background: var(--bg-subtle);
+.note-composer :where(fieldset) button {
+  background: transparent;
+  min-height: 30px;
 }
-.note-composer fieldset button[aria-pressed="true"] {
+.note-composer :where(fieldset) button[aria-pressed="true"] {
   color: var(--accent-text);
   background: var(--accent-soft);
 }
 .note-composer .submit {
-  min-height: 26px;
-  padding: 0;
-  color: inherit;
-  font-weight: var(--type-body-weight);
-  border: 0;
-  background: none;
+  min-height: 30px;
+  padding: var(--space-1) var(--space-2);
+  color: var(--accent-text);
+  font-weight: var(--weight-emphasis);
+  border: 1px solid var(--line-default);
+  background: var(--bg-surface);
 }
-.note-composer fieldset button:hover,
-.note-composer .submit:hover,
+.note-composer :where(fieldset) button:hover,
+.note-composer .submit:where(:hover),
 .contact-feed__filters button:hover {
   color: var(--accent-text);
+  background: var(--accent-soft);
 }
 .contact-feed__filters {
   background: var(--bg-subtle);
@@ -466,10 +525,20 @@
   margin-bottom: var(--space-4);
 }
 .contact-feed li {
+  position: relative;
   display: flex;
   align-items: start;
   gap: var(--space-3);
   min-width: 0;
+}
+.contact-feed li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: 14px;
+  top: 32px;
+  bottom: calc(var(--space-1) - var(--space-4));
+  width: 1px;
+  background: var(--line-default);
 }
 .contact-feed__icon {
   flex: none;
@@ -480,6 +549,14 @@
   border-radius: 50%;
   background: var(--bg-subtle);
   color: var(--text-secondary);
+}
+.contact-feed [data-kind="note"] .contact-feed__icon {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.contact-feed [data-kind="call"] .contact-feed__icon {
+  background: var(--hue-blue-bg);
+  color: var(--hue-blue-text);
 }
 .contact-feed__entry {
   display: flex;
@@ -498,6 +575,7 @@
   margin: 0;
   flex-basis: 100%;
   white-space: pre-line;
+  color: var(--text-primary);
   font-size: var(--type-body-size);
   line-height: var(--type-body-line);
 }
@@ -540,7 +618,7 @@
   gap: 10px;
   font-size: var(--type-body-size);
 }
-.contact__channels h2 button {
+.contact__channels :where(h2) button {
   display: none;
 }
 .contact__channels dd:has(.avatar) {
@@ -554,7 +632,7 @@
   font-size: 10px;
 }
 .contact__channels .contact__detail {
-  grid-template-columns: 34% minmax(0, 1fr);
+  grid-template-columns: 31% minmax(0, 1fr);
 }
 .contact__channels dt {
   font-size: var(--type-small-size);
@@ -595,6 +673,48 @@
 .contact__facts .form--inline {
   align-items: end;
 }
+.duplicates-jump {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--warning-soft);
+  color: var(--warning-text);
+  font-size: var(--type-small-size);
+  font-weight: var(--weight-emphasis);
+  text-decoration: none;
+}
+.duplicates-jump:hover {
+  text-decoration: underline;
+}
+.duplicates-jump .icon:last-child {
+  margin-left: auto;
+}
+#duplicates {
+  scroll-margin-block: var(--space-4);
+}
+#contact-duplicates,
+#duplicates .button {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+#duplicates .duplicates__item {
+  display: grid;
+  padding: var(--space-3);
+  background: var(--bg-surface);
+  border: 1px solid var(--line-default);
+  border-radius: var(--radius-md);
+}
+#duplicates :is(a, .button) {
+  font-weight: var(--weight-emphasis);
+}
+#duplicates .room__text {
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-line);
+}
 .notes {
   display: grid;
   gap: var(--space-4);
@@ -612,7 +732,8 @@
   grid-template-columns: auto minmax(0, 1fr);
   gap: var(--space-3);
   border: 0;
-  padding: 0;
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--line-default);
 }
 .notes__meta {
   margin: 0 0 4px;
@@ -739,6 +860,7 @@
     display: none;
   }
   .room--record:has(.record-menu) .record-breadcrumb {
+    background: var(--bg-surface);
     min-height: 52px;
     padding-right: 56px;
     border-bottom: 0;
@@ -758,7 +880,7 @@
     padding-block: 0;
     gap: 14px;
   }
-  .room--record .room__header > .avatar {
+  :where(.room--record) .room__header > .avatar {
     width: 56px;
     height: 56px;
     font-size: var(--type-title-lg-size);
@@ -775,7 +897,7 @@
     font-size: var(--type-small-size);
     line-height: var(--type-small-line);
   }
-  .room--record .room__intro .icon {
+  :where(.room--record) .room__intro .icon {
     display: none;
   }
   .contact__actions {
@@ -794,7 +916,11 @@
     border: 0;
     border-radius: var(--radius-md);
   }
-  .room--record .room__header .contact__actions > .button {
+  .contact__actions > .button--primary {
+    background: var(--accent-soft);
+    color: var(--accent-text);
+  }
+  :where(.room--record .room__header) .contact__actions > .button {
     gap: 6px;
   }
   .contact__actions > .button:hover {
@@ -850,7 +976,7 @@
   .contact__facts {
     display: contents;
   }
-  .contact__facts > .room__section + .room__section {
+  .contact__facts > .room__section ~ .room__section {
     margin: 0;
     padding-top: var(--space-4);
   }
@@ -862,8 +988,15 @@
   .upcoming {
     order: -2;
   }
+  .duplicates-jump {
+    order: -1;
+    margin-top: calc(-1 * var(--space-2));
+  }
+  .note-composer {
+    padding: var(--space-3);
+  }
   .upcoming ul {
-    gap: var(--space-2);
+    border-top: 0;
   }
   .upcoming li {
     gap: 12px;
@@ -873,7 +1006,7 @@
   .upcoming .record-heading {
     margin-bottom: 8px;
   }
-  .upcoming:has(ul) .record-heading {
+  .upcoming:where(:has(ul)) .record-heading {
     position: absolute;
     clip-path: inset(50%);
     width: 1px;
@@ -948,7 +1081,7 @@
   .contact__channels h2 > span {
     display: none;
   }
-  .contact__channels h2 button {
+  .contact__channels :where(h2) button {
     display: flex;
     gap: 6px;
     align-items: center;
@@ -993,7 +1126,7 @@
   .note-composer__tools fieldset {
     gap: 4px;
   }
-  .note-composer fieldset button {
+  .note-composer :where(fieldset) button {
     padding-inline: 6px;
   }
 }

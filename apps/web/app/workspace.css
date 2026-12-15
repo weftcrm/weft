@@ -553,7 +553,8 @@
   background: var(--bg-surface);
 }
 .peek {
-  width: min(440px, calc(100vw - 32px));
+  width: min(456px, calc(100vw - 32px));
+  margin: auto var(--space-6) auto auto;
   max-height: calc(100dvh - 40px);
   overflow-wrap: anywhere;
 }
@@ -566,10 +567,12 @@
 .peek__tools {
   padding: var(--space-3) var(--space-4);
   border-bottom: 1px solid var(--line-default);
+  background: var(--bg-chrome);
 }
 .peek__tools .button {
-  padding: 0;
-  width: 32px;
+  min-width: 32px;
+  gap: var(--space-1);
+  padding: var(--space-1);
   min-height: 32px;
 }
 .peek__count {
@@ -591,38 +594,60 @@
   flex: 1 1 124px;
 }
 .peek__name .avatar {
-  width: 48px;
-  height: 48px;
+  width: 52px;
+  height: 52px;
   font-size: var(--type-title-size);
+}
+.peek .dialog__title {
+  font-size: var(--type-title-lg-size);
+  line-height: var(--type-title-lg-line);
 }
 .peek__name > div > span {
   color: var(--text-secondary);
   font-size: var(--type-small-size);
 }
 .peek__body .contact__details {
-  gap: var(--space-3);
+  gap: 0;
   font-size: var(--type-body-size);
 }
 .peek__body .contact__detail {
   grid-template-columns: 30% minmax(0, 1fr);
-  align-items: baseline;
+  align-items: center;
+  border-top: 1px solid var(--line-default);
+  padding-block: var(--space-3);
 }
 .peek__body dd a {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
   min-height: 24px;
+  text-decoration: none;
+}
+:where(.peek__body dd) a:hover {
+  text-decoration: underline;
 }
 .peek__body .button {
-  justify-self: end;
+  justify-self: stretch;
+  min-height: 42px;
 }
 @media (max-width: 640px) {
+  .peek {
+    width: calc(100vw - var(--space-4));
+    margin: auto auto calc(var(--space-2) + env(safe-area-inset-bottom));
+  }
   .peek__body {
     padding: var(--space-4);
+    gap: var(--space-4);
   }
   .peek__tools {
     padding: var(--space-2) var(--space-3);
   }
-  .peek__body .button {
-    justify-self: stretch;
+  .peek__tools .keys {
+    display: none;
+  }
+  .peek__tools .button {
+    min-height: 40px;
+    min-width: 40px;
   }
 }
 @media (scripting: none) {
@@ -631,17 +656,45 @@
   }
 }
 .room--compose {
-  max-width: 760px;
+  max-width: 740px;
+}
+.room--compose .room__section {
+  padding: 0;
+  border: 0;
 }
 .room--compose .form {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-6);
   justify-items: stretch;
+}
+.room--compose fieldset {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: start;
+  gap: var(--space-4) var(--space-5);
+  margin: 0;
+  padding: var(--space-4) 0 0;
+  border: 0;
+  border-top: 1px solid var(--line-default);
+}
+.room--compose legend,
+.duplicates__title,
+.duplicates a {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.room--compose legend {
+  padding: 0 var(--space-3) 0 0;
+  font-size: var(--type-title-size);
+  font-weight: var(--type-title-weight);
+}
+.room--compose legend .icon {
+  color: var(--accent-text);
 }
 .room--compose .field {
   min-width: 0;
 }
-.room--compose :is(.duplicates, .form__error, .field:has([name="address"]), button[type="submit"]) {
+.room--compose .field:has([name="address"]) {
   grid-column: 1 / -1;
 }
 .room--compose button[type="submit"] {
@@ -705,8 +758,11 @@
     font-size: var(--type-heading-size);
     line-height: var(--type-heading-line);
   }
-  .room--compose .form {
+  .room--compose fieldset {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .room--compose button[type="submit"] {
+    justify-self: stretch;
   }
   .room__header .keys {
     display: none;

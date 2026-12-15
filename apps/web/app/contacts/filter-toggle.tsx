@@ -77,7 +77,7 @@ export function FilterToggle({
         onClick={() => setOpen(!open)}
         {...command("filter", label, "F")}
       >
-        <Icon name="plus" size={15} />
+        <Icon name="filter" size={15} />
         {title}
         <span className="keys" aria-hidden="true">
           <kbd>F</kbd>
