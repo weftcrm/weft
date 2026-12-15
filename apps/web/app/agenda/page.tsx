@@ -4,7 +4,7 @@ import type { Metadata } from "next";
 import { requestLocale, requestTranslator } from "../../i18n/request";
 import { translator } from "../../i18n/translate";
 import { ActivityList } from "../../ui/activity-list";
-import { DayField, DayScale, dayTitle, Week } from "../../ui/day";
+import { DayField, DayPlan, dayTitle, Month, Week } from "../../ui/day";
 import { Icon } from "../../ui/icon";
 import { command } from "../../ui/page-commands";
 import { Room } from "../../ui/room";
@@ -34,7 +34,7 @@ export default async function AgendaPage({
     <Room
       variant="agenda"
       title={t("agenda.title")}
-      intro={t("agenda.intro")}
+      intro={agenda ? dayTitle(agenda.day, locale) : t("agenda.intro")}
       actions={
         agenda ? (
           <nav aria-label={t("agenda.days")} className="pager">
@@ -70,7 +70,7 @@ export default async function AgendaPage({
       ) : (
         <div className="agenda">
           <div className="agenda__dates">
-            <h2 className="room__heading">{dayTitle(agenda.day, locale)}</h2>
+            <Month day={agenda.day} locale={locale} t={t} />
             <Week day={agenda.day} t={t} locale={locale} />
             <form
               className="form form--inline"
@@ -86,13 +86,11 @@ export default async function AgendaPage({
           </div>
           <section aria-labelledby="day-list">
             <h2 className="room__heading" id="day-list">
+              <Icon name="tickbox" size={19} />
               {t("agenda.list")}
             </h2>
             {agenda.rows.length ? (
-              <>
-                <DayScale rows={agenda.rows} />
-                <ActivityList rows={agenda.rows} t={t} locale={locale} agenda />
-              </>
+              <DayPlan rows={agenda.rows} t={t} locale={locale} />
             ) : (
               <div className="empty">
                 <Icon name="calendar" size={28} />

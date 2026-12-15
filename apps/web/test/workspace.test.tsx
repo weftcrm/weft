@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { translator } from "../i18n/translate";
 import { ActivityList } from "../ui/activity-list";
-import { DayField, DayScale, Week, weekOf } from "../ui/day";
+import { adjacentMonth, DayField, DayPlan, DayScale, Month, Week, weekOf } from "../ui/day";
 import { AddContact, Directory } from "../ui/directory";
 
 const t = translator("en");
@@ -52,21 +52,52 @@ describe("a civil week", () => {
   });
 });
 
+describe("the agenda month", () => {
+  it("keeps the selected day where possible, including leap years, without leaking out of range", () => {
+    expect(adjacentMonth("2024-01-31", 1)).toBe("2024-02-29");
+    expect(adjacentMonth("2025-03-31", -1)).toBe("2025-02-28");
+    expect(adjacentMonth("2026-12-15", 1)).toBe("2027-01-15");
+    expect(adjacentMonth("1900-01-01", -1)).toBeNull();
+    expect(adjacentMonth("9998-12-31", 1)).toBeNull();
+  });
+  it("links every day without JavaScript and marks exactly one date", () => {
+    const html = renderToStaticMarkup(<Month day="2024-02-29" locale="en" t={t} />);
+    expect(html.match(/href="\/agenda\?day=2024-02-/g)).toHaveLength(29);
+    expect(html.match(/aria-current="date"/g)).toHaveLength(1);
+    expect(html).toContain('February 29, 2024" aria-current="date"');
+    expect(html).not.toContain('tabindex="-1"');
+  });
+});
+
 it("keeps local time, instant and zone distinct on the time scale and both timelines", () => {
-  const rows: Activity[] = [
-    {
-      id: "activity",
-      contactId: "contact",
-      contactName: null,
-      assigneeName: null,
-      kind: "task",
-      title: "Check the draft",
-      completed: true,
-      localTime: "2030-07-07T12:00",
-      startsAt: "2030-07-07T10:00:00Z",
-      timeZone: "Europe/Rome",
-    },
-  ];
+  const entry: Activity = {
+    id: "activity",
+    contactId: "contact",
+    contactName: null,
+    assigneeName: null,
+    kind: "task",
+    title: "Check the draft",
+    completed: true,
+    localTime: "2030-07-07T12:00",
+    startsAt: "2030-07-07T10:00:00Z",
+    timeZone: "Europe/Rome",
+  };
+  const rows = [entry];
+  const plan = (items: Activity[]) =>
+    renderToStaticMarkup(<DayPlan rows={items} t={t} locale="en" />);
+  expect(plan(rows)).toContain('class="day-zone"');
+  const shared = plan([entry, { ...entry, id: "second" }]);
+  expect(shared.match(/Europe\/Rome/g)).toHaveLength(1);
+  const zoneId = /class="day-zone" id="([^"]+)"/.exec(shared)?.[1];
+  expect(zoneId).toBeDefined();
+  expect(shared).toContain(`aria-describedby="${zoneId}"`);
+  expect(shared.slice(shared.indexOf("<ul"))).not.toContain("Europe/Rome");
+  const other = { ...entry, id: "another", timeZone: "Europe/London" };
+  const mixed = plan([...rows, other]);
+  expect(mixed).not.toContain('class="day-zone"');
+  expect(mixed).not.toContain("aria-describedby");
+  expect(mixed).toContain("Europe/Rome");
+  expect(mixed).toContain("Europe/London");
   expect(renderToStaticMarkup(<DayScale rows={rows} />)).toContain("left:50%");
   for (const agenda of [true, false]) {
     const html = renderToStaticMarkup(

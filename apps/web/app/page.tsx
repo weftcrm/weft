@@ -3,12 +3,11 @@ import { requestLocale } from "../i18n/request";
 import { translator } from "../i18n/translate";
 import { APPEARANCE_PATH } from "../lib/appearance";
 import { logEvent } from "../lib/log";
-import { ActivityList } from "../ui/activity-list";
-import { DayScale, dayTitle, Week } from "../ui/day";
+import { DayPlan, dayTitle, Week } from "../ui/day";
 import { AddContact, Directory } from "../ui/directory";
 import { Icon } from "../ui/icon";
+import { Loom, Stitch } from "../ui/loom";
 import { Room } from "../ui/room";
-import { Weave } from "../ui/weave";
 import { readRequestAppearance } from "./appearance/read";
 import { readAgendaFor, readListFor, viewer } from "./contacts/read";
 
@@ -23,12 +22,22 @@ export default async function HomePage() {
   const person = await viewer();
   if (!person) {
     return (
-      <Room variant="home" title={t("home.title")} intro={t("home.intro")}>
-        <a className="button button--primary" href="/sign-in">
+      <Room
+        variant="home"
+        title={t("home.title")}
+        intro={t("home.intro")}
+        before={
+          <div className="eyebrow welcome__label">
+            <Stitch index={0} />
+            {t("home.product")}
+          </div>
+        }
+      >
+        <a className="button button--primary button--entry" href="/sign-in">
           {t("signIn.submit")}
-          <Icon name="arrow-right" />
+          <Icon name="arrow-right" size={18} />
         </a>
-        <Weave />
+        <Loom variant="welcome" label={t("home.weave")} />
       </Room>
     );
   }
@@ -50,7 +59,7 @@ export default async function HomePage() {
     >
       {starting ? (
         <section className="start">
-          <div>
+          <div className="start__copy">
             <h2 className="room__heading">{t(needsSite ? "home.start" : "home.contact")}</h2>
             <p>{t(needsSite ? "home.start.hint" : "home.contact.hint")}</p>
             <div className="start__links">
@@ -64,13 +73,14 @@ export default async function HomePage() {
               </a>
             </div>
           </div>
-          <Weave />
+          <Loom variant="small" />
         </section>
       ) : null}
       <div className="desk">
         <section aria-labelledby="desk-today">
           <div className="desk__heading">
             <h2 className="room__heading" id="desk-today">
+              <Icon name="tickbox" size={19} />
               {t("agenda.list")}
             </h2>
             <a href="/agenda">
@@ -85,10 +95,12 @@ export default async function HomePage() {
               <Week day={agenda.day} locale={locale} t={t} />
               {agenda.rows.length ? (
                 <>
-                  <DayScale rows={agenda.rows} />
-                  <ActivityList rows={agenda.rows.slice(0, 6)} t={t} locale={locale} agenda />
+                  <DayPlan rows={agenda.rows} t={t} locale={locale} limit={6} />
                   {agenda.next || agenda.rows.length > 6 ? (
-                    <a href="/agenda">{t("activities.more")}</a>
+                    <a className="day-more" href="/agenda">
+                      {t("activities.more")}
+                      <Icon name="arrow-right" size={15} />
+                    </a>
                   ) : null}
                 </>
               ) : (
@@ -104,6 +116,7 @@ export default async function HomePage() {
         <section aria-labelledby="desk-directory">
           <div className="desk__heading">
             <h2 className="room__heading" id="desk-directory">
+              <Icon name="users" size={19} />
               {t("nav.contacts")}
             </h2>
             <a href="/contacts">
