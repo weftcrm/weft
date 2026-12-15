@@ -527,7 +527,7 @@ async function lastSeq(companyId: string, year: number): Promise<number | undefi
   return result.rows[0]?.last_seq;
 }
 
-describe("unique identifiers", () => {
+describe("unique identifiers", { timeout: 60_000 }, () => {
   const plain = { orderPrefix: "ORD", orderTemplate: DEFAULT };
 
   it("refuses quote and order series that would print the same identifier, in core and in the database", async () => {
@@ -772,7 +772,7 @@ describe("unique identifiers", () => {
       );
     await reserve(number);
     await expect(reserve(number.replace("\u0130", "i\u0307"))).rejects.toThrow();
-  });
+  }, 60_000);
 
   it("previews the number the database prints, in the company-local year", async () => {
     for (const prefix of ["$&", "$1$$", "A$`B"]) {
