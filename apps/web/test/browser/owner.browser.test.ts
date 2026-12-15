@@ -4734,7 +4734,6 @@ test("Giulia drafts a quote for Anna with two chairs while Sales is on", async (
         await expect(terms).toHaveValue(
           "Validità dell'offerta: 30 giorni.\nConsegna in 4 settimane.",
         );
-        await expectVisibleFocus(admin, "print-settings");
         await quoteShot(admin, "print-settings-light", "light", false);
         await quoteShot(admin, "print-settings-dark", "dark", false);
         await quoteShot(admin, "print-settings-phone", "light", true);
@@ -4759,6 +4758,8 @@ test("Giulia drafts a quote for Anna with two chairs while Sales is on", async (
           "Validità dell'offerta: 30 giorni.\nConsegna in 4 settimane.",
         );
         await expect(details).toHaveValue("Via Esempio 1, 20100 Milano\nP. IVA 00000000000");
+        // A save stays on the page, so the keyboard check runs on this fresh load.
+        await expectVisibleFocus(admin, "print-settings");
       } finally {
         await owner.close();
       }

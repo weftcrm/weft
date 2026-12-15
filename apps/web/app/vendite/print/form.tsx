@@ -48,8 +48,7 @@ export function PrintSettingsForm({
     <form className="form" action={send}>
       {problem ? (
         <p className="form__error" role="status" data-print-settings-problem={problem}>
-          {texts.problems[problem].replace("{characters}", state.characters ?? "")}{" "}
-          {texts.notSaved}
+          {texts.problems[problem].replace("{characters}", state.characters ?? "")} {texts.notSaved}
         </p>
       ) : state.saved ? (
         <p className="form__notice" role="status" data-print-settings-saved="">
