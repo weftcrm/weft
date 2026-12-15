@@ -754,3 +754,17 @@ A price list and a price can be saved before a regime is ready. Only the line pr
 **2026-12-15.** [Migration 0043](../packages/core/migrations/0043_quotes.sql) binds each line kind to its first provider and publisher. The enabled provider must still declare the kind at the registered capability version. This prevents a reused plugin ID from taking over old lines. Unavailable kinds still display their stored text.
 
 Only enabled Vendite with `sales.quotes` opens quote writes in PostgreSQL. Other providers can add kinds. [Quote operations](../packages/core/src/quotes.ts) check the live barrier before dispatch and [actions](../packages/core/src/quote-actions.ts) check again inside the call so direct calls and history undo obey the same rule. Until S41, contact merge and its undo still move quotes with deals while Sales is off.
+
+## S36 quote money
+
+**2026-12-15.** [Migration 0044](../packages/core/migrations/0044_quote_money.sql) stores amounts as integer euro cents. Tax rates and discounts use basis points. This keeps fractional percentages exact without floating-point arithmetic. Multiply the unit price by quantity first. After each discount, round the remaining amount half up to the nearest cent. For example, 10% off €0.05 leaves €0.045, which rounds to €0.05. Rounding the discount first would leave €0.04.
+
+A new draft needs a ready tax pack. It saves the regime, pack ID and version, currency, rounding, discount rule and document percentage. Both the price preview and the draft use the company’s local date. The draft keeps the categories and rates in force when it was created. Each priced line takes the current unit price and VAT mode from its list and the rate from the draft. It saves those values, the category, line discount, net, VAT and gross. A list change affects the next line. A pack change affects the next draft. Older drafts stay unpriced because their original prices and rates are unknown.
+
+The line discount runs first in all three modes. For VAT-inclusive prices, round the net and take VAT as the difference. For VAT-exclusive prices, round VAT and add it to the net. Text lines contribute nothing.
+
+- `none` allows only line discounts.
+- `before_tax` (default) applies the document percentage to each discounted line before calculating VAT.
+- `after_tax` applies the document percentage once to the gross total. [Quote totals](../packages/core/src/quotes.ts) subtract the rounded amount due from the gross total to find the discount. Each VAT rate gets a share proportional to its gross amount. Allocate whole cents first, then give spare cents to the largest fractional remainders, breaking ties in favour of the lower rate. Recalculate net and VAT from each rate’s discounted gross. This preserves the exact amount due regardless of line order.
+
+Migration 0044 changes the [function grants](../packages/core/src/grants.ts) for `weft_business`. The role can call the new versions of `quote_create` and `quote_line_add`, which accept discounts and, for lines, a tax category. The old entry points become internal so writes cannot bypass the new checks and receipts. The role also gains `quote_document_for`, `quote_rule` and `quote_rule_change`. `quote_document_for` reads lines and amounts in one statement so totals still match the displayed lines during concurrent removals. The old app would reject the new grants on connection, so stop it before migrating.
