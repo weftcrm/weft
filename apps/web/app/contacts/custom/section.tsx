@@ -37,7 +37,7 @@ export function CustomFieldSettings({
       <h2 className="room__heading" id="contact-custom-settings-heading">
         {t("custom.settings.heading")}
       </h2>
-      <p>{t("custom.settings.hint")}</p>
+      <p className="room__text">{t("custom.settings.hint")}</p>
       {view.privateKeys.length > 0 ? (
         <p>{t("custom.privateKeys", { keys: view.privateKeys.join(", ") })}</p>
       ) : null}
@@ -52,9 +52,9 @@ export function CustomFieldSettings({
           sizeText={t("records.byteCount", { max: view.limits.schemaBytes })}
           unavailableText={t("records.byteCountUnavailable", { max: view.limits.schemaBytes })}
         />
-        <label>
-          {t("custom.access")}
-          <select name="access">
+        <label className="field">
+          <span className="field__label">{t("custom.access")}</span>
+          <select className="field__input" name="access">
             <option value="team">{t("custom.team")}</option>
             <option value="owner">{t("custom.owner")}</option>
           </select>
@@ -87,7 +87,7 @@ export function ContactIndexSettings({
       <h2 className="room__heading" id="contact-index-heading">
         {t("custom.index.heading")}
       </h2>
-      <p>{t("custom.index.hint", view.indexLimits)}</p>
+      <p className="room__text">{t("custom.index.hint", view.indexLimits)}</p>
       {message === undefined ? null : (
         <p role={message === "requested" ? "status" : "alert"}>
           {t(`custom.index.answer.${message}`)}
@@ -110,11 +110,17 @@ export function ContactIndexSettings({
             )}
             {field.reason === null ? null : <p>{t(`custom.index.reason.${field.reason}`)}</p>}
             {field.state === "queued" || field.state === "building" ? null : (
-              <form className="form" action={requestContactIndexAction}>
+              <form className="form form--inline" action={requestContactIndexAction}>
                 <input type="hidden" name="field" value={field.id} />
-                <label>
-                  {t("custom.index.modeLabel", { field: field.label })}
-                  <select name="mode" defaultValue={field.active ?? "search"}>
+                <label className="field">
+                  <span className="field__label">
+                    {t("custom.index.modeLabel", { field: field.label })}
+                  </span>
+                  <select
+                    className="field__input"
+                    name="mode"
+                    defaultValue={field.active ?? "search"}
+                  >
                     <option value="search">{t("custom.index.mode.search")}</option>
                     <option value="unique">{t("custom.index.mode.unique")}</option>
                   </select>

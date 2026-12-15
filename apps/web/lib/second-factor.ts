@@ -24,6 +24,7 @@ import { ENROLMENT_VALID_MINUTES } from "@weft/core";
 import { isAPIError } from "better-auth/api";
 import { type NextRequest, NextResponse } from "next/server";
 import { translator } from "../i18n/translate";
+import { STANDALONE_BRAND, STANDALONE_STYLE } from "../ui/standalone";
 import { ENROLMENT_PATH, SIGN_IN_PATH, sameOrigin } from "./access";
 import { authSettings, type StepForm, type StepReply } from "./auth";
 import { afterSignIn, DESTINATION_COOKIE } from "./destination";
@@ -72,19 +73,11 @@ export function recoveryCodesPage(
   const t = translator(locale);
   const title = t("twoFactor.codes.title");
   const items = codes.map((code) => `<li>${escapeHtml(code)}</li>`).join("");
-  const style =
-    "body{font-family:system-ui,sans-serif;margin:0;padding:2rem 1rem;line-height:1.5}" +
-    "main{max-width:40rem;margin:0 auto}" +
-    "ul{display:grid;grid-template-columns:repeat(auto-fill,minmax(12rem,1fr));gap:.5rem;" +
-    "padding:1rem;list-style:none;font-family:ui-monospace,Menlo,Consolas,monospace;" +
-    "border:1px solid #ccc;border-radius:.5rem}" +
-    "a{display:inline-block;padding:.5rem 1rem;border-radius:.5rem;background:#1f4b99;color:#fff;" +
-    "text-decoration:none}";
   const html =
     `<!doctype html><html lang="${locale}"><head><meta charset="utf-8">` +
     `<meta name="viewport" content="width=device-width, initial-scale=1">` +
     `<meta name="robots" content="noindex"><title>${escapeHtml(title)} · Weft</title>` +
-    `<style>${style}</style></head><body><main><h1>${escapeHtml(title)}</h1>` +
+    `<style>${STANDALONE_STYLE}</style></head><body><main>${STANDALONE_BRAND}<h1>${escapeHtml(title)}</h1>` +
     `<p>${escapeHtml(t("twoFactor.codes.text"))}</p>` +
     `<ul data-secret="recovery-codes">${items}</ul>` +
     `<p>${escapeHtml(t("twoFactor.codes.warning"))}</p>` +

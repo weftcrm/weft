@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { ReactNode } from "react";
 import { Logo } from "./logo";
-import { Weave } from "./weave";
+import { EntryWeave } from "./weave";
 
 /** One section of the app: a title, a short line about it, then its content. */
 export function Room({
@@ -39,7 +39,7 @@ export function Room({
   const entry = variant === "entry";
   return (
     <main className={variant ? `room room--${variant}` : "room"}>
-      {entry ? <Weave /> : null}
+      {entry ? <EntryWeave /> : null}
       <div className={entry ? "entry__body" : "room__body"}>
         {entry ? (
           <a href="/" className="entry__brand">

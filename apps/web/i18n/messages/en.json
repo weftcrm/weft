@@ -475,6 +475,8 @@
   "settings.team.sites.none": "No site yet.",
   "settings.team.site.name": "Name of the new site",
   "settings.team.site.add": "Add the site",
+  "settings.team.filter": "Search the team",
+  "settings.team.noMatches": "No results",
   "settings.team.people": "People",
   "settings.team.people.none": "You see no one.",
   "settings.team.roles": "Roles",

@@ -10,6 +10,7 @@
 import type { NotificationEntry } from "@weft/core";
 import type { Translate } from "../../i18n/translate";
 import { Avatar } from "../../ui/avatar";
+import { Icon } from "../../ui/icon";
 import { markReadAction, openAction } from "./actions";
 
 /** What a row shows, and the name its actions get from it. */
@@ -88,24 +89,26 @@ export function NotificationItem({
     <li className={entry.read ? "notification" : "notification notification--unread"}>
       <Avatar name={entry.actorName} />
       <div>
-        {entry.read ? null : <span className="notification__new">{t("notifications.new")}</span>}
-        <p className="notification__text">{text}</p>
-        <p className="notification__contact">{contact}</p>
         <p className="notification__meta">
+          {entry.read ? null : <span className="notification__new">{t("notifications.new")}</span>}
           <time dateTime={entry.createdAt}>{time}</time>
         </p>
+        <p className="notification__text">{text}</p>
+        <p className="notification__contact">{contact}</p>
         <div className="form form--inline">
           <form action={openAction}>
             <input type="hidden" name="id" value={entry.id} />
             <button className="button button--primary" type="submit" data-row="">
               {t("notifications.open")}
               {named}
+              <Icon name="arrow-right" size={15} />
             </button>
           </form>
           {!markRead || entry.read ? null : (
             <form action={markReadAction}>
               <input type="hidden" name="id" value={entry.id} />
               <button className="button" type="submit">
+                <Icon name="check" size={15} />
                 {t("notifications.markRead")}
                 {named}
               </button>

@@ -475,6 +475,8 @@
   "settings.team.sites.none": "Ancora nessuna sede.",
   "settings.team.site.name": "Nome della nuova sede",
   "settings.team.site.add": "Aggiungi la sede",
+  "settings.team.filter": "Cerca nella squadra",
+  "settings.team.noMatches": "Nessun risultato",
   "settings.team.people": "Persone",
   "settings.team.people.none": "Non vedi nessuno.",
   "settings.team.roles": "Ruoli",

@@ -43,6 +43,7 @@ import {
   themeVariables,
 } from "@weft/theme";
 import { type CSSProperties, useEffect, useId, useMemo, useRef, useState } from "react";
+import { navigationTokens } from "../../../lib/appearance";
 import { Avatar } from "../../../ui/avatar";
 import { Icon } from "../../../ui/icon";
 import { Logo } from "../../../ui/logo";
@@ -92,7 +93,7 @@ function Preview({
   passes: boolean;
   t: (key: string) => string;
 }) {
-  const style = themeVariables(theme) as CSSProperties;
+  const style = { ...themeVariables(theme), ...navigationTokens(theme.accent) } as CSSProperties;
   return (
     <div
       className="preview"
@@ -107,7 +108,7 @@ function Preview({
           <Logo className="logo" />
           <span className="preview__nav">
             <Icon name="home" size={15} />
-            {t("nav.home")}
+            <span>{t("nav.home")}</span>
           </span>
           {PREVIEW_SCREENS.map((item) => (
             <span
@@ -115,12 +116,12 @@ function Preview({
               className={screen === item ? "preview__nav preview__nav--on" : "preview__nav"}
             >
               <Icon name={item === "contacts" ? "users" : "calendar"} size={15} />
-              {t(`nav.${item}`)}
+              <span>{t(`nav.${item}`)}</span>
             </span>
           ))}
           <span className="preview__nav">
             <Icon name="sliders" size={15} />
-            {t("nav.settings")}
+            <span>{t("nav.settings")}</span>
           </span>
         </div>
         <div className="preview__main">
@@ -306,7 +307,7 @@ export function ThemeEditor({
 
   return (
     <div className="theme">
-      <div className="theme__panel" id="theme-controls">
+      <div className="theme__panel" id="theme-controls" tabIndex={-1}>
         <details className="theme__section" open>
           <summary>
             {t("appearance.presets")}
@@ -330,7 +331,8 @@ export function ThemeEditor({
                   aria-hidden="true"
                   style={themeVariables(PRESETS[key]) as CSSProperties}
                 >
-                  Aa
+                  <span>Aa</span>
+                  <span className="theme__lines" />
                 </span>
                 {t(`appearance.preset.${key}`)}
               </button>
@@ -344,6 +346,7 @@ export function ThemeEditor({
           onToggle={(event) => setColourOpen(event.currentTarget.open)}
         >
           <summary>
+            <Icon name="palette" size={16} />
             {t("appearance.colour")}
             {dot(changes.includes("accent"))}
             <span className="theme__value">
@@ -460,6 +463,7 @@ export function ThemeEditor({
 
         <details className="theme__section">
           <summary>
+            <Icon name="type" size={16} />
             {t("appearance.font")}
             {dot(changes.includes("font"))}
             <span className="theme__value">{FONT_NAMES[draft.font]}</span>
@@ -485,6 +489,7 @@ export function ThemeEditor({
 
         <details className="theme__section">
           <summary>
+            <Icon name="size" size={16} />
             {t("appearance.size")}
             {dot(changes.includes("size"))}
             <span className="theme__value">{sizeValue(t, draft.size)}</span>
@@ -506,6 +511,7 @@ export function ThemeEditor({
 
         <details className="theme__section">
           <summary>
+            <Icon name="radius" size={16} />
             {t("appearance.radius")}
             {dot(changes.includes("radius"))}
             <span className="theme__value">
@@ -573,7 +579,12 @@ export function ThemeEditor({
           </a>
         </div>
       </div>
-      <section className="theme__preview" id="theme-preview" aria-labelledby={`${id}-preview`}>
+      <section
+        className="theme__preview"
+        id="theme-preview"
+        tabIndex={-1}
+        aria-labelledby={`${id}-preview`}
+      >
         <div className="preview__head">
           <h2 className="room__heading" id={`${id}-preview`}>
             {t("appearance.preview")}
@@ -666,11 +677,17 @@ export function ThemeEditor({
           <ul className="theme__changes">
             {changes.map((setting) => (
               <li key={setting}>
-                {settingName[setting]}: {before[setting]} → {after[setting]}
+                <span>{settingName[setting]}: </span>
+                <span>
+                  {before[setting]} → <strong>{after[setting]}</strong>
+                </span>
               </li>
             ))}
           </ul>
-          <p>{t("appearance.confirm.check")}</p>
+          <p className="theme__pass">
+            <Icon name="check-circle" />
+            {t("appearance.confirm.check")}
+          </p>
           <p>{t("appearance.confirm.who")}</p>
           <input type="hidden" name="revision" value={revision ?? ""} />
           <input type="hidden" name="accent" value={draft.accent} />
