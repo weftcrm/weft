@@ -19,13 +19,13 @@ The board shows one column for each first-level stage. Drag a deal to another co
 
 ## Who can see a deal
 
-Seeing a deal needs a deal read grant as well as access to the contact. Warehouse can see contacts and still has no deals. A deal follows the contact it belongs to. At Bottega Esempio, Giulia works in sales at Milano and Luca works in sales at Torino. Giulia's deals on Anna Bianchi stay in Milano. Luca does not see them. A site manager sees the deals of their sites. Read only can read those deals and cannot change them. Warehouse has no deals. Only the owner edits the stages.
+A deal is listed when a deal read grant covers its title. The grant uses the site and the assignee of the contact the deal belongs to, not those of an absorbed contact. Warehouse can see contacts and still has no deals. At Bottega Esempio, Giulia works in sales at Milano and Luca works in sales at Torino. Giulia's deals on Anna Bianchi stay in Milano. Luca does not see them. A site manager sees the deals of their sites. Read only can read those deals and cannot change them. Warehouse has no deals. Only the owner edits the stages.
 
 ## Winning
 
 The deal-move action runs the customer action in the same transaction, when the destination is won and the contact is not a customer already. The deal row still does not write the contact. Undoing the move puts the deal back on the previous stage and does not change the contact back. A second won deal does not change the status again. Undo the contact's status on the contact's history.
 
-Merging two contacts moves the absorbed contact's deals to the one that stays. Undoing that merge puts those deals back. Only a deal the merge moved blocks that undo, and only when that deal changed afterwards. The merge stays, the same as a note or an activity that changed after it.
+Merging two contacts moves the absorbed contact's deals to the one that stays. Undoing that merge puts those deals back. A moved deal blocks that undo only while it differs from its state at merge time. Putting the stage back restores that fingerprint, so the deal no longer blocks the undo. Other rows the merge moved can block the undo too.
 
 Quotes and orders are not in this version.
 
