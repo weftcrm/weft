@@ -89,3 +89,10 @@ export function rejectFileMethod(request: Request): Response {
     })
   );
 }
+
+export function contentLengthOf(headers: Headers): number | null {
+  const raw = headers.get("content-length");
+  if (raw === null || !/^\d{1,15}$/.test(raw)) return null;
+  const value = Number(raw);
+  return Number.isSafeInteger(value) ? value : null;
+}

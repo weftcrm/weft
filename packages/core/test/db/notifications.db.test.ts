@@ -23,6 +23,7 @@ import {
   PLUGIN_GRANTS,
   QUOTE_GRANTS,
   QUOTE_JOBS_GRANTS,
+  QUOTE_UPLOAD_GRANTS,
 } from "../../src/grants.ts";
 import {
   addContactActivity,
@@ -343,6 +344,7 @@ describe("rollout", () => {
         ...DEAL_GRANTS,
         ...QUOTE_GRANTS,
         ...QUOTE_JOBS_GRANTS,
+        ...QUOTE_UPLOAD_GRANTS,
       ];
       expect(held, role).toEqual(
         [...(INTENDED_GRANTS[role] ?? [])]

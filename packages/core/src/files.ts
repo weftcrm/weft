@@ -653,7 +653,7 @@ export async function receiveContactUpload(
   }
 }
 
-async function unlinkQuiet(file: string): Promise<void> {
+export async function unlinkQuiet(file: string): Promise<void> {
   await inDirectory(path.dirname(file), false, (directory) =>
     unlink(path.join(directory, path.basename(file))),
   ).catch(() => undefined);

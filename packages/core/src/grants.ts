@@ -34,6 +34,11 @@ export const CATALOG_GRANTS: readonly string[] = [
   "function weft.tax_regimes(): EXECUTE",
 ];
 
+export const QUOTE_UPLOAD_GRANTS = [
+  "function weft.quote_sheet_hold(p_upload uuid): EXECUTE",
+  "function weft.quote_sheet_store(p_upload uuid, p_quote uuid, p_person uuid, p_sha256 bytea, p_size bigint, p_type text): EXECUTE",
+];
+
 /** The quote grant of 0046 for weft_jobs. Earlier rollout tests exclude it. */
 export const QUOTE_JOBS_GRANTS: readonly string[] = [
   "function weft.quote_print_reap(p_limit integer): EXECUTE",
@@ -41,6 +46,9 @@ export const QUOTE_JOBS_GRANTS: readonly string[] = [
 
 /** Quote grants after 0043, 0044, 0045 and 0046 for weft_business. Earlier rollout tests exclude them. */
 export const QUOTE_GRANTS: readonly string[] = [
+  "function weft.quote_can_accept(p_quote uuid): EXECUTE",
+  "function weft.quote_accept(p_call uuid, p_quote uuid, p_upload uuid): EXECUTE",
+  "function weft.quote_sheet_for(p_quote uuid): EXECUTE",
   "function weft.quote_line_add(p_call uuid, p_line uuid, p_quote uuid, p_kind text, p_price uuid, p_body text, p_quantity integer, p_category text, p_discount integer): EXECUTE",
   "function weft.quote_create(p_call uuid, p_id uuid, p_contact uuid, p_deal uuid, p_title text, p_discount integer): EXECUTE",
   "function weft.quote_document_for(p_quote uuid): EXECUTE",
@@ -231,6 +239,7 @@ export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Obje
     // publishes or abandons the file after the bytes are linked. The business
     // role never holds these.
     "function weft.file_upload_store(p_upload uuid, p_sha256 bytea, p_byte_size bigint, p_media_type text): EXECUTE",
+    ...QUOTE_UPLOAD_GRANTS,
     "function weft.file_upload_drop(p_upload uuid): EXECUTE",
     "function weft.file_publish(p_file uuid): EXECUTE",
     "function weft.file_publish_hold(p_file uuid): EXECUTE",

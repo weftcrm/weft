@@ -59,6 +59,7 @@ import {
   unlockAction,
 } from "../../app/settings/actions";
 import TwoFactorPage from "../../app/two-factor/page";
+import { POST as acceptQuote } from "../../app/vendite/quotes/[id]/accept/route";
 import { PUBLIC_PATHS, SECOND_FACTOR_FORMS, SIGN_OUT_PATH } from "../../lib/access";
 import { authSettings, CLIENT_IP_HEADER, createAuth } from "../../lib/auth";
 import { closeBusinessPool, closeRuntimePool, runtimePool } from "../../lib/database";
@@ -402,12 +403,22 @@ describe("auth acceptance gate on the web", () => {
       "/two-factor/recover",
       "/two-factor/verify",
       "/vendite/action",
+      "/vendite/quotes/[id]/accept",
       "/vendite/quotes/print",
     ]);
     const forms: string[] = Object.values(SECOND_FACTOR_FORMS);
     const anonymous = { cookie: "weft_locale=it" };
     const restricted = { cookie: cookies.restricted };
     const full = { cookie: cookies.marco };
+    // The streaming upload also checks the session itself, before reading any bytes.
+    for (const visitor of [anonymous, restricted]) {
+      const request = new NextRequest(`${BASE}/vendite/quotes/${company}/accept`, {
+        method: "POST",
+        headers: { ...visitor, origin: BASE },
+      });
+      const response = await acceptQuote(request, { params: Promise.resolve({ id: company }) });
+      expect(response.status).toBe(403);
+    }
     for (const path of [...pages, ...handlers.filter((each) => !each.startsWith("/api/"))]) {
       const open = PUBLIC_PATHS.includes(path);
       const action = { "next-action": "7f00" };

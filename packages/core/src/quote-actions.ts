@@ -313,7 +313,31 @@ const PRINT_SETTINGS_ACTION: ActionDef<{ terms: string; companyDetails: string }
   },
 };
 
+export const QUOTE_ACCEPTED = "core.quote.accepted";
+export const QUOTE_ACCEPTED_REF = `${QUOTE_ACCEPTED}@1`;
+
+// One receipt audits both the uploaded bytes and the transition they seal.
+const QUOTE_ACCEPTED_ACTION: ActionDef<{ upload: string }> = {
+  id: QUOTE_ACCEPTED,
+  version: 1,
+  target: "quote",
+  allow: { system: [], grant: { resource: "quote", operation: "update", fields: ["lines"] } },
+  undo: { kind: "none", reason: "An accepted quote keeps its signed sheet." },
+  content: KEEP,
+  statements: { accept_quote: "select weft.quote_accept($1, $2, $3) as previous" },
+  async run(data, call) {
+    await requireSalesBarrier();
+    const written = await data.run<{ previous: string[] }>("accept_quote", [
+      call.callId,
+      call.target.id,
+      call.input.upload,
+    ]);
+    return { content: { previous: written.rows[0]?.previous ?? [] } };
+  },
+};
+
 export const QUOTE_ACTIONS = Object.freeze([
+  QUOTE_ACCEPTED_ACTION,
   NUMBERING_ACTION,
   PRINT_SETTINGS_ACTION,
   QUOTE_PRINTED_ACTION,

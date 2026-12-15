@@ -4575,6 +4575,11 @@ test("Giulia drafts a quote for Anna with two chairs while Sales is on", async (
       await quotesPanel.getByRole("button", { name: "Aggiungi preventivo" }).click(act);
       await expectAt(page, /\/vendite\/quotes\/[0-9a-f-]{36}\?code=created$/);
       await expect(page.getByText("Preventivo creato.")).toBeVisible();
+      await expect(
+        page.getByText("Aggiungi almeno una riga prima di segnare il preventivo come accettato."),
+      ).toBeVisible();
+      await expect(page.getByRole("button", { name: "Segna come accettato" })).toHaveCount(0);
+      await expect(page.locator("#signed-sheet")).toHaveCount(0);
     });
     const price = "Sedia in faggio · Naturale · Incluso";
     await test.step("quote-kind", async () => {
@@ -4603,6 +4608,10 @@ test("Giulia drafts a quote for Anna with two chairs while Sales is on", async (
       await add();
       await expect(page.getByText("Riga aggiunta.")).toBeVisible();
       await expect(page.locator("tr[data-line]")).toHaveCount(1);
+      await expect(
+        page.getByText("Aggiungi almeno una riga prima di segnare il preventivo come accettato."),
+      ).toHaveCount(0);
+      await expect(page.locator("#signed-sheet")).toBeVisible();
       await add();
       await expect(page.locator("tr[data-line]")).toHaveCount(2);
       await expect(page.locator("tr[data-line]").nth(0)).toContainText("Sedia in faggio");
@@ -4824,6 +4833,31 @@ test("Giulia drafts a quote for Anna with two chairs while Sales is on", async (
       await quoteShot(page, "quote-editor-light", "light", false);
       await quoteShot(page, "quote-editor-dark", "dark", false);
       await quoteShot(page, "quote-editor-phone", "light", true);
+    });
+    await test.step("quote-acceptance", async () => {
+      const signed = Buffer.from("%PDF-1.7\nsigned sheet");
+      const accept = page.getByRole("button", { name: "Segna come accettato" });
+      const file = page.getByLabel("Documento firmato", { exact: true });
+      await accept.click(act);
+      expect(await file.evaluate((input: HTMLInputElement) => input.validity.valueMissing)).toBe(
+        true,
+      );
+      await file.setInputFiles({ name: "signed.pdf", mimeType: "application/pdf", buffer: signed });
+      await accept.click(act);
+      await expectAt(page, /\/vendite\/quotes\/[0-9a-f-]{36}\?code=accepted$/);
+      await expect(page.locator("[data-signed-sheet]")).toHaveAttribute(
+        "data-signed-sheet",
+        createHash("sha256").update(signed).digest("hex"),
+      );
+      await expect(accept).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Stampa PDF" })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Nuova revisione" })).toHaveCount(0);
+      const pending = page.waitForEvent("download");
+      await page.getByRole("button", { name: "Scarica documento firmato" }).click(act);
+      const stream = await (await pending).createReadStream();
+      const parts: Buffer[] = [];
+      for await (const part of stream) parts.push(Buffer.from(part));
+      expect(Buffer.concat(parts)).toEqual(signed);
     });
     await test.step("quote-list", async () => {
       await page.setViewportSize({ width: 1280, height: 800 });

@@ -635,6 +635,9 @@ function Duplicates({
           {duplicates.seen.map((seen) => (
             <li key={seen.id} className="duplicates__item">
               <a href={contactPath(seen.id)}>{seenDuplicateLabel(t, seen)}</a>
+              {seen.mergeProblem ? (
+                <span className="field__hint">{t(`contacts.error.${seen.mergeProblem}`)}</span>
+              ) : null}
               {seen.canMerge ? (
                 <form className="form form--inline" action={mergeAction}>
                   <input type="hidden" name="contact" value={contactId} />

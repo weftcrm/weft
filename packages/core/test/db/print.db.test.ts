@@ -14,6 +14,7 @@ import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it, type MockInstance, vi } from "vitest";
 import * as files from "../../src/files.ts";
 import {
+  acceptQuote,
   addQuoteLine,
   BUSINESS_ROLE,
   cancelQuote,
@@ -35,13 +36,16 @@ import {
   listQuotePrints,
   listQuotes,
   loadPrintFonts,
+  mergeContacts,
   openQuotePrintDownload,
+  openSignedSheet,
   type PersonActor,
   PRINT_DETAILS_MAX,
   PRINT_TERMS_MAX,
   PrintGlyphError,
   PrintSettingsDeniedError,
   PrintSettingsInputError,
+  performAction,
   printQuote,
   QuoteDeniedError,
   QuoteInputError,
@@ -49,6 +53,7 @@ import {
   quotePrintGlyphs,
   quotePrintRow,
   RUNTIME_ROLE,
+  readContactDuplicates,
   readPrintedText,
   readPrintSettings,
   readRoles,
@@ -58,6 +63,7 @@ import {
   setPersonSites,
   setPrice,
   sweepStoredFiles,
+  unmergeContacts,
   VENDITE_ID,
   venditeUserDisable,
   withCompany,
@@ -950,4 +956,344 @@ describe("the Sales settings grant", () => {
       await setPersonRoles(business, first.id, first.owner, paolo.id, [manager.id]);
     }
   });
+});
+
+describe("signed quote", () => {
+  const bytes = Buffer.from("%PDF-1.7\nsigned sheet");
+  const sha = createHash("sha256").update(bytes).digest("hex");
+  function accept(id: string, who = giulia, content = bytes, length: number | null = null) {
+    async function* upload() {
+      yield Buffer.from(
+        '--sheet\r\nContent-Disposition: form-data; name="file"; filename="signed.pdf"\r\nContent-Type: application/pdf\r\n\r\n',
+      );
+      yield content;
+      yield Buffer.from("\r\n--sheet--\r\n");
+    }
+    return acceptQuote(
+      runtime,
+      business,
+      first.id,
+      who,
+      id,
+      upload(),
+      "multipart/form-data; boundary=sheet",
+      root,
+      length,
+    );
+  }
+
+  async function expectIncomplete(id: string, problem: "empty" | "no_totals", code: string) {
+    // Refuse before streaming, then bypass the pre-check with a ready receipt
+    // to prove quote_accept also checks the draft under its lock.
+    await expect(accept(id, giulia, Buffer.alloc(0))).rejects.toMatchObject({
+      name: "QuoteIncompleteError",
+      problem,
+    });
+    const upload = randomUUID();
+    await withCompany(runtime, first.id, async (client) => {
+      await client.query("select weft.quote_sheet_store($1,$2,$3,decode($4,'hex'),$5,$6)", [
+        upload,
+        id,
+        giulia.id,
+        sha,
+        bytes.length,
+        "application/pdf",
+      ]);
+      await client.query("select weft.quote_sheet_hold($1)", [upload]);
+    });
+    try {
+      await expect(
+        performAction(business, {
+          companyId: first.id,
+          actor: giulia,
+          via: "web",
+          action: "core.quote.accepted@1",
+          target: { kind: "quote", id },
+          input: { upload },
+        }),
+      ).rejects.toMatchObject({ cause: { code } });
+      expect(
+        (await admin.query("select status, signed_upload from weft.quotes where id=$1", [id]))
+          .rows[0],
+      ).toEqual({ status: "draft", signed_upload: null });
+    } finally {
+      await withCompany(runtime, first.id, (client) =>
+        client.query("select weft.file_upload_drop($1)", [upload]),
+      );
+    }
+  }
+
+  it("refuses acceptance without lines", async () => {
+    const id = await createQuote(business, first.id, giulia, hers, "Empty");
+    await expectIncomplete(id, "empty", "P3901");
+  });
+
+  it("refuses acceptance without saved totals", async () => {
+    const id = await createQuote(business, first.id, giulia, hers, "Legacy");
+    await addQuoteLine(business, first.id, giulia, id, {
+      kind: "vendite.note",
+      priceId: null,
+      body: "Delivery",
+      quantity: 1,
+    });
+    // Match a text draft created before 0044.
+    await admin.query("update weft.quotes set tax_snapshot=null where id=$1", [id]);
+    await expectIncomplete(id, "no_totals", "P3902");
+  });
+
+  it("requires a real upload, audits its hash and freezes the revision and lines", async () => {
+    const id = await chairs(first, giulia, "Signed", hers);
+    await expect(
+      openSignedSheet(business, first.id, giulia, "bad-id", root),
+    ).resolves.toBeUndefined();
+    await expect(accept(id, giulia, bytes, 10_000_000)).rejects.toMatchObject({
+      problem: "too_big",
+    });
+    await expect(accept(id, giulia, Buffer.alloc(0))).rejects.toThrow();
+    await expect(accept(id, luca)).rejects.toThrow();
+    await expect(
+      performAction(business, {
+        companyId: first.id,
+        actor: giulia,
+        via: "web",
+        action: "core.quote.accepted@1",
+        target: { kind: "quote", id },
+        input: { upload: randomUUID() },
+      }),
+    ).rejects.toThrow();
+    await expect(
+      admin.query("update weft.quotes set status = 'accepted' where id=$1", [id]),
+    ).rejects.toMatchObject({ code: "22023" });
+    await expect(
+      admin.query(
+        `update weft.quotes set status='accepted', signed_upload=gen_random_uuid(),
+         signed_sha256=sha256('fake'), signed_size=4, signed_type='application/pdf',
+         accepted_by=$2, accepted_at=now() where id=$1`,
+        [id, giulia.id],
+      ),
+    ).rejects.toMatchObject({ code: "22023" });
+    await accept(id);
+    const facts = await admin.query(
+      `select c.body->'previous' as receipt from weft.audit_facts f join weft.audit_content c on c.fact_id=f.id
+       where f.target_id=$1 and f.action_id='core.quote.accepted' and f.outcome='succeeded'`,
+      [id],
+    );
+    expect(facts.rows).toEqual([
+      {
+        receipt: [
+          await numberOf(first, id),
+          "1",
+          expect.any(String),
+          sha,
+          String(bytes.length),
+          "application/pdf",
+        ],
+      },
+    ]);
+    expect(
+      (await listQuotes(business, first.id, giulia, hers)).find((q) => q.id === id),
+    ).toMatchObject({ status: "accepted", canEdit: false });
+    for (const sql of [
+      "update weft.quotes set title=title where id=$1",
+      "update weft.quotes set status='draft' where id=$1",
+      "update weft.quotes set signed_sha256=sha256('changed') where id=$1",
+      "delete from weft.quotes where id=$1",
+      "update weft.quote_lines set body=body where quote_id=$1",
+      "delete from weft.quote_lines where quote_id=$1",
+    ])
+      await expect(admin.query(sql, [id])).rejects.toMatchObject({ code: "22023" });
+    for (const sql of [
+      "truncate weft.quote_lines",
+      "truncate weft.quote_prints",
+      "truncate weft.quotes cascade",
+    ]) {
+      await expect(admin.query(sql)).rejects.toMatchObject({ code: "42501" });
+    }
+    await expect(reviseQuote(business, first.id, giulia, id)).rejects.toThrow();
+    await expect(printQuote(business, first.id, giulia, id, "it", root)).rejects.toThrow(
+      "use the signed sheet",
+    );
+    await sweepStoredFiles(jobs, first.id, root);
+    expect(await openSignedSheet(business, first.id, luca, id, root)).toBeUndefined();
+    expect(await openSignedSheet(business, second.id, second.owner, id, root)).toBeUndefined();
+    const sheet = await openSignedSheet(business, first.id, giulia, id, root);
+    if (!sheet) throw new Error("signed sheet missing");
+    expect(await bytesOf(sheet.body)).toEqual(bytes);
+  });
+
+  it("keeps the original sheet while Sales is off and refuses a damaged object", async () => {
+    const id = await chairs(first, giulia, "Stored", hers);
+    const draft = await chairs(first, giulia, "Still open", hers);
+    const original = Buffer.from("%PDF-1.7\noriginal");
+    await accept(id, giulia, original);
+    const download = () => openSignedSheet(business, first.id, giulia, id, root);
+    const off = async () => {
+      await expect(accept(draft)).rejects.toBeInstanceOf(QuoteSalesOffError);
+      const sheet = await download();
+      if (!sheet) throw new Error("signed sheet missing");
+      expect(await bytesOf(sheet.body)).toEqual(original);
+    };
+    barrier.mockResolvedValue("barrier_report_stale");
+    try {
+      await off();
+    } finally {
+      barrier.mockResolvedValue("barrier_ready");
+    }
+    expect((await venditeUserDisable(business, first.id, first.owner)).answer).toBe("disabled");
+    try {
+      await off();
+    } finally {
+      await changePlugin(business, first.id, first.owner, "enable", VENDITE_ID);
+    }
+    const hash = createHash("sha256").update(original).digest("hex");
+    await writeFile(objectPath(first.id, hash), Buffer.alloc(original.length));
+    expect(await download()).toBeUndefined();
+    await expect(accept(draft, giulia, original)).rejects.toBeInstanceOf(FileStoreError);
+  });
+
+  it("refuses a merge that moves an accepted quote and allows the reverse direction", async () => {
+    const { id: company, owner, milano } = first;
+    const duplicate = () =>
+      createContact(business, company, owner, {
+        kind: "person",
+        name: "Duplicate quote contact",
+        siteId: milano,
+      });
+    const stays = await duplicate();
+    const other = await duplicate();
+    const quote = await chairs(first, owner, "Signed before merge", stays);
+    await accept(quote, owner);
+    const candidates = await readContactDuplicates(business, company, owner, other);
+    expect(candidates.seen.find((row) => row.id === stays)).toMatchObject({
+      canMerge: false,
+      mergeProblem: "merge_accepted",
+    });
+    await expect(mergeContacts(business, company, owner, other, stays)).rejects.toMatchObject({
+      problem: "merge_accepted",
+    });
+    expect(
+      (
+        await admin.query(
+          "select from weft.audit_facts where action_id='core.contact.merged' and target_id=$1",
+          [other],
+        )
+      ).rowCount,
+    ).toBe(0);
+    expect(
+      (await readContactDuplicates(business, company, owner, stays)).seen.find(
+        (row) => row.id === other,
+      )?.canMerge,
+    ).toBe(true);
+    await mergeContacts(business, company, owner, stays, other);
+    expect(
+      (await listQuotes(business, company, owner, stays)).find((row) => row.id === quote)?.status,
+    ).toBe("accepted");
+    await unmergeContacts(business, company, owner, stays, other);
+    const moved = await chairs(first, owner, "Signed after merge", other);
+    await mergeContacts(business, company, owner, stays, other);
+    await accept(moved, owner);
+    await expect(unmergeContacts(business, company, owner, stays, other)).rejects.toMatchObject({
+      problem: "merge",
+    });
+  });
+
+  it("does not consume a signed upload as a contact attachment", async () => {
+    const id = await chairs(first, giulia, "Reserved", hers);
+    const upload = randomUUID();
+    await withCompany(runtime, first.id, (client) =>
+      client.query("select weft.quote_sheet_store($1,$2,$3,decode($4,'hex'),$5,$6)", [
+        upload,
+        id,
+        giulia.id,
+        sha,
+        bytes.length,
+        "application/pdf",
+      ]),
+    );
+    try {
+      await expect(
+        performAction(business, {
+          companyId: first.id,
+          actor: first.owner,
+          via: "web",
+          action: "core.contact.file_added@1",
+          target: { kind: "contact", id: hers },
+          input: { file: randomUUID(), upload, displayName: "signed.pdf" },
+        }),
+      ).rejects.toMatchObject({ cause: { code: "22023" } });
+      expect(
+        (await admin.query("select from weft.file_uploads where id=$1", [upload])).rowCount,
+      ).toBe(1);
+    } finally {
+      await withCompany(runtime, first.id, (client) =>
+        client.query("select weft.file_upload_drop($1)", [upload]),
+      );
+    }
+  });
+
+  // Observe actual waiters, not elapsed time. The observer uses a separate
+  // connection so pg_stat_activity is read with a fresh snapshot each time.
+  async function waitingBehind(pid: number, statement: string) {
+    let waiter: number | undefined;
+    await vi.waitFor(
+      async () => {
+        const rows = await admin.query<{ pid: number }>(
+          `select pid from pg_stat_activity
+        where datname=current_database() and wait_event_type='Lock'
+          and $1=any(pg_blocking_pids(pid)) and query like $2`,
+          [pid, statement],
+        );
+        waiter = rows.rows[0]?.pid;
+        expect(waiter).toBeDefined();
+      },
+      { timeout: 5000, interval: 20 },
+    );
+    if (waiter === undefined) throw new Error("no blocked query");
+    return waiter;
+  }
+
+  it("serialises acceptance and revision on the same draft", async () => {
+    const id = await chairs(first, giulia, "Concurrent", hers);
+    const blocker = await admin.connect();
+    const { pid } = (await blocker.query("select pg_backend_pid() as pid")).rows[0];
+    try {
+      // Hold the status change made by revision uncommitted. The pre-check
+      // still sees a draft, so acceptance must reach FOR UPDATE and wait.
+      await blocker.query("begin");
+      await blocker.query("update weft.quotes set status='superseded' where id=$1", [id]);
+      const refused = accept(id).catch((error) => error);
+      await waitingBehind(pid, "select weft.quote_accept(%");
+      await blocker.query("commit");
+      expect(await refused).toBeInstanceOf(QuoteInputError);
+
+      // Pause acceptance inside quote_fixed, after it locks the quote and
+      // while the receipt's deletion waits to queue the hash for cleanup.
+      const current = await chairs(first, giulia, "Accept first", hers);
+      await blocker.query("begin");
+      await blocker.query("lock weft.file_byte_drops in access exclusive mode");
+      const accepted = accept(current).catch((error) => error);
+      const accepting = await waitingBehind(pid, "select weft.quote_accept(%");
+      const inserted = admin
+        .query(
+          `insert into weft.quote_lines
+        (company_id,id,quote_id,position,kind,body,quantity)
+        values ($1,gen_random_uuid(),$2,2,'vendite.note','Late line',1)`,
+          [first.id, current],
+        )
+        .catch((error) => error);
+      await waitingBehind(accepting, "insert into weft.quote_lines%");
+      const revision = reviseQuote(business, first.id, giulia, current).catch((error) => error);
+      await waitingBehind(accepting, "select weft.%");
+      await blocker.query("commit");
+      expect(await accepted).toBeUndefined();
+      expect(await inserted).toMatchObject({ code: "22023" });
+      expect(await revision).toBeInstanceOf(QuoteInputError);
+      expect(
+        (await admin.query("select from weft.quote_lines where quote_id=$1", [current])).rowCount,
+      ).toBe(1);
+    } finally {
+      await blocker.query("rollback");
+      blocker.release();
+    }
+  }, 30000);
 });

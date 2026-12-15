@@ -1,6 +1,6 @@
 # Status
 
-As of 2026-12-15, S38 is the latest slice. The work is split into slices, numbered S01 onwards. The current goal is the core plus a minimal Sales plugin.
+As of 2026-12-15, S39 is the latest slice. The work is split into slices, numbered S01 onwards. The current goal is the core plus a minimal Sales plugin.
 
 ## On `main`
 
@@ -48,6 +48,7 @@ As of 2026-12-15, S38 is the latest slice. The work is split into slices, number
 - **S36, quote money** adds discounts, VAT and totals in [`0044_quote_money.sql`](../packages/core/migrations/0044_quote_money.sql). New drafts require a ready tax pack. Each draft saves the pack ID and version, rates, rounding, discount rule and document percentage. Each priced line saves its unit price and VAT mode when added. Choose line discounts only, a document discount on each line before tax (default), or one discount on the VAT-inclusive total. Each discount rounds the remaining amount half up to the nearest cent. Older drafts show text without totals. Stop the old app, `work` and `retain` before applying 0044, then restart with the new release. The quote function grants have changed. See [Decisions](./decisions.md#s36-quote-money).
 - **S37, quote numbering** adds yearly gap-free series per company in [`0045_quote_numbering.sql`](../packages/core/migrations/0045_quote_numbering.sql). Quotes and orders have separate series, `PRV-2027/0001` and `ORD-2027/0001` by default. The order series can be configured now and allocates from S40. A quote takes its number when it is created, in the company's local year. Cancelling keeps the number. **New revision** keeps the number and marks the previous revision `superseded`, readable with its totals. `weft.document_numbers` reserves each displayed number once per company, and revisions are linked by lineage. **Sales**, then **Numbering** sets prefixes and formats. Drafts created before 0045 are numbered on upgrade. See [Decisions](./decisions.md#s37-quote-numbering).
 - **S38, quote print** prints a quote revision as an A4 PDF with PDFKit and IBM Plex Sans subsets in [`0046_quote_print.sql`](../packages/core/migrations/0046_quote_print.sql). The template [`plugins/vendite/content/print/quote.json`](../plugins/vendite/content/print/quote.json) is admitted as `print.template@1`, and the sample as `print.sample@1`. A print is reserved, then stored, then read back and verified, then published with the audited action `core.quote.printed`. Unpublished reservations are reaped after one hour. The template says Tax, never VAT. Characters the font cannot show are refused, never dropped. **Sales**, then **Print settings** has two boxes, company details and sale terms. See [Decisions](./decisions.md#s38-quote-print).
+- **S39, acceptance** adds a required signed sheet to [quotes](../docs/site/content/docs/sales/quotes.mdx#accepting-a-quote). Migration [0047](../packages/core/migrations/0047_quote_acceptance.sql) locks the draft, requires at least one line and saved totals, and protects the accepted revision and its lines. History records the upload and acceptance together.
 
 ## Contacts interface
 
@@ -59,6 +60,6 @@ The UI refresh foundation is on `main` (pull request 61): a side menu that follo
 
 Planned, not on `main`, roughly in this order:
 
-- **S39 to S42:** quote acceptance with the signed sheet, orders from an accepted quote, disabling and replacing Vendite, and an end-to-end acceptance test.
+- **S40 to S42:** orders from an accepted quote, disabling and replacing Vendite, and an end-to-end acceptance test.
 
 Update this page in the pull request that merges a slice. Back to the [Overview](./overview.md).
