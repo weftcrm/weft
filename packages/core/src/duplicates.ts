@@ -403,8 +403,8 @@ async function mergeProblem(
  * of status marked as merged), its shares stay with it, and the absorbed
  * contact reads as missing from then on. Refused before the
  * call (ContactInputError "merge") unless the actor reads every field of both
- * and one single bundle of theirs updates every field of both; the database
- * checks it again inside the call.
+ * and one single bundle of theirs updates every field of both, and one bundle
+ * updates deals of both; the database checks it again inside the call.
  */
 export async function mergeContacts(
   pool: pg.Pool,

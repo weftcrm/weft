@@ -152,6 +152,8 @@ export interface ActionOutcome<Output = unknown> {
   /**
    * Actions to run in this same transaction before the call is finished.
    * Each one opens its own attempt. Nested follows stop at two levels.
+   * Core only. A plugin action cannot return a follow; opening that to
+   * plugins is a later decision.
    */
   readonly follow?: readonly ActionFollow[];
 }

@@ -915,6 +915,7 @@
   "nav.home": "Home",
   "shell.shortcuts.home": "Go home",
   "shell.shortcuts.rows": "Move between rows",
+  "shell.shortcuts.dealStage": "Focus the stage choice of the selected deal",
   "shell.shortcuts.open": "Open the focused item",
   "shell.shortcuts.submit": "Submit a supported form",
   "shell.shortcuts.off": "Single-key shortcuts are off.",

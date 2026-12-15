@@ -25,6 +25,8 @@ A deal follows the contact it belongs to. At Bottega Esempio, Giulia works in sa
 
 The deal-move action runs the customer action in the same transaction, when the destination is won and the contact is not a customer already. The deal row still does not write the contact. Undoing the move puts the deal back on the previous stage and does not change the contact back. A second won deal does not change the status again. Undo the contact's status on the contact's history.
 
+Merging two contacts moves the absorbed contact's deals to the one that stays. Undoing that merge puts those deals back. Moving a deal after the merge blocks undoing that merge: the merge stays, the same as a note or an activity that changed after it.
+
 Quotes and orders are not in this version.
 
 Sales can be off. The menu stays hidden until Sales is ready. Deals you can already see stay on the contact page and at `/vendite/deals`.

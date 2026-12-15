@@ -22,6 +22,8 @@
 // follow-up actions. The registry runs each one in that same transaction, on
 // an attempt of its own, before the call's fact is written. A follow that
 // fails rolls the call back with it. Nested follows stop at two levels.
+// Follow is core-internal. A plugin action cannot return one; opening that
+// to plugins is a later decision.
 //
 // When that transaction does not commit (the handler throws, a statement fails,
 // the commit fails), perform() writes the fact again under the same id as

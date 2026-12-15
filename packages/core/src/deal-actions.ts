@@ -83,6 +83,7 @@ const DEAL_MOVED_ACTION: ActionDef<{ stageId: string }, DealMoveOutput> = {
     const output = moved(previous);
     // The sixth value is t when the destination is won and the contact is not
     // a customer yet. The registry runs that action in this same transaction.
+    // Follow stays inside the core. Opening it to plugins is a later decision.
     if (previous[5] !== "t" || output.contactId === "") {
       return { output, content: { previous } };
     }

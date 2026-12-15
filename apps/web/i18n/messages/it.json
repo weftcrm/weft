@@ -915,6 +915,7 @@
   "nav.home": "Home",
   "shell.shortcuts.home": "Vai alla home",
   "shell.shortcuts.rows": "Scorri le righe",
+  "shell.shortcuts.dealStage": "Porta il fuoco sulla fase della trattativa selezionata",
   "shell.shortcuts.open": "Apri l’elemento selezionato",
   "shell.shortcuts.submit": "Invia un modulo compatibile",
   "shell.shortcuts.off": "Le scorciatoie a un tasto sono disattivate.",

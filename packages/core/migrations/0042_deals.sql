@@ -986,6 +986,82 @@ create or replace function weft.contact_unmerge(p_call uuid, p_survivor uuid, p_
   end
   $$;
 
+-- A merge reparents deals. One bundle that updates deals must cover both
+-- contacts, on the site and assignee a deal of that contact would use.
+create or replace function weft.contact_merge_allowed(p_person uuid, p_survivor uuid, p_absorbed uuid)
+  returns boolean
+  language plpgsql
+  stable
+  security definer
+  set search_path = ''
+  as $$
+  declare
+    fields pg_catalog.text[] := weft.contact_all_fields() || '{activities}'::text[];
+    survivor weft.contacts%rowtype;
+    absorbed weft.contacts%rowtype;
+  begin
+    if p_person is null or p_survivor is null or p_absorbed is null or p_survivor = p_absorbed then
+      return false;
+    end if;
+    select c.* into survivor from weft.contacts c where c.id = p_survivor and c.merged_into is null;
+    if not found then
+      return false;
+    end if;
+    select c.* into absorbed from weft.contacts c where c.id = p_absorbed and c.merged_into is null;
+    if not found then
+      return false;
+    end if;
+    return weft.contact_activity_merge_fields(p_person, survivor, absorbed, fields)
+       and weft.grant_covers_both(
+         p_person, 'deal', 'update', '{title,stage}',
+         null, array[survivor.site_id], survivor.assignee,
+         null, array[absorbed.site_id], absorbed.assignee);
+  end
+  $$;
+
+create or replace function weft.contact_undo_permitted(p_person uuid, p_survivor uuid, p_absorbed uuid)
+  returns weft.contact_merges
+  language plpgsql
+  stable
+  security definer
+  set search_path = ''
+  as $$
+  declare
+    fields pg_catalog.text[] := weft.contact_all_fields() || '{activities}'::text[];
+    survivor weft.contacts%rowtype;
+    absorbed weft.contacts%rowtype;
+    latest weft.contact_merges%rowtype;
+  begin
+    if p_person is null or p_survivor is null or p_absorbed is null then
+      return null;
+    end if;
+    select c.* into survivor from weft.contacts c where c.id = p_survivor and c.merged_into is null;
+    if not found then
+      return null;
+    end if;
+    select c.* into absorbed from weft.contacts c where c.id = p_absorbed and c.merged_into = p_survivor;
+    if not found then
+      return null;
+    end if;
+    select m.* into latest
+      from weft.contact_merges m
+     where m.survivor_id = p_survivor and m.undone_at is null
+     order by m.seq desc
+     limit 1;
+    if latest.id is null or latest.absorbed_id <> p_absorbed then
+      return null;
+    end if;
+    if not weft.contact_activity_merge_fields(p_person, survivor, absorbed, fields)
+       or not weft.grant_covers_both(
+         p_person, 'deal', 'update', '{title,stage}',
+         null, array[survivor.site_id], survivor.assignee,
+         null, array[absorbed.site_id], absorbed.assignee) then
+      return null;
+    end if;
+    return latest;
+  end
+  $$;
+
 grant execute on function weft.deal_create(uuid, uuid, uuid, text) to weft_business;
 grant execute on function weft.deal_move(uuid, uuid, uuid) to weft_business;
 grant execute on function weft.deal_stage_create(uuid, uuid, text, uuid, text, text) to weft_business;

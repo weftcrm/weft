@@ -4,6 +4,7 @@ import pg from "pg";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import {
   BUSINESS_ROLE,
+  ContactInputError,
   createContact,
   createDeal,
   createDealStage,
@@ -15,6 +16,7 @@ import {
   issueInstallCode,
   listDealStages,
   listDeals,
+  MIGRATOR_ROLE,
   mergeContacts,
   moveDeal,
   type PersonActor,
@@ -302,4 +304,221 @@ it("keeps readable deals when Sales is off", async () => {
   expect(await venditeAccess(business, companyId, owner)).toBe("plugin_disabled");
   const titles = (await listDeals(business, companyId, giulia, null)).map((deal) => deal.title);
   expect(titles).toEqual(expect.arrayContaining(["Sedia in faggio", "Tavolo in rovere"]));
+});
+
+const MERGE_FIELDS = [
+  "activities",
+  "address",
+  "email",
+  "name",
+  "notes",
+  "phone",
+  "source",
+  "status",
+];
+
+async function counted(sql: string, values: unknown[]): Promise<number> {
+  const admin = await database.connect("admin");
+  const result = await admin.query<{ n: number }>(sql, values);
+  return result.rows[0]?.n ?? 0;
+}
+
+async function personWithRole(
+  name: string,
+  bundles: { resource: string; operation: string; fields: string[]; scope: string }[],
+): Promise<{ person: PersonActor; roleId: string }> {
+  const migrator = new pg.Pool({ connectionString: database.urlFor(MIGRATOR_ROLE) });
+  try {
+    const roleId = await withCompany(migrator, companyId, async (client) => {
+      const made = await client.query<{ id: string }>(
+        "insert into weft.roles (company_id, name) values ($1, $2) returning id",
+        [companyId, `Ruolo di ${name}`],
+      );
+      const id = made.rows[0]?.id;
+      if (id === undefined) throw new Error("the role was not created");
+      for (const bundle of bundles) {
+        await client.query(
+          `insert into weft.role_grants
+             (company_id, role_id, resource, operation, fields, scope)
+           values ($1, $2, $3, $4, $5, $6)`,
+          [companyId, id, bundle.resource, bundle.operation, bundle.fields, bundle.scope],
+        );
+      }
+      return id;
+    });
+    const id = await createPerson(
+      business,
+      companyId,
+      owner,
+      { name, email: `${name.toLowerCase()}@example.test` },
+      passwordHash,
+    );
+    await setPersonRoles(business, companyId, owner, id, [roleId]);
+    await setPersonSites(business, companyId, owner, id, [milano]);
+    return { person: await actor(id), roleId };
+  } finally {
+    await migrator.end();
+  }
+}
+
+async function grantDealUpdate(roleId: string, scope: string): Promise<void> {
+  const migrator = new pg.Pool({ connectionString: database.urlFor(MIGRATOR_ROLE) });
+  try {
+    await withCompany(migrator, companyId, (client) =>
+      client.query(
+        `insert into weft.role_grants
+           (company_id, role_id, resource, operation, fields, scope)
+         values ($1, $2, 'deal', 'update', '{title,stage}', $3)`,
+        [companyId, roleId, scope],
+      ),
+    );
+  } finally {
+    await migrator.end();
+  }
+}
+
+async function clearDealGrants(roleId: string): Promise<void> {
+  const migrator = new pg.Pool({ connectionString: database.urlFor(MIGRATOR_ROLE) });
+  try {
+    await withCompany(migrator, companyId, (client) =>
+      client.query("delete from weft.role_grants where role_id = $1 and resource = 'deal'", [
+        roleId,
+      ]),
+    );
+  } finally {
+    await migrator.end();
+  }
+}
+
+it("rolls a denied customer follow back and leaves the deal, the contact and every succeeded fact unchanged", async () => {
+  // Irene may move a deal and may not change a contact's status. Won asks for
+  // both, in one transaction. The attempt of the move is already committed, so
+  // the registry records that call as failed and keeps none of the effect.
+  const sofia = await createContact(business, companyId, giulia, {
+    kind: "person",
+    name: "Sofia Greco",
+    siteId: milano,
+  });
+  const shelf = await createDeal(business, companyId, giulia, sofia, "Mensola");
+  const { person: irene } = await personWithRole("Irene", [
+    { resource: "deal", operation: "update", fields: ["title", "stage"], scope: "site" },
+  ]);
+  const stages = await listDealStages(business, companyId, owner);
+  const proposal = stages.find((stage) => stage.readyKey === "proposal" && stage.parentId === null);
+  const won = stages.find((stage) => stage.readyKey === "won" && stage.parentId === null);
+  if (proposal === undefined || won === undefined) throw new Error("the ready stages are missing");
+  const opened = await moveDeal(business, companyId, irene, shelf, proposal.id);
+  expect(opened.changed).toBe(true);
+  expect(opened.type).toBe("in_progress");
+
+  const beforeStatus = await counted(
+    `select count(*)::int as n from weft.contact_status_changes
+      where company_id = $1 and contact_id = $2`,
+    [companyId, sofia],
+  );
+  const succeededMoves = await counted(
+    `select count(*)::int as n from weft.audit_facts
+      where company_id = $1 and target_id = $2
+        and action_id = 'core.deal.moved' and outcome = 'succeeded'`,
+    [companyId, shelf],
+  );
+  const moves = await counted(
+    "select count(*)::int as n from weft.deal_moves where company_id = $1 and deal_id = $2",
+    [companyId, shelf],
+  );
+  await expect(moveDeal(business, companyId, irene, shelf, won.id)).rejects.toBeInstanceOf(
+    DealDeniedError,
+  );
+
+  const stayed = (await listDeals(business, companyId, giulia, sofia)).find(
+    (deal) => deal.id === shelf,
+  );
+  expect(stayed?.stageId).toBe(proposal.id);
+  const statuses = await readContactStatuses(business, companyId, giulia);
+  const status = await readContactStatus(business, companyId, giulia, sofia);
+  expect(statuses.find((item) => item.id === status?.statusId)?.type).not.toBe("customer");
+  expect(
+    await counted(
+      `select count(*)::int as n from weft.contact_status_changes
+        where company_id = $1 and contact_id = $2`,
+      [companyId, sofia],
+    ),
+  ).toBe(beforeStatus);
+  expect(
+    await counted(
+      "select count(*)::int as n from weft.deal_moves where company_id = $1 and deal_id = $2",
+      [companyId, shelf],
+    ),
+  ).toBe(moves);
+  expect(
+    await counted(
+      `select count(*)::int as n from weft.audit_facts
+        where company_id = $1 and target_id = $2
+          and action_id = 'core.deal.moved' and outcome = 'succeeded'`,
+      [companyId, shelf],
+    ),
+  ).toBe(succeededMoves);
+  expect(
+    await counted(
+      `select count(*)::int as n from weft.audit_facts
+        where company_id = $1 and target_id = $2
+          and action_id = 'core.deal.moved' and outcome = 'failed'`,
+      [companyId, shelf],
+    ),
+  ).toBe(1);
+  expect(
+    await counted(
+      `select count(*)::int as n from weft.audit_facts
+        where company_id = $1 and target_id = $2
+          and action_id = 'core.contact.became_customer'`,
+      [companyId, sofia],
+    ),
+  ).toBe(0);
+});
+
+it("requires deal update on both contacts before a merge and before undoing it", async () => {
+  const survivor = await createContact(business, companyId, owner, {
+    kind: "person",
+    name: "Chiara Neri",
+    siteId: milano,
+  });
+  const absorbed = await createContact(business, companyId, owner, {
+    kind: "person",
+    name: "Nina Neri",
+    siteId: torino,
+  });
+  const shelf = await createDeal(business, companyId, owner, absorbed, "Scaffale");
+  const { person: pietro, roleId } = await personWithRole("Pietro", [
+    { resource: "contact", operation: "read", fields: MERGE_FIELDS, scope: "all" },
+    { resource: "contact", operation: "update", fields: MERGE_FIELDS, scope: "all" },
+    { resource: "deal", operation: "update", fields: ["title", "stage"], scope: "site" },
+  ]);
+  const held = async (contactId: string) =>
+    (await listDeals(business, companyId, owner, contactId)).find((deal) => deal.id === shelf)
+      ?.contactId;
+
+  const refused = await mergeContacts(business, companyId, pietro, survivor, absorbed).catch(
+    (caught: unknown) => caught,
+  );
+  expect(refused).toBeInstanceOf(ContactInputError);
+  expect((refused as ContactInputError).problem).toBe("merge");
+  expect(await held(absorbed)).toBe(absorbed);
+
+  await grantDealUpdate(roleId, "all");
+  await mergeContacts(business, companyId, pietro, survivor, absorbed);
+  expect(await held(survivor)).toBe(survivor);
+  expect(await held(absorbed)).toBeUndefined();
+
+  await clearDealGrants(roleId);
+  const blocked = await unmergeContacts(business, companyId, pietro, survivor, absorbed).catch(
+    (caught: unknown) => caught,
+  );
+  expect(blocked).toBeInstanceOf(ContactInputError);
+  expect((blocked as ContactInputError).problem).toBe("merge");
+  expect(await held(survivor)).toBe(survivor);
+
+  await grantDealUpdate(roleId, "all");
+  await unmergeContacts(business, companyId, pietro, survivor, absorbed);
+  expect(await held(absorbed)).toBe(absorbed);
+  expect(await held(survivor)).toBeUndefined();
 });

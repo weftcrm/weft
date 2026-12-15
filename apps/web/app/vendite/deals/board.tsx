@@ -16,6 +16,7 @@ function elementFrom(target: EventTarget | null): Element | null {
 export function DealRegion({ children }: { children: ReactNode }) {
   function onKeyDown(event: KeyboardEvent<HTMLFieldSetElement>) {
     if (event.key !== "m" && event.key !== "M") return;
+    if (document.documentElement.getAttribute("data-shortcuts") === "off") return;
     if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
     const target = elementFrom(event.target);
     if (target?.closest(TYPING)) return;

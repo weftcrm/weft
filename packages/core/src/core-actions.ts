@@ -1376,6 +1376,8 @@ const CONTACT_BECAME_CUSTOMER: ActionDef<NoInput, BecameCustomerOutput> = {
 /**
  * A person merges a contact into another (the target): they read every field
  * of both, and one single bundle of their roles updates every field of both.
+ * One bundle must also update deals of both. A deal moved after the merge
+ * blocks undoing it.
  * What the target lacks of the absorbed contact moves to it, with its notes
  * and the history of its status; its shares stay with the absorbed contact,
  * which reads as missing from then on, so no one reads the target through
