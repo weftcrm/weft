@@ -4255,6 +4255,10 @@ async function quoteShot(
     for (const animation of document.getAnimations()) animation.finish();
   }, mode);
   await page.setViewportSize(phone ? { width: 390, height: 844 } : { width: 1280, height: 800 });
+  await page.evaluate(() => {
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    window.scrollTo({ top: 0, behavior: "instant" });
+  });
   await page.evaluate(
     () =>
       new Promise<void>((resolve) => {
@@ -4264,9 +4268,7 @@ async function quoteShot(
   await page.screenshot({ path: `${shotDir}/${name}.png`, fullPage: true });
 }
 
-test("Giulia drafts a quote for Anna with two chairs while Sales is on", async ({
-  browser,
-}) => {
+test("Giulia drafts a quote for Anna with two chairs while Sales is on", async ({ browser }) => {
   test.setTimeout(240_000);
   const { app, release } = await salesServer(browser, READY_PORT);
   const context = await browser.newContext({

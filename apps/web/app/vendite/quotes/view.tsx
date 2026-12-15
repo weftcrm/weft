@@ -100,7 +100,7 @@ export function QuoteLines({
         <table className="contacts-table__grid" data-rows="">
           <thead>
             <tr>
-              <th>{t("quotes.column.text")}</th>
+              <th className="quote-description">{t("quotes.column.text")}</th>
               <th>{t("quotes.column.quantity")}</th>
               <th>{t("quotes.column.kind")}</th>
               <th>
@@ -120,7 +120,7 @@ export function QuoteLines({
                 <td>
                   {line.text}
                   {line.money ? (
-                    <div className="deal-footnote">
+                    <div className="quote-price">
                       {amount(line.money.unitMinor)} ·{" "}
                       {line.money.vatIncluded
                         ? t("catalog.priceLists.vatIncluded")
@@ -134,7 +134,10 @@ export function QuoteLines({
                     </div>
                   ) : null}
                 </td>
-                <td>{line.quantity}</td>
+                <td>
+                  <span className="quote-quantity">{t("quotes.column.quantity")} </span>
+                  {line.quantity}
+                </td>
                 <td>
                   {line.known ? kindLabel(t, line.kind) : t("quotes.line.asText")}
                   {line.known ? null : ` · ${line.kind}`}
@@ -162,7 +165,7 @@ export function QuoteLines({
             {t("catalog.net")} {amount(totals.netMinor)} · {t("catalog.vat")}{" "}
             {amount(totals.vatMinor)}
           </p>
-          <p className="deal-footnote">
+          <p className="room__text">
             {t(`quotes.rule.${tax.rule}`)}
             {tax.rule !== "none" ? ` · ${percent(discountBps)}` : null}
           </p>
