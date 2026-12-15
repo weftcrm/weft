@@ -2152,6 +2152,21 @@ test.describe("contacts in a real browser", () => {
       const custom = settings.getByRole("region", { name: "Campi personalizzati dei contatti" });
       const textarea = custom.getByLabel("Schema dei campi dei contatti");
       const base = JSON.parse(await textarea.inputValue());
+      await settings.setViewportSize({ width: 390, height: 844 });
+      await settings.getByRole("button", { name: /Vai a un.impostazione/ }).press("Enter");
+      await settings
+        .getByRole("link", { name: "Campi personalizzati dei contatti" })
+        .press("Enter");
+      await expect(custom).toBeFocused();
+      await settings.keyboard.press("Tab");
+      await expect(textarea).toBeFocused();
+      const bounds = await textarea.boundingBox();
+      const navigation = await settings.locator(".shell__nav").boundingBox();
+      if (!bounds || !navigation) throw new Error("Missing editor or navigation");
+      expect(bounds.y + bounds.height).toBeLessThanOrEqual(navigation.y);
+      await textarea.fill("{");
+      await expect(textarea).toHaveAttribute("aria-invalid", "true");
+      await settings.setViewportSize({ width: 1280, height: 900 });
       await textarea.fill(
         JSON.stringify({
           ...base,
@@ -2161,6 +2176,7 @@ test.describe("contacts in a real browser", () => {
           },
         }),
       );
+      await expect(textarea).not.toHaveAttribute("aria-invalid", "true");
       await custom.getByRole("button", { name: "Pubblica campi dei contatti" }).click();
       await expect(custom.getByRole("status").filter({ hasText: "Salvato." })).toBeVisible();
 
@@ -2628,6 +2644,8 @@ test.describe("appearance in a real browser", () => {
       await expectAccessible(page, "the theme editor, light");
 
       // The ready theme Caldo, previewed only on the editor's own element.
+      const rail = page.locator('[data-theme="preview"] .preview__side');
+      const savedInk = await rail.evaluate((node) => getComputedStyle(node).backgroundColor);
       await page.getByRole("button", { name: "Caldo" }).click();
       await expect(page.getByRole("button", { name: "Caldo" })).toHaveAttribute(
         "aria-pressed",
@@ -2635,8 +2653,10 @@ test.describe("appearance in a real browser", () => {
       );
       const preview = page.locator('[data-theme="preview"]');
       await expect(preview).toHaveAttribute("style", /--radius-base:\s*10px/);
+      await expect(rail).not.toHaveCSS("background-color", savedInk);
       const compare = page.getByRole("button", { name: "Vedi tema salvato" });
       await compare.click();
+      await expect(rail).toHaveCSS("background-color", savedInk);
       await expect(preview).toHaveAttribute("style", /--radius-base:\s*6px/);
       await page.keyboard.press("v");
       await expect(preview).toHaveAttribute("style", /--radius-base:\s*10px/);
@@ -4095,6 +4115,11 @@ test("shows the tax demo, the unverified mark and keyboard access at 390 px", as
     const index = page.getByRole("button", { name: /Vai a un.impostazione/ });
     await index.click();
     await expect(index).toHaveAttribute("aria-expanded", "true");
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Escape");
+    await expect(index).toHaveAttribute("aria-expanded", "false");
+    await expect(index).toBeFocused();
+    await index.press("Enter");
     await expect(page.getByRole("link", { name: "Regime fiscale", exact: true })).toHaveAttribute(
       "href",
       "/vendite/tax",
@@ -4177,7 +4202,16 @@ test("denies tax and price lists to a warehouse person and hides the settings li
     await expectAt(page, /\/settings\?done=person(#team)?$/);
     const nina = team.locator("li[data-person]").filter({ hasText: "Nina" });
     await expect(nina).toBeVisible();
+    const filter = team.getByRole("searchbox", { name: "Cerca nella squadra" });
+    await filter.fill("NINA@");
+    await expect(team.locator("li[data-person]:visible")).toHaveCount(1);
     await nina.getByLabel("Magazzino").check();
+    await filter.fill("xyz-none");
+    await expect(nina).toBeHidden();
+    await expect(team.getByText("Nessun risultato", { exact: true })).toBeVisible();
+    await filter.press("Escape");
+    await expect(filter).toHaveValue("");
+    await expect(nina.getByLabel("Magazzino")).toBeChecked();
     await nina.getByRole("button", { name: "Salva i ruoli" }).click();
     await expectAt(page, /\/settings\?done=roles(#team)?$/);
     await expect(nina.getByText("Ruoli: Magazzino")).toBeVisible();

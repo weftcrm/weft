@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+
 import {
   ActionDeniedError,
   type ActorHistory,
@@ -14,6 +15,7 @@ import { authSettings } from "../../../lib/auth";
 import { historyContext, maySearchAuditFor } from "../../../lib/history";
 import { escapeHtml, localeOf } from "../../../lib/refusal";
 import { ForbiddenError, requirePerson } from "../../../lib/visitor";
+import { STANDALONE_BRAND, STANDALONE_STYLE } from "../../../ui/standalone";
 import { historyActionLabel } from "../../history/labels";
 
 export const dynamic = "force-dynamic";
@@ -43,7 +45,7 @@ function searchPage(request: NextRequest, actor: string, view?: ActorHistory, in
                 `<li><strong>${esc((r.kind === "plugin" ? historyActionLabel(t, r.action) : undefined) ?? `${r.action}@${r.version}`)}</strong> · ${esc(r.kind)} · ${esc(r.target)} · ${esc(r.outcome)} · <time datetime="${esc(r.occurredAt)}">${esc(format?.format(new Date(r.occurredAt)) ?? "")}</time></li>`,
             )
             .join("")}</ul>`;
-  const html = `<!doctype html><html lang="${locale}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(t("history.audit.heading"))} · Weft</title><style>body{font:1rem system-ui;max-width:48rem;margin:3rem auto;padding:0 1rem}form,label{display:grid;gap:.5rem}form{max-width:28rem}input,textarea,button{font:inherit;padding:.45rem}button{justify-self:start}li{margin-block:.5rem}</style></head><body><main>
+  const html = `<!doctype html><html lang="${locale}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(t("history.audit.heading"))} · Weft</title><style>${STANDALONE_STYLE}</style></head><body><main>${STANDALONE_BRAND}
   <a href="/settings">${esc(t("settings.title"))}</a><h1>${esc(t("history.audit.heading"))}</h1>
   ${invalid ? `<p role="alert">${esc(t("history.audit.invalid"))}</p>` : ""}
   <form method="post" action="${PATH}">

@@ -2,6 +2,7 @@
 // "Forgot your password?": the person types their address and gets a link by
 // email, valid for a short time and once (S08). The page answers the same for
 // every address.
+
 import { RESET_LINK_VALID_MINUTES } from "@weft/core";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -9,6 +10,7 @@ import { requestLocale } from "../../i18n/request";
 import { translator } from "../../i18n/translate";
 import { SIGN_IN_PATH } from "../../lib/access";
 import { errorKey, FORGOT_PASSWORD_ERRORS } from "../../lib/forms";
+import { Icon } from "../../ui/icon";
 import { FormError, Input } from "../../ui/input";
 import { Room } from "../../ui/room";
 import { requestReset } from "./actions";
@@ -52,6 +54,7 @@ export default async function ForgotPasswordPage({
         />
         <button type="submit" className="button button--primary">
           {t("forgotPassword.submit")}
+          <Icon name="arrow-right" />
         </button>
       </form>
       <p className="room__text">

@@ -383,12 +383,12 @@ html:not([data-shortcuts="off"]) .shortcuts__off {
       width: 32px;
       overflow: hidden;
     }
-    & .logo {
+    & .shell__brand .logo {
       flex: none;
       height: 40px;
       margin-left: 2px;
     }
-    & .logo__word,
+    & .shell__brand .logo__word,
     & :is(.shell__search, .shell__help) span,
     & .shell__label,
     & .shell__menu .keys,
@@ -1055,15 +1055,9 @@ input[type="radio"] {
 }
 
 .team__person {
-  padding: 12px 16px;
   border: 1px solid var(--line-default);
   border-radius: var(--radius-md);
   background: var(--bg-surface);
-}
-
-.team__name,
-.team__detail {
-  margin: 0 0 4px;
 }
 
 .choices {
@@ -1317,30 +1311,19 @@ input[type="radio"] {
 
 .notifications {
   display: grid;
-  gap: 8px;
-  margin: 12px 0;
+  margin: 0;
   padding: 0;
   list-style: none;
 }
 
 .notification {
   display: grid;
-  gap: 4px;
-  padding: 12px;
-  border: 1px solid var(--line-default);
-  border-radius: var(--radius-md);
   background: var(--bg-surface);
 }
 
-.notification--unread {
-  border-left: 3px solid var(--accent-default);
-}
-
 .notification__new {
-  justify-self: start;
   color: var(--accent-text);
-  font-size: var(--type-label-size);
-  font-weight: 600;
+  font-weight: var(--type-heading-weight);
 }
 
 .notification__text,
@@ -1588,7 +1571,7 @@ input[type="radio"] {
 .room--entry {
   display: grid;
   min-height: 100dvh;
-  grid-template-columns: minmax(0, 1fr) minmax(440px, 1fr);
+  grid-template-columns: minmax(0, 0.94fr) minmax(440px, 1.06fr);
   align-items: center;
   max-width: none;
 }
@@ -1605,27 +1588,48 @@ input[type="radio"] {
   align-self: start;
   position: sticky;
   top: 0;
-  background: var(--accent-default);
-  color: var(--accent-on);
+  background: var(--nav-ink);
+  color: var(--nav-mark);
 }
 .entry__body {
   justify-self: center;
-  width: min(390px, 100% - var(--space-12));
+  width: min(400px, 100% - var(--space-12));
   padding-block: var(--space-10);
 }
 .entry__brand {
   padding: 0;
-  margin-bottom: var(--space-10);
+  margin-bottom: var(--space-8);
 }
 .entry__brand .logo {
-  height: 32px;
+  height: 34px;
 }
 .entry__body .room__title {
-  font-size: calc(1.25 * var(--type-display-size));
+  font-size: calc(1.35 * var(--type-display-size));
   line-height: 1.2;
 }
 .entry__body .room__intro {
   margin-top: var(--space-2);
+  font-size: var(--type-title-size);
+  line-height: var(--type-title-line);
+}
+.entry__body .field__label {
+  font-size: var(--type-body-size);
+}
+.entry__body .room__text[role="status"] {
+  padding: var(--space-3);
+  border-radius: var(--radius-sm);
+  color: var(--success-text);
+  background: var(--success-soft);
+}
+.entry__body .room__text a {
+  font-weight: var(--weight-emphasis);
+}
+.entry__body .form__error + .room__text {
+  margin-top: var(--space-4);
+}
+.entry__body :is([autocomplete="one-time-code"], [name="code"]) {
+  font-family: var(--font-mono);
+  letter-spacing: 0.075em;
 }
 /* Reserve two fields, their labels, the password hint and the submit button
    while the browser reads the reset fragment. The server never sees it. */
@@ -1641,7 +1645,7 @@ input[type="radio"] {
 }
 .entry__body .button,
 .entry__body .field__input {
-  min-height: 42px;
+  min-height: 44px;
 }
 .entry__body .button {
   margin-top: var(--space-1);
@@ -1665,19 +1669,20 @@ input[type="radio"] {
   }
   .room--entry .weave {
     position: static;
-    height: clamp(72px, 18dvh, 156px);
+    height: clamp(80px, 16dvh, 145px);
   }
   .room--entry:has([name="confirm"], .entry__reset) .weave {
-    height: min(12dvh, 100px);
+    height: min(10dvh, 86px);
   }
   .entry__body:has(.entry__reset) .room__title {
     font-size: var(--type-display-size);
   }
   .entry__body {
-    padding-block: var(--space-8);
+    width: min(400px, 100% - var(--space-10));
+    padding-block: var(--space-6);
   }
   .entry__brand {
-    margin-bottom: var(--space-6);
+    margin-bottom: var(--space-4);
   }
 }
 

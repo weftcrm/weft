@@ -3,6 +3,7 @@
 // whose roles update the company theme, with the history of the changes and
 // their undo (S19). Anyone else reads the theme in use and who can change it.
 import { COMPANY_THEME_CHANGED_REF } from "@weft/core";
+import { FONT_NAMES, scaledStyle } from "@weft/theme";
 import type { Metadata } from "next";
 import en from "../../../i18n/messages/en.json";
 import { requestLocale } from "../../../i18n/request";
@@ -66,7 +67,7 @@ export default async function AppearancePage({
     <Room
       variant="editor"
       title={t("appearance.title")}
-      intro={t("appearance.intro")}
+      intro={t(appearance.canChangeTheme ? "appearance.intro" : "appearance.readonly")}
       before={
         <a className="back" href={`/settings#${PREFERENCES_ANCHOR}`}>
           <Icon name="arrow-left" size={15} />
@@ -93,9 +94,33 @@ export default async function AppearancePage({
           apply={applyThemeAction}
         />
       ) : (
-        <section className="room__section">
-          <p className="room__text">{t("appearance.readonly")}</p>
-        </section>
+        <div className="theme-saved">
+          <span className="theme__sample" aria-hidden="true">
+            <span>Aa</span>
+            <span className="theme__lines" />
+          </span>
+          <dl>
+            <div>
+              <dt>{t("appearance.colour")}</dt>
+              <dd>{appearance.theme.accent}</dd>
+            </div>
+            <div>
+              <dt>{t("appearance.font")}</dt>
+              <dd>{FONT_NAMES[appearance.theme.font]}</dd>
+            </div>
+            <div>
+              <dt>{t("appearance.size")}</dt>
+              <dd>
+                {t(`appearance.size.${appearance.theme.size}`)} ·{" "}
+                {scaledStyle(13, 20, appearance.theme.size)[0]}
+              </dd>
+            </div>
+            <div>
+              <dt>{t("appearance.radius")}</dt>
+              <dd>{t("appearance.radius.value", { px: appearance.theme.radius })}</dd>
+            </div>
+          </dl>
+        </div>
       )}
       {history === null || companyId === undefined ? null : (
         <HistorySection
