@@ -346,7 +346,7 @@ export function TeamSection({
                   <div>
                     <p className="team__name">
                       <strong>{member.name ?? hidden}</strong>
-                      {member.email === null ? null : <span>{member.email}</span>}
+                      {member.email === null ? null : <span>{` · ${member.email}`}</span>}
                     </p>
                     <p className="team__detail">
                       {`${t("settings.team.roles")}: ${
