@@ -41,6 +41,29 @@ it("Vendite ships a valid code manifest", () => {
     "sales.quotes": "1",
     "sales.orders": "1",
   });
+  expect(checked.manifest.data.adds.recordTypes).toEqual([
+    "vendite.settings",
+    "vendite.quote",
+    "vendite.quote_line",
+  ]);
+  expect(checked.manifest.data.adds.lineKinds).toEqual([
+    {
+      key: "vendite.product",
+      schema: "./views/menu.json",
+      printable: true,
+      capability: "sales.quotes",
+      version: "1",
+      itemRef: "price",
+    },
+    {
+      key: "vendite.note",
+      schema: "./views/menu.json",
+      printable: false,
+      capability: "sales.quotes",
+      version: "1",
+      itemRef: "text",
+    },
+  ]);
   expect(checked.manifest.ui.map((entry) => entry.slot)).toEqual(["app.menu"]);
   for (const action of [
     "sales.products.list@1",

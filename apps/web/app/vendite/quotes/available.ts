@@ -14,13 +14,8 @@ import {
   mayReadQuotes,
   type PersonActor,
   type Quote,
-  QuoteDeniedError,
-  QuoteInputError,
   type QuoteLine,
   type QuoteLineKind,
-  registerQuoteLineKind,
-  SALES_QUOTES_CAPABILITY,
-  VENDITE_PRODUCT_KIND,
 } from "@weft/core";
 import type pg from "pg";
 
@@ -45,28 +40,13 @@ export interface ContactQuoteBundle {
   readonly canRead: boolean;
 }
 
-/** The product kind, registered on the first draft that does not have it yet. */
+/** Kinds the enabled plugins already registered. A read never registers one. */
 async function productKinds(
   pool: pg.Pool,
   companyId: string,
   person: PersonActor,
 ): Promise<readonly QuoteLineKind[]> {
-  const listed = async () => (await listQuoteLineKinds(pool, companyId, person)) ?? [];
-  const kinds = await listed();
-  if (kinds.some((kind) => kind.key === VENDITE_PRODUCT_KIND)) return kinds;
-  try {
-    await registerQuoteLineKind(pool, companyId, person, {
-      key: VENDITE_PRODUCT_KIND,
-      capability: SALES_QUOTES_CAPABILITY,
-      printable: true,
-      itemRef: "price",
-    });
-  } catch (error) {
-    if (error instanceof QuoteDeniedError || error instanceof QuoteInputError) return kinds;
-    if (quoteFunctionMissing(error)) return kinds;
-    throw error;
-  }
-  return listed();
+  return (await listQuoteLineKinds(pool, companyId, person)) ?? [];
 }
 
 const CLOSED: ContactQuoteBundle = {

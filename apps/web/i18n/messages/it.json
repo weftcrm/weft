@@ -135,6 +135,7 @@
   "quotes.addFromContact": "Aggiungi un preventivo dalla pagina del contatto.",
   "quotes.unread": "Il tuo ruolo non include i preventivi.",
   "quotes.status.draft": "Bozza",
+  "quotes.kind.note": "Nota",
   "quotes.kind.product": "Prodotto",
   "quotes.kind.text": "Testo libero",
   "quotes.line.add": "Aggiungi riga",

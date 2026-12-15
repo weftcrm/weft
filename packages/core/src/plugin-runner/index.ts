@@ -3,6 +3,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { isPluginId } from "@weft/plugin-manifest";
 import type { RpcRequest, RpcResponse } from "@weft/plugin-sdk";
 import type pg from "pg";
+import type { PersonActor } from "../actions.ts";
 import { asViewer, ViewerMismatchError } from "../contacts.ts";
 import { withCompany } from "../context.ts";
 import {
@@ -316,6 +317,7 @@ async function startPluginRunner(
       company: string,
       pluginId: string,
       operation: unknown,
+      actor?: PersonActor,
     ): Promise<string> {
       const card = cards.get(pluginId);
       if (!card || !UUID.test(company)) return "invalid";
@@ -355,10 +357,31 @@ async function startPluginRunner(
           const call = request(raw, token);
           if (!(await current(signal))) throw new RunnerError("context_denied");
           const ref = call.method === "actions.call" ? call.params.ref : undefined;
-          denial =
-            typeof ref === "string" && Buffer.byteLength(ref) <= 120 && known.has(ref)
-              ? "vendite_not_ready"
-              : "invalid";
+          const knownRef =
+            typeof ref === "string" && Buffer.byteLength(ref) <= 120 && known.has(ref);
+          if (knownRef && ref === "sales.quotes.list@1" && actor) {
+            try {
+              const rows = await asViewer(pools.business, company, actor, async (client) => {
+                await bounded(client, signal);
+                const listed = await client.query(
+                  "select id, contact_id, title, status from weft.quotes_for(null)",
+                );
+                return listed.rows;
+              });
+              denial = "listed";
+              return { id: call.id, ok: true, result: rows };
+            } catch (error) {
+              if (
+                error instanceof ViewerMismatchError ||
+                (error as { code?: string }).code === "42501"
+              ) {
+                denial = "denied";
+                return denied(call, denial);
+              }
+              throw error;
+            }
+          }
+          denial = knownRef ? "vendite_not_ready" : "invalid";
           return denied(call, denial);
         },
       });

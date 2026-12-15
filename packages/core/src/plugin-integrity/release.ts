@@ -37,9 +37,9 @@ export const OFFICIAL_RELEASE = [
     "publisher": "weft",
     "version": "0.1.0",
     "folder": "vendite",
-    "digest": "c944ad4250f529e662f3477d73f22172dc4e0e3d458a8710b76686f25812bd6b",
+    "digest": "9d26024340c836a403e50e96cff16861a7891a52e2bbace7d403ffb52b2f5836",
     "files": {
-      "manifest.json": "cf9a9bf85724f1e82dea44918e26ece18fd70f1db58aa47c4e0e9e668a7ea2f1",
+      "manifest.json": "4a28ccd8a2549ccf954f7e019384078c3205759106b725142d3ea8c16ad28360",
       "plugin.mjs": "8fc220975786d186eb65db3ea55e702847baf49e8c79beb3517e986a97e8d810"
     }
   }

@@ -25,6 +25,9 @@ export interface LineKind {
   readonly key: string;
   readonly schema: string;
   readonly printable?: boolean;
+  readonly capability?: string;
+  readonly version?: string;
+  readonly itemRef?: "price" | "text";
 }
 
 export interface FieldGrant {

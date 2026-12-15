@@ -4191,6 +4191,17 @@ test("Giulia drafts a quote for Anna with two chairs", async ({ browser, baseURL
       await tab.click(act);
       await expect(page.locator("#panel-quotes").getByLabel("Titolo")).toBeVisible();
     });
+    const barrier = await targetBarrierStatus(
+      fileURLToPath(new URL("../../../../", import.meta.url)),
+    );
+    if (barrier !== "barrier_ready") {
+      const quotesPanel = page.locator("#panel-quotes");
+      await quotesPanel.getByLabel("Titolo").fill("Due sedie", act);
+      await quotesPanel.getByRole("button", { name: "Aggiungi preventivo" }).click(act);
+      await expect(page.getByText("Questa modifica del preventivo non è valida.")).toBeVisible();
+      await expectAt(page, /\/contacts\/[0-9a-f-]{36}\?quote=invalid#quotes$/);
+      return;
+    }
     await test.step("quote-create", async () => {
       const quotesPanel = page.locator("#panel-quotes");
       await quotesPanel.getByLabel("Titolo").fill("Due sedie", act);
@@ -4206,6 +4217,8 @@ test("Giulia drafts a quote for Anna with two chairs", async ({ browser, baseURL
       );
     });
     await test.step("quote-price", async () => {
+      await expect(page.locator('select[name="price"]')).toBeHidden();
+      await page.locator('select[name="kind"]').selectOption({ label: "Prodotto" }, act);
       await expect(page.locator('select[name="price"]')).toBeVisible();
       await expect(page.locator('select[name="price"] option', { hasText: price })).toHaveCount(1);
     });
@@ -4225,15 +4238,73 @@ test("Giulia drafts a quote for Anna with two chairs", async ({ browser, baseURL
       await expect(page.locator("tr[data-line]").nth(0)).toContainText("Sedia in faggio");
       await expect(page.locator("tr[data-line]").nth(1)).toContainText("Sedia in faggio");
       await expect(page.locator("tr[data-line]").nth(0)).toContainText("Prodotto");
-      const shotDir = process.env.WEFT_QUOTE_SHOT_DIR;
-      if (shotDir) await page.screenshot({ path: `${shotDir}/quote-editor.png`, fullPage: true });
+    });
+    await test.step("quote-note", async () => {
+      await page.locator('select[name="kind"]').selectOption({ label: "Nota" }, act);
+      await expect(page.locator('select[name="price"]')).toBeHidden();
+      await form.getByLabel("Testo").fill("Nota a mano", act);
+      await page.getByRole("button", { name: "Aggiungi riga" }).click(act);
+      await expect(page.locator("tr[data-line]")).toHaveCount(3);
+      await expect(page.locator("tr[data-line]").nth(2)).toContainText("Nota a mano");
+    });
+    const shotDir = process.env.WEFT_QUOTE_SHOT_DIR;
+    const shoot = async (name: string, mode: "light" | "dark", phone: boolean) => {
+      if (!shotDir) return;
+      await page.emulateMedia({ reducedMotion: "reduce", colorScheme: mode });
+      await page.evaluate((next) => {
+        document.documentElement.dataset.mode = next;
+        document.documentElement.dataset.shortcuts = "off";
+        const style = document.getElementById("quote-shot-still");
+        if (!style) {
+          const hold = document.createElement("style");
+          hold.id = "quote-shot-still";
+          hold.textContent =
+            "*,*::before,*::after{transition:none !important;animation:none !important}";
+          document.head.append(hold);
+        }
+        for (const animation of document.getAnimations()) animation.finish();
+      }, mode);
+      await page.setViewportSize(
+        phone ? { width: 390, height: 844 } : { width: 1280, height: 800 },
+      );
+      await page.evaluate(
+        () =>
+          new Promise<void>((resolve) => {
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+          }),
+      );
+      await page.screenshot({ path: `${shotDir}/${name}.png`, fullPage: true });
+    };
+    await test.step("quote-editor-shots", async () => {
+      await shoot("quote-editor-light", "light", false);
+      await shoot("quote-editor-dark", "dark", false);
+      await shoot("quote-editor-phone", "light", true);
     });
     await test.step("quote-list", async () => {
+      await page.setViewportSize({ width: 1280, height: 800 });
       await page.goto("/vendite/quotes", act);
       await expect(page.getByRole("link", { name: "Due sedie" })).toBeVisible();
       await expect(page.getByRole("link", { name: "Anna", exact: true })).toBeVisible();
-      const shotDir = process.env.WEFT_QUOTE_SHOT_DIR;
-      if (shotDir) await page.screenshot({ path: `${shotDir}/quote-list.png`, fullPage: true });
+      await shoot("quote-list-light", "light", false);
+      await shoot("quote-list-dark", "dark", false);
+      await shoot("quote-list-phone", "light", true);
+    });
+    await test.step("quote-contact-shots", async () => {
+      if (!shotDir) return;
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await page.goto("/contacts?q=Anna", act);
+      await page
+        .locator(".list__item", { hasText: "Milano" })
+        .getByRole("link", { name: "Anna", exact: true })
+        .click(act);
+      await page.getByRole("tab", { name: /^Preventivi/ }).click(act);
+      await expect(
+        page.locator("#panel-quotes").getByRole("link", { name: "Due sedie" }),
+      ).toBeVisible();
+      await expect(page.getByRole("button", { name: "Aggiungi preventivo" })).toBeVisible();
+      await shoot("quote-contact-light", "light", false);
+      await shoot("quote-contact-dark", "dark", false);
+      await shoot("quote-contact-phone", "light", true);
     });
   } finally {
     await context.close();

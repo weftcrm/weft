@@ -3,6 +3,7 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { Icon } from "../../../ui/icon";
 import { command } from "../../../ui/page-commands";
+import { setRecordTab } from "../../../ui/record-tab";
 
 type Tab =
   | "overview"
@@ -37,10 +38,18 @@ export function RecordTabs({
     function followFragment() {
       const fragment = window.location.hash.slice(1);
       const panel = panels.find(({ id }) => id === fragment);
-      if (panel) setActive(panel.id);
-      else if (["contact-plugins", "contact-channels", "duplicates", "status"].includes(fragment))
+      if (panel) {
+        setRecordTab(panel.id);
+        setActive(panel.id);
+      } else if (
+        ["contact-plugins", "contact-channels", "duplicates", "status"].includes(fragment)
+      ) {
+        setRecordTab("overview");
         setActive("overview");
-      else if (!fragment) setActive(initial);
+      } else if (!fragment) {
+        setRecordTab(initial);
+        setActive(initial);
+      }
     }
     followFragment();
     window.addEventListener("hashchange", followFragment);
@@ -51,7 +60,18 @@ export function RecordTabs({
     };
   }, [panels, initial]);
 
+  useEffect(() => {
+    setRecordTab(active);
+  }, [active]);
+  useEffect(
+    () => () => {
+      setRecordTab("");
+    },
+    [],
+  );
+
   function select(id: Tab) {
+    setRecordTab(id);
     setActive(id);
     window.history.replaceState(window.history.state, "", `#${id}`);
   }

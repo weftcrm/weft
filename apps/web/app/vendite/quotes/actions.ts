@@ -5,6 +5,7 @@ import {
   ActionDeniedError,
   addQuoteLine,
   createQuote,
+  listQuoteLineKinds,
   QuoteDeniedError,
   QuoteInputError,
   removeQuoteLine,
@@ -96,8 +97,17 @@ export async function addQuoteLineAction(form: FormData): Promise<void> {
   if (pool === undefined || companyId === undefined || quote === undefined) code = "unavailable";
   else {
     const chosen = text(form, "kind");
+    let textKind = chosen === "text";
+    if (!textKind) {
+      try {
+        const kinds = await listQuoteLineKinds(pool, companyId, person);
+        if (kinds?.some((kind) => kind.key === chosen && kind.itemRef === "text")) textKind = true;
+      } catch {
+        textKind = false;
+      }
+    }
     const kind = chosen === "text" ? text(form, "kindKey").trim() : chosen;
-    const price = chosen === "text" ? "" : text(form, "price");
+    const price = textKind ? "" : text(form, "price");
     try {
       await addQuoteLine(pool, companyId, person, quote, {
         kind,

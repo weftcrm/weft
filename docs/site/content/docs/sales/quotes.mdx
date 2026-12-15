@@ -9,7 +9,7 @@ A draft quote belongs to one contact and may name one deal of that contact. Open
 
 ## Lines
 
-A line has a kind, a quantity from 1 to 9999, and text of 1 to 500 characters. A kind is a dotted name, and it is not under `core.`. An enabled plugin registers a kind for a capability it provides. When Sales is on, the kind `vendite.product` is registered for `sales.quotes`. That kind stores the id of one price-list item. The stored text is what a reader sees. A kind that is not registered stays readable as that same text, and it stores no price id. A registered text kind also stores no price id.
+A line has a kind, a quantity from 1 to 9999, and text of 1 to 500 characters. A kind is a dotted name, and it is not under `core.`. The plugin that provides a kind declares it on its card, with the capability and the version that plugin provides. Weft registers that kind when the plugin is installed, restored, or enabled. A person cannot register a kind. A kind whose capability that provider does not declare is refused, and that plugin is not installed. When Sales is on, Vendite registers `vendite.product` (a price) and `vendite.note` (text) for `sales.quotes` version `1`. `vendite.product` stores the id of one price-list item. The stored text is what a reader sees. A kind that is not registered stays readable as that same text, and it stores no price id. A registered text kind also stores no price id. While Sales is off, a quote and its lines stay readable, and every change is refused.
 
 Discounts, VAT and totals are not in this version. Quote numbers are not in this version.
 
@@ -17,10 +17,10 @@ The editor shows the contact, the draft status and the lines. **Add line** is th
 
 ## Who can see a quote
 
-A quote follows the contact it belongs to. At Bottega Esempio, Giulia works in sales at Milano and Luca works in sales at Torino. Giulia's quote for Anna Bianchi stays in Milano. Luca does not see it. A site manager sees the quotes of their sites. Read only can read those quotes and cannot add a line. Warehouse has no quotes.
+A quote follows the contact it belongs to. A quote that names a deal uses that deal's contact and that contact's site. At Bottega Esempio, Giulia works in sales at Milano and Luca works in sales at Torino. Giulia's quote for Anna Bianchi stays in Milano. Luca does not see it. A site manager sees the quotes of their sites. Read only can read those quotes and cannot add a line. Warehouse has no quotes.
 
 ## History
 
 Creating a quote, adding a line and removing a line are actions. Adding a line can be undone while that line is unchanged. Undoing it removes the line. Creating a quote cannot be undone from this history. Removing a line cannot be undone: add the line again.
 
-Merging two contacts moves the absorbed contact's quotes to the one that stays, when one role can update the lines of both. Undoing that merge puts those quotes back while they are unchanged.
+Merging two contacts moves the absorbed contact's quotes to the one that stays, when one role can update the lines of both. Undoing that merge puts those quotes back while they are unchanged. A later quote that links a deal the merge moved makes the merge permanent.

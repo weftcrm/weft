@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 "use client";
+import { useSyncExternalStore } from "react";
 import { Icon } from "./icon";
 import { command, reveal } from "./page-commands";
+import { recordTab, subscribeRecordTab } from "./record-tab";
 
 /** A fragment still reaches the right section before hydration or in another tab. */
 export function FormLink({
@@ -19,9 +21,10 @@ export function FormLink({
 }) {
   const note = action === "note";
   const tab = note ? "overview" : "activities";
+  const quotes = useSyncExternalStore(subscribeRecordTab, recordTab, () => "") === "quotes";
   return (
     <a
-      className={note ? "button button--primary" : "button"}
+      className={note && !quotes ? "button button--primary" : "button"}
       href={`#${tab}`}
       {...command(action, title, shortcut, reference)}
       onClick={(event) => {

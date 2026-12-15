@@ -40,7 +40,6 @@ export const QUOTE_GRANTS: readonly string[] = [
   "function weft.quote_create(p_call uuid, p_id uuid, p_contact uuid, p_deal uuid, p_title text): EXECUTE",
   "function weft.quote_line_add(p_call uuid, p_line uuid, p_quote uuid, p_kind text, p_price uuid, p_body text, p_quantity integer): EXECUTE",
   "function weft.quote_line_remove(p_call uuid, p_quote uuid, p_line uuid): EXECUTE",
-  "function weft.quote_line_kind_register(p_call uuid, p_id uuid, p_key text, p_capability text, p_printable boolean, p_item_ref text): EXECUTE",
   "function weft.quotes_for(p_contact uuid): EXECUTE",
   "function weft.quote_lines_for(p_quote uuid): EXECUTE",
   "function weft.quote_line_kinds_for(): EXECUTE",

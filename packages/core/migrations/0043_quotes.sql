@@ -66,15 +66,29 @@ create function weft.quotes_deal_contact() returns trigger
   security definer
   set search_path = ''
   as $$
+  declare
+    found_setting pg_catalog.text := pg_catalog.current_setting('weft.company_id', true);
   begin
+    if pg_catalog.current_setting('weft.contact_unmerge', true) = 'on' then
+      return new;
+    end if;
+    -- The caller may be a superuser with no company set. Force row security
+    -- would then hide the deal, and a missing row would refuse every quote.
+    perform pg_catalog.set_config('weft.company_id', new.company_id::pg_catalog.text, true);
     if new.deal_id is not null and not exists (
       select from weft.deals d
+      join weft.contacts deal_contact
+        on deal_contact.company_id = d.company_id and deal_contact.id = d.contact_id
+      join weft.contacts quote_contact
+        on quote_contact.company_id = new.company_id and quote_contact.id = new.contact_id
        where d.company_id = new.company_id
          and d.id = new.deal_id
          and d.contact_id = new.contact_id
+         and deal_contact.site_id is not distinct from quote_contact.site_id
     ) then
-      raise exception 'a quote follows the contact of its deal' using errcode = '22023';
+      raise exception 'a quote follows the contact and site of its deal' using errcode = '22023';
     end if;
+    perform pg_catalog.set_config('weft.company_id', coalesce(found_setting, ''), true);
     return new;
   end
   $$;
@@ -84,6 +98,48 @@ revoke all on function weft.quotes_deal_contact() from public;
 create trigger quotes_deal_contact
   before insert or update on weft.quotes
   for each row execute function weft.quotes_deal_contact();
+
+-- Moving a deal is the other side of the same rule. A merge sets the same
+-- flag while it moves the deal and the quote together, then checks the pair.
+create function weft.deals_quote_contact() returns trigger
+  language plpgsql
+  security definer
+  set search_path = ''
+  as $$
+  declare
+    found_setting pg_catalog.text := pg_catalog.current_setting('weft.company_id', true);
+  begin
+    if pg_catalog.current_setting('weft.contact_unmerge', true) = 'on' then
+      return new;
+    end if;
+    -- Same as the quote trigger: without the company, force row security hides
+    -- the quotes and a moved deal would keep a quote on the old contact.
+    perform pg_catalog.set_config('weft.company_id', new.company_id::pg_catalog.text, true);
+    if new.contact_id is distinct from old.contact_id and exists (
+      select from weft.quotes q
+      join weft.contacts quote_contact
+        on quote_contact.company_id = q.company_id and quote_contact.id = q.contact_id
+      join weft.contacts deal_contact
+        on deal_contact.company_id = new.company_id and deal_contact.id = new.contact_id
+       where q.company_id = new.company_id
+         and q.deal_id = new.id
+         and (
+           q.contact_id is distinct from new.contact_id
+           or quote_contact.site_id is distinct from deal_contact.site_id
+         )
+    ) then
+      raise exception 'a quote follows the contact and site of its deal' using errcode = '22023';
+    end if;
+    perform pg_catalog.set_config('weft.company_id', coalesce(found_setting, ''), true);
+    return new;
+  end
+  $$;
+
+revoke all on function weft.deals_quote_contact() from public;
+
+create trigger deals_quote_contact
+  before update of contact_id on weft.deals
+  for each row execute function weft.deals_quote_contact();
 
 create table weft.quote_lines (
   company_id uuid not null references weft.companies (id),
@@ -159,7 +215,7 @@ values
   ('quote_line_kind', 'key');
 
 -- A quote is visible where its contact is visible. Warehouse has no quotes.
--- Registering a line kind is company-wide: the owner, a site manager and sales.
+-- A line kind is registered by the plugin that provides it. People only read it.
 insert into weft_meta.ready_role_grants (role_key, resource, operation, fields, scope)
 values
   ('owner', 'quote', 'create', '{title,deal}', 'all'),
@@ -172,11 +228,8 @@ values
   ('sales', 'quote', 'read', '{title,deal,lines}', 'own'),
   ('sales', 'quote', 'update', '{title,deal,lines}', 'own'),
   ('read_only', 'quote', 'read', '{title,deal,lines}', 'site'),
-  ('owner', 'quote_line_kind', 'create', '{key}', 'all'),
   ('owner', 'quote_line_kind', 'read', '{key}', 'all'),
-  ('site_manager', 'quote_line_kind', 'create', '{key}', 'all'),
   ('site_manager', 'quote_line_kind', 'read', '{key}', 'all'),
-  ('sales', 'quote_line_kind', 'create', '{key}', 'all'),
   ('sales', 'quote_line_kind', 'read', '{key}', 'all');
 
 do $$
@@ -311,6 +364,9 @@ create function weft.quote_create(
     merged pg_catalog.uuid;
     kept pg_catalog.text[];
   begin
+    if not weft.quote_capability_live('sales.quotes') then
+      raise exception 'sales quotes are not enabled' using errcode = '22023';
+    end if;
     if p_id is null or p_contact is null or not weft.quote_title(p_title) then
       raise exception 'a quote needs a contact and a title' using errcode = '22023';
     end if;
@@ -324,19 +380,18 @@ create function weft.quote_create(
     if merged is not null then
       raise exception 'a merged contact has no new quote' using errcode = '22023';
     end if;
-    if not weft.grant_covers(person, 'quote', 'create', '{title}', p_id, array[site_id], assignee) then
+    if not weft.grant_covers(
+      person, 'quote', 'create',
+      case when p_deal is null then '{title}'::text[] else '{title,deal}'::text[] end,
+      p_id, array[site_id], assignee
+    ) then
       raise exception 'no bundle creates a quote for this contact' using errcode = '42501';
     end if;
-    if p_deal is not null then
-      if not weft.grant_covers(person, 'quote', 'create', '{deal}', p_id, array[site_id], assignee) then
-        raise exception 'no bundle links a deal on this quote' using errcode = '42501';
-      end if;
-      if not exists (
-        select from weft.deals d
-         where d.id = p_deal and d.contact_id = p_contact
-      ) then
-        raise exception 'the deal is not one of this contact' using errcode = '22023';
-      end if;
+    if p_deal is not null and not exists (
+      select from weft.deals d
+       where d.id = p_deal and d.contact_id = p_contact
+    ) then
+      raise exception 'the deal is not one of this contact' using errcode = '22023';
     end if;
     insert into weft.quotes (company_id, id, contact_id, deal_id, title)
     values (company, p_id, p_contact, p_deal, btrim(p_title));
@@ -347,44 +402,15 @@ create function weft.quote_create(
   $$;
 revoke all on function weft.quote_create(uuid, uuid, uuid, uuid, text) from public;
 
+-- People do not register a line kind. The plugin that provides it does, when
+-- it is installed or enabled. This action stays in the catalogue and refuses.
 create function weft.quote_line_kind_register(
   p_call uuid, p_id uuid, p_key text, p_capability text, p_printable boolean, p_item_ref text
 ) returns text[]
   language plpgsql volatile security definer set search_path = ''
   as $$
-  declare
-    company pg_catalog.uuid := weft.team_effect(
-      p_call, 'core.quote_line_kind.registered', 'quote_line_kind', p_id);
-    person pg_catalog.uuid := weft.require_full_person();
-    found weft.quote_line_kinds%rowtype;
-    kept pg_catalog.text[];
   begin
-    if p_id is null or not weft.quote_kind_key(p_key) or p_printable is null
-       or p_item_ref not in ('price', 'text') then
-      raise exception 'a line kind needs a key, a capability and a text or a price' using errcode = '22023';
-    end if;
-    if not weft.grant_covers(person, 'quote_line_kind', 'create', '{key}', null, null, null) then
-      raise exception 'no bundle registers a line kind' using errcode = '42501';
-    end if;
-    if not weft.quote_capability_live(p_capability) then
-      raise exception 'no enabled plugin provides this line kind' using errcode = '22023';
-    end if;
-    select k.* into found from weft.quote_line_kinds k where k.key = p_key;
-    if found.id is not null then
-      if found.capability is distinct from p_capability
-         or found.printable is distinct from p_printable
-         or found.item_ref is distinct from p_item_ref then
-        raise exception 'this line kind is already registered' using errcode = '22023';
-      end if;
-      kept := array[found.id::pg_catalog.text, found.key, found.capability, found.item_ref, 'f'];
-      update weft.team_effects e set previous = kept where e.id = p_call;
-      return kept;
-    end if;
-    insert into weft.quote_line_kinds (company_id, id, key, capability, printable, item_ref)
-    values (company, p_id, p_key, p_capability, p_printable, p_item_ref);
-    kept := array[p_id::pg_catalog.text, p_key, p_capability, p_item_ref, 't'];
-    update weft.team_effects e set previous = kept where e.id = p_call;
-    return kept;
+    raise exception 'a line kind is registered by the plugin that provides it' using errcode = '22023';
   end
   $$;
 revoke all on function weft.quote_line_kind_register(uuid, uuid, text, text, boolean, text) from public;
@@ -405,6 +431,9 @@ create function weft.quote_line_add(
     kept_body pg_catalog.text;
     kept pg_catalog.text[];
   begin
+    if not weft.quote_capability_live('sales.quotes') then
+      raise exception 'sales quotes are not enabled' using errcode = '22023';
+    end if;
     if p_line is null or p_quote is null or not weft.quote_kind_key(p_kind)
        or p_quantity is null or p_quantity < 1 or p_quantity > 9999
        or not weft.quote_text(p_body) then
@@ -473,6 +502,9 @@ create function weft.quote_line_remove(p_call uuid, p_quote uuid, p_line uuid) r
     assignee pg_catalog.uuid;
     kept pg_catalog.text[];
   begin
+    if not weft.quote_capability_live('sales.quotes') then
+      raise exception 'sales quotes are not enabled' using errcode = '22023';
+    end if;
     if p_quote is null or p_line is null then
       raise exception 'a line is removed from its quote' using errcode = '22023';
     end if;
@@ -535,7 +567,14 @@ create function weft.quotes_for(p_contact uuid)
     perform weft.require_company();
     person := weft.require_full_person();
     return query
-      select q.id, q.contact_id, c.name, q.deal_id, q.title, q.status, q.created_at,
+      select q.id, q.contact_id, c.name,
+             case
+               when weft.grant_covers(
+                 person, 'quote', 'read', '{deal}', q.id, array[c.site_id], c.assignee
+               ) then q.deal_id
+               else null
+             end,
+             q.title, q.status, q.created_at,
              weft.grant_covers(
                person, 'quote', 'update', '{lines}', q.id, array[c.site_id], c.assignee
              )
@@ -854,6 +893,7 @@ create or replace function weft.contact_merge(p_call uuid, p_survivor uuid, p_ab
     )
     insert into weft.contact_merge_moves (company_id, merge_id, kind, row_id)
     select company, p_call, 'activity', m.id from moved m;
+    perform pg_catalog.set_config('weft.contact_unmerge', 'on', true);
     with moved as (
       update weft.deals d set contact_id = p_survivor
        where d.contact_id = p_absorbed returning d.id
@@ -866,6 +906,23 @@ create or replace function weft.contact_merge(p_call uuid, p_survivor uuid, p_ab
     )
     insert into weft.contact_merge_moves (company_id, merge_id, kind, row_id)
     select company, p_call, 'quote', m.id from moved m;
+    perform pg_catalog.set_config('weft.contact_unmerge', 'off', true);
+    if exists (
+      select from weft.quotes q
+      join weft.deals d on d.company_id = q.company_id and d.id = q.deal_id
+      join weft.contacts quote_contact
+        on quote_contact.company_id = q.company_id and quote_contact.id = q.contact_id
+      join weft.contacts deal_contact
+        on deal_contact.company_id = d.company_id and deal_contact.id = d.contact_id
+       where q.company_id = company
+         and q.deal_id is not null
+         and (
+           q.contact_id is distinct from d.contact_id
+           or quote_contact.site_id is distinct from deal_contact.site_id
+         )
+    ) then
+      raise exception 'a quote follows the contact and site of its deal' using errcode = '22023';
+    end if;
     update weft.contact_merge_moves v
        set digest = weft.merge_move_digest(v.kind, v.row_id)
      where v.merge_id = p_call;
@@ -933,10 +990,32 @@ create or replace function weft.contact_unmerge(p_call uuid, p_survivor uuid, p_
         where v.merge_id = permitted.id and v.kind = 'quote'
      )
      order by q.id for update;
+    perform from weft.quotes q
+     where q.company_id = company
+       and q.deal_id in (
+         select v.row_id from weft.contact_merge_moves v
+          where v.merge_id = permitted.id and v.kind = 'deal'
+       )
+     order by q.id for update;
     undone := weft.contact_undoable_merge(person, p_survivor, p_absorbed);
     if undone.id is distinct from permitted.id then
       raise exception 'no merge of these two contacts that the person may undo now'
         using errcode = '42501';
+    end if;
+    if exists (
+      select from weft.quotes q
+       where q.company_id = company
+         and q.deal_id in (
+           select v.row_id from weft.contact_merge_moves v
+            where v.merge_id = undone.id and v.kind = 'deal'
+         )
+         and not exists (
+           select from weft.contact_merge_moves v
+            where v.merge_id = undone.id and v.kind = 'quote' and v.row_id = q.id
+         )
+    ) then
+      raise exception 'a later quote links a deal this merge moved, so this merge cannot be undone'
+        using errcode = '22023';
     end if;
     update weft.contact_channels ch
        set contact_id = p_absorbed
@@ -960,6 +1039,7 @@ create or replace function weft.contact_unmerge(p_call uuid, p_survivor uuid, p_
        select v.row_id from weft.contact_merge_moves v
         where v.merge_id = undone.id and v.kind = 'activity'
      );
+    perform pg_catalog.set_config('weft.contact_unmerge', 'on', true);
     update weft.deals d set contact_id = p_absorbed
      where d.contact_id = p_survivor and d.id in (
        select v.row_id from weft.contact_merge_moves v
@@ -970,6 +1050,23 @@ create or replace function weft.contact_unmerge(p_call uuid, p_survivor uuid, p_
        select v.row_id from weft.contact_merge_moves v
         where v.merge_id = undone.id and v.kind = 'quote'
      );
+    perform pg_catalog.set_config('weft.contact_unmerge', 'off', true);
+    if exists (
+      select from weft.quotes q
+      join weft.deals d on d.company_id = q.company_id and d.id = q.deal_id
+      join weft.contacts quote_contact
+        on quote_contact.company_id = q.company_id and quote_contact.id = q.contact_id
+      join weft.contacts deal_contact
+        on deal_contact.company_id = d.company_id and deal_contact.id = d.contact_id
+       where q.company_id = company
+         and q.deal_id is not null
+         and (
+           q.contact_id is distinct from d.contact_id
+           or quote_contact.site_id is distinct from deal_contact.site_id
+         )
+    ) then
+      raise exception 'a quote follows the contact and site of its deal' using errcode = '22023';
+    end if;
     update weft.contacts c set merged_into = null where c.id = p_absorbed;
     update weft.contact_merges m
        set undone_at = pg_catalog.clock_timestamp(), undone_by = person, undo_call = p_call
@@ -1071,10 +1168,245 @@ create or replace function weft.contact_undo_permitted(p_person uuid, p_survivor
   end
   $$;
 
+-- A provider owns its line kinds. Kinds that name no capability stay as they
+-- were. A named capability must be one this provider declares, at that version.
+create function weft.quote_line_kinds_seed(p_plugin uuid) returns void
+  language plpgsql volatile security definer set search_path = ''
+  as $$
+  declare
+    company pg_catalog.uuid := weft.require_company();
+    plugin weft.plugins%rowtype;
+    kind pg_catalog.jsonb;
+    kind_key pg_catalog.text;
+    kind_capability pg_catalog.text;
+    kind_version pg_catalog.text;
+    kind_item pg_catalog.text;
+    kind_printable pg_catalog.bool;
+    provided pg_catalog.text;
+    found weft.quote_line_kinds%rowtype;
+  begin
+    select p.* into plugin from weft.plugins p
+     where p.company_id = company and p.id = p_plugin;
+    if plugin.id is null or plugin.state <> 'enabled' then
+      return;
+    end if;
+    if pg_catalog.jsonb_typeof(plugin.manifest #> '{data,adds,lineKinds}') is distinct from 'array' then
+      return;
+    end if;
+    for kind in
+      select pg_catalog.jsonb_array_elements(plugin.manifest #> '{data,adds,lineKinds}')
+    loop
+      kind_key := kind->>'key';
+      kind_capability := kind->>'capability';
+      kind_version := kind->>'version';
+      kind_item := kind->>'itemRef';
+      if kind_capability is null and kind_version is null and kind_item is null then
+        continue;
+      end if;
+      if kind_capability is null or kind_version is null or not weft.quote_kind_key(kind_key) then
+        raise exception 'a line kind names the capability and version its provider declares'
+          using errcode = '22023';
+      end if;
+      provided := plugin.manifest #>> array['providesCapabilities', kind_capability];
+      if provided is null or provided is distinct from kind_version then
+        raise exception 'a line kind names a capability its provider does not declare'
+          using errcode = '22023';
+      end if;
+      if kind_item is null then
+        kind_item := 'text';
+      elsif kind_item not in ('price', 'text') then
+        raise exception 'a line kind names a text or a price' using errcode = '22023';
+      end if;
+      if kind ? 'printable' then
+        if pg_catalog.jsonb_typeof(kind->'printable') <> 'boolean' then
+          raise exception 'a line kind names a text or a price' using errcode = '22023';
+        end if;
+        kind_printable := (kind->>'printable')::pg_catalog.bool;
+      else
+        kind_printable := false;
+      end if;
+      perform pg_catalog.pg_advisory_xact_lock(
+        pg_catalog.hashtext(company::pg_catalog.text), pg_catalog.hashtext(kind_key));
+      select k.* into found from weft.quote_line_kinds k
+       where k.company_id = company and k.key = kind_key;
+      if found.id is not null then
+        if found.capability is distinct from kind_capability
+           or found.printable is distinct from kind_printable
+           or found.item_ref is distinct from kind_item then
+          raise exception 'this line kind is already registered' using errcode = '22023';
+        end if;
+        continue;
+      end if;
+      insert into weft.quote_line_kinds (company_id, id, key, capability, printable, item_ref)
+      values (
+        company, pg_catalog.gen_random_uuid(), kind_key, kind_capability, kind_printable, kind_item
+      );
+    end loop;
+  end
+  $$;
+revoke all on function weft.quote_line_kinds_seed(uuid) from public;
+
+-- Same transition as 0040. An enabled install or enable also seeds that
+-- plugin's line kinds. A refusal from the seed aborts the transition.
+create or replace function weft.plugin_transition(
+  p_operation text, p_plugin_id text, p_manifest jsonb, p_enable boolean
+) returns text language plpgsql volatile set search_path = ''
+  as $$
+  declare
+    company uuid := weft.require_company();
+    person uuid;
+    plugin weft.plugins%rowtype;
+    event text;
+    refusal text;
+    requested text := case p_operation when 'install' then 'installed' when 'enable' then 'enabled'
+                       when 'disable' then 'disabled' when 'uninstall' then 'uninstalled' end;
+    next_state text := case when p_enable then 'enabled' else 'disabled' end;
+  begin
+    if requested is null or p_plugin_id is null or pg_catalog.octet_length(p_plugin_id) > 120
+       or (p_operation = 'install' and p_enable is null) then
+      return 'invalid';
+    end if;
+    perform weft.lock_team(company);
+    person := weft.require_open_session();
+    if not weft.can_manage_plugins(person) then
+      perform weft.plugin_fact(pg_catalog.gen_random_uuid(), requested, person, null);
+      return 'denied';
+    end if;
+    select p.* into plugin from weft.plugins p
+      where p.company_id = company and p.plugin_id = p_plugin_id for update;
+
+    if p_operation = 'install' then
+      if plugin.state = 'uninstalled_retained' and plugin.retain_until < pg_catalog.statement_timestamp() then
+        perform weft.plugin_purge(plugin, person);
+        plugin := null;
+      end if;
+      if plugin.id is null then
+        refusal := coalesce(weft.tax_pack_code_refusal(p_manifest), weft.tax_capability_refusal(p_manifest));
+        if refusal is null then
+          insert into weft.plugins (company_id, plugin_id, manifest, state)
+            values (company, p_plugin_id, p_manifest, next_state) returning * into plugin;
+          event := 'installed';
+        end if;
+      elsif plugin.manifest->>'publisher' is distinct from p_manifest->>'publisher' then
+        refusal := 'publisher_mismatch';
+      elsif plugin.state = 'uninstalled_retained' then
+        refusal := coalesce(weft.tax_pack_code_refusal(p_manifest), weft.tax_capability_refusal(p_manifest));
+        if refusal is null then
+          update weft.plugins set state = next_state, retain_until = null, manifest = p_manifest
+            where id = plugin.id returning * into plugin;
+          event := 'restored';
+        end if;
+      elsif plugin.manifest is distinct from p_manifest then
+        refusal := 'install_conflict';
+      elsif plugin.state = 'enabled' and p_enable then
+        return 'unchanged';
+      elsif plugin.state = 'disabled' and not p_enable then
+        return 'unchanged';
+      elsif plugin.state = 'enabled' then
+        update weft.plugin_jobs set state = 'cancelled'
+          where company_id = company and weft.plugin_jobs.plugin = plugin.id and state = 'queued';
+        update weft.plugins set state = 'disabled' where id = plugin.id returning * into plugin;
+        event := 'disabled';
+      else
+        refusal := coalesce(weft.tax_pack_code_refusal(plugin.manifest), weft.tax_capability_refusal(plugin.manifest));
+        if refusal is null then
+          update weft.plugins set state = 'enabled' where id = plugin.id returning * into plugin;
+          event := 'enabled';
+        end if;
+      end if;
+    elsif plugin.id is null then
+      refusal := 'missing';
+    elsif plugin.state = 'uninstalled_retained' then
+      if p_operation = 'uninstall' then return 'unchanged'; end if;
+      refusal := 'invalid_transition';
+    elsif p_operation = 'enable' then
+      if plugin.state = 'enabled' then return 'unchanged'; end if;
+      refusal := coalesce(weft.tax_pack_code_refusal(plugin.manifest), weft.tax_capability_refusal(plugin.manifest));
+      if refusal is null then
+        update weft.plugins set state = 'enabled' where id = plugin.id returning * into plugin;
+        event := 'enabled';
+      end if;
+    elsif p_operation = 'disable' and plugin.state = 'disabled' then
+      return 'unchanged';
+    else
+      update weft.plugin_jobs set state = 'cancelled'
+        where company_id = company and weft.plugin_jobs.plugin = plugin.id and state = 'queued';
+      if p_operation = 'disable' then
+        update weft.plugins set state = 'disabled' where id = plugin.id returning * into plugin;
+        event := 'disabled';
+      else
+        update weft.plugins set state = 'uninstalled_retained',
+            retain_until = pg_catalog.statement_timestamp() + interval '720 hours'
+          where id = plugin.id returning * into plugin;
+        event := 'uninstalled';
+      end if;
+    end if;
+    if refusal is not null then
+      perform weft.plugin_fact(coalesce(plugin.id, pg_catalog.gen_random_uuid()), requested, person, null);
+      return refusal;
+    end if;
+    if event in ('installed', 'restored', 'enabled') and plugin.state = 'enabled' then
+      perform weft.quote_line_kinds_seed(plugin.id);
+    end if;
+    perform weft.plugin_fact(plugin.id, event, person, weft.plugin_identity(plugin));
+    return event;
+  end
+  $$;
+
+-- Same sweep as 0020. Line bodies share the call's retention and leave with it.
+create or replace function weft.sweep_audit_retention() returns integer
+  language plpgsql volatile security definer set search_path = ''
+  as $$
+  declare
+    company uuid := weft.require_company();
+    cutoff timestamptz := statement_timestamp();
+    expired uuid[];
+    linked uuid[];
+  begin
+    insert into weft.audit_retention (company_id) values (company) on conflict (company_id) do nothing;
+    perform from weft.audit_retention r
+     where r.company_id = company and r.next_pass <= cutoff for update skip locked;
+    if not found then return 0; end if;
+    expired := array(
+      select f.id from weft.audit_facts f
+      where f.company_id = company and f.retain_until <= cutoff
+        and not exists (
+          select from weft.action_attempts a
+          where a.company_id = company and a.id = f.id and a.state = 'pending'
+        )
+      order by f.retain_until, f.id limit 100
+    );
+    with kept as (
+      update weft.team_effects e
+         set actor_kind = null, actor_name = null, via = null, action_id = null,
+             action_version = null, target_kind = null, target_id = null, previous = null
+       where e.company_id = company and e.id = any(expired) and e.recorded
+         and (exists (select from weft.contact_status_changes s
+                      where s.company_id = company and s.call_id = e.id)
+           or exists (select from weft.contact_merges m
+                      where m.company_id = company and (m.id = e.id or m.undo_call = e.id)))
+      returning e.id
+    )
+    select coalesce(array_agg(id), '{}') into linked from kept;
+    delete from weft.team_effects e where e.company_id = company and e.id = any(expired)
+      and e.recorded and not (e.id = any(linked));
+    delete from weft_auth.audited_writes w where w.company_id = company and w.call_id = any(expired);
+    delete from weft.action_attempts a where a.company_id = company and a.id = any(expired)
+      and a.state = 'reconciled';
+    delete from weft.quote_line_facts f where f.company_id = company and f.id = any(expired);
+    delete from weft.audit_facts f where f.company_id = company and f.id = any(expired);
+    if cardinality(expired) < 100 then
+      update weft.audit_retention r set next_pass =
+        (((cutoff at time zone c.time_zone)::date + 1)::timestamp at time zone c.time_zone)
+        from weft.companies c where r.company_id = company and c.id = company;
+    end if;
+    return cardinality(expired);
+  end
+  $$;
+
 grant execute on function weft.quote_create(uuid, uuid, uuid, uuid, text) to weft_business;
 grant execute on function weft.quote_line_add(uuid, uuid, uuid, text, uuid, text, integer) to weft_business;
 grant execute on function weft.quote_line_remove(uuid, uuid, uuid) to weft_business;
-grant execute on function weft.quote_line_kind_register(uuid, uuid, text, text, boolean, text) to weft_business;
 grant execute on function weft.quotes_for(uuid) to weft_business;
 grant execute on function weft.quote_lines_for(uuid) to weft_business;
 grant execute on function weft.quote_line_kinds_for() to weft_business;

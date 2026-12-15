@@ -6,7 +6,7 @@ export const dynamic = "force-dynamic";
 const cacheHeaders = { "Cache-Control": "private, no-store" };
 
 function statusFor(code: string): number {
-  if (code === "vendite_not_ready") return 200;
+  if (code === "vendite_not_ready" || code === "listed") return 200;
   if (code === "invalid" || code === "unsupported_platform" || code === "invalid_artefact") {
     return 400;
   }

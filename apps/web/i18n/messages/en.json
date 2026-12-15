@@ -135,6 +135,7 @@
   "quotes.addFromContact": "Add a quote from the contact's page.",
   "quotes.unread": "Your role does not include quotes.",
   "quotes.status.draft": "Draft",
+  "quotes.kind.note": "Note",
   "quotes.kind.product": "Product",
   "quotes.kind.text": "Free text",
   "quotes.line.add": "Add line",
