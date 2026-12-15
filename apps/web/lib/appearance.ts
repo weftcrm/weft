@@ -9,11 +9,12 @@ import {
   type CompanyTheme,
   color,
   companyTheme,
+  type Mode,
   mix,
   ThemeInputError,
   type ThemeProblem,
+  themeTokens,
   themeVariables,
-  WHITE,
 } from "@weft/theme";
 import { SETTINGS_PATH } from "./access";
 
@@ -28,20 +29,40 @@ export const PREFERENCES_ANCHOR = "settings-preferences";
  */
 export const MODE_SCRIPT = `(function(){var d=document.documentElement,m=window.matchMedia("(prefers-color-scheme: dark)");function s(){if(d.getAttribute("data-mode-choice")==="system"){d.setAttribute("data-mode",m.matches?"dark":"light")}}s();m.addEventListener("change",s)})();`;
 
-/** The navigation stays dark in both modes. Keep the highest background and
- * the faintest text within known bounds even for very pale company accents. */
-export function navigationTokens(accent: string) {
-  const ink = mix(color("bg/chrome", "dark"), accent, 0.19);
+/** Day uses the theme's ink on a light workspace. At night the rail sits
+ * between chrome and surface. The text accent has already been adjusted
+ * for each mode, including when a very pale action colour was chosen. */
+export function navigationTokens(theme: CompanyTheme, mode: Mode) {
+  const accent = color("accent/text", mode, themeTokens(theme.accent, theme.label));
+  const chrome = color("bg/chrome", mode);
+  const surface = color("bg/surface", mode);
+  const text = color("text/primary", mode);
+  const light = mode === "light";
+  const base = light ? mix(text, chrome, 0.03) : mix(chrome, surface, 0.2);
+  const ink = mix(base, accent, light ? 0.3 : 0.1);
+  const bright = light ? surface : text;
   return {
     "--nav-ink": ink,
-    "--nav-hover": mix(ink, WHITE, 0.07),
-    "--nav-active": mix(ink, WHITE, 0.14),
-    "--nav-edge": mix(ink, WHITE, 0.23),
-    "--nav-key": mix(ink, WHITE, 0.77),
-    "--nav-text": mix(ink, WHITE, 0.88),
-    "--nav-mark": mix(accent, WHITE, 0.64),
-    "--nav-bright": WHITE,
+    "--nav-hover": mix(ink, bright, 0.07),
+    "--nav-active": mix(ink, bright, 0.14),
+    "--nav-edge": mix(ink, bright, 0.23),
+    "--nav-key": mix(ink, bright, 0.8),
+    "--nav-text": mix(ink, bright, 0.9),
+    "--nav-mark": mix(accent, bright, 0.64),
+    "--nav-bright": bright,
   };
+}
+
+/** Let the local colour scheme choose at paint time, even without JavaScript.
+ * The editor's preview can use a different mode from the surrounding page. */
+export function appearanceVariables(theme: CompanyTheme): Record<string, string> {
+  const vars = themeVariables(theme);
+  const light = navigationTokens(theme, "light");
+  const dark = navigationTokens(theme, "dark");
+  for (const key of Object.keys(light) as (keyof typeof light)[]) {
+    vars[key] = `light-dark(${light[key]}, ${dark[key]})`;
+  }
+  return vars;
 }
 
 /** The attributes of the root element of every page for an appearance. */
@@ -58,7 +79,7 @@ export function rootAttributes(appearance: Appearance): {
     "data-mode-choice": appearance.mode,
     "data-theme": "company",
     "data-shortcuts": appearance.singleKey ? "on" : "off",
-    style: { ...themeVariables(appearance.theme), ...navigationTokens(appearance.theme.accent) },
+    style: appearanceVariables(appearance.theme),
   };
 }
 

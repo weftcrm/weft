@@ -29,6 +29,9 @@
 }
 
 /* Form controls and scrollbars follow the person's mode, not the system's. */
+[data-mode="light"] {
+  color-scheme: light;
+}
 [data-mode="dark"] {
   color-scheme: dark;
 }
@@ -125,6 +128,9 @@ kbd,
   padding: var(--space-5) var(--space-3) var(--space-4);
   background: var(--nav-ink);
   color: var(--nav-text);
+  font-family: var(--font-sans);
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-line);
   border-inline-end: 1px solid var(--nav-hover);
 }
 .shell__header > * {
@@ -364,6 +370,10 @@ html:not([data-shortcuts="off"]) .shortcuts__off {
 @media (min-width: 901px) {
   .shell:has(.shell__compact[aria-pressed="true"]) {
     --rail: 72px;
+    & .shell__header:focus-within {
+      /* Keep labels above positioned content, including the time scale. */
+      z-index: 7;
+    }
     & .shell__masthead {
       flex-direction: column;
       gap: var(--space-2);
@@ -402,6 +412,28 @@ html:not([data-shortcuts="off"]) .shortcuts__off {
       min-width: 16px;
       line-height: 16px;
       padding-inline: var(--space-1);
+    }
+    /* A fixed box escapes the scrolling rail. Its static block position
+       stays centred on the focused flex item even as the rail scrolls. */
+    &
+      :is(.shell__link, .shell__search, .shell__compact, .shell__brand):focus-visible:not(
+        [data-dismissed]
+      )::after {
+      content: attr(aria-label);
+      position: fixed;
+      left: calc(var(--rail) + var(--space-2));
+      z-index: 1;
+      width: max-content;
+      max-width: 22rem;
+      padding: var(--space-2) var(--space-3);
+      border: 1px solid var(--nav-edge);
+      border-radius: var(--radius-sm);
+      background: var(--nav-ink);
+      color: var(--nav-bright);
+      box-shadow: var(--shadow-popover);
+      font-size: var(--type-body-size);
+      line-height: var(--type-body-line);
+      font-weight: var(--type-body-strong-weight);
     }
   }
 }

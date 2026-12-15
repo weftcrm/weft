@@ -576,7 +576,8 @@
   .room--directory .room__header {
     width: 100%;
     border: 0;
-    min-height: 48px;
+    min-height: 58px;
+    padding-block: var(--space-2);
   }
   .room--directory .room__identity {
     flex: 1;
@@ -593,23 +594,10 @@
   .contacts__count {
     font-size: var(--type-small-size);
   }
-  .room--directory .room__header > .button {
-    position: fixed;
-    z-index: 3;
-    right: var(--gutter);
-    bottom: calc(76px + env(safe-area-inset-bottom));
-    width: 56px;
-    height: 56px;
-    border-radius: var(--radius-full);
-    box-shadow: var(--shadow-drag);
-    padding: 0;
+  :where(.room--directory) .room__header > .button {
+    min-height: 40px;
   }
-  .room--directory .room__header > .button .icon {
-    width: 24px;
-    height: 24px;
-  }
-  .room--directory .room__header > .button span,
-  .room--directory:has(.contacts__bulk) .room__header > .button {
+  :where(.room--directory .room__header) > .button .keys {
     display: none;
   }
   .room--directory :is(search, .contacts__filters) {
