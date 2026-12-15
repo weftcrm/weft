@@ -26,7 +26,7 @@
   flex-direction: column;
 }
 .room--directory .room__header {
-  min-height: 68px;
+  min-height: 64px;
   padding-block: var(--space-3);
 }
 .contacts__count,
@@ -277,7 +277,7 @@
 .contacts-table__grid .list__item {
   display: table-row;
   padding: 0;
-  height: 42px;
+  height: 40px;
   border: none;
   scroll-margin-block: 48px 80px;
 }
@@ -431,21 +431,25 @@
     opacity: 0;
   }
 }
+.contacts__selection {
+  display: flex;
+  flex-direction: column;
+}
+/* Reserve the bar's actual height after the last row, including when a
+   larger text setting makes it grow. Keep it close while the list scrolls. */
 .contacts__bulk {
-  position: fixed;
-  z-index: 4;
-  bottom: 64px;
-  left: calc(50% + var(--rail) / 2);
-  transform: translateX(-50%);
+  position: sticky;
+  z-index: 3;
+  bottom: var(--space-2);
+  align-self: center;
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: var(--space-1_5) var(--space-2);
-  box-shadow: var(--shadow-dialog);
+  gap: var(--space-1);
+  margin-block: var(--space-1);
+  padding: var(--space-0_5) var(--space-2);
+  box-shadow: var(--shadow-popover);
   background: var(--bg-raised);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-lg);
-  white-space: nowrap;
+  border-radius: var(--radius-md);
 }
 .contacts__bulk > span {
   display: flex;
@@ -637,7 +641,7 @@
     min-height: calc(100dvh - 128px);
   }
   .contacts__bulk {
-    bottom: calc(78px + env(safe-area-inset-bottom));
+    bottom: calc(76px + env(safe-area-inset-bottom));
   }
 }
 @media (max-width: 740px) {
@@ -853,9 +857,22 @@
     opacity: 1;
   }
   .contacts__bulk {
-    max-width: calc(100% - 16px);
+    /* Keep touch actions clear of the tab bar and out of the list. */
+    order: -1;
+    top: 0;
+    bottom: auto;
+    align-self: stretch;
+    justify-content: center;
+    padding-block: var(--space-1);
+    margin-bottom: 0;
+    border-block: 1px solid var(--line-default);
+    border-radius: 0;
+    box-shadow: none;
     font-size: var(--type-small-size);
     gap: 0;
+  }
+  .contacts__selection:has(.contacts__bulk) .list__item {
+    scroll-margin-top: 80px;
   }
   .contacts__bulk > .button {
     padding-inline: 8px;
