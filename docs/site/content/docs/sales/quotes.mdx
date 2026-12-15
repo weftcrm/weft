@@ -49,6 +49,16 @@ Acceptance is permanent. You cannot edit the lines, cancel the quote, create a n
 
 Choose **Download signed sheet** to get the exact file that was uploaded. Its SHA-256 hash appears above the button. Earlier PDF prints remain available separately. Anyone who can read the quote and its lines can download the signed sheet, even while Sales is off. Sales must be on to accept a draft.
 
+## Orders
+
+Open an accepted quote and choose **Create order**. The first revision keeps the signed quote’s lines, discounts and totals. Its [number](/docs/sales/numbering) comes from the order series. Only one order can come from each accepted revision. Once it exists, select its number on the quote to open the latest revision.
+
+Creating the order moves the linked deal to a stage of type **Won** and the contact to a status of type **Customer**. A quote without a deal still makes its contact a customer. You need permission to read and update the quote lines and to make the related changes. If a change fails, the whole transaction rolls back.
+
+To add a cushion, open the latest order revision, choose **Product**, select its price and tax category, and enter the description and quantity. Choose **Add line in a new revision**. Revision 2 keeps the order number. Select **Revision 1** to see the original. Removing a line also saves a new revision. History on the quote records both creation and amendments.
+
+Each amendment takes a fresh tax snapshot using the same rules as a quote revision. Creating or revising an order requires a ready tax regime and Sales enabled. You can still read saved revisions when Sales is off or the selected pack is missing, disabled or unverified.
+
 ## Who can see a quote
 
 A quote follows the contact it belongs to. A quote that names a deal uses that deal's contact and that contact's site. A salesperson whose access is limited to one site cannot see quotes for contacts at another site. A site manager sees the quotes of their sites. Read only can read those quotes and cannot add a line. Warehouse has no quotes.

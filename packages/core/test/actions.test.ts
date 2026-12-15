@@ -251,6 +251,17 @@ describe("action registry", () => {
     expect(installed?.content).toBeUndefined();
   });
 
+  it("requires quote line access and keeps order history", () => {
+    for (const ref of ["core.order.created@1", "core.order.revised@1"]) {
+      expect(CORE_ACTIONS.find((action) => action.ref === ref)).toMatchObject({
+        target: "quote",
+        allow: { system: [], grant: { resource: "quote", operation: "update", fields: ["lines"] } },
+        content: { keepDays: 365 },
+        undo: { kind: "none" },
+      });
+    }
+  });
+
   it("lists every shipped core action in order, including relations", () => {
     expect(CORE_ACTIONS.map(({ ref }) => ref)).toEqual([
       "core.account.unlocked@1",
@@ -297,6 +308,8 @@ describe("action registry", () => {
       "core.install_code.issued@1",
       "core.lockout.settings_changed@1",
       "core.lockout.settings_changed@2",
+      "core.order.created@1",
+      "core.order.revised@1",
       "core.owner.created@1",
       "core.password.change_refused@1",
       "core.password.changed@1",

@@ -268,6 +268,18 @@ export async function createQuote(
   return id;
 }
 
+function lineInput(line: QuoteLineInput, id: string) {
+  return {
+    lineId: id,
+    kind: kindOf(line.kind),
+    priceId: optionalUuid(line.priceId, "a price"),
+    body: bodyOf(line.body),
+    quantity: quantityOf(line.quantity),
+    category: line.category ?? null,
+    discountBps: discountOf(line.discountBps),
+  };
+}
+
 export async function addQuoteLine(
   pool: pg.Pool,
   companyId: string,
@@ -285,15 +297,7 @@ export async function addQuoteLine(
       via: "web",
       action: QUOTE_LINE_ADDED_REF,
       target: { kind: "quote", id: uuidOf(quoteId, "a quote") },
-      input: {
-        lineId: id,
-        kind: kindOf(line.kind),
-        priceId: optionalUuid(line.priceId, "a price"),
-        body: bodyOf(line.body),
-        quantity: quantityOf(line.quantity),
-        category: line.category ?? null,
-        discountBps: discountOf(line.discountBps),
-      },
+      input: lineInput(line, id),
     });
   } catch (error) {
     refusal(error);
@@ -743,4 +747,86 @@ export async function quoteWritesOpen(
     const result = await client.query<{ open: boolean }>("select weft.quote_writes_open() as open");
     return result.rows[0]?.open === true;
   });
+}
+
+export interface OrderView {
+  readonly canEdit: boolean;
+  readonly revisions: readonly { id: string; revision: number }[];
+  readonly id: string | null;
+  readonly number: string | null;
+  readonly revision: number | null;
+  readonly document: QuoteDocument | null;
+}
+
+/** Omit revision to read the latest. An accepted quote may have no order yet. */
+export async function readOrder(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  quote: string,
+  revision?: string,
+): Promise<OrderView | null> {
+  if (!UUID.test(quote) || (revision !== undefined && !UUID.test(revision))) return null;
+  return asViewer(pool, companyId, actor, async (client) => {
+    const result = await client.query<{
+      view: (Omit<OrderView, "document"> & { document: StoredDocument | null }) | null;
+    }>("select weft.order_for($1,$2) as view", [quote, revision ?? null]);
+    const view = result.rows[0]?.view;
+    if (!view) return null;
+    return {
+      ...view,
+      document: view.document ? quoteDocumentOf(view.document) : null,
+      canEdit: view.canEdit && (await salesBarrierReady()),
+    };
+  });
+}
+
+export async function createOrder(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  quote: string,
+): Promise<string> {
+  try {
+    await requireSalesBarrier();
+    return await performAction<string>(pool, {
+      companyId,
+      actor,
+      via: "web",
+      action: "core.order.created@1",
+      target: { kind: "quote", id: uuidOf(quote, "a quote") },
+      input: { previous: null, change: null },
+    });
+  } catch (error) {
+    refusal(error);
+  }
+}
+
+export async function reviseOrder(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  quote: string,
+  previous: string,
+  change: QuoteLineInput | { remove: string },
+): Promise<string> {
+  try {
+    await requireSalesBarrier();
+    return await performAction<string>(pool, {
+      companyId,
+      actor,
+      via: "web",
+      action: "core.order.revised@1",
+      target: { kind: "quote", id: uuidOf(quote, "a quote") },
+      input: {
+        previous: uuidOf(previous, "an order"),
+        change:
+          "remove" in change
+            ? { remove: uuidOf(change.remove, "a line") }
+            : lineInput(change, randomUUID()),
+      },
+    });
+  } catch (error) {
+    refusal(error);
+  }
 }

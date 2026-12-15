@@ -36,7 +36,7 @@ This is an early version. Today Weft has:
 - an install script for a test server with Docker Compose;
 - a status page, `/stato`, that shows whether the database is ready;
 - checking and explaining plugin manifests, installing, disabling, removing and restoring declarative plugins, and displaying tabs from enabled plugins on contact pages;
-- products, variants and euro price lists, with VAT included or excluded; the line preview waits until the selected tax regime is ready; the Italy and San Marino packs ship as data, and San Marino stays unverified until the owner records the check; a deal belongs to one contact, and a won deal makes that contact a customer; draft quotes take a number, have revisions and print as an A4 PDF; orders are not in this version;
+- products, variants and euro price lists, with VAT included or excluded; the line preview waits until the selected tax regime is ready; the Italy and San Marino packs ship as data, and San Marino stays unverified until the owner records the check; a deal belongs to one contact, and a won deal makes that contact a customer; draft quotes take a number, have revisions and print as an A4 PDF; an [order](/docs/sales/quotes#orders) keeps the accepted quote’s totals and has its own number and revisions;
 - the official Sales plugin, installed on the first full session of a plugin manager only when an enabled pack provides `tax.regime` version 1 and has its regime document stored, otherwise answering `capability_missing`, and left off until the barrier report allows it; its four actions still answer that they are not ready;
 - editing contact phone numbers and defining and editing custom fields on contacts.
 

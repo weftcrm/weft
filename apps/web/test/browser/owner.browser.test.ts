@@ -4959,6 +4959,44 @@ test("Giulia drafts a quote for Anna with two chairs while Sales is on", async (
   }
 });
 
+test("creates an order from the signed quote and adds a cushion in revision two", async ({
+  browser,
+}) => {
+  test.setTimeout(120_000);
+  const { app, release } = await salesServer(browser, READY_PORT);
+  const context = await browser.newContext({
+    baseURL: `http://127.0.0.1:${READY_PORT}`,
+    locale: "it-IT",
+  });
+  const act = { timeout: 15000 };
+  try {
+    const page = await context.newPage();
+    await signInGiulia(page);
+    await openAnnaQuotes(page);
+    await page.locator("#panel-quotes").getByRole("link", { name: "Due sedie" }).click(act);
+    await page.getByRole("button", { name: "Crea ordine" }).click(act);
+    const heading = page.locator("[data-order-number]");
+    await expect(heading).toHaveAttribute("data-order-number", /^ORD-\d{4}\/0001$/);
+    const number = await heading.getAttribute("data-order-number");
+    await expect(page.locator("[data-quote-totals]")).toContainText("216,00 EUR");
+    await page.locator('select[name="kind"]').selectOption({ label: "Nota" }, act);
+    await page.locator('input[name="body"]').fill("Cuscino", act);
+    const add = page.getByRole("button", { name: "Aggiungi riga in una nuova revisione" });
+    await add.click(act);
+    await expect(heading).toContainText("Revisione 2");
+    await expect(heading).toHaveAttribute("data-order-number", number ?? "");
+    await expect(page.getByText("Cuscino", { exact: true })).toBeVisible();
+    await page.getByRole("link", { name: "Revisione 1" }).click(act);
+    await expect(heading).toContainText("Revisione 1");
+    await expect(page.getByText("Cuscino", { exact: true })).toHaveCount(0);
+    await expect(add).toHaveCount(0);
+  } finally {
+    await context.close();
+    await stopApp(app);
+    await release.remove();
+  }
+});
+
 test("refuses Giulia's quote changes once the barrier report is stale, and keeps her quotes readable", async ({
   browser,
 }) => {

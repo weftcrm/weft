@@ -3,7 +3,7 @@
 // still the one that was added on the current draft revision. Creating,
 // revising or cancelling a quote, registering a kind, changing the numbering
 // and removing a line cannot: numbers are never given back, and a removed
-// line is added again. Nothing here follows another
+// line is added again. Only creating an order follows another
 // action. Follow stays inside the core. Each write checks the live barrier
 // before it touches the database, so a stale report refuses an undo as well.
 import type { ActionDef } from "./actions.ts";
@@ -336,7 +336,58 @@ const QUOTE_ACCEPTED_ACTION: ActionDef<{ upload: string }> = {
   },
 };
 
+type OrderInput = {
+  previous: string | null;
+  change: QuoteLineAddInput | { remove: string } | null;
+};
+
+function orderAction(
+  id: "core.order.created" | "core.order.revised",
+): ActionDef<OrderInput, string> {
+  return {
+    id,
+    version: 1,
+    target: "quote",
+    allow: { system: [], grant: { resource: "quote", operation: "update", fields: ["lines"] } },
+    undo: { kind: "none", reason: "An amendment creates a new order revision." },
+    content: KEEP,
+    statements: { save_order: "select weft.order_write($1,$2,$3,$4) as receipt" },
+    async run(data, call) {
+      await requireSalesBarrier();
+      const saved = await data.run<{ receipt: string[] }>("save_order", [
+        call.callId,
+        call.target.id,
+        call.input.previous,
+        call.input.change,
+      ]);
+      const receipt = saved.rows[0]?.receipt;
+      if (!receipt?.[0] || !receipt[3]) throw new Error("Missing order receipt");
+      const result = { output: receipt[0], content: { previous: receipt.slice(0, 3) } };
+      if (id === "core.order.revised") return result;
+      // The deal action itself follows with the customer action if needed.
+      return {
+        ...result,
+        follow: [
+          receipt[4]
+            ? {
+                action: "core.deal.moved@1",
+                target: { kind: "deal", id: receipt[4] },
+                input: { stageId: receipt[5] },
+              }
+            : {
+                action: "core.contact.became_customer@1",
+                target: { kind: "contact", id: receipt[3] },
+                input: {},
+              },
+        ],
+      };
+    },
+  };
+}
+
 export const QUOTE_ACTIONS = Object.freeze([
+  orderAction("core.order.created"),
+  orderAction("core.order.revised"),
   QUOTE_ACCEPTED_ACTION,
   NUMBERING_ACTION,
   PRINT_SETTINGS_ACTION,

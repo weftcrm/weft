@@ -5,8 +5,8 @@ Official Sales plugin skeleton (`com.weft.vendite`). The card declares
 The menu slot is `app.menu`. Code runs only through the core plugin runner,
 and only after the barrier gate allows it.
 
-Products, price lists, tax, deals, quotes, numbering and orders are later
-slices. Until then a declared action answers `vendite_not_ready`. Any other
+With a person in scope, the runner lists readable quotes and the latest revision
+of each readable order. The other two list actions answer `vendite_not_ready`. Any other
 operation answers `invalid`. A disabled installation answers `plugin_disabled`
 and keeps its records.
 

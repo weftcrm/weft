@@ -359,12 +359,18 @@ async function startPluginRunner(
           const ref = call.method === "actions.call" ? call.params.ref : undefined;
           const knownRef =
             typeof ref === "string" && Buffer.byteLength(ref) <= 120 && known.has(ref);
-          if (knownRef && ref === "sales.quotes.list@1" && actor) {
+          if (
+            knownRef &&
+            (ref === "sales.quotes.list@1" || ref === "sales.orders.list@1") &&
+            actor
+          ) {
             try {
               const rows = await asViewer(pools.business, company, actor, async (client) => {
                 await bounded(client, signal);
                 const listed = await client.query(
-                  "select id, contact_id, title, status from weft.quotes_for(null)",
+                  ref === "sales.orders.list@1"
+                    ? "select * from weft.orders_for()"
+                    : "select id, contact_id, title, status from weft.quotes_for(null)",
                 );
                 return listed.rows;
               });

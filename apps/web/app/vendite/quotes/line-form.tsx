@@ -9,6 +9,7 @@ import { addQuoteLineAction } from "./actions";
 /** The add-line form. A text kind, including the free-text sentinel, hides the price. */
 export function QuoteLineForm({
   quoteId,
+  orderId,
   options,
   prices,
   categories,
@@ -16,6 +17,7 @@ export function QuoteLineForm({
   labels,
 }: {
   quoteId: string;
+  orderId?: string | undefined;
   options: readonly { value: string; label: string }[];
   categories: readonly { value: string; label: string }[];
   prices: readonly { value: string; label: string }[];
@@ -64,6 +66,7 @@ export function QuoteLineForm({
       }}
     >
       <input type="hidden" name="quote" value={quoteId} />
+      {orderId ? <input type="hidden" name="order" value={orderId} /> : null}
       <Select name="kind" label={labels.kind} options={options} />
       <Input
         name="kindKey"

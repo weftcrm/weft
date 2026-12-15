@@ -27,6 +27,6 @@ The deal-move action runs the customer action in the same transaction, when the 
 
 Merging two contacts moves the absorbed contact's deals to the one that stays. Undoing that merge puts those deals back. A moved deal blocks that undo only while it differs from its state at merge time. Putting the stage back restores that fingerprint, so the deal no longer blocks the undo. Other moved rows can still block undo. If a later quote links to a moved deal, the merge becomes permanent even if the deal is unchanged.
 
-A [draft quote](/docs/sales/quotes) can name a deal on the same contact. Orders are not in this version.
+A [draft quote](/docs/sales/quotes) can name a deal on the same contact. An [order](/docs/sales/quotes#orders) comes from an accepted quote.
 
 Sales can be off. The menu stays hidden until Sales is ready. Deals you can already see stay on the contact page and at `/vendite/deals`.

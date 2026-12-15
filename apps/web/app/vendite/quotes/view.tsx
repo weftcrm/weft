@@ -88,6 +88,7 @@ export function QuoteTable({
 export function QuoteLines({
   t,
   quote,
+  orderId,
   document,
   locale,
   kinds,
@@ -95,6 +96,7 @@ export function QuoteLines({
 }: {
   t: Translate;
   quote: Quote;
+  orderId?: string;
   document: QuoteDocument;
   locale: Locale;
   kinds: readonly QuoteLineKind[];
@@ -162,7 +164,8 @@ export function QuoteLines({
                     <form action={removeQuoteLineAction}>
                       <input type="hidden" name="quote" value={quote.id} />
                       <input type="hidden" name="line" value={line.id} />
-                      <Submit label={t("quotes.line.remove")} />
+                      {orderId ? <input type="hidden" name="order" value={orderId} /> : null}
+                      <Submit label={t(orderId ? "orders.remove" : "quotes.line.remove")} />
                     </form>
                   ) : null}
                 </td>
@@ -209,6 +212,7 @@ export function QuoteLines({
               label: `${c.label[locale]} · ${percent(c.rate_bps)}`,
             })) ?? []
           }
+          orderId={orderId}
           quoteId={quote.id}
           options={options}
           prices={prices}
@@ -221,7 +225,7 @@ export function QuoteLines({
             discount: t("quotes.discount.line"),
             text: t("quotes.line.text"),
             quantity: t("quotes.line.quantity"),
-            add: t("quotes.line.add"),
+            add: t(orderId ? "orders.add" : "quotes.line.add"),
           }}
         />
       ) : null}

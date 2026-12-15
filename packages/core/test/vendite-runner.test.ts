@@ -83,6 +83,7 @@ function client() {
       if (sql.includes("prove_session")) {
         return { rows: [{ person: state.person }], command: "SELECT" };
       }
+      if (sql.includes("orders_for")) return { rows: [], command: "SELECT" };
       if (sql.includes("quotes_for")) return { rows: state.quotes, command: "SELECT" };
       if (sql.includes("count(*)")) return { rows: [{ result: state.live }], command: "SELECT" };
       if (sql.includes("plugin_integrity_live")) {
@@ -175,6 +176,13 @@ it("runDeclaredAction lists the quotes a person can read", async () => {
     expect(
       await runner.runDeclaredAction(randomUUID(), "com.weft.vendite", "sales.quotes.list@1"),
     ).toBe("vendite_not_ready");
+    state.ref = "sales.orders.list@1";
+    expect(await runner.runDeclaredAction(randomUUID(), "com.weft.vendite", state.ref, actor)).toBe(
+      "listed",
+    );
+    expect(await runner.runDeclaredAction(randomUUID(), "com.weft.vendite", state.ref)).toBe(
+      "vendite_not_ready",
+    );
   } finally {
     await runner.close();
   }

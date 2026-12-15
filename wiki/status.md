@@ -1,6 +1,6 @@
 # Status
 
-As of 2026-12-15, S39 is the latest slice. The work is split into slices, numbered S01 onwards. The current goal is the core plus a minimal Sales plugin.
+As of 2026-12-15, S40 is the latest slice. The work is split into slices, numbered S01 onwards. The current goal is the core plus a minimal Sales plugin.
 
 ## On `main`
 
@@ -50,6 +50,8 @@ As of 2026-12-15, S39 is the latest slice. The work is split into slices, number
 - **S38, quote print** prints a quote revision as an A4 PDF with PDFKit and IBM Plex Sans subsets in [`0046_quote_print.sql`](../packages/core/migrations/0046_quote_print.sql). The template [`plugins/vendite/content/print/quote.json`](../plugins/vendite/content/print/quote.json) is admitted as `print.template@1`, and the sample as `print.sample@1`. A print is reserved, then stored, then read back and verified, then published with the audited action `core.quote.printed`. Unpublished reservations are reaped after one hour. The template says Tax, never VAT. Characters the font cannot show are refused, never dropped. **Sales**, then **Print settings** has two boxes, company details and sale terms. See [Decisions](./decisions.md#s38-quote-print).
 - **S39, acceptance** adds a required signed sheet to [quotes](../docs/site/content/docs/sales/quotes.mdx#accepting-a-quote). Migration [0047](../packages/core/migrations/0047_quote_acceptance.sql) locks the draft, requires at least one line and saved totals, and protects the accepted revision and its lines. History records the upload and acceptance together.
 
+- **S40, orders** adds [0048](../packages/core/migrations/0048_orders.sql). Each accepted revision can become one order. Creation preserves totals, wins the linked deal and makes the contact a customer. Adding or removing a line saves a new revision under the same order number.
+
 ## Contacts interface
 
 The [contact directory](../docs/site/content/docs/crm/contacts.mdx) shows saved views with counts, removable filters and page controls. Select rows to change a status after confirmation. The contact page opens on Overview with upcoming work, a composer, a timeline, details and relations. Activities, Notes, Files, Relations, Deals, Quotes and History have separate panels. Deals is shown when the person can read deals. The phone layout keeps the main actions and channels near the top. [Migration 0041](../packages/core/migrations/0041_contact_directory.sql) computes counts and adjacent contacts within the signed-in person's scope.
@@ -60,6 +62,6 @@ The UI refresh foundation is on `main` (pull request 61): a side menu that follo
 
 Planned, not on `main`, roughly in this order:
 
-- **S40 to S42:** orders from an accepted quote, disabling and replacing Vendite, and an end-to-end acceptance test.
+- **S41 to S42:** disabling and replacing Vendite, and an end-to-end acceptance test.
 
 Update this page in the pull request that merges a slice. Back to the [Overview](./overview.md).

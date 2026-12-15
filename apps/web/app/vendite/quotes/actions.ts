@@ -5,6 +5,7 @@ import {
   ActionDeniedError,
   addQuoteLine,
   cancelQuote,
+  createOrder,
   createQuote,
   listQuoteLineKinds,
   PrintGlyphError,
@@ -15,6 +16,7 @@ import {
   QuoteSalesOffError,
   QuoteTaxError,
   removeQuoteLine,
+  reviseOrder,
   reviseQuote,
 } from "@weft/core";
 import { headers } from "next/headers";
@@ -134,16 +136,21 @@ export async function addQuoteLineAction(form: FormData): Promise<void> {
     const kind = chosen === "text" ? text(form, "kindKey").trim() : chosen;
     const price = textKind ? "" : text(form, "price");
     try {
-      await addQuoteLine(pool, companyId, person, quote, {
+      const line = {
         kind,
         priceId: price,
         category: textKind ? null : text(form, "category"),
         discountBps: textKind ? 0 : percentage(form),
         body: text(form, "body"),
         quantity: count(form),
-      });
+      };
+      const order = text(form, "order");
+      if (order) {
+        const revision = await reviseOrder(pool, companyId, person, quote, order, line);
+        code = `amended&order=${revision}`;
+      } else await addQuoteLine(pool, companyId, person, quote, line);
     } catch (error) {
-      code = refused(error);
+      code = orderFailure(form, error);
     }
   }
   if (quote) redirect(`/vendite/quotes/${quote}?code=${code}`);
@@ -162,9 +169,14 @@ export async function removeQuoteLineAction(form: FormData): Promise<void> {
   if (pool === undefined || companyId === undefined || quote === undefined) code = "unavailable";
   else {
     try {
-      await removeQuoteLine(pool, companyId, person, quote, text(form, "line"));
+      const order = text(form, "order");
+      const remove = text(form, "line");
+      if (order) {
+        const revision = await reviseOrder(pool, companyId, person, quote, order, { remove });
+        code = `amended&order=${revision}`;
+      } else await removeQuoteLine(pool, companyId, person, quote, remove);
     } catch (error) {
-      code = refused(error);
+      code = orderFailure(form, error);
     }
   }
   if (quote) redirect(`/vendite/quotes/${quote}?code=${code}`);
@@ -242,4 +254,26 @@ export async function printQuoteAction(form: FormData): Promise<void> {
   }
   if (quote) redirect(`/vendite/quotes/${quote}?code=${code}${printed}#prints`);
   redirect("/vendite/quotes?code=unavailable");
+}
+
+function orderFailure(form: FormData, error: unknown) {
+  const order = uuid(text(form, "order"));
+  return order ? `order_${refused(error)}&order=${order}` : refused(error);
+}
+
+export async function createOrderAction(form: FormData): Promise<void> {
+  const requestHeaders = await headers();
+  await refuseRestricted(requestHeaders);
+  const person = await requirePerson(requestHeaders);
+  const pool = businessPool();
+  const companyId = instanceCompanyId();
+  const quote = uuid(text(form, "quote"));
+  if (!pool || !companyId || !quote) redirect(failPath(form, "unavailable"));
+  let order: string;
+  try {
+    order = await createOrder(pool, companyId, person, quote);
+  } catch (error) {
+    redirect(failPath(form, `order_${refused(error)}`));
+  }
+  redirect(`/vendite/quotes/${quote}?code=ordered&order=${order}`);
 }

@@ -10,6 +10,7 @@ import {
   type QuotePrint,
   quotePrintGlyphs,
   quotePrintRow,
+  readOrder,
   signedSheet,
 } from "@weft/core";
 import type { Metadata } from "next";
@@ -24,7 +25,12 @@ import { Room } from "../../../../ui/room";
 import { Submit } from "../../../../ui/submit";
 import { viewer } from "../../../contacts/read";
 import { HistorySection } from "../../../history/section";
-import { cancelQuoteAction, printQuoteAction, reviseQuoteAction } from "../actions";
+import {
+  cancelQuoteAction,
+  createOrderAction,
+  printQuoteAction,
+  reviseQuoteAction,
+} from "../actions";
 import { quoteDraftWhenReady } from "../available";
 import { QuoteLines, quoteLabel } from "../view";
 
@@ -35,6 +41,14 @@ const CODES = [
   "revised",
   "cancelled",
   "accepted",
+  "ordered",
+  "amended",
+  "order_invalid",
+  "order_denied",
+  "order_tax_required",
+  "order_unavailable",
+  "order_number_taken",
+  "order_sales_off",
   "sheet",
   "empty",
   "no_totals",
@@ -119,7 +133,16 @@ export default async function QuoteEditorPage({
   const { quote, document, kinds, writable, revisions } = draft;
   const incomplete = !document.totals ? "no_totals" : document.lines.length === 0 ? "empty" : null;
   const latest = revisions[revisions.length - 1];
-  const prices = quote.canEdit && document.tax ? await priced(pool, companyId, person) : [];
+  const requestedOrder = one(query?.order);
+  const order =
+    quote.status === "accepted"
+      ? await readOrder(pool, companyId, person, id, requestedOrder)
+      : null;
+  if (requestedOrder !== undefined && !order?.id) notFound();
+  const prices =
+    (quote.canEdit || (requestedOrder && order?.canEdit)) && document.tax
+      ? await priced(pool, companyId, person)
+      : [];
   const history = await historyFor(person, "quote", quote.id, one(query?.historyAfter));
   const sheet =
     quote.status === "accepted" ? await signedSheet(pool, companyId, person, quote.id) : undefined;
@@ -143,6 +166,7 @@ export default async function QuoteEditorPage({
     fields: glyphs ? glyphs.fields.map((field) => t(`quotes.print.field.${field}`)).join(", ") : "",
   };
   const bad =
+    code?.startsWith("order_") ||
     code === "tax_required" ||
     code === "number_taken" ||
     code === "sheet" ||
@@ -153,6 +177,61 @@ export default async function QuoteEditorPage({
     code === "denied" ||
     code === "sales_off" ||
     code === "unavailable";
+  if (requestedOrder && order?.id && order.document && order.number && order.revision) {
+    const href = `/vendite/quotes/${id}`;
+    const editable = writable && order.canEdit;
+    return (
+      <Room
+        variant="editor"
+        title={t("orders.title", { number: order.number })}
+        intro={quote.title}
+        before={
+          <a className="back" href={href}>
+            <Icon name="arrow-left" size={15} />
+            {quoteLabel(t, quote)}
+          </a>
+        }
+      >
+        {key ? (
+          <p className={bad ? "form__error" : "form__notice"} role="status">
+            {t(key, noticeValues)}
+          </p>
+        ) : null}
+        <p className="quote-heading" data-order-number={order.number}>
+          <a href={`/contacts/${quote.contactId}`}>{quote.contactName}</a>
+          <span>{t("quotes.revision.label", { n: String(order.revision) })}</span>
+        </p>
+        {order.revisions.length > 1 ? (
+          <nav className="quote-revisions" aria-label={t("quotes.revision.list")}>
+            <span>{t("quotes.revision.list")}</span>
+            <ul>
+              {order.revisions.map((item) => (
+                <li key={item.id}>
+                  <a
+                    href={`${href}?order=${item.id}`}
+                    aria-current={item.id === order.id ? "page" : undefined}
+                  >
+                    {t("quotes.revision.label", { n: String(item.revision) })}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </nav>
+        ) : null}
+        {!writable ? <p className="form__notice">{t("orders.off")}</p> : null}
+        {editable ? <p className="field__hint">{t("orders.hint")}</p> : null}
+        <QuoteLines
+          t={t}
+          locale={locale}
+          quote={{ ...quote, canEdit: editable }}
+          orderId={order.id}
+          document={order.document}
+          kinds={kinds.filter((kind) => kind.itemRef === "text" || prices.length > 0)}
+          prices={prices}
+        />
+      </Room>
+    );
+  }
   const listHref = `/vendite/quotes?view=contact&contact=${quote.contactId}`;
   return (
     <Room variant="editor" title={quote.title} intro={t("quotes.editor.intro")} before={back}>
@@ -175,6 +254,18 @@ export default async function QuoteEditorPage({
         {" · "}
         <a href={listHref}>{t("quotes.contactView")}</a>
       </p>
+      {order?.id && order.number ? (
+        <p className="quote-actions">
+          <a className="button button--primary" href={`/vendite/quotes/${id}?order=${order.id}`}>
+            {t("orders.title", { number: order.number })}
+          </a>
+        </p>
+      ) : order?.canEdit && writable ? (
+        <form className="quote-actions" action={createOrderAction}>
+          <input type="hidden" name="quote" value={id} />
+          <Submit primary label={t("orders.create")} />
+        </form>
+      ) : null}
       {quote.status === "superseded" && latest && latest.id !== quote.id ? (
         <p className="form__notice" data-quote-superseded="">
           {t("quotes.revision.superseded")}{" "}
