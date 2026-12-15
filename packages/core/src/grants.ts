@@ -34,7 +34,7 @@ export const CATALOG_GRANTS: readonly string[] = [
   "function weft.tax_regimes(): EXECUTE",
 ];
 
-/** Quote grants after 0043 and 0044 for weft_business. Earlier rollout tests exclude them. */
+/** Quote grants after 0043, 0044 and 0045 for weft_business. Earlier rollout tests exclude them. */
 export const QUOTE_GRANTS: readonly string[] = [
   "function weft.quote_line_add(p_call uuid, p_line uuid, p_quote uuid, p_kind text, p_price uuid, p_body text, p_quantity integer, p_category text, p_discount integer): EXECUTE",
   "function weft.quote_create(p_call uuid, p_id uuid, p_contact uuid, p_deal uuid, p_title text, p_discount integer): EXECUTE",
@@ -48,6 +48,12 @@ export const QUOTE_GRANTS: readonly string[] = [
   "function weft.may_read_quotes(): EXECUTE",
   "function weft.may_create_quote(p_contact uuid): EXECUTE",
   "function weft.quote_writes_open(): EXECUTE",
+  "function weft.quote_revise(p_call uuid, p_quote uuid, p_id uuid): EXECUTE",
+  "function weft.quote_cancel(p_call uuid, p_quote uuid): EXECUTE",
+  "function weft.document_trim(p_text text): EXECUTE",
+  "function weft.document_key(p_text text): EXECUTE",
+  "function weft.document_series_for(): EXECUTE",
+  "function weft.document_series_change(p_call uuid, p_quote_prefix text, p_quote_template text, p_order_prefix text, p_order_template text): EXECUTE",
 ];
 
 /** Grants 0042 adds for weft_business. Earlier rollout tests exclude them. */

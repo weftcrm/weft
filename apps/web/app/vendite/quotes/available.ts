@@ -156,9 +156,11 @@ export type QuoteDraft =
       readonly document: QuoteDocument;
       readonly kinds: readonly QuoteLineKind[];
       readonly writable: boolean;
+      /** Every revision of this number the person may read, first to last. */
+      readonly revisions: readonly Quote[];
     };
 
-/** One draft, or null when migration 0044 is not applied yet. */
+/** One quote revision, or null when migration 0044 is not applied yet. */
 export async function quoteDraftWhenReady(
   pool: pg.Pool,
   companyId: string,
@@ -178,7 +180,11 @@ export async function quoteDraftWhenReady(
     const kinds = writable ? await productKinds(pool, companyId, person) : [];
     const [quote] = readOnly([found], writable);
     if (quote === undefined) return { status: "denied" };
-    return { status: "ready", quote, document, kinds, writable };
+    // Linked by document identity (the first revision), never by the printed number.
+    const revisions = quotes
+      .filter((item) => item.lineage === found.lineage)
+      .sort((a, b) => a.revision - b.revision);
+    return { status: "ready", quote, document, kinds, writable, revisions };
   } catch (error) {
     if (quoteFunctionMissing(error)) return null;
     throw error;

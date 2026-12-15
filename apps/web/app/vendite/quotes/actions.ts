@@ -4,13 +4,16 @@
 import {
   ActionDeniedError,
   addQuoteLine,
+  cancelQuote,
   createQuote,
   listQuoteLineKinds,
   QuoteDeniedError,
   QuoteInputError,
+  QuoteNumberTakenError,
   QuoteSalesOffError,
   QuoteTaxError,
   removeQuoteLine,
+  reviseQuote,
 } from "@weft/core";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
@@ -64,9 +67,10 @@ function failPath(form: FormData, code: string): string {
 
 function refused(
   error: unknown,
-): "tax_required" | "invalid" | "denied" | "sales_off" | "unavailable" {
+): "tax_required" | "number_taken" | "invalid" | "denied" | "sales_off" | "unavailable" {
   if (error instanceof QuoteSalesOffError) return "sales_off";
   if (error instanceof QuoteTaxError) return "tax_required";
+  if (error instanceof QuoteNumberTakenError) return "number_taken";
   if (error instanceof QuoteInputError) return "invalid";
   if (error instanceof QuoteDeniedError || error instanceof ActionDeniedError) return "denied";
   logEvent("quote.failed", error);
@@ -156,6 +160,50 @@ export async function removeQuoteLineAction(form: FormData): Promise<void> {
   else {
     try {
       await removeQuoteLine(pool, companyId, person, quote, text(form, "line"));
+    } catch (error) {
+      code = refused(error);
+    }
+  }
+  if (quote) redirect(`/vendite/quotes/${quote}?code=${code}`);
+  redirect("/vendite/quotes?code=unavailable");
+}
+
+/** Supersedes this draft with a new revision of the same number, and opens it. */
+export async function reviseQuoteAction(form: FormData): Promise<void> {
+  const requestHeaders = await headers();
+  await refuseRestricted(requestHeaders);
+  const person = await requirePerson(requestHeaders);
+  const pool = businessPool();
+  const companyId = instanceCompanyId();
+  const quote = uuid(text(form, "quote"));
+  let code = "revised";
+  let id = "";
+  if (pool === undefined || companyId === undefined || quote === undefined) code = "unavailable";
+  else {
+    try {
+      id = await reviseQuote(pool, companyId, person, quote);
+    } catch (error) {
+      code = refused(error);
+    }
+  }
+  if (code === "revised" && uuid(id)) redirect(`/vendite/quotes/${id}?code=revised`);
+  if (quote) redirect(`/vendite/quotes/${quote}?code=${code}`);
+  redirect("/vendite/quotes?code=unavailable");
+}
+
+/** Cancels this draft. The number stays taken. */
+export async function cancelQuoteAction(form: FormData): Promise<void> {
+  const requestHeaders = await headers();
+  await refuseRestricted(requestHeaders);
+  const person = await requirePerson(requestHeaders);
+  const pool = businessPool();
+  const companyId = instanceCompanyId();
+  const quote = uuid(text(form, "quote"));
+  let code = "cancelled";
+  if (pool === undefined || companyId === undefined || quote === undefined) code = "unavailable";
+  else {
+    try {
+      await cancelQuote(pool, companyId, person, quote);
     } catch (error) {
       code = refused(error);
     }

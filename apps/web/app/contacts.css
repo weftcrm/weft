@@ -969,3 +969,7 @@
   background: var(--danger-soft);
   color: var(--danger-text);
 }
+.contacts-table__grid .quote-number {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}

@@ -4,6 +4,7 @@ import type { Translate } from "../../../i18n/translate";
 import { Input, Select } from "../../../ui/input";
 import { Submit } from "../../../ui/submit";
 import { createQuoteAction } from "./actions";
+import { currentRevisions, quoteLabel } from "./view";
 
 const CODES = [
   "created",
@@ -13,6 +14,7 @@ const CODES = [
   "denied",
   "sales_off",
   "tax_required",
+  "number_taken",
   "unavailable",
 ] as const;
 
@@ -44,6 +46,7 @@ export function ContactQuotes({
   const code = CODES.find((item) => item === one(notice));
   const bad =
     code === "tax_required" ||
+    code === "number_taken" ||
     code === "invalid" ||
     code === "denied" ||
     code === "sales_off" ||
@@ -63,9 +66,13 @@ export function ContactQuotes({
       )}
       {quotes.length === 0 ? <p className="room__text">{t("quotes.empty")}</p> : null}
       <ul className="deal-list">
-        {quotes.map((quote) => (
+        {currentRevisions(quotes).map((quote) => (
           <li key={quote.id}>
-            <a href={`/vendite/quotes/${quote.id}`}>{quote.title}</a>
+            <a href={`/vendite/quotes/${quote.id}`}>
+              {quote.number ? <span className="quote-number">{quoteLabel(t, quote)} </span> : null}
+              {quote.title}
+            </a>
+            {quote.status === "cancelled" ? ` · ${t("quotes.status.cancelled")}` : null}
           </li>
         ))}
       </ul>

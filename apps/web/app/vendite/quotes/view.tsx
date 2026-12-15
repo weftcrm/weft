@@ -20,6 +20,19 @@ function kindLabel(t: Translate, key: string): string {
   return key;
 }
 
+/** "PRV-2027/0001", then "· rev. 2" from the second revision on. */
+export function quoteLabel(t: Translate, quote: Quote): string {
+  if (quote.number === null) return "";
+  return quote.revision > 1
+    ? `${quote.number} · ${t("quotes.revision.short", { n: String(quote.revision) })}`
+    : quote.number;
+}
+
+/** A list shows each quote once: a superseded revision is read from its quote. */
+export function currentRevisions(quotes: readonly Quote[]): readonly Quote[] {
+  return quotes.filter((quote) => quote.status !== "superseded");
+}
+
 export function QuoteTable({
   t,
   locale,
@@ -35,13 +48,14 @@ export function QuoteTable({
       <table className="contacts-table__grid" data-rows="">
         <thead>
           <tr>
+            <th>{t("quotes.column.number")}</th>
             <th>{t("quotes.column.title")}</th>
             <th>{t("quotes.column.contact")}</th>
             <th>{t("quotes.column.when")}</th>
           </tr>
         </thead>
         <tbody>
-          {quotes.map((quote) => (
+          {currentRevisions(quotes).map((quote) => (
             <tr
               key={quote.id}
               className="list__item"
@@ -49,6 +63,7 @@ export function QuoteTable({
               data-quote={quote.id}
               tabIndex={-1}
             >
+              <td className="quote-number">{quoteLabel(t, quote)}</td>
               <td>
                 <a className="list__title" href={`/vendite/quotes/${quote.id}`}>
                   {quote.title}
@@ -60,7 +75,7 @@ export function QuoteTable({
               <td>
                 {when.format(new Date(quote.createdAt))}
                 {" · "}
-                {t("quotes.status.draft")}
+                {t(`quotes.status.${quote.status}`)}
               </td>
             </tr>
           ))}

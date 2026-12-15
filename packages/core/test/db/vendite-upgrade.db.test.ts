@@ -27,6 +27,7 @@ import {
   listPrices,
   listQuoteLineKinds,
   listQuoteLines,
+  listQuotes,
   MIGRATOR_ROLE,
   type PersonActor,
   pluginNeedsReleaseRestore,
@@ -140,6 +141,12 @@ beforeAll(async () => {
     totals: null,
     lines: [{ text: "Nota", money: null }],
   });
+  // 0045 numbers an existing draft in the default quote series.
+  const numbered = (await listQuotes(business, company, owner, null)).find(
+    (quote) => quote.id === oldQuote,
+  );
+  expect(numbered).toMatchObject({ revision: 1, revisionOf: null, status: "draft" });
+  expect(numbered?.number).toMatch(/^PRV-\d{4}\/0001$/);
 });
 
 afterAll(async () => {

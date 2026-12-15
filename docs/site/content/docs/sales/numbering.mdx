@@ -1,0 +1,71 @@
+---
+title: Numbering
+description: Quote and order series, prefixes and formats, gap-free numbers, cancellation and revisions.
+---
+
+# Numbering
+
+Quotes and orders have separate number series. Each company has one quote series and one order series, and each series restarts at 1 every year. The year is the year in the company's time zone on the day the document is created, so a quote created at 00:30 on 1 January in Rome starts the new year even when it is still 31 December in UTC.
+
+By default the first quote of 2027 is `PRV-2027/0001` and the first order of 2027 is `ORD-2027/0001`. The two series never share a counter: the first order of a year is `0001` however many quotes that year already has. Orders arrive in a later release; the order series can already be configured and checked.
+
+## Prefix and format
+
+Open **Sales**, then **Numbering**. The page is also listed under **Settings**. The owner, or anyone whose role holds the Sales settings grant (the same grant that changes the tax regime and the discount rule), can read and change it. Other people are refused.
+
+Each series has a **Prefix** and a **Format**. A format is literal text with these codes:
+
+| Code | Prints |
+| --- | --- |
+| `{prefix}` | the prefix of the series |
+| `{year}` | the four-digit year |
+| `{seq}` | the number, without leading zeros |
+| `{seq:N}` | the number with leading zeros to N digits, N from 1 to 9 |
+
+The default format is `{prefix}-{year}/{seq:4}`. With the prefix `P`, the format `{prefix}-{year}-{seq:4}` gives `P-2027-0012` for the twelfth quote. A number longer than N digits is printed in full and never truncated: the ten-thousandth quote with `{seq:4}` is `PRV-2027/10000`.
+
+Weft refuses a configuration when it is saved, for either series:
+
+- the format does not contain `{prefix}` exactly once;
+- the format does not contain exactly one number code, `{seq}` or `{seq:N}`;
+- the format does not contain `{year}` (every series is yearly);
+- the format uses another code, a brace outside a code, or more than 60 characters;
+- a prefix is empty after trimming whitespace, longer than 16 characters, or contains a brace;
+- the quote and order prefixes are the same once whitespace is removed, compatible characters are unified (NFKC) and case is ignored: `PRV`, `prv` with nonbreaking spaces around it and a fullwidth `ＰＲＶ` are the same prefix, and so are `İ` and `i` with a combining dot above. The database makes this comparison, the same one for prefixes and for whole numbers;
+- the next 1,000 numbers of this year in either series would repeat a number the company already gave, or a number of the other series. For example, quote prefix `A` with `{prefix}B-{year}/{seq}1` and order prefix `AB` with `{prefix}-{year}/{seq}1` both print `AB-2027/11` first, and removing the final `1` from a quote format that already gave `AB-2027/11` would print it again for quote 11.
+
+Prefixes are saved without leading or trailing whitespace of any kind, including nonbreaking and ideographic spaces.
+
+The page names the rule that failed and keeps what you typed. The database checks the same rules again, so a configuration saved another way is refused too. Saving is audited with the previous and the new prefixes and formats. It cannot be undone from history: save the previous values again.
+
+A change of prefix or format applies to new numbers only. A document never changes its number.
+
+## One identifier per document
+
+A number printed on a document identifies it in the company, across the quote and order series and every format they ever had. Weft reserves each number in the database when it is given, compared without whitespace and ignoring case, and refuses to give it to another document. All revisions of a quote share the number of its first revision. If a series ever renders a number already given, for example after a format change further than the next 1,000 numbers could show, creating the document is refused, nothing is saved and no number is skipped: change the format and create it again.
+
+The example on the page shows the first number of the current year in the company's time zone.
+
+## Gap-free numbers
+
+A quote takes its number when it is created, in the same transaction that creates it. Weft locks the counter row of the series and year, increments it and writes the quote. If the creation fails for any reason, for example a missing tax regime or a refused discount, the transaction is rolled back and the number is given back: the next quote takes it. Two people creating quotes at the same moment get consecutive numbers, never the same one, and no number is skipped.
+
+Quotes are never deleted, so every number given stays in use. Drafts created before this version were numbered on upgrade in the order they were created, in the default quote series of their year.
+
+## Cancelling a quote
+
+**Cancel quote** on a draft marks it cancelled. A cancelled quote keeps its number and stays readable with its lines and totals. It cannot gain or lose lines, and its number is not given to another quote. Cancelling cannot be undone: draft a new quote instead.
+
+## Revisions
+
+**New revision** on a draft creates revision 2 with the same number. The quote's page shows the number, the revision and the status, with links to every revision of that quote. Revisions are linked to the quote they revise, never matched by their printed number. Lists show each quote once, at its latest revision.
+
+- The previous revision becomes **superseded**. It keeps its tax snapshot, lines and totals and stays readable. It can no longer change, and undo of a line added to it is no longer offered.
+- The new revision copies every line with its saved item, unit price, VAT mode, tax category and line discount, and the document discount. It takes a new tax snapshot of the selected pack on the day it is created, so a missing, disabled or unverified pack refuses it, as it refuses a new quote. Its VAT follows that snapshot. When the company now uses line discounts only, the new revision has no document discount.
+- Only the latest draft revision can change, be revised again or be cancelled.
+
+Creating a revision is audited on the revision it replaces and cannot be undone.
+
+## When Sales is off
+
+While Sales is off, numbers, revisions and the numbering page stay readable. Creating, revising or cancelling a quote and saving the numbering are refused.

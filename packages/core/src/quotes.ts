@@ -2,7 +2,8 @@
 // Quotes of a contact (S35). A line keeps the text that is read and printed.
 // A registered kind may also name a price-list item by id. A kind that is not
 // registered is still stored and read as that text. Priced lines keep their own amounts and VAT.
-// Numbering is a later slice.
+// A quote takes the next number of the quote series when it is created (S37).
+// A revision keeps that number; the revision it follows stays readable.
 import { randomUUID } from "node:crypto";
 import type pg from "pg";
 import type { PersonActor } from "./actions.ts";
@@ -10,10 +11,12 @@ import { ActionDeniedError, ActionFailedError } from "./audit.ts";
 import { asViewer } from "./contacts.ts";
 import { performAction } from "./core-actions.ts";
 import {
+  QUOTE_CANCELLED_REF,
   QUOTE_CREATED_REF,
   QUOTE_LINE_ADDED_REF,
   QUOTE_LINE_KIND_REGISTERED_REF,
   QUOTE_LINE_REMOVED_REF,
+  QUOTE_REVISED_REF,
   QUOTE_RULE_CHANGED,
 } from "./quote-actions.ts";
 import { QuoteSalesOffError, requireSalesBarrier, salesBarrierReady } from "./quote-gate.ts";
@@ -45,6 +48,20 @@ export class QuoteTaxError extends Error {
   }
 }
 
+/**
+ * The quote series rendered a number this company already gave (another
+ * series, or an earlier format, printed the same identifier). Nothing was
+ * saved and no number was skipped; the numbering needs a different format.
+ */
+export class QuoteNumberTakenError extends Error {
+  readonly code = "number_taken" as const;
+
+  constructor() {
+    super("the next quote number was already given in this company");
+    this.name = "QuoteNumberTakenError";
+  }
+}
+
 export class QuoteDeniedError extends Error {
   readonly code = "denied" as const;
 
@@ -54,17 +71,29 @@ export class QuoteDeniedError extends Error {
   }
 }
 
+export type QuoteStatus = "draft" | "superseded" | "cancelled";
+
 export interface Quote {
   readonly id: string;
   readonly contactId: string;
   readonly contactName: string;
   readonly dealId: string | null;
   readonly title: string;
-  readonly status: "draft";
+  /** Only a draft changes. A superseded revision and a cancelled quote are read only. */
+  readonly status: QuoteStatus;
   readonly createdAt: string;
-  /** Whether this person may add or remove a line. A hint for the form, checked again on the change. */
+  /** Whether this person may change this draft. A hint for the form, checked again on the change. */
   readonly canEdit: boolean;
+  /** The number from the quote series, shared by every revision. Null on a schema before 0045. */
+  readonly number: string | null;
+  readonly revision: number;
+  /** The revision this one follows, or null for the first. */
+  readonly revisionOf: string | null;
+  /** The first revision of this quote: every revision shares it. Its own id on a schema before 0045. */
+  readonly lineage: string;
 }
+
+const STATUSES: readonly QuoteStatus[] = ["draft", "superseded", "cancelled"];
 
 export interface QuoteLine {
   readonly id: string;
@@ -165,6 +194,15 @@ function refusal(error: unknown): never {
   const code =
     typeof cause === "object" && cause !== null && "code" in cause ? cause.code : undefined;
   if (code === "P3601") throw new QuoteTaxError();
+  if (
+    code === "23505" &&
+    typeof cause === "object" &&
+    cause !== null &&
+    "constraint" in cause &&
+    cause.constraint === "document_numbers_pkey"
+  ) {
+    throw new QuoteNumberTakenError();
+  }
   // 55000: Vendite is not enabled for quote writes.
   if (code === "55000") throw new QuoteSalesOffError();
   if (
@@ -274,6 +312,58 @@ export async function removeQuoteLine(
   }
 }
 
+/**
+ * Supersedes the draft revision quoteId with a new draft of the same number.
+ * Lines are copied with their frozen prices; the new revision takes a fresh
+ * tax snapshot. Returns the id of the new revision.
+ */
+export async function reviseQuote(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  quoteId: unknown,
+): Promise<string> {
+  const id = randomUUID();
+  try {
+    // Refused before the action, so no failed fact; the action checks again.
+    await requireSalesBarrier();
+    await performAction(pool, {
+      companyId,
+      actor,
+      via: "web",
+      action: QUOTE_REVISED_REF,
+      target: { kind: "quote", id: uuidOf(quoteId, "a quote") },
+      input: { id },
+    });
+  } catch (error) {
+    refusal(error);
+  }
+  return id;
+}
+
+/** Cancels the draft revision. Its number stays taken. */
+export async function cancelQuote(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  quoteId: unknown,
+): Promise<void> {
+  try {
+    // Refused before the action, so no failed fact; the action checks again.
+    await requireSalesBarrier();
+    await performAction(pool, {
+      companyId,
+      actor,
+      via: "web",
+      action: QUOTE_CANCELLED_REF,
+      target: { kind: "quote", id: uuidOf(quoteId, "a quote") },
+      input: {},
+    });
+  } catch (error) {
+    refusal(error);
+  }
+}
+
 /** Registers a kind for a capability an enabled plugin provides. The same kind again returns its id. */
 export async function registerQuoteLineKind(
   pool: pg.Pool,
@@ -329,9 +419,14 @@ export async function listQuotes(
       status: string;
       created_at: Date;
       can_edit: boolean;
+      number?: string | null;
+      revision?: number | null;
+      revision_of?: string | null;
+      lineage?: string | null;
     }>("select * from weft.quotes_for($1)", [contactId]);
     return result.rows.flatMap((row) => {
-      if (row.status !== "draft") return [];
+      const status = STATUSES.find((item) => item === row.status);
+      if (status === undefined) return [];
       return [
         {
           id: row.id,
@@ -339,9 +434,13 @@ export async function listQuotes(
           contactName: row.contact_name,
           dealId: row.deal_id,
           title: row.title,
-          status: "draft" as const,
+          status,
           createdAt: row.created_at.toISOString(),
-          canEdit: row.can_edit,
+          canEdit: row.can_edit && status === "draft",
+          number: row.number ?? null,
+          revision: row.revision ?? 1,
+          revisionOf: row.revision_of ?? null,
+          lineage: row.lineage ?? row.id,
         },
       ];
     });

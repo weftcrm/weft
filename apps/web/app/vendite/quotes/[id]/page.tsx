@@ -16,21 +16,26 @@ import { businessPool } from "../../../../lib/database";
 import { historyFor } from "../../../../lib/history";
 import { Icon } from "../../../../ui/icon";
 import { Room } from "../../../../ui/room";
+import { Submit } from "../../../../ui/submit";
 import { viewer } from "../../../contacts/read";
 import { HistorySection } from "../../../history/section";
+import { cancelQuoteAction, reviseQuoteAction } from "../actions";
 import { quoteDraftWhenReady } from "../available";
-import { QuoteLines } from "../view";
+import { QuoteLines, quoteLabel } from "../view";
 
 export const dynamic = "force-dynamic";
 
 const CODES = [
   "created",
+  "revised",
+  "cancelled",
   "added",
   "removed",
   "invalid",
   "denied",
   "sales_off",
   "tax_required",
+  "number_taken",
   "unavailable",
 ] as const;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -100,12 +105,14 @@ export default async function QuoteEditorPage({
       </Room>
     );
   }
-  const { quote, document, kinds, writable } = draft;
+  const { quote, document, kinds, writable, revisions } = draft;
+  const latest = revisions[revisions.length - 1];
   const prices = quote.canEdit && document.tax ? await priced(pool, companyId, person) : [];
   const history = await historyFor(person, "quote", quote.id, one(query?.historyAfter));
   const key: MessageKey | undefined = code ? `quotes.notice.${code}` : undefined;
   const bad =
     code === "tax_required" ||
+    code === "number_taken" ||
     code === "invalid" ||
     code === "denied" ||
     code === "sales_off" ||
@@ -118,13 +125,43 @@ export default async function QuoteEditorPage({
           {t(key)}
         </p>
       ) : null}
+      {quote.number ? (
+        <p className="quote-heading" data-quote-number={quote.number}>
+          <strong className="quote-number">{quote.number}</strong>
+          <span>{t("quotes.revision.label", { n: String(quote.revision) })}</span>
+          <span className={`quote-status quote-status--${quote.status}`}>
+            {t(`quotes.status.${quote.status}`)}
+          </span>
+        </p>
+      ) : null}
       <p className="room__text">
         <a href={`/contacts/${quote.contactId}`}>{quote.contactName}</a>
         {" · "}
-        {t("quotes.status.draft")}
-        {" · "}
         <a href={listHref}>{t("quotes.contactView")}</a>
       </p>
+      {quote.status === "superseded" && latest && latest.id !== quote.id ? (
+        <p className="form__notice" data-quote-superseded="">
+          {t("quotes.revision.superseded")}{" "}
+          <a href={`/vendite/quotes/${latest.id}`}>{quoteLabel(t, latest)}</a>
+        </p>
+      ) : null}
+      {revisions.length > 1 ? (
+        <nav aria-label={t("quotes.revision.list")} className="quote-revisions">
+          <span>{t("quotes.revision.list")}</span>
+          <ul>
+            {revisions.map((item) => (
+              <li key={item.id}>
+                <a
+                  href={`/vendite/quotes/${item.id}`}
+                  aria-current={item.id === quote.id ? "page" : undefined}
+                >
+                  {t("quotes.revision.label", { n: String(item.revision) })}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </nav>
+      ) : null}
       {writable ? null : (
         <p className="form__notice" data-quotes="read-only">
           {t("quotes.readOnly")}
@@ -138,6 +175,18 @@ export default async function QuoteEditorPage({
         kinds={kinds.filter((kind) => kind.itemRef === "text" || prices.length > 0)}
         prices={prices}
       />
+      {quote.canEdit && writable ? (
+        <div className="quote-actions">
+          <form action={reviseQuoteAction}>
+            <input type="hidden" name="quote" value={quote.id} />
+            <Submit label={t("quotes.revise")} />
+          </form>
+          <form action={cancelQuoteAction}>
+            <input type="hidden" name="quote" value={quote.id} />
+            <Submit label={t("quotes.cancel")} />
+          </form>
+        </div>
+      ) : null}
       {history ? (
         <HistorySection
           t={t}
