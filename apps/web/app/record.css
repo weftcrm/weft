@@ -117,7 +117,7 @@
   min-width: 205px;
   background: var(--bg-raised);
   padding: var(--space-1);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
   box-shadow: var(--shadow-popover);
 }
 .record-menu button,
@@ -233,7 +233,7 @@
     background: var(--bg-surface);
   }
   html:has(.room--record) {
-    scroll-padding-top: var(--space-12);
+    scroll-padding-top: 64px;
   }
 }
 .record-panel:where(:not(#panel-overview)) {
@@ -251,7 +251,7 @@
   margin-top: var(--space-3);
   padding: var(--space-3) var(--space-4);
   background: var(--bg-chrome);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
 }
 #activities > details > summary {
   color: var(--accent-text);
@@ -279,7 +279,7 @@
 }
 .contact {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(330px, 34%, 420px);
+  grid-template-columns: minmax(0, 1fr) clamp(350px, 38%, 460px);
   min-height: calc(100dvh - 180px);
 }
 .contact__work,
@@ -293,8 +293,8 @@
   gap: var(--space-5);
 }
 .contact__facts {
-  border-left: 1px solid var(--line-default);
-  background: var(--bg-chrome);
+  border-left: 1px solid var(--line-strong);
+  background: var(--bg-subtle);
 }
 .contact__facts > .room__section ~ .room__section {
   margin-top: var(--space-3);
@@ -364,7 +364,7 @@
   width: 30px;
   height: 30px;
   padding: 7px;
-  border-radius: var(--radius-full);
+  border-radius: var(--radius-sm);
   background: var(--hue-blue-bg);
   color: var(--hue-blue-text);
 }
@@ -378,11 +378,12 @@
 }
 .upcoming__check {
   flex: none;
-  margin-inline: 7px;
-  width: 16px;
-  height: 16px;
-  border: 1px solid var(--line-control);
-  border-radius: var(--radius-xs);
+  margin-inline: 5px;
+  width: 1.2em;
+  height: 1.2em;
+  font-size: var(--type-desk-size);
+  border: 1.5px solid var(--line-control);
+  border-radius: min(5px, var(--radius-sm));
 }
 .upcoming__title {
   display: grid;
@@ -445,11 +446,11 @@
   padding: var(--space-3) var(--space-4);
   border: 1px solid var(--line-control);
   background: var(--bg-surface);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
 }
 .note-composer:focus-within {
-  border-color: var(--accent-default);
-  box-shadow: 0 0 0 1px var(--accent-default);
+  border-color: var(--focus-ring);
+  box-shadow: 0 0 0 2px var(--focus-ring);
 }
 .note-composer textarea {
   display: block;
@@ -528,7 +529,7 @@
 .contact-feed__filters button[aria-pressed="true"] {
   color: var(--text-primary);
   background: var(--bg-raised);
-  box-shadow: 0 1px 3px var(--line-strong);
+  box-shadow: var(--shadow-option);
   font-weight: var(--type-body-strong-weight);
 }
 .contact-feed .record-heading {
@@ -556,7 +557,7 @@
   place-items: center;
   width: 28px;
   height: 28px;
-  border-radius: 50%;
+  border-radius: var(--radius-sm);
   background: var(--bg-subtle);
   color: var(--text-secondary);
 }
@@ -642,7 +643,7 @@
   font-size: 10px;
 }
 .contact__channels .contact__detail {
-  grid-template-columns: 31% minmax(0, 1fr);
+  grid-template-columns: 29% minmax(0, 1fr);
 }
 .contact__channels dt {
   font-size: var(--type-small-size);
@@ -716,7 +717,7 @@
   padding: var(--space-2);
   background: var(--bg-surface);
   border: 1px solid var(--line-default);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
 }
 #duplicates :is(a, .button) {
   font-weight: var(--weight-emphasis);
@@ -735,7 +736,7 @@
 .notes__item {
   padding: var(--space-3) var(--space-4);
   border: 1px solid var(--line-default);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
 }
 #notes .notes__item {
   display: grid;
@@ -764,7 +765,7 @@
   margin-block: var(--space-4);
   padding: var(--space-4);
   border: 1px solid var(--line-default);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
 }
 .schedule .field {
   min-width: 0;
@@ -779,47 +780,99 @@
 #activities details > .form--inline {
   align-items: end;
 }
+/* Keep the whole record trail in page order. Desk history is a short
+   preview, while an audit can contain long entries and individual actions. */
+.room--record #record-history {
+  padding: 14px clamp(14px, 2vw, 26px) 18px;
+  background: var(--bg-subtle);
+  border-left: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+}
+#record-history #history-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  font-size: var(--type-desk-size);
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  margin: 0;
+}
+#history-heading .icon {
+  color: var(--text-muted);
+}
 .history {
   display: grid;
   padding: 0;
-  margin: 0;
+  margin: 12px 0 0;
   list-style: none;
+  font-size: calc(0.92 * var(--type-desk-size));
+  line-height: 1.44;
 }
 .history li {
   position: relative;
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: flex-start;
   justify-content: space-between;
   gap: var(--space-2);
-  padding: var(--space-2) 0 var(--space-2) var(--space-6);
-  color: var(--text-secondary);
-  font-size: var(--type-small-size);
+  padding: 5px 0 16px 31px;
+  font-weight: 440;
+  color: var(--text-muted);
+}
+.history li:first-child {
+  --stitch: var(--desk-mark);
+  color: var(--text-primary);
+  font-weight: 510;
 }
 .history li > div {
   min-width: 0;
+  text-wrap: pretty;
+}
+.history time {
+  display: inline-block;
+  font-variant-numeric: tabular-nums;
+}
+@media (min-width: 761px) {
+  .history form {
+    margin-top: -8px;
+  }
 }
 .history li strong {
-  color: var(--text-primary);
-  font-weight: var(--type-body-strong-weight);
+  font-weight: inherit;
 }
 .history li::before {
   content: "";
   position: absolute;
-  left: 2px;
-  top: calc(var(--space-2) + 0.4em);
-  width: 8px;
-  height: 8px;
-  border-radius: var(--radius-full);
-  border: 2px solid var(--line-control);
+  left: 3px;
+  top: calc(0.7em - 1px);
+  width: 15px;
+  height: 12px;
+  background:
+    repeating-conic-gradient(var(--stitch, var(--text-muted)) 0 25%, transparent 25% 50%) 0 0 / 6px
+    6px;
 }
 .history li:not(:last-child)::after {
   content: "";
   position: absolute;
-  left: 5.5px;
-  inset-block: calc(var(--space-2) + 0.4em + 10px) calc(-1 * var(--space-2) - 0.4em + 2px);
-  width: 1px;
-  background: var(--line-default);
+  left: 8px;
+  inset-block: calc(0.7em + 13px) calc(-0.7em + 3px);
+  width: 4px;
+  border-inline: 1px solid var(--line-strong);
+}
+#record-history .button {
+  background: var(--bg-surface);
+  font-weight: 540;
+  min-height: 43px;
+  padding: 10px 12px;
+}
+@media (forced-colors: active) {
+  .history li::before {
+    border: 2px dashed CanvasText;
+  }
+  .history li:first-child::before {
+    border-style: solid;
+  }
 }
 @media (max-width: 1180px) {
   .schedule {
@@ -838,7 +891,7 @@
     display: none;
   }
   .contact {
-    grid-template-columns: minmax(0, 1fr) 300px;
+    grid-template-columns: minmax(0, 1fr) 314px;
   }
   .contact__work,
   .contact__facts {
@@ -887,7 +940,7 @@
     display: block;
   }
   .room--record .room__header {
-    padding-block: 0;
+    padding-block: 0 var(--space-3);
     gap: 14px;
   }
   :where(.room--record) .room__header > .avatar {
@@ -924,7 +977,7 @@
     color: var(--text-primary);
     background: var(--bg-subtle);
     border: 0;
-    border-radius: var(--radius-md);
+    border-radius: var(--radius-sm);
   }
   .contact__actions > .button--primary {
     background: var(--accent-soft);
@@ -1137,8 +1190,9 @@
   .schedule {
     padding: var(--space-3);
   }
-  .history li {
-    padding-left: var(--space-4);
+  .room--record #record-history {
+    border-top: 1px solid var(--line-strong);
+    border-left: 0;
   }
 }
 @media (max-width: 390px) {

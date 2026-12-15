@@ -27,15 +27,16 @@
 }
 .room--directory .room__header {
   min-height: 64px;
-  padding-block: var(--space-3);
+  padding-block: 10px;
 }
 .contacts__count,
 .contact-tabs__count,
 :where(.contacts__views a) span {
   color: var(--text-secondary);
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-weight: var(--type-body-strong-weight);
-  font-size: var(--type-label-size);
+  font-weight: 550;
+  font-size: max(11px, 0.8em);
   line-height: var(--type-label-line);
   background: var(--bg-subtle);
   padding: 1px var(--space-1_5);
@@ -52,52 +53,54 @@
 .room--record .section-links {
   display: flex;
   flex-wrap: nowrap;
-  gap: var(--space-6);
+  gap: 6px;
   overflow-x: auto;
   scroll-padding-inline: var(--gutter);
   scrollbar-width: thin;
   list-style: none;
-  padding: 0 var(--gutter);
+  padding: 0 var(--gutter) 6px;
   margin: 0;
   border: 0;
-  border-bottom: 1px solid var(--line-default);
+  border-bottom: 1px solid var(--line-strong);
 }
 .contacts__views a,
 .section-links .contact-tab {
   display: inline-flex;
   flex: none;
   align-items: center;
-  gap: 7px;
+  gap: 9px;
   min-height: 42px;
-  padding: 0 2px;
-  color: var(--text-secondary);
+  padding: 8px 14px;
+  color: var(--text-muted);
   font: inherit;
+  font-weight: 580;
+  border-radius: var(--radius-sm);
   text-decoration: none;
   white-space: nowrap;
   cursor: pointer;
   background: none;
   border: 0;
-  border-bottom: 2px solid transparent;
 }
 :where(.contacts__views) a:hover,
 .section-links .contact-tab:hover {
   color: var(--text-primary);
+  background: var(--bg-subtle);
 }
 .contacts__views a[aria-current],
 .section-links .contact-tab[aria-selected="true"] {
-  border-bottom-color: var(--accent-default);
-  color: var(--accent-text);
-  font-weight: var(--type-heading-weight);
+  background: var(--bg-active);
+  box-shadow: inset 0 -3px var(--desk-mark);
+  color: var(--text-primary);
 }
 :where(.contacts__views a)[aria-current] span,
 :where(.section-links .contact-tab)[aria-selected="true"] span {
-  color: var(--accent-text);
-  background: var(--accent-soft);
+  color: var(--desk-mark);
+  background: var(--bg-surface);
 }
 :where(.contacts__views) a:focus-visible,
 .section-links .contact-tab:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: -2px;
+  outline: 3px solid var(--focus-ring);
+  outline-offset: -3px;
 }
 .contacts__filters {
   display: flex;
@@ -105,7 +108,7 @@
   align-items: center;
   min-height: 60px;
   gap: var(--space-2);
-  padding: 10px var(--gutter);
+  padding: 9px var(--gutter);
   position: relative;
 }
 .contacts__search {
@@ -216,7 +219,7 @@
   gap: var(--space-4);
   background: var(--bg-raised);
   border: 1px solid var(--line-default);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
   box-shadow: var(--shadow-popover);
 }
 .contacts__options .field {
@@ -251,6 +254,7 @@
   z-index: 2;
   background: var(--bg-chrome);
   border-top: 1px solid var(--line-default);
+  font-family: var(--font-mono);
   text-transform: uppercase;
   color: var(--text-secondary);
   letter-spacing: var(--type-label-tracking);
@@ -287,11 +291,11 @@
   background: var(--bg-select);
 }
 .contacts-table__grid tr.is-selected > td:first-child {
-  box-shadow: inset 3px 0 var(--accent-default);
+  box-shadow: inset 3px 0 var(--desk-mark);
 }
 .contacts-table__grid .list__item:has(.list__title:focus-visible) {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: -2px;
+  outline: 3px solid var(--focus-ring);
+  outline-offset: -3px;
 }
 /* The name focuses the whole row. Other controls keep their own focus ring. */
 @media (forced-colors: none) {
@@ -317,8 +321,9 @@
 .contacts-table__check input {
   vertical-align: middle;
   margin: 0;
-  width: 16px;
-  height: 16px;
+  width: 1.2em;
+  height: 1.2em;
+  font-size: var(--type-desk-size);
   cursor: pointer;
   accent-color: var(--accent-default);
 }
@@ -327,8 +332,8 @@
     appearance: none;
     display: inline-grid;
     place-items: center;
-    border: 1px solid var(--line-control);
-    border-radius: var(--radius-xs);
+    border: 1.5px solid var(--line-control);
+    border-radius: min(5px, var(--radius-sm));
     background: var(--bg-surface);
   }
   .contacts-table__check input:is(:checked, :indeterminate) {
@@ -449,7 +454,7 @@
   padding: var(--space-0_5) var(--space-2);
   box-shadow: var(--shadow-popover);
   background: var(--bg-raised);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
 }
 .contacts__bulk > span {
   display: flex;
@@ -550,7 +555,7 @@
   gap: 10px;
   max-width: 100%;
   border: 1px solid var(--line-default);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
   padding: 8px 12px;
   color: var(--text-primary);
   text-decoration: none;
@@ -676,10 +681,11 @@
     display: none;
   }
   .contacts__views {
-    gap: var(--space-4);
+    gap: var(--space-1);
   }
   .contacts__views a {
-    min-height: 40px;
+    min-height: 42px;
+    padding-inline: 10px;
     font-size: var(--type-small-size);
   }
   .contacts__filters {
@@ -803,6 +809,9 @@
   .contacts-table__grid tr.is-selected > td:first-child {
     box-shadow: none;
   }
+  .contacts-table__grid tr.is-selected {
+    box-shadow: inset 3px 0 var(--desk-mark);
+  }
   .contacts-table__summary {
     display: block;
     padding-left: 48px;
@@ -849,7 +858,7 @@
   .contacts-table__grid td.contacts-table__check input {
     width: 36px;
     height: 36px;
-    border-radius: 50%;
+    border-radius: var(--radius-sm);
     opacity: 0;
   }
   .contacts__selection:has(.contacts__bulk) td.contacts-table__check input,
@@ -859,7 +868,9 @@
   .contacts__bulk {
     /* Keep touch actions clear of the tab bar and out of the list. */
     order: -1;
-    top: 0;
+    /* A scaled line can leave the sticky layer half a pixel above the
+       viewport. Keep its top border fully visible and fill the seam. */
+    top: 1px;
     bottom: auto;
     align-self: stretch;
     justify-content: center;
@@ -867,7 +878,7 @@
     margin-bottom: 0;
     border-block: 1px solid var(--line-default);
     border-radius: 0;
-    box-shadow: none;
+    box-shadow: 0 -1px 0 var(--bg-raised);
     font-size: var(--type-small-size);
     gap: 0;
   }
@@ -902,8 +913,8 @@
   }
 }
 @media (max-width: 380px) {
-  .contacts__views {
-    gap: var(--space-3);
+  .contacts__views a {
+    padding-inline: var(--space-2);
   }
   .room--directory .room__header > .button {
     min-width: 40px;

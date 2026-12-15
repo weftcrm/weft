@@ -82,6 +82,23 @@ import { type ReleaseRoot, releaseRoot } from "./release-root";
 import { expectAt, expectNoPageErrors, pageErrors } from "./safe-expect";
 import { maskSecrets, nothingMasked, secretsInBrowser } from "./secrets";
 
+/** "rgb(r, g, b)" or "rgba(...)" to its channels. */
+const channels = (value: string): number[] =>
+  (/rgba?\(([^)]+)\)/.exec(value)?.[1] ?? "")
+    .split(/[\s,/]+/)
+    .filter(Boolean)
+    .map(Number);
+/** The WCAG contrast ratio of two opaque colours given as rgb(). */
+const contrast = (a: string, b: string): number => {
+  const lum = (c: number[]) =>
+    [0.2126, 0.7152, 0.0722].reduce((sum, weight, i) => {
+      const s = (c[i] ?? 0) / 255;
+      return sum + weight * (s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4);
+    }, 0);
+  const [x, y] = [lum(channels(a)), lum(channels(b))];
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+};
+
 const EMAIL = "marco@bottega-esempio.example";
 // Made for this run (CI makes it, masks it and searches the artefact for it).
 const PASSWORD = process.env.WEFT_BROWSER_PASSWORD || randomBytes(16).toString("hex");
@@ -2919,23 +2936,6 @@ test.describe("appearance in a real browser", () => {
     }
   });
 
-  /** "rgb(r, g, b)" or "rgba(...)" to its channels. */
-  const channels = (value: string): number[] =>
-    (/rgba?\(([^)]+)\)/.exec(value)?.[1] ?? "")
-      .split(/[\s,/]+/)
-      .filter(Boolean)
-      .map(Number);
-  /** The WCAG contrast ratio of two opaque colours given as rgb(). */
-  const contrast = (a: string, b: string): number => {
-    const lum = (c: number[]) =>
-      [0.2126, 0.7152, 0.0722].reduce((sum, weight, i) => {
-        const s = (c[i] ?? 0) / 255;
-        return sum + weight * (s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4);
-      }, 0);
-    const [x, y] = [lum(channels(a)), lum(channels(b))];
-    return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
-  };
-
   test("an open session takes a theme applied meanwhile at its next click in the menu", async ({
     browser,
     baseURL,
@@ -4711,6 +4711,20 @@ test("keeps the last contact on a full page reachable during multiple selection"
     await expect(last).toContainText("Vetrina 15");
     for (const colorScheme of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme });
+      const selection = await rows.nth(1).evaluate((row) => {
+        const first = row.querySelector("td");
+        const box = row.querySelector("input");
+        if (!first || !box) throw new Error("Missing row selection control");
+        return {
+          stripe: getComputedStyle(first).boxShadow,
+          fill: getComputedStyle(box).backgroundColor,
+          check: getComputedStyle(box).color,
+          row: getComputedStyle(row).backgroundColor,
+        };
+      });
+      expect(selection.stripe).toContain("inset");
+      expect(contrast(selection.fill, selection.row)).toBeGreaterThanOrEqual(3);
+      expect(contrast(selection.check, selection.fill)).toBeGreaterThanOrEqual(3);
       await expect(bar).toBeInViewport({ ratio: 1 });
       await expect(last).toBeInViewport({ ratio: 1 });
       expect(
