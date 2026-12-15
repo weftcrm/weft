@@ -5,7 +5,15 @@ import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
 
 /** A menu entry. It is marked as the current page in its section and below. */
-export function NavLink({ href, children }: { href: string; children: ReactNode }) {
+export function NavLink({
+  href,
+  children,
+  label,
+}: {
+  href: string;
+  children: ReactNode;
+  label?: string;
+}) {
   const pathname = usePathname();
   const current = pathname === href || pathname?.startsWith(`${href}/`) === true;
   return (
@@ -13,7 +21,8 @@ export function NavLink({ href, children }: { href: string; children: ReactNode 
       href={href}
       className="shell__link"
       aria-current={current ? "page" : undefined}
-      aria-label={typeof children === "string" ? children : undefined}
+      aria-label={label ?? (typeof children === "string" ? children : undefined)}
+      title={label ?? (typeof children === "string" ? children : undefined)}
     >
       {children}
     </Link>

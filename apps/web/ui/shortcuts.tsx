@@ -339,6 +339,7 @@ export function Shortcuts({
         className="shell__search"
         onClick={openBar}
         aria-label={texts.search}
+        title={texts.search}
         aria-haspopup="dialog"
       >
         <Icon name="search" />
@@ -350,6 +351,7 @@ export function Shortcuts({
         className="shell__link shell__help"
         onClick={openHelp}
         aria-label={texts.help}
+        title={texts.help}
         aria-haspopup="dialog"
       >
         <Icon name="keyboard" />

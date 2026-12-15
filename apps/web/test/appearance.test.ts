@@ -5,10 +5,11 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DEFAULT_APPEARANCE } from "@weft/core";
-import { PRESETS } from "@weft/theme";
+import { PRESETS, ratio, SWATCHES } from "@weft/theme";
 import { describe, expect, it } from "vitest";
 import {
   MODE_SCRIPT,
+  navigationTokens,
   preferencesAnswer,
   readPreferencesForm,
   readThemeForm,
@@ -26,6 +27,23 @@ function form(entries: readonly (readonly [string, string])[]): FormData {
 }
 
 describe("the app's design tokens", () => {
+  it("keeps the navigation readable at both mixing extremes and for every swatch", () => {
+    for (const accent of [
+      "#000000",
+      "#FFFFFF",
+      ...SWATCHES.map((swatch) => swatch.hex),
+      ...Object.values(PRESETS).map((theme) => theme.accent),
+    ]) {
+      const t = navigationTokens(accent);
+      for (const bg of [t["--nav-ink"], t["--nav-hover"], t["--nav-active"]]) {
+        for (const fg of [t["--nav-key"], t["--nav-text"], t["--nav-bright"]]) {
+          expect(ratio(fg, bg)).toBeGreaterThanOrEqual(4.5);
+        }
+        expect(ratio(t["--nav-mark"], bg)).toBeGreaterThanOrEqual(3);
+      }
+    }
+  });
+
   it("are byte for byte the generated tokens of design/identity", () => {
     expect(readFileSync(join(APP, "tokens.css"), "utf8")).toBe(
       readFileSync(join(ROOT, "design", "identity", "weft-tokens.css"), "utf8"),

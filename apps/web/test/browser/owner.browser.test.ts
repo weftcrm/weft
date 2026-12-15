@@ -2747,9 +2747,26 @@ test.describe("appearance in a real browser", () => {
       await signInAs(page, LUCA, people.Luca);
       await expectAt(page, /\/$/);
       await page.waitForLoadState("networkidle");
+      const compact = page.getByRole("button", { name: "Navigazione compatta" });
+      const menu = page.getByRole("navigation", { name: "Menu principale" });
+      await compact.press("Space");
+      await expect(compact).toHaveAttribute("aria-pressed", "true");
+      await expect(menu.getByRole("link", { name: "Contatti" })).toBeVisible();
+      await expectAccessible(page, "compact navigation");
       await page.keyboard.press("g");
       await page.keyboard.press("c");
       await expectAt(page, /\/contacts$/);
+      await expect(compact).toHaveAttribute("aria-pressed", "true");
+      await expect(menu.getByRole("link", { name: "Contatti" })).toHaveAttribute(
+        "aria-current",
+        "page",
+      );
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expect(compact).toBeHidden();
+      await expect(menu).toBeInViewport();
+      await page.setViewportSize({ width: 1280, height: 900 });
+      await compact.press("Enter");
+      await expect(compact).toHaveAttribute("aria-pressed", "false");
       // In a text field the keys are typed, not shortcuts.
       const search = page.locator("form.contacts__filters input").first();
       await search.focus();

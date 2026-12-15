@@ -7,10 +7,12 @@ import type { MessageKey, Translate } from "../i18n/translate";
 import { SIGN_OUT_PATH } from "../lib/access";
 import { APPEARANCE_PATH, PREFERENCES_ANCHOR } from "../lib/appearance";
 import { bellCount, NOTIFICATIONS_PATH } from "../lib/notifications";
+import { CompactMenu } from "./compact-menu";
 import { Icon, routeIcon } from "./icon";
 import { Logo } from "./logo";
 import { NavLink } from "./nav-link";
 import { type Command, Shortcuts, type ShortcutTexts } from "./shortcuts";
+import { Threads } from "./threads";
 
 /** The sections of the main menu, in menu order, with their G sequence. */
 export const SECTIONS = [
@@ -169,9 +171,12 @@ export function AppShell({
         {t("shell.skipToContent")}
       </a>
       <header className="shell__header">
-        <Link className="shell__brand" href="/" aria-label={t("nav.home")}>
-          <Logo className="logo" />
-        </Link>
+        <div className="shell__masthead">
+          <Link className="shell__brand" href="/" aria-label={t("nav.home")}>
+            <Logo className="logo" />
+          </Link>
+          <CompactMenu label={t("shell.compact")} />
+        </div>
         <Shortcuts
           commands={commands(t, appearance, extra, signedIn, records, bell)}
           texts={shortcutTexts(t, extra, signedIn, bell)}
@@ -194,7 +199,14 @@ export function AppShell({
             {bell === undefined ? null : (
               <li data-path={NOTIFICATIONS_PATH}>
                 <Icon name="bell" />
-                <NavLink href={NOTIFICATIONS_PATH}>
+                <NavLink
+                  href={NOTIFICATIONS_PATH}
+                  label={
+                    bell > 0
+                      ? t("shell.bell.unread", { count: bellCount(bell) })
+                      : t("shell.bell.none")
+                  }
+                >
                   <span className="shell__bell">
                     <span aria-hidden="true">{t("nav.notifications")}</span>
                     {bell > 0 ? (
@@ -202,11 +214,6 @@ export function AppShell({
                         {bellCount(bell)}
                       </span>
                     ) : null}
-                    <span className="shell__hidden">
-                      {bell > 0
-                        ? t("shell.bell.unread", { count: bellCount(bell) })
-                        : t("shell.bell.none")}
-                    </span>
                   </span>
                 </NavLink>
                 {bell === 0 ? (
@@ -219,9 +226,15 @@ export function AppShell({
             )}
           </ul>
         </nav>
+        <Threads />
         {signedIn ? (
           <form action={SIGN_OUT_PATH} method="post" className="shell__exit">
-            <button type="submit" className="shell__link" aria-label={t("twoFactor.signOut")}>
+            <button
+              type="submit"
+              className="shell__link"
+              aria-label={t("twoFactor.signOut")}
+              title={t("twoFactor.signOut")}
+            >
               <Icon name="exit" />
               {t("twoFactor.signOut")}
             </button>

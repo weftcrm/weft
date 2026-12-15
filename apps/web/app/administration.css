@@ -310,18 +310,31 @@ input[type="file"]::file-selector-button {
   max-width: 680px;
 }
 .service-status h1 {
-  font-size: var(--type-display-size);
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  font-size: var(--page-title);
+  letter-spacing: -0.035em;
+}
+.service-status h1::before {
+  content: "";
+  width: 1.2em;
+  height: 0.9em;
+  background: repeating-linear-gradient(110deg, var(--accent-text) 0 3px, transparent 3px 6px);
 }
 .service-status dl {
+  margin-top: var(--space-8);
+  border-top: 2px solid var(--text-primary);
   display: grid;
   grid-template-columns: minmax(125px, 0.8fr) minmax(0, 1fr);
 }
 .service-status :is(dt, dd) {
   margin: 0;
-  padding-block: var(--space-3);
+  padding-block: var(--space-4);
   border-bottom: 1px solid var(--line-default);
 }
 .service-status dt {
+  color: var(--text-secondary);
   font-weight: var(--type-body-strong-weight);
   padding-right: var(--space-2);
 }
