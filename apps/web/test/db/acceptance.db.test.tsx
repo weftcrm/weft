@@ -376,6 +376,7 @@ describe("auth acceptance gate on the web", () => {
       "/records",
       "/reset-password",
       "/settings",
+      "/settings/acceptance",
       "/settings/appearance",
       "/setup",
       "/sign-in",

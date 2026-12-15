@@ -44,7 +44,7 @@
 //   test/browser/safe-expect.ts, which prints neither, since the CI log keeps
 //   what a failing matcher prints.
 import { type ChildProcess, spawn } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
 import { fileURLToPath } from "node:url";
@@ -123,9 +123,10 @@ async function typeQuietly(field: Locator, value: string): Promise<void> {
 }
 
 /** Installs "Bottega Esempio" if needed and returns a fresh install code. */
-async function installAndIssueCode(): Promise<string> {
-  const url = process.env.WEFT_DATABASE_URL;
-  const company = process.env.WEFT_COMPANY_ID;
+async function installAndIssueCode(
+  company = process.env.WEFT_COMPANY_ID,
+  url = process.env.WEFT_DATABASE_URL,
+): Promise<string> {
   if (!url || !company) throw new Error("WEFT_DATABASE_URL and WEFT_COMPANY_ID must be set");
   const pool = createPool(url);
   try {
@@ -376,53 +377,7 @@ test.describe("first owner in a real browser", () => {
     await page.getByRole("button", { name: "Continua" }).click();
     await expectAt(page, /\/$/);
 
-    await page.goto("/settings");
-    const team = page.locator("section", { has: page.getByRole("heading", { name: "Squadra" }) });
-    await expect(team.getByText("Ancora nessuna sede.")).toBeVisible();
-    for (const site of ["Milano", "Torino"]) {
-      await team.getByLabel("Nome della nuova sede").fill(site);
-      await team.getByRole("button", { name: "Aggiungi la sede" }).click();
-      await expectAt(page, /\/settings\?done=site(#team)?$/);
-      // The address is the same for both sites: wait for this one in the list.
-      await expect(team.locator('[data-team="sites"] li', { hasText: site })).toBeVisible();
-      await expect(page.getByText("La sede è stata aggiunta.")).toBeVisible();
-    }
-    for (const name of ["Giulia", "Luca"] as const) {
-      const password = randomBytes(16).toString("hex");
-      people[name] = password;
-      await team.getByLabel("Nome", { exact: true }).fill(name);
-      await team.getByLabel("Email").fill(`${name.toLowerCase()}@bottega-esempio.example`);
-      await typeQuietly(team.getByLabel("Prima password"), password);
-      await typeQuietly(team.getByLabel("Ripeti la password"), password);
-      await team.getByRole("button", { name: "Aggiungi la persona" }).click();
-      await expectAt(page, /\/settings\?done=person(#team)?$/);
-      await expect(team.locator("li[data-person]").filter({ hasText: name })).toBeVisible();
-    }
-    for (const [name, site] of [
-      ["Giulia", "Milano"],
-      ["Luca", "Torino"],
-    ] as const) {
-      const person = () => team.locator("li[data-person]").filter({ hasText: name });
-      await person().getByLabel("Commerciale").check();
-      await person().getByRole("button", { name: "Salva i ruoli" }).click();
-      await expectAt(page, /\/settings\?done=roles(#team)?$/);
-      await expect(person().getByText("Ruoli: Commerciale")).toBeVisible();
-      await person().getByLabel(site).check();
-      await person().getByRole("button", { name: "Salva le sedi" }).click();
-      await expectAt(page, /\/settings\?done=sites(#team)?$/);
-      await expect(person().getByText(`Sedi: ${site}`)).toBeVisible();
-    }
-
-    // The demo: each person with the role and the site Marco gave them.
-    const giulia = team.locator("li[data-person]").filter({ hasText: "Giulia" });
-    const luca = team.locator("li[data-person]").filter({ hasText: "Luca" });
-    await expect(giulia.getByText("Ruoli: Commerciale")).toBeVisible();
-    await expect(giulia.getByText("Sedi: Milano")).toBeVisible();
-    await expect(luca.getByText("Ruoli: Commerciale")).toBeVisible();
-    await expect(luca.getByText("Sedi: Torino")).toBeVisible();
-    await expect(
-      team.locator("li[data-person]").filter({ hasText: "Marco" }).getByText("Ruoli: Titolare"),
-    ).toBeVisible();
+    await createSalesTeam(page, people, "bottega-esempio.example");
     expectNoPageErrors(errors);
   });
 });
@@ -5261,5 +5216,375 @@ test("keeps the last contact on a full page reachable during multiple selection"
     expectNoPageErrors(errors);
   } finally {
     await context.close();
+  }
+});
+
+async function createSalesTeam(
+  page: Page,
+  people: Record<"Giulia" | "Luca", string>,
+  domain: string,
+) {
+  await page.goto("/settings");
+  const team = page.locator("section", { has: page.getByRole("heading", { name: "Squadra" }) });
+  await expect(team.getByText("Ancora nessuna sede.")).toBeVisible();
+  for (const site of ["Milano", "Torino"]) {
+    await team.getByLabel("Nome della nuova sede").fill(site);
+    await team.getByRole("button", { name: "Aggiungi la sede" }).click();
+    await expectAt(page, /\/settings\?done=site(#team)?$/);
+    // The address is the same for both sites: wait for this one in the list.
+    await expect(team.locator('[data-team="sites"] li', { hasText: site })).toBeVisible();
+    await expect(page.getByText("La sede è stata aggiunta.")).toBeVisible();
+  }
+  for (const name of ["Giulia", "Luca"] as const) {
+    const password = randomBytes(16).toString("hex");
+    people[name] = password;
+    await team.getByLabel("Nome", { exact: true }).fill(name);
+    await team.getByLabel("Email").fill(`${name.toLowerCase()}@${domain}`);
+    await typeQuietly(team.getByLabel("Prima password"), password);
+    await typeQuietly(team.getByLabel("Ripeti la password"), password);
+    await team.getByRole("button", { name: "Aggiungi la persona" }).click();
+    await expectAt(page, /\/settings\?done=person(#team)?$/);
+    await expect(team.locator("li[data-person]").filter({ hasText: name })).toBeVisible();
+  }
+  for (const [name, site] of [
+    ["Giulia", "Milano"],
+    ["Luca", "Torino"],
+  ] as const) {
+    const person = () => team.locator("li[data-person]").filter({ hasText: name });
+    await person().getByLabel("Commerciale").check();
+    await person().getByRole("button", { name: "Salva i ruoli" }).click();
+    await expectAt(page, /\/settings\?done=roles(#team)?$/);
+    await expect(person().getByText("Ruoli: Commerciale")).toBeVisible();
+    await person().getByLabel(site).check();
+    await person().getByRole("button", { name: "Salva le sedi" }).click();
+    await expectAt(page, /\/settings\?done=sites(#team)?$/);
+    await expect(person().getByText(`Sedi: ${site}`)).toBeVisible();
+  }
+
+  // The demo: each person with the role and the site Marco gave them.
+  const giulia = team.locator("li[data-person]").filter({ hasText: "Giulia" });
+  const luca = team.locator("li[data-person]").filter({ hasText: "Luca" });
+  await expect(giulia.getByText("Ruoli: Commerciale")).toBeVisible();
+  await expect(giulia.getByText("Sedi: Milano")).toBeVisible();
+  await expect(luca.getByText("Ruoli: Commerciale")).toBeVisible();
+  await expect(luca.getByText("Sedi: Torino")).toBeVisible();
+  await expect(
+    team.locator("li[data-person]").filter({ hasText: "Marco" }).getByText("Ruoli: Titolare"),
+  ).toBeVisible();
+
+  const roles = team.locator('[data-team="requirements"] li');
+  await expect(roles).toHaveCount(5);
+  for (const role of [
+    "Titolare",
+    "Responsabile di sede",
+    "Commerciale",
+    "Magazzino",
+    "Sola lettura",
+  ])
+    await expect(roles.filter({ hasText: role })).toHaveCount(1);
+}
+
+async function preparePriceList(page: Page, products: readonly string[]) {
+  await page.goto("/vendite/tax");
+  await page
+    .locator("li", { hasText: "com.weft.tax-it" })
+    .getByRole("button", { name: "Installa" })
+    .click();
+  await expectAt(page, /code=installed$/);
+  await page.getByRole("radio", { name: "it", exact: true }).check();
+  await page.getByRole("button", { name: "Scegli questo regime" }).click();
+  await expectAt(page, /code=selected$/);
+  await page.goto("/vendite/products");
+  for (const product of products) {
+    await page.getByLabel("Nome del prodotto").fill(product);
+    await page.getByRole("button", { name: "Aggiungi prodotto" }).click();
+    await expect(page.getByRole("heading", { name: product, exact: true })).toBeVisible();
+    await page.locator("select[name=product]").selectOption({ label: product });
+    await page.getByLabel("Nome della variante").fill(`${product} base`);
+    await page.getByRole("button", { name: "Aggiungi variante" }).click();
+    await expect(page.locator(".catalog-variants", { hasText: `${product} base` })).toBeVisible();
+  }
+  await page.goto("/vendite/price-lists");
+  await page.getByLabel("Nome del listino").fill("Milano");
+  await page.getByRole("button", { name: "Aggiungi listino" }).click();
+  await expectAt(page, /code=created$/);
+  for (const product of products) {
+    await page.locator("select[name=variant]").selectOption({ label: `${product} base` });
+    await page.getByLabel("Importo in euro").fill("100");
+    await page.getByRole("button", { name: "Imposta prezzo" }).click();
+    await expect(page.locator("li", { hasText: `${product} base` }).first()).toContainText(
+      "100,00 EUR",
+    );
+  }
+}
+
+async function downloaded(button: Locator) {
+  const pending = button.page().waitForEvent("download");
+  await button.click();
+  const chunks: Buffer[] = [];
+  for await (const part of await (await pending).createReadStream()) chunks.push(Buffer.from(part));
+  return Buffer.concat(chunks);
+}
+
+// Weft allows one company per database. CI provisions the sibling alongside
+// the main browser database, using the same restricted roles.
+function acceptanceDatabase(key: string) {
+  const connection = process.env[key];
+  if (!connection) throw new Error(`${key} is required`);
+  const url = new URL(connection);
+  url.pathname += "_s42";
+  return url.href;
+}
+
+test("S42 accepts a sale across two sites on a fresh install", async ({ browser }) => {
+  test.setTimeout(150_000);
+  const company = randomUUID();
+  const domain = `${company}.example`;
+  const ownerEmail = `marco@${domain}`;
+  const credentials = { Giulia: "", Luca: "" };
+  const products = ["Sedia", "Tavolo"];
+  const release = await releaseRoot();
+  const baseURL = `http://127.0.0.1:${READY_PORT}`;
+  const open = () => browser.newPage({ baseURL, locale: "it-IT" });
+  const admin = await open();
+  const page = await open();
+  const luca = await open();
+  let app: ChildProcess | undefined;
+  try {
+    const database = acceptanceDatabase("WEFT_DATABASE_URL");
+    const code = await installAndIssueCode(company, database);
+    app = await startApp(
+      READY_PORT,
+      {
+        WEFT_COMPANY_ID: company,
+        WEFT_DATABASE_URL: database,
+        WEFT_BUSINESS_DATABASE_URL: acceptanceDatabase("WEFT_BUSINESS_DATABASE_URL"),
+        WEFT_JOBS_DATABASE_URL: acceptanceDatabase("WEFT_JOBS_DATABASE_URL"),
+        WEFT_BASE_URL: baseURL,
+        WEFT_OFFICIAL_PLUGIN_ROOT: OFFICIAL_PLUGINS,
+      },
+      { status: 200 },
+      release.web,
+    );
+    await test.step("1. Marco enrols and signs in with his authenticator", async () => {
+      const masked = nothingMasked();
+      await maskSecrets(admin, masked);
+      await admin.goto("/setup");
+      await typeQuietly(admin.getByLabel("Codice di installazione"), code);
+      await admin.getByLabel("Il tuo nome").fill("Marco");
+      await admin.getByLabel("Email").fill(ownerEmail);
+      await typeQuietly(admin.getByLabel("Password", { exact: true }), PASSWORD);
+      await typeQuietly(admin.getByLabel("Ripeti la password"), PASSWORD);
+      await admin.getByRole("button", { name: "Crea il titolare" }).click();
+      await expectAt(admin, /\/two-factor$/);
+      await expect(admin.getByLabel("Codice dell'app")).toBeVisible();
+      const secret = secretOfKey(masked.keys[0] ?? "");
+      const step = totpStep(Date.now());
+      await typeQuietly(admin.getByLabel("Codice dell'app"), totpCode(secret, step));
+      await admin.getByRole("button", { name: "Attiva l'accesso in due passaggi" }).click();
+      await expect(admin.getByRole("heading", { name: "I tuoi codici di riserva" })).toBeVisible();
+      await admin.unrouteAll({ behavior: "wait" });
+      await admin.context().clearCookies();
+      await signInAs(admin, ownerEmail, PASSWORD);
+      await expectAt(admin, /\/two-factor$/);
+      await typeQuietly(admin.getByLabel("Codice dell'app"), totpCode(secret, step + 1));
+      await admin.getByRole("button", { name: "Continua" }).click();
+      await expectAt(admin, /\/$/);
+    });
+    await test.step("2. Marco assigns the salespeople and prepares the catalog", async () => {
+      await createSalesTeam(admin, credentials, domain);
+      await preparePriceList(admin, products);
+    });
+    const contact = await test.step("3. Giulia adds Anna from the website", async () => {
+      await signInAs(page, `giulia@${domain}`, credentials.Giulia);
+      await expectAt(page, /\/$/);
+      await page.goto("/contacts/new");
+      await page.getByLabel("Tipo").selectOption({ label: "Persona" });
+      await page.getByLabel("Nome", { exact: true }).fill("Anna Bianchi");
+      await page.getByLabel("Provenienza").selectOption({ label: "Sito web" });
+      await page.getByRole("button", { name: "Aggiungi il contatto" }).click();
+      await expectAt(page, CONTACT_PAGE);
+      await expect(page.locator("dl.contact__details")).toContainText("Milano");
+      await expect(page.locator("dl.contact__details")).toContainText("Sito web");
+      return new URL(page.url()).pathname;
+    });
+    const quote =
+      await test.step("4. Giulia quotes two discounted products on the deal", async () => {
+        await page.getByRole("tab", { name: /^Trattative/ }).click();
+        const deals = page.locator("#panel-deals");
+        await deals.getByLabel("Titolo").fill("Sala da pranzo");
+        await deals.getByRole("button", { name: "Aggiungi trattativa" }).click();
+        await expect(deals.getByRole("link", { name: "Sala da pranzo" })).toBeVisible();
+        await page.getByRole("tab", { name: /^Preventivi/ }).click();
+        const quotes = page.locator("#panel-quotes");
+        await quotes.getByLabel("Titolo").fill("Arredi per Anna");
+        await quotes.locator("select[name=deal]").selectOption({ label: "Sala da pranzo" });
+        await quotes.getByRole("button", { name: "Aggiungi preventivo" }).click();
+        await expectAt(page, /code=created$/);
+        const form = page.locator("form:has(select[name=kind])");
+        for (const product of products) {
+          await form.locator("select[name=kind]").selectOption({ label: "Prodotto" });
+          await form
+            .locator("select[name=price]")
+            .selectOption({ label: `${product} · ${product} base · Milano` });
+          await form.getByLabel("Categoria fiscale").selectOption("standard");
+          await form.getByLabel("Sconto riga (%)").fill("10");
+          await form.getByLabel("Testo").fill(product);
+          await form.getByRole("button", { name: "Aggiungi riga" }).click();
+          await expect(page.locator("tr[data-line]", { hasText: product })).toBeVisible();
+        }
+        await expect(page.locator("[data-quote-totals]")).toContainText("180,00 EUR");
+        return new URL(page.url()).pathname;
+      });
+    const { pdf, signed } =
+      await test.step("5. Giulia prints and accepts with the signed sheet", async () => {
+        await page.getByRole("button", { name: "Stampa PDF" }).click();
+        const bytes = await downloaded(page.locator("[data-quote-print] button"));
+        expect(bytes.subarray(0, 5).toString()).toBe("%PDF-");
+        const sheet = await open();
+        let signed: Buffer;
+        try {
+          await sheet.setContent(
+            "<h1>Bottega Esempio</h1><p>Accetto il preventivo per la sala da pranzo. Sedia e tavolo, 180,00 EUR.</p><p>Firma: Anna Bianchi</p>",
+          );
+          signed = await sheet.pdf({ format: "A4" });
+        } finally {
+          await sheet.close();
+        }
+        await page
+          .getByLabel("Documento firmato", { exact: true })
+          .setInputFiles({ name: "firma.pdf", mimeType: "application/pdf", buffer: signed });
+        await page.getByRole("button", { name: "Segna come accettato" }).click();
+        await expectAt(page, /code=accepted$/);
+        await expect(page.locator("[data-signed-sheet]")).toHaveAttribute(
+          "data-signed-sheet",
+          createHash("sha256").update(signed).digest("hex"),
+        );
+        return { pdf: bytes, signed };
+      });
+    async function checkCustomerAndDeal(view: Page) {
+      await view.goto(contact);
+      await expect(view.locator("h1")).toHaveText("Anna Bianchi");
+      await expect(view.locator("#open-status .badge")).toHaveText("Cliente");
+      await view.goto("/vendite/deals");
+      await expect(
+        view
+          .locator(".deal-column")
+          .filter({ has: view.getByRole("heading", { name: /^Vinta/ }) })
+          .getByRole("link", { name: "Sala da pranzo" }),
+      ).toBeVisible();
+    }
+    const order =
+      await test.step("6. The order wins the deal and makes Anna a customer", async () => {
+        await page.getByRole("button", { name: "Crea ordine" }).click();
+        await expect(page.locator("[data-order-number]")).toHaveAttribute(
+          "data-order-number",
+          /^ORD-\d{4}\/0001$/,
+        );
+        await expect(page.locator("[data-quote-totals]")).toContainText("180,00 EUR");
+        const url = page.url();
+        await checkCustomerAndDeal(page);
+        return url;
+      });
+    await test.step("7. Luca cannot see Anna or the sale. Marco sees all records", async () => {
+      await signInAs(luca, `luca@${domain}`, credentials.Luca);
+      await expectAt(luca, /\/$/);
+      await luca.goto("/contacts?q=Anna");
+      await expect(luca.getByText("Contatti mostrati: 0")).toBeVisible();
+      await luca.keyboard.press("ControlOrMeta+k");
+      const bar = luca.getByRole("dialog", { name: "Cerca o salta" });
+      await bar.getByRole("combobox").fill("@Anna");
+      await expect(bar.getByRole("status")).toHaveText("Nessun risultato.");
+      expect((await luca.goto(contact))?.status()).toBe(404);
+      for (const path of ["/vendite/deals", "/vendite/quotes", quote, order]) {
+        expect((await luca.goto(path))?.status()).toBe(200);
+        await expect(luca.locator("main")).not.toContainText(
+          /Anna|Sala da pranzo|Arredi per Anna|180,00 EUR/,
+        );
+        await expect(
+          luca.locator(
+            "[data-deal],[data-quote-number],[data-order-number],[data-signed-sheet],[data-quote-print]",
+          ),
+        ).toHaveCount(0);
+        if (path === quote || path === order)
+          await expect(luca.getByText("Il tuo ruolo non include i preventivi.")).toBeVisible();
+      }
+      await admin.goto("/contacts?q=Anna");
+      await expect(admin.getByRole("link", { name: "Anna Bianchi" })).toBeVisible();
+      await checkCustomerAndDeal(admin);
+      await admin.goto(quote);
+      const id = await admin.locator("[data-signed-sheet] input[name=quote]").inputValue();
+      const print = await admin.locator("[data-quote-print] input[name=print]").inputValue();
+      for (const form of [
+        { quote: id, signed: "1" },
+        { quote: id, print },
+      ]) {
+        const response = await luca.request.post("/vendite/quotes/print", {
+          headers: { origin: baseURL },
+          form,
+        });
+        expect(response.status()).toBe(404);
+      }
+      await expect(admin.locator("[data-quote-number]")).toContainText("Accettato");
+      expect(
+        await downloaded(admin.getByRole("button", { name: "Scarica documento firmato" })),
+      ).toEqual(signed);
+      await admin.goto(order);
+      await expect(admin.locator("[data-order-number]")).toBeVisible();
+      await expect(admin.locator("[data-quote-totals]")).toContainText("180,00 EUR");
+    });
+    await test.step("8. Sales off preserves both prints and Sales on restores editing", async () => {
+      await admin.goto("/settings");
+      const sales = admin.locator("section[aria-labelledby=settings-plugins] li", {
+        hasText: "com.weft.vendite",
+      });
+      await sales.locator("button[value=disable]").click();
+      await expect(sales.locator("button[value=enable]")).toBeVisible();
+      await page.goto(quote);
+      await expect(page.locator("[data-quote-number]")).toContainText("Accettato");
+      expect(await downloaded(page.locator("[data-quote-print] button"))).toEqual(pdf);
+      await page.goto(order);
+      await expect(page.locator("select[name=kind]")).toHaveCount(0);
+      await page.emulateMedia({ media: "print" });
+      await expect(page.locator("[data-order-number]")).toBeVisible();
+      await expect(page.locator("[data-quote-totals]")).toContainText("180,00 EUR");
+      await page.emulateMedia({ media: "screen" });
+      await page.evaluate(() => {
+        window.print = () => {
+          document.body.dataset.printed = "yes";
+        };
+      });
+      await page.getByRole("button", { name: "Stampa questa vista" }).click();
+      await expect(page.locator("body")).toHaveAttribute("data-printed", "yes");
+      await sales.locator("button[value=enable]").click();
+      await expect(sales.locator("button[value=disable]")).toBeVisible();
+      await page.goto(order);
+      await expect(page.locator("select[name=kind]")).toBeVisible();
+      await expect(page.locator("[data-quote-totals]")).toContainText("180,00 EUR");
+      await checkCustomerAndDeal(page);
+    });
+    await test.step("Only Marco can record the review on this throwaway company", async () => {
+      expect((await luca.goto("/settings/acceptance"))?.status()).toBe(404);
+      await admin.goto("/settings");
+      await admin.locator('a[href="/settings/acceptance"]').click();
+      await expectAt(admin, /\/settings\/acceptance$/);
+      await admin.setViewportSize({ width: 390, height: 844 });
+      await expectAccessible(admin, "owner acceptance checklist");
+      expect(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+        true,
+      );
+      const boxes = admin.locator("fieldset input[type=checkbox]");
+      await expect(boxes).toHaveCount(8);
+      await expect(admin.locator("fieldset input:checked")).toHaveCount(0);
+      for (const box of await boxes.all()) await box.check();
+      await admin.getByRole("button", { name: "Salva verifiche" }).click();
+      await expect(admin.getByText("Tutti gli otto passaggi sono stati approvati.")).toBeVisible();
+      await admin.reload();
+      await expect(admin.locator("fieldset input:checked")).toHaveCount(8);
+    });
+  } finally {
+    await Promise.all([admin.close(), page.close(), luca.close()]);
+    await stopApp(app);
+    await release.remove();
   }
 });

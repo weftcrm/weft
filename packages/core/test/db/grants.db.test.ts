@@ -21,6 +21,7 @@ import { migrate } from "../../src/admin.ts";
 import {
   ActionDeniedError,
   ActionFailedError,
+  acceptanceChecklist,
   authorize,
   BUSINESS_ROLE,
   createOwner,
@@ -1508,4 +1509,21 @@ describe("team actions at the same time", () => {
       );
     }
   });
+});
+
+it("keeps the acceptance checklist owner-only and audits changed steps once", async () => {
+  expect(await acceptanceChecklist(business, COMPANY, marco)).toBe("00000000");
+  expect(await acceptanceChecklist(business, COMPANY, giulia)).toBeNull();
+  expect(await acceptanceChecklist(business, COMPANY, giulia, "11111111")).toBeNull();
+  for (const steps of ["10000000", "10000000", "11111111", "11111110"]) {
+    expect(await acceptanceChecklist(business, COMPANY, marco, steps)).toBe(steps);
+  }
+  expect(await acceptanceChecklist(business, COMPANY, marco)).toBe("11111110");
+  const facts = await admin.query(
+    "select actor_name,target_id,outcome from weft.audit_facts where company_id=$1 and action_id='core.acceptance.changed'",
+    [COMPANY],
+  );
+  expect(facts.rows).toEqual(
+    Array(3).fill({ actor_name: marco.id, target_id: COMPANY, outcome: "succeeded" }),
+  );
 });

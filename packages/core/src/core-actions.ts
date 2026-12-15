@@ -1698,6 +1698,20 @@ const CORE = createActionRegistry([
   ...RECORD_ACTIONS,
   ...CONTACT_CUSTOM_ACTIONS,
   ...FILE_ACTIONS,
+  {
+    id: "core.acceptance.changed",
+    version: 1,
+    target: "company",
+    allow: {
+      system: [],
+      grant: { resource: "company", operation: "update", fields: ["acceptance"] },
+    },
+    content: { keepDays: 365 },
+    undo: { kind: "none", reason: "Revise the checklist in Settings." },
+    async run() {
+      throw new Error("use the owner checklist entry point");
+    },
+  },
   // For core.plugin.* facts, the S04 previous body holds the identity recorded
   // after the change. A restore records the version it installs.
   ...(

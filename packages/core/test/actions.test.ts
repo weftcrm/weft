@@ -264,6 +264,7 @@ describe("action registry", () => {
 
   it("lists every shipped core action in order, including relations", () => {
     expect(CORE_ACTIONS.map(({ ref }) => ref)).toEqual([
+      "core.acceptance.changed@1",
       "core.account.unlocked@1",
       "core.account.unlocked@2",
       "core.audit.actor_searched@1",

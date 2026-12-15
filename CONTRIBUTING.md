@@ -80,6 +80,8 @@ pnpm --filter @weft/web build
 pnpm test:browser
 ```
 
+For S42, provision and migrate a second empty database with the same roles and the suffix `_s42` on the browser database name. For example, use `weft` and `weft_s42`. Use fresh databases for each run.
+
 The sealed browser tests need a freshly migrated database and the app's settings, as CI sets them: `WEFT_DATABASE_URL` (as `weft_runtime`), `WEFT_BUSINESS_DATABASE_URL` (as `weft_business`), `WEFT_JOBS_DATABASE_URL` (as `weft_jobs`), `WEFT_COMPANY_ID` (a new uuid), `WEFT_AUTH_SECRET` (for example `openssl rand -hex 32`) and `WEFT_BASE_URL=http://127.0.0.1:3100`. Those tests require `WEFT_JOBS_DATABASE_URL`: the server they start refuses to listen when `WEFT_DATABASE_URL` or `WEFT_BUSINESS_DATABASE_URL` is set and this setting is missing, and when the value is not a PostgreSQL connection URL. The first-owner test sets the company up, so run it again on a new database.
 
 ### Public documentation

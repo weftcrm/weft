@@ -544,6 +544,7 @@ export function createPool(connectionString: string, options: PoolOptions = {}):
   return pool;
 }
 
+export { acceptanceChecklist } from "./acceptance.ts";
 export {
   ACTIVITY_KINDS,
   ACTIVITY_TITLE_LIMIT,
