@@ -2,9 +2,27 @@
 import type { Bundle, Deal, DealStage } from "@weft/core";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { SalesCloth } from "../app/vendite/cloth";
 import { catalogControls } from "../app/vendite/controls";
 import { DealViews } from "../app/vendite/deals/view";
 import { translator } from "../i18n/translate";
+
+describe("Sales illustration", () => {
+  it("scopes every gradient and reflects the live state on the vertical threads", () => {
+    const markup = renderToStaticMarkup(
+      <>
+        <SalesCloth ready />
+        <SalesCloth ready={false} />
+      </>,
+    );
+    const ids = [...markup.matchAll(/<linearGradient id="([^"]+)"/g)].map((match) => match[1]);
+    expect(new Set(ids).size).toBe(8);
+    for (const id of ids) expect(markup).toContain(`url(#${id})`);
+    expect(markup.match(/aria-hidden="true"/g)).toHaveLength(2);
+    expect(markup).toContain('class="sales-cloth__weft" data-ready="true"');
+    expect(markup).toContain('class="sales-cloth__weft" data-ready="false"');
+  });
+});
 
 describe("catalog controls", () => {
   const read: Bundle = {

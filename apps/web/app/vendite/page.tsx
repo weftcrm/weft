@@ -9,10 +9,10 @@ import { businessPool } from "../../lib/database";
 import { Icon } from "../../ui/icon";
 import { command } from "../../ui/page-commands";
 import { Room } from "../../ui/room";
-import { Weave } from "../../ui/weave";
 import { viewer } from "../contacts/read";
 import { numberingReadable } from "./access";
 import { tryVendite } from "./actions";
+import { SalesCloth } from "./cloth";
 import { catalogControls } from "./controls";
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -141,7 +141,7 @@ export default async function VenditePage({
             {deals ? (
               <li>
                 <a href="/vendite/deals">
-                  <Icon name="board" />
+                  <Icon name="deal" />
                   {t("deals.nav")}
                   <Icon name="arrow-right" />
                 </a>
@@ -169,7 +169,7 @@ export default async function VenditePage({
             </form>
           ) : null}
         </div>
-        <Weave />
+        <SalesCloth ready={access === "ready"} />
       </section>
     </Room>
   );

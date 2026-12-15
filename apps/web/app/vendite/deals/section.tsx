@@ -37,7 +37,7 @@ export function ContactDeals({
       <div className="deal-contact-heading">
         <h2 className="room__heading">{t("contacts.deals")}</h2>
         <a className="button" href={`/vendite/deals?contact=${contactId}`}>
-          <Icon name="board" />
+          <Icon name="deal" />
           {t("deals.open")}
         </a>
       </div>

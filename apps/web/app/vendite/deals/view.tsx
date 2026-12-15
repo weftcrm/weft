@@ -339,7 +339,6 @@ export function StageEditor({
       <summary>
         <Icon name="sliders" size={16} />
         {t("deals.stages.manage")}
-        <Icon name="chevron-down" size={15} />
       </summary>
       <form className="form" action={createDealStageAction}>
         <BackFields view={view} filter={filter} stages />

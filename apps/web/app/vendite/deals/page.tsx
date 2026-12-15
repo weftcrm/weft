@@ -153,7 +153,7 @@ export default async function DealsPage({
             </li>
             <li>
               <a href={listHref} aria-current={view === "list" ? "page" : undefined}>
-                <Icon name="list" />
+                <Icon name="fields" />
                 {t("deals.list")}
               </a>
             </li>
