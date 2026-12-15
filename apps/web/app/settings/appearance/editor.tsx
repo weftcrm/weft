@@ -37,6 +37,7 @@ import {
   RADIUS_MIN,
   SIZES,
   type SizeKey,
+  STUDIO_SWATCHES,
   SWATCHES,
   scaledStyle,
   themeCorrection,
@@ -66,7 +67,7 @@ function fill(
 }
 
 function sizeValue(t: (key: string) => string, size: SizeKey): string {
-  return `${t(`appearance.size.${size}`)} · ${scaledStyle(13, 20, size)[0]}`;
+  return `${t(`appearance.size.${size}`)} · ${scaledStyle(14, 20, size)[0]}`;
 }
 
 /** The screens the preview draws. */
@@ -150,9 +151,7 @@ function Preview({
                 <div key={name} data-kind={kind} className="preview__row">
                   <span className="timeline__mark">
                     <Icon
-                      name={
-                        kind === "call" ? "phone" : kind === "meeting" ? "meeting" : "check-circle"
-                      }
+                      name={kind === "call" ? "phone" : kind === "meeting" ? "meeting" : "tickbox"}
                       size={16}
                     />
                   </span>
@@ -239,6 +238,22 @@ export function ThemeEditor({
     if (changedSettings(draft, value).length === 0) return;
     setPast((list) => [...list, draft]);
     setDraft(value);
+  }
+
+  function swatchButton(swatch: (typeof SWATCHES | typeof STUDIO_SWATCHES)[number]) {
+    const name = t(`appearance.swatch.${swatch.key}`);
+    return (
+      <button
+        key={swatch.key}
+        type="button"
+        className="theme__swatch"
+        aria-pressed={draft.accent === swatch.hex}
+        aria-label={`${name} ${swatch.hex}`}
+        title={name}
+        style={{ "--swatch": swatch.hex } as CSSProperties}
+        onClick={() => change({ accent: swatch.hex })}
+      />
+    );
   }
 
   function undo() {
@@ -356,18 +371,22 @@ export function ThemeEditor({
           </summary>
           <div className="theme__content">
             <fieldset className="theme__swatches" aria-label={t("appearance.swatches")}>
-              {SWATCHES.map((swatch) => (
-                <button
-                  key={swatch.key}
-                  type="button"
-                  className="theme__swatch"
-                  aria-pressed={draft.accent === swatch.hex}
-                  aria-label={`${t(`appearance.swatch.${swatch.key}`)} ${swatch.hex}`}
-                  title={t(`appearance.swatch.${swatch.key}`)}
-                  style={{ "--swatch": swatch.hex } as CSSProperties}
-                  onClick={() => change({ accent: swatch.hex })}
-                />
-              ))}
+              <span className="theme__palette">
+                {STUDIO_SWATCHES.map(swatchButton)}
+                <label className="theme__picker" title={t("appearance.colour.custom")}>
+                  <Icon name="picker" size={18} />
+                  <input
+                    type="color"
+                    aria-label={t("appearance.colour.custom")}
+                    value={draft.accent}
+                    onChange={(event) => {
+                      const accent = normalizeHex(event.target.value);
+                      if (accent !== null) change({ accent });
+                    }}
+                  />
+                </label>
+              </span>
+              <span className="theme__palette">{SWATCHES.slice(1).map(swatchButton)}</span>
             </fieldset>
             <div className="field">
               <label className="field__label" htmlFor={`${id}-hex`}>
@@ -601,7 +620,7 @@ export function ThemeEditor({
               "V",
             )}
           >
-            <Icon name="history" size={15} />
+            <span aria-hidden="true" className="switch-track" />
             {t(savedView ? "appearance.preview.draft" : "appearance.preview.current")}
             <span className="keys" aria-hidden="true">
               <kbd>V</kbd>

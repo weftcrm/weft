@@ -112,7 +112,7 @@ export default async function AppearancePage({
               <dt>{t("appearance.size")}</dt>
               <dd>
                 {t(`appearance.size.${appearance.theme.size}`)} ·{" "}
-                {scaledStyle(13, 20, appearance.theme.size)[0]}
+                {scaledStyle(14, 20, appearance.theme.size)[0]}
               </dd>
             </div>
             <div>

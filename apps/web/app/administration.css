@@ -152,15 +152,15 @@
 }
 .settings-index [aria-current],
 .record-versions [aria-current] {
-  background: var(--accent-soft);
+  background: var(--bg-active);
   color: var(--text-primary);
   font-weight: var(--type-heading-weight);
 }
 .settings-index [aria-current] {
-  box-shadow: inset 3px 0 var(--accent-default);
+  box-shadow: inset 3px 0 var(--desk-mark);
 }
 .settings-index :where([aria-current]) .icon {
-  color: var(--accent-text);
+  color: var(--desk-mark);
 }
 .settings__theme {
   display: flex;
@@ -169,7 +169,7 @@
   gap: var(--space-2) var(--space-4);
   padding: var(--space-3) var(--space-4);
   margin: var(--space-4) 0 0;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
   background: var(--bg-chrome);
   color: var(--text-secondary);
   font-size: var(--type-small-size);
@@ -186,7 +186,7 @@
   height: 36px;
   color: var(--accent-on);
   background: var(--accent-default);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
   font-size: var(--type-title-size);
   letter-spacing: -0.035em;
 }
@@ -509,8 +509,8 @@ input[type="file"]::file-selector-button {
   border-top: 1px solid var(--line-default);
 }
 .notification--unread {
-  box-shadow: inset 3px 0 var(--accent-default);
-  background: color-mix(in srgb, var(--accent-soft) 26%, var(--bg-surface));
+  box-shadow: inset 3px 0 var(--desk-mark);
+  background: var(--bg-select);
 }
 .notification .form {
   margin-top: var(--space-3);
@@ -533,6 +533,9 @@ input[type="file"]::file-selector-button {
   gap: var(--space-1) var(--space-3);
   margin-bottom: var(--space-1);
   font-variant-numeric: tabular-nums;
+}
+.notification__meta time {
+  font: var(--type-mono-weight) var(--type-mono-size) / var(--type-mono-line) var(--font-mono);
 }
 .notification__new {
   display: inline-flex;

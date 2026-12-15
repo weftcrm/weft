@@ -772,7 +772,7 @@ summary {
 }
 /* Native disclosures expand immediately. The plus is decorative and never
    becomes part of the summary's accessible name. Menus keep their own icon. */
-details:not(.theme__section) > summary:not(.button) {
+details > summary:not(.button) {
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -783,7 +783,7 @@ details:not(.theme__section) > summary:not(.button) {
 details > summary::-webkit-details-marker {
   display: none;
 }
-details:not(.theme__section) > summary:not(.button)::after {
+details > summary:not(.button)::after {
   content: "";
   flex: none;
   margin-left: auto;
@@ -802,7 +802,7 @@ details[open] > summary:not(.button)::after {
   }
 }
 @media (forced-colors: active) {
-  details:not(.theme__section) > summary:not(.button)::after {
+  details > summary:not(.button)::after {
     forced-color-adjust: none;
     color: ButtonText;
   }
@@ -1643,21 +1643,21 @@ input[type="radio"] {
   align-items: center;
   max-width: none;
 }
-.weave {
-  display: block;
+/* A settled crop, even on the first render after a form submission. */
+.room--entry .loom--entry {
   width: 100%;
-  height: 100%;
-  pointer-events: none;
-  color: var(--accent-text);
-  background: var(--accent-soft);
-}
-.room--entry .weave {
   height: 100dvh;
+  aspect-ratio: auto;
   align-self: start;
+  overflow: clip;
   position: sticky;
   top: 0;
-  background: var(--accent-default);
-  color: var(--accent-on);
+  background: var(--bg-chrome);
+}
+.room--entry .loom--entry img {
+  object-fit: cover;
+  /* Keep the orange crossing inside the column even at tablet widths. */
+  object-position: 66% 52%;
 }
 .entry__body {
   justify-self: center;
@@ -1723,11 +1723,12 @@ input[type="radio"] {
     display: flex;
     flex-direction: column;
   }
-  .room--entry .weave {
-    position: static;
+  .room--entry .loom--entry {
+    position: relative;
+    flex: none;
     height: clamp(72px, 18dvh, 156px);
   }
-  .room--entry:has([name="confirm"], .entry__reset) .weave {
+  .room--entry:has([name="confirm"], .entry__reset) .loom--entry {
     height: min(12dvh, 100px);
   }
   .entry__body:has(.entry__reset) .room__title {

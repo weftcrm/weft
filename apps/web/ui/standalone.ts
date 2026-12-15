@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // These HTML responses cannot load the shell, scripts or external styles.
 // Stay usable even before the company or the viewer can be read.
-import { color, DEFAULT_THEME, FONT_STACKS, type Mode } from "@weft/theme";
+import { color, DEFAULT_THEME, FONT_STACKS, type Mode, WORKSPACE } from "@weft/theme";
 import { MARK, WORD } from "./logo-paths";
 
 function colors(mode: Mode) {
@@ -22,7 +22,7 @@ function colors(mode: Mode) {
     "warning/text",
     "warning/soft",
   ]
-    .map((token) => `--${token.replace("/", "-")}:${color(token, mode)};`)
+    .map((token) => `--${token.replace("/", "-")}:${color(token, mode, WORKSPACE)};`)
     .join("");
 }
 
@@ -41,13 +41,13 @@ strong{color:var(--text-primary)}
 a{color:var(--accent-text);text-underline-offset:.2em}
 form,label{display:grid;gap:.45rem}
 form{gap:1rem;max-width:30rem}
-label{font-weight:550;font-size:.875rem}
+label{font-weight:520;font-size:.875rem}
 input,textarea,button,p a{font:inherit;font-size:1rem;padding:.65rem .875rem;border-radius:var(--corner)}
 input,textarea{min-width:0;width:100%;border:1px solid var(--line-control);background:var(--bg-surface);color:var(--text-primary)}
 textarea{min-height:8rem;resize:vertical}
-button,p a{display:inline-block;justify-self:start;cursor:pointer;font-weight:600;background:var(--accent-default);color:var(--accent-on);text-decoration:none;border:1px solid transparent}
+button,p a{display:inline-block;justify-self:start;cursor:pointer;font-weight:580;background:var(--accent-default);color:var(--accent-on);text-decoration:none;border:1px solid transparent}
 button:hover,a:hover{text-decoration:underline}
-:focus-visible{outline:2px solid var(--focus-ring);outline-offset:3px}
+:focus-visible{outline:3px solid var(--focus-ring);outline-offset:3px}
 ul{list-style:none;padding:0}
 li{padding-block:.75rem;border-bottom:1px solid var(--line-default)}
 [role=alert]{padding:.75rem;background:var(--danger-soft);color:var(--danger-text)}

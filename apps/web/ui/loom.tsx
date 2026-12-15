@@ -22,9 +22,11 @@ export function Loom({
   variant: "welcome" | "entry" | "small";
   label?: string;
 }) {
+  // A tall entry panel fills its height. Account for the parts of the
+  // 800:656 source cropped off both sides when choosing its resolution.
   const sizes =
     variant === "entry"
-      ? "(max-width: 760px) 100vw, 50vw"
+      ? "(max-width: 760px) 100vw, max(50vw, 122vh)"
       : variant === "small"
         ? "360px"
         : "(max-width: 760px) 96vw, (max-width: 900px) 54vw, (max-width: 1600px) 45vw, 750px";
