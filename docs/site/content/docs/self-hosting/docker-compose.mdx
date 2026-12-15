@@ -151,8 +151,16 @@ To upgrade from S33 to S34, rerun the installer so it applies
 An old process refuses those grants on its next database connection.
 
 To upgrade from S34 to S35, rerun the installer so it applies
-`0043_quotes`. The migration grants 8 functions to `weft_business`.
+`0043_quotes`. The migration grants 9 functions to `weft_business`.
 An old process refuses those grants on its next database connection.
+
+S35 ships Sales 0.2.0. A Sales that S34 installed keeps its 0.1.0 card after
+the migration, and Settings, Plugins says it was installed from another
+release. Until it moves to 0.2.0, it registers no quote line kinds, so a quote
+takes free-text lines only. To move it, a plugin manager opens Settings,
+Plugins, chooses **Remove** on Sales, then **Restore Sales**, within 30 days.
+The restore keeps the Sales settings and data, and registers `vendite.product`
+and `vendite.note`. Sales is on again only while the barrier report is ready.
 
 ## Measure the code-plugin barrier on the target
 

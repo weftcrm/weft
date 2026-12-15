@@ -22,7 +22,15 @@ import { QuoteLines } from "../view";
 
 export const dynamic = "force-dynamic";
 
-const CODES = ["created", "added", "removed", "invalid", "denied", "unavailable"] as const;
+const CODES = [
+  "created",
+  "added",
+  "removed",
+  "invalid",
+  "denied",
+  "sales_off",
+  "unavailable",
+] as const;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function one(value: string | string[] | undefined): string | undefined {
@@ -90,11 +98,12 @@ export default async function QuoteEditorPage({
       </Room>
     );
   }
-  const { quote, lines, kinds } = draft;
+  const { quote, lines, kinds, writable } = draft;
   const prices = quote.canEdit ? await priced(pool, companyId, person) : [];
   const history = await historyFor(person, "quote", quote.id, one(query?.historyAfter));
   const key: MessageKey | undefined = code ? `quotes.notice.${code}` : undefined;
-  const bad = code === "invalid" || code === "denied" || code === "unavailable";
+  const bad =
+    code === "invalid" || code === "denied" || code === "sales_off" || code === "unavailable";
   const listHref = `/vendite/quotes?view=contact&contact=${quote.contactId}`;
   return (
     <Room variant="editor" title={quote.title} intro={t("quotes.editor.intro")} before={back}>
@@ -110,6 +119,11 @@ export default async function QuoteEditorPage({
         {" · "}
         <a href={listHref}>{t("quotes.contactView")}</a>
       </p>
+      {writable ? null : (
+        <p className="form__notice" data-quotes="read-only">
+          {t("quotes.readOnly")}
+        </p>
+      )}
       <QuoteLines t={t} quote={quote} lines={lines} kinds={kinds} prices={prices} />
       {history ? (
         <HistorySection

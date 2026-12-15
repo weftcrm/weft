@@ -1,15 +1,20 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
 -- Quotes (S35). A quote belongs to one contact and may name one deal of that
--- contact. A line stores its own text. A kind registered for a capability an
--- enabled plugin provides may also name a price-list item. A kind this
--- database does not know stays a line of text. Money, tax and numbering are
--- later slices. Nothing here follows another action.
+-- contact. A line stores its own text. A kind its provider declares for a
+-- capability and version may also name a price-list item, while that provider
+-- is enabled and still declares it. A kind this database does not know stays
+-- a line of text. Money, tax and numbering are later slices. Nothing here
+-- follows another action.
 
+-- A kind belongs to the plugin that declared it first (provider), at the
+-- capability version that plugin declared (capability_version).
 create table weft.quote_line_kinds (
   company_id uuid not null references weft.companies (id),
   id uuid not null primary key,
   key text not null,
+  provider text not null,
   capability text not null,
+  capability_version text not null,
   printable boolean not null,
   item_ref text not null,
   created_at timestamptz not null default pg_catalog.statement_timestamp(),
@@ -23,6 +28,12 @@ create table weft.quote_line_kinds (
   constraint quote_line_kinds_capability check (
     capability ~ '^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$'
     and char_length(capability) <= 80
+  ),
+  constraint quote_line_kinds_provider check (
+    char_length(provider) between 1 and 120 and provider !~ '[[:cntrl:][:space:]]'
+  ),
+  constraint quote_line_kinds_capability_version check (
+    capability_version ~ '^(0|[1-9][0-9]{0,8})(\.(0|[1-9][0-9]{0,8})(\.(0|[1-9][0-9]{0,8}))?)?$'
   ),
   constraint quote_line_kinds_item_ref check (item_ref in ('price', 'text'))
 );
@@ -342,6 +353,48 @@ create function weft.quote_capability_live(p_capability text) returns boolean
   $$;
 revoke all on function weft.quote_capability_live(text) from public;
 
+-- A kind is live while its own provider is enabled, still provides the
+-- capability at the stored version, and still declares the kind for it.
+-- Another plugin that provides the same capability does not keep it live.
+create function weft.quote_line_kind_live(
+  p_provider text, p_key text, p_capability text, p_version text
+) returns boolean
+  language sql stable security definer set search_path = ''
+  as $$
+    select exists (
+      select from weft.plugins p
+       where p.plugin_id = p_provider
+         and p.state = 'enabled'
+         and p.manifest #>> array['providesCapabilities', p_capability] = p_version
+         and exists (
+           select from pg_catalog.jsonb_array_elements(
+             case
+               when pg_catalog.jsonb_typeof(p.manifest #> '{data,adds,lineKinds}') = 'array'
+                 then p.manifest #> '{data,adds,lineKinds}'
+               else '[]'::pg_catalog.jsonb
+             end
+           ) k
+            where k->>'key' = p_key
+              and k->>'capability' = p_capability
+              and k->>'version' = p_version
+         )
+    )
+  $$;
+revoke all on function weft.quote_line_kind_live(text, text, text, text) from public;
+
+-- Whether quote writes are open in the database: an enabled plugin provides
+-- sales.quotes. The web also needs an approved barrier report for Sales.
+create function weft.quote_writes_open() returns boolean
+  language plpgsql stable security definer set search_path = ''
+  as $$
+  begin
+    perform weft.require_company();
+    perform weft.require_full_person();
+    return weft.quote_capability_live('sales.quotes');
+  end
+  $$;
+revoke all on function weft.quote_writes_open() from public;
+
 insert into weft_meta.actions
   (action_id, action_version, target_kind, allow_system, keep_days, grant_resource, grant_operation,
    grant_fields, changes_team)
@@ -365,7 +418,7 @@ create function weft.quote_create(
     kept pg_catalog.text[];
   begin
     if not weft.quote_capability_live('sales.quotes') then
-      raise exception 'sales quotes are not enabled' using errcode = '22023';
+      raise exception 'sales quotes are not enabled' using errcode = '55000';
     end if;
     if p_id is null or p_contact is null or not weft.quote_title(p_title) then
       raise exception 'a quote needs a contact and a title' using errcode = '22023';
@@ -432,7 +485,7 @@ create function weft.quote_line_add(
     kept pg_catalog.text[];
   begin
     if not weft.quote_capability_live('sales.quotes') then
-      raise exception 'sales quotes are not enabled' using errcode = '22023';
+      raise exception 'sales quotes are not enabled' using errcode = '55000';
     end if;
     if p_line is null or p_quote is null or not weft.quote_kind_key(p_kind)
        or p_quantity is null or p_quantity < 1 or p_quantity > 9999
@@ -456,8 +509,10 @@ create function weft.quote_line_add(
     end if;
     select k.* into found_kind from weft.quote_line_kinds k where k.key = p_kind;
     if found_kind.id is not null then
-      if not weft.quote_capability_live(found_kind.capability) then
-        raise exception 'no enabled plugin provides this line kind' using errcode = '22023';
+      if not weft.quote_line_kind_live(
+        found_kind.provider, found_kind.key, found_kind.capability, found_kind.capability_version
+      ) then
+        raise exception 'the plugin that provides this line kind is not enabled' using errcode = '22023';
       end if;
       if found_kind.item_ref = 'price' then
         if p_price is null or not exists (select from weft.prices p where p.id = p_price) then
@@ -503,7 +558,7 @@ create function weft.quote_line_remove(p_call uuid, p_quote uuid, p_line uuid) r
     kept pg_catalog.text[];
   begin
     if not weft.quote_capability_live('sales.quotes') then
-      raise exception 'sales quotes are not enabled' using errcode = '22023';
+      raise exception 'sales quotes are not enabled' using errcode = '55000';
     end if;
     if p_quote is null or p_line is null then
       raise exception 'a line is removed from its quote' using errcode = '22023';
@@ -623,7 +678,11 @@ create function weft.quote_lines_for(p_quote uuid)
     end if;
     return query
       select l.id, l.quote_id, l.position, l.kind, l.price_id, l.body, l.quantity, l.body,
-             exists (select from weft.quote_line_kinds k where k.key = l.kind)
+             exists (
+               select from weft.quote_line_kinds k
+                where k.key = l.kind
+                  and weft.quote_line_kind_live(k.provider, k.key, k.capability, k.capability_version)
+             )
         from weft.quote_lines l
        where l.quote_id = p_quote
        order by l.position, l.id;
@@ -635,7 +694,9 @@ create function weft.quote_line_kinds_for()
   returns table (
     id uuid,
     key text,
+    provider text,
     capability text,
+    capability_version text,
     printable boolean,
     item_ref text
   )
@@ -653,9 +714,9 @@ create function weft.quote_line_kinds_for()
       raise exception 'no bundle reads line kinds' using errcode = '42501';
     end if;
     return query
-      select k.id, k.key, k.capability, k.printable, k.item_ref
+      select k.id, k.key, k.provider, k.capability, k.capability_version, k.printable, k.item_ref
         from weft.quote_line_kinds k
-       where weft.quote_capability_live(k.capability)
+       where weft.quote_line_kind_live(k.provider, k.key, k.capability, k.capability_version)
        order by k.key;
   end
   $$;
@@ -767,6 +828,10 @@ create function weft.history_inverse(p_person uuid, f weft.audit_facts) returns 
       return null;
     end if;
     if f.target_kind is distinct from 'quote' then
+      return null;
+    end if;
+    -- While Sales is off, a line stays as it is. The web also checks the barrier.
+    if not weft.quote_capability_live('sales.quotes') then
       return null;
     end if;
     if not (weft.history_record_fields(p_person, f.target_kind, f.target_id, false)
@@ -1168,8 +1233,108 @@ create or replace function weft.contact_undo_permitted(p_person uuid, p_survivor
   end
   $$;
 
+-- A merge whose moved deal a later quote links cannot be undone: undo would
+-- leave that quote on one contact and its deal on another.
+create function weft.contact_merge_later_quote(p_merge uuid) returns boolean
+  language sql stable security definer set search_path = ''
+  as $$
+    select exists (
+      select from weft.quotes q
+       where q.deal_id in (
+           select v.row_id from weft.contact_merge_moves v
+            where v.merge_id = p_merge and v.kind = 'deal'
+         )
+         and not exists (
+           select from weft.contact_merge_moves v
+            where v.merge_id = p_merge and v.kind = 'quote' and v.row_id = q.id
+         )
+    )
+  $$;
+revoke all on function weft.contact_merge_later_quote(uuid) from public;
+
+-- Same as 0017, and a merge a later quote depends on is not undoable, so the
+-- contact page offers no undo for it.
+create or replace function weft.contact_undoable_merge(p_person uuid, p_survivor uuid, p_absorbed uuid)
+  returns weft.contact_merges
+  language plpgsql
+  stable
+  security definer
+  set search_path = ''
+  as $$
+  declare
+    latest weft.contact_merges%rowtype;
+  begin
+    latest := weft.contact_undo_permitted(p_person, p_survivor, p_absorbed);
+    if latest.id is null then
+      return null;
+    end if;
+    if exists (
+      select from weft.contact_merge_moves v
+       where v.merge_id = latest.id
+         and (
+           v.digest is null
+           or v.digest is distinct from weft.merge_move_digest(v.kind, v.row_id)
+         )
+    ) then
+      return null;
+    end if;
+    if weft.contact_merge_later_quote(latest.id) then
+      return null;
+    end if;
+    return latest;
+  end
+  $$;
+
+-- Same as 0017. "merge_quote" when the person may undo this merge in every
+-- other respect and a later quote links a deal it moved. The person can
+-- already update both contacts and the deals of both, so the answer names no
+-- record they cannot see. Every other reason stays "merge".
+create or replace function weft.contact_merge_problem(p_survivor uuid, p_absorbed uuid, p_undo boolean)
+  returns text
+  language plpgsql
+  stable
+  security definer
+  set search_path = ''
+  as $$
+  declare
+    viewer pg_catalog.uuid;
+    permitted weft.contact_merges%rowtype;
+  begin
+    perform weft.require_company();
+    viewer := weft.require_full_person();
+    if coalesce(p_undo, false) then
+      if (weft.contact_undoable_merge(viewer, p_survivor, p_absorbed)).id is null then
+        permitted := weft.contact_undo_permitted(viewer, p_survivor, p_absorbed);
+        if permitted.id is not null
+           and weft.contact_merge_later_quote(permitted.id)
+           and not exists (
+             select from weft.contact_merge_moves v
+              where v.merge_id = permitted.id
+                and (
+                  v.digest is null
+                  or v.digest is distinct from weft.merge_move_digest(v.kind, v.row_id)
+                )
+           ) then
+          return 'merge_quote';
+        end if;
+        return 'merge';
+      end if;
+      return null;
+    end if;
+    if not weft.contact_merge_allowed(viewer, p_survivor, p_absorbed) then
+      return 'merge';
+    end if;
+    return null;
+  end
+  $$;
+
 -- A provider owns its line kinds. Kinds that name no capability stay as they
 -- were. A named capability must be one this provider declares, at that version.
+-- A key belongs to the plugin that registered it first. When that plugin is
+-- installed, restored or enabled again, its kind follows its current card:
+-- the version, printable and item reference. Another plugin that declares the
+-- same key is refused, and that transition changes nothing. A kind is never
+-- deleted: its lines keep their text whether or not the kind is live.
 create function weft.quote_line_kinds_seed(p_plugin uuid) returns void
   language plpgsql volatile security definer set search_path = ''
   as $$
@@ -1228,18 +1393,27 @@ create function weft.quote_line_kinds_seed(p_plugin uuid) returns void
       perform pg_catalog.pg_advisory_xact_lock(
         pg_catalog.hashtext(company::pg_catalog.text), pg_catalog.hashtext(kind_key));
       select k.* into found from weft.quote_line_kinds k
-       where k.company_id = company and k.key = kind_key;
+       where k.company_id = company and k.key = kind_key
+         for update;
       if found.id is not null then
-        if found.capability is distinct from kind_capability
-           or found.printable is distinct from kind_printable
-           or found.item_ref is distinct from kind_item then
-          raise exception 'this line kind is already registered' using errcode = '22023';
+        if found.provider is distinct from plugin.plugin_id then
+          raise exception 'this line kind belongs to another plugin' using errcode = '22023';
         end if;
+        update weft.quote_line_kinds k
+           set capability = kind_capability,
+               capability_version = kind_version,
+               printable = kind_printable,
+               item_ref = kind_item
+         where k.id = found.id
+           and (k.capability, k.capability_version, k.printable, k.item_ref)
+               is distinct from (kind_capability, kind_version, kind_printable, kind_item);
         continue;
       end if;
-      insert into weft.quote_line_kinds (company_id, id, key, capability, printable, item_ref)
-      values (
-        company, pg_catalog.gen_random_uuid(), kind_key, kind_capability, kind_printable, kind_item
+      insert into weft.quote_line_kinds (
+        company_id, id, key, provider, capability, capability_version, printable, item_ref
+      ) values (
+        company, pg_catalog.gen_random_uuid(), kind_key, plugin.plugin_id, kind_capability,
+        kind_version, kind_printable, kind_item
       );
     end loop;
   end
@@ -1412,3 +1586,4 @@ grant execute on function weft.quote_lines_for(uuid) to weft_business;
 grant execute on function weft.quote_line_kinds_for() to weft_business;
 grant execute on function weft.may_read_quotes() to weft_business;
 grant execute on function weft.may_create_quote(uuid) to weft_business;
+grant execute on function weft.quote_writes_open() to weft_business;

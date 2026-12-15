@@ -2,10 +2,12 @@
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import pg from "pg";
-import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, expect, it, type MockInstance, vi } from "vitest";
 import {
   addQuoteLine,
   BUSINESS_ROLE,
+  ContactInputError,
+  changePlugin,
   createContact,
   createDeal,
   createOwner,
@@ -15,12 +17,14 @@ import {
   createQuote,
   createSite,
   createVariant,
+  ensureVendite,
   installOfficialPlugin,
   installPlugin,
   issueInstallCode,
   JOBS_ROLE,
   listDeals,
   listPrices,
+  listQuoteLineKinds,
   listQuoteLines,
   listQuotes,
   MIGRATOR_ROLE,
@@ -31,7 +35,10 @@ import {
   performAction,
   QuoteDeniedError,
   QuoteInputError,
+  QuoteSalesOffError,
+  quoteWritesOpen,
   RUNTIME_ROLE,
+  readContactMerges,
   readRecordHistory,
   readRoles,
   removeQuoteLine,
@@ -71,6 +78,9 @@ let priceId: string;
 let quoteId: string;
 let firstChair: string;
 let secondChair: string;
+// The barrier report of this checkout may be stale. Every case runs against an
+// approved report unless it says otherwise, and puts the approved one back.
+let barrier: MockInstance<typeof gate.targetBarrierStatus>;
 
 async function actor(id: string): Promise<PersonActor> {
   return { kind: "user", id, session: await openFullSession(database, id) };
@@ -129,11 +139,10 @@ beforeAll(async () => {
   expect(await installOfficialPlugin(business, companyId, owner, "com.weft.tax-it")).toEqual({
     answer: "installed",
   });
-  const barrier = vi.spyOn(gate, "targetBarrierStatus").mockResolvedValue("barrier_ready");
+  barrier = vi.spyOn(gate, "targetBarrierStatus").mockResolvedValue("barrier_ready");
   expect(await installOfficialPlugin(business, companyId, owner, VENDITE_ID)).toEqual({
     answer: "installed",
   });
-  barrier.mockRestore();
   const product = await createProduct(business, companyId, owner, CHAIR);
   const variant = await createVariant(business, companyId, owner, product, "Naturale");
   const list = await createPriceList(business, companyId, owner, "Listino", "EUR", true);
@@ -166,6 +175,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  barrier?.mockRestore();
   await business?.end();
   await runtime?.end();
   await database?.drop();
@@ -361,9 +371,19 @@ it("refuses to undo a merge after a new quote links a deal the merge moved", asy
   await createQuote(business, companyId, owner, daria, "Tavolo", moved);
   await mergeContacts(business, companyId, owner, anna, daria);
   const later = await createQuote(business, companyId, owner, anna, "Tavolo dopo", moved);
-  await expect(unmergeContacts(business, companyId, owner, anna, daria)).rejects.toThrow(
-    /cannot be undone/,
+  // The page offers no undo for that merge, and the refusal names the reason.
+  const merges = await readContactMerges(business, companyId, owner, anna);
+  expect(merges[0]).toMatchObject({ canUndo: false, absorbedId: null });
+  const refused = await unmergeContacts(business, companyId, owner, anna, daria).catch(
+    (error: unknown) => error,
   );
+  expect(refused).toBeInstanceOf(ContactInputError);
+  expect((refused as ContactInputError).problem).toBe("merge_quote");
+  // Someone who may not undo the merge for another reason is told only that.
+  const unrelated = await unmergeContacts(business, companyId, giulia, anna, daria).catch(
+    (error: unknown) => error,
+  );
+  expect((unrelated as ContactInputError).problem).toBe("merge");
   expect(await listQuotes(business, companyId, owner, daria)).toEqual([]);
   const stayed = (await listQuotes(business, companyId, owner, anna)).find(
     (quote) => quote.id === later,
@@ -380,6 +400,29 @@ it("refuses to undo a merge after a new quote links a deal the merge moved", asy
   } finally {
     await admin.end();
   }
+});
+
+it("keeps a Torino merge into Milano after Giulia's later quote links its deal", async () => {
+  const teo = await createContact(business, companyId, owner, {
+    kind: "person",
+    name: "Teo Ferri",
+    siteId: torino,
+  });
+  const torinoDeal = await createDeal(business, companyId, owner, teo, "Credenza");
+  const torinoQuote = await createQuote(business, companyId, owner, teo, "Credenza", torinoDeal);
+  await mergeContacts(business, companyId, owner, anna, teo);
+  const later = await createQuote(business, companyId, giulia, anna, "Credenza dopo", torinoDeal);
+  const refused = await unmergeContacts(business, companyId, owner, anna, teo).catch(
+    (error: unknown) => error,
+  );
+  expect((refused as ContactInputError).problem).toBe("merge_quote");
+  const milanoQuotes = await listQuotes(business, companyId, giulia, anna);
+  expect(milanoQuotes.map((quote) => quote.id)).toEqual(
+    expect.arrayContaining([torinoQuote, later]),
+  );
+  expect(milanoQuotes.find((quote) => quote.id === later)?.dealId).toBe(torinoDeal);
+  expect(await listQuotes(business, companyId, luca, null)).toEqual([]);
+  expect(await listQuoteLines(business, companyId, luca, later)).toBeNull();
 });
 
 it("refuses a line kind whose capability the provider does not declare", async () => {
@@ -551,6 +594,212 @@ it("drops quote line bodies when the audit retention sweep runs", async () => {
   expect(lines?.some((row) => row.id === line)).toBe(true);
 });
 
+async function venditeState(): Promise<string | undefined> {
+  const admin = await database.connect("admin");
+  try {
+    const found = await admin.query<{ state: string }>(
+      "select state from weft.plugins where company_id = $1 and plugin_id = $2",
+      [companyId, VENDITE_ID],
+    );
+    return found.rows[0]?.state;
+  } finally {
+    await admin.end();
+  }
+}
+
+it("refuses quote writes and undo from a salesperson while enabled Sales has a stale report", async () => {
+  const extra = await addQuoteLine(business, companyId, giulia, quoteId, {
+    kind: UNKNOWN,
+    priceId: null,
+    body: NOTE,
+    quantity: 1,
+  });
+  const ready = await readRecordHistory(business, companyId, giulia, "quote", quoteId, null);
+  const added = ready?.rows.find((row) => row.action === "core.quote_line.added" && row.canUndo);
+  expect(added?.id).toBeTruthy();
+  const before = await listQuoteLines(business, companyId, giulia, quoteId);
+  barrier.mockResolvedValue("barrier_report_stale");
+  try {
+    // Sales was enabled. Giulia visits first: she cannot reconcile the plugin.
+    expect(await venditeState()).toBe("enabled");
+    expect(await ensureVendite(business, companyId, giulia)).toEqual({
+      answer: "denied",
+      menu: false,
+    });
+    expect(await venditeState()).toBe("enabled");
+    expect(await quoteWritesOpen(business, companyId, giulia)).toBe(false);
+    await expect(createQuote(business, companyId, giulia, anna, "Stantio")).rejects.toBeInstanceOf(
+      QuoteSalesOffError,
+    );
+    await expect(
+      addQuoteLine(business, companyId, giulia, quoteId, {
+        kind: KIND,
+        priceId,
+        body: CHAIR,
+        quantity: 1,
+      }),
+    ).rejects.toBeInstanceOf(QuoteSalesOffError);
+    await expect(
+      removeQuoteLine(business, companyId, giulia, quoteId, extra),
+    ).rejects.toBeInstanceOf(QuoteSalesOffError);
+    const stale = await readRecordHistory(business, companyId, giulia, "quote", quoteId, null);
+    expect(stale?.rows.some((row) => row.canUndo)).toBe(false);
+    await expect(
+      undoHistory(business, companyId, giulia, "quote", quoteId, added?.id ?? ""),
+    ).rejects.toBeInstanceOf(QuoteSalesOffError);
+    // Each refusal comes before the action, so history records no failed change.
+    const after = await readRecordHistory(business, companyId, giulia, "quote", quoteId, null);
+    expect(after?.rows.map((row) => row.id)).toEqual(ready?.rows.map((row) => row.id));
+    // Reads still work, and nothing changed.
+    const quotes = await listQuotes(business, companyId, giulia, anna);
+    expect(quotes.map((quote) => quote.title)).toContain("Due sedie");
+    expect(quotes.some((quote) => quote.title === "Stantio")).toBe(false);
+    const lines = await listQuoteLines(business, companyId, giulia, quoteId);
+    expect(lines?.some((line) => line.id === extra)).toBe(true);
+    expect(lines).toEqual(before);
+    expect(await venditeState()).toBe("enabled");
+  } finally {
+    barrier.mockResolvedValue("barrier_ready");
+  }
+  await undoHistory(business, companyId, giulia, "quote", quoteId, added?.id ?? "");
+  const after = await listQuoteLines(business, companyId, giulia, quoteId);
+  expect(after?.some((line) => line.id === extra)).toBe(false);
+});
+
+function provider(id: string, version: string, kinds: readonly Record<string, unknown>[]): string {
+  return JSON.stringify({
+    format: 2,
+    id,
+    version: "1.0.0",
+    publisher: "example",
+    engines: { weft: ">=0.1.0 <1.0.0" },
+    requiresCapabilities: {},
+    providesCapabilities: { "sales.quotes": version },
+    events: { emits: [], subscribes: [] },
+    data: {
+      grants: [],
+      export: false,
+      search: [],
+      adds: { recordTypes: [], lineKinds: kinds },
+    },
+    actions: [],
+  });
+}
+
+function chairKind(version: string): Record<string, unknown> {
+  return {
+    key: "studio.chair",
+    schema: "./views/chair.json",
+    printable: true,
+    capability: "sales.quotes",
+    version,
+    itemRef: "price",
+  };
+}
+
+it("keeps a line kind live only while its own provider declares it", async () => {
+  const STUDIO = "com.example.studio";
+  expect(
+    await installPlugin(business, companyId, owner, provider(STUDIO, "2", [chairKind("2")])),
+  ).toEqual({ answer: "installed" });
+  const kinds = await listQuoteLineKinds(business, companyId, giulia);
+  expect(kinds?.find((kind) => kind.key === "studio.chair")).toMatchObject({
+    provider: STUDIO,
+    capability: "sales.quotes",
+    capabilityVersion: "2",
+    itemRef: "price",
+  });
+  expect(kinds?.find((kind) => kind.key === KIND)).toMatchObject({
+    provider: VENDITE_ID,
+    capabilityVersion: "1",
+  });
+  const studioLine = await addQuoteLine(business, companyId, giulia, quoteId, {
+    kind: "studio.chair",
+    priceId,
+    body: "Sedia dello studio",
+    quantity: 1,
+  });
+
+  // Sales v1 stays enabled. It provides sales.quotes too, and that does not
+  // keep the studio's v2 kind live.
+  expect(await changePlugin(business, companyId, owner, "disable", STUDIO)).toEqual({
+    answer: "disabled",
+  });
+  expect(await venditeState()).toBe("enabled");
+  const left = await listQuoteLineKinds(business, companyId, giulia);
+  expect(left?.map((kind) => kind.key)).not.toContain("studio.chair");
+  expect(left?.map((kind) => kind.key)).toContain(KIND);
+  for (const price of [priceId, null]) {
+    await expect(
+      addQuoteLine(business, companyId, giulia, quoteId, {
+        kind: "studio.chair",
+        priceId: price,
+        body: "Sedia dello studio",
+        quantity: 1,
+      }),
+    ).rejects.toBeInstanceOf(QuoteInputError);
+  }
+  // The saved line keeps its text and its price id, read as text.
+  const saved = (await listQuoteLines(business, companyId, rita, quoteId))?.find(
+    (line) => line.id === studioLine,
+  );
+  expect(saved).toMatchObject({
+    kind: "studio.chair",
+    priceId,
+    text: "Sedia dello studio",
+    known: false,
+  });
+
+  // Another plugin cannot take a key that is already registered.
+  const RIVAL = "com.example.rival";
+  await expect(
+    installPlugin(
+      business,
+      companyId,
+      owner,
+      provider(RIVAL, "1", [{ ...chairKind("1"), key: KIND }]),
+    ),
+  ).rejects.toThrow(/belongs to another plugin/);
+  await expect(
+    installPlugin(business, companyId, owner, provider(RIVAL, "2", [chairKind("2")])),
+  ).rejects.toThrow(/belongs to another plugin/);
+  const admin = await database.connect("admin");
+  try {
+    const rival = await admin.query(
+      "select id from weft.plugins where company_id = $1 and plugin_id = $2",
+      [companyId, RIVAL],
+    );
+    expect(rival.rowCount).toBe(0);
+  } finally {
+    await admin.end();
+  }
+  expect(
+    (await listQuoteLineKinds(business, companyId, giulia))?.find((kind) => kind.key === KIND),
+  ).toMatchObject({ provider: VENDITE_ID, itemRef: "price" });
+
+  // Restored from a card that provides v3, the studio's kind follows that card.
+  expect(await changePlugin(business, companyId, owner, "uninstall", STUDIO)).toEqual({
+    answer: "uninstalled",
+  });
+  expect(
+    await installPlugin(business, companyId, owner, provider(STUDIO, "3", [chairKind("3")])),
+  ).toEqual({ answer: "restored" });
+  expect(
+    (await listQuoteLineKinds(business, companyId, giulia))?.find(
+      (kind) => kind.key === "studio.chair",
+    ),
+  ).toMatchObject({ provider: STUDIO, capabilityVersion: "3" });
+  expect(
+    (await listQuoteLines(business, companyId, giulia, quoteId))?.find(
+      (line) => line.id === studioLine,
+    )?.known,
+  ).toBe(true);
+  await removeQuoteLine(business, companyId, giulia, quoteId, studioLine);
+  expect(await changePlugin(business, companyId, owner, "uninstall", STUDIO)).toEqual({
+    answer: "uninstalled",
+  });
+});
+
 it("refuses a quote write when sales quotes are not enabled", async () => {
   const disabled = await venditeUserDisable(business, companyId, owner);
   expect(disabled.answer === "disabled" || disabled.answer === "unchanged").toBe(true);
@@ -565,8 +814,9 @@ it("refuses a quote write when sales quotes are not enabled", async () => {
       input: { id, contactId: anna, dealId: null, title: "Spento" },
     }),
   ).rejects.toThrow(/sales quotes are not enabled/);
+  expect(await quoteWritesOpen(business, companyId, giulia)).toBe(false);
   await expect(createQuote(business, companyId, giulia, anna, "Spento")).rejects.toBeInstanceOf(
-    QuoteInputError,
+    QuoteSalesOffError,
   );
   await expect(
     addQuoteLine(business, companyId, giulia, quoteId, {
@@ -575,11 +825,44 @@ it("refuses a quote write when sales quotes are not enabled", async () => {
       body: NOTE,
       quantity: 1,
     }),
-  ).rejects.toBeInstanceOf(QuoteInputError);
+  ).rejects.toBeInstanceOf(QuoteSalesOffError);
   await expect(
     removeQuoteLine(business, companyId, giulia, quoteId, firstChair),
-  ).rejects.toBeInstanceOf(QuoteInputError);
+  ).rejects.toBeInstanceOf(QuoteSalesOffError);
   const readable = await listQuotes(business, companyId, giulia, anna);
   expect(readable.some((quote) => quote.id === quoteId)).toBe(true);
   expect(await listQuoteLines(business, companyId, giulia, quoteId)).not.toBeNull();
+});
+
+it("moves quotes with a contact merge while Sales is off, as deals do until S41", async () => {
+  expect(await changePlugin(business, companyId, owner, "enable", VENDITE_ID)).toEqual({
+    answer: "enabled",
+  });
+  const sara = await createContact(business, companyId, owner, {
+    kind: "person",
+    name: "Sara Gallo",
+    siteId: milano,
+  });
+  const survivor = await createContact(business, companyId, owner, {
+    kind: "person",
+    name: "Sara Gallo Rossi",
+    siteId: milano,
+  });
+  const moved = await createQuote(business, companyId, owner, sara, "Panca");
+  const disabled = await venditeUserDisable(business, companyId, owner);
+  expect(disabled.answer).toBe("disabled");
+  expect(await quoteWritesOpen(business, companyId, owner)).toBe(false);
+  // The merge is a contact change. It still moves the quote with the contact.
+  await mergeContacts(business, companyId, owner, survivor, sara);
+  expect((await listQuotes(business, companyId, owner, survivor)).map((quote) => quote.id)).toEqual(
+    [moved],
+  );
+  await unmergeContacts(business, companyId, owner, survivor, sara);
+  expect((await listQuotes(business, companyId, owner, sara)).map((quote) => quote.id)).toEqual([
+    moved,
+  ]);
+  expect(await listQuotes(business, companyId, owner, survivor)).toEqual([]);
+  await expect(createQuote(business, companyId, owner, sara, "Panca due")).rejects.toBeInstanceOf(
+    QuoteSalesOffError,
+  );
 });

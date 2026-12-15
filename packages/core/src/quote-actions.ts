@@ -2,8 +2,10 @@
 // Quote actions (S35). Adding a line can be undone while that line is still
 // the one that was added. Creating a quote, registering a kind, and removing
 // a line cannot: a removed line is added again. Nothing here follows another
-// action. Follow stays inside the core.
+// action. Follow stays inside the core. Each write checks the live barrier
+// before it touches the database, so a stale report refuses an undo as well.
 import type { ActionDef } from "./actions.ts";
+import { requireSalesBarrier } from "./quote-gate.ts";
 
 export const QUOTE_CREATED = "core.quote.created";
 export const QUOTE_LINE_ADDED = "core.quote_line.added";
@@ -52,6 +54,7 @@ const QUOTE_CREATED_ACTION: ActionDef<{
     create_quote: "select weft.quote_create($1, $2, $3, $4, $5) as previous",
   },
   async run(data, call) {
+    await requireSalesBarrier();
     const written = await data.run<{ previous: string[] | null }>("create_quote", [
       call.callId,
       call.target.id,
@@ -74,6 +77,7 @@ const QUOTE_LINE_ADDED_ACTION: ActionDef<QuoteLineAddInput> = {
     add_line: "select weft.quote_line_add($1, $2, $3, $4, $5, $6, $7) as previous",
   },
   async run(data, call) {
+    await requireSalesBarrier();
     const written = await data.run<{ previous: string[] | null }>("add_line", [
       call.callId,
       call.input.lineId,
@@ -98,6 +102,7 @@ const QUOTE_LINE_REMOVED_ACTION: ActionDef<{ lineId: string }> = {
     remove_line: "select weft.quote_line_remove($1, $2, $3) as previous",
   },
   async run(data, call) {
+    await requireSalesBarrier();
     const written = await data.run<{ previous: string[] | null }>("remove_line", [
       call.callId,
       call.target.id,

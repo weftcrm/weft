@@ -393,6 +393,7 @@ async function mergeProblem(
     if (errorCode(error) === "42501") throw new ActionDeniedError(action, "database");
     throw error;
   }
+  if (problem === "merge_quote") throw new ContactInputError("merge_quote");
   if (problem !== null) throw new ContactInputError("merge");
 }
 
@@ -433,7 +434,9 @@ export async function mergeContacts(
  * what that merge moved goes back, and the absorbed contact is one of its own
  * again. Only the latest merge into the survivor that is not undone, while
  * every row it moved is still as the merge left it, under the same rules as
- * the merge (ContactInputError "merge" before the call).
+ * the merge (ContactInputError "merge" before the call). A later quote that
+ * links a deal the merge moved keeps the merge: ContactInputError
+ * "merge_quote".
  */
 export async function unmergeContacts(
   pool: pg.Pool,
@@ -446,12 +449,27 @@ export async function unmergeContacts(
   const absorbed = requireContact(absorbedId);
   await mergeProblem(pool, companyId, actor, CONTACT_UNMERGED_REF, survivor, absorbed, true);
   const input: MergeInput = { absorbedId: absorbed };
-  await performAction(pool, {
-    companyId,
-    actor,
-    via: "web",
-    action: CONTACT_UNMERGED_REF,
-    target: { kind: "contact", id: survivor },
-    input,
-  });
+  try {
+    await performAction(pool, {
+      companyId,
+      actor,
+      via: "web",
+      action: CONTACT_UNMERGED_REF,
+      target: { kind: "contact", id: survivor },
+      input,
+    });
+  } catch (error) {
+    // A quote that links a moved deal may arrive between the check and the
+    // call. Ask again, so that refusal reads as the same "merge_quote". Any
+    // other refusal stays as the call gave it.
+    const problem = await asViewer(pool, companyId, actor, async (client) => {
+      const found = await client.query<{ problem: string | null }>(
+        "select weft.contact_merge_problem($1, $2, true) as problem",
+        [survivor, absorbed],
+      );
+      return found.rows[0]?.problem ?? null;
+    }).catch(() => null);
+    if (problem === "merge_quote") throw new ContactInputError("merge_quote");
+    throw error;
+  }
 }

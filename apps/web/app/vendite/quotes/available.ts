@@ -16,6 +16,7 @@ import {
   type Quote,
   type QuoteLine,
   type QuoteLineKind,
+  quoteWritesOpen,
 } from "@weft/core";
 import type pg from "pg";
 
@@ -29,7 +30,8 @@ function quoteFunctionMissing(error: unknown): boolean {
       error.message.includes("weft.quote_line_kinds_for(") ||
       error.message.includes("weft.quote_line_kind_register(") ||
       error.message.includes("weft.may_read_quotes(") ||
-      error.message.includes("weft.may_create_quote("))
+      error.message.includes("weft.may_create_quote(") ||
+      error.message.includes("weft.quote_writes_open("))
   );
 }
 
@@ -38,6 +40,8 @@ export interface ContactQuoteBundle {
   readonly deals: readonly Deal[];
   readonly canCreate: boolean;
   readonly canRead: boolean;
+  /** False while Sales is off: quotes stay readable and nothing offers a change. */
+  readonly writable: boolean;
 }
 
 /** Kinds the enabled plugins already registered. A read never registers one. */
@@ -49,11 +53,17 @@ async function productKinds(
   return (await listQuoteLineKinds(pool, companyId, person)) ?? [];
 }
 
+/** While Sales is off no quote offers a change, whatever the grants say. */
+function readOnly(quotes: readonly Quote[], writable: boolean): readonly Quote[] {
+  return writable ? quotes : quotes.map((quote) => ({ ...quote, canEdit: false }));
+}
+
 const CLOSED: ContactQuoteBundle = {
   quotes: [],
   deals: [],
   canCreate: false,
   canRead: false,
+  writable: false,
 };
 
 async function dealChoices(
@@ -82,12 +92,19 @@ export async function contactQuotesWhenReady(
     const canRead = await mayReadQuotes(pool, companyId, person);
     if (!canRead) return CLOSED;
     await ensureVendite(pool, companyId, person);
-    const [quotes, canCreate, deals] = await Promise.all([
+    const [quotes, canCreate, deals, writable] = await Promise.all([
       listQuotes(pool, companyId, person, contactId),
       mayCreateQuote(pool, companyId, person, contactId),
       dealChoices(pool, companyId, person, contactId),
+      quoteWritesOpen(pool, companyId, person),
     ]);
-    return { quotes, deals, canCreate, canRead: true };
+    return {
+      quotes: readOnly(quotes, writable),
+      deals,
+      canCreate: canCreate && writable,
+      canRead: true,
+      writable,
+    };
   } catch (error) {
     if (quoteFunctionMissing(error)) return null;
     throw error;
@@ -106,8 +123,17 @@ export async function quotesWhenReady(
     const canRead = await mayReadQuotes(pool, companyId, person);
     if (!canRead) return CLOSED;
     await ensureVendite(pool, companyId, person);
-    const quotes = await listQuotes(pool, companyId, person, null);
-    return { quotes, deals: [], canCreate: false, canRead: true };
+    const [quotes, writable] = await Promise.all([
+      listQuotes(pool, companyId, person, null),
+      quoteWritesOpen(pool, companyId, person),
+    ]);
+    return {
+      quotes: readOnly(quotes, writable),
+      deals: [],
+      canCreate: false,
+      canRead: true,
+      writable,
+    };
   } catch (error) {
     if (quoteFunctionMissing(error)) return null;
     throw error;
@@ -121,6 +147,7 @@ export type QuoteDraft =
       readonly quote: Quote;
       readonly lines: readonly QuoteLine[];
       readonly kinds: readonly QuoteLineKind[];
+      readonly writable: boolean;
     };
 
 /** One draft, or null when migration 0043 is not applied yet. */
@@ -135,12 +162,15 @@ export async function quoteDraftWhenReady(
     if (!canRead) return { status: "denied" };
     await ensureVendite(pool, companyId, person);
     const quotes = await listQuotes(pool, companyId, person, null);
-    const quote = quotes.find((item) => item.id === quoteId);
-    if (quote === undefined) return { status: "denied" };
+    const found = quotes.find((item) => item.id === quoteId);
+    if (found === undefined) return { status: "denied" };
     const lines = await listQuoteLines(pool, companyId, person, quoteId);
     if (lines === null) return { status: "denied" };
-    const kinds = await productKinds(pool, companyId, person);
-    return { status: "ready", quote, lines, kinds };
+    const writable = await quoteWritesOpen(pool, companyId, person);
+    const kinds = writable ? await productKinds(pool, companyId, person) : [];
+    const [quote] = readOnly([found], writable);
+    if (quote === undefined) return { status: "denied" };
+    return { status: "ready", quote, lines, kinds, writable };
   } catch (error) {
     if (quoteFunctionMissing(error)) return null;
     throw error;

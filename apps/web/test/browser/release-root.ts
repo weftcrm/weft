@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// A release root of its own for one app process. It holds the files the runner
+// fingerprint reads, a public key made for this run and a passing target
+// report signed with that key. An app process started in its apps/web folder
+// reads its barrier from here, so the test never depends on the repository's
+// signed report. The private key stays in this process's memory.
+import { createPublicKey, generateKeyPairSync, sign } from "node:crypto";
+import { appendFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import {
+  type BarrierReport,
+  encodeEnvelope,
+  reportBytes,
+  runnerFingerprint,
+  TARGET_REPORT,
+} from "@weft/core/plugin-barrier";
+import {
+  digest,
+  keyFingerprint,
+  publicDer,
+  TARGET_KEY,
+} from "../../../../packages/core/src/plugin-runner/report-key.ts";
+import { REPORT_PROBES } from "../../../../packages/core/src/plugin-runner/report-probes.ts";
+import {
+  TARGET_BASE,
+  TARGET_DEADLINES,
+  TARGET_LIMITS,
+} from "../../../../packages/core/src/plugin-runner/target-profile.ts";
+
+/** What runnerFingerprint reads. A missing one makes it throw, so the list cannot drift. */
+const FINGERPRINTED = [
+  "deploy/test-server/plugin-barrier.sh",
+  "packages/core/migrations/0035_plugin_context.sql",
+  "packages/core/migrations/0036_plugin_runner.sql",
+  "packages/core/migrations/0037_plugin_integrity.sql",
+  "packages/core/src/plugin-context.ts",
+  "packages/core/src/plugin-integrity",
+  "packages/core/src/plugins.ts",
+  "packages/core/src/plugin-runner",
+  "packages/core/test/barrier",
+  "packages/plugin-manifest/src",
+  "packages/plugin-sdk/src",
+  "pnpm-lock.yaml",
+];
+
+export interface ReleaseRoot {
+  /** The folder an app process starts in, so repositoryRoot() finds this root. */
+  readonly web: string;
+  /** Changes a fingerprinted file: from now on the report is stale. */
+  stale(): Promise<void>;
+  remove(): Promise<void>;
+}
+
+export async function releaseRoot(): Promise<ReleaseRoot> {
+  const root = await mkdtemp(join(tmpdir(), "weft-release-"));
+  for (const path of FINGERPRINTED) {
+    await mkdir(dirname(join(root, path)), { recursive: true });
+    await writeFile(join(root, path), "fixture\n");
+  }
+  const web = join(root, "apps/web");
+  await mkdir(web, { recursive: true });
+  const { privateKey } = generateKeyPairSync("ed25519");
+  const publicKey = createPublicKey(privateKey);
+  await mkdir(dirname(join(root, TARGET_KEY)), { recursive: true });
+  await writeFile(
+    join(root, TARGET_KEY),
+    `${JSON.stringify({ active: publicDer(publicKey).toString("base64"), retired: [] }, null, 2)}\n`,
+  );
+  const report: BarrierReport = {
+    schema: 1,
+    environment: "target",
+    commit: "a".repeat(40),
+    fingerprint: await runnerFingerprint(root),
+    host: {
+      os: "Ubuntu 26.04 LTS",
+      kernel: "7.0.0",
+      arch: "x64",
+      docker: "29.0.0",
+      compose: "5.0.0",
+      cgroup: "v2 systemd",
+      controllers: "cpu memory pids",
+      apparmor: "enabled",
+      seccomp: "builtin",
+      noNewPrivileges: "daemon default",
+      yama: "1",
+      unprivilegedUserns: "1",
+      node: "24.0.0",
+    },
+    runtimeBase: TARGET_BASE,
+    image: `sha256:${"b".repeat(64)}`,
+    brokerUid: 61000,
+    limits: TARGET_LIMITS,
+    deadlines: TARGET_DEADLINES,
+    status: "passed",
+    failed_check: null,
+    results: {
+      ...Object.fromEntries(REPORT_PROBES.map((probe) => [probe, "recorded"])),
+      wall_deadline: "wall_timeout",
+      aggregate_memory: "oom_kill",
+      aggregate_pids: "limit_hit",
+      aggregate_cpu: "throttled",
+      broker_network: "isolated",
+      core_death: "lease_recovered_empty_cgroup",
+      settings_deviations: "verified",
+    },
+  };
+  const bytes = reportBytes(report);
+  await writeFile(
+    join(root, TARGET_REPORT),
+    encodeEnvelope(
+      report,
+      digest(bytes),
+      keyFingerprint(publicKey),
+      sign(null, bytes, privateKey).toString("base64"),
+    ),
+  );
+  return {
+    web,
+    stale: () => appendFile(join(root, "packages/core/src/plugins.ts"), "changed\n"),
+    remove: () => rm(root, { recursive: true, force: true }),
+  };
+}

@@ -5,7 +5,15 @@ import { Input, Select } from "../../../ui/input";
 import { Submit } from "../../../ui/submit";
 import { createQuoteAction } from "./actions";
 
-const CODES = ["created", "added", "removed", "invalid", "denied", "unavailable"] as const;
+const CODES = [
+  "created",
+  "added",
+  "removed",
+  "invalid",
+  "denied",
+  "sales_off",
+  "unavailable",
+] as const;
 
 function one(value: string | string[] | undefined): string | undefined {
   return Array.isArray(value) ? value[0] : value;
@@ -18,6 +26,7 @@ export function ContactQuotes({
   quotes,
   deals,
   canCreate,
+  writable,
   notice,
 }: {
   t: Translate;
@@ -25,10 +34,13 @@ export function ContactQuotes({
   quotes: readonly Quote[];
   deals: readonly Deal[];
   canCreate: boolean;
+  /** False while Sales is off: the quotes stay listed and nothing changes them. */
+  writable: boolean;
   notice: string | string[] | undefined;
 }) {
   const code = CODES.find((item) => item === one(notice));
-  const bad = code === "invalid" || code === "denied" || code === "unavailable";
+  const bad =
+    code === "invalid" || code === "denied" || code === "sales_off" || code === "unavailable";
   return (
     <section className="room__section" id="quotes" tabIndex={-1}>
       <h2 className="room__heading">{t("contacts.quotes")}</h2>
@@ -37,6 +49,11 @@ export function ContactQuotes({
           {t(`quotes.notice.${code}`)}
         </p>
       ) : null}
+      {writable ? null : (
+        <p className="form__notice" data-quotes="read-only">
+          {t("quotes.readOnly")}
+        </p>
+      )}
       {quotes.length === 0 ? <p className="room__text">{t("quotes.empty")}</p> : null}
       <ul className="deal-list">
         {quotes.map((quote) => (

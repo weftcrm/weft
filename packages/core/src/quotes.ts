@@ -15,6 +15,7 @@ import {
   QUOTE_LINE_KIND_REGISTERED_REF,
   QUOTE_LINE_REMOVED_REF,
 } from "./quote-actions.ts";
+import { QuoteSalesOffError, requireSalesBarrier, salesBarrierReady } from "./quote-gate.ts";
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: line text must not contain controls.
 const TEXT = /^[^\u0000-\u001F\u007F]{1,500}$/;
@@ -72,7 +73,11 @@ export interface QuoteLine {
 export interface QuoteLineKind {
   readonly id: string;
   readonly key: string;
+  /** The plugin that declared this kind. Only that plugin keeps it live. */
+  readonly provider: string;
   readonly capability: string;
+  /** The capability version the provider declared the kind for. */
+  readonly capabilityVersion: string;
   readonly printable: boolean;
   readonly itemRef: "price" | "text";
 }
@@ -135,8 +140,13 @@ function itemRefOf(value: unknown): "price" | "text" {
 
 function refusal(error: unknown): never {
   const cause = error instanceof ActionFailedError ? error.cause : error;
+  if (cause instanceof QuoteSalesOffError || error instanceof QuoteSalesOffError) {
+    throw new QuoteSalesOffError();
+  }
   const code =
     typeof cause === "object" && cause !== null && "code" in cause ? cause.code : undefined;
+  // 55000: the database has no enabled plugin that provides sales.quotes.
+  if (code === "55000") throw new QuoteSalesOffError();
   if (
     code === "42501" ||
     error instanceof ActionDeniedError ||
@@ -165,6 +175,8 @@ export async function createQuote(
 ): Promise<string> {
   const id = randomUUID();
   try {
+    // Refused before the action, so no failed fact; the action checks again.
+    await requireSalesBarrier();
     await performAction(pool, {
       companyId,
       actor,
@@ -193,6 +205,8 @@ export async function addQuoteLine(
 ): Promise<string> {
   const id = randomUUID();
   try {
+    // Refused before the action, so no failed fact; the action checks again.
+    await requireSalesBarrier();
     await performAction(pool, {
       companyId,
       actor,
@@ -221,6 +235,8 @@ export async function removeQuoteLine(
   lineId: unknown,
 ): Promise<void> {
   try {
+    // Refused before the action, so no failed fact; the action checks again.
+    await requireSalesBarrier();
     await performAction(pool, {
       companyId,
       actor,
@@ -359,7 +375,9 @@ export async function listQuoteLineKinds(
       const result = await client.query<{
         id: string;
         key: string;
+        provider: string;
         capability: string;
+        capability_version: string;
         printable: boolean;
         item_ref: string;
       }>("select * from weft.quote_line_kinds_for()");
@@ -369,7 +387,9 @@ export async function listQuoteLineKinds(
           {
             id: row.id,
             key: row.key,
+            provider: row.provider,
             capability: row.capability,
+            capabilityVersion: row.capability_version,
             printable: row.printable,
             itemRef: row.item_ref,
           },
@@ -406,5 +426,22 @@ export async function mayCreateQuote(
       contactId,
     ]);
     return result.rows[0]?.may === true;
+  });
+}
+
+/**
+ * Whether quote writes are open for this person now: the live barrier report
+ * is approved and an enabled plugin provides sales.quotes. A hint for the
+ * page; every write checks both again.
+ */
+export async function quoteWritesOpen(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+): Promise<boolean> {
+  if (!(await salesBarrierReady())) return false;
+  return asViewer(pool, companyId, actor, async (client) => {
+    const result = await client.query<{ open: boolean }>("select weft.quote_writes_open() as open");
+    return result.rows[0]?.open === true;
   });
 }

@@ -34,7 +34,6 @@ export const CATALOG_GRANTS: readonly string[] = [
   "function weft.tax_regimes(): EXECUTE",
 ];
 
-/** Grants 0042 adds for weft_business. Earlier rollout tests exclude them. */
 /** Grants 0043 adds for weft_business. Earlier rollout tests exclude them. */
 export const QUOTE_GRANTS: readonly string[] = [
   "function weft.quote_create(p_call uuid, p_id uuid, p_contact uuid, p_deal uuid, p_title text): EXECUTE",
@@ -45,8 +44,10 @@ export const QUOTE_GRANTS: readonly string[] = [
   "function weft.quote_line_kinds_for(): EXECUTE",
   "function weft.may_read_quotes(): EXECUTE",
   "function weft.may_create_quote(p_contact uuid): EXECUTE",
+  "function weft.quote_writes_open(): EXECUTE",
 ];
 
+/** Grants 0042 adds for weft_business. Earlier rollout tests exclude them. */
 export const DEAL_GRANTS: readonly string[] = [
   "function weft.deal_create(p_call uuid, p_id uuid, p_contact uuid, p_title text): EXECUTE",
   "function weft.deal_move(p_call uuid, p_deal uuid, p_stage uuid): EXECUTE",

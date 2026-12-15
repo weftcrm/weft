@@ -8,6 +8,7 @@ import {
   listQuoteLineKinds,
   QuoteDeniedError,
   QuoteInputError,
+  QuoteSalesOffError,
   removeQuoteLine,
 } from "@weft/core";
 import { headers } from "next/headers";
@@ -49,7 +50,8 @@ function failPath(form: FormData, code: string): string {
   return `/vendite/quotes?${params.toString()}`;
 }
 
-function refused(error: unknown): "invalid" | "denied" | "unavailable" {
+function refused(error: unknown): "invalid" | "denied" | "sales_off" | "unavailable" {
+  if (error instanceof QuoteSalesOffError) return "sales_off";
   if (error instanceof QuoteInputError) return "invalid";
   if (error instanceof QuoteDeniedError || error instanceof ActionDeniedError) return "denied";
   logEvent("quote.failed", error);

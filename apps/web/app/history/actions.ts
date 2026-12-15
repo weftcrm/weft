@@ -7,6 +7,7 @@ import {
   contactRelationCursor,
   HistoryInputError,
   historyKind,
+  QuoteSalesOffError,
   undoHistory,
 } from "@weft/core";
 import { revalidatePath } from "next/cache";
@@ -30,7 +31,8 @@ export async function undoHistoryAction(form: FormData): Promise<void> {
       await undoHistory(context.pool, context.companyId, person, kind, id, fact);
       answer = "undone";
     } catch (error) {
-      if (!(error instanceof ActionDeniedError)) throw error;
+      if (error instanceof QuoteSalesOffError) answer = "sales_off";
+      else if (!(error instanceof ActionDeniedError)) throw error;
     }
   }
   // The company theme is drawn by every page: undoing it renders the layout again.

@@ -7,6 +7,7 @@ import {
   PLUGIN_ANSWERS,
   type PluginInstallation,
   pluginNeedsReleaseRestore,
+  VENDITE_ID,
 } from "@weft/core";
 import { type BarrierCode, targetBarrierStatus } from "@weft/core/plugin-barrier";
 import { formatManifestIssue, isManifestErrorCode } from "@weft/plugin-manifest";
@@ -166,6 +167,14 @@ export function PluginsSection({
                 )}
                 {demo && plugin.state === "uninstalled_retained" ? (
                   <SalutiButton t={t} label="restore" />
+                ) : null}
+                {plugin.plugin_id === VENDITE_ID && plugin.state === "uninstalled_retained" ? (
+                  <form className="form form--inline" action={submitPluginAction}>
+                    <input type="hidden" name="operation" value="vendite" />
+                    <button type="submit" className="button">
+                      {t("settings.plugins.vendite.restore")}
+                    </button>
+                  </form>
                 ) : null}
               </li>
             );

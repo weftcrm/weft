@@ -926,6 +926,7 @@ export default async function ContactPage({
           quotes={quoteBundle.quotes}
           deals={quoteBundle.deals}
           canCreate={quoteBundle.canCreate}
+          writable={quoteBundle.writable}
           notice={query.quote}
         />
       ),

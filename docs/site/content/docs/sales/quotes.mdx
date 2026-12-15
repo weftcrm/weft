@@ -9,7 +9,9 @@ A draft quote belongs to one contact and may name one deal of that contact. Open
 
 ## Lines
 
-A line has a kind, a quantity from 1 to 9999, and text of 1 to 500 characters. A kind is a dotted name, and it is not under `core.`. The plugin that provides a kind declares it on its card, with the capability and the version that plugin provides. Weft registers that kind when the plugin is installed, restored, or enabled. A person cannot register a kind. A kind whose capability that provider does not declare is refused, and that plugin is not installed. When Sales is on, Vendite registers `vendite.product` (a price) and `vendite.note` (text) for `sales.quotes` version `1`. `vendite.product` stores the id of one price-list item. The stored text is what a reader sees. A kind that is not registered stays readable as that same text, and it stores no price id. A registered text kind also stores no price id. While Sales is off, a quote and its lines stay readable, and every change is refused.
+A line has a kind, a quantity from 1 to 9999, and text of 1 to 500 characters. A kind is a dotted name, and it is not under `core.`. The plugin that provides a kind declares it on its card, with the capability and the version that plugin provides. Weft registers that kind when the plugin is installed, restored, or enabled. A person cannot register a kind. A kind whose capability that provider does not declare is refused, and that plugin is not installed. When Sales is on, Vendite registers `vendite.product` (a price) and `vendite.note` (text) for `sales.quotes` version `1`. `vendite.product` stores the id of one price-list item. The stored text is what a reader sees. A registered text kind stores no price id.
+
+Each registered kind keeps the plugin that declared it and the capability version it declared. The editor offers a kind, and Weft adds a line of that kind, only while that plugin is enabled and its card still declares the kind at that version. A kind belongs to the first plugin that declares it. Installing, restoring or enabling another plugin that declares the same kind is refused with "this line kind belongs to another plugin", so another plugin cannot keep a kind available. When the plugin that owns a kind is restored or enabled with a newer card, the kind takes that card's capability version and its price or text form. Weft never deletes a kind. A saved line whose kind is not available stays readable as its stored text, shown as text with its kind name. A line whose kind was never registered is shown the same way, and it stores no price id.
 
 Discounts, VAT and totals are not in this version. Quote numbers are not in this version.
 
@@ -19,8 +21,16 @@ The editor shows the contact, the draft status and the lines. **Add line** is th
 
 A quote follows the contact it belongs to. A quote that names a deal uses that deal's contact and that contact's site. At Bottega Esempio, Giulia works in sales at Milano and Luca works in sales at Torino. Giulia's quote for Anna Bianchi stays in Milano. Luca does not see it. A site manager sees the quotes of their sites. Read only can read those quotes and cannot add a line. Warehouse has no quotes.
 
+## When Sales is off
+
+Sales is off while the Vendite plugin is disabled, and while this server's code-plugin barrier report is not ready, for example when an update makes the report stale. Weft checks the report again at every quote change, so a change is refused from the first request after the report goes stale. It does not wait for an owner or a plugin manager to open a page.
+
+While Sales is off, quotes and their lines stay readable on the contact page, in the quote list and in the editor. Each of them says that Sales is off and that quotes cannot be changed until Sales is on again. They offer no way to create a quote, add or remove a line, or undo a quote change. A form that was already open is refused when it is sent: "Sales is off, so that quote was not changed." An undo sent from an open history is refused too, and the quote does not change.
+
+Contact merges are the one exception, and they follow deals. Merging two contacts, and undoing a merge, still move quotes while Sales is off, as they move deals. A later release closes deal and quote changes made by a merge while Sales is off.
+
 ## History
 
-Creating a quote, adding a line and removing a line are actions. Adding a line can be undone while that line is unchanged. Undoing it removes the line. Creating a quote cannot be undone from this history. Removing a line cannot be undone: add the line again.
+Creating a quote, adding a line and removing a line are actions. Adding a line can be undone while that line is unchanged and Sales is on. Undoing it removes the line. Creating a quote cannot be undone from this history. Removing a line cannot be undone: add the line again.
 
-Merging two contacts moves the absorbed contact's quotes to the one that stays, when one role can update the lines of both. Undoing that merge puts those quotes back while they are unchanged. A later quote that links a deal the merge moved makes the merge permanent.
+Merging two contacts moves the absorbed contact's quotes to the one that stays, when one role can update the lines of both. Undoing that merge puts those quotes back while they are unchanged. A later quote that links a deal the merge moved makes the merge permanent. That merge no longer offers Undo. If you can undo the merge, an undo sent anyway answers: "A quote made after this merge uses a deal the merge moved, so the merge stays. Nothing changed." Anyone else gets the usual refusal, which names no quote.
