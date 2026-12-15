@@ -332,7 +332,7 @@ input[type="file"]::file-selector-button {
 
 /* A plugin page states only the live capabilities of the installed plugin. */
 .room--plugin {
-  max-width: 860px;
+  max-width: 1060px;
 }
 .plugin__mark {
   display: grid;
@@ -341,12 +341,12 @@ input[type="file"]::file-selector-button {
   height: 48px;
   background: var(--accent-soft);
   color: var(--accent-text);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
 }
 .plugin {
   display: grid;
   align-items: center;
-  grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.7fr);
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
   border-block: 1px solid var(--line-default);
 }
 .plugin > div {
@@ -362,10 +362,6 @@ input[type="file"]::file-selector-button {
 }
 .plugin .room__text {
   color: var(--text-secondary);
-}
-.plugin .weave {
-  min-height: 240px;
-  max-height: 300px;
 }
 @media (max-width: 1030px) {
   .inbox,
@@ -422,10 +418,6 @@ input[type="file"]::file-selector-button {
   }
   .plugin > div {
     padding: var(--space-5) 0;
-  }
-  .plugin .weave {
-    height: 148px;
-    min-height: 0;
   }
 }
 @media (forced-colors: active) {

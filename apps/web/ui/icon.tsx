@@ -56,6 +56,8 @@ const paths = {
     "M4 5h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V7q0-2 2-2Z M6 9h.1 M10 9h.1 M14 9h.1 M18 9h.1 M6 12h.1 M10 12h.1 M14 12h.1 M18 12h.1 M8 15h8",
   exit: "M10 4H5v16h5 M9 12h12 M16 7l5 5-5 5",
   bell: "M4 17h16l-2-4V9a6 6 0 0 0-12 0v4z M10 20q2 2 4 0",
+  board: "M3 4h18v16H3Z M9 4v16 M15 4v16 M5.5 8h1 M11.5 8h1 M17.5 8h1 M5.5 12h1 M11.5 12h1",
+  grip: "M9 5h.2 M15 5h.2 M9 12h.2 M15 12h.2 M9 19h.2 M15 19h.2",
   panel: "M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2 M9 4v16 M5.8 8h.4 M5.8 12h.4",
   agent: "M2 7c10 0 10 10 20 10M2 12h20M2 17C12 17 12 7 22 7M7 4h10M7 20h10",
   tickbox: "M19 11v9H3V4h12M8 11l4 4L22 4",
