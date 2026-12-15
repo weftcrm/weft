@@ -9,6 +9,8 @@
 -- and their sha256. weft.quote_prints keeps the hash, the size, the language
 -- and the template version of each print. A print is never changed and never
 -- removed: the same bytes printed again for the same revision reuse the row.
+-- A print is recorded as a fact only once its bytes are stored: the row is
+-- reserved, the bytes are written, then the action publishes the row.
 -- Reading and downloading a stored print need only read access to the quote,
 -- so they stay open while Sales is off; a new print is a write and needs
 -- Sales on.
@@ -74,8 +76,9 @@ create policy quote_prints_tenant on weft.quote_prints
   using (company_id = weft.current_company_id())
   with check (company_id = weft.current_company_id());
 
--- Stored bytes are never regenerated: only published_at changes, once, and
--- only a row that was never published is removed.
+-- Stored bytes are never regenerated: a row is published once, and only a
+-- row that was never published is removed. The person who publishes it and
+-- the time are those of the print that counted, set with the publication.
 create function weft.quote_prints_fixed() returns trigger
   language plpgsql set search_path = ''
   as $$
@@ -89,10 +92,10 @@ create function weft.quote_prints_fixed() returns trigger
     if old.published_at is not null
        or new.published_at is null
        or (new.company_id, new.id, new.quote_id, new.sha256, new.byte_size, new.language,
-           new.template_version, new.printed_by, new.printed_at)
+           new.template_version)
           is distinct from
           (old.company_id, old.id, old.quote_id, old.sha256, old.byte_size, old.language,
-           old.template_version, old.printed_by, old.printed_at) then
+           old.template_version) then
       raise exception 'a print never changes' using errcode = '22023';
     end if;
     return new;
@@ -246,22 +249,24 @@ create function weft.quote_print_source(p_quote uuid) returns jsonb
 revoke all on function weft.quote_print_source(uuid) from public;
 grant execute on function weft.quote_print_source(uuid) to weft_business;
 
--- Records a print of p_quote with the bytes of hash p_sha256. The same
--- bytes printed again for the same revision return the row that holds them.
--- The bytes go to disk after this call commits; the row stays invisible
--- until weft.quote_print_publish().
-create function weft.quote_print_add(
-  p_call uuid, p_quote uuid, p_print uuid, p_sha256 bytea, p_byte_size bigint,
-  p_language text, p_template_version integer
-) returns text[]
+-- Reserves the row of a print of p_quote with the bytes of hash p_sha256,
+-- before the bytes go to disk. No fact is recorded here: a print counts only
+-- once its bytes are stored and weft.quote_print_publish() records it. The
+-- same bytes printed again for the same quote return the row that holds them,
+-- published or not. A row reserved but never published is removed by
+-- weft.quote_print_abandon(), or by weft.quote_print_reap() after an hour.
+create function weft.quote_print_reserve(
+  p_quote uuid, p_print uuid, p_sha256 bytea, p_byte_size bigint, p_language text,
+  p_template_version integer
+) returns table (id uuid, state text)
   language plpgsql volatile security definer set search_path = ''
   as $$
   declare
-    company uuid := weft.team_effect(p_call, 'core.quote.printed', 'quote', p_quote);
+    company uuid := weft.require_company();
     person uuid := weft.require_full_person();
     found_quote weft.quotes%rowtype;
     existing uuid;
-    kept text[];
+    published timestamptz;
   begin
     if not weft.quote_sales_on() then
       raise exception 'sales quotes are not enabled' using errcode = '55000';
@@ -279,11 +284,11 @@ create function weft.quote_print_add(
       raise exception 'a print needs its hash, size, language and template' using errcode = '22023';
     end if;
     -- The lock of the file store for these bytes: the sweeper of S23 never
-    -- unlinks bytes a print row names.
+    -- unlinks bytes a print row names, pending or published.
     perform pg_catalog.pg_advisory_xact_lock(
       pg_catalog.hashtext(company::text || pg_catalog.encode(p_sha256, 'hex'))::bigint
     );
-    select p.id into existing from weft.quote_prints p
+    select p.id, p.published_at into existing, published from weft.quote_prints p
      where p.company_id = company and p.quote_id = found_quote.id and p.sha256 = p_sha256;
     if existing is null then
       insert into weft.quote_prints (
@@ -294,18 +299,15 @@ create function weft.quote_print_add(
       );
       existing := p_print;
     end if;
-    kept := array[existing::text, pg_catalog.encode(p_sha256, 'hex'), found_quote.number,
-                  found_quote.revision::text];
-    update weft.team_effects e set previous = kept where e.id = p_call;
-    return kept;
+    return query select existing, case when published is null then 'pending' else 'published' end;
   end
   $$;
-revoke all on function weft.quote_print_add(uuid, uuid, uuid, bytea, bigint, text, integer) from public;
-grant execute on function weft.quote_print_add(uuid, uuid, uuid, bytea, bigint, text, integer) to weft_business;
+revoke all on function weft.quote_print_reserve(uuid, uuid, bytea, bigint, text, integer) from public;
+grant execute on function weft.quote_print_reserve(uuid, uuid, bytea, bigint, text, integer) to weft_business;
 
 -- Holds the lock of the bytes of a print until the transaction ends:
 -- 'pending' (write the bytes, then publish), 'published', or null for a
--- print that is not there or that this person did not record.
+-- print that is not there or whose quote this person may not read.
 create function weft.quote_print_hold(p_print uuid) returns text
   language plpgsql volatile security definer set search_path = ''
   as $$
@@ -330,28 +332,65 @@ create function weft.quote_print_hold(p_print uuid) returns text
     select p.published_at into published from weft.quote_prints p
      where p.company_id = company and p.id = p_print
        for update;
+    if not found then
+      return null;
+    end if;
     return case when published is null then 'pending' else 'published' end;
   end
   $$;
 revoke all on function weft.quote_print_hold(uuid) from public;
 grant execute on function weft.quote_print_hold(uuid) to weft_business;
 
-create function weft.quote_print_publish(p_print uuid) returns void
+-- The print, as the fact of the action: called once the bytes of a reserved
+-- row are on disk, or for bytes printed before. It publishes a pending row
+-- under the name of this person and records who printed which bytes of
+-- which revision. A row that is not there (abandoned or reaped) is refused,
+-- so no fact names bytes that were never stored.
+create function weft.quote_print_publish(p_call uuid, p_quote uuid, p_print uuid)
+  returns text[]
   language plpgsql volatile security definer set search_path = ''
   as $$
   declare
-    company uuid := weft.require_company();
+    company uuid := weft.team_effect(p_call, 'core.quote.printed', 'quote', p_quote);
     person uuid := weft.require_full_person();
+    found_quote weft.quotes%rowtype;
+    hash bytea;
+    kept text[];
   begin
-    perform weft.quote_print_quote(person, p.quote_id) from weft.quote_prints p
-     where p.company_id = company and p.id = p_print;
+    if not weft.quote_sales_on() then
+      raise exception 'sales quotes are not enabled' using errcode = '55000';
+    end if;
+    found_quote := weft.quote_print_quote(person, p_quote);
+    if found_quote.status = 'cancelled' then
+      raise exception 'a cancelled quote is not printed' using errcode = '22023';
+    end if;
+    select p.sha256 into hash from weft.quote_prints p
+     where p.company_id = company and p.id = p_print and p.quote_id = found_quote.id;
+    if hash is null then
+      raise exception 'the print was not reserved' using errcode = '22023';
+    end if;
+    perform pg_catalog.pg_advisory_xact_lock(
+      pg_catalog.hashtext(company::text || pg_catalog.encode(hash, 'hex'))::bigint
+    );
     update weft.quote_prints p
-       set published_at = pg_catalog.clock_timestamp()
+       set published_at = pg_catalog.clock_timestamp(),
+           printed_by = person,
+           printed_at = pg_catalog.clock_timestamp()
      where p.company_id = company and p.id = p_print and p.published_at is null;
+    if not found and not exists (
+      select from weft.quote_prints p
+       where p.company_id = company and p.id = p_print and p.published_at is not null
+    ) then
+      raise exception 'the print was not reserved' using errcode = '22023';
+    end if;
+    kept := array[p_print::text, pg_catalog.encode(hash, 'hex'), found_quote.number,
+                  found_quote.revision::text];
+    update weft.team_effects e set previous = kept where e.id = p_call;
+    return kept;
   end
   $$;
-revoke all on function weft.quote_print_publish(uuid) from public;
-grant execute on function weft.quote_print_publish(uuid) to weft_business;
+revoke all on function weft.quote_print_publish(uuid, uuid, uuid) from public;
+grant execute on function weft.quote_print_publish(uuid, uuid, uuid) to weft_business;
 
 -- Removes a print whose bytes could not be written, and queues its bytes
 -- for the sweeper of S23 when nothing else names them.
@@ -379,6 +418,45 @@ create function weft.quote_print_abandon(p_print uuid) returns void
   $$;
 revoke all on function weft.quote_print_abandon(uuid) from public;
 grant execute on function weft.quote_print_abandon(uuid) to weft_business;
+
+-- The worker of S23 removes rows reserved more than an hour ago and never
+-- published (the app stopped between the reservation and the publication),
+-- and queues their bytes when nothing else names them. No fact names them.
+create function weft.quote_print_reap(p_limit integer) returns integer
+  language plpgsql volatile security definer set search_path = ''
+  as $$
+  declare
+    batch integer := least(greatest(coalesce(p_limit, 100), 1), 100);
+    company uuid := weft.require_company();
+    doomed record;
+    removed integer := 0;
+  begin
+    for doomed in
+      select p.id, p.sha256 from weft.quote_prints p
+       where p.company_id = company and p.published_at is null
+         and p.printed_at <= pg_catalog.clock_timestamp() - interval '1 hour'
+       order by p.printed_at, p.id
+       limit batch
+    loop
+      perform pg_catalog.pg_advisory_xact_lock(
+        pg_catalog.hashtext(company::text || pg_catalog.encode(doomed.sha256, 'hex'))::bigint
+      );
+      delete from weft.quote_prints p
+       where p.company_id = company and p.id = doomed.id and p.published_at is null;
+      if found then
+        removed := removed + 1;
+        insert into weft.file_byte_drops (company_id, sha256)
+        select company, doomed.sha256
+         where not exists (select from weft.files f where f.sha256 = doomed.sha256)
+           and not exists (select from weft.quote_prints p where p.sha256 = doomed.sha256)
+        on conflict (company_id, sha256) do nothing;
+      end if;
+    end loop;
+    return removed;
+  end
+  $$;
+revoke all on function weft.quote_print_reap(integer) from public;
+grant execute on function weft.quote_print_reap(integer) to weft_jobs;
 
 -- The published prints of a quote revision this person may read, newest first.
 create function weft.quote_prints_for(p_quote uuid)
@@ -409,6 +487,35 @@ create function weft.quote_prints_for(p_quote uuid)
   $$;
 revoke all on function weft.quote_prints_for(uuid) from public;
 grant execute on function weft.quote_prints_for(uuid) to weft_business;
+
+-- One published print of a quote this person may read, whatever its age:
+-- the print a call just returned, even past the 50 newest of the list.
+create function weft.quote_print_row(p_quote uuid, p_print uuid)
+  returns table (
+    id uuid, sha256 bytea, byte_size bigint, language text, template_version integer,
+    printed_at timestamptz
+  )
+  language plpgsql stable security definer set search_path = ''
+  as $$
+  declare
+    person uuid;
+  begin
+    perform weft.require_company();
+    person := weft.require_full_person();
+    begin
+      perform weft.quote_print_quote(person, p_quote);
+    exception
+      when sqlstate 'P0002' then
+        return;
+    end;
+    return query
+      select p.id, p.sha256, p.byte_size, p.language, p.template_version, p.published_at
+        from weft.quote_prints p
+       where p.id = p_print and p.quote_id = p_quote and p.published_at is not null;
+  end
+  $$;
+revoke all on function weft.quote_print_row(uuid, uuid) from public;
+grant execute on function weft.quote_print_row(uuid, uuid) to weft_business;
 
 -- One published print for a download, or no row: a print of a quote this
 -- person may not read is absent, whatever the reason.

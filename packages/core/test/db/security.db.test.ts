@@ -414,6 +414,7 @@ describe("database roles", () => {
       "the role holds function weft.plugin_integrity_live(p_id text, p_publisher text): EXECUTE, which no migration grants",
       "the role holds function weft.plugin_integrity_quarantine(p_id text, p_publisher text, p_revision uuid): EXECUTE, which no migration grants",
       "the role holds function weft.plugin_job_queue(p_plugin_id text, p_job_key text): EXECUTE, which no migration grants",
+      "the role holds function weft.quote_print_reap(p_limit integer): EXECUTE, which no migration grants",
       "the role holds function weft.reconcile_expired_attempts(): EXECUTE, which no migration grants",
       "the role holds function weft.record_ping(p_job_id uuid): EXECUTE, which no migration grants",
       "the role holds function weft.set_schedule_state(p_id uuid, p_state text): EXECUTE, which no migration grants",

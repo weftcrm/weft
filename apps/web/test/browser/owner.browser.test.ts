@@ -66,7 +66,9 @@ import {
   isCompanySetUp,
   issueInstallCode,
   JOBS_ROLE,
+  loadPrintFonts,
   mailSetup,
+  readPrintedText,
   recordInstallation,
   runOnce,
   totpCode,
@@ -4346,6 +4348,11 @@ test("Giulia drafts a quote for Anna with two chairs while Sales is on", async (
       await expect(heading).toContainText("Revisione 1");
       await expect(heading).toContainText("Bozza");
     });
+    /** The text a stored print shows, one printed line per line. */
+    const printedText = (bytes: Buffer, fonts: Awaited<ReturnType<typeof loadPrintFonts>>) =>
+      readPrintedText(bytes, fonts)
+        .runs.map((run) => run.text)
+        .join("\n");
     /** Downloads the stored print of `item` and returns its bytes. */
     const downloadPrint = async (item: ReturnType<Page["locator"]>) => {
       const posted = page.waitForResponse(
@@ -4371,7 +4378,10 @@ test("Giulia drafts a quote for Anna with two chairs while Sales is on", async (
       const prints = page.locator("[data-quote-prints]");
       await expect(prints).toContainText("Non ancora stampato.");
       await prints.getByRole("button", { name: "Stampa PDF" }).click(act);
-      await expectAt(page, /\/vendite\/quotes\/[0-9a-f-]{36}\?code=printed#prints$/);
+      await expectAt(
+        page,
+        /\/vendite\/quotes\/[0-9a-f-]{36}\?code=printed&print=[0-9a-f-]{36}#prints$/,
+      );
       await expect(page.getByText("PDF stampato. Scaricalo qui sotto.")).toBeVisible();
       const item = prints.locator("[data-quote-print]");
       await expect(item).toHaveCount(1);
@@ -4386,6 +4396,11 @@ test("Giulia drafts a quote for Anna with two chairs while Sales is on", async (
       const bytes = await downloadPrint(item);
       expect(bytes.subarray(0, 5).toString("latin1")).toBe("%PDF-");
       expect(createHash("sha256").update(bytes).digest("hex")).toBe(sha);
+      // The stored file reads as the quote, with no terms box yet.
+      const first = printedText(bytes, await loadPrintFonts());
+      expect(first).toContain("Preventivo");
+      expect(first).toContain("Totale");
+      expect(first).not.toContain("Condizioni di vendita");
       const shotDir = process.env.WEFT_QUOTE_SHOT_DIR;
       if (shotDir) await writeFile(`${shotDir}/quote-print.pdf`, bytes);
     });
@@ -4429,6 +4444,19 @@ test("Giulia drafts a quote for Anna with two chairs while Sales is on", async (
       const bytes = await downloadPrint(after);
       expect(createHash("sha256").update(bytes).digest("hex")).toBe(
         await after.getAttribute("data-quote-print"),
+      );
+      // The new file prints both boxes in full, every line of them.
+      const fonts = await loadPrintFonts();
+      const text = printedText(bytes, fonts);
+      expect(text).toContain("Via Esempio 1, 20100 Milano");
+      expect(text).toContain("P. IVA 00000000000");
+      expect(text).toContain("Condizioni di vendita");
+      expect(text).toContain("Validità dell'offerta: 30 giorni.");
+      expect(text).toContain("Consegna in 4 settimane.");
+      // The first print keeps what it showed.
+      const old = prints.locator("[data-quote-print]").nth(1);
+      expect(printedText(await downloadPrint(old), fonts)).not.toContain(
+        "Consegna in 4 settimane.",
       );
       const shotDir = process.env.WEFT_QUOTE_SHOT_DIR;
       if (shotDir) await writeFile(`${shotDir}/quote-print-terms.pdf`, bytes);

@@ -18,6 +18,7 @@ import {
   DIRECTORY_GRANT,
   PLUGIN_GRANTS,
   QUOTE_GRANTS,
+  QUOTE_JOBS_GRANTS,
 } from "../../src/grants.ts";
 import {
   AppearanceInputError,
@@ -228,6 +229,7 @@ describe("rollout", () => {
               !CATALOG_GRANTS.includes(grant) &&
               !DEAL_GRANTS.includes(grant) &&
               !QUOTE_GRANTS.includes(grant) &&
+              !QUOTE_JOBS_GRANTS.includes(grant) &&
               grant !== DIRECTORY_GRANT,
           )
           .sort(),

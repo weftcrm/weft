@@ -1163,6 +1163,8 @@
   "printSettings.notice.unavailable": "Print settings are not available.",
   "printSettings.notice.terms": "The terms of sale have at most 4,000 characters and no control characters.",
   "printSettings.notice.details": "The company details have at most 600 characters and no control characters.",
+  "printSettings.notice.terms_font": "The terms of sale were not saved: the PDF font cannot print these characters: {characters}. Replace them and save again.",
+  "printSettings.notice.details_font": "The company details were not saved: the PDF font cannot print these characters: {characters}. Replace them and save again.",
   "quotes.print.heading": "PDF",
   "quotes.print.button": "Print PDF",
   "quotes.print.hint": "The PDF is printed in the language of this page. Printing the same revision again gives the same file.",
@@ -1172,5 +1174,13 @@
   "quotes.print.language.en": "English",
   "quotes.print.language.it": "Italian",
   "quotes.notice.printed": "PDF printed. Download it below.",
+  "quotes.notice.unprintable": "This quote was not printed: the PDF font cannot print these characters: {characters}, in {fields}. Replace them and print again.",
+  "quotes.print.field.company": "the company name",
+  "quotes.print.field.details": "the company details",
+  "quotes.print.field.terms": "the terms of sale",
+  "quotes.print.field.contact": "the contact name",
+  "quotes.print.field.title": "the quote title",
+  "quotes.print.field.number": "the quote number",
+  "quotes.print.field.line": "a line",
   "history.action.quotePrinted": "PDF printed"
 }

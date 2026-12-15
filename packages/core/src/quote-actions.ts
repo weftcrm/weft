@@ -255,14 +255,11 @@ export const QUOTE_PRINTED_REF = `${QUOTE_PRINTED}@1`;
 
 export interface QuotePrintInput {
   readonly print: string;
-  readonly sha256: string;
-  readonly byteSize: number;
-  readonly language: "en" | "it";
-  readonly templateVersion: number;
 }
 
-// A print is a stored file of a read-only revision as it is now. Its row
-// names the bytes by their hash; the bytes reach the disk after the call.
+// A print is a stored file of a read-only revision as it is now. The row is
+// reserved and its bytes stored before the call: the call publishes the row
+// and records the print, so no fact names bytes that never reached the disk.
 const QUOTE_PRINTED_ACTION: ActionDef<QuotePrintInput, string> = {
   id: QUOTE_PRINTED,
   version: 1,
@@ -277,18 +274,14 @@ const QUOTE_PRINTED_ACTION: ActionDef<QuotePrintInput, string> = {
   },
   content: KEEP,
   statements: {
-    add_print: "select weft.quote_print_add($1, $2, $3, decode($4, 'hex'), $5, $6, $7) as previous",
+    publish_print: "select weft.quote_print_publish($1, $2, $3) as previous",
   },
   async run(data, call) {
     await requireSalesBarrier();
-    const written = await data.run<{ previous: string[] | null }>("add_print", [
+    const written = await data.run<{ previous: string[] | null }>("publish_print", [
       call.callId,
       call.target.id,
       call.input.print,
-      call.input.sha256,
-      call.input.byteSize,
-      call.input.language,
-      call.input.templateVersion,
     ]);
     const previous = written.rows[0]?.previous ?? [];
     return { output: previous[0] ?? "", content: { previous } };

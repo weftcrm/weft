@@ -1155,6 +1155,13 @@ export async function sweepStoredFiles(
       added_at: Date;
     }>("select id, sha256, byte_size, added_at from weft.file_unpublished($1)", [batch]);
     await client.query("select weft.file_reap($1)", [batch]);
+    // Quote prints reserved and never published (S38) leave the same way.
+    const prints = await client.query<{ ok: boolean }>(
+      "select to_regprocedure('weft.quote_print_reap(integer)') is not null as ok",
+    );
+    if (prints.rows[0]?.ok === true) {
+      await client.query("select weft.quote_print_reap($1)", [batch]);
+    }
     return drafts.rows;
   });
   if (work === undefined) return;

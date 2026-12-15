@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {
+  loadPrintFonts,
   PRINT_DETAILS_MAX,
   PRINT_TERMS_MAX,
   type PrintSettings,
+  printCoverage,
   quoteWritesOpen,
   readPrintSettings,
 } from "@weft/core";
@@ -20,7 +22,16 @@ import { changePrintSettingsAction } from "./actions";
 
 export const dynamic = "force-dynamic";
 
-const CODES = ["saved", "sales_off", "denied", "unavailable", "terms", "details"] as const;
+const CODES = [
+  "saved",
+  "sales_off",
+  "denied",
+  "unavailable",
+  "terms",
+  "details",
+  "terms_font",
+  "details_font",
+] as const;
 
 type Code = (typeof CODES)[number];
 
@@ -74,6 +85,14 @@ export default async function PrintSettingsPage({
     );
   }
   const key: MessageKey | undefined = code ? `printSettings.notice.${code}` : undefined;
+  // Only characters the PDF font cannot print are shown back, whatever the
+  // address holds: the refused box itself is not kept.
+  const characters =
+    code === "terms_font" || code === "details_font"
+      ? printCoverage(await loadPrintFonts())(one(query?.chars) ?? "")
+          .slice(0, 20)
+          .join(" ")
+      : "";
   return (
     <Room
       variant="editor"
@@ -83,7 +102,7 @@ export default async function PrintSettingsPage({
     >
       {key ? (
         <p className={code === "saved" ? "form__notice" : "form__error"} role="status">
-          {t(key)}
+          {t(key, { characters })}
         </p>
       ) : null}
       {writable ? null : (

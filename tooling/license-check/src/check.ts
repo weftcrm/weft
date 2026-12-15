@@ -79,12 +79,18 @@ const PERMITTED_DATA_LICENSES = ["Unicode-3.0"];
 /**
  * Third-party packages that code under another licence uses for a part that must stay
  * permissive: the dependency and its whole locked runtime graph pass the same checks as an MIT
- * package's graph. The quote print renderer (S38) is pdfkit, MIT.
+ * package's graph. The quote print renderer (S38) is pdfkit, MIT, with fontkit, MIT, for the
+ * glyph check; the web app loads both unbundled.
  */
 export const PERMISSIVE_DEPENDENCIES: readonly {
   readonly packagePath: string;
   readonly dependency: string;
-}[] = [{ packagePath: "packages/core", dependency: "pdfkit" }];
+}[] = [
+  { packagePath: "packages/core", dependency: "pdfkit" },
+  { packagePath: "packages/core", dependency: "fontkit" },
+  { packagePath: "apps/web", dependency: "pdfkit" },
+  { packagePath: "apps/web", dependency: "fontkit" },
+];
 const MIT_COMPATIBLE_FILE_POLICY = new Set([
   ...MIT_COMPATIBLE_POLICY,
   "MIT AND Unicode-3.0",
@@ -521,6 +527,13 @@ export async function checkRepository(
   for (const { packagePath, dependency } of PERMISSIVE_DEPENDENCIES) {
     const dir = join(root, packagePath);
     if (!existsSync(join(dir, "package.json"))) continue;
+    // A package that does not name the dependency cannot load it. One that
+    // names it, even only for development, has its graph checked.
+    const manifest = readManifest(join(dir, "package.json"));
+    const named = ["dependencies", "devDependencies", "optionalDependencies"].some((field) =>
+      Object.hasOwn((manifest[field] ?? {}) as object, dependency),
+    );
+    if (!named) continue;
     checkMitPackageGraph(context, realpathSync(dir), dependency);
   }
   await runRegistryChecks(context);

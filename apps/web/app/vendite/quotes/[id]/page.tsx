@@ -8,6 +8,8 @@ import {
   listQuotePrints,
   listVariants,
   type QuotePrint,
+  quotePrintGlyphs,
+  quotePrintRow,
 } from "@weft/core";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
@@ -34,6 +36,7 @@ const CODES = [
   "added",
   "removed",
   "printed",
+  "unprintable",
   "invalid",
   "denied",
   "sales_off",
@@ -112,12 +115,27 @@ export default async function QuoteEditorPage({
   const latest = revisions[revisions.length - 1];
   const prices = quote.canEdit && document.tax ? await priced(pool, companyId, person) : [];
   const history = await historyFor(person, "quote", quote.id, one(query?.historyAfter));
-  const prints = await listQuotePrints(pool, companyId, person, quote.id);
+  const listed = await listQuotePrints(pool, companyId, person, quote.id);
+  // The print a call just returned leads the list, even an earlier one.
+  const asked = one(query?.print);
+  const named =
+    asked && !listed.some((print) => print.id === asked)
+      ? await quotePrintRow(pool, companyId, person, quote.id, asked)
+      : undefined;
+  const prints = named ? [named, ...listed] : listed;
   const key: MessageKey | undefined = code ? `quotes.notice.${code}` : undefined;
+  // Which characters and fields, read from the quote, never from the address.
+  const glyphs =
+    code === "unprintable" ? await quotePrintGlyphs(pool, companyId, person, quote.id) : undefined;
+  const noticeValues = {
+    characters: glyphs ? glyphs.characters.slice(0, 20).join(" ") : "",
+    fields: glyphs ? glyphs.fields.map((field) => t(`quotes.print.field.${field}`)).join(", ") : "",
+  };
   const bad =
     code === "tax_required" ||
     code === "number_taken" ||
     code === "invalid" ||
+    code === "unprintable" ||
     code === "denied" ||
     code === "sales_off" ||
     code === "unavailable";
@@ -126,7 +144,7 @@ export default async function QuoteEditorPage({
     <Room variant="editor" title={quote.title} intro={t("quotes.editor.intro")} before={back}>
       {key ? (
         <p className={bad ? "form__error" : "form__notice"} role="status">
-          {t(key)}
+          {t(key, noticeValues)}
         </p>
       ) : null}
       {quote.number ? (

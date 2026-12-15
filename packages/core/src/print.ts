@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+/// <reference path="./fontkit.d.ts" />
 // The quote print (S38). A quote revision prints as an A4 PDF from the CC0
 // template of Vendite (plugins/vendite/content/print/quote.json), which holds
 // the page, the type sizes, the colours and every printed label. The layout
@@ -17,6 +18,7 @@ import {
   PRINT_SAMPLE_SCHEMA,
   PRINT_TEMPLATE_SCHEMA,
 } from "@weft/license-check";
+import * as fontkit from "fontkit";
 import PDFDocument from "pdfkit";
 import { officialPluginPath } from "./plugin-integrity/index.ts";
 import { divRoundHalfUp } from "./tax.ts";
@@ -251,15 +253,56 @@ export function boxText(text: string): string {
     .trim();
 }
 
+/** Measures the width in points of one line of text. */
+export type PrintMeasure = (text: string, font: PrintFont, size: number) => number;
+
 /**
- * Places every piece of the quote on A4 pages. `measure` gives the height of
- * a wrapped text; the renderer passes pdfkit's own measure, so the layout and
- * the drawing agree.
+ * Breaks a text into lines no wider than `width`: at the line breaks it
+ * holds, between words, and inside a word too long for a line. Every
+ * character is kept; an empty paragraph is an empty line.
+ */
+export function wrapLines(
+  value: string,
+  font: PrintFont,
+  size: number,
+  width: number,
+  measure: PrintMeasure,
+): string[] {
+  const out: string[] = [];
+  for (const paragraph of value.split("\n")) {
+    let line = "";
+    for (const word of paragraph.split(/(?<= )/)) {
+      const joined = line + word;
+      if (measure(joined.trimEnd(), font, size) <= width) {
+        line = joined;
+        continue;
+      }
+      if (line !== "") out.push(line.trimEnd());
+      line = "";
+      // A word longer than a line breaks between its characters.
+      for (const char of word) {
+        if (line !== "" && measure((line + char).trimEnd(), font, size) > width) {
+          out.push(line.trimEnd());
+          line = "";
+        }
+        line += char;
+      }
+    }
+    out.push(line.trimEnd());
+  }
+  return out;
+}
+
+/**
+ * Places every piece of the quote on A4 pages. Each placed text is one line
+ * that fits its width: the layout wraps the texts itself and starts a page
+ * when a line would cross the footer, so the pages it counts are the pages
+ * drawn. An amount wider than its column is set smaller, never cut.
  */
 export function layoutQuote(
   template: PrintTemplate,
   input: PrintInput,
-  measure: (text: string, font: PrintFont, size: number, width: number) => number,
+  measure: PrintMeasure,
 ): PrintLayout {
   const words = template.labels[input.language];
   const language = input.language;
@@ -270,8 +313,10 @@ export function layoutQuote(
   const right = A4.width - margin;
   const width = right - left;
   const top = margin;
-  // The footer keeps two small lines at the bottom of each page.
-  const bottom = A4.height - margin - size.small * 3;
+  const lineHeight = (points: number) => points * 1.35;
+  const footerY = A4.height - margin - lineHeight(size.small);
+  // Every line ends above the rule of the footer.
+  const bottom = footerY - 8;
   const ops: PrintOp[] = [];
   let page = 1;
   let y = top;
@@ -280,6 +325,7 @@ export function layoutQuote(
   const amount = (minor: bigint) => formatMoney(minor, currency, language);
   const percent = (bps: number) => formatPercent(bps, language);
 
+  /** One line at (x, at): set smaller when it is wider than `w`. */
   const text = (
     value: string,
     x: number,
@@ -289,8 +335,9 @@ export function layoutQuote(
     points: number,
     tone: string,
     align: "left" | "right" = "left",
-    wrap = false,
   ) => {
+    const measured = measure(value, font, points);
+    const fitted = measured > w ? Math.floor(((points * w) / measured) * 100) / 100 : points;
     ops.push({
       op: "text",
       page,
@@ -299,98 +346,120 @@ export function layoutQuote(
       width: w,
       text: value,
       font,
-      size: points,
+      size: fitted,
       colour: tone,
       align,
-      wrap,
+      wrap: false,
     });
   };
   const rule = (at: number) => {
     ops.push({ op: "rule", page, x: left, y: at, width, colour: colour.rule });
   };
-  const lineHeight = (points: number) => points * 1.35;
-  const height = (value: string, font: PrintFont, points: number, w: number) =>
-    Math.max(lineHeight(points), measure(value, font, points, w));
+  let onNewPage: (() => void) | undefined;
   const newPage = () => {
     page += 1;
     y = top;
+    onNewPage?.();
   };
   const room = (needed: number) => {
     if (y + needed > bottom) newPage();
   };
+  /** A wrapped text, one line at a time, starting pages as it goes. */
+  const block = (
+    value: string,
+    x: number,
+    w: number,
+    font: PrintFont,
+    points: number,
+    tone: string,
+  ) => {
+    for (const line of wrapLines(value, font, points, w, measure)) {
+      room(lineHeight(points));
+      if (line !== "") text(line, x, y, w, font, points, tone);
+      y += lineHeight(points);
+    }
+  };
+  const widest = (values: readonly string[], font: PrintFont, points: number) =>
+    values.reduce((most, value) => Math.max(most, measure(value, font, points)), 0);
 
-  // Header: the company on the left, the document on the right.
-  const half = width * 0.55;
-  const side = width - half - 12;
-  const sideX = left + half + 12;
-  let leftY = y;
-  text(input.company.name, left, leftY, half, "bold", size.heading, colour.text, "left", true);
-  leftY += height(input.company.name, "bold", size.heading, half);
+  // Header. The document on the right, on the first page only; the company
+  // on the left, its details as long as they are.
+  const side = width * 0.4;
+  const sideX = right - side;
+  const half = width - side - 12;
+  let rightY = top;
+  const sideLine = (value: string, font: PrintFont, points: number) => {
+    for (const line of wrapLines(value, font, points, side, measure)) {
+      text(line, sideX, rightY, side, font, points, colour.text, "right");
+      rightY += lineHeight(points);
+    }
+  };
+  sideLine(words.title, "bold", size.title);
+  rightY += 2;
+  sideLine(`${words.number} ${input.number}`, "bold", size.body);
+  sideLine(fill(words.revision, { n: String(input.revision) }), "regular", size.body);
+  sideLine(`${words.date} ${formatDate(input.date, language)}`, "regular", size.body);
+  block(input.company.name, left, half, "bold", size.heading, colour.text);
   const details = boxText(input.company.details);
-  if (details !== "") {
-    text(details, left, leftY, half, "regular", size.small, colour.muted, "left", true);
-    leftY += height(details, "regular", size.small, half);
-  }
-  let rightY = y;
-  text(words.title, sideX, rightY, side, "bold", size.title, colour.text, "right");
-  rightY += lineHeight(size.title) + 2;
-  text(
-    `${words.number} ${input.number}`,
-    sideX,
-    rightY,
-    side,
-    "bold",
-    size.body,
-    colour.text,
-    "right",
-  );
-  rightY += lineHeight(size.body);
-  text(
-    fill(words.revision, { n: String(input.revision) }),
-    sideX,
-    rightY,
-    side,
-    "regular",
-    size.body,
-    colour.text,
-    "right",
-  );
-  rightY += lineHeight(size.body);
-  text(
-    `${words.date} ${formatDate(input.date, language)}`,
-    sideX,
-    rightY,
-    side,
-    "regular",
-    size.body,
-    colour.text,
-    "right",
-  );
-  rightY += lineHeight(size.body);
-  y = Math.max(leftY, rightY) + 14;
+  if (details !== "") block(details, left, half, "regular", size.small, colour.muted);
+  y = (page === 1 ? Math.max(y, rightY) : y) + 14;
 
   // The customer and the subject.
+  room(lineHeight(size.small) + lineHeight(size.body));
   text(words.to, left, y, width, "regular", size.small, colour.muted);
   y += lineHeight(size.small);
-  text(input.contact, left, y, width, "bold", size.body, colour.text, "left", true);
-  y += height(input.contact, "bold", size.body, width);
-  text(input.title, left, y, width, "regular", size.body, colour.text, "left", true);
-  y += height(input.title, "regular", size.body, width) + 12;
+  block(input.contact, left, width, "bold", size.body, colour.text);
+  block(input.title, left, width, "regular", size.body, colour.text);
+  y += 12;
 
-  // The lines.
-  const columns = { quantity: 34, unit: 82, discount: 52, vat: 40, total: 82 };
-  const numbersWidth =
-    columns.quantity + columns.unit + columns.discount + columns.vat + columns.total;
-  const itemWidth = width - numbersWidth - 8;
+  // The lines. Each column of figures is as wide as its widest figure, up to
+  // the room the descriptions need; a figure still too wide is set smaller.
+  const priced = input.lines.flatMap((line) => (line.money ? [line.money] : []));
+  const column = (header: string, values: readonly string[], least: number) =>
+    Math.max(least, widest([header], "bold", size.small), widest(values, "regular", size.body)) + 4;
+  const columns = {
+    quantity: column(
+      words.quantity,
+      input.lines.map((line) => String(line.quantity)),
+      30,
+    ),
+    unit: column(
+      words.unit_price,
+      priced.map((m) => amount(m.unitMinor)),
+      Math.max(78, widest([words.vat_included, words.vat_excluded], "regular", size.small)),
+    ),
+    discount: column(
+      words.discount,
+      priced.filter((m) => m.discountBps > 0).map((m) => percent(m.discountBps)),
+      44,
+    ),
+    vat: column(
+      words.vat_rate,
+      priced.map((m) => percent(m.rateBps)),
+      36,
+    ),
+    total: column(
+      words.line_total,
+      priced.map((m) => amount(m.vatIncluded ? m.grossMinor : m.netMinor)),
+      78,
+    ),
+  };
+  const leastItem = width * 0.3;
+  const figures = columns.quantity + columns.unit + columns.discount + columns.vat + columns.total;
+  const squeeze = Math.min(1, (width - leastItem - 8) / figures);
+  for (const key of Object.keys(columns) as (keyof typeof columns)[]) {
+    columns[key] = Math.floor(columns[key] * squeeze * 100) / 100;
+  }
+  const itemWidth =
+    width - 8 - (columns.quantity + columns.unit + columns.discount + columns.vat + columns.total);
   const xQuantity = left + itemWidth + 8;
   const xUnit = xQuantity + columns.quantity;
   const xDiscount = xUnit + columns.unit;
   const xVat = xDiscount + columns.discount;
   const xTotal = xVat + columns.vat;
-  const head = (label: string, x: number, w: number, align: "left" | "right") => {
-    text(label, x, y, w, "bold", size.small, colour.muted, align);
-  };
   const header = () => {
+    const head = (label: string, x: number, w: number, align: "left" | "right") =>
+      text(label, x, y, w, "bold", size.small, colour.muted, align);
     head(words.item, left, itemWidth, "left");
     head(words.quantity, xQuantity, columns.quantity, "right");
     head(words.unit_price, xUnit, columns.unit, "right");
@@ -404,19 +473,14 @@ export function layoutQuote(
   const cell = (value: string, x: number, w: number) => {
     text(value, x, y, w, "regular", size.body, colour.text, "right");
   };
-  room(lineHeight(size.small) * 2 + lineHeight(size.body) * 2);
+  room(lineHeight(size.small) + 6 + lineHeight(size.body) * 2);
   header();
+  onNewPage = header;
   for (const line of input.lines) {
-    const textHeight = height(line.text, "regular", size.body, itemWidth);
-    const rowHeight = Math.max(
-      textHeight,
-      line.money ? lineHeight(size.body) + lineHeight(size.small) : lineHeight(size.body),
-    );
-    if (y + rowHeight > bottom) {
-      newPage();
-      header();
-    }
-    text(line.text, left, y, itemWidth, "regular", size.body, colour.text, "left", true);
+    const rows = wrapLines(line.text, "regular", size.body, itemWidth, measure);
+    // The figures of a priced line take two lines: the price and its mode.
+    room(lineHeight(size.body) + (line.money ? lineHeight(size.small) : 0));
+    const start = y;
     cell(String(line.quantity), xQuantity, columns.quantity);
     if (line.money) {
       const m = line.money;
@@ -435,24 +499,86 @@ export function layoutQuote(
       cell(percent(m.rateBps), xVat, columns.vat);
       cell(amount(m.vatIncluded ? m.grossMinor : m.netMinor), xTotal, columns.total);
     }
-    y += rowHeight + 4;
+    const startPage = page;
+    for (const [index, row] of rows.entries()) {
+      if (index > 0) room(lineHeight(size.body));
+      if (row !== "") text(row, left, y, itemWidth, "regular", size.body, colour.text);
+      y += lineHeight(size.body);
+    }
+    if (line.money && page === startPage) {
+      y = Math.max(y, start + lineHeight(size.body) + lineHeight(size.small));
+    }
+    y += 4;
   }
+  onNewPage = undefined;
+  room(10);
   rule(y);
   y += 10;
 
   if (money) {
-    // VAT by rate, then the totals, on the right.
-    const labelWidth = 150;
-    const valueWidth = 90;
+    // Tax by rate, then the totals, on the right. The amounts take the
+    // width of the widest of them.
+    const discounted = money.payableMinor !== money.grossMinor;
+    const rows: { label: string; value: string; font: PrintFont; gap?: number }[] = [];
+    for (const rate of money.rates) {
+      rows.push({
+        label: `${words.taxable} ${percent(rate.rateBps)}`,
+        value: amount(rate.netMinor),
+        font: "regular",
+      });
+      rows.push({
+        label: `${words.vat} ${percent(rate.rateBps)}`,
+        value: amount(rate.vatMinor),
+        font: "regular",
+      });
+    }
+    rows.push({ label: words.total_net, value: amount(money.netMinor), font: "regular", gap: 6 });
+    rows.push({ label: words.total_vat, value: amount(money.vatMinor), font: "regular" });
+    // With a final discount after tax, the net and the tax above are already
+    // discounted: the gross is the total before that discount.
+    rows.push({
+      label: discounted ? words.total_before_discount : words.total_gross,
+      value: amount(money.grossMinor),
+      font: discounted ? "regular" : "bold",
+    });
+    if (discounted) {
+      rows.push({
+        label: fill(words.document_discount, { percent: percent(money.discountBps) }),
+        value: amount(money.payableMinor - money.grossMinor),
+        font: "regular",
+      });
+      rows.push({ label: words.payable, value: amount(money.payableMinor), font: "bold" });
+    }
+    const valueWidth = Math.min(
+      width * 0.45,
+      Math.max(
+        90,
+        widest(
+          rows.filter((r) => r.font === "regular").map((r) => r.value),
+          "regular",
+          size.body,
+        ),
+        widest(
+          rows.filter((r) => r.font === "bold").map((r) => r.value),
+          "bold",
+          size.body,
+        ),
+      ) + 4,
+    );
     const xValue = right - valueWidth;
-    const xLabel = xValue - labelWidth - 8;
-    const row = (label: string, value: string, font: PrintFont = "regular") => {
-      room(lineHeight(size.body));
-      text(label, xLabel, y, labelWidth, font, size.body, colour.text, "right");
-      text(value, xValue, y, valueWidth, font, size.body, colour.text, "right");
-      y += lineHeight(size.body);
-    };
-    room(lineHeight(size.small) * 2 + lineHeight(size.body) * (money.rates.length * 2 + 5));
+    const labelWidth = Math.min(
+      xValue - 8 - left,
+      Math.max(
+        150,
+        widest(
+          rows.map((r) => r.label),
+          "bold",
+          size.body,
+        ) + 4,
+      ),
+    );
+    const xLabel = xValue - 8 - labelWidth;
+    room(lineHeight(size.small) + lineHeight(size.body) * 2);
     text(
       words.rate_heading,
       xLabel,
@@ -464,29 +590,20 @@ export function layoutQuote(
       "right",
     );
     y += lineHeight(size.small);
-    for (const rate of money.rates) {
-      row(`${words.taxable} ${percent(rate.rateBps)}`, amount(rate.netMinor));
-      row(`${words.vat} ${percent(rate.rateBps)}`, amount(rate.vatMinor));
-    }
-    y += 6;
-    row(words.total_net, amount(money.netMinor));
-    row(words.total_vat, amount(money.vatMinor));
-    const discounted = money.payableMinor !== money.grossMinor;
-    row(words.total_gross, amount(money.grossMinor), discounted ? "regular" : "bold");
-    if (discounted) {
-      row(
-        fill(words.document_discount, { percent: percent(money.discountBps) }),
-        amount(money.payableMinor - money.grossMinor),
-      );
-      row(words.payable, amount(money.payableMinor), "bold");
+    for (const row of rows) {
+      y += row.gap ?? 0;
+      room(lineHeight(size.body));
+      text(row.label, xLabel, y, labelWidth, row.font, size.body, colour.text, "right");
+      text(row.value, xValue, y, valueWidth, row.font, size.body, colour.text, "right");
+      y += lineHeight(size.body);
     }
     y += 10;
 
-    // How the discount and the VAT were computed, and the pack's notes as
-    // the snapshot froze them.
+    // How the discount and the tax were computed, as the snapshot froze
+    // them: the document discount rule is printed even at 0%.
     const notes: string[] = [];
     if (money.rule === "none") notes.push(words.rule_none);
-    else if (money.discountBps > 0) {
+    else {
       notes.push(
         fill(money.rule === "before_tax" ? words.rule_before_tax : words.rule_after_tax, {
           percent: percent(money.discountBps),
@@ -496,10 +613,8 @@ export function layoutQuote(
     notes.push(fill(words.regime, { regime: money.regime, version: money.version }));
     for (const note of money.legalNotes) notes.push(note[language]);
     for (const note of notes) {
-      const h = height(note, "regular", size.small, width);
-      room(h);
-      text(note, left, y, width, "regular", size.small, colour.muted, "left", true);
-      y += h + 2;
+      block(note, left, width, "regular", size.small, colour.muted);
+      y += 2;
     }
     y += 8;
   }
@@ -507,56 +622,97 @@ export function layoutQuote(
   // The terms of sale: only what the company wrote, nothing when the box is empty.
   const terms = boxText(input.terms);
   if (terms !== "") {
-    room(lineHeight(size.heading) + lineHeight(size.body) * 2 + 8);
+    room(6 + lineHeight(size.heading) + 2 + lineHeight(size.body));
     rule(y);
     y += 6;
     text(words.terms, left, y, width, "bold", size.heading, colour.text);
     y += lineHeight(size.heading) + 2;
-    for (const line of terms.split("\n")) {
-      if (line === "") {
-        y += lineHeight(size.body) / 2;
-        continue;
-      }
-      const h = height(line, "regular", size.body, width);
-      room(h);
-      text(line, left, y, width, "regular", size.body, colour.text, "left", true);
-      y += h;
-    }
+    block(terms, left, width, "regular", size.body, colour.text);
   }
 
   // The footer of each page: the number, the revision and the page count.
   const pages = page;
-  const footerY = A4.height - margin - lineHeight(size.small);
   for (let n = 1; n <= pages; n += 1) {
+    page = n;
     ops.push({ op: "rule", page: n, x: left, y: footerY - 4, width, colour: colour.rule });
-    ops.push({
-      op: "text",
-      page: n,
-      x: left,
-      y: footerY,
-      width: width / 2,
-      text: `${input.number} · ${fill(words.revision, { n: String(input.revision) })}`,
-      font: "regular",
-      size: size.small,
-      colour: colour.muted,
-      align: "left",
-      wrap: false,
-    });
-    ops.push({
-      op: "text",
-      page: n,
-      x: left + width / 2,
-      y: footerY,
-      width: width / 2,
-      text: fill(words.page, { page: String(n), pages: String(pages) }),
-      font: "regular",
-      size: size.small,
-      colour: colour.muted,
-      align: "right",
-      wrap: false,
-    });
+    const pageLabel = fill(words.page, { page: String(n), pages: String(pages) });
+    const pageWidth = measure(pageLabel, "regular", size.small) + 4;
+    text(
+      `${input.number} · ${fill(words.revision, { n: String(input.revision) })}`,
+      left,
+      footerY,
+      width - pageWidth - 8,
+      "regular",
+      size.small,
+      colour.muted,
+    );
+    text(
+      pageLabel,
+      right - pageWidth,
+      footerY,
+      pageWidth,
+      "regular",
+      size.small,
+      colour.muted,
+      "right",
+    );
   }
   return { pages, ops };
+}
+
+/** The characters of a text the print fonts have no glyph for, each once. */
+export type PrintCoverage = (value: string) => string[];
+
+/** What the bundled faces can print: a character both faces draw. */
+export function printCoverage(fonts: PrintFonts): PrintCoverage {
+  const faces = [fontkit.create(fonts.regular), fontkit.create(fonts.bold)];
+  return (value) => {
+    const missing = new Set<string>();
+    for (const char of value) {
+      if (char === "\n") continue;
+      const point = char.codePointAt(0) ?? 0;
+      if (!faces.every((face) => face.hasGlyphForCodePoint(point))) missing.add(char);
+    }
+    return [...missing];
+  };
+}
+
+/** A printed field. */
+export type PrintField = "company" | "details" | "terms" | "contact" | "title" | "number" | "line";
+
+export class PrintGlyphError extends Error {
+  readonly fields: readonly PrintField[];
+  readonly characters: readonly string[];
+
+  constructor(fields: readonly PrintField[], characters: readonly string[]) {
+    super(`the print fonts have no glyph for some characters of: ${fields.join(", ")}`);
+    this.name = "PrintGlyphError";
+    this.fields = fields;
+    this.characters = characters;
+  }
+}
+
+/**
+ * Refuses an input with a character the print fonts cannot draw: such a
+ * character would print as nothing, and the PDF would lose it.
+ */
+export function assertPrintable(coverage: PrintCoverage, input: PrintInput): void {
+  const fields: PrintField[] = [];
+  const characters = new Set<string>();
+  const check = (field: PrintField, value: string) => {
+    const missing = coverage(value);
+    if (missing.length === 0) return;
+    if (!fields.includes(field)) fields.push(field);
+    for (const char of missing) characters.add(char);
+  };
+  check("company", input.company.name);
+  check("details", input.company.details);
+  check("terms", input.terms);
+  check("contact", input.contact);
+  check("title", input.title);
+  check("number", input.number);
+  for (const line of input.lines) check("line", line.text);
+  if (fields.length > 0) throw new PrintGlyphError(fields, [...characters]);
 }
 
 /** The layout and the PDF bytes of one quote print. */
@@ -565,6 +721,7 @@ export async function renderQuotePdf(
   fonts: PrintFonts,
   input: PrintInput,
 ): Promise<{ readonly layout: PrintLayout; readonly bytes: Buffer }> {
+  assertPrintable(printCoverage(fonts), input);
   const date = /^\d{4}-\d{2}-\d{2}$/.test(input.date)
     ? new Date(`${input.date}T00:00:00Z`)
     : new Date(0);
@@ -578,6 +735,9 @@ export async function renderQuotePdf(
     font: fonts.regular as unknown as string,
     info: {
       Title: `${template.labels[input.language].title} ${input.number}`,
+      // The template and its version are part of the bytes: a new template
+      // version gives a new print.
+      Subject: `weft print template ${template.templateId} version ${template.version}`,
       Producer: "Weft",
       Creator: "Weft",
       CreationDate: date,
@@ -593,8 +753,8 @@ export async function renderQuotePdf(
     doc.on("error", reject);
   });
   doc.addPage(page);
-  const layout = layoutQuote(template, input, (value, font, points, width) =>
-    doc.font(font).fontSize(points).heightOfString(value, { width, lineGap: 0 }),
+  const layout = layoutQuote(template, input, (value, font, points) =>
+    doc.font(font).fontSize(points).widthOfString(value),
   );
   for (let n = 1; n <= layout.pages; n += 1) {
     if (n > 1) doc.addPage(page);
@@ -612,11 +772,13 @@ export async function renderQuotePdf(
         continue;
       }
       if (op.text === "") continue;
+      // One line, already fitted to its width: pdfkit neither wraps it nor
+      // starts a page of its own.
       doc.font(op.font).fontSize(op.size).fillColor(op.colour).text(op.text, op.x, op.y, {
         width: op.width,
         align: op.align,
         lineGap: 0,
-        lineBreak: op.wrap,
+        lineBreak: false,
       });
     }
   }

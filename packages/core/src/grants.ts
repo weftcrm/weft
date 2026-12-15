@@ -34,6 +34,11 @@ export const CATALOG_GRANTS: readonly string[] = [
   "function weft.tax_regimes(): EXECUTE",
 ];
 
+/** The quote grant of 0046 for weft_jobs. Earlier rollout tests exclude it. */
+export const QUOTE_JOBS_GRANTS: readonly string[] = [
+  "function weft.quote_print_reap(p_limit integer): EXECUTE",
+];
+
 /** Quote grants after 0043, 0044, 0045 and 0046 for weft_business. Earlier rollout tests exclude them. */
 export const QUOTE_GRANTS: readonly string[] = [
   "function weft.quote_line_add(p_call uuid, p_line uuid, p_quote uuid, p_kind text, p_price uuid, p_body text, p_quantity integer, p_category text, p_discount integer): EXECUTE",
@@ -57,11 +62,12 @@ export const QUOTE_GRANTS: readonly string[] = [
   "function weft.print_settings_for(): EXECUTE",
   "function weft.print_settings_change(p_call uuid, p_terms text, p_details text): EXECUTE",
   "function weft.quote_print_source(p_quote uuid): EXECUTE",
-  "function weft.quote_print_add(p_call uuid, p_quote uuid, p_print uuid, p_sha256 bytea, p_byte_size bigint, p_language text, p_template_version integer): EXECUTE",
+  "function weft.quote_print_reserve(p_quote uuid, p_print uuid, p_sha256 bytea, p_byte_size bigint, p_language text, p_template_version integer): EXECUTE",
   "function weft.quote_print_hold(p_print uuid): EXECUTE",
-  "function weft.quote_print_publish(p_print uuid): EXECUTE",
+  "function weft.quote_print_publish(p_call uuid, p_quote uuid, p_print uuid): EXECUTE",
   "function weft.quote_print_abandon(p_print uuid): EXECUTE",
   "function weft.quote_prints_for(p_quote uuid): EXECUTE",
+  "function weft.quote_print_row(p_quote uuid, p_print uuid): EXECUTE",
   "function weft.quote_print_download(p_quote uuid, p_print uuid): EXECUTE",
 ];
 
@@ -270,6 +276,9 @@ export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Obje
     "function weft.file_publish_hold(p_file uuid): EXECUTE",
     "function weft.file_reap(p_limit integer): EXECUTE",
     "function weft.file_unpublished(p_limit integer): EXECUTE",
+    // 0046_quote_print: the same pass removes quote prints reserved and never
+    // published, and queues their bytes.
+    ...QUOTE_JOBS_GRANTS,
     // 0027_notifications, granted by 0028: the pass removes old and read
     // notifications in bounded batches, and the delivery asks, for a claimed
     // notification email, whether and to whom it may go.

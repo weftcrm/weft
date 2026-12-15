@@ -1254,9 +1254,12 @@ describe("the print renderer of the core keeps a permissive graph", () => {
     });
   }
 
-  it("names pdfkit of packages/core as a dependency that must stay permissive", () => {
+  it("names pdfkit and fontkit of packages/core and apps/web as dependencies that must stay permissive", () => {
     expect(PERMISSIVE_DEPENDENCIES).toEqual([
       { packagePath: "packages/core", dependency: "pdfkit" },
+      { packagePath: "packages/core", dependency: "fontkit" },
+      { packagePath: "apps/web", dependency: "pdfkit" },
+      { packagePath: "apps/web", dependency: "fontkit" },
     ]);
   });
 

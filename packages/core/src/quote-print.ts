@@ -1,9 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Quote prints (S38). A print is an A4 PDF of one quote revision, made on
 // this server from the Vendite template and the quote's own money snapshot.
-// Its bytes are stored by the file store of S23 under their sha256. The same
-// revision printed again with the same settings, language and template gives
-// the same bytes, so the same hash and the same print row.
+// Its bytes are stored by the file store of S23 under their sha256. The bytes
+// depend only on what the PDF shows and on the template: the same complete
+// input (the revision's number, date, title, lines and money snapshot, the
+// contact's and the company's names as they are now, both boxes, the
+// language) with the same template version gives the same bytes, so the
+// same hash and the same print row. A renamed contact or company, a changed
+// box or a new template version gives a new print; earlier prints keep
+// their bytes. A print counts once its bytes are stored: the row is reserved,
+// the bytes written, then the audited action publishes it.
 //
 // Sale terms and the company details are two boxes of the Sales settings,
 // empty until the company fills them: no legal text is written for it.
@@ -15,12 +21,15 @@ import { asViewer } from "./contacts.ts";
 import { performAction } from "./core-actions.ts";
 import { FileStoreError, fileRoot, openStoredObject, storeObjectBytes } from "./files.ts";
 import {
+  assertPrintable,
   loadPrintFonts,
   loadPrintTemplate,
+  PrintGlyphError,
   type PrintInput,
   type PrintLanguage,
   type PrintMoney,
   type PrintRule,
+  printCoverage,
   renderQuotePdf,
 } from "./print.ts";
 import { PRINT_SETTINGS_CHANGED_REF, QUOTE_PRINTED_REF } from "./quote-actions.ts";
@@ -42,16 +51,23 @@ export interface PrintSettings {
   readonly companyDetails: string;
 }
 
-export type PrintSettingsProblem = "terms" | "details";
+/**
+ * Why a box is refused: too long or with a control character, or with
+ * characters the print fonts cannot draw (`_font`, named in `characters`).
+ */
+export type PrintSettingsProblem = "terms" | "details" | "terms_font" | "details_font";
 
 export class PrintSettingsInputError extends Error {
   readonly code = "invalid" as const;
   readonly problem: PrintSettingsProblem;
+  /** For a `_font` problem, the characters the fonts have no glyph for. */
+  readonly characters: readonly string[];
 
-  constructor(problem: PrintSettingsProblem) {
+  constructor(problem: PrintSettingsProblem, characters: readonly string[] = []) {
     super(`the print settings are refused: ${problem}`);
     this.name = "PrintSettingsInputError";
     this.problem = problem;
+    this.characters = characters;
   }
 }
 
@@ -162,6 +178,14 @@ export async function changePrintSettings(
   if (boxProblem(settings.companyDetails, PRINT_DETAILS_MAX)) {
     throw new PrintSettingsInputError("details");
   }
+  // A box with a character the PDF cannot draw would block every print.
+  const coverage = printCoverage(await loadPrintFonts());
+  const missingDetails = coverage(settings.companyDetails);
+  if (missingDetails.length > 0) {
+    throw new PrintSettingsInputError("details_font", missingDetails);
+  }
+  const missingTerms = coverage(settings.terms);
+  if (missingTerms.length > 0) throw new PrintSettingsInputError("terms_font", missingTerms);
   try {
     // Refused before the action, so no failed fact; the action checks again.
     await requireSalesBarrier();
@@ -312,57 +336,147 @@ export async function printQuote(
   });
   if (!source) throw new QuoteDeniedError();
   const [template, fonts] = await Promise.all([loadPrintTemplate(), loadPrintFonts()]);
-  const { bytes } = await renderQuotePdf(template, fonts, printInputOf(source, lang));
-  let added: string;
-  const fresh = randomUUID();
-  const sha256 = createHash("sha256").update(bytes).digest();
+  // A character the fonts cannot draw is refused: it would print as nothing.
+  const input = printInputOf(source, lang);
+  assertPrintable(printCoverage(fonts), input);
+  const { bytes } = await renderQuotePdf(template, fonts, input);
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  const refused = (error: unknown): never => {
+    if (isSalesOff(error)) throw new QuoteSalesOffError();
+    if (isDenied(error) || sqlCode(error) === "P0002") throw new QuoteDeniedError();
+    if (sqlCode(error) === "22023") throw new QuoteInputError("the print was refused");
+    throw error;
+  };
+  // 1. The row, reserved before the bytes go to disk, so the sweeper of S23
+  //    keeps them. No fact yet: a print counts once its bytes are stored.
+  let reserved: { id: string; state: string };
   try {
-    const output = await performAction<string>(pool, {
+    reserved = await asViewer(pool, companyId, actor, async (client) => {
+      const result = await client.query<{ id: string; state: string }>(
+        "select * from weft.quote_print_reserve($1, $2, decode($3, 'hex'), $4, $5, $6)",
+        [quote, randomUUID(), sha256, bytes.byteLength, lang, template.version],
+      );
+      const row = result.rows[0];
+      if (!row) throw new FileStoreError();
+      return row;
+    });
+  } catch (error) {
+    return refused(error);
+  }
+  const release = () =>
+    asViewer(pool, companyId, actor, (client) =>
+      client.query("select weft.quote_print_abandon($1)", [reserved.id]),
+    ).catch(() => {
+      // The worker of S23 removes a reservation left over within the hour.
+      console.error("weft: a quote print reservation is left for the worker to remove");
+    });
+  // 2. The bytes, under the lock of their hash, unless they are stored already.
+  if (reserved.state !== "published") {
+    try {
+      await asViewer(pool, companyId, actor, async (client) => {
+        const held = await client.query<{ state: string | null }>(
+          "select weft.quote_print_hold($1) as state",
+          [reserved.id],
+        );
+        const state = held.rows[0]?.state;
+        if (state === "published") return;
+        if (state !== "pending") throw new FileStoreError();
+        await storeObjectBytes(root, companyId, bytes);
+      });
+    } catch (error) {
+      await release();
+      throw error;
+    }
+  }
+  // 3. The print: the action publishes the row and records the fact.
+  try {
+    await performAction(pool, {
       companyId,
       actor,
       via: "web",
       action: QUOTE_PRINTED_REF,
       target: { kind: "quote", id: quote },
-      input: {
-        print: fresh,
-        sha256: sha256.toString("hex"),
-        byteSize: bytes.byteLength,
-        language: lang,
-        templateVersion: template.version,
-      },
-    });
-    added = typeof output === "string" && UUID.test(output) ? output : fresh;
-  } catch (error) {
-    // Nothing is on disk yet: the row comes first, the bytes after it.
-    if (isSalesOff(error)) throw new QuoteSalesOffError();
-    if (isDenied(error) || sqlCode(error) === "P0002") throw new QuoteDeniedError();
-    if (sqlCode(error) === "22023") throw new QuoteInputError("the print was refused");
-    throw error;
-  }
-  try {
-    await asViewer(pool, companyId, actor, async (client) => {
-      const held = await client.query<{ state: string | null }>(
-        "select weft.quote_print_hold($1) as state",
-        [added],
-      );
-      const state = held.rows[0]?.state;
-      if (state === "published") return;
-      if (state !== "pending") throw new FileStoreError();
-      // Under the lock of these bytes, so the sweeper of S23 cannot unlink
-      // them between the write and the publication.
-      await storeObjectBytes(root, companyId, bytes);
-      await client.query("select weft.quote_print_publish($1)", [added]);
+      input: { print: reserved.id },
     });
   } catch (error) {
-    await asViewer(pool, companyId, actor, (client) =>
-      client.query("select weft.quote_print_abandon($1)", [added]),
-    ).catch(() => undefined);
-    throw error;
+    await release();
+    return refused(error);
   }
-  const prints = await listQuotePrints(pool, companyId, actor, quote);
-  const print = prints.find((item) => item.id === added);
+  const print = await quotePrintRow(pool, companyId, actor, quote, reserved.id);
   if (!print) throw new FileStoreError();
   return print;
+}
+
+/**
+ * The characters of a quote the print fonts cannot draw, and the fields that
+ * hold them, read from the database. Undefined when the quote prints, or is
+ * not readable.
+ */
+export async function quotePrintGlyphs(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  quoteId: unknown,
+): Promise<PrintGlyphError | undefined> {
+  if (typeof quoteId !== "string" || !UUID.test(quoteId)) return undefined;
+  const source = await asViewer(pool, companyId, actor, async (client) => {
+    const result = await client.query<{ source: unknown }>(
+      "select weft.quote_print_source($1) as source",
+      [quoteId],
+    );
+    return result.rows[0]?.source ?? null;
+  });
+  if (!source) return undefined;
+  try {
+    assertPrintable(printCoverage(await loadPrintFonts()), printInputOf(source, "en"));
+  } catch (error) {
+    if (error instanceof PrintGlyphError) return error;
+    throw error;
+  }
+  return undefined;
+}
+
+interface PrintRow {
+  id: string;
+  sha256: Buffer;
+  byte_size: string;
+  language: PrintLanguage;
+  template_version: number;
+  printed_at: Date;
+}
+
+function printOf(row: PrintRow): QuotePrint {
+  return {
+    id: row.id,
+    sha256: row.sha256.toString("hex"),
+    byteSize: Number(row.byte_size),
+    language: row.language,
+    templateVersion: row.template_version,
+    printedAt: row.printed_at,
+  };
+}
+
+/**
+ * One published print of a quote, whatever its age: undefined when the quote
+ * is not readable or the print is not one of its published prints.
+ */
+export async function quotePrintRow(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  quoteId: unknown,
+  printId: unknown,
+): Promise<QuotePrint | undefined> {
+  if (typeof quoteId !== "string" || !UUID.test(quoteId)) return undefined;
+  if (typeof printId !== "string" || !UUID.test(printId)) return undefined;
+  return asViewer(pool, companyId, actor, async (client) => {
+    const result = await client.query<PrintRow>("select * from weft.quote_print_row($1, $2)", [
+      quoteId,
+      printId,
+    ]);
+    const row = result.rows[0];
+    return row ? printOf(row) : undefined;
+  });
 }
 
 /** The prints of a revision, newest first. Empty when the quote is not readable. */
@@ -374,22 +488,10 @@ export async function listQuotePrints(
 ): Promise<QuotePrint[]> {
   if (typeof quoteId !== "string" || !UUID.test(quoteId)) return [];
   return asViewer(pool, companyId, actor, async (client) => {
-    const result = await client.query<{
-      id: string;
-      sha256: Buffer;
-      byte_size: string;
-      language: PrintLanguage;
-      template_version: number;
-      printed_at: Date;
-    }>("select * from weft.quote_prints_for($1)", [quoteId]);
-    return result.rows.map((row) => ({
-      id: row.id,
-      sha256: row.sha256.toString("hex"),
-      byteSize: Number(row.byte_size),
-      language: row.language,
-      templateVersion: row.template_version,
-      printedAt: row.printed_at,
-    }));
+    const result = await client.query<PrintRow>("select * from weft.quote_prints_for($1)", [
+      quoteId,
+    ]);
+    return result.rows.map(printOf);
   });
 }
 

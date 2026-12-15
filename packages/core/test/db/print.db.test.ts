@@ -6,9 +6,10 @@
 // sale terms and company details boxes of the Sales settings, and the
 // sweeper of S23, which keeps the bytes a print names.
 import { createHash, randomUUID } from "node:crypto";
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it, type MockInstance, vi } from "vitest";
 import {
@@ -31,17 +32,21 @@ import {
   listPrices,
   listQuotePrints,
   listQuotes,
+  loadPrintFonts,
   openQuotePrintDownload,
   type PersonActor,
   PRINT_DETAILS_MAX,
   PRINT_TERMS_MAX,
+  PrintGlyphError,
   PrintSettingsDeniedError,
   PrintSettingsInputError,
   printQuote,
   QuoteDeniedError,
   QuoteInputError,
   QuoteSalesOffError,
+  quotePrintRow,
   RUNTIME_ROLE,
+  readPrintedText,
   readPrintSettings,
   readRoles,
   reviseQuote,
@@ -229,7 +234,7 @@ describe("storage and sha256", () => {
     expect(onDisk.subarray(0, 5).toString("latin1")).toBe("%PDF-");
     expect(createHash("sha256").update(onDisk).digest("hex")).toBe(print.sha256);
     expect(onDisk.byteLength).toBe(print.byteSize);
-    expect(print).toMatchObject({ language: "it", templateVersion: 1 });
+    expect(print).toMatchObject({ language: "it", templateVersion: 2 });
     const row = await admin.query<{ sha256: Buffer; byte_size: string; published: boolean }>(
       `select sha256, byte_size, published_at is not null as published
          from weft.quote_prints where id = $1`,
@@ -490,11 +495,11 @@ describe("Sales settings boxes", () => {
     await refuse("", "a".repeat(PRINT_DETAILS_MAX + 1), "details");
     await refuse("bell\u0007", "", "terms");
     await refuse("", "esc\u001b", "details");
-    // Characters are counted as the database counts them: an emoji is one.
+    // Characters are counted as the database counts them.
     await expect(
       changePrintSettings(business, second.id, second.owner, {
         terms: "è".repeat(PRINT_TERMS_MAX),
-        companyDetails: "😀".repeat(PRINT_DETAILS_MAX),
+        companyDetails: "€".repeat(PRINT_DETAILS_MAX),
       }),
     ).resolves.toMatchObject({ terms: "è".repeat(PRINT_TERMS_MAX) });
     // The database refuses the same values whatever the caller.
@@ -557,5 +562,306 @@ describe("Sales off", () => {
     }
     const english = await printQuote(business, first.id, first.owner, quote, "en", root);
     expect(english.sha256).not.toBe(print.sha256);
+  });
+});
+
+/** The facts of `core.quote.printed` for one quote, by outcome. */
+async function printFacts(target: Company, quote: string): Promise<string[]> {
+  const facts = await admin.query<{ outcome: string }>(
+    `select outcome from weft.audit_facts
+      where company_id = $1 and action_id = 'core.quote.printed' and target_id = $2
+      order by occurred_at, id`,
+    [target.id, quote],
+  );
+  return facts.rows.map((row) => row.outcome);
+}
+
+async function rowsOf(quote: string): Promise<{ id: string; published: boolean }[]> {
+  const rows = await admin.query<{ id: string; published: boolean }>(
+    "select id, published_at is not null as published from weft.quote_prints where quote_id = $1",
+    [quote],
+  );
+  return rows.rows;
+}
+
+async function dropQueued(target: Company, sha256: string): Promise<boolean> {
+  const rows = await admin.query(
+    "select 1 from weft.file_byte_drops where company_id = $1 and sha256 = decode($2, 'hex')",
+    [target.id, sha256],
+  );
+  return rows.rowCount === 1;
+}
+
+describe("a print that cannot be stored", () => {
+  it("records no print and no fact when the bytes cannot be written, and prints on a retry", async () => {
+    const quote = await chairs(first, first.owner, "Disco pieno");
+    // A file where the store expects its folder: every write fails.
+    const broken = path.join(await mkdtemp(path.join(tmpdir(), "weft-print-broken-")), "root");
+    await writeFile(broken, "not a folder");
+    const error = await printQuote(business, first.id, first.owner, quote, "it", broken).catch(
+      (caught: unknown) => caught,
+    );
+    expect(error).toBeInstanceOf(Error);
+    expect(await rowsOf(quote)).toEqual([]);
+    expect(await printFacts(first, quote)).toEqual([]);
+    expect(await listQuotePrints(business, first.id, first.owner, quote)).toEqual([]);
+    const print = await printQuote(business, first.id, first.owner, quote, "it", root);
+    expect(await rowsOf(quote)).toEqual([{ id: print.id, published: true }]);
+    expect(await printFacts(first, quote)).toEqual(["succeeded"]);
+    expect((await stat(objectPath(first.id, print.sha256))).size).toBe(print.byteSize);
+    // The released reservation queued its bytes; the print that followed keeps them.
+    await sweepStoredFiles(jobs, first.id, root);
+    expect((await stat(objectPath(first.id, print.sha256))).size).toBe(print.byteSize);
+    expect(await dropQueued(first, print.sha256)).toBe(false);
+  });
+
+  it("removes a reservation left by a stopped print after an hour, and its bytes only when nothing else names them", async () => {
+    const quote = await chairs(first, first.owner, "Interrotta");
+    const other = await chairs(first, first.owner, "Che tiene");
+    const reserve = async (target: string, sha256: string, hoursAgo: number, published = false) => {
+      const id = randomUUID();
+      await admin.query(
+        `insert into weft.quote_prints (company_id, id, quote_id, sha256, byte_size, language,
+           template_version, printed_by, printed_at, published_at)
+         values ($1, $2, $3, decode($4, 'hex'), 4, 'it', 2, $5,
+           now() - make_interval(hours => $6), case when $7 then now() end)`,
+        [first.id, id, target, sha256, first.owner.id, hoursAgo, published],
+      );
+      return id;
+    };
+    const lone = randomUUID().replaceAll("-", "").repeat(2);
+    const shared = randomUUID().replaceAll("-", "").repeat(2);
+    const fresh = randomUUID().replaceAll("-", "").repeat(2);
+    for (const sha of [lone, shared, fresh]) {
+      await mkdir(path.join(root, first.id), { recursive: true });
+      await writeFile(objectPath(first.id, sha), "%PDF");
+    }
+    const stale = await reserve(quote, lone, 2);
+    const staleShared = await reserve(quote, shared, 2);
+    await reserve(other, shared, 0, true);
+    const recent = await reserve(quote, fresh, 0);
+    await sweepStoredFiles(jobs, first.id, root);
+    const left = (await rowsOf(quote)).map((row) => row.id);
+    expect(left).not.toContain(stale);
+    expect(left).not.toContain(staleShared);
+    expect(left).toContain(recent);
+    // The bytes nothing names are gone; those another print names stay.
+    await expect(stat(objectPath(first.id, lone))).rejects.toMatchObject({ code: "ENOENT" });
+    expect((await stat(objectPath(first.id, shared))).size).toBe(4);
+    expect((await stat(objectPath(first.id, fresh))).size).toBe(4);
+    expect(await printFacts(first, quote)).toEqual([]);
+  });
+});
+
+describe("an earlier print of the same bytes", () => {
+  it("is returned and offered even past the 50 newest prints of its quote", async () => {
+    const quote = await chairs(first, first.owner, "Cinquanta");
+    const original = await printQuote(business, first.id, first.owner, quote, "it", root);
+    for (let n = 0; n < 50; n += 1) {
+      await admin.query(
+        `insert into weft.quote_prints (company_id, id, quote_id, sha256, byte_size, language,
+           template_version, printed_by, published_at)
+         values ($1, $2, $3, decode($4, 'hex'), 4, 'it', 2, $5, now() + make_interval(secs => $6))`,
+        [
+          first.id,
+          randomUUID(),
+          quote,
+          randomUUID().replaceAll("-", "").repeat(2),
+          first.owner.id,
+          n + 1,
+        ],
+      );
+    }
+    const listed = await listQuotePrints(business, first.id, first.owner, quote);
+    expect(listed).toHaveLength(50);
+    expect(listed.map((print) => print.id)).not.toContain(original.id);
+    const again = await printQuote(business, first.id, first.owner, quote, "it", root);
+    expect(again).toMatchObject({ id: original.id, sha256: original.sha256 });
+    expect(await quotePrintRow(business, first.id, first.owner, quote, original.id)).toMatchObject({
+      id: original.id,
+    });
+    // The row is read under the quote's grant, as the list is.
+    expect(await quotePrintRow(business, first.id, piero, quote, original.id)).toBeUndefined();
+    expect(await printFacts(first, quote)).toEqual(["succeeded", "succeeded"]);
+  });
+});
+
+describe("what a print shows", () => {
+  it("prints the boxes of the Sales settings, readable in the stored PDF, and keeps the old text in the old print", async () => {
+    const quote = await chairs(first, first.owner, "Leggibile");
+    const fonts = await loadPrintFonts();
+    const read = async (print: { id: string }) => {
+      const download = await openQuotePrintDownload(
+        business,
+        first.id,
+        first.owner,
+        quote,
+        print.id,
+        root,
+      );
+      if (!download) throw new Error("the print cannot be downloaded");
+      return readPrintedText(await bytesOf(download.body), fonts).runs.map((run) => run.text);
+    };
+    const before = await printQuote(business, first.id, first.owner, quote, "it", root);
+    await changePrintSettings(business, first.id, first.owner, {
+      terms: "Consegna in 4 settimane.",
+      companyDetails: "Via Esempio 1, 20100 Milano",
+    });
+    try {
+      const after = await printQuote(business, first.id, first.owner, quote, "it", root);
+      const old = await read(before);
+      const now = await read(after);
+      expect(old).not.toContain("Consegna in 4 settimane.");
+      expect(old).not.toContain("Via Esempio 1, 20100 Milano");
+      expect(now).toContain("Consegna in 4 settimane.");
+      expect(now).toContain("Via Esempio 1, 20100 Milano");
+      for (const text of [old, now]) {
+        expect(text).toContain("Bottega Esempio");
+        expect(text).toContain("Anna Bianchi");
+        expect(text).toContain(CHAIR);
+      }
+    } finally {
+      await changePrintSettings(business, first.id, first.owner, { terms: "", companyDetails: "" });
+    }
+  });
+
+  it("keeps printing the quote's own prices after the catalog price changes", async () => {
+    const quote = await chairs(second, second.owner, "Prezzo fermo");
+    const before = await printQuote(business, second.id, second.owner, quote, "it", root);
+    const price = (await listPrices(business, second.id, second.owner)).find(
+      (row) => row.id === second.priceId,
+    );
+    if (!price) throw new Error("the chair has no price");
+    await setPrice(business, second.id, second.owner, price.priceListId, price.variantId, 99_900n);
+    try {
+      const again = await printQuote(business, second.id, second.owner, quote, "it", root);
+      expect(again).toMatchObject({ id: before.id, sha256: before.sha256 });
+    } finally {
+      await setPrice(
+        business,
+        second.id,
+        second.owner,
+        price.priceListId,
+        price.variantId,
+        12_000n,
+      );
+    }
+  });
+
+  it("prints a new PDF with a new template version", async () => {
+    const quote = await chairs(first, first.owner, "Nuovo modello");
+    const before = await printQuote(business, first.id, first.owner, quote, "it", root);
+    // A release as the server sees it: the plugins and, beside them, the fonts.
+    const release = await mkdtemp(path.join(tmpdir(), "weft-print-release-"));
+    const plugins = path.join(release, "plugins");
+    await cp(fileURLToPath(new URL("../../../../plugins", import.meta.url)), plugins, {
+      recursive: true,
+    });
+    await cp(
+      fileURLToPath(new URL("../../print-fonts", import.meta.url)),
+      path.join(release, "packages", "core", "print-fonts"),
+      { recursive: true },
+    );
+    const file = path.join(plugins, "vendite", "content", "print", "quote.json");
+    const template = JSON.parse(await readFile(file, "utf8")) as { version: number };
+    await writeFile(file, JSON.stringify({ ...template, version: template.version + 1 }));
+    const kept = process.env.WEFT_OFFICIAL_PLUGIN_ROOT;
+    process.env.WEFT_OFFICIAL_PLUGIN_ROOT = plugins;
+    try {
+      const after = await printQuote(business, first.id, first.owner, quote, "it", root);
+      expect(after.templateVersion).toBe(template.version + 1);
+      expect(after.sha256).not.toBe(before.sha256);
+      expect(after.id).not.toBe(before.id);
+    } finally {
+      if (kept === undefined) delete process.env.WEFT_OFFICIAL_PLUGIN_ROOT;
+      else process.env.WEFT_OFFICIAL_PLUGIN_ROOT = kept;
+      await rm(release, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("characters the PDF font cannot print", () => {
+  it("refuses the print of a quote with one, with no row and no fact, naming the field", async () => {
+    const contact = await createContact(business, first.id, first.owner, {
+      kind: "person",
+      name: "黄 Bianchi",
+      siteId: first.milano,
+    });
+    const quote = await chairs(first, first.owner, "Con un nome", contact);
+    const error = await printQuote(business, first.id, first.owner, quote, "it", root).catch(
+      (caught: unknown) => caught,
+    );
+    expect(error).toBeInstanceOf(PrintGlyphError);
+    expect(error).toMatchObject({ fields: ["contact"], characters: ["黄"] });
+    expect(await rowsOf(quote)).toEqual([]);
+    expect(await printFacts(first, quote)).toEqual([]);
+  });
+
+  it("refuses a box with one, naming the characters, and saves nothing", async () => {
+    const error = await changePrintSettings(business, second.id, second.owner, {
+      terms: "Consegna 😀 黄",
+      companyDetails: "",
+    }).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(PrintSettingsInputError);
+    expect(error).toMatchObject({ problem: "terms_font", characters: ["😀", "黄"] });
+    const details = await changePrintSettings(business, second.id, second.owner, {
+      terms: "",
+      companyDetails: "李",
+    }).catch((caught: unknown) => caught);
+    expect(details).toMatchObject({ problem: "details_font", characters: ["李"] });
+    expect(await readPrintSettings(business, second.id, second.owner)).toEqual({
+      terms: "",
+      companyDetails: "",
+    });
+  });
+});
+
+describe("the Sales settings grant", () => {
+  it("lets a person who is not the owner save the boxes with a role that holds it, audited under her name", async () => {
+    const role = randomUUID();
+    await admin.query(
+      "insert into weft.roles (company_id, id, name) values ($1, $2, 'Amministrazione')",
+      [first.id, role],
+    );
+    await admin.query(
+      `insert into weft.role_grants (company_id, role_id, resource, operation, fields, scope)
+       values ($1, $2, 'catalog', 'update', '{regime}', 'all')`,
+      [first.id, role],
+    );
+    const manager = (await readRoles(business, first.id, first.owner)).find(
+      (item) => item.readyKey === "site_manager",
+    );
+    if (!manager) throw new Error("site_manager is missing");
+    await setPersonRoles(business, first.id, first.owner, paolo.id, [manager.id, role]);
+    const admin2 = await actor(paolo.id);
+    try {
+      expect(await readPrintSettings(business, first.id, admin2)).toEqual({
+        terms: "",
+        companyDetails: "",
+      });
+      // A box at its limit, typed with Windows line breaks: kept whole.
+      const typed = `a\r\nb\r\nc\r\n${"x".repeat(PRINT_TERMS_MAX - 7)}Z`;
+      const saved = await changePrintSettings(business, first.id, admin2, {
+        terms: typed,
+        companyDetails: "",
+      });
+      const expected = `a\nb\nc\n${"x".repeat(PRINT_TERMS_MAX - 7)}Z`;
+      expect([...expected]).toHaveLength(PRINT_TERMS_MAX);
+      expect(saved.terms).toBe(expected);
+      expect((await readPrintSettings(business, first.id, first.owner))?.terms).toBe(expected);
+      const facts = await admin.query<{ actor_id: string; previous: string[] }>(
+        `select f.actor_name as actor_id, c.body->'previous' as previous from weft.audit_facts f
+           join weft.audit_content c on c.fact_id = f.id
+          where f.company_id = $1 and f.action_id = 'core.catalog.print_settings_changed'
+            and f.outcome = 'succeeded'
+          order by f.occurred_at desc, f.id desc limit 1`,
+        [first.id],
+      );
+      expect(facts.rows[0]?.previous).toEqual(["", "", expected, ""]);
+      expect(facts.rows[0]?.actor_id).toBe(paolo.id);
+    } finally {
+      await changePrintSettings(business, first.id, first.owner, { terms: "", companyDetails: "" });
+      await setPersonRoles(business, first.id, first.owner, paolo.id, [manager.id]);
+    }
   });
 });

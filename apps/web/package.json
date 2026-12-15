@@ -22,6 +22,7 @@
     "@weft/theme": "workspace:*",
     "better-auth": "1.7.30",
     "better-call": "1.4.9",
+    "fontkit": "3.0.0",
     "kysely": "0.29.9",
     "next": "16.5.1",
     "pdfkit": "0.21.0",

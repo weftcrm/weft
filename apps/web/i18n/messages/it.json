@@ -1163,6 +1163,8 @@
   "printSettings.notice.unavailable": "Le impostazioni di stampa non sono disponibili.",
   "printSettings.notice.terms": "Le condizioni di vendita hanno al massimo 4.000 caratteri e nessun carattere di controllo.",
   "printSettings.notice.details": "I dati dell'azienda hanno al massimo 600 caratteri e nessun carattere di controllo.",
+  "printSettings.notice.terms_font": "Le condizioni di vendita non sono state salvate: il carattere del PDF non può stampare questi caratteri: {characters}. Sostituiscili e salva di nuovo.",
+  "printSettings.notice.details_font": "I dati dell'azienda non sono stati salvati: il carattere del PDF non può stampare questi caratteri: {characters}. Sostituiscili e salva di nuovo.",
   "quotes.print.heading": "PDF",
   "quotes.print.button": "Stampa PDF",
   "quotes.print.hint": "Il PDF è stampato nella lingua di questa pagina. Stampare di nuovo la stessa revisione dà lo stesso file.",
@@ -1172,5 +1174,13 @@
   "quotes.print.language.en": "Inglese",
   "quotes.print.language.it": "Italiano",
   "quotes.notice.printed": "PDF stampato. Scaricalo qui sotto.",
+  "quotes.notice.unprintable": "Questo preventivo non è stato stampato: il carattere del PDF non può stampare questi caratteri: {characters}, in {fields}. Sostituiscili e stampa di nuovo.",
+  "quotes.print.field.company": "il nome dell'azienda",
+  "quotes.print.field.details": "i dati dell'azienda",
+  "quotes.print.field.terms": "le condizioni di vendita",
+  "quotes.print.field.contact": "il nome del contatto",
+  "quotes.print.field.title": "il titolo del preventivo",
+  "quotes.print.field.number": "il numero del preventivo",
+  "quotes.print.field.line": "una riga",
   "history.action.quotePrinted": "PDF stampato"
 }

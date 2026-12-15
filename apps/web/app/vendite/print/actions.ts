@@ -16,8 +16,9 @@ import { refuseRestricted, requirePerson } from "../../../lib/visitor";
 
 function text(form: FormData, name: string): string {
   const value = form.get(name);
-  // One character more than the core allows, so a longer text is refused, not cut.
-  return typeof value === "string" ? value.slice(0, 4_001) : "";
+  // Passed whole: the core normalizes the line breaks first, then counts and
+  // refuses a box that is too long. Cutting here could drop a valid ending.
+  return typeof value === "string" ? value : "";
 }
 
 /** Saves the terms of sale and company details boxes of the Sales settings. */
@@ -28,6 +29,7 @@ export async function changePrintSettingsAction(form: FormData): Promise<void> {
   const pool = businessPool();
   const companyId = instanceCompanyId();
   let code = "saved";
+  let characters = "";
   if (pool === undefined || companyId === undefined) code = "unavailable";
   else {
     try {
@@ -36,8 +38,13 @@ export async function changePrintSettingsAction(form: FormData): Promise<void> {
         companyDetails: text(form, "companyDetails"),
       });
     } catch (error) {
-      if (error instanceof PrintSettingsInputError) code = error.problem;
-      else if (error instanceof QuoteSalesOffError) code = "sales_off";
+      if (error instanceof PrintSettingsInputError) {
+        code = error.problem;
+        // The page shows only those of them the PDF font cannot print.
+        if (error.characters.length > 0) {
+          characters = `&chars=${encodeURIComponent(error.characters.slice(0, 20).join(""))}`;
+        }
+      } else if (error instanceof QuoteSalesOffError) code = "sales_off";
       else if (error instanceof PrintSettingsDeniedError) code = "denied";
       else {
         logEvent("print.failed", error);
@@ -45,5 +52,5 @@ export async function changePrintSettingsAction(form: FormData): Promise<void> {
       }
     }
   }
-  redirect(`/vendite/print?code=${code}`);
+  redirect(`/vendite/print?code=${code}${characters}`);
 }

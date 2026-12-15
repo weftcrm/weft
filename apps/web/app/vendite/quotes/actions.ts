@@ -7,6 +7,7 @@ import {
   cancelQuote,
   createQuote,
   listQuoteLineKinds,
+  PrintGlyphError,
   printQuote,
   QuoteDeniedError,
   QuoteInputError,
@@ -226,14 +227,19 @@ export async function printQuoteAction(form: FormData): Promise<void> {
   const companyId = instanceCompanyId();
   const quote = uuid(text(form, "quote"));
   let code = "printed";
+  let printed = "";
   if (pool === undefined || companyId === undefined || quote === undefined) code = "unavailable";
   else {
     try {
-      await printQuote(pool, companyId, person, quote, await requestLocale());
+      const print = await printQuote(pool, companyId, person, quote, await requestLocale());
+      // Named in the address, so the page offers this print even when it is
+      // an earlier print of the same bytes, past the newest of the list.
+      printed = `&print=${print.id}`;
     } catch (error) {
-      code = refused(error);
+      // The page reads which characters and fields from the quote itself.
+      code = error instanceof PrintGlyphError ? "unprintable" : refused(error);
     }
   }
-  if (quote) redirect(`/vendite/quotes/${quote}?code=${code}#prints`);
+  if (quote) redirect(`/vendite/quotes/${quote}?code=${code}${printed}#prints`);
   redirect("/vendite/quotes?code=unavailable");
 }

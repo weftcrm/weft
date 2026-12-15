@@ -91,6 +91,7 @@ export const PRINT_LABEL_KEYS = [
   "total_net",
   "total_vat",
   "total_gross",
+  "total_before_discount",
   "document_discount",
   "payable",
   "rule_none",
