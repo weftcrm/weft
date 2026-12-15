@@ -259,7 +259,7 @@ process refuses those grants on its next database connection.
 
 To upgrade from S33 to S34, stop the app, `work` and `retain` before applying
 `0042_deals` with `pnpm db:migrate`. Start the new processes after the
-migration. The migration grants 8 functions to `weft_business`. An old
+migration. The migration grants 10 functions to `weft_business`. An old
 process refuses those grants on its next database connection.
 
 Set `WEFT_JOBS_DATABASE_URL` on the web process so its plugin verifier can

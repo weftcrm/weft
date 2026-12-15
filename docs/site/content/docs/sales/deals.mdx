@@ -15,17 +15,17 @@ A new deal starts on the first in-progress stage.
 
 ## Board and list
 
-The board shows one column for each first-level stage. Drag a deal to another column, or select the stage and choose **Move**. **Mark won** is a secondary action and shows only while the deal is in progress and you can move it. The list is a table of the same deals: title, contact, stage and date. Each view has one primary action. On a contact, that action is **Add deal**, and only when you can add one. J and K move through the rows when keyboard shortcuts are on. M focuses the stage list of the row that has focus.
+The board shows one column for each first-level stage. Drag a deal to another column, or select the stage and choose **Move**. **Mark won** is a secondary action and shows only while the deal is in progress and you can move it. The list is a table of the same deals: title, contact, stage and date. Each view has one primary action. On a contact, that action is **Add deal**, and only when you can add one. J and K move through the rows when keyboard shortcuts are on. On the board and on the list, M focuses the stage list of the focused row when you can move that deal.
 
 ## Who can see a deal
 
-A deal follows the contact it belongs to. At Bottega Esempio, Giulia works in sales at Milano and Luca works in sales at Torino. Giulia's deals on Anna Bianchi stay in Milano. Luca does not see them. A site manager sees the deals of their sites. Read only can read those deals and cannot change them. Warehouse has no deals. Only the owner edits the stages.
+Seeing a deal needs a deal read grant as well as access to the contact. Warehouse can see contacts and still has no deals. A deal follows the contact it belongs to. At Bottega Esempio, Giulia works in sales at Milano and Luca works in sales at Torino. Giulia's deals on Anna Bianchi stay in Milano. Luca does not see them. A site manager sees the deals of their sites. Read only can read those deals and cannot change them. Warehouse has no deals. Only the owner edits the stages.
 
 ## Winning
 
 The deal-move action runs the customer action in the same transaction, when the destination is won and the contact is not a customer already. The deal row still does not write the contact. Undoing the move puts the deal back on the previous stage and does not change the contact back. A second won deal does not change the status again. Undo the contact's status on the contact's history.
 
-Merging two contacts moves the absorbed contact's deals to the one that stays. Undoing that merge puts those deals back. Moving a deal after the merge blocks undoing that merge: the merge stays, the same as a note or an activity that changed after it.
+Merging two contacts moves the absorbed contact's deals to the one that stays. Undoing that merge puts those deals back. Only a deal the merge moved blocks that undo, and only when that deal changed afterwards. The merge stays, the same as a note or an activity that changed after it.
 
 Quotes and orders are not in this version.
 
