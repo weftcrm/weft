@@ -65,11 +65,13 @@ revoke all on function weft.document_number_render(text, text, integer, integer)
 -- A company without a row uses the default of its kind.
 create table weft.document_series (
   company_id uuid not null references weft.companies (id),
+  id uuid not null default pg_catalog.gen_random_uuid(),
   kind text not null,
   prefix text not null,
   template text not null,
   updated_at timestamptz not null default pg_catalog.statement_timestamp(),
   primary key (company_id, kind),
+  constraint document_series_company_id_id_key unique (company_id, id),
   constraint document_series_kind check (kind in ('quote', 'order')),
   constraint document_series_prefix check (
     weft.document_prefix_valid(prefix) and prefix = pg_catalog.btrim(prefix)
@@ -86,10 +88,12 @@ create policy document_series_tenant on weft.document_series
 -- One row per series and company-local year. The last number given.
 create table weft.document_counters (
   company_id uuid not null references weft.companies (id),
+  id uuid not null default pg_catalog.gen_random_uuid(),
   kind text not null,
   year integer not null,
   last_seq integer not null,
   primary key (company_id, kind, year),
+  constraint document_counters_company_id_id_key unique (company_id, id),
   constraint document_counters_kind check (kind in ('quote', 'order')),
   constraint document_counters_year check (year between 1 and 9999),
   constraint document_counters_seq check (last_seq >= 1)

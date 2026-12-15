@@ -1,6 +1,6 @@
 ---
 title: Quotes
-description: Draft quotes, line and document discounts, saved prices, VAT and totals.
+description: Draft quotes, numbers and revisions, line and document discounts, saved prices, VAT and totals.
 ---
 
 # Quotes
@@ -31,9 +31,11 @@ Weft stores percentages as basis points and money as integer cents in EUR. Both 
 
 Giulia adds two separate €120 chairs with 10% off each at the Italian ordinary rate of 22%. Each costs €108 including VAT. The quote shows €177.04 net, €38.96 VAT and **€216.00 total**. One line with quantity two has the same total. Rounding once gives €177.05 net and €38.95 VAT.
 
-Reopening a quote uses its saved amounts even when the pack changes, disappears or becomes unavailable. A missing, disabled or unverified selection prevents new drafts. Older drafts created before price snapshots show text without totals. Quote numbers are not in this version.
+Reopening a quote uses its saved amounts even when the pack changes, disappears or becomes unavailable. A missing, disabled or unverified selection prevents new drafts. Older drafts created before price snapshots show text without totals.
 
-The editor shows the contact, the draft status and the lines. **Add line** is the primary action when you can change the quote. Removing a line is not primary. J and K move through the rows when keyboard shortcuts are on. Ctrl or ⌘ with Enter submits the add-line form.
+Each quote has a number from the company's quote series, `PRV-2027/0001` by default, given when the quote is created. A quote can be cancelled and can have revisions with the same number. See [Numbering](/docs/sales/numbering).
+
+The editor shows the number, the revision and the status (draft, superseded or cancelled), the contact and the lines. **New revision** and **Cancel quote** appear on a draft you can change. **Add line** is the primary action when you can change the quote. Removing a line is not primary. J and K move through the rows when keyboard shortcuts are on. Ctrl or ⌘ with Enter submits the add-line form.
 
 ## Who can see a quote
 
@@ -49,6 +51,6 @@ Contact merges are the one exception, and they follow deals. Merging two contact
 
 ## History
 
-Creating a quote, adding a line and removing a line are actions. The creation receipt records the document discount. Adding or removing a priced line records its tax category, line discount and saved unit price. Adding a line can be undone while that line is unchanged and Sales is on. Undoing it removes the line. Creating a quote cannot be undone from this history. Removing a line cannot be undone: add the line again.
+Creating a quote, adding a line, removing a line, creating a revision and cancelling a quote are actions. The creation receipt records the document discount. Adding or removing a priced line records its tax category, line discount and saved unit price. Adding a line can be undone while that line is unchanged and Sales is on. Undoing it removes the line. Creating a quote, a revision or a cancellation cannot be undone from this history: numbers are never given back. Removing a line cannot be undone: add the line again.
 
 Merging two contacts moves the absorbed contact's quotes to the one that stays, when one role can update the lines of both. Undoing that merge puts those quotes back while they are unchanged. A later quote that links a deal the merge moved makes the merge permanent. That merge no longer offers Undo. If you can undo the merge and can read that quote with its deal, an undo sent anyway answers: "A quote made after this merge uses a deal the merge moved, so the merge stays. Nothing changed." Anyone else, including a role that cannot read quotes, gets the usual refusal, which names no quote.
