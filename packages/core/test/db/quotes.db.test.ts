@@ -666,12 +666,17 @@ it("refuses quote writes and undo from a salesperson while enabled Sales has a s
   expect(after?.some((line) => line.id === extra)).toBe(false);
 });
 
-function provider(id: string, version: string, kinds: readonly Record<string, unknown>[]): string {
+function provider(
+  id: string,
+  version: string,
+  kinds: readonly Record<string, unknown>[],
+  publisher = "example",
+): string {
   return JSON.stringify({
     format: 2,
     id,
     version: "1.0.0",
-    publisher: "example",
+    publisher,
     engines: { weft: ">=0.1.0 <1.0.0" },
     requiresCapabilities: {},
     providesCapabilities: { "sales.quotes": version },
@@ -798,6 +803,206 @@ it("keeps a line kind live only while its own provider declares it", async () =>
   expect(await changePlugin(business, companyId, owner, "uninstall", STUDIO)).toEqual({
     answer: "uninstalled",
   });
+});
+
+it("keeps quotes read only while Sales is disabled, whatever other plugin provides sales.quotes", async () => {
+  const ATELIER = "com.example.atelier";
+  const benchKind = { ...chairKind("2"), key: "atelier.bench" };
+  expect(
+    await installPlugin(business, companyId, owner, provider(ATELIER, "2", [benchKind])),
+  ).toEqual({ answer: "installed" });
+  const bench = await addQuoteLine(business, companyId, giulia, quoteId, {
+    kind: "atelier.bench",
+    priceId,
+    body: "Panca dell'atelier",
+    quantity: 1,
+  });
+  // The owner turns Sales off. The atelier stays enabled and still provides sales.quotes.
+  expect((await venditeUserDisable(business, companyId, owner)).answer).toBe("disabled");
+  try {
+    expect(await quoteWritesOpen(business, companyId, giulia)).toBe(false);
+    await expect(createQuote(business, companyId, giulia, anna, "Atelier")).rejects.toBeInstanceOf(
+      QuoteSalesOffError,
+    );
+    await expect(
+      addQuoteLine(business, companyId, giulia, quoteId, {
+        kind: "atelier.bench",
+        priceId,
+        body: "Panca dell'atelier",
+        quantity: 1,
+      }),
+    ).rejects.toBeInstanceOf(QuoteSalesOffError);
+    await expect(
+      removeQuoteLine(business, companyId, giulia, quoteId, bench),
+    ).rejects.toBeInstanceOf(QuoteSalesOffError);
+    const id = randomUUID();
+    await expect(
+      performAction(business, {
+        companyId,
+        actor: giulia,
+        via: "web",
+        action: "core.quote.created@1",
+        target: { kind: "quote", id },
+        input: { id, contactId: anna, dealId: null, title: "Atelier" },
+      }),
+    ).rejects.toThrow(/sales quotes are not enabled/);
+    const history = await readRecordHistory(business, companyId, giulia, "quote", quoteId, null);
+    const added = history?.rows.find(
+      (row) => row.action === "core.quote_line.added" && row.outcome === "succeeded",
+    );
+    expect(added?.id).toBeTruthy();
+    expect(history?.rows.some((row) => row.canUndo)).toBe(false);
+    await expect(
+      undoHistory(business, companyId, giulia, "quote", quoteId, added?.id ?? ""),
+    ).rejects.toThrow();
+    expect(
+      (await listQuoteLines(business, companyId, giulia, quoteId))?.some(
+        (line) => line.id === bench,
+      ),
+    ).toBe(true);
+  } finally {
+    expect(await changePlugin(business, companyId, owner, "enable", VENDITE_ID)).toEqual({
+      answer: "enabled",
+    });
+  }
+  // With Sales on again, the atelier's kind takes lines and its line can be removed.
+  expect(await quoteWritesOpen(business, companyId, giulia)).toBe(true);
+  await removeQuoteLine(business, companyId, giulia, quoteId, bench);
+  expect(await changePlugin(business, companyId, owner, "uninstall", ATELIER)).toEqual({
+    answer: "uninstalled",
+  });
+});
+
+/** A role with every bundle of the owner's role but quotes, and quote reads when asked. */
+async function ownerWithoutQuotes(name: string, readsQuotes: boolean): Promise<PersonActor> {
+  const ownerRole = await role("owner");
+  const migrator = new pg.Pool({ connectionString: database.urlFor(MIGRATOR_ROLE) });
+  try {
+    const roleId = await withCompany(migrator, companyId, async (client) => {
+      const made = await client.query<{ id: string }>(
+        "insert into weft.roles (company_id, name) values ($1, $2) returning id",
+        [companyId, `Ruolo di ${name}`],
+      );
+      const id = made.rows[0]?.id;
+      if (id === undefined) throw new Error("the role was not created");
+      await client.query(
+        `insert into weft.role_grants (company_id, role_id, resource, operation, fields, scope)
+         select company_id, $2, resource, operation, fields, scope
+           from weft.role_grants
+          where company_id = $1 and role_id = $3 and resource <> 'quote'`,
+        [companyId, id, ownerRole],
+      );
+      if (readsQuotes) {
+        await client.query(
+          `insert into weft.role_grants (company_id, role_id, resource, operation, fields, scope)
+           values ($1, $2, 'quote', 'read', '{deal,title}', 'all')`,
+          [companyId, id],
+        );
+      }
+      return id;
+    });
+    const id = await createPerson(
+      business,
+      companyId,
+      owner,
+      { name, email: `${name.toLowerCase()}@example.test` },
+      passwordHash,
+    );
+    await setPersonRoles(business, companyId, owner, id, [roleId]);
+    await setPersonSites(business, companyId, owner, id, [milano, torino]);
+    return actor(id);
+  } finally {
+    await migrator.end();
+  }
+}
+
+it("names a later quote as the reason a merge stays only to a role that may read it", async () => {
+  const ugo = await ownerWithoutQuotes("Ugo", false);
+  const vera = await ownerWithoutQuotes("Vera", true);
+  const absorbed = await createContact(business, companyId, owner, {
+    kind: "person",
+    name: "Livia Conti",
+    siteId: torino,
+  });
+  const survivor = await createContact(business, companyId, owner, {
+    kind: "person",
+    name: "Livia Conti Riva",
+    siteId: milano,
+  });
+  const moved = await createDeal(business, companyId, owner, absorbed, "Libreria");
+  await mergeContacts(business, companyId, owner, survivor, absorbed);
+  // Before any later quote, both roles may undo this merge.
+  for (const person of [ugo, vera]) {
+    expect((await readContactMerges(business, companyId, person, survivor))[0]).toMatchObject({
+      canUndo: true,
+    });
+  }
+  await createQuote(business, companyId, owner, survivor, "Libreria dopo", moved);
+  expect(await listQuotes(business, companyId, ugo, survivor)).toEqual([]);
+  for (const person of [ugo, vera]) {
+    expect((await readContactMerges(business, companyId, person, survivor))[0]).toMatchObject({
+      canUndo: false,
+    });
+  }
+  // Without quote reads, Ugo gets the generic answer: nothing tells him a quote exists.
+  const hidden = await unmergeContacts(business, companyId, ugo, survivor, absorbed).catch(
+    (error: unknown) => error,
+  );
+  expect(hidden).toBeInstanceOf(ContactInputError);
+  expect((hidden as ContactInputError).problem).toBe("merge");
+  // Vera reads that quote and its deal, so she is told the reason.
+  const named = await unmergeContacts(business, companyId, vera, survivor, absorbed).catch(
+    (error: unknown) => error,
+  );
+  expect(named).toBeInstanceOf(ContactInputError);
+  expect((named as ContactInputError).problem).toBe("merge_quote");
+});
+
+it("keeps a line kind with its publisher when another publisher reuses the plugin ID after retention", async () => {
+  const WORKSHOP = "com.example.workshop";
+  const bench = (version: string) => ({ ...chairKind(version), key: "workshop.bench" });
+  expect(
+    await installPlugin(business, companyId, owner, provider(WORKSHOP, "2", [bench("2")])),
+  ).toEqual({ answer: "installed" });
+  expect(await changePlugin(business, companyId, owner, "uninstall", WORKSHOP)).toEqual({
+    answer: "uninstalled",
+  });
+  const admin = await database.connect("admin");
+  const stored = async () =>
+    (
+      await admin.query<{ provider: string; publisher: string; capability_version: string }>(
+        `select provider, publisher, capability_version from weft.quote_line_kinds
+          where company_id = $1 and key = 'workshop.bench'`,
+        [companyId],
+      )
+    ).rows;
+  try {
+    // The retention deadline passes.
+    await admin.query(
+      `update weft.plugins set retain_until = pg_catalog.statement_timestamp() - interval '1 day'
+        where company_id = $1 and plugin_id = $2`,
+      [companyId, WORKSHOP],
+    );
+    await expect(
+      installPlugin(business, companyId, owner, provider(WORKSHOP, "3", [bench("3")], "elsewhere")),
+    ).rejects.toThrow(/belongs to another plugin/);
+    expect(await stored()).toEqual([
+      { provider: WORKSHOP, publisher: "example", capability_version: "2" },
+    ]);
+    // The first publisher installs again and its kind follows the new card.
+    expect(
+      (await installPlugin(business, companyId, owner, provider(WORKSHOP, "3", [bench("3")])))
+        .answer,
+    ).toMatch(/^(installed|restored)$/);
+    expect(await stored()).toEqual([
+      { provider: WORKSHOP, publisher: "example", capability_version: "3" },
+    ]);
+    expect(await changePlugin(business, companyId, owner, "uninstall", WORKSHOP)).toEqual({
+      answer: "uninstalled",
+    });
+  } finally {
+    await admin.end();
+  }
 });
 
 it("refuses a quote write when sales quotes are not enabled", async () => {

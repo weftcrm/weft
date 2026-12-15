@@ -436,7 +436,8 @@ export async function mergeContacts(
  * every row it moved is still as the merge left it, under the same rules as
  * the merge (ContactInputError "merge" before the call). A later quote that
  * links a deal the merge moved keeps the merge: ContactInputError
- * "merge_quote".
+ * "merge_quote" for a person who may read that quote and its deal, "merge"
+ * for anyone else.
  */
 export async function unmergeContacts(
   pool: pg.Pool,
