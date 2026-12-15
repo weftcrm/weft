@@ -31,6 +31,7 @@ export function Room({
     | "home"
     | "settings"
     | "editor"
+    | "sales"
     | "compose"
     | "notifications"
     | "plugin";

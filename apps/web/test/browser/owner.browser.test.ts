@@ -4151,6 +4151,9 @@ test("shows the tax demo, the unverified mark and keyboard access at 390 px", as
     await page.getByLabel("Nome della variante").fill("Naturale");
     await page.getByRole("button", { name: "Aggiungi variante" }).click();
     await expectAt(page, /\/vendite\/products\?code=created$/);
+    // Two submits can return to the same ?code=created address. Wait for
+    // the saved row before leaving or submitting the preview from this page.
+    await expect(page.getByText("Naturale", { exact: true })).toBeVisible();
     await page.goto("/vendite/price-lists");
     await page.getByLabel("Nome del listino").fill("Incluso");
     await page.getByRole("button", { name: "Aggiungi listino" }).click();
@@ -4222,6 +4225,9 @@ test("denies tax and price lists to a warehouse person and hides the settings li
     await index.click();
     await expect(index).toHaveAttribute("aria-expanded", "true");
     await expect(page.getByRole("link", { name: "Regime fiscale", exact: true })).toHaveCount(0);
+    await page.goto("/vendite/products");
+    await expect(page.getByText("Il tuo ruolo non può farlo.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Aggiungi prodotto" })).toHaveCount(0);
     const tax = await page.goto("/vendite/tax");
     expect(tax?.status()).toBe(200);
     await expect(page.getByText("Il tuo ruolo non può farlo.")).toBeVisible();
@@ -4275,9 +4281,55 @@ test("Giulia wins one deal on the board and Anna becomes a customer once", async
     await expect(page.getByRole("link", { name: "Tavolo in rovere" })).toBeVisible();
     await page.getByRole("link", { name: "Apri la lavagna" }).click();
     const chair = page.locator("article[data-deal]", { hasText: "Sedia in faggio" });
-    await chair.locator("select[name=stage]").selectOption({ label: "Proposta" });
-    await chair.getByRole("button", { name: "Sposta" }).click();
+    const newStage = page
+      .locator(".deal-column")
+      .filter({ has: page.getByRole("heading", { name: /^Nuova/ }) });
+    const proposal = page
+      .locator(".deal-column")
+      .filter({ has: page.getByRole("heading", { name: /^Proposta/ }) });
+    const chairLink = chair.getByRole("link", { name: "Sedia in faggio" });
+    const grip = chair.locator(".deal-grip");
+    await expect(newStage.getByRole("link", { name: "Sedia in faggio" })).toBeVisible();
+    await grip.dragTo(proposal);
+    await expect(proposal.getByRole("link", { name: "Sedia in faggio" })).toBeVisible();
     await expect(page.getByText("Trattativa spostata.")).toBeVisible();
+    await expect(page.locator("[data-moving], [data-drop]")).toHaveCount(0);
+
+    await page.getByRole("link", { name: "Elenco", exact: true }).click();
+    const row = page.locator("tr[data-deal]", { hasText: "Sedia in faggio" });
+    await row.getByRole("link").press("m");
+    const listStage = row.getByRole("combobox", { name: "Fase" });
+    await expect(listStage).toBeFocused();
+    await listStage.press("n");
+    await expect(listStage.locator("option:checked")).toHaveText("Nuova");
+    await row.getByRole("button", { name: "Sposta" }).press("Enter");
+    await expect(row.locator(".badge")).toHaveText("Nuova");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expectAccessible(page, "deal list on a phone");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      390,
+    );
+    await expect(row.locator(".deal-card__title")).toBeVisible();
+    await page.getByRole("link", { name: "Lavagna", exact: true }).click();
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await chairLink.press("m");
+    const stage = chair.getByRole("combobox", { name: "Fase" });
+    await expect(stage).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(chair.locator("summary")).toBeFocused();
+    await expect(stage).toBeHidden();
+    await chair.locator("summary").press("Enter");
+    await page.keyboard.press("Tab");
+    await expect(stage).toBeFocused();
+    await expectAccessible(page, "stage chooser on a deal card");
+    await stage.press("p");
+    await expect(stage.locator("option:checked")).toHaveText("Proposta");
+    await page.keyboard.press("Tab");
+    await expect(chair.getByRole("button", { name: "Sposta" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(proposal.getByRole("link", { name: "Sedia in faggio" })).toBeVisible();
+    await expect(page.getByText("Trattativa spostata.")).toBeVisible();
+    await expect(chairLink).toBeFocused();
     const moved = page.locator("article[data-deal]", { hasText: "Sedia in faggio" });
     await moved.getByRole("button", { name: "Segna vinta" }).click();
     await expect(page.getByText("Trattativa vinta. Il contatto è un cliente.")).toBeVisible();

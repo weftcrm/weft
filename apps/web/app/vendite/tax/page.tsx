@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { listTaxRegimes, officialTaxProviders, quoteRule, quoteWritesOpen } from "@weft/core";
+import {
+  listTaxRegimes,
+  officialTaxProviders,
+  quoteRule,
+  quoteWritesOpen,
+  readBundles,
+} from "@weft/core";
 import type { Metadata } from "next";
 import { requestTranslator } from "../../../i18n/request";
 import type { MessageKey } from "../../../i18n/translate";
@@ -10,6 +16,7 @@ import { Select } from "../../../ui/input";
 import { Room } from "../../../ui/room";
 import { viewer } from "../../contacts/read";
 import { catalogTaxReadiness } from "../access";
+import { catalogControls } from "../controls";
 import {
   changeQuoteRuleAction,
   checkRegimeAction,
@@ -62,6 +69,7 @@ export default async function TaxPage({
   const raw = query?.code;
   const code = notice(Array.isArray(raw) ? raw[0] : raw);
   const ready = person !== undefined && pool !== undefined && companyId !== undefined;
+  const controls = catalogControls(ready ? await readBundles(pool, companyId, person) : []);
   const readiness = ready ? await catalogTaxReadiness(person) : "missing";
   const denied = readiness === "denied";
   const regimes = ready && !denied ? await listTaxRegimes(pool, companyId, person) : [];
@@ -69,12 +77,13 @@ export default async function TaxPage({
     ready && !denied && (await quoteWritesOpen(pool, companyId, person))
       ? await quoteRule(pool, companyId, person, null)
       : null;
+  const canSelect = controls.setRegime && regimes.length > 0;
   const packs = denied ? [] : await officialTaxProviders();
   const installed = new Set(regimes.map((regime) => regime.pluginId));
   const key: MessageKey | undefined = code ? `catalog.notice.${code}` : undefined;
   return (
     <Room
-      variant="editor"
+      variant="sales"
       title={t("catalog.tax.title")}
       intro={t("catalog.tax.intro")}
       before={
@@ -108,73 +117,110 @@ export default async function TaxPage({
           {t("catalog.notice.denied")}
         </p>
       ) : (
-        <p className="room__text">{t(readinessKey(readiness))}</p>
+        <p className="catalog-state" data-ready={readiness === "ready"}>
+          <Icon name={readiness === "ready" ? "check-circle" : "info"} />
+          {t(readinessKey(readiness))}
+        </p>
       )}
       {denied ? null : (
-        <>
-          <ul className="room__text">
-            {packs.map((pack) => (
-              <li key={pack.id}>
-                {pack.id}
-                {installed.has(pack.id) ? null : (
-                  <form className="form" action={installRegimeAction}>
-                    <input type="hidden" name="plugin" value={pack.id} />
-                    <button className="button" type="submit">
-                      {t("catalog.tax.install")}
-                    </button>
-                  </form>
-                )}
-              </li>
-            ))}
-          </ul>
-          <form className="form" action={selectRegimeAction}>
-            <fieldset className="field">
-              <legend className="field__label">{t("catalog.tax.select")}</legend>
-              {regimes.map((regime) => (
-                <label className="field__label" key={regime.regimeId}>
-                  <input
-                    type="radio"
-                    name="regime"
-                    value={regime.regimeId}
-                    defaultChecked={regime.selected}
-                    required
-                  />{" "}
-                  {regime.regimeId}
-                  {regime.verified ? null : ` · ${t("catalog.tax.unverified")}`}
-                </label>
+        <div className="catalog">
+          <section className="catalog__body">
+            <h2 className="room__heading">
+              <Icon name="package" />
+              {t("catalog.packs")}
+            </h2>
+            <ul className="catalog-list catalog-packs">
+              {packs.map((pack) => (
+                <li key={pack.id}>
+                  <code>{pack.id}</code>
+                  {installed.has(pack.id) ? (
+                    <span className="badge badge--green">{t("catalog.installed")}</span>
+                  ) : controls.install ? (
+                    <form className="form" action={installRegimeAction}>
+                      <input type="hidden" name="plugin" value={pack.id} />
+                      <button className="button" type="submit">
+                        {t("catalog.tax.install")}
+                      </button>
+                    </form>
+                  ) : null}
+                </li>
               ))}
-            </fieldset>
-            <button className="button button--primary" type="submit">
-              {t("catalog.tax.select")}
-            </button>
-          </form>
-          {rule ? (
-            <form className="form" action={changeQuoteRuleAction}>
-              <Select
-                name="rule"
-                label={t("quotes.rule.label")}
-                defaultValue={rule}
-                options={(["none", "before_tax", "after_tax"] as const).map((value) => ({
-                  value,
-                  label: t(`quotes.rule.${value}`),
-                }))}
-              />
-              <button type="submit" className="button">
-                {t("quotes.rule.save")}
-              </button>
-            </form>
+            </ul>
+          </section>
+          {canSelect || rule ? (
+            <div className="catalog__forms">
+              {canSelect ? (
+                <form className="form" action={selectRegimeAction}>
+                  <fieldset className="field">
+                    <legend className="field__label">{t("catalog.tax.select")}</legend>
+                    {regimes.map((regime) => (
+                      <label className="field__label" key={regime.regimeId}>
+                        <input
+                          type="radio"
+                          name="regime"
+                          value={regime.regimeId}
+                          defaultChecked={regime.selected}
+                          required
+                        />{" "}
+                        {regime.regimeId}
+                        {regime.verified ? null : ` · ${t("catalog.tax.unverified")}`}
+                      </label>
+                    ))}
+                  </fieldset>
+                  <button className="button button--primary" type="submit">
+                    {t("catalog.tax.select")}
+                  </button>
+                </form>
+              ) : null}
+              {rule ? (
+                <form className="form" action={changeQuoteRuleAction}>
+                  <Select
+                    name="rule"
+                    label={t("quotes.rule.label")}
+                    defaultValue={rule}
+                    options={(["none", "before_tax", "after_tax"] as const).map((value) => ({
+                      value,
+                      label: t(`quotes.rule.${value}`),
+                    }))}
+                  />
+                  <button type="submit" className="button">
+                    {t("quotes.rule.save")}
+                  </button>
+                </form>
+              ) : null}
+              {canSelect
+                ? regimes
+                    .filter((regime) => !regime.verified)
+                    .map((regime) => (
+                      <form className="form" action={checkRegimeAction} key={regime.pluginId}>
+                        <input type="hidden" name="plugin" value={regime.pluginId} />
+                        <button className="button" type="submit">
+                          {t("catalog.tax.check")} {regime.regimeId}
+                        </button>
+                      </form>
+                    ))
+                : null}
+            </div>
           ) : null}
-          {regimes
-            .filter((regime) => !regime.verified)
-            .map((regime) => (
-              <form className="form" action={checkRegimeAction} key={regime.pluginId}>
-                <input type="hidden" name="plugin" value={regime.pluginId} />
-                <button className="button" type="submit">
-                  {t("catalog.tax.check")} {regime.regimeId}
-                </button>
-              </form>
-            ))}
-        </>
+          {regimes.length > 0 && !controls.setRegime ? (
+            <section className="catalog__body">
+              <h2 className="room__heading">{t("catalog.tax.title")}</h2>
+              <ul className="catalog-list catalog-packs">
+                {regimes.map((regime) => (
+                  <li key={regime.regimeId}>
+                    {regime.regimeId}
+                    {regime.verified ? null : (
+                      <span className="badge badge--amber">{t("catalog.tax.unverified")}</span>
+                    )}
+                    {regime.selected ? (
+                      <span className="badge badge--green">{t("catalog.selected")}</span>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
+        </div>
       )}
     </Room>
   );
