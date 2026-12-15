@@ -89,6 +89,7 @@ function shortcutTexts(
     list.push(
       { keys: ["G", "H"], text: t("shell.shortcuts.home") },
       { keys: ["J", "K"], text: t("shell.shortcuts.rows") },
+      { keys: ["M"], text: t("shell.shortcuts.dealStage") },
       { keys: [t("shell.space")], text: t("shell.shortcuts.preview") },
       { keys: ["↵"], text: t("shell.shortcuts.open") },
       { keys: ["⌘", "↵"], text: t("shell.shortcuts.submit") },

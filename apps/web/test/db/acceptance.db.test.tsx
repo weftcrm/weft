@@ -381,6 +381,7 @@ describe("auth acceptance gate on the web", () => {
       "/stato",
       "/two-factor",
       "/vendite",
+      "/vendite/deals",
       "/vendite/price-lists",
       "/vendite/products",
       "/vendite/tax",

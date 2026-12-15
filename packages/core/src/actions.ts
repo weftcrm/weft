@@ -132,11 +132,30 @@ export interface ActionCall<Input = unknown> {
   readonly input: Input;
 }
 
+/**
+ * Another registered action the registry runs in the same transaction, on its
+ * own attempt, before the call's fact is written. A follow that fails rolls
+ * the call back with it.
+ */
+export interface ActionFollow {
+  /** "<id>@<version>" of a registered action. */
+  readonly action: string;
+  readonly target: Target;
+  readonly input?: unknown;
+}
+
 /** What the handler returns: the result for the caller, and the body to keep with the fact, if any. */
 export interface ActionOutcome<Output = unknown> {
   readonly output?: Output;
   /** Kept in audit_content; allowed only when the definition declares `content`. JSON. */
   readonly content?: unknown;
+  /**
+   * Actions to run in this same transaction before the call is finished.
+   * Each one opens its own attempt. Nested follows stop at two levels.
+   * Core only. A plugin action cannot return a follow; opening that to
+   * plugins is a later decision.
+   */
+  readonly follow?: readonly ActionFollow[];
 }
 
 /** An action as its module declares it: what it is, and the handler that carries it out. */

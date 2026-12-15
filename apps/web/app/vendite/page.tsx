@@ -106,6 +106,9 @@ export default async function VenditePage({
             <li>
               <a href="/vendite/tax">{t("catalog.nav.tax")}</a>
             </li>
+            <li>
+              <a href="/vendite/deals">{t("deals.nav")}</a>
+            </li>
           </ul>
           {access === "ready" ? (
             <form className="form" action={tryVendite}>

@@ -34,6 +34,20 @@ export const CATALOG_GRANTS: readonly string[] = [
   "function weft.tax_regimes(): EXECUTE",
 ];
 
+/** Grants 0042 adds for weft_business. Earlier rollout tests exclude them. */
+export const DEAL_GRANTS: readonly string[] = [
+  "function weft.deal_create(p_call uuid, p_id uuid, p_contact uuid, p_title text): EXECUTE",
+  "function weft.deal_move(p_call uuid, p_deal uuid, p_stage uuid): EXECUTE",
+  "function weft.deal_stage_create(p_call uuid, p_stage uuid, p_type text, p_parent uuid, p_label text, p_colour text): EXECUTE",
+  "function weft.deal_stage_change(p_call uuid, p_stage uuid, p_label text, p_colour text): EXECUTE",
+  "function weft.deal_stage_move(p_call uuid, p_stage uuid, p_direction text): EXECUTE",
+  "function weft.deals_for(p_contact uuid): EXECUTE",
+  "function weft.deal_stages_for(): EXECUTE",
+  "function weft.manages_deal_stages(): EXECUTE",
+  "function weft.may_read_deals(): EXECUTE",
+  "function weft.may_create_deal(p_contact uuid): EXECUTE",
+];
+
 /** Directory totals, page and neighbours, introduced in 0041. */
 export const DIRECTORY_GRANT =
   "function weft.contact_directory_for(p_search text, p_email text, p_kind text, p_source text, p_site uuid, p_assignee uuid, p_status uuid, p_after uuid, p_limit integer, p_desc boolean, p_contact uuid): EXECUTE";
@@ -377,6 +391,7 @@ export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Obje
     "function weft.company_theme_set(p_call uuid, p_expected_revision uuid, p_accent text, p_label text, p_font text, p_size text, p_radius integer): EXECUTE",
     // 0040_catalog_tax: products, prices and the selected tax regime.
     ...CATALOG_GRANTS,
+    ...DEAL_GRANTS,
     DIRECTORY_GRANT,
     ...(PLUGIN_GRANTS[BUSINESS_ROLE] ?? []),
   ]),

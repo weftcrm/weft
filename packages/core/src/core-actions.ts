@@ -58,6 +58,7 @@ import type {
   StatusMoveOutput,
 } from "./contact-statuses.ts";
 import type { ContactCreation, NoteInput } from "./contacts.ts";
+import { DEAL_ACTIONS } from "./deal-actions.ts";
 import type { MergedContact, MergeInput } from "./duplicates.ts";
 import { FILE_ACTIONS } from "./files-actions.ts";
 import type { ActorHistory } from "./history.ts";
@@ -1343,9 +1344,10 @@ const CONTACT_STATUS_CHANGED: ActionDef<StatusChangeInput, StatusChangeOutput> =
 
 /**
  * A contact becomes a customer: it moves to the first status of type
- * "customer", unless its status is of that type already. The core action a
- * plugin calls when a deal is won (S34, D7); admitted on the same bundles as a
- * change of status. The history row of the call keeps the status it replaced;
+ * "customer", unless its status is of that type already. A won deal runs it
+ * in the same transaction as the move (S34). A plugin may call it too.
+ * Admitted on the same bundles as a change of status. The history row of the
+ * call keeps the status it replaced;
  * a call that changed nothing has none, and leaves nothing to undo.
  */
 const CONTACT_BECAME_CUSTOMER: ActionDef<NoInput, BecameCustomerOutput> = {
@@ -1374,6 +1376,8 @@ const CONTACT_BECAME_CUSTOMER: ActionDef<NoInput, BecameCustomerOutput> = {
 /**
  * A person merges a contact into another (the target): they read every field
  * of both, and one single bundle of their roles updates every field of both.
+ * One bundle must also update deals of both. A deal moved after the merge
+ * blocks undoing it.
  * What the target lacks of the absorbed contact moves to it, with its notes
  * and the history of its status; its shares stay with the absorbed contact,
  * which reads as missing from then on, so no one reads the target through
@@ -1732,6 +1736,7 @@ const CORE = createActionRegistry([
   },
   ...APPEARANCE_ACTIONS,
   ...CATALOG_ACTIONS,
+  ...DEAL_ACTIONS,
 ]);
 
 /** A wrong password at sign-in, counted against the account (lockout.ts). */

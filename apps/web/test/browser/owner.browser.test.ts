@@ -4099,7 +4099,65 @@ test("denies tax and price lists to a warehouse person and hides the settings li
     expect(lists?.status()).toBe(200);
     await expect(page.getByText("Il tuo ruolo non può farlo.")).toBeVisible();
     await expect(page.getByRole("button", { name: "Aggiungi listino" })).toHaveCount(0);
+    const deals = await page.goto("/vendite/deals");
+    expect(deals?.status()).toBe(200);
+    await expect(page.getByText("Il tuo ruolo non include le trattative.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Sposta" })).toHaveCount(0);
   } finally {
     await warehouse.close();
+  }
+});
+
+test("Giulia wins one deal on the board and Anna becomes a customer once", async ({
+  browser,
+  baseURL,
+}) => {
+  test.setTimeout(120_000);
+  const context = await browser.newContext({
+    baseURL: baseURL ?? ORIGIN,
+    locale: "it-IT",
+  });
+  try {
+    const page = await context.newPage();
+    await signInGiulia(page);
+    // The list is one page, so the name alone is not on it. Search still
+    // shows Giulia's Anna. The command bar dialog then kept the browser open.
+    await page.goto("/contacts?q=Anna");
+    await page
+      .locator(".list__item", { hasText: "Milano" })
+      .getByRole("link", { name: "Anna", exact: true })
+      .click();
+    await expectAt(page, CONTACT_PAGE);
+    await page.getByRole("tab", { name: /^Trattative/ }).click();
+    // The activity forms also label a field Titolo. Stay on this panel.
+    const dealsPanel = page.locator("#panel-deals");
+    await dealsPanel.getByLabel("Titolo").fill("Sedia in faggio");
+    await dealsPanel.getByRole("button", { name: "Aggiungi trattativa" }).click();
+    await expect(page.getByRole("link", { name: "Sedia in faggio" })).toBeVisible();
+    await dealsPanel.getByLabel("Titolo").fill("Tavolo in rovere");
+    await dealsPanel.getByRole("button", { name: "Aggiungi trattativa" }).click();
+    await expect(page.getByRole("link", { name: "Tavolo in rovere" })).toBeVisible();
+    await page.getByRole("link", { name: "Apri la lavagna" }).click();
+    const chair = page.locator("article[data-deal]", { hasText: "Sedia in faggio" });
+    await chair.locator("select[name=stage]").selectOption({ label: "Proposta" });
+    await chair.getByRole("button", { name: "Sposta" }).click();
+    await expect(page.getByText("Trattativa spostata.")).toBeVisible();
+    const moved = page.locator("article[data-deal]", { hasText: "Sedia in faggio" });
+    await moved.getByRole("button", { name: "Segna vinta" }).click();
+    await expect(page.getByText("Trattativa vinta. Il contatto è un cliente.")).toBeVisible();
+    await expect(
+      page
+        .locator("article[data-deal]", { hasText: "Sedia in faggio" })
+        .getByRole("button", { name: "Segna vinta" }),
+    ).toHaveCount(0);
+    await page
+      .locator("article[data-deal]", { hasText: "Sedia in faggio" })
+      .getByRole("link", { name: "Sedia in faggio" })
+      .click();
+    await expectAt(page, CONTACT_PAGE);
+    // The status dialog and the timeline also say Cliente. The header badge is the one on the page.
+    await expect(page.locator("#open-status .badge")).toHaveText("Cliente");
+  } finally {
+    await context.close();
   }
 });

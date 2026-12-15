@@ -238,6 +238,101 @@ const ACTIONS: ActionDef[] = [
       return {};
     },
   },
+  {
+    id: "test.follow.kept",
+    version: 1,
+    target: "company",
+    allow: { system: ["installer"] },
+    undo: { kind: "none", reason: "The follow decides whether it stays." },
+    statements: SITE_STATEMENTS,
+    async run(data, call) {
+      await addSite(data, call.target.id, "Milano");
+      return {
+        output: "kept",
+        follow: [{ action: "test.follow.boom@1", target: call.target }],
+      };
+    },
+  },
+  {
+    id: "test.follow.boom",
+    version: 1,
+    target: "company",
+    allow: { system: ["installer"] },
+    undo: { kind: "none", reason: "It always fails." },
+    async run() {
+      throw new Error("the follow failed");
+    },
+  },
+  {
+    id: "test.follow.outer",
+    version: 1,
+    target: "company",
+    allow: { system: ["installer"] },
+    undo: { kind: "none", reason: "The depth of the follow decides." },
+    statements: SITE_STATEMENTS,
+    async run(data, call) {
+      await addSite(data, call.target.id, "Torino");
+      return {
+        output: "outer",
+        follow: [{ action: "test.follow.middle@1", target: call.target }],
+      };
+    },
+  },
+  {
+    id: "test.follow.middle",
+    version: 1,
+    target: "company",
+    allow: { system: ["installer"] },
+    undo: { kind: "none", reason: "It only follows." },
+    async run(_data, call) {
+      return { follow: [{ action: "test.follow.inner@1", target: call.target }] };
+    },
+  },
+  {
+    id: "test.follow.inner",
+    version: 1,
+    target: "company",
+    allow: { system: ["installer"] },
+    undo: { kind: "none", reason: "It only follows." },
+    async run(_data, call) {
+      return { follow: [{ action: "test.follow.bottom@1", target: call.target }] };
+    },
+  },
+  {
+    id: "test.follow.bottom",
+    version: 1,
+    target: "company",
+    allow: { system: ["installer"] },
+    undo: { kind: "none", reason: "It never runs." },
+    statements: SITE_STATEMENTS,
+    async run(data, call) {
+      await addSite(data, call.target.id, "Milano");
+      return { output: "bottom" };
+    },
+  },
+  {
+    id: "test.follow.noted",
+    version: 1,
+    target: "company",
+    allow: { system: ["installer"] },
+    undo: { kind: "none", reason: "It only follows." },
+    async run(_data, call) {
+      return {
+        output: "noted",
+        follow: [{ action: "test.follow.marked@1", target: call.target }],
+      };
+    },
+  },
+  {
+    id: "test.follow.marked",
+    version: 1,
+    target: "company",
+    allow: { system: ["installer"] },
+    undo: { kind: "none", reason: "It changes nothing." },
+    async run() {
+      return { output: "marked" };
+    },
+  },
 ];
 
 let database: TestDatabase;
@@ -1586,4 +1681,65 @@ describe("installation", () => {
       await fresh.drop();
     }
   });
+});
+
+it("rolls a call back when its follow throws and keeps none of the effect", async () => {
+  // The attempt commits before the effect. The follow throws inside that
+  // effect, so the site insert is gone and the call is recorded as failed.
+  const before = await facts();
+  const error = await registry
+    .perform(runtime, request({ action: "test.follow.kept@1" }))
+    .catch((caught: unknown) => caught);
+  expect(error).toBeInstanceOf(ActionFailedError);
+  expect((error as ActionFailedError).message).toContain("the follow failed");
+  expect(await siteNames()).toEqual([]);
+  const written = await factsSince(before);
+  expect(written).toEqual([
+    expect.objectContaining({
+      id: (error as ActionFailedError).callId,
+      outcome: "failed",
+      actor_kind: "system",
+      actor_name: "installer",
+      action_id: "test.follow.kept",
+    }),
+  ]);
+  expect(await attemptState(written[0]?.id ?? "")).toBe("reconciled");
+});
+
+it("refuses a follow nested deeper than two levels and keeps none of the effect", async () => {
+  const before = await facts();
+  const error = await registry
+    .perform(runtime, request({ action: "test.follow.outer@1" }))
+    .catch((caught: unknown) => caught);
+  expect(error).toBeInstanceOf(ActionFailedError);
+  expect((error as ActionFailedError).message).toContain("a follow is nested too deep");
+  expect(await siteNames()).toEqual([]);
+  const written = await factsSince(before);
+  expect(written).toEqual([
+    expect.objectContaining({
+      id: (error as ActionFailedError).callId,
+      outcome: "failed",
+      action_id: "test.follow.outer",
+    }),
+  ]);
+});
+
+it("records a follow for an installer on its own attempt", async () => {
+  const before = await facts();
+  expect(await registry.perform(runtime, request({ action: "test.follow.noted@1" }))).toBe("noted");
+  const written = await factsSince(before);
+  expect(written.map((fact) => fact.action_id).sort()).toEqual([
+    "test.follow.marked",
+    "test.follow.noted",
+  ]);
+  for (const fact of written) {
+    expect(fact).toMatchObject({
+      outcome: "succeeded",
+      actor_kind: "system",
+      actor_name: "installer",
+      target_kind: "company",
+      target_id: COMPANY_ID,
+    });
+    expect(await attemptState(fact.id)).toBe("reconciled");
+  }
 });

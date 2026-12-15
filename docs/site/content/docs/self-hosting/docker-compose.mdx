@@ -146,6 +146,10 @@ To upgrade from S32 to S33, rerun the installer so it applies
 `0040_catalog_tax`. The migration grants 16 functions to `weft_business`.
 An old process refuses those grants on its next database connection.
 
+To upgrade from S33 to S34, rerun the installer so it applies
+`0042_deals`. The migration grants 8 functions to `weft_business`.
+An old process refuses those grants on its next database connection.
+
 ## Measure the code-plugin barrier on the target
 
 Use a clean checkout and run as the target administrator. The prerequisites
