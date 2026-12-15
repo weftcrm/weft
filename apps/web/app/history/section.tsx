@@ -22,7 +22,8 @@ export function HistorySection({
   history: RecordHistory;
   answer: unknown;
 }) {
-  const result = errorKey(["denied", "undone"], answer);
+  const result = errorKey(["denied", "undone", "sales_off"], answer);
+  const refused = result === "denied" || result === "sales_off";
   const time = new Intl.DateTimeFormat(locale, {
     dateStyle: "medium",
     timeStyle: "short",
@@ -40,10 +41,7 @@ export function HistorySection({
         {t("history.heading")}
       </h2>
       {result ? (
-        <p
-          className={result === "denied" ? "form__error" : "form__notice"}
-          role={result === "denied" ? "alert" : "status"}
-        >
+        <p className={refused ? "form__error" : "form__notice"} role={refused ? "alert" : "status"}>
           {t(`history.${result}`)}
         </p>
       ) : null}

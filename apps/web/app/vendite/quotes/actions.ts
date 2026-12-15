@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+"use server";
+
+import {
+  ActionDeniedError,
+  addQuoteLine,
+  createQuote,
+  listQuoteLineKinds,
+  QuoteDeniedError,
+  QuoteInputError,
+  QuoteSalesOffError,
+  removeQuoteLine,
+} from "@weft/core";
+import { headers } from "next/headers";
+import { redirect } from "next/navigation";
+import { instanceCompanyId } from "../../../lib/company";
+import { businessPool } from "../../../lib/database";
+import { logEvent } from "../../../lib/log";
+import { refuseRestricted, requirePerson } from "../../../lib/visitor";
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function text(form: FormData, name: string): string {
+  const value = form.get(name);
+  return typeof value === "string" ? value : "";
+}
+
+function uuid(value: string): string | undefined {
+  return UUID.test(value) ? value : undefined;
+}
+
+function count(form: FormData): number {
+  const raw = text(form, "quantity").trim();
+  if (raw === "") return 1;
+  if (!/^\d{1,4}$/.test(raw)) return 0;
+  return Number(raw);
+}
+
+/** A fixed code. Never a typed path. */
+function failPath(form: FormData, code: string): string {
+  const contact = uuid(text(form, "contact"));
+  if (text(form, "from") === "contact" && contact) {
+    return `/contacts/${contact}?quote=${code}#quotes`;
+  }
+  const quote = uuid(text(form, "quote"));
+  if (quote) return `/vendite/quotes/${quote}?code=${code}`;
+  const params = new URLSearchParams({ code });
+  if (text(form, "view") === "contact") params.set("view", "contact");
+  if (contact) params.set("contact", contact);
+  return `/vendite/quotes?${params.toString()}`;
+}
+
+function refused(error: unknown): "invalid" | "denied" | "sales_off" | "unavailable" {
+  if (error instanceof QuoteSalesOffError) return "sales_off";
+  if (error instanceof QuoteInputError) return "invalid";
+  if (error instanceof QuoteDeniedError || error instanceof ActionDeniedError) return "denied";
+  logEvent("quote.failed", error);
+  return "unavailable";
+}
+
+/** Creates a draft quote. A valid one opens the editor. */
+export async function createQuoteAction(form: FormData): Promise<void> {
+  const requestHeaders = await headers();
+  await refuseRestricted(requestHeaders);
+  const person = await requirePerson(requestHeaders);
+  const pool = businessPool();
+  const companyId = instanceCompanyId();
+  let code = "created";
+  let id = "";
+  if (pool === undefined || companyId === undefined) code = "unavailable";
+  else {
+    const deal = text(form, "deal");
+    try {
+      id = await createQuote(
+        pool,
+        companyId,
+        person,
+        text(form, "contact"),
+        text(form, "title"),
+        deal === "" ? null : deal,
+      );
+    } catch (error) {
+      code = refused(error);
+    }
+  }
+  if (code === "created" && uuid(id)) redirect(`/vendite/quotes/${id}?code=created`);
+  redirect(failPath(form, code));
+}
+
+/** Adds one line. A free-text kind stores no price id. */
+export async function addQuoteLineAction(form: FormData): Promise<void> {
+  const requestHeaders = await headers();
+  await refuseRestricted(requestHeaders);
+  const person = await requirePerson(requestHeaders);
+  const pool = businessPool();
+  const companyId = instanceCompanyId();
+  const quote = uuid(text(form, "quote"));
+  let code = "added";
+  if (pool === undefined || companyId === undefined || quote === undefined) code = "unavailable";
+  else {
+    const chosen = text(form, "kind");
+    let textKind = chosen === "text";
+    if (!textKind) {
+      try {
+        const kinds = await listQuoteLineKinds(pool, companyId, person);
+        if (kinds?.some((kind) => kind.key === chosen && kind.itemRef === "text")) textKind = true;
+      } catch {
+        textKind = false;
+      }
+    }
+    const kind = chosen === "text" ? text(form, "kindKey").trim() : chosen;
+    const price = textKind ? "" : text(form, "price");
+    try {
+      await addQuoteLine(pool, companyId, person, quote, {
+        kind,
+        priceId: price,
+        body: text(form, "body"),
+        quantity: count(form),
+      });
+    } catch (error) {
+      code = refused(error);
+    }
+  }
+  if (quote) redirect(`/vendite/quotes/${quote}?code=${code}`);
+  redirect(failPath(form, code === "added" ? "unavailable" : code));
+}
+
+/** Removes one line. Adding it again is a new line. */
+export async function removeQuoteLineAction(form: FormData): Promise<void> {
+  const requestHeaders = await headers();
+  await refuseRestricted(requestHeaders);
+  const person = await requirePerson(requestHeaders);
+  const pool = businessPool();
+  const companyId = instanceCompanyId();
+  const quote = uuid(text(form, "quote"));
+  let code = "removed";
+  if (pool === undefined || companyId === undefined || quote === undefined) code = "unavailable";
+  else {
+    try {
+      await removeQuoteLine(pool, companyId, person, quote, text(form, "line"));
+    } catch (error) {
+      code = refused(error);
+    }
+  }
+  if (quote) redirect(`/vendite/quotes/${quote}?code=${code}`);
+  redirect("/vendite/quotes?code=unavailable");
+}

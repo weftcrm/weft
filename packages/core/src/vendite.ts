@@ -210,9 +210,10 @@ export async function ensureVendite(
       }
       return { answer: enabled.answer, menu: false };
     }
+    const menu = venditeMenuVisible(settled.state, barrier);
     return {
       answer: settled.answer,
-      menu: venditeMenuVisible(settled.state, barrier),
+      menu,
     };
   } catch (error) {
     if (denied(error)) return { answer: "denied", menu: false };
@@ -322,7 +323,7 @@ export async function venditeAction(
       { business: pool, jobs },
     );
     try {
-      const outcome = await started.runDeclaredAction(companyId, VENDITE_ID, operation);
+      const outcome = await started.runDeclaredAction(companyId, VENDITE_ID, operation, actor);
       return outcome === "context_denied" ? "plugin_disabled" : outcome;
     } finally {
       await started.close();

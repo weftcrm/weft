@@ -85,6 +85,16 @@
 .contact__actions > .button--primary {
   transition: none;
 }
+/* The quotes tab's one primary action is the draft. Note stays, as the same
+   secondary button as Call, and does not fade through the accent fill. */
+@media (min-width: 781px) {
+  html:has(#tab-quotes[aria-selected="true"]) .contact__actions > a[data-command="note"] {
+    border-color: var(--line-strong);
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    transition: none;
+  }
+}
 .record-menu {
   position: relative;
 }
@@ -803,6 +813,15 @@
   .contact__actions > .button .icon {
     width: 20px;
     height: 20px;
+    color: var(--accent-text);
+  }
+  /* The quotes tab keeps one primary, the draft. Note uses the same tile as Call. */
+  html:has(#tab-quotes[aria-selected="true"]) .contact__actions > a[data-command="note"] {
+    background: var(--bg-subtle);
+    color: var(--text-primary);
+    border: 0;
+  }
+  html:has(#tab-quotes[aria-selected="true"]) .contact__actions > a[data-command="note"] .icon {
     color: var(--accent-text);
   }
   .record-menu__workspace {

@@ -48,6 +48,7 @@ const SHIPPED = [
   "0040_catalog_tax",
   "0041_contact_directory",
   "0042_deals",
+  "0043_quotes",
 ];
 
 const databases: TestDatabase[] = [];

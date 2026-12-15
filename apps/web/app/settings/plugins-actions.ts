@@ -49,6 +49,9 @@ export async function submitPluginAction(form: FormData): Promise<void> {
         }
       } else if (action === "saluti") {
         answer = (await installOfficialPlugin(business, companyId, person, SALUTI.id)).answer;
+      } else if (action === "vendite") {
+        // Restores Sales from this release, with its settings and data, after a removal.
+        answer = (await installOfficialPlugin(business, companyId, person, VENDITE_ID)).answer;
       } else if (action === "install") {
         const input = await readManifest(form.get("manifest"));
         if (input.text === undefined) {

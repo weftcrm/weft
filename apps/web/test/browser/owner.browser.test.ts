@@ -78,6 +78,7 @@ import { mailText, startSmtpStub } from "@weft/core/testing";
 import saluti from "@weft/plugin-saluti/manifest.json" with { type: "json" };
 import { PRESETS, themeVariables } from "@weft/theme";
 import { accessibilityFindings, expectAccessible, expectVisibleFocus } from "./a11y";
+import { type ReleaseRoot, releaseRoot } from "./release-root";
 import { expectAt, expectNoPageErrors, pageErrors } from "./safe-expect";
 import { maskSecrets, nothingMasked, secretsInBrowser } from "./secrets";
 
@@ -568,20 +569,28 @@ async function answersOn(port: number): Promise<boolean> {
  * Starts another app process of the same build on `port`, with `env` over the
  * test's environment, once its status page answers `ready.status` to a request
  * with `ready.headers`. The port must be free before, and the process still
- * running when it answers, so the answer is its own.
+ * running when it answers, so the answer is its own. With `cwd`, the process
+ * starts there, so it reads the barrier of the release root above that folder.
  */
 async function startApp(
   port: number,
   env: Record<string, string> = {},
   ready: { status: number; headers?: Record<string, string> } = { status: 200 },
+  cwd?: string,
 ): Promise<ChildProcess> {
   if (await answersOn(port)) throw new Error(`port ${port} is in use by another process`);
-  const child = spawn("pnpm", ["run", "--silent", "serve:browser"], {
-    cwd: PACKAGE,
+  const options = {
     env: { ...process.env, ...env, PORT: String(port) },
     stdio: "ignore",
     detached: true,
-  });
+  } as const;
+  const child =
+    cwd === undefined
+      ? spawn("pnpm", ["run", "--silent", "serve:browser"], { ...options, cwd: PACKAGE })
+      : spawn(process.execPath, [fileURLToPath(new URL("../../server.ts", import.meta.url))], {
+          ...options,
+          cwd,
+        });
   const running = () => child.exitCode === null && child.signalCode === null;
   const deadline = Date.now() + 90_000;
   for (;;) {
@@ -4103,6 +4112,11 @@ test("denies tax and price lists to a warehouse person and hides the settings li
     expect(deals?.status()).toBe(200);
     await expect(page.getByText("Il tuo ruolo non include le trattative.")).toBeVisible();
     await expect(page.getByRole("button", { name: "Sposta" })).toHaveCount(0);
+    const quotes = await page.goto("/vendite/quotes");
+    expect(quotes?.status()).toBe(200);
+    await expect(page.getByText("Il tuo ruolo non include i preventivi.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Aggiungi preventivo" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Aggiungi riga" })).toHaveCount(0);
   } finally {
     await warehouse.close();
   }
@@ -4159,5 +4173,296 @@ test("Giulia wins one deal on the board and Anna becomes a customer once", async
     await expect(page.locator("#open-status .badge")).toHaveText("Cliente");
   } finally {
     await context.close();
+  }
+});
+
+const READY_PORT = 3103;
+const STALE_PORT = 3104;
+const OFFICIAL_PLUGINS = fileURLToPath(new URL("../../../../plugins", import.meta.url));
+
+/**
+ * Starts an app process on `port` from a release root of its own, whose signed
+ * report is ready, so the test never reads the repository's report. Marco's
+ * visit then turns Sales on, as on any server whose barrier becomes ready.
+ */
+async function salesServer(
+  browser: Browser,
+  port: number,
+): Promise<{ app: ChildProcess; release: ReleaseRoot }> {
+  const release = await releaseRoot();
+  const origin = `http://127.0.0.1:${port}`;
+  let app: ChildProcess | undefined;
+  try {
+    app = await startApp(
+      port,
+      { WEFT_BASE_URL: origin, WEFT_OFFICIAL_PLUGIN_ROOT: OFFICIAL_PLUGINS },
+      { status: 200 },
+      release.web,
+    );
+    const owner = await ownerContext(browser, origin);
+    try {
+      const page = await owner.newPage();
+      await page.goto("/");
+      await expect(page.locator('a[href="/vendite"]')).not.toHaveCount(0);
+    } finally {
+      await owner.close();
+    }
+    return { app, release };
+  } catch (error) {
+    await stopApp(app);
+    await release.remove();
+    throw error;
+  }
+}
+
+/** Opens Anna of Milano on the Quotes tab. */
+async function openAnnaQuotes(page: Page): Promise<void> {
+  const act = { timeout: 15_000 };
+  await page.goto("/contacts?q=Anna", act);
+  await page
+    .locator(".list__item", { hasText: "Milano" })
+    .getByRole("link", { name: "Anna", exact: true })
+    .click(act);
+  await expectAt(page, CONTACT_PAGE);
+  const tab = page.getByRole("tab", { name: /^Preventivi/ });
+  await expect(tab).toBeVisible();
+  await tab.click(act);
+}
+
+/** Saves a still, full-page screenshot when WEFT_QUOTE_SHOT_DIR names a folder. */
+async function quoteShot(
+  page: Page,
+  name: string,
+  mode: "light" | "dark",
+  phone: boolean,
+): Promise<void> {
+  const shotDir = process.env.WEFT_QUOTE_SHOT_DIR;
+  if (!shotDir) return;
+  await page.emulateMedia({ reducedMotion: "reduce", colorScheme: mode });
+  await page.evaluate((next) => {
+    document.documentElement.dataset.mode = next;
+    if (!document.getElementById("quote-shot-still")) {
+      const hold = document.createElement("style");
+      hold.id = "quote-shot-still";
+      hold.textContent =
+        "*,*::before,*::after{transition:none !important;animation:none !important}";
+      document.head.append(hold);
+    }
+    for (const animation of document.getAnimations()) animation.finish();
+  }, mode);
+  await page.setViewportSize(phone ? { width: 390, height: 844 } : { width: 1280, height: 800 });
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+      }),
+  );
+  await page.screenshot({ path: `${shotDir}/${name}.png`, fullPage: true });
+}
+
+test("Giulia drafts a quote for Anna with two chairs while Sales is on", async ({ browser }) => {
+  test.setTimeout(240_000);
+  const { app, release } = await salesServer(browser, READY_PORT);
+  const context = await browser.newContext({
+    baseURL: `http://127.0.0.1:${READY_PORT}`,
+    locale: "it-IT",
+  });
+  const act = { timeout: 15_000 };
+  try {
+    const page = await context.newPage();
+    await test.step("quote-sign-in", async () => {
+      await signInGiulia(page);
+    });
+    await test.step("quote-create", async () => {
+      await openAnnaQuotes(page);
+      const quotesPanel = page.locator("#panel-quotes");
+      await expect(quotesPanel.locator('[data-quotes="read-only"]')).toHaveCount(0);
+      await quotesPanel.getByLabel("Titolo").fill("Due sedie", act);
+      await quotesPanel.getByRole("button", { name: "Aggiungi preventivo" }).click(act);
+      await expectAt(page, /\/vendite\/quotes\/[0-9a-f-]{36}\?code=created$/);
+      await expect(page.getByText("Preventivo creato.")).toBeVisible();
+    });
+    const price = "Sedia in faggio · Naturale · Incluso";
+    await test.step("quote-kind", async () => {
+      await expect(page.locator('select[name="kind"]')).toBeVisible();
+      await expect(page.locator('select[name="kind"] option', { hasText: "Prodotto" })).toHaveCount(
+        1,
+      );
+      await expect(page.locator('select[name="kind"] option', { hasText: "Nota" })).toHaveCount(1);
+    });
+    await test.step("quote-price", async () => {
+      await expect(page.locator('select[name="price"]')).toBeHidden();
+      await page.locator('select[name="kind"]').selectOption({ label: "Prodotto" }, act);
+      await expect(page.locator('select[name="price"]')).toBeVisible();
+      await expect(page.locator('select[name="price"] option', { hasText: price })).toHaveCount(1);
+    });
+    const form = page.locator("form", { has: page.locator('select[name="kind"]') });
+    const add = async () => {
+      await page.locator('select[name="kind"]').selectOption({ label: "Prodotto" }, act);
+      await page.locator('select[name="price"]').selectOption({ label: price }, act);
+      await form.getByLabel("Testo").fill("Sedia in faggio", act);
+      await page.getByRole("button", { name: "Aggiungi riga" }).click(act);
+    };
+    await test.step("quote-line", async () => {
+      await add();
+      await expect(page.getByText("Riga aggiunta.")).toBeVisible();
+      await expect(page.locator("tr[data-line]")).toHaveCount(1);
+      await add();
+      await expect(page.locator("tr[data-line]")).toHaveCount(2);
+      await expect(page.locator("tr[data-line]").nth(0)).toContainText("Sedia in faggio");
+      await expect(page.locator("tr[data-line]").nth(1)).toContainText("Sedia in faggio");
+      await expect(page.locator("tr[data-line]").nth(0)).toContainText("Prodotto");
+      await expect(page.locator("tr[data-line]").nth(1)).toContainText("Prodotto");
+    });
+    await test.step("quote-note", async () => {
+      await page.locator('select[name="kind"]').selectOption({ label: "Nota" }, act);
+      await expect(page.locator('select[name="price"]')).toBeHidden();
+      await form.getByLabel("Testo").fill("Nota a mano", act);
+      await page.getByRole("button", { name: "Aggiungi riga" }).click(act);
+      await expect(page.locator("tr[data-line]")).toHaveCount(3);
+      await expect(page.locator("tr[data-line]").nth(2)).toContainText("Nota a mano");
+      await expect(page.locator("tr[data-line]").nth(2)).toContainText("Nota");
+    });
+    await test.step("quote-editor-shots", async () => {
+      await quoteShot(page, "quote-editor-light", "light", false);
+      await quoteShot(page, "quote-editor-dark", "dark", false);
+      await quoteShot(page, "quote-editor-phone", "light", true);
+    });
+    await test.step("quote-list", async () => {
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await page.goto("/vendite/quotes", act);
+      await expect(page.getByRole("link", { name: "Due sedie" })).toBeVisible();
+      await expect(page.getByRole("link", { name: "Anna", exact: true })).toBeVisible();
+      await quoteShot(page, "quote-list-light", "light", false);
+      await quoteShot(page, "quote-list-dark", "dark", false);
+      await quoteShot(page, "quote-list-phone", "light", true);
+    });
+    await test.step("quote-contact", async () => {
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await openAnnaQuotes(page);
+      await expect(
+        page.locator("#panel-quotes").getByRole("link", { name: "Due sedie" }),
+      ).toBeVisible();
+      await expect(page.getByRole("button", { name: "Aggiungi preventivo" })).toBeVisible();
+      await quoteShot(page, "quote-contact-light", "light", false);
+      await quoteShot(page, "quote-contact-dark", "dark", false);
+      await quoteShot(page, "quote-contact-phone", "light", true);
+    });
+  } finally {
+    await context.close();
+    await stopApp(app);
+    await release.remove();
+  }
+});
+
+test("refuses Giulia's quote changes once the barrier report is stale, and keeps her quotes readable", async ({
+  browser,
+}) => {
+  test.setTimeout(240_000);
+  const { app, release } = await salesServer(browser, STALE_PORT);
+  const context = await browser.newContext({
+    baseURL: `http://127.0.0.1:${STALE_PORT}`,
+    locale: "it-IT",
+  });
+  const act = { timeout: 15_000 };
+  const salesOff = "Vendite è spento, quindi il preventivo non è cambiato.";
+  try {
+    const page = await context.newPage();
+    let editor = "";
+    await test.step("stale-draft", async () => {
+      await signInGiulia(page);
+      await openAnnaQuotes(page);
+      const quotesPanel = page.locator("#panel-quotes");
+      await quotesPanel.getByLabel("Titolo").fill("Sedie per il bar", act);
+      await quotesPanel.getByRole("button", { name: "Aggiungi preventivo" }).click(act);
+      await expectAt(page, /\/vendite\/quotes\/[0-9a-f-]{36}\?code=created$/);
+      editor = new URL(page.url()).pathname;
+      await page.locator('select[name="kind"]').selectOption({ label: "Nota" }, act);
+      await page
+        .locator("form", { has: page.locator('select[name="kind"]') })
+        .getByLabel("Testo")
+        .fill("Consegna a marzo", act);
+      await page.getByRole("button", { name: "Aggiungi riga" }).click(act);
+      await expect(page.getByText("Riga aggiunta.")).toBeVisible();
+      await expect(page.locator("tr[data-line]")).toHaveCount(1);
+    });
+    // Each change is opened while the barrier is ready, then sent once it is stale.
+    const create = await context.newPage();
+    const add = await context.newPage();
+    const remove = await context.newPage();
+    const undo = await context.newPage();
+    await test.step("stale-open", async () => {
+      await openAnnaQuotes(create);
+      await create.locator("#panel-quotes").getByLabel("Titolo").fill("Tre sedie", act);
+      for (const each of [add, remove, undo]) await each.goto(editor, act);
+      await add.locator('select[name="kind"]').selectOption({ label: "Nota" }, act);
+      await add
+        .locator("form", { has: add.locator('select[name="kind"]') })
+        .getByLabel("Testo")
+        .fill("Seconda nota", act);
+      await expect(remove.getByRole("button", { name: "Rimuovi riga" })).toHaveCount(1);
+      await expect(
+        undo.locator("#record-history").getByRole("button", { name: "Annulla" }),
+      ).not.toHaveCount(0);
+    });
+    await release.stale();
+    await test.step("stale-create", async () => {
+      await create.getByRole("button", { name: "Aggiungi preventivo" }).click(act);
+      await expectAt(create, /\/contacts\/[0-9a-f-]{36}\?quote=sales_off#quotes$/);
+      const quotesPanel = create.locator("#panel-quotes");
+      await expect(quotesPanel.getByText(salesOff)).toBeVisible();
+      await expect(quotesPanel.locator('[data-quotes="read-only"]')).toBeVisible();
+      await expect(quotesPanel.getByRole("link", { name: "Sedie per il bar" })).toBeVisible();
+      await expect(quotesPanel.getByRole("link", { name: "Tre sedie" })).toHaveCount(0);
+      await expect(quotesPanel.getByRole("button", { name: "Aggiungi preventivo" })).toHaveCount(0);
+      await quoteShot(create, "quote-contact-read-only-light", "light", false);
+    });
+    const unchanged = async (each: Page) => {
+      await expect(each.locator("tr[data-line]")).toHaveCount(1);
+      await expect(each.locator("tr[data-line]").nth(0)).toContainText("Consegna a marzo");
+      await expect(each.locator('[data-quotes="read-only"]')).toBeVisible();
+      await expect(each.getByRole("button", { name: "Aggiungi riga" })).toHaveCount(0);
+      await expect(each.getByRole("button", { name: "Rimuovi riga" })).toHaveCount(0);
+      await expect(
+        each.locator("#record-history").getByRole("button", { name: "Annulla" }),
+      ).toHaveCount(0);
+    };
+    await test.step("stale-add", async () => {
+      await add.getByRole("button", { name: "Aggiungi riga" }).click(act);
+      await expectAt(add, /\/vendite\/quotes\/[0-9a-f-]{36}\?code=sales_off$/);
+      await expect(add.getByText(salesOff)).toBeVisible();
+      await unchanged(add);
+    });
+    await test.step("stale-remove", async () => {
+      await remove.getByRole("button", { name: "Rimuovi riga" }).click(act);
+      await expectAt(remove, /\/vendite\/quotes\/[0-9a-f-]{36}\?code=sales_off$/);
+      await expect(remove.getByText(salesOff)).toBeVisible();
+      await unchanged(remove);
+    });
+    await test.step("stale-undo", async () => {
+      await undo
+        .locator("#record-history")
+        .getByRole("button", { name: "Annulla" })
+        .first()
+        .click(act);
+      await expect(
+        undo.getByText(
+          "Vendite è spento, quindi questa modifica del preventivo ora non si può annullare.",
+        ),
+      ).toBeVisible();
+      await unchanged(undo);
+      await quoteShot(undo, "quote-editor-read-only-light", "light", false);
+    });
+    await test.step("stale-list", async () => {
+      await page.goto("/vendite/quotes", act);
+      await expect(page.locator('[data-quotes="read-only"]')).toBeVisible();
+      await expect(page.getByRole("link", { name: "Sedie per il bar" })).toBeVisible();
+      await expect(page.getByRole("link", { name: "Tre sedie" })).toHaveCount(0);
+      await quoteShot(page, "quote-list-read-only-light", "light", false);
+    });
+  } finally {
+    await context.close();
+    await stopApp(app);
+    await release.remove();
   }
 });

@@ -40,6 +40,7 @@ export const LOG_EVENTS = [
   "plugins.unavailable",
   "proxy.edge-unconfigured",
   "proxy.session-unchecked",
+  "quote.failed",
   "settings.disk-unavailable",
   "settings.lockout-unavailable",
   "settings.password-unavailable",

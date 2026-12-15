@@ -109,6 +109,9 @@ export default async function VenditePage({
             <li>
               <a href="/vendite/deals">{t("deals.nav")}</a>
             </li>
+            <li>
+              <a href="/vendite/quotes">{t("quotes.nav")}</a>
+            </li>
           </ul>
           {access === "ready" ? (
             <form className="form" action={tryVendite}>

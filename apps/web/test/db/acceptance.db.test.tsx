@@ -384,6 +384,8 @@ describe("auth acceptance gate on the web", () => {
       "/vendite/deals",
       "/vendite/price-lists",
       "/vendite/products",
+      "/vendite/quotes",
+      "/vendite/quotes/[id]",
       "/vendite/tax",
     ]);
     expect(handlers).toEqual([

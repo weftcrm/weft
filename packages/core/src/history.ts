@@ -11,9 +11,17 @@ import {
   performAction,
 } from "./core-actions.ts";
 import { FileInputError } from "./file-limits.ts";
+import { QuoteSalesOffError, salesBarrierReady } from "./quote-gate.ts";
 
 export type HistoryKind =
-  "contact" | "contact_status" | "record" | "record_type" | "company_theme" | "deal" | "deal_stage";
+  | "contact"
+  | "contact_status"
+  | "record"
+  | "record_type"
+  | "company_theme"
+  | "deal"
+  | "deal_stage"
+  | "quote";
 
 interface HistoryFact {
   readonly id: string;
@@ -71,7 +79,8 @@ export function historyKind(value: unknown): HistoryKind | null {
     value === "record_type" ||
     value === "company_theme" ||
     value === "deal" ||
-    value === "deal_stage"
+    value === "deal_stage" ||
+    value === "quote"
     ? value
     : null;
 }
@@ -82,6 +91,9 @@ function denied(action: string): never {
 
 function historyRefusal(action: string, error: unknown): never {
   const cause = error instanceof ActionFailedError ? error.cause : error;
+  if (cause instanceof QuoteSalesOffError || error instanceof QuoteSalesOffError) {
+    throw new QuoteSalesOffError();
+  }
   if (cause instanceof FileInputError || error instanceof FileInputError) denied(action);
   const code = (cause as { code?: string } | null)?.code;
   if (typeof code === "string") denied(action);
@@ -98,13 +110,18 @@ export async function readRecordHistory(
 ): Promise<RecordHistory | null> {
   const id = contactRelationCursor(record);
   if (historyKind(kind) === null || id === null) return null;
-  return asViewer(pool, companyId, person, async (client) => {
+  const view = await asViewer(pool, companyId, person, async (client) => {
     const result = await client.query<{ view: RecordHistory | null }>(
       "select weft.record_history_for($1, $2, $3) as view",
       [kind, id, contactRelationCursor(after)],
     );
     return result.rows[0]?.view ?? null;
   });
+  // While Sales is off a quote's lines stay as they are, so no undo is offered.
+  if (view !== null && kind === "quote" && !(await salesBarrierReady())) {
+    return { ...view, rows: view.rows.map((row) => ({ ...row, canUndo: false })) };
+  }
+  return view;
 }
 
 interface UndoTarget {
@@ -126,6 +143,8 @@ export async function undoHistory(
   const id = contactRelationCursor(record);
   const old = contactRelationCursor(fact);
   if (historyKind(kind) === null || id === null || old === null) denied("undo");
+  // While Sales is off no quote change is undone, whatever the history allows.
+  if (kind === "quote" && !(await salesBarrierReady())) throw new QuoteSalesOffError();
   try {
     const selected = await asViewer(pool, companyId, person, async (client) => {
       const row = await client.query<{ inverse: UndoTarget | null }>(

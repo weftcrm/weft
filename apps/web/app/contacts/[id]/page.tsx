@@ -63,6 +63,8 @@ import { changePhoneAction } from "../../history/actions";
 import { HistorySection } from "../../history/section";
 import { type ContactDealBundle, contactDealsWhenReady } from "../../vendite/deals/available";
 import { ContactDeals } from "../../vendite/deals/section";
+import { type ContactQuoteBundle, contactQuotesWhenReady } from "../../vendite/quotes/available";
+import { ContactQuotes } from "../../vendite/quotes/section";
 import {
   createFileLinkAction,
   mergeAction,
@@ -718,6 +720,10 @@ export default async function ContactPage({
     pool === undefined || companyId === undefined
       ? Promise.resolve(null)
       : contactDealsWhenReady(pool, companyId, person, contact.id);
+  const quoteRead: Promise<ContactQuoteBundle | null> =
+    pool === undefined || companyId === undefined
+      ? Promise.resolve(null)
+      : contactQuotesWhenReady(pool, companyId, person, contact.id);
   const [
     status,
     duplicates,
@@ -730,6 +736,7 @@ export default async function ContactPage({
     firstRelations,
     firstActivities,
     loadedDeals,
+    loadedQuotes,
   ] = await Promise.all([
     readContactStatusFor(person, contact.id),
     readContactDuplicatesFor(person, contact.id),
@@ -742,8 +749,10 @@ export default async function ContactPage({
     relationAfter ? readContactRelationsFor(person, contact.id, "", null) : relationPage,
     activityAfter ? readContactActivitiesFor(person, contact.id, null, "") : activityPage,
     dealRead,
+    quoteRead,
   ]);
   const dealBundle = loadedDeals;
+  const quoteBundle = loadedQuotes;
   // With the time zone of the server beside it, as elsewhere in the app.
   const time = new Intl.DateTimeFormat(locale, {
     year: "numeric",
@@ -905,6 +914,23 @@ export default async function ContactPage({
         />
       ),
     });
+  if (quoteBundle?.canRead)
+    panels.push({
+      id: "quotes",
+      name: t("contacts.quotes"),
+      count: String(quoteBundle.quotes.length),
+      content: (
+        <ContactQuotes
+          t={t}
+          contactId={contact.id}
+          quotes={quoteBundle.quotes}
+          deals={quoteBundle.deals}
+          canCreate={quoteBundle.canCreate}
+          writable={quoteBundle.writable}
+          notice={query.quote}
+        />
+      ),
+    });
   if (history)
     panels.push({
       id: "record-history",
@@ -939,9 +965,11 @@ export default async function ContactPage({
             ? "relations"
             : query.historyAfter || query.historyAnswer
               ? "record-history"
-              : query.deal
-                ? "deals"
-                : "overview";
+              : query.quote
+                ? "quotes"
+                : query.deal
+                  ? "deals"
+                  : "overview";
   const initial = panels.find((panel) => panel.id === selected)?.id ?? "overview";
   return (
     <Room

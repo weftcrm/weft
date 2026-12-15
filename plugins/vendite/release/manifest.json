@@ -1,7 +1,7 @@
 {
   "format": 2,
   "id": "com.weft.vendite",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "weft",
   "engines": {
     "weft": ">=0.1.0 <1.0.0"
@@ -17,7 +17,25 @@
   },
   "data": {
     "adds": {
-      "recordTypes": ["vendite.settings"]
+      "recordTypes": ["vendite.settings", "vendite.quote", "vendite.quote_line"],
+      "lineKinds": [
+        {
+          "key": "vendite.product",
+          "schema": "./views/menu.json",
+          "printable": true,
+          "capability": "sales.quotes",
+          "version": "1",
+          "itemRef": "price"
+        },
+        {
+          "key": "vendite.note",
+          "schema": "./views/menu.json",
+          "printable": false,
+          "capability": "sales.quotes",
+          "version": "1",
+          "itemRef": "text"
+        }
+      ]
     },
     "grants": [],
     "export": false,

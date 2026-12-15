@@ -35,11 +35,11 @@ export const OFFICIAL_RELEASE = [
   {
     "id": "com.weft.vendite",
     "publisher": "weft",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "folder": "vendite",
-    "digest": "c944ad4250f529e662f3477d73f22172dc4e0e3d458a8710b76686f25812bd6b",
+    "digest": "15983e0bdb09396b3850325d21f803ceed1c2a7cdced2c42fa724440be75390f",
     "files": {
-      "manifest.json": "cf9a9bf85724f1e82dea44918e26ece18fd70f1db58aa47c4e0e9e668a7ea2f1",
+      "manifest.json": "23bed0a18bc6147a4ee5133cacdd2b3556d5486289b12c325fa56cd9cd8d8ab3",
       "plugin.mjs": "8fc220975786d186eb65db3ea55e702847baf49e8c79beb3517e986a97e8d810"
     }
   }

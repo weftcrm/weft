@@ -1,0 +1,69 @@
+{
+  "format": 2,
+  "id": "com.weft.vendite",
+  "version": "0.1.0",
+  "publisher": "weft",
+  "engines": {
+    "weft": ">=0.1.0 <1.0.0"
+  },
+  "requiresCapabilities": {
+    "tax.regime": "^1"
+  },
+  "providesCapabilities": {
+    "sales.products": "1",
+    "sales.deals": "1",
+    "sales.quotes": "1",
+    "sales.orders": "1"
+  },
+  "data": {
+    "adds": {
+      "recordTypes": ["vendite.settings"]
+    },
+    "grants": [],
+    "export": false,
+    "search": ["vendite.settings"]
+  },
+  "actions": [
+    {
+      "id": "sales.products.list",
+      "version": 1,
+      "risk": "read",
+      "effects": []
+    },
+    {
+      "id": "sales.deals.list",
+      "version": 1,
+      "risk": "read",
+      "effects": []
+    },
+    {
+      "id": "sales.quotes.list",
+      "version": 1,
+      "risk": "read",
+      "effects": []
+    },
+    {
+      "id": "sales.orders.list",
+      "version": 1,
+      "risk": "read",
+      "effects": []
+    }
+  ],
+  "ui": [
+    {
+      "slot": "app.menu",
+      "kind": "declarative",
+      "view": "./views/menu.json",
+      "content": {
+        "title": { "en": "Sales", "it": "Vendite" },
+        "messages": {
+          "en": { "off": "Sales stays off until this server has an approved barrier report." },
+          "it": {
+            "off": "Vendite resta spento finché questo server non ha un rapporto di isolamento approvato."
+          }
+        },
+        "blocks": [{ "component": "list", "label": "off", "items": [], "empty": "off" }]
+      }
+    }
+  ]
+}

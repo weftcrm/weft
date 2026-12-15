@@ -34,6 +34,19 @@ export const CATALOG_GRANTS: readonly string[] = [
   "function weft.tax_regimes(): EXECUTE",
 ];
 
+/** Grants 0043 adds for weft_business. Earlier rollout tests exclude them. */
+export const QUOTE_GRANTS: readonly string[] = [
+  "function weft.quote_create(p_call uuid, p_id uuid, p_contact uuid, p_deal uuid, p_title text): EXECUTE",
+  "function weft.quote_line_add(p_call uuid, p_line uuid, p_quote uuid, p_kind text, p_price uuid, p_body text, p_quantity integer): EXECUTE",
+  "function weft.quote_line_remove(p_call uuid, p_quote uuid, p_line uuid): EXECUTE",
+  "function weft.quotes_for(p_contact uuid): EXECUTE",
+  "function weft.quote_lines_for(p_quote uuid): EXECUTE",
+  "function weft.quote_line_kinds_for(): EXECUTE",
+  "function weft.may_read_quotes(): EXECUTE",
+  "function weft.may_create_quote(p_contact uuid): EXECUTE",
+  "function weft.quote_writes_open(): EXECUTE",
+];
+
 /** Grants 0042 adds for weft_business. Earlier rollout tests exclude them. */
 export const DEAL_GRANTS: readonly string[] = [
   "function weft.deal_create(p_call uuid, p_id uuid, p_contact uuid, p_title text): EXECUTE",
@@ -392,6 +405,7 @@ export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Obje
     // 0040_catalog_tax: products, prices and the selected tax regime.
     ...CATALOG_GRANTS,
     ...DEAL_GRANTS,
+    ...QUOTE_GRANTS,
     DIRECTORY_GRANT,
     ...(PLUGIN_GRANTS[BUSINESS_ROLE] ?? []),
   ]),

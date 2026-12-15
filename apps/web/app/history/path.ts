@@ -17,5 +17,7 @@ export function historyPath(kind: HistoryKind, id: string): string {
       return `/vendite/deals?deal=${id}&`;
     case "deal_stage":
       return `/vendite/deals?stages=1&stage=${id}&`;
+    case "quote":
+      return `/vendite/quotes/${id}?`;
   }
 }

@@ -4,7 +4,7 @@ import pg from "pg";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { loadShippedMigrations, migrate } from "../../src/admin.ts";
 import { CONTACT_RELATION_CHANGED_REF } from "../../src/core-actions.ts";
-import { CATALOG_GRANTS, DEAL_GRANTS, DIRECTORY_GRANT } from "../../src/grants.ts";
+import { CATALOG_GRANTS, DEAL_GRANTS, DIRECTORY_GRANT, QUOTE_GRANTS } from "../../src/grants.ts";
 import {
   ActionDeniedError,
   addContactNote,
@@ -416,6 +416,7 @@ it("keeps the S16 SQL contract and undoes a populated merge after upgrading from
       DIRECTORY_GRANT,
       ...CATALOG_GRANTS,
       ...DEAL_GRANTS,
+      ...QUOTE_GRANTS,
     ].sort(),
   );
   expect(oldRows.fields.map(({ name }) => name)).toEqual([
