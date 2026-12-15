@@ -24,14 +24,55 @@
   object-fit: contain;
 }
 
+/* The rail frames the crossing, 11 degrees off the original weave. Let
+   every edge fade to the actual rail, including custom company colours. */
+.loom--rail {
+  display: none;
+}
+@container rail (min-height: 144px) {
+  .loom--rail {
+    display: block;
+    position: relative;
+    flex: none;
+    aspect-ratio: 232 / 187;
+    max-width: 100%;
+    height: min(187px, 100% - var(--space-6));
+    margin-bottom: var(--space-3);
+    opacity: 0.3;
+    mask-image: radial-gradient(
+      ellipse 50% 50%,
+      currentColor 14%,
+      color-mix(in srgb, currentColor 78%, transparent) 38%,
+      transparent 99%
+    );
+  }
+  .loom--rail > span {
+    position: absolute;
+    inset: 0;
+    background-color: currentColor;
+    mask: var(--fibre) center / contain no-repeat;
+  }
+  .loom--rail .loom__core {
+    --fibre: url("../ui/loom/rail-core.svg");
+  }
+  .loom--rail .loom__plugins {
+    --fibre: url("../ui/loom/rail-plugins.svg");
+    opacity: 0.85;
+  }
+  .loom--rail .loom__ai {
+    --fibre: url("../ui/loom/rail-ai.svg");
+    background-color: var(--actor-stitch);
+  }
+}
+
 @media (prefers-reduced-motion: no-preference) {
-  .loom--welcome .loom__core {
+  :is(.loom--welcome, .loom--rail) .loom__core {
     animation: weave-in 500ms cubic-bezier(0.16, 0.76, 0.35, 1) backwards;
   }
-  .loom--welcome .loom__plugins {
+  :is(.loom--welcome, .loom--rail) .loom__plugins {
     animation: weft-in 860ms 120ms cubic-bezier(0.35, 0.07, 0.29, 0.99) backwards;
   }
-  .loom--welcome .loom__ai {
+  :is(.loom--welcome, .loom--rail) .loom__ai {
     animation: draw-in 670ms 530ms ease-in-out backwards;
   }
   @keyframes weave-in {

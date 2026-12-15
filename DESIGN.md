@@ -182,7 +182,7 @@ The component board, `design/identity/screens/40-components-*`, shows every part
 - **Keys** (`kbd`): 12 px mono on a `line/strong` outline, `radius/xs`.
 - **Avatar.** Initials on a hue tint, 20 to 56 px. The initials use a text style at weight 600, so they follow the company text size and the 11 px floor: `label` for 20 to 28 px, `small` for 32, `body-strong` for 36, `title` for 48 and `title-lg` for 56.
 - **Segmented control.**
-- **Navigation item.** Icon, label and the key sequence, for example `G C`. The active item uses `bg/active`, an ink label and a 3 px mark. The compact rail exposes names on keyboard focus.
+- **Navigation item.** Icon, label and the key sequence, for example `G C`. The active item uses `bg/active`, an ink label and a 3 px mark. The compact rail exposes names on keyboard focus. In the full rail, five fibres from each ribbon cross above Shortcuts. The artwork follows the navigation mark and the orange stitch. It fades into the rail and disappears below 144 px of free height, in compact mode, in forced colours and on the bottom bar.
 - **Table row.** 40 px high with a hairline bottom border:
   - selected: `bg/select`;
   - keyboard cursor: inner focus ring.
@@ -362,7 +362,7 @@ The other rules:
   - The focus ring is always visible on keyboard focus.
 - **Not colour alone.** Status badges carry a label and a dot. An overdue date also says "today" or "overdue", and errors have an icon and text.
 - **Motion.** Commands, navigation and theme switches respond immediately. Routine feedback lasts 120–160 ms. A disclosure plus rotates 45° over 180 ms and the welcome arrow moves 3 px in 200 ms. The busy indicator runs only while a form is submitting.
-- **Welcome artwork.** One branded entrance is longer. The warp slides in over 500 ms, the weft reveals from 120 to 980 ms, and the orange thread reveals from 530 to 1,200 ms. The artwork reserves its final size and leaves the sign-in action usable. Sign-in, recovery and signed-in panels start at rest. Every animation and transition requires `prefers-reduced-motion: no-preference`.
+- **Welcome and rail artwork.** Both use the same single entrance. The warp slides in over 500 ms, the weft reveals from 120 to 980 ms, and the orange thread reveals from 530 to 1,200 ms. The artwork reserves its final size and leaves the sign-in action usable. Sign-in, recovery and signed-in content panels start at rest. Every animation and transition requires `prefers-reduced-motion: no-preference`.
 - **Text size.** The company's text size is a floor: browser zoom and system text size still apply on top of it.
 
 ### Contrast of every pair (Indigo)

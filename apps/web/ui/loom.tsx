@@ -14,7 +14,7 @@ const layers = [
 ] as const;
 
 /** The three transparent layers of the Weft mark, in their original order.
- * Only the public welcome plays the entrance. Other placements are decorative. */
+ * The welcome shares its entrance with the rail. Other placements stay still. */
 export function Loom({
   variant,
   label,

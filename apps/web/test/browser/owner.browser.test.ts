@@ -2564,8 +2564,12 @@ test.describe("appearance in a real browser", () => {
       await signInAs(lucaPage, LUCA, people.Luca);
       await expectAt(lucaPage, /\/$/);
       expect(await token(lucaPage, "--accent-default")).toBe("#4f5bd5");
+      await lucaPage.setViewportSize({ width: 1280, height: 900 });
       const rail = lucaPage.locator(".shell__header");
       const initialInk = await rail.evaluate((item) => getComputedStyle(item).backgroundColor);
+      const warp = rail.locator(".loom__core");
+      await expect(warp).toBeVisible();
+      const initialWarp = await warp.evaluate((item) => getComputedStyle(item).backgroundColor);
       await lucaPage.goto("/settings/appearance");
       await expect(
         lucaPage.getByText("L'aspetto dell'azienda lo sceglie una persona il cui ruolo"),
@@ -2641,6 +2645,12 @@ test.describe("appearance in a real browser", () => {
       expect(await token(lucaPage, "--accent-default")).toBe(warm["--theme-default-light"]);
       expect(await token(lucaPage, "--radius-sm")).toBe("10px");
       await expect(rail).not.toHaveCSS("background-color", initialInk);
+      await expect(warp).toBeVisible();
+      await expect(warp).not.toHaveCSS("background-color", initialWarp);
+      await expect(warp).toHaveCSS(
+        "background-color",
+        await rail.locator(".logo__mark").evaluate((mark) => getComputedStyle(mark).fill),
+      );
       const current = rail.locator('.shell__link[aria-current="page"]');
       await expect(current).toHaveCSS("border-radius", "10px");
       await expect(current).toHaveCSS("font-size", "15.5px");
