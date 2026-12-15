@@ -8,15 +8,17 @@ import {
   ensureVendite,
   listDeals,
   listQuoteLineKinds,
-  listQuoteLines,
   listQuotes,
   mayCreateQuote,
   mayReadQuotes,
   type PersonActor,
   type Quote,
-  type QuoteLine,
+  type QuoteDocument,
   type QuoteLineKind,
+  type QuoteRule,
+  quoteRule,
   quoteWritesOpen,
+  readQuoteDocument,
 } from "@weft/core";
 import type pg from "pg";
 
@@ -25,7 +27,9 @@ function quoteFunctionMissing(error: unknown): boolean {
     error instanceof Error &&
     "code" in error &&
     error.code === "42883" &&
-    (error.message.includes("weft.quotes_for(") ||
+    (error.message.includes("weft.quote_rule(") ||
+      error.message.includes("weft.quote_document_for(") ||
+      error.message.includes("weft.quotes_for(") ||
       error.message.includes("weft.quote_lines_for(") ||
       error.message.includes("weft.quote_line_kinds_for(") ||
       error.message.includes("weft.quote_line_kind_register(") ||
@@ -39,6 +43,7 @@ export interface ContactQuoteBundle {
   readonly quotes: readonly Quote[];
   readonly deals: readonly Deal[];
   readonly canCreate: boolean;
+  readonly rule: QuoteRule | null;
   readonly canRead: boolean;
   /** False while Sales is off: quotes stay readable and nothing offers a change. */
   readonly writable: boolean;
@@ -62,6 +67,7 @@ const CLOSED: ContactQuoteBundle = {
   quotes: [],
   deals: [],
   canCreate: false,
+  rule: null,
   canRead: false,
   writable: false,
 };
@@ -102,6 +108,7 @@ export async function contactQuotesWhenReady(
       quotes: readOnly(quotes, writable),
       deals,
       canCreate: canCreate && writable,
+      rule: canCreate && writable ? await quoteRule(pool, companyId, person, contactId) : null,
       canRead: true,
       writable,
     };
@@ -131,6 +138,7 @@ export async function quotesWhenReady(
       quotes: readOnly(quotes, writable),
       deals: [],
       canCreate: false,
+      rule: null,
       canRead: true,
       writable,
     };
@@ -145,12 +153,12 @@ export type QuoteDraft =
   | {
       readonly status: "ready";
       readonly quote: Quote;
-      readonly lines: readonly QuoteLine[];
+      readonly document: QuoteDocument;
       readonly kinds: readonly QuoteLineKind[];
       readonly writable: boolean;
     };
 
-/** One draft, or null when migration 0043 is not applied yet. */
+/** One draft, or null when migration 0044 is not applied yet. */
 export async function quoteDraftWhenReady(
   pool: pg.Pool,
   companyId: string,
@@ -164,13 +172,13 @@ export async function quoteDraftWhenReady(
     const quotes = await listQuotes(pool, companyId, person, null);
     const found = quotes.find((item) => item.id === quoteId);
     if (found === undefined) return { status: "denied" };
-    const lines = await listQuoteLines(pool, companyId, person, quoteId);
-    if (lines === null) return { status: "denied" };
+    const document = await readQuoteDocument(pool, companyId, person, quoteId);
+    if (document === null) return { status: "denied" };
     const writable = await quoteWritesOpen(pool, companyId, person);
     const kinds = writable ? await productKinds(pool, companyId, person) : [];
     const [quote] = readOnly([found], writable);
     if (quote === undefined) return { status: "denied" };
-    return { status: "ready", quote, lines, kinds, writable };
+    return { status: "ready", quote, document, kinds, writable };
   } catch (error) {
     if (quoteFunctionMissing(error)) return null;
     throw error;

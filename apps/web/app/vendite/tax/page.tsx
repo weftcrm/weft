@@ -1,19 +1,27 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { listTaxRegimes, officialTaxProviders } from "@weft/core";
+import { listTaxRegimes, officialTaxProviders, quoteRule, quoteWritesOpen } from "@weft/core";
 import type { Metadata } from "next";
 import { requestTranslator } from "../../../i18n/request";
 import type { MessageKey } from "../../../i18n/translate";
 import { instanceCompanyId } from "../../../lib/company";
 import { businessPool } from "../../../lib/database";
 import { Icon } from "../../../ui/icon";
+import { Select } from "../../../ui/input";
 import { Room } from "../../../ui/room";
 import { viewer } from "../../contacts/read";
 import { catalogTaxReadiness } from "../access";
-import { checkRegimeAction, installRegimeAction, selectRegimeAction } from "./actions";
+import {
+  changeQuoteRuleAction,
+  checkRegimeAction,
+  installRegimeAction,
+  selectRegimeAction,
+} from "./actions";
 
 export const dynamic = "force-dynamic";
 
 const CODES = [
+  "rule_saved",
+  "sales_off",
   "installed",
   "selected",
   "checked",
@@ -57,6 +65,10 @@ export default async function TaxPage({
   const readiness = ready ? await catalogTaxReadiness(person) : "missing";
   const denied = readiness === "denied";
   const regimes = ready && !denied ? await listTaxRegimes(pool, companyId, person) : [];
+  const rule =
+    ready && !denied && (await quoteWritesOpen(pool, companyId, person))
+      ? await quoteRule(pool, companyId, person, null)
+      : null;
   const packs = denied ? [] : await officialTaxProviders();
   const installed = new Set(regimes.map((regime) => regime.pluginId));
   const key: MessageKey | undefined = code ? `catalog.notice.${code}` : undefined;
@@ -75,6 +87,7 @@ export default async function TaxPage({
       {key ? (
         <p
           className={
+            code === "sales_off" ||
             code === "invalid" ||
             code === "denied" ||
             code === "unavailable" ||
@@ -135,6 +148,22 @@ export default async function TaxPage({
               {t("catalog.tax.select")}
             </button>
           </form>
+          {rule ? (
+            <form className="form" action={changeQuoteRuleAction}>
+              <Select
+                name="rule"
+                label={t("quotes.rule.label")}
+                defaultValue={rule}
+                options={(["none", "before_tax", "after_tax"] as const).map((value) => ({
+                  value,
+                  label: t(`quotes.rule.${value}`),
+                }))}
+              />
+              <button type="submit" className="button">
+                {t("quotes.rule.save")}
+              </button>
+            </form>
+          ) : null}
           {regimes
             .filter((regime) => !regime.verified)
             .map((regime) => (

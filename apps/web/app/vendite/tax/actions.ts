@@ -4,9 +4,13 @@
 import {
   CatalogDeniedError,
   CatalogInputError,
+  changeQuoteRule,
   checkRegime,
   installOfficialPlugin,
   officialTaxProviders,
+  QuoteDeniedError,
+  QuoteInputError,
+  QuoteSalesOffError,
   selectRegime,
 } from "@weft/core";
 import { headers } from "next/headers";
@@ -22,8 +26,9 @@ function text(form: FormData, name: string): string {
 }
 
 function codeOf(error: unknown): string {
-  if (error instanceof CatalogInputError) return "invalid";
-  if (error instanceof CatalogDeniedError) return "denied";
+  if (error instanceof CatalogInputError || error instanceof QuoteInputError) return "invalid";
+  if (error instanceof QuoteSalesOffError) return "sales_off";
+  if (error instanceof CatalogDeniedError || error instanceof QuoteDeniedError) return "denied";
   logEvent("catalog.failed", error);
   return "unavailable";
 }
@@ -85,6 +90,24 @@ export async function checkRegimeAction(form: FormData): Promise<void> {
   else {
     try {
       await checkRegime(pool, companyId, person, text(form, "plugin"));
+    } catch (error) {
+      code = codeOf(error);
+    }
+  }
+  redirect(`/vendite/tax?code=${code}`);
+}
+
+export async function changeQuoteRuleAction(form: FormData): Promise<void> {
+  const requestHeaders = await headers();
+  await refuseRestricted(requestHeaders);
+  const person = await requirePerson(requestHeaders);
+  const pool = businessPool();
+  const companyId = instanceCompanyId();
+  let code = "rule_saved";
+  if (pool === undefined || companyId === undefined) code = "unavailable";
+  else {
+    try {
+      await changeQuoteRule(pool, companyId, person, text(form, "rule"));
     } catch (error) {
       code = codeOf(error);
     }

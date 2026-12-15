@@ -31,6 +31,8 @@ import {
   type PersonActor,
   pluginNeedsReleaseRestore,
   RUNTIME_ROLE,
+  readQuoteDocument,
+  selectRegime,
   setPrice,
   VENDITE_ID,
   withCompany,
@@ -114,7 +116,30 @@ beforeAll(async () => {
     return result.rows[0]?.answer;
   });
   expect(installed).toBe("installed");
+  await migrate(migrator, migrations, 43);
+  const oldSite = await createSite(business, company, owner, "Firenze");
+  const oldContact = await createContact(business, company, owner, {
+    kind: "person",
+    name: "Ada",
+    siteId: oldSite,
+  });
+  const oldQuote = randomUUID();
+  await withCompany(db.pool(MIGRATOR_ROLE), company, async (client) => {
+    await client.query(
+      "insert into weft.quotes(company_id,id,contact_id,title) values ($1,$2,$3,'Bozza')",
+      [company, oldQuote, oldContact],
+    );
+    await client.query(
+      "insert into weft.quote_lines(company_id,id,quote_id,position,kind,body,quantity) values ($1,$2,$3,1,'vendite.note','Nota',1)",
+      [company, randomUUID(), oldQuote],
+    );
+  });
   await migrate(migrator, migrations);
+  expect(await readQuoteDocument(business, company, owner, oldQuote)).toMatchObject({
+    tax: null,
+    totals: null,
+    lines: [{ text: "Nota", money: null }],
+  });
 });
 
 afterAll(async () => {
@@ -177,6 +202,7 @@ it("upgrades an enabled S34 Sales and restores it with its settings and both quo
     name: "Anna Bianchi",
     siteId: milano,
   });
+  await selectRegime(business, company, owner, "it");
   const product = await createProduct(business, company, owner, "Sedia in faggio");
   const variant = await createVariant(business, company, owner, product, "Naturale");
   const list = await createPriceList(business, company, owner, "Listino", "EUR", true);
@@ -189,6 +215,7 @@ it("upgrades an enabled S34 Sales and restores it with its settings and both quo
   await addQuoteLine(business, company, owner, quote, {
     kind: "vendite.product",
     priceId: price.id,
+    category: "standard",
     body: "Sedia in faggio",
     quantity: 2,
   });

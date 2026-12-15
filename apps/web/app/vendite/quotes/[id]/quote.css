@@ -1,0 +1,36 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+.quote-price {
+  margin-block: var(--space-1);
+  font-size: var(--type-small-size);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.quote-price strong {
+  color: var(--text-primary);
+}
+[data-quote-totals] {
+  margin-block: var(--space-4);
+  font-variant-numeric: tabular-nums;
+}
+[data-quote-price] {
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+@media (min-width: 741px) {
+  .quote-description {
+    width: 46%;
+  }
+  .quote-quantity {
+    display: none;
+  }
+}
+@media (max-width: 740px) {
+  .quote-quantity {
+    color: var(--text-secondary);
+  }
+  .contacts-table__grid tr[data-line] td:nth-child(2) {
+    align-self: start;
+    text-align: right;
+  }
+}

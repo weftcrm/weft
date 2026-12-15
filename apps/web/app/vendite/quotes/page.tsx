@@ -11,6 +11,7 @@ import { Submit } from "../../../ui/submit";
 import { viewer } from "../../contacts/read";
 import { createQuoteAction } from "./actions";
 import { quotesWhenReady } from "./available";
+import { DocumentDiscount } from "./section";
 import { QuoteTable } from "./view";
 
 export const dynamic = "force-dynamic";
@@ -22,6 +23,7 @@ const CODES = [
   "invalid",
   "denied",
   "sales_off",
+  "tax_required",
   "unavailable",
 ] as const;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -62,7 +64,7 @@ export default async function QuotesPage({
         person,
         view === "contact" && filter !== "" ? filter : null,
       )
-    : { quotes: [], deals: [], canCreate: false, canRead: false, writable: false };
+    : { quotes: [], deals: [], canCreate: false, rule: null, canRead: false, writable: false };
   const back = (
     <a className="back" href="/vendite">
       <Icon name="arrow-left" size={15} />
@@ -89,7 +91,11 @@ export default async function QuotesPage({
   }
   const key: MessageKey | undefined = code ? `quotes.notice.${code}` : undefined;
   const bad =
-    code === "invalid" || code === "denied" || code === "sales_off" || code === "unavailable";
+    code === "tax_required" ||
+    code === "invalid" ||
+    code === "denied" ||
+    code === "sales_off" ||
+    code === "unavailable";
   const allHref = "/vendite/quotes";
   const contactHref =
     filter === ""
@@ -132,6 +138,7 @@ export default async function QuotesPage({
           <input type="hidden" name="view" value="contact" />
           <input type="hidden" name="contact" value={filter} />
           <Input name="title" label={t("quotes.titleField")} autoComplete="off" maxLength={80} />
+          <DocumentDiscount t={t} rule={loaded.rule} />
           {loaded.deals.length > 0 ? (
             <Select
               name="deal"

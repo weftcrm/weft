@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import type { Deal, Quote } from "@weft/core";
+import type { Deal, Quote, QuoteRule } from "@weft/core";
 import type { Translate } from "../../../i18n/translate";
 import { Input, Select } from "../../../ui/input";
 import { Submit } from "../../../ui/submit";
@@ -12,6 +12,7 @@ const CODES = [
   "invalid",
   "denied",
   "sales_off",
+  "tax_required",
   "unavailable",
 ] as const;
 
@@ -26,6 +27,7 @@ export function ContactQuotes({
   quotes,
   deals,
   canCreate,
+  rule,
   writable,
   notice,
 }: {
@@ -34,13 +36,18 @@ export function ContactQuotes({
   quotes: readonly Quote[];
   deals: readonly Deal[];
   canCreate: boolean;
+  rule: QuoteRule | null;
   /** False while Sales is off: the quotes stay listed and nothing changes them. */
   writable: boolean;
   notice: string | string[] | undefined;
 }) {
   const code = CODES.find((item) => item === one(notice));
   const bad =
-    code === "invalid" || code === "denied" || code === "sales_off" || code === "unavailable";
+    code === "tax_required" ||
+    code === "invalid" ||
+    code === "denied" ||
+    code === "sales_off" ||
+    code === "unavailable";
   return (
     <section className="room__section" id="quotes" tabIndex={-1}>
       <h2 className="room__heading">{t("contacts.quotes")}</h2>
@@ -70,6 +77,7 @@ export function ContactQuotes({
           <input type="hidden" name="from" value="contact" />
           <input type="hidden" name="contact" value={contactId} />
           <Input name="title" label={t("quotes.titleField")} autoComplete="off" maxLength={80} />
+          <DocumentDiscount t={t} rule={rule} />
           {deals.length > 0 ? (
             <Select
               name="deal"
@@ -85,5 +93,21 @@ export function ContactQuotes({
         </form>
       ) : null}
     </section>
+  );
+}
+
+export function DocumentDiscount({ t, rule }: { t: Translate; rule: QuoteRule | null }) {
+  if (!rule || rule === "none") return null;
+  return (
+    <Input
+      name="discount"
+      label={t("quotes.discount.document")}
+      hint={t(`quotes.rule.${rule}`)}
+      autoComplete="off"
+      inputMode="decimal"
+      maxLength={6}
+      required={false}
+      placeholder="0"
+    />
   );
 }

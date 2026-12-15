@@ -9,8 +9,10 @@ Open **Sales**, then **Price lists**. Each list has a name and a currency. The c
 
 A price is an amount in euro on one variant. Weft stores it as integer cents. `120` is 120.00 euro. `98,36` and `98.36` are 98.36 euro. An amount that does not fit that form, or that is above 9,999,999,999.99 euro, is refused.
 
-The line preview runs only when the [tax regime](/docs/sales/tax) is ready. Type the category id from the selected pack, such as `standard` for the Italian ordinary rate. The preview uses the rate that covers today and rounds half up. It does not write a document.
+The line preview runs only when the [tax regime](/docs/sales/tax) is ready. Type the category id from the selected pack, such as `standard` for the Italian ordinary rate. The preview uses the rate that covers today in the company’s time zone and rounds half up. It does not write a document.
 
 With the Italian pack and the ordinary category, 120.00 euro on a VAT-included list is 98.36 euro net and 21.64 euro of VAT. The same 98.36 euro on a VAT-excluded list is the net, and the VAT is 21.64 euro.
 
 **Owner** and **Sales** can add a list and set a price. **Read only** can see them. **Site manager** and **Warehouse** are refused.
+
+A [quote](/docs/sales/quotes) copies the item price and VAT mode when the line is added. A later change applies to the next line, including on the same draft. The quote's saved tax categories and rates still apply.

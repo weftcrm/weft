@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Sales is on for quote writes only while this server has an approved barrier
-// report. The database refuses a write too while no enabled plugin provides
-// sales.quotes. Each quote write action checks the barrier inside its call,
+// report. The database refuses a write too unless Vendite is enabled and
+// provides sales.quotes. Each quote write action checks the barrier inside its call,
 // so a direct call and a history undo are refused alike. Reads stay open.
 import * as gate from "./plugin-runner/gate.ts";
 import { repositoryRoot } from "./repository-root.ts";

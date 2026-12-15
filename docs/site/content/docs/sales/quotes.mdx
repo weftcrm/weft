@@ -1,6 +1,6 @@
 ---
 title: Quotes
-description: Draft quotes, line kinds, and a line that names a price-list item by id.
+description: Draft quotes, line and document discounts, saved prices, VAT and totals.
 ---
 
 # Quotes
@@ -13,7 +13,25 @@ A line has a kind, a quantity from 1 to 9999, and text of 1 to 500 characters. A
 
 Each registered kind keeps the plugin that declared it and the capability version it declared. The editor offers a kind, and Weft adds a line of that kind, only while that plugin is enabled and its card still declares the kind at that version. A kind belongs to the first plugin that declares it, and to that plugin's publisher. Installing, restoring or enabling another plugin that declares the same kind is refused with "this line kind belongs to another plugin", so another plugin cannot keep a kind available. The same refusal applies to a plugin of another publisher that reuses the same plugin ID, even after the first one's retention ended. When the plugin that owns a kind is restored or enabled with a newer card, the kind takes that card's capability version and its price or text form. Weft never deletes a kind. A saved line whose kind is not available stays readable as its stored text, shown as text with its kind name. A line whose kind was never registered is shown the same way, and it stores no price id.
 
-Discounts, VAT and totals are not in this version. Quote numbers are not in this version.
+## Prices, discounts and VAT
+
+Creating a quote requires a [ready tax regime](/docs/sales/tax). The draft saves the selected regime and pack ID, pack version, rates valid on the creation date in the company’s time zone, rounding rule, currency and company discount rule. If the rule allows a document discount, enter its percentage when creating the draft. To change it, create a new draft.
+
+Choose **Product**, a price-list item and a tax category. Check the category for the product. Weft takes the price and VAT mode from the list when you add the line. If you add a chair at €120, change its list price to €130 and add another, the first stays €120 and the second costs €130. The saved quote uses its own rates even for later lines. Notes and other text lines contribute nothing.
+
+Discounts run from 0 to 100%, with up to two decimal places. Weft multiplies unit cents by quantity and applies the line discount. The company chooses one of three rules for new quotes in **Settings**, **Tax regime**.
+
+- **Line discounts only** leaves the discounted lines as they are.
+- **Document discount on each line before tax calculation** is the default. Weft applies the second percentage to each discounted line in that list's VAT mode.
+- **Document discount on the total including tax** applies once to the sum of the gross lines. Weft rounds the amount due, then divides the discount among VAT rates in proportion to each rate’s gross amount. It allocates whole cents first. The largest fractional remainders receive the remaining cents, with lower rates first in a tie. Weft then recalculates net and VAT from each discounted gross. The editor shows the original total, discount and adjusted amounts by rate.
+
+For example, a 10% document discount on €360 including 22% VAT gives **€324 due**. The new net is €265.57 and VAT is €58.43. A 100% discount reduces both to zero.
+
+Weft stores percentages as basis points and money as integer cents in EUR. Both supplied packs round half up. Each discount rounds the remaining amount to cents. For example, €0.05 less 10% stays €0.05. On a VAT-included list Weft rounds the net amount and takes VAT as the difference. On a VAT-excluded list it rounds the tax and adds it to the net. It sums the rounded lines, even when rates differ.
+
+Giulia adds two separate €120 chairs with 10% off each at the Italian ordinary rate of 22%. Each costs €108 including VAT. The quote shows €177.04 net, €38.96 VAT and **€216.00 total**. One line with quantity two has the same total. Rounding once gives €177.05 net and €38.95 VAT.
+
+Reopening a quote uses its saved amounts even when the pack changes, disappears or becomes unavailable. A missing, disabled or unverified selection prevents new drafts. Older drafts created before price snapshots show text without totals. Quote numbers are not in this version.
 
 The editor shows the contact, the draft status and the lines. **Add line** is the primary action when you can change the quote. Removing a line is not primary. J and K move through the rows when keyboard shortcuts are on. Ctrl or ⌘ with Enter submits the add-line form.
 
@@ -31,6 +49,6 @@ Contact merges are the one exception, and they follow deals. Merging two contact
 
 ## History
 
-Creating a quote, adding a line and removing a line are actions. Adding a line can be undone while that line is unchanged and Sales is on. Undoing it removes the line. Creating a quote cannot be undone from this history. Removing a line cannot be undone: add the line again.
+Creating a quote, adding a line and removing a line are actions. The creation receipt records the document discount. Adding or removing a priced line records its tax category, line discount and saved unit price. Adding a line can be undone while that line is unchanged and Sales is on. Undoing it removes the line. Creating a quote cannot be undone from this history. Removing a line cannot be undone: add the line again.
 
 Merging two contacts moves the absorbed contact's quotes to the one that stays, when one role can update the lines of both. Undoing that merge puts those quotes back while they are unchanged. A later quote that links a deal the merge moved makes the merge permanent. That merge no longer offers Undo. If you can undo the merge and can read that quote with its deal, an undo sent anyway answers: "A quote made after this merge uses a deal the merge moved, so the merge stays. Nothing changed." Anyone else, including a role that cannot read quotes, gets the usual refusal, which names no quote.

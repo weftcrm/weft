@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Quotes of a contact (S35). A line keeps the text that is read and printed.
 // A registered kind may also name a price-list item by id. A kind that is not
-// registered is still stored and read as that text. Discounts, VAT, totals
-// and numbering are later slices.
+// registered is still stored and read as that text. Priced lines keep their own amounts and VAT.
+// Numbering is a later slice.
 import { randomUUID } from "node:crypto";
 import type pg from "pg";
 import type { PersonActor } from "./actions.ts";
@@ -14,8 +14,10 @@ import {
   QUOTE_LINE_ADDED_REF,
   QUOTE_LINE_KIND_REGISTERED_REF,
   QUOTE_LINE_REMOVED_REF,
+  QUOTE_RULE_CHANGED,
 } from "./quote-actions.ts";
 import { QuoteSalesOffError, requireSalesBarrier, salesBarrierReady } from "./quote-gate.ts";
+import { divRoundHalfUp } from "./tax.ts";
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: line text must not contain controls.
 const TEXT = /^[^\u0000-\u001F\u007F]{1,500}$/;
@@ -33,6 +35,13 @@ export class QuoteInputError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "QuoteInputError";
+  }
+}
+
+export class QuoteTaxError extends Error {
+  constructor() {
+    super("A ready tax regime is required for a new quote");
+    this.name = "QuoteTaxError";
   }
 }
 
@@ -68,6 +77,7 @@ export interface QuoteLine {
   /** The text a reader prints. An unknown kind uses the same text. */
   readonly text: string;
   readonly known: boolean;
+  readonly money: QuoteLineMoney | null;
 }
 
 export interface QuoteLineKind {
@@ -87,6 +97,8 @@ export interface QuoteLineInput {
   readonly priceId: unknown;
   readonly body: unknown;
   readonly quantity: unknown;
+  readonly category?: unknown;
+  readonly discountBps?: unknown;
 }
 
 function titleOf(value: unknown): string {
@@ -126,6 +138,13 @@ function optionalUuid(value: unknown, name: string): string | null {
   return uuidOf(value, name);
 }
 
+function discountOf(value: unknown = 0): number {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > 10000) {
+    throw new QuoteInputError("a discount is 0 to 10000 basis points");
+  }
+  return value;
+}
+
 function quantityOf(value: unknown): number {
   if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 9999) {
     throw new QuoteInputError("a quantity is a whole number from 1 to 9999");
@@ -145,7 +164,8 @@ function refusal(error: unknown): never {
   }
   const code =
     typeof cause === "object" && cause !== null && "code" in cause ? cause.code : undefined;
-  // 55000: the database has no enabled plugin that provides sales.quotes.
+  if (code === "P3601") throw new QuoteTaxError();
+  // 55000: Vendite is not enabled for quote writes.
   if (code === "55000") throw new QuoteSalesOffError();
   if (
     code === "42501" ||
@@ -172,6 +192,7 @@ export async function createQuote(
   contactId: unknown,
   title: unknown,
   dealId: unknown = null,
+  discountBps: unknown = 0,
 ): Promise<string> {
   const id = randomUUID();
   try {
@@ -188,6 +209,7 @@ export async function createQuote(
         contactId: uuidOf(contactId, "a contact"),
         dealId: optionalUuid(dealId, "a deal"),
         title: titleOf(title),
+        discountBps: discountOf(discountBps),
       },
     });
   } catch (error) {
@@ -219,6 +241,8 @@ export async function addQuoteLine(
         priceId: optionalUuid(line.priceId, "a price"),
         body: bodyOf(line.body),
         quantity: quantityOf(line.quantity),
+        category: line.category ?? null,
+        discountBps: discountOf(line.discountBps),
       },
     });
   } catch (error) {
@@ -324,28 +348,176 @@ export async function listQuotes(
   });
 }
 
-export async function listQuoteLines(
+export type QuoteRule = "none" | "before_tax" | "after_tax";
+
+export async function quoteRule(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  contact: string | null,
+): Promise<QuoteRule | null> {
+  return asViewer(pool, companyId, actor, async (client) => {
+    const row = await client.query<{ rule: QuoteRule | null }>(
+      "select weft.quote_rule($1) as rule",
+      [contact],
+    );
+    return row.rows[0]?.rule ?? null;
+  });
+}
+
+export async function changeQuoteRule(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  rule: unknown,
+): Promise<void> {
+  if (rule !== "none" && rule !== "before_tax" && rule !== "after_tax")
+    throw new QuoteInputError("invalid discount rule");
+  try {
+    await requireSalesBarrier();
+    await performAction(pool, {
+      companyId,
+      actor,
+      via: "web",
+      action: `${QUOTE_RULE_CHANGED}@1`,
+      target: { kind: "catalog", id: companyId },
+      input: { rule },
+    });
+  } catch (error) {
+    refusal(error);
+  }
+}
+
+interface QuoteLineMoney {
+  unitMinor: string;
+  vatIncluded: boolean;
+  category: string;
+  rateBps: number;
+  discountBps: number;
+  netMinor: string;
+  vatMinor: string;
+  grossMinor: string;
+}
+
+interface QuoteTax {
+  pluginId: string;
+  regimeId: string;
+  version: string;
+  currency: string;
+  rounding: "half_up";
+  rule: QuoteRule;
+  categories: { id: string; label: { en: string; it: string }; rate_bps: number }[];
+}
+
+interface StoredDocument {
+  tax: QuoteTax | null;
+  discountBps: number;
+  lines: {
+    id: string;
+    quote_id: string;
+    line_position: number;
+    kind: string;
+    price_id: string | null;
+    body: string;
+    quantity: number;
+    printable: string;
+    known: boolean;
+    money: QuoteLineMoney | null;
+  }[];
+}
+
+interface DiscountedRate {
+  rateBps: number;
+  netMinor: bigint;
+  vatMinor: bigint;
+  grossMinor: bigint;
+}
+
+export interface QuoteDocument {
+  lines: readonly QuoteLine[];
+  tax: QuoteTax | null;
+  discountBps: number;
+  totals: {
+    netMinor: bigint;
+    vatMinor: bigint;
+    grossMinor: bigint;
+    payableMinor: bigint;
+    discountedRates?: readonly DiscountedRate[];
+  } | null;
+}
+
+/** Allocate the rounded discount, never a separately rounded percentage per rate.
+ * Equal remainders go to the lower rate, independent of line order. */
+function discountByRate(
+  groups: Map<number, bigint>,
+  gross: bigint,
+  discount: bigint,
+): DiscountedRate[] {
+  let remaining = discount;
+  const shares = Array.from(groups, ([rateBps, amount]) => {
+    const numerator = amount * discount;
+    const share = numerator / gross;
+    remaining -= share;
+    return { rateBps, amount, share, remainder: numerator % gross };
+  });
+  shares.sort((a, b) =>
+    a.remainder === b.remainder ? a.rateBps - b.rateBps : a.remainder > b.remainder ? -1 : 1,
+  );
+  for (const group of shares) {
+    if (remaining === 0n) break;
+    group.share += 1n;
+    remaining -= 1n;
+  }
+  return shares
+    .sort((a, b) => a.rateBps - b.rateBps)
+    .map(({ rateBps, amount, share }) => {
+      const grossMinor = amount - share;
+      const netMinor = divRoundHalfUp(grossMinor * 10000n, 10000n + BigInt(rateBps));
+      if (netMinor === null) throw new QuoteInputError("invalid quote rate");
+      return { rateBps, netMinor, vatMinor: grossMinor - netMinor, grossMinor };
+    });
+}
+
+/** Use the frozen line splits unless a final discount changes the gross. */
+function totals(doc: StoredDocument): QuoteDocument["totals"] {
+  if (!doc.tax) return null;
+  if (doc.tax.rounding !== "half_up") throw new QuoteInputError("invalid quote snapshot");
+  let netMinor = 0n;
+  let vatMinor = 0n;
+  const groups = new Map<number, bigint>();
+  for (const { money } of doc.lines) {
+    if (!money) continue;
+    netMinor += BigInt(money.netMinor);
+    vatMinor += BigInt(money.vatMinor);
+    groups.set(money.rateBps, (groups.get(money.rateBps) ?? 0n) + BigInt(money.grossMinor));
+  }
+  const grossMinor = netMinor + vatMinor;
+  if (doc.tax.rule !== "after_tax" || !doc.discountBps || !grossMinor) {
+    return { netMinor, vatMinor, grossMinor, payableMinor: grossMinor };
+  }
+  const payableMinor = divRoundHalfUp(grossMinor * (10000n - BigInt(doc.discountBps)), 10000n);
+  if (payableMinor === null) throw new QuoteInputError("invalid quote discount");
+  const discountedRates = discountByRate(groups, grossMinor, grossMinor - payableMinor);
+  netMinor = discountedRates.reduce((sum, group) => sum + group.netMinor, 0n);
+  return { netMinor, vatMinor: payableMinor - netMinor, grossMinor, payableMinor, discountedRates };
+}
+
+export async function readQuoteDocument(
   pool: pg.Pool,
   companyId: string,
   actor: PersonActor,
   quoteId: unknown,
-): Promise<readonly QuoteLine[] | null> {
-  const id = typeof quoteId === "string" && UUID.test(quoteId) ? quoteId : null;
-  if (id === null) return null;
+): Promise<QuoteDocument | null> {
+  if (typeof quoteId !== "string" || !UUID.test(quoteId)) return null;
   try {
     return await asViewer(pool, companyId, actor, async (client) => {
-      const result = await client.query<{
-        id: string;
-        quote_id: string;
-        line_position: number;
-        kind: string;
-        price_id: string | null;
-        body: string;
-        quantity: number;
-        printable: string;
-        known: boolean;
-      }>("select * from weft.quote_lines_for($1)", [id]);
-      return result.rows.map((row) => ({
+      const result = await client.query<{ doc: StoredDocument | null }>(
+        "select weft.quote_document_for($1) as doc",
+        [quoteId],
+      );
+      const doc = result.rows[0]?.doc;
+      if (!doc) return null;
+      const lines = doc.lines.map((row) => ({
         id: row.id,
         quoteId: row.quote_id,
         position: row.line_position,
@@ -355,14 +527,24 @@ export async function listQuoteLines(
         quantity: row.quantity,
         text: row.printable,
         known: row.known,
+        money: row.money,
       }));
+      return { lines, tax: doc.tax, discountBps: doc.discountBps, totals: totals(doc) };
     });
   } catch (error) {
-    const code =
-      typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
-    if (code === "42501") return null;
+    if (typeof error === "object" && error !== null && "code" in error && error.code === "42501")
+      return null;
     throw error;
   }
+}
+
+export async function listQuoteLines(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  quoteId: unknown,
+): Promise<readonly QuoteLine[] | null> {
+  return (await readQuoteDocument(pool, companyId, actor, quoteId))?.lines ?? null;
 }
 
 export async function listQuoteLineKinds(
@@ -431,7 +613,7 @@ export async function mayCreateQuote(
 
 /**
  * Whether quote writes are open for this person now: the live barrier report
- * is approved and an enabled plugin provides sales.quotes. A hint for the
+ * is approved and Vendite is enabled for sales.quotes. A hint for the
  * page; every write checks both again.
  */
 export async function quoteWritesOpen(

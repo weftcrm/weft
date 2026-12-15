@@ -4041,6 +4041,9 @@ test("shows the tax demo, the unverified mark and keyboard access at 390 px", as
     await page.getByLabel("Importo in euro").fill("120");
     await page.getByRole("button", { name: "Imposta prezzo" }).click();
     await expectAt(page, /\/vendite\/price-lists\?code=created$/);
+    // Creating the list and setting the price redirect to the same URL.
+    // Wait for the saved item before typing into the refreshed form.
+    await expect(page.locator("li", { hasText: "Incluso" })).toContainText("120,00 EUR");
     await page.getByLabel("Categoria fiscale").fill("standard");
     await page.getByRole("button", { name: "Anteprima della riga" }).click();
     await expect(page.getByText("98,36")).toBeVisible();
@@ -4052,6 +4055,7 @@ test("shows the tax demo, the unverified mark and keyboard access at 390 px", as
     await page.getByLabel("Importo in euro").fill("98,36");
     await page.getByRole("button", { name: "Imposta prezzo" }).click();
     await expectAt(page, /\/vendite\/price-lists\?code=created$/);
+    await expect(page.locator("li", { hasText: "Escluso" })).toContainText("98,36 EUR");
     await page.getByLabel("Categoria fiscale").fill("standard");
     await page.getByRole("button", { name: "Anteprima della riga" }).click();
     await expect(page.locator("li", { hasText: "Escluso" })).toContainText("21,64");
@@ -4251,6 +4255,10 @@ async function quoteShot(
     for (const animation of document.getAnimations()) animation.finish();
   }, mode);
   await page.setViewportSize(phone ? { width: 390, height: 844 } : { width: 1280, height: 800 });
+  await page.evaluate(() => {
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    window.scrollTo({ top: 0, behavior: "instant" });
+  });
   await page.evaluate(
     () =>
       new Promise<void>((resolve) => {
@@ -4300,6 +4308,8 @@ test("Giulia drafts a quote for Anna with two chairs while Sales is on", async (
     const add = async () => {
       await page.locator('select[name="kind"]').selectOption({ label: "Prodotto" }, act);
       await page.locator('select[name="price"]').selectOption({ label: price }, act);
+      await form.getByLabel("Categoria fiscale").selectOption("standard", act);
+      await form.getByLabel("Sconto riga (%)").fill("10", act);
       await form.getByLabel("Testo").fill("Sedia in faggio", act);
       await page.getByRole("button", { name: "Aggiungi riga" }).click(act);
     };
@@ -4322,6 +4332,13 @@ test("Giulia drafts a quote for Anna with two chairs while Sales is on", async (
       await expect(page.locator("tr[data-line]")).toHaveCount(3);
       await expect(page.locator("tr[data-line]").nth(2)).toContainText("Nota a mano");
       await expect(page.locator("tr[data-line]").nth(2)).toContainText("Nota");
+    });
+    await test.step("quote-totals", async () => {
+      const totals = page.locator("[data-quote-totals]");
+      await expect(totals).toContainText("Imponibile 177,04 EUR");
+      await expect(totals).toContainText("IVA 38,96 EUR");
+      await expect(totals).toContainText("Totale · 216,00 EUR");
+      await expect(totals).toContainText("prima del calcolo IVA");
     });
     await test.step("quote-editor-shots", async () => {
       await quoteShot(page, "quote-editor-light", "light", false);
