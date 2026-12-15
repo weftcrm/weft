@@ -1761,6 +1761,29 @@ test.describe("contacts in a real browser", () => {
     await page.getByLabel("Data dell’agenda").fill("2030-05-08");
     await page.getByRole("button", { name: "Mostra il giorno" }).click();
     await expectAt(page, /\/agenda\?day=2030-05-08$/);
+    const month = page.getByRole("grid", { name: /maggio 2030/i });
+    const selected = month.locator('[aria-current="date"]');
+    await expect(selected).toHaveText("8");
+    await selected.press("ArrowDown");
+    await expect(month.locator('[href$="2030-05-15"]')).toBeFocused();
+    await page.keyboard.press("Home");
+    await expect(month.locator('[href$="2030-05-13"]')).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expectAt(page, /\/agenda\?day=2030-05-13$/);
+    await page.getByRole("link", { name: "Mese precedente" }).click();
+    await expectAt(page, /\/agenda\?day=2030-04-13$/);
+    await page.getByRole("link", { name: "Mese successivo" }).click();
+    await expectAt(page, /\/agenda\?day=2030-05-13$/);
+    await month.locator('[href$="2030-05-08"]').click();
+    await expectAt(page, /\/agenda\?day=2030-05-08$/);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(month).toBeHidden();
+    await expect(
+      page.getByRole("navigation", { name: "Scegli un giorno della settimana" }),
+    ).toBeVisible();
+    await expect(page.getByLabel("Data dell’agenda")).toHaveValue("2030-05-08");
+    await expectAccessible(page, "agenda week on a phone");
+    await page.setViewportSize({ width: 1280, height: 900 });
     const entries = page.getByTestId("agenda-entries");
     await expect(entries.locator("li")).toHaveCount(1);
     await expect(entries).toContainText("Richiamare Anna");
