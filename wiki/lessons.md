@@ -47,6 +47,7 @@ Each lesson comes from a gap that review or testing found. The fixes are on `mai
 
 - **Indexing an array can run code.** Reading `raw[index]` calls an accessor. Untrusted arrays are read through property descriptors, like objects.
 - **Do not derive element ids from field names.** Two forms with the same field name collided; ids now come from React's `useId`.
+- **A follow-up that the same transaction starts must roll the first write back when it is denied.** A won deal runs the customer action after the stage write. A denied follow leaves the deal, the contact and every fact that already succeeded unchanged.
 
 ## Dependencies
 
