@@ -60,8 +60,56 @@ const ACTIVE_CONTENT =
 
 /** A purpose document may not be larger than the value the core will store. */
 export const CONTENT_BYTE_LIMIT = 16384;
-/** The only structured schema admitted under content/. Later slices register more beside it. */
+/** A tax regime pack's data (S33). */
 export const TAX_REGIME_SCHEMA = "tax.regime@1";
+/** A print template: page, type sizes, colours and the printed wording (S38). */
+export const PRINT_TEMPLATE_SCHEMA = "print.template@1";
+/** A sample record a print template is rendered with, in documentation and tests (S38). */
+export const PRINT_SAMPLE_SCHEMA = "print.sample@1";
+
+/** The languages a print template words. */
+export const PRINT_LANGUAGES = ["en", "it"] as const;
+/** Every label a print template words, in each language, and nothing else. */
+export const PRINT_LABEL_KEYS = [
+  "title",
+  "number",
+  "revision",
+  "date",
+  "from",
+  "to",
+  "item",
+  "quantity",
+  "unit_price",
+  "discount",
+  "vat_rate",
+  "line_total",
+  "vat_included",
+  "vat_excluded",
+  "rate_heading",
+  "taxable",
+  "vat",
+  "total_net",
+  "total_vat",
+  "total_gross",
+  "total_before_discount",
+  "document_discount",
+  "payable",
+  "rule_none",
+  "rule_before_tax",
+  "rule_after_tax",
+  "regime",
+  "terms",
+  "page",
+] as const;
+/** The placeholders a label may hold. A label holds no other braces. */
+const PRINT_PLACEHOLDERS = new Set([
+  "{n}",
+  "{percent}",
+  "{page}",
+  "{pages}",
+  "{regime}",
+  "{version}",
+]);
 
 const SHAPE =
   "not an approved content shape (texts: nested objects of strings; purpose: a registered schema document)";
@@ -78,6 +126,11 @@ const PURPOSE_SCHEMAS: Readonly<
   Record<string, { readonly purpose: string; readonly check: PurposeCheck }>
 > = Object.freeze({
   [TAX_REGIME_SCHEMA]: Object.freeze({ purpose: "tax-regime", check: taxRegimeProblem }),
+  [PRINT_TEMPLATE_SCHEMA]: Object.freeze({
+    purpose: "print-template",
+    check: printTemplateProblem,
+  }),
+  [PRINT_SAMPLE_SCHEMA]: Object.freeze({ purpose: "print-sample", check: printSampleProblem }),
 });
 
 /** Why a file may not live in a code-free path, or undefined when it may. */
@@ -366,4 +419,186 @@ function isDate(value: unknown): value is string {
   return (
     date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
   );
+}
+
+const TEMPLATE_KEYS = [
+  "colour",
+  "font_size",
+  "labels",
+  "margin_mm",
+  "page",
+  "path",
+  "purpose",
+  "schema",
+  "template_id",
+  "version",
+] as const;
+const FONT_SIZE_KEYS = ["body", "heading", "small", "title"] as const;
+const COLOUR_KEYS = ["muted", "rule", "text"] as const;
+const COLOUR = /^#[0-9a-f]{6}$/;
+
+function exactKeys(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const found = Object.keys(value).sort();
+  const wanted = [...keys].sort();
+  return found.length === wanted.length && found.every((key, index) => key === wanted[index]);
+}
+
+function plainText(value: unknown, max: number, lines = false): value is string {
+  if (typeof value !== "string" || value.length > max) return false;
+  const text = lines ? value.replaceAll("\n", "") : value;
+  return !CONTROL.test(text);
+}
+
+function labelProblem(value: unknown): boolean {
+  if (!plainText(value, 160) || value.trim() === "") return false;
+  const rest = value.replace(/\{[a-z]+\}/g, (token) => (PRINT_PLACEHOLDERS.has(token) ? "" : "{"));
+  return !/[{}]/.test(rest);
+}
+
+/** print.template@1: one page format, type sizes, colours and the wording in each language. */
+function printTemplateProblem(value: Record<string, unknown>): string | undefined {
+  if (!exactKeys(value, TEMPLATE_KEYS)) return "print template has a missing or unexpected field";
+  if (typeof value.template_id !== "string" || !FIELD_ID.test(value.template_id)) {
+    return "print template template_id is invalid";
+  }
+  if (
+    typeof value.version !== "number" ||
+    !Number.isInteger(value.version) ||
+    value.version < 1 ||
+    value.version > 9999
+  ) {
+    return "print template version is invalid";
+  }
+  if (value.page !== "A4") return "print template page is not A4";
+  if (
+    typeof value.margin_mm !== "number" ||
+    !Number.isInteger(value.margin_mm) ||
+    value.margin_mm < 10 ||
+    value.margin_mm > 30
+  ) {
+    return "print template margin_mm is invalid";
+  }
+  const sizes = value.font_size;
+  if (
+    !exactKeys(sizes, FONT_SIZE_KEYS) ||
+    !FONT_SIZE_KEYS.every((key) => {
+      const size = sizes[key];
+      return typeof size === "number" && Number.isInteger(size * 2) && size >= 6 && size <= 32;
+    })
+  ) {
+    return "print template font_size is invalid";
+  }
+  const colour = value.colour;
+  if (
+    !exactKeys(colour, COLOUR_KEYS) ||
+    !COLOUR_KEYS.every((key) => typeof colour[key] === "string" && COLOUR.test(colour[key]))
+  ) {
+    return "print template colour is invalid";
+  }
+  const labels = value.labels;
+  if (!exactKeys(labels, PRINT_LANGUAGES)) return "print template labels are invalid";
+  for (const language of PRINT_LANGUAGES) {
+    const words = labels[language];
+    if (!exactKeys(words, PRINT_LABEL_KEYS)) return "print template labels are invalid";
+    if (!PRINT_LABEL_KEYS.every((key) => labelProblem(words[key]))) {
+      return "print template labels are invalid";
+    }
+  }
+  return undefined;
+}
+
+const SAMPLE_KEYS = [
+  "company",
+  "contact",
+  "date",
+  "discount_bps",
+  "language",
+  "legal_notes",
+  "lines",
+  "number",
+  "path",
+  "purpose",
+  "revision",
+  "rule",
+  "schema",
+  "template_id",
+  "terms",
+  "title",
+] as const;
+const SAMPLE_LINE_KEYS = [
+  "discount_bps",
+  "quantity",
+  "rate_bps",
+  "text",
+  "unit_minor",
+  "vat_included",
+] as const;
+
+function boundedInteger(value: unknown, min: number, max: number): boolean {
+  return typeof value === "number" && Number.isInteger(value) && value >= min && value <= max;
+}
+
+/**
+ * print.sample@1: one demo quote with its company, contact, terms and priced
+ * lines. Data only: the core computes the money from these fields.
+ */
+function printSampleProblem(value: Record<string, unknown>): string | undefined {
+  if (!exactKeys(value, SAMPLE_KEYS)) return "print sample has a missing or unexpected field";
+  if (typeof value.template_id !== "string" || !FIELD_ID.test(value.template_id)) {
+    return "print sample template_id is invalid";
+  }
+  if (!PRINT_LANGUAGES.some((language) => language === value.language)) {
+    return "print sample language is invalid";
+  }
+  const company = value.company;
+  if (
+    !exactKeys(company, ["details", "name"]) ||
+    !plainText(company.name, 200) ||
+    company.name.trim() === "" ||
+    !plainText(company.details, 600, true)
+  ) {
+    return "print sample company is invalid";
+  }
+  if (!plainText(value.terms, 4000, true)) return "print sample terms are invalid";
+  if (!plainText(value.contact, 200) || value.contact.trim() === "") {
+    return "print sample contact is invalid";
+  }
+  if (!plainText(value.number, 120) || value.number.trim() === "") {
+    return "print sample number is invalid";
+  }
+  if (!boundedInteger(value.revision, 1, 9999)) return "print sample revision is invalid";
+  if (!isDate(value.date)) return "print sample date is invalid";
+  if (!plainText(value.title, 80) || value.title.trim() === "") {
+    return "print sample title is invalid";
+  }
+  if (value.rule !== "none" && value.rule !== "before_tax" && value.rule !== "after_tax") {
+    return "print sample rule is invalid";
+  }
+  if (!boundedInteger(value.discount_bps, 0, 10000)) return "print sample discount is invalid";
+  if (
+    !Array.isArray(value.legal_notes) ||
+    value.legal_notes.length > 8 ||
+    !value.legal_notes.every((note) => labels(note, 400))
+  ) {
+    return "print sample legal_notes are invalid";
+  }
+  if (!Array.isArray(value.lines) || value.lines.length < 1 || value.lines.length > 50) {
+    return "print sample lines are invalid";
+  }
+  for (const line of value.lines) {
+    if (
+      !exactKeys(line, SAMPLE_LINE_KEYS) ||
+      !plainText(line.text, 500) ||
+      line.text.trim() === "" ||
+      !boundedInteger(line.quantity, 1, 9999) ||
+      !boundedInteger(line.unit_minor, 0, 999_999_999_999) ||
+      typeof line.vat_included !== "boolean" ||
+      !boundedInteger(line.rate_bps, 0, 10000) ||
+      !boundedInteger(line.discount_bps, 0, 10000)
+    ) {
+      return "print sample lines are invalid";
+    }
+  }
+  return undefined;
 }

@@ -578,7 +578,7 @@ jobs:
             grep -q "stopped retain, which connects as weft_jobs, before the migrations" "$RUNNER_TEMP/install.txt"
             compose() { sudo docker compose --project-name weft --env-file "$WEFT_HOME/weft.env" -f "$WEFT_HOME/compose.yaml" "$@"; }
             test "$(compose exec -T db psql -U postgres -d weft -v ON_ERROR_STOP=1 -Atqc \
-              'select max(version) from weft_meta.schema_migrations')" = 45
+              'select max(version) from weft_meta.schema_migrations')" = 46
             now="$(compose ps --quiet --status running retain)"
             test -n "$now"
             test "$now" != "$(cat "$RUNNER_TEMP/s23-retain.txt")"

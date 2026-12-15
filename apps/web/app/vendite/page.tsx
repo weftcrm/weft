@@ -130,13 +130,22 @@ export default async function VenditePage({
               </>
             ) : null}
             {actor && (await numberingReadable(actor)) ? (
-              <li>
-                <a href="/vendite/numbering">
-                  <Icon name="list" />
-                  {t("numbering.nav")}
-                  <Icon name="arrow-right" />
-                </a>
-              </li>
+              <>
+                <li>
+                  <a href="/vendite/numbering">
+                    <Icon name="list" />
+                    {t("numbering.nav")}
+                    <Icon name="arrow-right" />
+                  </a>
+                </li>
+                <li>
+                  <a href="/vendite/print">
+                    <Icon name="file" />
+                    {t("printSettings.nav")}
+                    <Icon name="arrow-right" />
+                  </a>
+                </li>
+              </>
             ) : null}
             {deals ? (
               <li>

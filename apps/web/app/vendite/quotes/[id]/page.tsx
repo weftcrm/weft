@@ -5,7 +5,11 @@ import {
   listPriceLists,
   listPrices,
   listProducts,
+  listQuotePrints,
   listVariants,
+  type QuotePrint,
+  quotePrintGlyphs,
+  quotePrintRow,
 } from "@weft/core";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
@@ -19,7 +23,7 @@ import { Room } from "../../../../ui/room";
 import { Submit } from "../../../../ui/submit";
 import { viewer } from "../../../contacts/read";
 import { HistorySection } from "../../../history/section";
-import { cancelQuoteAction, reviseQuoteAction } from "../actions";
+import { cancelQuoteAction, printQuoteAction, reviseQuoteAction } from "../actions";
 import { quoteDraftWhenReady } from "../available";
 import { QuoteLines, quoteLabel } from "../view";
 
@@ -31,6 +35,8 @@ const CODES = [
   "cancelled",
   "added",
   "removed",
+  "printed",
+  "unprintable",
   "invalid",
   "denied",
   "sales_off",
@@ -109,11 +115,30 @@ export default async function QuoteEditorPage({
   const latest = revisions[revisions.length - 1];
   const prices = quote.canEdit && document.tax ? await priced(pool, companyId, person) : [];
   const history = await historyFor(person, "quote", quote.id, one(query?.historyAfter));
+  const listed = await listQuotePrints(pool, companyId, person, quote.id);
+  // The print a call just returned leads the list, marked, wherever it was:
+  // an earlier print of the same bytes may sit lower, or past the newest.
+  const asked = one(query?.print);
+  const named = asked
+    ? (listed.find((print) => print.id === asked) ??
+      (await quotePrintRow(pool, companyId, person, quote.id, asked)))
+    : undefined;
+  const prints = named ? [named, ...listed.filter((print) => print.id !== named.id)] : listed;
   const key: MessageKey | undefined = code ? `quotes.notice.${code}` : undefined;
+  // Which characters and fields, read from the quote, never from the address.
+  const glyphs =
+    code === "unprintable"
+      ? await quotePrintGlyphs(pool, companyId, person, quote.id, locale)
+      : undefined;
+  const noticeValues = {
+    characters: glyphs ? glyphs.characters.slice(0, 20).join(" ") : "",
+    fields: glyphs ? glyphs.fields.map((field) => t(`quotes.print.field.${field}`)).join(", ") : "",
+  };
   const bad =
     code === "tax_required" ||
     code === "number_taken" ||
     code === "invalid" ||
+    code === "unprintable" ||
     code === "denied" ||
     code === "sales_off" ||
     code === "unavailable";
@@ -122,7 +147,7 @@ export default async function QuoteEditorPage({
     <Room variant="editor" title={quote.title} intro={t("quotes.editor.intro")} before={back}>
       {key ? (
         <p className={bad ? "form__error" : "form__notice"} role="status">
-          {t(key)}
+          {t(key, noticeValues)}
         </p>
       ) : null}
       {quote.number ? (
@@ -175,6 +200,14 @@ export default async function QuoteEditorPage({
         kinds={kinds.filter((kind) => kind.itemRef === "text" || prices.length > 0)}
         prices={prices}
       />
+      <QuotePrints
+        t={t}
+        locale={locale}
+        quoteId={quote.id}
+        prints={prints}
+        current={named?.id}
+        printable={writable && quote.status !== "cancelled"}
+      />
       {quote.canEdit && writable ? (
         <div className="quote-actions">
           <form action={reviseQuoteAction}>
@@ -198,6 +231,77 @@ export default async function QuoteEditorPage({
         />
       ) : null}
     </Room>
+  );
+}
+
+/** The stored PDFs of this revision, each downloaded by a POST form. */
+function QuotePrints({
+  t,
+  locale,
+  quoteId,
+  prints,
+  current,
+  printable,
+}: {
+  t: Awaited<ReturnType<typeof requestTranslator>>;
+  locale: string;
+  quoteId: string;
+  prints: readonly QuotePrint[];
+  /** The print the last call returned: first in the list, and marked. */
+  current: string | undefined;
+  printable: boolean;
+}) {
+  const when = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
+  const size = new Intl.NumberFormat(locale, { maximumFractionDigits: 0 });
+  return (
+    <section className="room__section" id="prints" data-quote-prints="">
+      <h2 className="room__heading">{t("quotes.print.heading")}</h2>
+      {printable ? (
+        <form action={printQuoteAction} className="quote-actions">
+          <input type="hidden" name="quote" value={quoteId} />
+          <Submit label={t("quotes.print.button")} />
+        </form>
+      ) : null}
+      {printable ? <p className="field__hint">{t("quotes.print.hint")}</p> : null}
+      {prints.length === 0 ? (
+        <p className="room__text">{t("quotes.print.empty")}</p>
+      ) : (
+        <ul className="quote-prints">
+          {prints.map((print) => (
+            <li
+              key={print.id}
+              data-quote-print={print.sha256}
+              data-quote-print-current={print.id === current ? "" : undefined}
+              aria-current={print.id === current ? "true" : undefined}
+            >
+              <span>
+                {print.id === current ? (
+                  <strong className="quote-prints__current">{t("quotes.print.current")} </strong>
+                ) : null}
+                {t("quotes.print.item", {
+                  date: when.format(print.printedAt),
+                  language: t(`quotes.print.language.${print.language}`),
+                  size: `${size.format(Math.max(1, Math.round(print.byteSize / 1024)))} KB`,
+                })}
+              </span>
+              <form method="post" action="/vendite/quotes/print">
+                <input type="hidden" name="quote" value={quoteId} />
+                <input type="hidden" name="print" value={print.id} />
+                <button
+                  className={print.id === current ? "button button--primary" : "button"}
+                  type="submit"
+                >
+                  <Icon name="file" size={15} />
+                  {t(
+                    print.id === current ? "quotes.print.downloadCurrent" : "quotes.print.download",
+                  )}
+                </button>
+              </form>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 

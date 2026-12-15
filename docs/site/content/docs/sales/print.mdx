@@ -1,0 +1,75 @@
+---
+title: Print
+description: The A4 PDF of a quote, the company details and terms of sale boxes, the same file for the same revision, storage and who can download a print.
+---
+
+# Print
+
+A quote revision prints as an A4 PDF. Open the quote and choose **Print PDF** in the **PDF** section. Weft makes the PDF on the server, stores it, and lists it under the button with its date, its language and its size. **Download** saves the file, named after the number and the revision, such as `PRV-2027-0001-r2.pdf`.
+
+![The PDF of a demo quote of Bottega Esempio for Anna Bianchi, revision 2, with three lines, the tax per rate, the totals and the terms of sale](../images/quote-print.png)
+
+## What the PDF shows
+
+- The company name, and under it the **Company details** box of the print settings.
+- **Quote**, the number from the quote series, the revision and the date the revision was created, in the company's time zone.
+- The contact the quote belongs to, and the quote title.
+- The lines: text, quantity, unit price with its tax mode (Tax incl. or + tax), line discount, tax rate and amount. The amount of a tax-included line includes the tax; the amount of a tax-excluded line is net.
+- Taxable amount and tax for each rate, the total taxable, the total tax and the total. With a document discount on the total including tax, the amounts per rate, the total taxable and the total tax are after the discount, so the PDF names the next line **Total before discount**, then shows the discount and the amount due.
+- How the discount was applied (line discounts only, a document discount on each line before tax, or a document discount on the total), as the revision saved it, even at 0%; the tax pack and its version; and the legal notes the pack publishes.
+- The **Terms of sale** box of the print settings, under the totals.
+- On every page, the number and revision, and "Page 1 of 2".
+
+The money comes from the quote's own snapshot, as in the editor: prices, tax modes, rates, discounts and the discount rule saved with the revision. The PDF does not read the tax pack again, so a quote prints the same when the pack is later updated, disabled or no longer selected. A text line prints its text with no amounts. A draft saved before prices prints its lines without totals.
+
+The PDF calls the tax **Tax** (**Imposta** in Italian), whatever the regime of the quote: a pack may compute a tax that is not VAT, such as the San Marino import tax, so the template never names VAT.
+
+Long texts and large amounts are laid out, never cut: a long text wraps, a word longer than a line breaks inside the word, a long company details box or terms box continues on the next page with the footer on every page, and the columns of figures widen to the widest amount; an amount that still does not fit is set in a smaller size.
+
+The PDF is printed in the language of the page, English or Italian. Labels come from the template of the Vendite plugin, `plugins/vendite/content/print/quote.json`, published under CC0 1.0 and admitted only by its own schema, `print.template@1`.
+
+## Characters the PDF cannot print
+
+The PDF font, IBM Plex Sans, draws Latin, Greek and Cyrillic letters, digits, punctuation and the euro sign. It has no Chinese, Japanese, Korean, Arabic or Hebrew characters, and no emoji. Weft never drops a character silently:
+
+- A quote with such a character anywhere the PDF would show it is not printed: the contact name, the title, a line, the company name, a print settings box, the tax notes the quote froze from its pack, or the wording of the print template, in the language of the print. The page names the characters and where they are, for example "黄, in the contact name". Change them and print again. A tax note whose English text prints still prints in English.
+- The print settings refuse a box with such a character when it is saved. The page names the box and the characters, and keeps what you typed in both boxes so you can correct it; the saved boxes stay as they were. What you typed is never put in the page address.
+
+## Company details and terms of sale
+
+Open **Sales**, then **Print settings**. The page has two boxes:
+
+- **Company details**: address, VAT number and contacts, printed under the company name. At most 600 characters.
+- **Terms of sale**: printed in a box under the totals. At most 4,000 characters.
+
+Both boxes are empty until the company fills them in. Weft ships no default legal text: an empty company details box prints nothing under the name, and an empty terms box prints no box at all. Line breaks are kept; tabs become spaces, and trailing spaces and blank lines at the start and end are removed. Control characters are refused.
+
+The owner, or anyone whose role holds the Sales settings grant (the same grant that changes the tax regime, the discount rule and the numbering), can read and save them. Other people are refused. Saving is audited with the texts before and after. It cannot be undone from history: save the previous text again. A change applies to new prints only.
+
+## The same file for the same revision
+
+A print holds exactly what it shows and the template it was made with. Printing again with the same complete input gives exactly the same bytes, so the same SHA-256 hash: the same revision (its number, date, title, lines and money), the same language, the contact's name and the company's name as they are at print time, the same company details and terms of sale, and the same template version. Weft keeps one stored print for those bytes, and lists it once. The PDF holds no print time: its creation date is the date of the revision, and its streams are not compressed, so the result does not depend on the server's clock or compression library. The template and its version are written in the PDF's properties.
+
+A print is a new file when what it shows changes: another language, a renamed contact or company, other company details or terms of sale, a new template version, or another revision. A change the PDF does not show gives the same file: for example, spaces at the start of a box or at the end of a line, or blank lines at the start or end of a box, which the PDF leaves out. A blank line inside a box is printed, so adding one gives a new file. Earlier prints stay as they were printed.
+
+## Storage
+
+A print is stored like a file attached to a contact: on the server's file storage, under the company and the SHA-256 hash of its bytes, never under a name anyone typed. The database keeps the hash, the size, the language and the template version of each print, and who printed it. A stored print is never changed or deleted. The storage cleaner never removes bytes a print names, even when an attached file with the same bytes is deleted.
+
+A print counts only once its file is stored. Printing again checks that the stored file is still there and still holds exactly those bytes: when it is missing or damaged, for example after a partial restore of the storage, the print is refused and nothing is recorded. If the server cannot write the file, nothing is recorded, no print is listed and no print appears in the history: print again once storage works. A print the server started but never finished, for example because it stopped, is removed by the storage cleaner after an hour, and its file too when nothing else names it.
+
+The quote lists its 50 newest prints. The print you just made comes first, marked **Just printed**, with its own download button, also when it is the same file as an earlier print lower in the list or older than those 50.
+
+## Who can print and download
+
+A print follows its quote. Anyone who can read the quote, with its title and lines, can print it and download its prints: the owner, Sales and Site manager for the contacts of their sites, and Read only. A person who cannot read the quote, such as a salesperson limited to another site or Warehouse, cannot print it, does not see its prints and gets "Not found" for a download. A cancelled quote is not printed again; its earlier prints stay downloadable.
+
+Printing is audited on the quote, with the print, its hash, the number and the revision. It cannot be undone.
+
+## When Sales is off
+
+While Sales is off, stored prints stay listed and downloadable, and the print settings stay readable. **Print PDF** is not offered, a print sent from a page already open is refused, and the print settings cannot be saved.
+
+## The renderer
+
+Weft makes the PDF with [PDFKit](https://pdfkit.org) (MIT licence) inside the server, with no external service, browser or command, and embeds subsets of IBM Plex Sans (SIL Open Font License 1.1), shipped with Weft. [fontkit](https://github.com/foliojs/fontkit) (MIT licence), which PDFKit itself uses, tells which characters the font draws. The licence check in CI refuses a renderer, or any package under it, without a permissive licence.

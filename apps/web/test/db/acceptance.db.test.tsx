@@ -384,6 +384,7 @@ describe("auth acceptance gate on the web", () => {
       "/vendite/deals",
       "/vendite/numbering",
       "/vendite/price-lists",
+      "/vendite/print",
       "/vendite/products",
       "/vendite/quotes",
       "/vendite/quotes/[id]",
@@ -401,6 +402,7 @@ describe("auth acceptance gate on the web", () => {
       "/two-factor/recover",
       "/two-factor/verify",
       "/vendite/action",
+      "/vendite/quotes/print",
     ]);
     const forms: string[] = Object.values(SECOND_FACTOR_FORMS);
     const anonymous = { cookie: "weft_locale=it" };

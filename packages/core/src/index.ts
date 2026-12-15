@@ -702,7 +702,42 @@ export {
   type SeriesKind,
   templateProblem,
 } from "./numbering.ts";
+export {
+  formatDate as formatPrintDate,
+  formatMoney as formatPrintMoney,
+  loadPrintFonts,
+  loadPrintSample,
+  loadPrintTemplate,
+  type PrintField,
+  PrintGlyphError,
+  type PrintInput,
+  type PrintLanguage,
+  type PrintTemplate,
+  printCoverage,
+  renderQuotePdf,
+} from "./print.ts";
+export { type PrintedDocument, type PrintedRun, readPrintedText } from "./print-text.ts";
 export { QuoteSalesOffError, salesBarrierReady } from "./quote-gate.ts";
+export {
+  changePrintSettings,
+  listQuotePrints,
+  openQuotePrintDownload,
+  PRINT_DETAILS_MAX,
+  PRINT_TERMS_MAX,
+  type PrintSettings,
+  PrintSettingsDeniedError,
+  PrintSettingsInputError,
+  type PrintSettingsProblem,
+  printBox,
+  printFileName,
+  printInputOf,
+  printQuote,
+  type QuotePrint,
+  type QuotePrintDownload,
+  quotePrintGlyphs,
+  quotePrintRow,
+  readPrintSettings,
+} from "./quote-print.ts";
 export {
   addQuoteLine,
   cancelQuote,

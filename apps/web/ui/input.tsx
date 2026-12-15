@@ -121,11 +121,19 @@ export function TextArea({
   label,
   hint,
   maxLength,
+  defaultValue,
+  required = true,
+  disabled = false,
+  rows = 4,
 }: {
   name: string;
   label: string;
   hint?: string;
   maxLength?: number;
+  defaultValue?: string;
+  required?: boolean;
+  disabled?: boolean;
+  rows?: number;
 }) {
   const id = useId();
   const hintId = `${id}hint`;
@@ -138,9 +146,11 @@ export function TextArea({
         id={id}
         name={name}
         className="field__input"
-        rows={4}
+        rows={rows}
         maxLength={maxLength}
-        required
+        defaultValue={defaultValue}
+        required={required}
+        disabled={disabled}
         aria-describedby={hint === undefined ? undefined : hintId}
       />
       {hint === undefined ? null : (
