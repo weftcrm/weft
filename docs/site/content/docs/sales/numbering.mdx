@@ -7,7 +7,7 @@ description: Quote and order series, prefixes and formats, gap-free numbers, can
 
 Quotes and orders have separate number series. Each company has one quote series and one order series, and each series restarts at 1 every year. The year is the year in the company's time zone on the day the document is created, so a quote created at 00:30 on 1 January in Rome starts the new year even when it is still 31 December in UTC.
 
-By default the first quote of 2027 is `PRV-2027/0001` and the first order of 2027 is `ORD-2027/0001`. The two series never share a counter: the first order of a year is `0001` however many quotes that year already has. Orders arrive in a later release; the order series can already be configured and checked.
+By default the first quote of 2027 is `PRV-2027/0001` and the first order of 2027 is `ORD-2027/0001`. The two series never share a counter: the first order of a year is `0001` however many quotes that year already has. Creating an [order](/docs/sales/quotes#orders) reserves its number in the same transaction as the deal and contact changes. A failed transaction leaves no gap. Every amendment keeps the number.
 
 ## Prefix and format
 
