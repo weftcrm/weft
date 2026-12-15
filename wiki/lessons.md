@@ -53,4 +53,8 @@ Each lesson comes from a gap that review or testing found. The fixes are on `mai
 
 - **Skip a release that is less than a day old.** pnpm 12.29.0 keeps the default `minimumReleaseAge` of 1440 minutes. This repository does not set that number. [`pnpm-workspace.yaml`](../pnpm-workspace.yaml) exempts only `next@16.5.1` and the matching `@next/*@16.5.1` packages. On 2026-12-13 that window left `@biomejs/biome` at 2.6.10, because 2.6.11 had been published inside the previous 24 hours. The upgrade to 2.6.11 landed on 2026-12-14 once that window passed. The root [`package.json`](../package.json) and [`biome.json`](../biome.json) are on 2.6.11.
 
+## Draft quotes
+
+- **Check new references before undoing a merge.** A moved deal can remain unchanged while a later quote links to it. Moving the deal back would separate it from the quote's contact. [Quote tests](../packages/core/test/db/quotes.db.test.ts) check that undo stays blocked and that the refusal mentions the quote only when the caller can read it and its deal.
+
 The reasoning behind the rules is in [Decisions](./decisions.md).
