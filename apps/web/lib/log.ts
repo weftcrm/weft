@@ -30,6 +30,7 @@ export const LOG_EVENTS = [
   "notifications.bell-unavailable",
   "notifications.failed",
   "notifications.unavailable",
+  "numbering.failed",
   "password-reset.request-unavailable",
   "password-reset.unavailable",
   "plugin_slot.context-release-failed",

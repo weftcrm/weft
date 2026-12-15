@@ -28,6 +28,8 @@ const LABELS = {
   "core.deal_stage.created": "history.action.dealStageCreated",
   "core.deal_stage.moved": "history.action.dealStageMoved",
   "core.quote.created": "history.action.quoteCreated",
+  "core.quote.revised": "history.action.quoteRevised",
+  "core.quote.cancelled": "history.action.quoteCancelled",
   "core.quote_line.added": "history.action.quoteLineAdded",
   "core.quote_line.removed": "history.action.quoteLineRemoved",
   "core.company_theme.changed": "history.action.themeChanged",

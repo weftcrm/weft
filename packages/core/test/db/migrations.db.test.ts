@@ -50,6 +50,7 @@ const SHIPPED = [
   "0042_deals",
   "0043_quotes",
   "0044_quote_money",
+  "0045_quote_numbering",
 ];
 
 const databases: TestDatabase[] = [];

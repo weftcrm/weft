@@ -483,9 +483,9 @@ describe("isolation", () => {
     const year = await localYear(second.id);
     const fresh = await createQuote(business, second.id, second.owner, second.anna, "Altro");
     expect(await numberOf(second, second.owner, fresh)).toBe(`PRV-${year}/0003`);
-    expect((await listQuotes(business, first.id, first.owner, null)).some((q) => q.id === fresh)).toBe(
-      false,
-    );
+    expect(
+      (await listQuotes(business, first.id, first.owner, null)).some((q) => q.id === fresh),
+    ).toBe(false);
     expect((await counters()).rows).toEqual(before.rows);
     // The business role reads series and counters only through the definer functions.
     await expect(

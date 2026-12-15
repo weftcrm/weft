@@ -4,6 +4,7 @@ import type { Translate } from "../../../i18n/translate";
 import { Input, Select } from "../../../ui/input";
 import { Submit } from "../../../ui/submit";
 import { createQuoteAction } from "./actions";
+import { currentRevisions, quoteLabel } from "./view";
 
 const CODES = [
   "created",
@@ -63,9 +64,13 @@ export function ContactQuotes({
       )}
       {quotes.length === 0 ? <p className="room__text">{t("quotes.empty")}</p> : null}
       <ul className="deal-list">
-        {quotes.map((quote) => (
+        {currentRevisions(quotes).map((quote) => (
           <li key={quote.id}>
-            <a href={`/vendite/quotes/${quote.id}`}>{quote.title}</a>
+            <a href={`/vendite/quotes/${quote.id}`}>
+              {quote.number ? <span className="quote-number">{quoteLabel(t, quote)} </span> : null}
+              {quote.title}
+            </a>
+            {quote.status === "cancelled" ? ` · ${t("quotes.status.cancelled")}` : null}
           </li>
         ))}
       </ul>

@@ -382,6 +382,7 @@ describe("auth acceptance gate on the web", () => {
       "/two-factor",
       "/vendite",
       "/vendite/deals",
+      "/vendite/numbering",
       "/vendite/price-lists",
       "/vendite/products",
       "/vendite/quotes",

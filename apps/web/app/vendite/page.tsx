@@ -107,6 +107,9 @@ export default async function VenditePage({
               <a href="/vendite/tax">{t("catalog.nav.tax")}</a>
             </li>
             <li>
+              <a href="/vendite/numbering">{t("numbering.nav")}</a>
+            </li>
+            <li>
               <a href="/vendite/deals">{t("deals.nav")}</a>
             </li>
             <li>

@@ -197,7 +197,11 @@ export async function changeNumbering(
     }
     const code = sqlCode(error);
     if (code === "55000") throw new QuoteSalesOffError();
-    if (code === "42501" || error instanceof ActionDeniedError || cause instanceof ActionDeniedError)
+    if (
+      code === "42501" ||
+      error instanceof ActionDeniedError ||
+      cause instanceof ActionDeniedError
+    )
       throw new NumberingDeniedError();
     if (code === "22023" || code === "23514") {
       throw new NumberingInputError("template_invalid", null);

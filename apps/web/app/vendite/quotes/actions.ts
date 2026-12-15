@@ -4,6 +4,7 @@
 import {
   ActionDeniedError,
   addQuoteLine,
+  cancelQuote,
   createQuote,
   listQuoteLineKinds,
   QuoteDeniedError,
@@ -11,6 +12,7 @@ import {
   QuoteSalesOffError,
   QuoteTaxError,
   removeQuoteLine,
+  reviseQuote,
 } from "@weft/core";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
@@ -156,6 +158,50 @@ export async function removeQuoteLineAction(form: FormData): Promise<void> {
   else {
     try {
       await removeQuoteLine(pool, companyId, person, quote, text(form, "line"));
+    } catch (error) {
+      code = refused(error);
+    }
+  }
+  if (quote) redirect(`/vendite/quotes/${quote}?code=${code}`);
+  redirect("/vendite/quotes?code=unavailable");
+}
+
+/** Supersedes this draft with a new revision of the same number, and opens it. */
+export async function reviseQuoteAction(form: FormData): Promise<void> {
+  const requestHeaders = await headers();
+  await refuseRestricted(requestHeaders);
+  const person = await requirePerson(requestHeaders);
+  const pool = businessPool();
+  const companyId = instanceCompanyId();
+  const quote = uuid(text(form, "quote"));
+  let code = "revised";
+  let id = "";
+  if (pool === undefined || companyId === undefined || quote === undefined) code = "unavailable";
+  else {
+    try {
+      id = await reviseQuote(pool, companyId, person, quote);
+    } catch (error) {
+      code = refused(error);
+    }
+  }
+  if (code === "revised" && uuid(id)) redirect(`/vendite/quotes/${id}?code=revised`);
+  if (quote) redirect(`/vendite/quotes/${quote}?code=${code}`);
+  redirect("/vendite/quotes?code=unavailable");
+}
+
+/** Cancels this draft. The number stays taken. */
+export async function cancelQuoteAction(form: FormData): Promise<void> {
+  const requestHeaders = await headers();
+  await refuseRestricted(requestHeaders);
+  const person = await requirePerson(requestHeaders);
+  const pool = businessPool();
+  const companyId = instanceCompanyId();
+  const quote = uuid(text(form, "quote"));
+  let code = "cancelled";
+  if (pool === undefined || companyId === undefined || quote === undefined) code = "unavailable";
+  else {
+    try {
+      await cancelQuote(pool, companyId, person, quote);
     } catch (error) {
       code = refused(error);
     }
