@@ -1,6 +1,6 @@
 # Status
 
-As of 2026-12-15, S36 is the latest slice. The work is split into slices, numbered S01 onwards. The current goal is the core plus a minimal Sales plugin.
+As of 2026-12-15, S37 is the latest slice. The work is split into slices, numbered S01 onwards. The current goal is the core plus a minimal Sales plugin.
 
 ## On `main`
 
@@ -46,6 +46,7 @@ As of 2026-12-15, S36 is the latest slice. The work is split into slices, number
 - **S34, deals:** [`0042_deals.sql`](../packages/core/migrations/0042_deals.sql) adds a deal on a contact. A deal has a title and one stage. Four ready stages have a fixed type, in progress, won or lost. The owner adds, renames, recolours and moves a stage, and cannot remove one. A sub-stage keeps its parent's type. `core.deal.moved@1` runs `core.contact.became_customer@1` in the same transaction when the destination is won and the contact is not a customer yet. The deal row stores the contact and does not write it. Undoing that move restores the stage and leaves the customer status. A second won deal does not change the status again. Follow-up actions stay inside the core. A deal is listed when a deal read grant covers the title, evaluated with the site and assignee of its contact, not an absorbed one. Warehouse sees contacts and has no deals. See [Decisions](./decisions.md#s34-deals).
 - **S35, draft quotes:** [`0043_quotes.sql`](../packages/core/migrations/0043_quotes.sql) adds drafts for one contact and an optional deal on that contact. Providers register line kinds. Vendite 0.2.0 declares `vendite.product` for a price-list item and `vendite.note` for text. History labels quote creation, line addition and line removal. Only adding a line supports undo. The [quote gate](../packages/core/src/quote-gate.ts) checks the live barrier report. Without `barrier_ready` or an enabled Vendite installation, quotes stay readable but direct changes and undo stop. Contact merges and their undo still move quotes. See [Decisions](./decisions.md#s35-draft-quotes).
 - **S36, quote money** adds discounts, VAT and totals in [`0044_quote_money.sql`](../packages/core/migrations/0044_quote_money.sql). New drafts require a ready tax pack. Each draft saves the pack ID and version, rates, rounding, discount rule and document percentage. Each priced line saves its unit price and VAT mode when added. Choose line discounts only, a document discount on each line before tax (default), or one discount on the VAT-inclusive total. Each discount rounds the remaining amount half up to the nearest cent. Older drafts show text without totals. Stop the old app, `work` and `retain` before applying 0044, then restart with the new release. The quote function grants have changed. See [Decisions](./decisions.md#s36-quote-money).
+- **S37, quote numbering** adds yearly gap-free series per company in [`0045_quote_numbering.sql`](../packages/core/migrations/0045_quote_numbering.sql). Quotes and orders have separate series, `PRV-2027/0001` and `ORD-2027/0001` by default. The order series can be configured now and allocates from S40. A quote takes its number when it is created, in the company's local year. Cancelling keeps the number. **New revision** keeps the number and marks the previous revision `superseded`, readable with its totals. `weft.document_numbers` reserves each displayed number once per company, and revisions are linked by lineage. **Sales**, then **Numbering** sets prefixes and formats. Drafts created before 0045 are numbered on upgrade. See [Decisions](./decisions.md#s37-quote-numbering).
 
 ## Contacts interface
 
@@ -55,6 +56,6 @@ The [contact directory](../docs/site/content/docs/crm/contacts.mdx) shows saved 
 
 Planned, not on `main`, roughly in this order:
 
-- **S37 to S42:** orders and an end-to-end acceptance test.
+- **S38 to S42:** orders and an end-to-end acceptance test.
 
 Update this page in the pull request that merges a slice. Back to the [Overview](./overview.md).
