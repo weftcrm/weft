@@ -771,7 +771,7 @@ Migration 0044 changes the [function grants](../packages/core/src/grants.ts) for
 
 ## S37 quote numbering
 
-**2026-12-15.** [Migration 0045](../packages/core/migrations/0045_quote_numbering.sql) gives a quote its number when it is created, in the same transaction. A failed creation rolls the number back, so the series stays gap-free. Numbering at a later step, such as sending, would leave numbers on drafts that never exist.
+**2026-12-15.** [Migration 0045](../packages/core/migrations/0045_quote_numbering.sql) gives a quote its number when it is created, in the same transaction. A failed creation rolls the number back, so the series stays gap-free. Numbering at a later step, such as sending, would leave drafts that are never sent without a number.
 
 Allocation locks the counter row of the company, series and year with a row lock in the creating transaction. Concurrent sessions wait for each other and get consecutive numbers. The year is the creation year in the company's time zone.
 

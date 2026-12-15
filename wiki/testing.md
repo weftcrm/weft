@@ -81,7 +81,7 @@ The S35 sealed [browser tests](../apps/web/test/browser/owner.browser.test.ts) r
 
 In S36 the first flow adds two €120 chairs on separate lines, then a text note. Each price includes 22% VAT and each line gets 10% off. The `quote-totals` step checks the default before-tax rule, €177.04 net, €38.96 VAT and **€216.00 total**. A single line with quantity two would round once and shift one cent from VAT to net.
 
-In S37 the `quote-number` step checks the default number at revision 1. `numbering-settings` checks the defaults, refuses the same prefix and a format without `{year}` while keeping the typed values, then saves a new format. `quote-revision` creates a quote in that format, revises it with the same number, and cancels it, after which **New revision** is gone.
+In S37 the `quote-number` step checks the default number at revision 1. `numbering-settings` checks the defaults, refuses the same prefix while keeping the typed order prefix, refuses a format without `{year}`, then saves a new format. `quote-revision` creates a quote in that format, revises it with the same number, and cancels it, after which **New revision** is gone.
 
 The S34 sealed browser test has Warehouse open `/vendite/deals` and see the role refusal, with no Move button. Giulia adds two deals on Anna's deals panel, moves one to the proposal stage, marks it won, and the contact header shows the customer badge.
 
