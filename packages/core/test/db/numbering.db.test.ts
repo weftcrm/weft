@@ -207,11 +207,27 @@ function nextOf(number: string, by = 1): string {
   return `${head}/${String(Number(seq) + by).padStart(4, "0")}`;
 }
 
+const closing: Promise<void>[] = [];
+
+/**
+ * A pool whose connections the drop of the test database may end: their
+ * sockets can still be closing after Pool.end(), so afterAll waits for them,
+ * and a late FATAL from the server is not an uncaught exception.
+ */
+function pool(connectionString: string, max: number): pg.Pool {
+  const made = new pg.Pool({ connectionString, max });
+  made.on("connect", (client) => {
+    client.on("error", () => undefined);
+    closing.push(new Promise<void>((resolve) => client.once("end", () => resolve())));
+  });
+  return made;
+}
+
 beforeAll(async () => {
   database = await createTestDatabase();
-  runtime = new pg.Pool({ connectionString: database.urlFor(RUNTIME_ROLE) });
-  business = new pg.Pool({ connectionString: database.urlFor(BUSINESS_ROLE), max: 30 });
-  admin = new pg.Pool({ connectionString: database.adminUrl, max: 20 });
+  runtime = pool(database.urlFor(RUNTIME_ROLE), 10);
+  business = pool(database.urlFor(BUSINESS_ROLE), 30);
+  admin = pool(database.adminUrl, 20);
   // This file needs more than one company in one database.
   await admin.query("drop index weft.companies_one_company");
   barrier = vi.spyOn(gate, "targetBarrierStatus").mockResolvedValue("barrier_ready");
@@ -235,6 +251,7 @@ afterAll(async () => {
   await admin?.end();
   await business?.end();
   await runtime?.end();
+  await Promise.all(closing);
   await database?.drop();
 });
 
