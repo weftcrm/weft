@@ -134,7 +134,7 @@ export default async function TaxPage({
                 <li key={pack.id}>
                   <code>{pack.id}</code>
                   {installed.has(pack.id) ? (
-                    <span className="badge badge--green">{t("catalog.installed")}</span>
+                    <span className="badge badge--gray">{t("catalog.installed")}</span>
                   ) : controls.install ? (
                     <form className="form" action={installRegimeAction}>
                       <input type="hidden" name="plugin" value={pack.id} />
@@ -213,7 +213,7 @@ export default async function TaxPage({
                       <span className="badge badge--amber">{t("catalog.tax.unverified")}</span>
                     )}
                     {regime.selected ? (
-                      <span className="badge badge--green">{t("catalog.selected")}</span>
+                      <span className="badge badge--gray">{t("catalog.selected")}</span>
                     ) : null}
                   </li>
                 ))}

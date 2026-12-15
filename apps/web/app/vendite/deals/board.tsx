@@ -6,6 +6,10 @@ import { type DragEvent, type KeyboardEvent, type ReactNode, useEffect, useRef }
 const INTERACTIVE = "a, button, input, select, textarea, label, summary";
 const TYPING = "input, textarea, select, [contenteditable='true']";
 
+// A redirect can remount the region. Keep this one-shot handoff in the
+// current document only. Only browser submit handlers and effects use it.
+let submittedMove: string | null = null;
+
 function elementFrom(target: EventTarget | null): Element | null {
   if (target instanceof Element) return target;
   if (target instanceof Node) return target.parentElement;
@@ -22,7 +26,11 @@ export function DealRegion({
 }) {
   const region = useRef<HTMLFieldSetElement>(null);
   useEffect(() => {
-    if (!focusKey) return;
+    // A shared URL can also contain the result of a move. Restore focus
+    // only for the deal and destination submitted here.
+    const pending = submittedMove;
+    submittedMove = null;
+    if (!focusKey || pending !== focusKey) return;
     // The destination may be several columns away. Keep the same deal
     // reachable after the server returns the updated board or list.
     const link = region.current?.querySelector<HTMLAnchorElement>("[data-current] a[data-row]");
@@ -54,7 +62,17 @@ export function DealRegion({
   }
 
   return (
-    <fieldset ref={region} className="deal-region" onKeyDown={onKeyDown}>
+    <fieldset
+      ref={region}
+      className="deal-region"
+      onKeyDown={onKeyDown}
+      onSubmitCapture={(event) => {
+        const form = event.target;
+        if (!(form instanceof HTMLFormElement) || !form.matches(".deal-move, .deal-won")) return;
+        const fields = new FormData(form);
+        submittedMove = `${fields.get("deal")}/${fields.get("stage")}`;
+      }}
+    >
       {children}
     </fieldset>
   );

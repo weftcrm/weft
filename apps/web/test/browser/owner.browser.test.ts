@@ -4290,10 +4290,21 @@ test("Giulia wins one deal on the board and Anna becomes a customer once", async
     const chairLink = chair.getByRole("link", { name: "Sedia in faggio" });
     const grip = chair.locator(".deal-grip");
     await expect(newStage.getByRole("link", { name: "Sedia in faggio" })).toBeVisible();
+    const dealId = await chair.getAttribute("data-deal");
+    await page.goto(`/vendite/deals?deal=${dealId}`);
+    await expect(chair).toHaveAttribute("data-current", "true");
+    await page.keyboard.press("Tab");
+    await expect(page.locator(".shell__skip")).toBeFocused();
     await grip.dragTo(proposal);
     await expect(proposal.getByRole("link", { name: "Sedia in faggio" })).toBeVisible();
     await expect(page.getByText("Trattativa spostata.")).toBeVisible();
     await expect(page.locator("[data-moving], [data-drop]")).toHaveCount(0);
+    await expect(chairLink).toBeFocused();
+    // Reloading the result retains the selection but starts at the skip link.
+    await page.reload();
+    await expect(chair).toHaveAttribute("data-current", "true");
+    await page.keyboard.press("Tab");
+    await expect(page.locator(".shell__skip")).toBeFocused();
 
     await page.getByRole("link", { name: "Elenco", exact: true }).click();
     const row = page.locator("tr[data-deal]", { hasText: "Sedia in faggio" });
@@ -4304,6 +4315,7 @@ test("Giulia wins one deal on the board and Anna becomes a customer once", async
     await expect(listStage.locator("option:checked")).toHaveText("Nuova");
     await row.getByRole("button", { name: "Sposta" }).press("Enter");
     await expect(row.locator(".badge")).toHaveText("Nuova");
+    await expect(row.getByRole("link")).toBeFocused();
     await page.setViewportSize({ width: 390, height: 844 });
     await expectAccessible(page, "deal list on a phone");
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
@@ -4333,6 +4345,7 @@ test("Giulia wins one deal on the board and Anna becomes a customer once", async
     const moved = page.locator("article[data-deal]", { hasText: "Sedia in faggio" });
     await moved.getByRole("button", { name: "Segna vinta" }).click();
     await expect(page.getByText("Trattativa vinta. Il contatto è un cliente.")).toBeVisible();
+    await expect(chairLink).toBeFocused();
     await expect(
       page
         .locator("article[data-deal]", { hasText: "Sedia in faggio" })

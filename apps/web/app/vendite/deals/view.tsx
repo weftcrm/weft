@@ -189,6 +189,7 @@ export function DealViews({
   view,
   filter,
   currentId,
+  moved = false,
 }: {
   t: Translate;
   locale: string;
@@ -197,12 +198,13 @@ export function DealViews({
   view: "board" | "list";
   filter: string;
   currentId: string | undefined;
+  moved?: boolean;
 }) {
   const tops = stages.filter((stage) => stage.parentId === null);
   const wonStageId = tops.find((stage) => stage.type === "won")?.id;
   const canMove = deals.some((deal) => deal.canMove);
   const current = deals.find((deal) => deal.id === currentId);
-  const focusKey = current ? `${current.id}/${current.stageId}` : null;
+  const focusKey = moved && current ? `${current.id}/${current.stageId}` : null;
   const when = new Intl.DateTimeFormat(locale, { dateStyle: "medium" });
   if (view === "list") {
     return (
