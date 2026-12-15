@@ -3,7 +3,7 @@
 // signed in and able to read the quote's title and lines; Sales may be off.
 // Every refusal is the same answer as a print that is not there. The body is
 // an attachment, never shown inline.
-import { attachmentHeaders, fileRoot, openQuotePrintDownload } from "@weft/core";
+import { attachmentHeaders, fileRoot, openQuotePrintDownload, openSignedSheet } from "@weft/core";
 import type { NextRequest } from "next/server";
 import { sameOrigin } from "../../../../lib/access";
 import { AuthConfigError, authSettings } from "../../../../lib/auth";
@@ -73,19 +73,27 @@ export async function POST(request: NextRequest): Promise<Response> {
   }
 
   try {
-    const opened = await openQuotePrintDownload(
-      pool,
-      companyId,
-      actor,
-      form.get("quote") ?? "",
-      form.get("print") ?? "",
-      fileRoot(),
-    );
+    const opened =
+      form.get("signed") === "1"
+        ? await openSignedSheet(pool, companyId, actor, form.get("quote") ?? "")
+        : await openQuotePrintDownload(
+            pool,
+            companyId,
+            actor,
+            form.get("quote") ?? "",
+            form.get("print") ?? "",
+            fileRoot(),
+          );
     if (opened === undefined) return missing();
     return new Response(opened.body, {
       status: 200,
       headers: {
-        ...attachmentHeaders("application/pdf", opened.fileName),
+        ...attachmentHeaders(
+          "mediaType" in opened && typeof opened.mediaType === "string"
+            ? opened.mediaType
+            : "application/pdf",
+          opened.fileName,
+        ),
         "content-length": String(opened.byteSize),
         "referrer-policy": "no-referrer",
       },

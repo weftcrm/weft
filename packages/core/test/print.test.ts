@@ -294,6 +294,10 @@ function storedSource(rule: "after_tax" | "before_tax", discountBps: number) {
 }
 
 describe("a print from the stored quote", () => {
+  it("refuses to render an accepted revision even before reading its lines", () => {
+    expect(() => printInputOf({ status: "accepted" }, "it")).toThrow("use the signed sheet");
+  });
+
   it("takes the money of the quote's own snapshot, with the final discount spread per rate", () => {
     const input = printInputOf(storedSource("after_tax", 1000), "it");
     expect(input.money).toMatchObject({

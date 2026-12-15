@@ -317,6 +317,7 @@ describe("action registry", () => {
       "core.plugin.purged@1",
       "core.plugin.restored@1",
       "core.plugin.uninstalled@1",
+      "core.quote.accepted@1",
       "core.quote.cancelled@1",
       "core.quote.created@1",
       "core.quote.printed@1",

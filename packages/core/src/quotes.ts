@@ -71,7 +71,7 @@ export class QuoteDeniedError extends Error {
   }
 }
 
-export type QuoteStatus = "draft" | "superseded" | "cancelled";
+export type QuoteStatus = "draft" | "superseded" | "cancelled" | "accepted";
 
 export interface Quote {
   readonly id: string;
@@ -93,7 +93,7 @@ export interface Quote {
   readonly lineage: string;
 }
 
-const STATUSES: readonly QuoteStatus[] = ["draft", "superseded", "cancelled"];
+const STATUSES: readonly QuoteStatus[] = ["draft", "superseded", "cancelled", "accepted"];
 
 export interface QuoteLine {
   readonly id: string;
@@ -186,7 +186,7 @@ function itemRefOf(value: unknown): "price" | "text" {
   throw new QuoteInputError("a line kind is text or a price");
 }
 
-function refusal(error: unknown): never {
+export function refusal(error: unknown): never {
   const cause = error instanceof ActionFailedError ? error.cause : error;
   if (cause instanceof QuoteSalesOffError || error instanceof QuoteSalesOffError) {
     throw new QuoteSalesOffError();

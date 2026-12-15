@@ -33,9 +33,19 @@ Giulia adds two separate €120 chairs with 10% off each at the Italian ordinary
 
 Reopening a quote uses its saved amounts even when the pack changes, disappears or becomes unavailable. A missing, disabled or unverified selection prevents new drafts. Older drafts created before price snapshots show text without totals.
 
-Each quote has a number from the company's quote series, `PRV-2027/0001` by default, given when the quote is created. A quote can be cancelled and can have revisions with the same number. See [Numbering](/docs/sales/numbering). Each revision prints as an A4 PDF; see [Print](/docs/sales/print).
+Each quote has a number from the company's quote series, `PRV-2027/0001` by default, given when the quote is created. A quote can be cancelled and can have revisions with the same number. See [Numbering](/docs/sales/numbering). Draft and superseded revisions print as A4 PDFs. For details, see [Print](/docs/sales/print).
 
-The editor shows the number, the revision and the status (draft, superseded or cancelled), the contact and the lines. **New revision** and **Cancel quote** appear on a draft you can change. **Add line** is the primary action when you can change the quote. Removing a line is not primary. J and K move through the rows when keyboard shortcuts are on. Ctrl or ⌘ with Enter submits the add-line form.
+The editor shows the number, the revision and the status (draft, superseded, cancelled or accepted), the contact and the lines. **New revision** and **Cancel quote** appear on a draft you can change. **Add line** is the primary action when you can change the quote. Removing a line is not primary. J and K move through the rows when keyboard shortcuts are on. Ctrl or ⌘ with Enter submits the add-line form.
+
+## Accepting a quote
+
+When the customer returns the signed sheet, open the draft they signed. Check the number and revision. Choose the **Signed sheet** file and select **Mark as accepted**. You need permission to edit the draft. Weft requires a PDF, JPEG or PNG of up to 8 MB.
+
+Weft saves the file and checks its SHA-256 hash before marking the revision **Accepted**. A missing or unreadable upload leaves the draft unchanged. History records who uploaded the sheet and accepted the quote, with the revision and the file hash.
+
+Acceptance is permanent. You cannot edit the lines, cancel the quote, create a new quote revision or undo acceptance. If someone creates a revision while you upload, only one change can succeed. Check the current revision before trying again.
+
+Choose **Download signed sheet** to get the exact file that was uploaded. Its SHA-256 hash appears above the button. Earlier PDF prints remain available separately. Anyone who can read the quote and its lines can download the signed sheet, even while Sales is off. Sales must be on to accept a draft.
 
 ## Who can see a quote
 
@@ -53,4 +63,4 @@ Contact merges are the one exception, and they follow deals. Merging two contact
 
 Creating a quote, adding a line, removing a line, creating a revision and cancelling a quote are actions. The creation receipt records the document discount. Adding or removing a priced line records its tax category, line discount and saved unit price. Adding a line can be undone while that line is unchanged, the quote is still the current draft revision and Sales is on. Undoing it removes the line. Creating a quote, a revision or a cancellation cannot be undone from this history: numbers are never given back. Removing a line cannot be undone: add the line again.
 
-Merging two contacts moves the absorbed contact's quotes to the one that stays, when one role can update the lines of both. Undoing that merge puts those quotes back while they are unchanged. A later quote that links a deal the merge moved makes the merge permanent. That merge no longer offers Undo. If you can undo the merge and can read that quote with its deal, an undo sent anyway answers: "A quote made after this merge uses a deal the merge moved, so the merge stays. Nothing changed." Anyone else, including a role that cannot read quotes, gets the usual refusal, which names no quote.
+A merge or undo that would move an accepted quote is refused. Otherwise, merging two contacts moves the absorbed contact's quotes to the one that stays, when one role can update the lines of both. Undoing that merge puts those quotes back while they are unchanged. A later quote that links a deal the merge moved makes the merge permanent. That merge no longer offers Undo. If you can undo the merge and can read that quote with its deal, an undo sent anyway answers: "A quote made after this merge uses a deal the merge moved, so the merge stays. Nothing changed." Anyone else, including a role that cannot read quotes, gets the usual refusal, which names no quote.

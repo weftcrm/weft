@@ -270,6 +270,7 @@ function printMoney(document: ReturnType<typeof quoteDocumentOf>): PrintMoney | 
 /** What a print of this revision shows, from the database alone. */
 export function printInputOf(source: unknown, language: PrintLanguage): PrintInput {
   const row = source as PrintSource;
+  if (row.status === "accepted") throw new QuoteInputError("use the signed sheet");
   const document = quoteDocumentOf(row.document);
   return {
     language,
@@ -424,7 +425,7 @@ export async function printQuote(
 }
 
 /** Whether the stored object for a hash is there and holds exactly those bytes. */
-async function storedObjectIs(
+export async function storedObjectIs(
   root: string,
   companyId: string,
   sha256: string,

@@ -14,6 +14,7 @@ import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it, type MockInstance, vi } from "vitest";
 import * as files from "../../src/files.ts";
 import {
+  acceptQuote,
   addQuoteLine,
   BUSINESS_ROLE,
   cancelQuote,
@@ -36,12 +37,14 @@ import {
   listQuotes,
   loadPrintFonts,
   openQuotePrintDownload,
+  openSignedSheet,
   type PersonActor,
   PRINT_DETAILS_MAX,
   PRINT_TERMS_MAX,
   PrintGlyphError,
   PrintSettingsDeniedError,
   PrintSettingsInputError,
+  performAction,
   printQuote,
   QuoteDeniedError,
   QuoteInputError,
@@ -949,5 +952,137 @@ describe("the Sales settings grant", () => {
       await changePrintSettings(business, first.id, first.owner, { terms: "", companyDetails: "" });
       await setPersonRoles(business, first.id, first.owner, paolo.id, [manager.id]);
     }
+  });
+});
+
+describe("signed quote", () => {
+  const bytes = Buffer.from("%PDF-1.7\nsigned sheet");
+  const sha = createHash("sha256").update(bytes).digest("hex");
+  function accept(id: string, who = giulia, content = bytes) {
+    async function* upload() {
+      yield Buffer.from(
+        '--sheet\r\nContent-Disposition: form-data; name="file"; filename="signed.pdf"\r\nContent-Type: application/pdf\r\n\r\n',
+      );
+      yield content;
+      yield Buffer.from("\r\n--sheet--\r\n");
+    }
+    return acceptQuote(
+      runtime,
+      business,
+      first.id,
+      who,
+      id,
+      upload(),
+      "multipart/form-data; boundary=sheet",
+      root,
+    );
+  }
+
+  it("requires a real upload, audits its hash and freezes the revision and lines", async () => {
+    const id = await chairs(first, giulia, "Signed", hers);
+    await expect(accept(id, giulia, Buffer.alloc(0))).rejects.toThrow();
+    await expect(accept(id, luca)).rejects.toThrow();
+    await expect(
+      performAction(business, {
+        companyId: first.id,
+        actor: giulia,
+        via: "web",
+        action: "core.quote.accepted@1",
+        target: { kind: "quote", id },
+        input: { upload: randomUUID() },
+      }),
+    ).rejects.toThrow();
+    await expect(
+      admin.query("update weft.quotes set status = 'accepted' where id=$1", [id]),
+    ).rejects.toMatchObject({ code: "22023" });
+    await expect(
+      admin.query(
+        `update weft.quotes set status='accepted', signed_upload=gen_random_uuid(),
+         signed_sha256=sha256('fake'), signed_size=4, signed_type='application/pdf',
+         accepted_by=$2, accepted_at=now() where id=$1`,
+        [id, giulia.id],
+      ),
+    ).rejects.toMatchObject({ code: "22023" });
+    await accept(id);
+    const facts = await admin.query(
+      `select c.body->'previous' as receipt from weft.audit_facts f join weft.audit_content c on c.fact_id=f.id
+       where f.target_id=$1 and f.action_id='core.quote.accepted' and f.outcome='succeeded'`,
+      [id],
+    );
+    expect(facts.rows).toEqual([
+      {
+        receipt: [
+          await numberOf(first, id),
+          "1",
+          expect.any(String),
+          sha,
+          String(bytes.length),
+          "application/pdf",
+        ],
+      },
+    ]);
+    expect(
+      (await listQuotes(business, first.id, giulia, hers)).find((q) => q.id === id),
+    ).toMatchObject({ status: "accepted", canEdit: false });
+    for (const sql of [
+      "update weft.quotes set title=title where id=$1",
+      "update weft.quotes set status='draft' where id=$1",
+      "update weft.quotes set signed_sha256=sha256('changed') where id=$1",
+      "delete from weft.quotes where id=$1",
+      "update weft.quote_lines set body=body where quote_id=$1",
+      "delete from weft.quote_lines where quote_id=$1",
+    ])
+      await expect(admin.query(sql, [id])).rejects.toMatchObject({ code: "22023" });
+    await expect(reviseQuote(business, first.id, giulia, id)).rejects.toThrow();
+    await expect(printQuote(business, first.id, giulia, id, "it", root)).rejects.toThrow(
+      "use the signed sheet",
+    );
+    await sweepStoredFiles(jobs, first.id, root);
+    expect(await openSignedSheet(business, first.id, luca, id, root)).toBeUndefined();
+    expect(await openSignedSheet(business, second.id, second.owner, id, root)).toBeUndefined();
+    const sheet = await openSignedSheet(business, first.id, giulia, id, root);
+    if (!sheet) throw new Error("signed sheet missing");
+    expect(await bytesOf(sheet.body)).toEqual(bytes);
+  });
+
+  it("keeps the original sheet while Sales is off and refuses a damaged object", async () => {
+    const id = await chairs(first, giulia, "Stored", hers);
+    const draft = await chairs(first, giulia, "Still open", hers);
+    const original = Buffer.from("%PDF-1.7\noriginal");
+    await accept(id, giulia, original);
+    const download = () => openSignedSheet(business, first.id, giulia, id, root);
+    const off = async () => {
+      await expect(accept(draft)).rejects.toBeInstanceOf(QuoteSalesOffError);
+      const sheet = await download();
+      if (!sheet) throw new Error("signed sheet missing");
+      expect(await bytesOf(sheet.body)).toEqual(original);
+    };
+    barrier.mockResolvedValue("barrier_report_stale");
+    try {
+      await off();
+    } finally {
+      barrier.mockResolvedValue("barrier_ready");
+    }
+    expect((await venditeUserDisable(business, first.id, first.owner)).answer).toBe("disabled");
+    try {
+      await off();
+    } finally {
+      await changePlugin(business, first.id, first.owner, "enable", VENDITE_ID);
+    }
+    const hash = createHash("sha256").update(original).digest("hex");
+    await writeFile(objectPath(first.id, hash), Buffer.alloc(original.length));
+    expect(await download()).toBeUndefined();
+    await expect(accept(draft, giulia, original)).rejects.toBeInstanceOf(FileStoreError);
+  });
+
+  it("serialises acceptance and revision on the same draft", async () => {
+    const id = await chairs(first, giulia, "Concurrent", hers);
+    const results = await Promise.allSettled([
+      accept(id),
+      reviseQuote(business, first.id, giulia, id),
+    ]);
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    const row = (await listQuotes(business, first.id, giulia, hers)).find((q) => q.id === id);
+    expect(row?.status).toBe(results[0]?.status === "fulfilled" ? "accepted" : "superseded");
   });
 });

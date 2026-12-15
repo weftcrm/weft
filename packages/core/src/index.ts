@@ -717,6 +717,7 @@ export {
   renderQuotePdf,
 } from "./print.ts";
 export { type PrintedDocument, type PrintedRun, readPrintedText } from "./print-text.ts";
+export { acceptQuote, openSignedSheet, signedSheet } from "./quote-acceptance.ts";
 export { QuoteSalesOffError, salesBarrierReady } from "./quote-gate.ts";
 export {
   changePrintSettings,

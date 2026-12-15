@@ -263,7 +263,7 @@ it("a body past the upload cap is too big before it ends, and a long preamble is
 
 it("the file proxy skips the upload and the download", async () => {
   const proxy = await readFile(new URL("../../../apps/web/proxy.ts", import.meta.url), "utf8");
-  const matched = proxy.match(/matcher:\s*\["([^"]+)"\]/);
+  const matched = proxy.match(/matcher:\s*\[\s*"([^"]+)",?\s*\]/);
   const pattern = matched?.[1];
   if (pattern === undefined || !pattern.startsWith("/")) {
     throw new Error("the file proxy matcher is missing");
@@ -273,6 +273,8 @@ it("the file proxy skips the upload and the download", async () => {
   const re = new RegExp(`^${pattern}$`);
   const id = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
   expect(re.test(`/contacts/${id}/files`)).toBe(false);
+  expect(re.test(`/vendite/quotes/${id}/accept`)).toBe(false);
+  expect(re.test(`/vendite/quotes/${id}`)).toBe(true);
   expect(re.test("/files/c/download")).toBe(false);
   expect(re.test("/api/auth/session")).toBe(false);
   expect(re.test("/contacts")).toBe(true);

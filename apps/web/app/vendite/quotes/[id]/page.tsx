@@ -10,6 +10,7 @@ import {
   type QuotePrint,
   quotePrintGlyphs,
   quotePrintRow,
+  signedSheet,
 } from "@weft/core";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
@@ -33,6 +34,8 @@ const CODES = [
   "created",
   "revised",
   "cancelled",
+  "accepted",
+  "sheet",
   "added",
   "removed",
   "printed",
@@ -115,6 +118,8 @@ export default async function QuoteEditorPage({
   const latest = revisions[revisions.length - 1];
   const prices = quote.canEdit && document.tax ? await priced(pool, companyId, person) : [];
   const history = await historyFor(person, "quote", quote.id, one(query?.historyAfter));
+  const sheet =
+    quote.status === "accepted" ? await signedSheet(pool, companyId, person, quote.id) : undefined;
   const listed = await listQuotePrints(pool, companyId, person, quote.id);
   // The print a call just returned leads the list, marked, wherever it was:
   // an earlier print of the same bytes may sit lower, or past the newest.
@@ -127,7 +132,7 @@ export default async function QuoteEditorPage({
   const key: MessageKey | undefined = code ? `quotes.notice.${code}` : undefined;
   // Which characters and fields, read from the quote, never from the address.
   const glyphs =
-    code === "unprintable"
+    code === "unprintable" && quote.status !== "accepted"
       ? await quotePrintGlyphs(pool, companyId, person, quote.id, locale)
       : undefined;
   const noticeValues = {
@@ -137,6 +142,7 @@ export default async function QuoteEditorPage({
   const bad =
     code === "tax_required" ||
     code === "number_taken" ||
+    code === "sheet" ||
     code === "invalid" ||
     code === "unprintable" ||
     code === "denied" ||
@@ -200,25 +206,69 @@ export default async function QuoteEditorPage({
         kinds={kinds.filter((kind) => kind.itemRef === "text" || prices.length > 0)}
         prices={prices}
       />
+      {sheet ? (
+        <section className="room__section" data-signed-sheet={sheet.sha256}>
+          <h2 className="room__heading">{t("quotes.sheet")}</h2>
+          <p className="field__hint">
+            SHA-256 <code className="quote-number">{sheet.sha256}</code>
+          </p>
+          <form method="post" action="/vendite/quotes/print">
+            <input type="hidden" name="quote" value={quote.id} />
+            <input type="hidden" name="signed" value="1" />
+            <button type="submit" className="button button--primary">
+              <Icon name="file" size={15} />
+              {t("quotes.sheet.download")}
+            </button>
+          </form>
+        </section>
+      ) : null}
       <QuotePrints
         t={t}
         locale={locale}
         quoteId={quote.id}
         prints={prints}
         current={named?.id}
-        printable={writable && quote.status !== "cancelled"}
+        printable={writable && quote.status !== "cancelled" && quote.status !== "accepted"}
       />
       {quote.canEdit && writable ? (
-        <div className="quote-actions">
-          <form action={reviseQuoteAction}>
-            <input type="hidden" name="quote" value={quote.id} />
-            <Submit label={t("quotes.revise")} />
-          </form>
-          <form action={cancelQuoteAction}>
-            <input type="hidden" name="quote" value={quote.id} />
-            <Submit label={t("quotes.cancel")} />
-          </form>
-        </div>
+        <>
+          <section className="room__section">
+            <h2 className="room__heading">{t("quotes.accept")}</h2>
+            <form
+              method="post"
+              encType="multipart/form-data"
+              action={`/vendite/quotes/${quote.id}/accept`}
+              className="form"
+            >
+              <label className="field">
+                {t("quotes.sheet")}
+                <input
+                  type="file"
+                  name="file"
+                  required
+                  accept="application/pdf,image/jpeg,image/png"
+                  aria-describedby="sheet-hint"
+                />
+              </label>
+              <p className="field__hint" id="sheet-hint">
+                {t("quotes.sheet.hint")}
+              </p>
+              <button className="button" type="submit">
+                {t("quotes.accept")}
+              </button>
+            </form>
+          </section>
+          <div className="quote-actions">
+            <form action={reviseQuoteAction}>
+              <input type="hidden" name="quote" value={quote.id} />
+              <Submit label={t("quotes.revise")} />
+            </form>
+            <form action={cancelQuoteAction}>
+              <input type="hidden" name="quote" value={quote.id} />
+              <Submit label={t("quotes.cancel")} />
+            </form>
+          </div>
+        </>
       ) : null}
       {history ? (
         <HistorySection

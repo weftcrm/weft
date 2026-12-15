@@ -52,6 +52,8 @@ A quote takes its number when it is created, in the same transaction that create
 
 Quotes are never deleted, so every number given stays in use. Drafts created before this version were numbered on upgrade in the order they were created, in the default quote series of their year.
 
+An [accepted quote](/docs/sales/quotes#accepting-a-quote) keeps its number and revision permanently. It cannot be revised or cancelled.
+
 ## Cancelling a quote
 
 **Cancel quote** on a draft marks it cancelled. A cancelled quote keeps its number and stays readable with its lines and totals. It cannot gain or lose lines, and its number is not given to another quote. Cancelling cannot be undone: draft a new quote instead.

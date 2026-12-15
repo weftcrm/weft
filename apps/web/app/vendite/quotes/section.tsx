@@ -72,7 +72,9 @@ export function ContactQuotes({
               {quote.number ? <span className="quote-number">{quoteLabel(t, quote)} </span> : null}
               {quote.title}
             </a>
-            {quote.status === "cancelled" ? ` · ${t("quotes.status.cancelled")}` : null}
+            {quote.status === "cancelled" || quote.status === "accepted"
+              ? ` · ${t(`quotes.status.${quote.status}`)}`
+              : null}
           </li>
         ))}
       </ul>
