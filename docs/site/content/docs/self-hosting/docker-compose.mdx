@@ -156,8 +156,8 @@ An old process refuses those grants on its next database connection.
 
 S35 ships Sales 0.2.0. A Sales that S34 installed keeps its 0.1.0 card after
 the migration, and Settings, Plugins says it was installed from another
-release. Until it moves to 0.2.0, it registers no quote line kinds, so a quote
-takes free-text lines only. To move it, a plugin manager opens Settings,
+release. The old card registers no line kinds. Unless another provider
+adds kinds, only free-text lines are available. To move it, a plugin manager opens Settings,
 Plugins, chooses **Remove** on Sales, then **Restore Sales**, within 30 days.
 The restore keeps the Sales settings and data, and registers `vendite.product`
 and `vendite.note`. Sales is on again only while the barrier report is ready.

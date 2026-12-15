@@ -748,3 +748,9 @@ A price list and a price can be saved before a regime is ready. Only the line pr
 **2026-12-15.** A won move runs `core.contact.became_customer@1` in the same transaction as `core.deal.moved@1`. [`deal_move`](../packages/core/migrations/0042_deals.sql) writes only the deal stage. The sixth returned value is `t` when the destination type is won and the contact is not a customer yet. The move action then follows with the customer action. The deal row stores `contact_id` and never writes the contact. Follow-up actions stay inside the core. Undoing the move restores the previous stage and leaves the customer status. A second won deal does not change the status again. The list shows a deal when a deal read grant covers the title, evaluated with the site and assignee of that contact, not an absorbed one. Warehouse sees contacts and has no deals. `0042_deals` grants 10 functions to `weft_business`.
 
 **Reason:** the customer change and the stage change commit together, or neither does. A denied customer follow rolls the move back. The contact status is the contact's own field, so undoing a stage does not undo it.
+
+## S35 draft quotes
+
+**2026-12-15.** [Migration 0043](../packages/core/migrations/0043_quotes.sql) binds each line kind to its first provider and publisher. The enabled provider must still declare the kind at the registered capability version. This prevents a reused plugin ID from taking over old lines. Unavailable kinds still display their stored text.
+
+Only enabled Vendite with `sales.quotes` opens quote writes in PostgreSQL. Other providers can add kinds. [Quote operations](../packages/core/src/quotes.ts) check the live barrier before dispatch and [actions](../packages/core/src/quote-actions.ts) check again inside the call so direct calls and history undo obey the same rule. Until S41, contact merge and its undo still move quotes with deals while Sales is off.
