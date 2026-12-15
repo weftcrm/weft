@@ -109,6 +109,7 @@ function shortcutTexts(
   );
   return {
     search: t("shell.search"),
+    actions: t("shell.command.actions"),
     placeholder: t(signedIn ? "shell.command.signedIn" : "shell.command.placeholder"),
     context: t("shell.command.context"),
     contacts: t("nav.contacts"),

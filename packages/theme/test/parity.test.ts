@@ -6,16 +6,23 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   checkPairs,
+  color,
   correction,
   derive,
   failures,
   INK,
+  MODES,
   mix,
   PRESETS,
   ratio,
   type SizeKey,
+  SWATCHES,
   scaledStyle,
+  themeCorrection,
+  themeTokens,
   WHITE,
+  WORKSPACE,
+  workspaceTokens,
 } from "../src/index.ts";
 
 type Tokens = Record<string, [string, string]>;
@@ -23,6 +30,8 @@ interface Reference {
   mix: [string, string, number, string][];
   ratio: [string, string, number][];
   default: [string, string, string, string, number, boolean][];
+  workspace: Reference["default"];
+  palette: Tokens;
   presets: Record<
     string,
     { accent: string; font: string; size: string; radius: number; tokens: Tokens; failures: number }
@@ -69,6 +78,52 @@ describe("theme parity with the Python reference", () => {
     );
     expect(failures()).toEqual([]);
   });
+
+  it("matches the generated workspace and passes its 96 checks in both modes", () => {
+    expect(WORKSPACE).toEqual(REF.palette);
+    expect(REF.workspace).toHaveLength(96);
+    expect(checkPairs(WORKSPACE).map((r) => [r.mode, r.fg, r.bg, r.kind, r.ratio, r.ok])).toEqual(
+      REF.workspace,
+    );
+    expect(failures(WORKSPACE)).toEqual([]);
+    for (const mode of MODES) {
+      const read = (key: string) => color(key, mode, WORKSPACE);
+      for (const background of ["bg/surface", "bg/subtle", "switch/thumb"]) {
+        expect(ratio(read("switch/off"), read(background))).toBeGreaterThanOrEqual(3);
+      }
+    }
+  });
+
+  it.each(["white", "dark", "auto"] as const)(
+    "preserves every accepted grid colour with %s labels and keeps tint readable",
+    (label) => {
+      const colours = new Set([
+        ...REF.grid.map((c) => c.accent),
+        ...SWATCHES.map((s) => s.hex),
+        "#10786A",
+        "#8A3262",
+        "#FF9558",
+      ]);
+      let accepted = 0;
+      for (const accent of colours) {
+        // Check the saved tokens directly. The proposals test below covers
+        // finding replacement shades for colours the editor would reject.
+        if (failures(themeTokens(accent, label)).length > 0) continue;
+        expect(themeCorrection(accent, label).canApply, accent).toBe(true);
+        accepted++;
+        const rendered = workspaceTokens({ ...PRESETS.indigo, accent, label });
+        expect(failures(rendered), accent).toEqual([]);
+        for (const mode of MODES) {
+          const read = (key: string) => color(key, mode, rendered);
+          for (const bg of ["bg/subtle", "bg/active", "accent/soft"]) {
+            expect(ratio(read("desk/mark"), read(bg)), accent).toBeGreaterThanOrEqual(4.5);
+            expect(ratio(read("focus/ring"), read(bg)), accent).toBeGreaterThanOrEqual(3);
+          }
+        }
+      }
+      expect(accepted).toBeGreaterThan(0);
+    },
+  );
 
   it("derives the three ready themes exactly", () => {
     expect(Object.keys(REF.presets)).toEqual(["Indigo", "Sober", "Warm"]);

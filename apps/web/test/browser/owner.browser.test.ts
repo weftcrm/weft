@@ -2643,7 +2643,7 @@ test.describe("appearance in a real browser", () => {
       await expect(rail).not.toHaveCSS("background-color", initialInk);
       const current = rail.locator('.shell__link[aria-current="page"]');
       await expect(current).toHaveCSS("border-radius", "10px");
-      await expect(current).toHaveCSS("font-size", "14.5px");
+      await expect(current).toHaveCSS("font-size", "15.5px");
       await expect(current).toHaveCSS("font-family", /Nunito/);
       expect(await lucaPage.evaluate(() => getComputedStyle(document.body).fontFamily)).toContain(
         "Nunito",
@@ -2729,7 +2729,7 @@ test.describe("appearance in a real browser", () => {
       // His choice wins over the system's.
       await page.goto("/contacts");
       await expect(page.locator("html")).toHaveAttribute("data-mode", "dark");
-      expect(await token(page, "--bg-surface")).toBe("#16161a");
+      expect(await token(page, "--bg-surface")).toBe("#191b2f");
 
       // Marco's pages keep his own choice (the system's, light here).
       const marcoPage = await marco.newPage();
@@ -2808,8 +2808,21 @@ test.describe("appearance in a real browser", () => {
       await search.fill("");
       await page.locator("body").click({ position: { x: 1, y: 1 } });
       await page.keyboard.press("?");
-      await expect(page.getByRole("dialog", { name: "Scorciatoie da tastiera" })).toBeVisible();
+      const help = page.getByRole("dialog", { name: "Scorciatoie da tastiera" });
+      await expect(help).toBeVisible();
+      const originalViewport = page.viewportSize();
+      await page.setViewportSize({ width: 390, height: 480 });
+      const closeHelp = help.getByRole("button", { name: "Chiudi" });
+      await expect(closeHelp).toBeInViewport({ ratio: 1 });
+      await page.keyboard.press("Tab");
+      const keys = help.locator("dl");
+      await expect(keys).toBeFocused();
+      await page.keyboard.press("End");
+      await expect(keys.locator("dd").last()).toBeInViewport({ ratio: 1 });
+      await expect(closeHelp).toBeInViewport({ ratio: 1 });
       await page.keyboard.press("Escape");
+      await expect(help).toBeHidden();
+      if (originalViewport) await page.setViewportSize(originalViewport);
 
       // Off in his preferences: letters do nothing, the command bar still opens.
       await page.goto("/settings");
@@ -3086,7 +3099,7 @@ test.describe("appearance in a real browser", () => {
       expect(await surface("marco", "dark")).toEqual({
         mode: null,
         choice: "system",
-        background: "rgb(22, 22, 26)",
+        background: "rgb(25, 27, 47)",
       });
       expect(await surface("marco", "light")).toEqual({
         mode: null,
@@ -3097,7 +3110,7 @@ test.describe("appearance in a real browser", () => {
       expect(await surface("luca", "light")).toEqual({
         mode: "dark",
         choice: "dark",
-        background: "rgb(22, 22, 26)",
+        background: "rgb(25, 27, 47)",
       });
       // Giulia chose light: light whatever the system says.
       expect(await surface("giulia", "dark")).toEqual({
@@ -3173,6 +3186,8 @@ test.describe("appearance in a real browser", () => {
         await current.keyboard.press("ControlOrMeta+k");
         const bar = current.getByRole("dialog", { name: "Cerca o salta" });
         await expect(bar).toBeVisible();
+        expect(await bar.evaluate((el) => getComputedStyle(el).animationName)).toBe("none");
+        await expect(bar.getByRole("option").first()).toHaveCSS("min-height", "44px");
         await expectAccessible(current, `the open command bar (${mode})`);
         const input = bar.getByRole("combobox");
         await input.fill("zzzzzz");

@@ -80,12 +80,14 @@
   border-block: 1px solid var(--line-default);
 }
 .empty > .icon {
-  color: var(--accent-text);
-  margin-bottom: var(--space-1);
+  width: 30px;
+  height: 30px;
+  color: var(--desk-mark);
+  margin-bottom: 5px;
 }
 .empty strong {
-  font-size: var(--type-title-size);
-  font-weight: var(--type-title-weight);
+  font-size: var(--type-desk-size);
+  font-weight: 600;
 }
 .empty p {
   color: var(--text-secondary);

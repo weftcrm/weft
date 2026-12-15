@@ -9,11 +9,12 @@ import sys
 
 from paths import IDENTITY, inside_design
 from theme import MIN_LINE, MIN_SIZE, SIZE_FACTORS
-from tokens import COLOR, HUES, SPACE, TYPE
+from tokens import HUES, SPACE, TYPE, WORKSPACE
 
-# The seven tokens a company theme sets, and their short names in --theme-<short>-<mode>.
+# Mode-dependent rendered accents and their short names in --theme-<short>-<mode>.
 ACCENT = {"accent/default": "default", "accent/hover": "hover", "accent/pressed": "pressed",
-          "accent/soft": "soft", "accent/text": "text", "accent/on": "on", "focus/ring": "ring"}
+          "accent/soft": "soft", "accent/text": "text", "accent/on": "on", "focus/ring": "ring",
+          "desk/mark": "mark", "bg/active": "active"}
 MODE = ("light", "dark")
 
 OUT = inside_design(sys.argv[1] if len(sys.argv) > 1 else IDENTITY / "weft-tokens.css")
@@ -25,7 +26,7 @@ def var(name):
 
 def block(selector, mode):
     lines = [f"{selector} {{"]
-    for name, pair in COLOR.items():
+    for name, pair in WORKSPACE.items():
         if name in ACCENT:
             # Picked here, where data-mode is set, from the theme inputs in scope.
             lines.append(f"  {var(name)}: var(--theme-{ACCENT[name]}-{MODE[mode]});")
@@ -47,6 +48,14 @@ def block(selector, mode):
             "  --shadow-dialog: 0 16px 48px -8px #000000B3;",
             "  --shadow-drag: 0 8px 24px -6px #000000B3;",
         ]
+    lines += [
+        "  --shadow-command: 0 18px 90px #0E102840;",
+        "  --shadow-desk: 0 12px 30px -15px #1F265A33, 0 2px 6px #2828620A;",
+        "  --shadow-action: 0 2px 2px #11133712, inset 0 1px 0 #FFFFFF33;",
+        "  --shadow-option: 0 1px 3px #151A341A;",
+        "  --shadow-swatch: inset 0 0 0 1px #151A3422;",
+        "  --weave-mask: radial-gradient(ellipse, #0008 5%, transparent 73%);",
+    ]
     lines.append("}")
     return "\n".join(lines)
 
@@ -71,7 +80,7 @@ def main():
     ]
     for name, short in ACCENT.items():
         for m, mode in enumerate(MODE):
-            out.append(f"  --theme-{short}-{mode}: {COLOR[name][m]};")
+            out.append(f"  --theme-{short}-{mode}: {WORKSPACE[name][m]};")
     out += [
         "  --radius-base: 6px;",
         "  --font-sans: \"Inter\", system-ui, sans-serif;",
@@ -107,9 +116,9 @@ def main():
     out.append("")
     out.append(block("[data-mode=\"dark\"]", 1))
     out.append("")
-    out.append("/* Visible focus: 2 px ring outside, 2 px gap in the surface colour. Keyboard only.")
+    out.append("/* Visible focus: 3 px ring outside, 3 px gap in the surface colour. Keyboard only.")
     out.append("   The transparent outline is drawn by the system colour in forced-colors mode, where shadows are dropped. */")
-    out.append(":focus-visible {\n  outline: 2px solid transparent;\n  outline-offset: 2px;\n  box-shadow:\n    0 0 0 2px var(--bg-surface),\n    0 0 0 4px var(--focus-ring);\n}")
+    out.append(":focus-visible {\n  outline: 2px solid transparent;\n  outline-offset: 2px;\n  box-shadow:\n    0 0 0 3px var(--bg-surface),\n    0 0 0 6px var(--focus-ring);\n}")
     out.append("")
     out.append("@media (forced-colors: active) {\n  :focus-visible {\n    outline: 2px solid Highlight;\n    outline-offset: 2px;\n  }\n}")
     out.append("")

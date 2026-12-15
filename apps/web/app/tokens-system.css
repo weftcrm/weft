@@ -8,18 +8,18 @@
    again from there. */
 @media (prefers-color-scheme: dark) {
   :root[data-mode-choice="system"]:not([data-mode]) {
-    --bg-chrome: #101014;
-    --bg-surface: #16161a;
-    --bg-subtle: #1c1c22;
-    --bg-raised: #1e1e24;
-    --bg-select: #1d2036;
-    --bg-scrim: #000000a6;
-    --line-default: #26262c;
-    --line-strong: #33333b;
+    --bg-chrome: #11131f;
+    --bg-surface: #191b2f;
+    --bg-subtle: #21253e;
+    --bg-raised: #191b2f;
+    --bg-select: #161930;
+    --bg-scrim: #11132b99;
+    --line-default: #363950;
+    --line-strong: #3b4160;
     --line-control: #72727d;
-    --text-primary: #e6e6ea;
-    --text-secondary: #a0a0ab;
-    --text-muted: #8a8a94;
+    --text-primary: #f7f8ff;
+    --text-secondary: #bfc3d9;
+    --text-muted: #c0c6dc;
     --accent-default: var(--theme-default-dark);
     --accent-hover: var(--theme-hover-dark);
     --accent-pressed: var(--theme-pressed-dark);
@@ -37,6 +37,18 @@
     --danger-soft: #331a1a;
     --danger-solid: #c2392f;
     --danger-on: #ffffff;
+    --bg-active: var(--theme-active-dark);
+    --desk-mark: var(--theme-mark-dark);
+    --selection-bg: #d6dbff;
+    --selection-text: #15183e;
+    --paper-dot: #3c405d;
+    --shortcut-bg: #202338;
+    --shortcut-line: #40455f;
+    --shortcut-edge: #343852;
+    --switch-off: #737786;
+    --switch-thumb: #ffffff;
+    --actor-stitch: #f66527;
+    --actor-text: #ff945b;
     --hue-gray-bg: #24242b;
     --hue-gray-text: #b4b4be;
     --hue-blue-bg: #152536;
@@ -56,5 +68,11 @@
     --shadow-popover: 0 4px 16px -2px #00000080, 0 0 0 1px var(--line-strong);
     --shadow-dialog: 0 16px 48px -8px #000000b3;
     --shadow-drag: 0 8px 24px -6px #000000b3;
+    --shadow-command: 0 18px 90px #0e102840;
+    --shadow-desk: 0 12px 30px -15px #1f265a33, 0 2px 6px #2828620a;
+    --shadow-action: 0 2px 2px #11133712, inset 0 1px 0 #ffffff33;
+    --shadow-option: 0 1px 3px #151a341a;
+    --shadow-swatch: inset 0 0 0 1px #151a3422;
+    --weave-mask: radial-gradient(ellipse, #0008 5%, transparent 73%);
   }
 }

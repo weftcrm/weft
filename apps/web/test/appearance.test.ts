@@ -31,6 +31,9 @@ describe("the app's design tokens", () => {
     for (const accent of [
       "#000000",
       "#FFFFFF",
+      "#10786A",
+      "#8A3262",
+      "#FF9558",
       ...SWATCHES.map((swatch) => swatch.hex),
       ...Object.values(PRESETS).map((theme) => theme.accent),
     ]) {
@@ -109,7 +112,7 @@ describe("the root element", () => {
     expect(root["data-theme"]).toBe("company");
     expect(root["data-shortcuts"]).toBe("on");
     expect(root.style["--theme-default-light"]).toBe("#4f5bd5");
-    expect(root.style["--theme-text-dark"]).toBe("#8f98f5");
+    expect(root.style["--theme-text-dark"]).toBe("#adb6ff");
     expect(root.style["--radius-base"]).toBe("6px");
     expect(root.style["--text-scale"]).toBe("1");
   });

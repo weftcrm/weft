@@ -13,8 +13,9 @@ import {
   mix,
   ThemeInputError,
   type ThemeProblem,
-  themeTokens,
   themeVariables,
+  WORKSPACE,
+  workspaceTokens,
 } from "@weft/theme";
 import { SETTINGS_PATH } from "./access";
 
@@ -29,27 +30,23 @@ export const PREFERENCES_ANCHOR = "settings-preferences";
  */
 export const MODE_SCRIPT = `(function(){var d=document.documentElement,m=window.matchMedia("(prefers-color-scheme: dark)");function s(){if(d.getAttribute("data-mode-choice")==="system"){d.setAttribute("data-mode",m.matches?"dark":"light")}}s();m.addEventListener("change",s)})();`;
 
-/** Day uses the theme's ink on a light workspace. At night the rail sits
- * between chrome and surface. The text accent has already been adjusted
- * for each mode, including when a very pale action colour was chosen. */
+/** The paper, tint and selected tab belong to the same theme as the desk.
+ * Keep names in ink. Only the glyph and stripe use the company mark. */
 export function navigationTokens(theme: CompanyTheme, mode: Mode) {
-  const accent = color("accent/text", mode, themeTokens(theme.accent, theme.label));
-  const chrome = color("bg/chrome", mode);
-  const surface = color("bg/surface", mode);
-  const text = color("text/primary", mode);
-  const light = mode === "light";
-  const base = light ? mix(text, chrome, 0.03) : mix(chrome, surface, 0.2);
-  const ink = mix(base, accent, light ? 0.3 : 0.1);
-  const bright = light ? surface : text;
+  const tokens = workspaceTokens(theme);
+  const read = (key: string) => color(key, mode, tokens);
+  const mark = read("accent/text");
+  const tint = (name: string, weight: number) =>
+    tokens === WORKSPACE ? read(name) : mix(read(name), mark, weight);
   return {
-    "--nav-ink": ink,
-    "--nav-hover": mix(ink, bright, 0.07),
-    "--nav-active": mix(ink, bright, 0.14),
-    "--nav-edge": mix(ink, bright, 0.23),
-    "--nav-key": mix(ink, bright, 0.8),
-    "--nav-text": mix(ink, bright, 0.9),
-    "--nav-mark": mix(accent, bright, 0.64),
-    "--nav-bright": bright,
+    "--nav-ink": tint("bg/chrome", 0.035),
+    "--nav-hover": tint("bg/subtle", 0.06),
+    "--nav-active": read("bg/active"),
+    "--nav-edge": tint("line/strong", 0.09),
+    "--nav-key": read("text/muted"),
+    "--nav-text": read("text/primary"),
+    "--nav-mark": mark,
+    "--nav-bright": read("text/primary"),
   };
 }
 

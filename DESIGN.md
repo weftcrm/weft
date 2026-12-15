@@ -1,7 +1,6 @@
 # Weft design system
 
-Status: **draft**, waiting for approval of the screens in `design/identity/`.
-When approved, it replaces the tokens in `apps/web/app/globals.css`.
+The running workspace follows [weftcrm.com](https://weftcrm.com/). The FigCraft boards and migration notes describe the original Appearance proposal.
 
 This file describes how Weft looks and why. It covers:
 
@@ -13,7 +12,7 @@ This file describes how Weft looks and why. It covers:
 - accessibility;
 - how plugins inherit the theme.
 
-The values here come from one source, `design/identity/source/tokens.py`. The same scripts also generate:
+The app uses the `WORKSPACE` palette in `design/identity/source/tokens.py`. The original `COLOR` palette remains the contract for saved themes, shared by Python, TypeScript and PostgreSQL. The design folder contains
 
 - the FigCraft file, `design/identity/weft-identity.figcraft`;
 - the 2x screen PNGs, in `design/identity/screens/`;
@@ -26,8 +25,8 @@ The values here come from one source, `design/identity/source/tokens.py`. The sa
 1. **Keyboard first, visibly.** Every frequent action has a key, and the key is shown next to the action: on buttons, menu items, navigation and footers. `⌘K` opens the command bar from anywhere. `⌘J` asks Weft. `J`/`K` move through rows, `X` selects, `↵` opens, `Esc` goes back. People learn the shortcuts by seeing them, not by reading a help page.
 2. **Dense, but with air.** A list row is 40 px high. Body text is 13 px. Lines are hairlines, not boxes. Spacing follows a 4 px grid, and groups are separated by space before lines.
 3. **One strong colour.** The action colour is the only saturated colour on a screen. It marks the primary button, the active item, the selection and the focus ring. Everything else is a cool neutral, apart from status colours, which are always soft tints.
-4. **Flat surfaces.** Cards and panels use a 1 px line, never a shadow. Only things that float use a shadow: menus, the command bar, dialogs and dragged cards.
-5. **AI is visible and marked.** What Weft writes or suggests carries the sparkle icon and the action colour's soft tint. It is never mixed silently with what people wrote.
+4. **Separate content with lines.** Use depth for the search key, primary entry action, live preview, menus, dialogs and dragged cards.
+5. **Show who acted.** Use the actor name and time. Reserve the orange thread for real AI events and the woven brand artwork.
 6. **Same look everywhere.** Core screens and plugin screens use the same parts. A company changes the theme once, and everything follows.
 
 ## 2. Colour tokens
@@ -38,14 +37,16 @@ Names are `group/role`. In CSS they become `--group-role`, for example `--text-p
 
 | Token          | Light       | Dark        | Use                              |
 | -------------- | ----------- | ----------- | -------------------------------- |
-| `bg/chrome`    | `#F7F7F9`   | `#101014`   | Sidebar, app frame               |
-| `bg/surface`   | `#FFFFFF`   | `#16161A`   | Work area, cards                 |
-| `bg/subtle`    | `#F2F2F5`   | `#1C1C22`   | Chips, table head, hover         |
-| `bg/raised`    | `#FFFFFF`   | `#1E1E24`   | Menus, command bar, dialogs      |
-| `bg/select`    | `#EEF0FC`   | `#1D2036`   | Selected row, active navigation  |
-| `bg/scrim`     | `#1B1B2166` | `#000000A6` | Behind dialogs                   |
-| `line/default` | `#E8E8EC`   | `#26262C`   | Dividers, card borders           |
-| `line/strong`  | `#D6D6DD`   | `#33333B`   | Secondary buttons, keys          |
+| `bg/chrome`    | `#FCFCFA`   | `#11131F`   | Sidebar, app frame               |
+| `bg/surface`   | `#FFFFFF`   | `#191B2F`   | Work area, cards                 |
+| `bg/subtle`    | `#F6F7FC`   | `#21253E`   | Chips, table head, hover         |
+| `bg/raised`    | `#FFFFFF`   | `#191B2F`   | Menus and dialogs                |
+| `bg/select`    | `#F0F1FC`   | `#161930`   | Selected row with a checkbox     |
+| `bg/active`    | `#ECEEF9`   | `#303452`   | Navigation and tabs              |
+| `desk/mark`    | `#404DC3`   | `#BCC4FF`   | Selected stripes and icons       |
+| `bg/scrim`     | `#11132B99` | `#11132B99` | Behind dialogs                   |
+| `line/default` | `#DCDDE4`   | `#363950`   | Dividers, card borders           |
+| `line/strong`  | `#DCDEEC`   | `#3B4160`   | Secondary buttons, keys          |
 | `line/control` | `#858590`   | `#72727D`   | Inputs, checkboxes, slider thumb |
 
 `line/control` is the border of a control that has nothing else to show where it is: an empty input or an unchecked checkbox on a background of the same colour. It reaches 3:1 on every surface it sits on (WCAG 1.4.11). `line/default` and `line/strong` only separate areas, so they stay light.
@@ -54,9 +55,9 @@ Names are `group/role`. In CSS they become `--group-role`, for example `--text-p
 
 | Token            | Light     | Dark      | Use                           |
 | ---------------- | --------- | --------- | ----------------------------- |
-| `text/primary`   | `#1B1B21` | `#E6E6EA` | Default text                  |
-| `text/secondary` | `#5B5B66` | `#A0A0AB` | Labels, secondary cells       |
-| `text/muted`     | `#6B6B76` | `#8A8A94` | Metadata, placeholders, hints |
+| `text/primary`   | `#141521` | `#F7F8FF` | Default text                  |
+| `text/secondary` | `#535664` | `#BFC3D9` | Labels, secondary cells       |
+| `text/muted`     | `#595E75` | `#C0C6DC` | Metadata, placeholders, hints |
 
 `text/muted` is darker than many design systems use, so that it still reaches 4.5:1 on every surface.
 
@@ -64,15 +65,15 @@ Names are `group/role`. In CSS they become `--group-role`, for example `--text-p
 
 The company theme replaces these seven tokens **as a set**: see section 7. Indigo's values are tuned by hand (a slightly bluer dark hover, a lighter dark link colour); every other colour gets the derived values. The hand-tuned set passes the same check as any derived one.
 
-| Token            | Light     | Dark      | Use                                     |
-| ---------------- | --------- | --------- | --------------------------------------- |
-| `accent/default` | `#4F5BD5` | `#5560D8` | Primary button, checkbox, active marks  |
-| `accent/hover`   | `#4350C4` | `#5D69E0` | Hover on accent fills                   |
-| `accent/pressed` | `#3A45AE` | `#4450C8` | Pressed accent fills                    |
-| `accent/soft`    | `#EEF0FC` | `#1F2340` | Active chips, AI cards, soft buttons    |
-| `accent/text`    | `#4350C4` | `#8F98F5` | Links, active labels, selected outlines |
-| `accent/on`      | `#FFFFFF` | `#FFFFFF` | Text on accent fills (5.54:1 / 5.18:1)  |
-| `focus/ring`     | `#4F5BD5` | `#8F98F5` | Keyboard focus ring                     |
+| Token            | Light     | Dark      | Use                                      |
+| ---------------- | --------- | --------- | ---------------------------------------- |
+| `accent/default` | `#4F5BD5` | `#4F5BD5` | Primary button, checkbox, active marks   |
+| `accent/hover`   | `#4350C4` | `#5D69E0` | Hover on accent fills                    |
+| `accent/pressed` | `#3A45AE` | `#4450C8` | Pressed accent fills                     |
+| `accent/soft`    | `#F0F1FC` | `#1B1E33` | Active chips, AI cards, soft buttons     |
+| `accent/text`    | `#3E4ABE` | `#ADB6FF` | Links, active labels, selected outlines  |
+| `accent/on`      | `#FFFFFF` | `#FFFFFF` | Text on accent fills (5.54:1 both modes) |
+| `focus/ring`     | `#4F5BD5` | `#C0C8FF` | Keyboard focus ring                      |
 
 ### Feedback
 
@@ -103,21 +104,22 @@ Default mapping: New → blue, In contact → amber, Qualified → violet, Custo
 ## 3. Typography
 
 - **Inter** for all text, through `--font-sans`. Amounts, dates in tables and counters use tabular figures (`font-variant-numeric: tabular-nums`).
-- **JetBrains Mono** only for keys (`⌘ K`), ids, colour values and the logo.
-- Text never goes below 11 px. Upper case appears only in the `label` style.
+- **JetBrains Mono** for keys (`⌘ K`), section markers, identifiers, colour values and the logo.
+- Text never goes below 11 px. Use capitals sparingly for labels and contextual headings.
 
 | Style         | Size / line | Weight | Tracking | Use                                    |
 | ------------- | ----------- | ------ | -------- | -------------------------------------- |
-| `display`     | 24 / 32     | 600    | −0.4 px  | Empty states, onboarding               |
-| `title-lg`    | 20 / 28     | 600    | −0.3 px  | Record name (contact, deal)            |
-| `title`       | 15 / 22     | 600    | −0.1 px  | Page and dialog titles                 |
-| `heading`     | 13 / 20     | 600    | 0        | Section and card headings              |
-| `body`        | 13 / 20     | 400    | 0        | Default UI text, table cells           |
-| `body-strong` | 13 / 20     | 500    | 0        | Names, emphasised cells, buttons       |
-| `small`       | 12 / 16     | 400    | 0        | Metadata, helper text, timestamps      |
+| `display`     | 24 / 32     | 575    | −0.4 px  | Empty states, onboarding               |
+| `title-lg`    | 20 / 28     | 590    | −0.3 px  | Record name (contact, deal)            |
+| `title`       | 15 / 22     | 590    | −0.1 px  | Page and dialog titles                 |
+| `heading`     | 14 / 20     | 590    | 0        | Section and card headings              |
+| `body`        | 14 / 20     | 450    | 0        | Default UI text, table cells           |
+| `body-strong` | 14 / 20     | 540    | 0        | Names, emphasised cells, buttons       |
+| `small`       | 12 / 17     | 440    | 0        | Metadata, helper text, timestamps      |
 | `label`       | 11 / 16     | 600    | +0.4 px  | Table heads, group labels (upper case) |
+| `desk`        | 16 / 23     | 500    | 0        | Reading and task labels                |
 | `amount-lg`   | 20 / 28     | 600    | −0.2 px  | Totals (tabular figures)               |
-| `mono`        | 11 / 16     | 500    | 0        | Keys, ids (JetBrains Mono)             |
+| `mono`        | 12 / 16     | 550    | 0        | Keys, ids (JetBrains Mono)             |
 
 Text size is a company setting:
 
@@ -130,7 +132,7 @@ The rules for every style, in this order:
 1. size = size × factor, rounded to the nearest 0.5 px (halves round up), and never under 11 px;
 2. line height = line height × factor, rounded the same way, and never under 1.25 × the size from step 1, also rounded.
 
-So Compact turns `label` 11/16 into 11/14.5 (the size stays at the 11 px floor) and `body` 13/20 into 12/18.5; Large turns `body` into 14.5/22.5. In CSS this is `max(11px, round(nearest, calc(13px * var(--text-scale)), 0.5px))`. CSS `round()` needs Chrome 125, Firefox 118 or Safari 15.4. `theme.py` (`scaled_style`) and `css.py` write the same rule. Only font size and line height change. Control heights, paddings and gaps stay the same, so a Large company fits the same number of rows on screen and nothing breaks out of its box. In CSS this is `--text-scale`; in the FigCraft file it is the **Size** collection (modes Normal, Compact, Large), which every text style is bound to.
+Compact scales `body` from 14/20 to 13/18.5. Large yields 15.5/22.5. Labels never fall below 11 px.
 
 A few texts keep a fixed size, never under 11 px, and do not follow the setting: the "Aa" font specimens in the theme editor, the logo, monospaced values (keys, ids, colour codes, error codes), the phone screens (which follow the phone's own text size) and the typed query in the command bar (16 px). Everything else, avatar initials included, uses a text style. `tx()` in the scripts refuses any text under 11 px, and `make.py` checks the generated FigCraft script for it.
 
@@ -144,15 +146,15 @@ Page padding is 24 px. A card's inner padding is 12 to 16 px. The gap between se
 
 **Corners** derive from one company setting, the base. It can be 0 to 14 px and defaults to 6.
 
-| Role          | Rule             | Default | Used by                      |
-| ------------- | ---------------- | ------- | ---------------------------- |
-| `radius/xs`   | max(base − 2, 0) | 4       | Keys, checkboxes, badges     |
-| `radius/sm`   | base             | 6       | Buttons, inputs, chips, rows |
-| `radius/md`   | base + 2         | 8       | Cards, panels, popovers      |
-| `radius/lg`   | base × 2         | 12      | Dialogs, command bar         |
-| `radius/full` | 999              | —       | Avatars, switches            |
+| Role          | Rule             | Default | Used by                       |
+| ------------- | ---------------- | ------- | ----------------------------- |
+| `radius/xs`   | max(base − 2, 0) | 4       | Keys, checkboxes, badges      |
+| `radius/sm`   | base             | 6       | Buttons, inputs, rows, panels |
+| `radius/md`   | base + 2         | 8       | Larger popovers               |
+| `radius/lg`   | base × 2         | 12      | Large corners                 |
+| `radius/full` | 999              | —       | Avatars, switches             |
 
-**Shadows.** Only floating layers have one.
+**Shadows.** The workspace is flat. The preview desk, search key and entry action add the small cast shadows defined in the generated stylesheet.
 
 | Token            | Light                                       | Dark                                       |
 | ---------------- | ------------------------------------------- | ------------------------------------------ |
@@ -160,33 +162,33 @@ Page padding is 24 px. A card's inner padding is 12 to 16 px. The gap between se
 | `shadow/dialog`  | `0 16 48 −8 #10101A3D`                      | `0 16 48 −8 #000000B3`                     |
 | `shadow/drag`    | `0 8 24 −6 #10101A33`                       | `0 8 24 −6 #000000B3`                      |
 
-**Focus.** The ring is 2 px of `focus/ring` outside the control, with a 2 px gap in the surface colour, so it shows on any background. It appears on keyboard focus only (`:focus-visible`) and is never removed. The ring is a box shadow, which forced-colors mode (Windows High Contrast) drops. So every focusable element also carries a 2 px transparent outline, and in `@media (forced-colors: active)` that outline becomes `2px solid Highlight`, the system's own focus colour. In lists, the keyboard cursor is a 2 px inner ring on the row.
+**Focus.** The ring is 3 px of `focus/ring` outside the control, with a 3 px gap in the surface colour, so it shows on any background. It appears on keyboard focus only (`:focus-visible`) and is never removed. The ring is a box shadow, which forced-colors mode (Windows High Contrast) drops. So every focusable element also carries a 2 px transparent outline, and in `@media (forced-colors: active)` that outline becomes `2px solid Highlight`, the system's own focus colour. In lists, the keyboard cursor is a 2 px inner ring on the row.
 
 ## 5. Base components
 
 The component board, `design/identity/screens/40-components-*`, shows every part below in its states: default, hover, pressed, focus and disabled.
 
-- **Button.** 32 px high, `radius/sm`, `body-strong` label, an optional icon on the left and an optional key on the right. The four variants are:
+- **Button.** At least 36 px high in compact tools and 42 px for main actions, `radius/sm`, `body-strong` label, an optional icon on the left and an optional key on the right. The four variants are:
   - **primary**: one per view, the main action;
   - **secondary**: line/strong border on the surface;
   - **ghost**: no border, for toolbars;
   - **danger**: only for destructive actions, which always ask for confirmation.
 
-  Disabled buttons show at 45% opacity.
-- **Input.** 32 px high, `line/control` border (3:1) and `radius/sm`. A search input shows its key (`/`). An error turns the border `danger/text` and puts a one-line fix below, for example "Missing domain: e.g. name@example.com".
+  Disabled buttons use muted ink on the subtle surface.
+- **Input.** 42 px high, `line/control` border (3:1) and `radius/sm`. A search input shows its key (`/`). An error turns the border `danger/text` and puts a one-line fix below, for example "Missing domain: e.g. name@example.com".
 - **Badge.** Shows status. It is 20 px high, `radius/xs`, uses a hue tint with a 6 px dot, and its text is `small` at weight 500.
 - **Chip.** A filter. It shows its value and an `×` to remove it. The "+ Filter" chip is dashed and shows its key, `F`.
 - **Checkbox and tri-state.** Off: `line/control` border (3:1) on the surface. On and partial: an `accent/default` fill with an `accent/on` mark. The fill is the indicator, so it must reach 3:1 on every background a checked box sits on: `bg/surface`, and `bg/select` in a selected row. Both pairs are in the contrast check.
-- **Keys** (`kbd`): 11 px mono on a `line/strong` outline, `radius/xs`.
+- **Keys** (`kbd`): 12 px mono on a `line/strong` outline, `radius/xs`.
 - **Avatar.** Initials on a hue tint, 20 to 56 px. The initials use a text style at weight 600, so they follow the company text size and the 11 px floor: `label` for 20 to 28 px, `small` for 32, `body-strong` for 36, `title` for 48 and `title-lg` for 56.
 - **Segmented control.**
-- **Navigation item.** Icon, label and the key sequence, for example `G C`. The active item uses `bg/select`.
+- **Navigation item.** Icon, label and the key sequence, for example `G C`. The active item uses `bg/active`, an ink label and a 3 px mark. The compact rail exposes names on keyboard focus.
 - **Table row.** 40 px high with a hairline bottom border:
   - selected: `bg/select`;
   - keyboard cursor: inner focus ring.
 
-  A floating bulk bar appears when rows are selected. It lists the actions with their keys: S, A, T and Esc.
-- **Command bar** (`⌘K`). It is 640 px wide on `bg/raised`, with `radius/lg` and `shadow/dialog`. Results are grouped: Ask Weft, Contacts, Deals, Actions. The matched text is bold, every result shows its key, and a hint footer sits at the bottom.
+  Bulk actions keep their own space so every selected row stays reachable.
+- **Command bar** (`⌘K`). Search opens immediately on paper. Its maximum width is 530 px. Only the results scroll. A selected option has a stripe, panel fill and indigo text.
 - **Menu, tooltip and toast.** Menus and toasts use `bg/raised` and `shadow/popover`. A tooltip is inverted (`text/primary` fill) and shows the shortcut. A toast offers Undo (`⌘Z`) instead of asking "are you sure?" for actions that can be undone.
 - **AI card.** Uses `accent/soft`, the sparkle icon and the label "Weft summary", along with its age and its sources, for example "from 12 activities and 4 notes".
 
@@ -294,7 +296,7 @@ Weft derives all seven accent tokens from the chosen colour (`derive()` in `them
 | `accent/text`    | toward black until it passes every `accent/text` pair and 4.5:1 on `accent/soft`        | toward white, with the same test on the dark surfaces                                                                                      |
 | `focus/ring`     | `accent/default` if it passes every `focus/ring` pair (3:1), else `accent/text`         | the same rule                                                                                                                              |
 
-Indigo is the one exception: it keeps its hand-tuned values (section 2).
+Indigo keeps the hand-tuned display values in section 2. After validation, `workspaceTokens` checks custom text against tint, active tabs and soft panels. It adjusts the text and focus mark toward black or white if needed. The chosen fill and label stay intact.
 
 ### One check decides
 
@@ -359,7 +361,8 @@ The other rules:
   - Single-character shortcuts (a letter, a digit or a symbol with no modifier, including `G` sequences) work only when focus is not in a text field: an input, a text area, a content-editable area or the command bar's search. There they type the character. Each person can turn them off in their own preferences (_Preferences → Keyboard → Single-key shortcuts_); shortcuts with `⌘` or `Ctrl` stay on. This meets WCAG 2.1.4 (Character Key Shortcuts).
   - The focus ring is always visible on keyboard focus.
 - **Not colour alone.** Status badges carry a label and a dot. An overdue date also says "today" or "overdue", and errors have an icon and text.
-- **Motion.** Transitions last 120–160 ms. Movement is removed when the system asks for reduced motion.
+- **Motion.** Commands, navigation and theme switches respond immediately. Routine feedback lasts 120–160 ms. A disclosure plus rotates 45° over 180 ms and the welcome arrow moves 3 px in 200 ms. The busy indicator runs only while a form is submitting.
+- **Welcome artwork.** One branded entrance is longer. The warp slides in over 500 ms, the weft reveals from 120 to 980 ms, and the orange thread reveals from 530 to 1,200 ms. The artwork reserves its final size and leaves the sign-in action usable. Sign-in, recovery and signed-in panels start at rest. Every animation and transition requires `prefers-reduced-motion: no-preference`.
 - **Text size.** The company's text size is a floor: browser zoom and system text size still apply on top of it.
 
 ### Contrast of every pair (Indigo)
@@ -368,46 +371,46 @@ The columns give the minimum required, then the ratio in light and in dark. The 
 
 | Pair                                 | Minimum | Light | Dark  |
 | ------------------------------------ | ------- | ----- | ----- |
-| `text/primary` on `bg/surface`       | 4.5:1   | 17.14 | 14.50 |
-| `text/primary` on `bg/chrome`        | 4.5:1   | 16.02 | 15.25 |
-| `text/primary` on `bg/subtle`        | 4.5:1   | 15.34 | 13.62 |
-| `text/primary` on `bg/raised`        | 4.5:1   | 17.14 | 13.32 |
-| `text/primary` on `bg/select`        | 4.5:1   | 15.10 | 12.86 |
-| `text/secondary` on `bg/surface`     | 4.5:1   | 6.70  | 6.97  |
-| `text/secondary` on `bg/chrome`      | 4.5:1   | 6.26  | 7.33  |
-| `text/secondary` on `bg/subtle`      | 4.5:1   | 6.00  | 6.55  |
-| `text/secondary` on `bg/select`      | 4.5:1   | 5.91  | 6.18  |
-| `text/muted` on `bg/surface`         | 4.5:1   | 5.26  | 5.28  |
-| `text/muted` on `bg/chrome`          | 4.5:1   | 4.92  | 5.55  |
-| `text/muted` on `bg/subtle`          | 4.5:1   | 4.71  | 4.96  |
-| `text/muted` on `bg/raised`          | 4.5:1   | 5.26  | 4.85  |
-| `text/muted` on `bg/select`          | 4.5:1   | 4.64  | 4.68  |
-| `accent/on` on `accent/default`      | 4.5:1   | 5.54  | 5.18  |
+| `text/primary` on `bg/surface`       | 4.5:1   | 18.12 | 16.00 |
+| `text/primary` on `bg/chrome`        | 4.5:1   | 17.64 | 17.44 |
+| `text/primary` on `bg/subtle`        | 4.5:1   | 16.94 | 14.17 |
+| `text/primary` on `bg/raised`        | 4.5:1   | 18.12 | 16.00 |
+| `text/primary` on `bg/select`        | 4.5:1   | 16.13 | 16.31 |
+| `text/secondary` on `bg/surface`     | 4.5:1   | 7.28  | 9.70  |
+| `text/secondary` on `bg/chrome`      | 4.5:1   | 7.09  | 10.58 |
+| `text/secondary` on `bg/subtle`      | 4.5:1   | 6.81  | 8.60  |
+| `text/secondary` on `bg/select`      | 4.5:1   | 6.48  | 9.89  |
+| `text/muted` on `bg/surface`         | 4.5:1   | 6.40  | 9.97  |
+| `text/muted` on `bg/chrome`          | 4.5:1   | 6.23  | 10.87 |
+| `text/muted` on `bg/subtle`          | 4.5:1   | 5.98  | 8.83  |
+| `text/muted` on `bg/raised`          | 4.5:1   | 6.40  | 9.97  |
+| `text/muted` on `bg/select`          | 4.5:1   | 5.69  | 10.16 |
+| `accent/on` on `accent/default`      | 4.5:1   | 5.54  | 5.54  |
 | `accent/on` on `accent/hover`        | 4.5:1   | 6.60  | 4.60  |
 | `accent/on` on `accent/pressed`      | 4.5:1   | 7.95  | 6.51  |
-| `accent/text` on `bg/surface`        | 4.5:1   | 6.60  | 6.85  |
-| `accent/text` on `bg/chrome`         | 4.5:1   | 6.17  | 7.21  |
-| `accent/text` on `bg/select`         | 4.5:1   | 5.81  | 6.08  |
-| `accent/text` on `accent/soft`       | 4.5:1   | 5.81  | 5.81  |
+| `accent/text` on `bg/surface`        | 4.5:1   | 7.17  | 8.81  |
+| `accent/text` on `bg/chrome`         | 4.5:1   | 6.98  | 9.60  |
+| `accent/text` on `bg/select`         | 4.5:1   | 6.38  | 8.97  |
+| `accent/text` on `accent/soft`       | 4.5:1   | 6.38  | 8.52  |
 | `success/text` on `success/soft`     | 4.5:1   | 5.93  | 8.46  |
-| `success/text` on `bg/surface`       | 4.5:1   | 6.71  | 9.93  |
+| `success/text` on `bg/surface`       | 4.5:1   | 6.71  | 9.33  |
 | `warning/text` on `warning/soft`     | 4.5:1   | 6.15  | 8.09  |
-| `warning/text` on `bg/surface`       | 4.5:1   | 6.94  | 9.60  |
+| `warning/text` on `bg/surface`       | 4.5:1   | 6.94  | 9.01  |
 | `danger/text` on `danger/soft`       | 4.5:1   | 5.75  | 7.06  |
-| `danger/text` on `bg/surface`        | 4.5:1   | 6.57  | 7.90  |
+| `danger/text` on `bg/surface`        | 4.5:1   | 6.57  | 7.42  |
 | `danger/on` on `danger/solid`        | 4.5:1   | 5.52  | 5.36  |
-| `focus/ring` on `bg/surface`         | 3:1     | 5.54  | 6.85  |
-| `focus/ring` on `bg/chrome`          | 3:1     | 5.18  | 7.21  |
-| `focus/ring` on `bg/select`          | 3:1     | 4.88  | 6.08  |
-| `accent/default` on `bg/surface`     | 3:1     | 5.54  | 3.48  |
-| `accent/default` on `bg/select`      | 3:1     | 4.88  | 3.09  |
-| `success/solid` on `bg/surface`      | 3:1     | 5.34  | 5.34  |
-| `warning/solid` on `bg/surface`      | 3:1     | 3.64  | 7.55  |
-| `danger/solid` on `bg/surface`       | 3:1     | 5.52  | 3.37  |
-| `line/control` on `bg/surface`       | 3:1     | 3.65  | 3.80  |
-| `line/control` on `bg/chrome`        | 3:1     | 3.41  | 3.99  |
-| `line/control` on `bg/subtle`        | 3:1     | 3.27  | 3.57  |
-| `line/control` on `bg/raised`        | 3:1     | 3.65  | 3.49  |
+| `focus/ring` on `bg/surface`         | 3:1     | 5.54  | 10.45 |
+| `focus/ring` on `bg/chrome`          | 3:1     | 5.39  | 11.39 |
+| `focus/ring` on `bg/select`          | 3:1     | 4.93  | 10.65 |
+| `accent/default` on `bg/surface`     | 3:1     | 5.54  | 3.06  |
+| `accent/default` on `bg/select`      | 3:1     | 4.93  | 3.12  |
+| `success/solid` on `bg/surface`      | 3:1     | 5.34  | 5.01  |
+| `warning/solid` on `bg/surface`      | 3:1     | 3.64  | 7.09  |
+| `danger/solid` on `bg/surface`       | 3:1     | 5.52  | 3.16  |
+| `line/control` on `bg/surface`       | 3:1     | 3.65  | 3.57  |
+| `line/control` on `bg/chrome`        | 3:1     | 3.55  | 3.89  |
+| `line/control` on `bg/subtle`        | 3:1     | 3.41  | 3.16  |
+| `line/control` on `bg/raised`        | 3:1     | 3.65  | 3.57  |
 | `hue/gray/text` on `hue/gray/bg`     | 4.5:1   | 7.62  | 7.50  |
 | `hue/blue/text` on `hue/blue/bg`     | 4.5:1   | 7.15  | 7.91  |
 | `hue/indigo/text` on `hue/indigo/bg` | 4.5:1   | 6.89  | 7.21  |

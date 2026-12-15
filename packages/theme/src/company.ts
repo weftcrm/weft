@@ -4,8 +4,18 @@
 // same rule runs at every write boundary: the editor, the Server Action, the
 // core and the database (weft.theme_failure_count, compared with this file by
 // a database test).
-import { type Correction, correction, derive, INK, WHITE } from "./derive.ts";
-import { ACCENT_TOKENS, type AccentTokens, COLOR, failures, type Pair } from "./tokens.ts";
+import { mix, ratio } from "./contrast.ts";
+import { type Correction, correction, derive, INK, until, WHITE } from "./derive.ts";
+import {
+  ACCENT_TOKENS,
+  type AccentTokens,
+  COLOR,
+  color,
+  failures,
+  type Mode,
+  type Pair,
+  WORKSPACE,
+} from "./tokens.ts";
 
 /** The fonts of the short list. Inter is the default; the others load only when chosen. */
 export const FONTS = Object.freeze(["inter", "geist", "ibm-plex-sans", "nunito"] as const);
@@ -220,6 +230,42 @@ export function presetOf(theme: CompanyTheme): PresetKey | null {
   return null;
 }
 
+/**
+ * Resolve a validated theme for the current paper and desk. Keep custom action
+ * fills and labels unchanged. A text accent also has to work on tinted tabs
+ * and rows, which are outside the palette used by the storage validator.
+ */
+export function workspaceTokens(theme: CompanyTheme): Readonly<Record<string, Pair>> {
+  if (theme.accent === DEFAULT_THEME.accent && theme.label !== "dark") return WORKSPACE;
+  const tokens = themeTokens(theme.accent, theme.label);
+  function modeTokens(mode: Mode) {
+    const light = mode === "light";
+    const text = color("accent/text", mode, tokens);
+    const tintPercent = light ? 8 : 17;
+    const active = mix(color("bg/surface", mode, WORKSPACE), text, tintPercent / 100);
+    const grounds = [
+      active,
+      color("bg/subtle", mode, WORKSPACE),
+      color("accent/soft", mode, tokens),
+    ];
+    const mark = until(text, light ? "#000000" : WHITE, (c) =>
+      grounds.every((bg) => ratio(c, bg) >= 4.5),
+    );
+    return { active, mark };
+  }
+  const light = modeTokens("light");
+  const dark = modeTokens("dark");
+  const mark: Pair = [light.mark, dark.mark];
+  return {
+    ...WORKSPACE,
+    ...tokens,
+    "accent/text": mark,
+    "focus/ring": mark,
+    "desk/mark": mark,
+    "bg/active": [light.active, dark.active],
+  };
+}
+
 const VAR_NAMES: Readonly<Record<string, string>> = Object.freeze({
   "accent/default": "default",
   "accent/hover": "hover",
@@ -228,6 +274,8 @@ const VAR_NAMES: Readonly<Record<string, string>> = Object.freeze({
   "accent/text": "text",
   "accent/on": "on",
   "focus/ring": "ring",
+  "desk/mark": "mark",
+  "bg/active": "active",
 });
 
 /**
@@ -237,10 +285,11 @@ const VAR_NAMES: Readonly<Record<string, string>> = Object.freeze({
  * Values are lower-case, as the generated stylesheet writes them.
  */
 export function themeVariables(theme: CompanyTheme): Record<string, string> {
-  const tokens = themeTokens(theme.accent, theme.label);
+  const tokens = workspaceTokens(theme);
   const vars: Record<string, string> = {};
-  for (const token of ACCENT_TOKENS) {
-    const [light, dark] = tokens[token];
+  for (const token of Object.keys(VAR_NAMES)) {
+    const light = color(token, "light", tokens);
+    const dark = color(token, "dark", tokens);
     vars[`--theme-${VAR_NAMES[token]}-light`] = light.toLowerCase();
     vars[`--theme-${VAR_NAMES[token]}-dark`] = dark.toLowerCase();
   }

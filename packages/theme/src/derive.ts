@@ -47,7 +47,7 @@ function passes(
 }
 
 /** The first colour from base toward `toward`, in 2 % steps, that passes test. */
-function until(base: string, toward: string, test: (c: string) => boolean): string {
+export function until(base: string, toward: string, test: (c: string) => boolean): string {
   for (let i = 0; i <= 50; i += 1) {
     const c = mix(base, toward, i / 50);
     if (test(c)) return c;

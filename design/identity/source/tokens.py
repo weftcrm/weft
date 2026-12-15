@@ -46,6 +46,40 @@ COLOR = {
     "danger/on": ("#FFFFFF", "#FFFFFF"),
 }
 
+# The workspace rendered by the app. Keep COLOR as the S24b storage contract
+# shared with PostgreSQL. Reuse its feedback, control boundaries and action states.
+# A checked box needs a darker ground than the unmarked active tab at night.
+WORKSPACE = {
+    **COLOR,
+    "bg/chrome": ("#FCFCFA", "#11131F"),
+    "bg/surface": ("#FFFFFF", "#191B2F"),
+    "bg/raised": ("#FFFFFF", "#191B2F"),
+    "bg/subtle": ("#F6F7FC", "#21253E"),
+    "bg/select": ("#F0F1FC", "#161930"),
+    "bg/active": ("#ECEEF9", "#303452"),
+    "bg/scrim": ("#11132B99", "#11132B99"),
+    "line/default": ("#DCDDE4", "#363950"),
+    "line/strong": ("#DCDEEC", "#3B4160"),
+    "text/primary": ("#141521", "#F7F8FF"),
+    "text/secondary": ("#535664", "#BFC3D9"),
+    "text/muted": ("#595E75", "#C0C6DC"),
+    "accent/default": ("#4F5BD5", "#4F5BD5"),
+    "accent/text": ("#3E4ABE", "#ADB6FF"),
+    "accent/soft": ("#F0F1FC", "#1B1E33"),
+    "desk/mark": ("#404DC3", "#BCC4FF"),
+    "focus/ring": ("#4F5BD5", "#C0C8FF"),
+    "selection/bg": ("#D6DBFF", "#D6DBFF"),
+    "selection/text": ("#15183E", "#15183E"),
+    "paper/dot": ("#CDCFDD", "#3C405D"),
+    "shortcut/bg": ("#FFFFFF", "#202338"),
+    "shortcut/line": ("#CFD1DD", "#40455F"),
+    "shortcut/edge": ("#E1E2EA", "#343852"),
+    "switch/off": ("#737786", "#737786"),
+    "switch/thumb": ("#FFFFFF", "#FFFFFF"),
+    "actor/stitch": ("#F66527", "#F66527"),
+    "actor/text": ("#B13E0C", "#FF945B"),
+}
+
 # Fixed palette for contact statuses, tags and avatars: name -> (light bg, light text, dark bg, dark text)
 HUES = {
     "gray": ("#EFEFF2", "#4A4A55", "#24242B", "#B4B4BE"),
@@ -74,16 +108,17 @@ RADIUS = {
 # Type scale at size "normal" (Inter). Compact = x0.92, Large = x1.12, rounded to 0.5 px.
 TYPE = [
     # name, size, line, weight, tracking(px), use
-    ("display", 24, 32, 600, -0.4, "Empty states, onboarding"),
-    ("title-lg", 20, 28, 600, -0.3, "Record name (contact, deal)"),
-    ("title", 15, 22, 600, -0.1, "Page title, dialog title"),
-    ("heading", 13, 20, 600, 0, "Section and card headings"),
-    ("body", 13, 20, 400, 0, "Default UI text, table cells"),
-    ("body-strong", 13, 20, 500, 0, "Names, emphasised cells, buttons"),
-    ("small", 12, 16, 400, 0, "Metadata, helper text, timestamps"),
+    ("display", 24, 32, 575, -0.4, "Empty states, onboarding"),
+    ("title-lg", 20, 28, 590, -0.3, "Record name (contact, deal)"),
+    ("title", 15, 22, 590, -0.1, "Page title, dialog title"),
+    ("heading", 14, 20, 590, 0, "Section and card headings"),
+    ("body", 14, 20, 450, 0, "Default UI text, table cells"),
+    ("body-strong", 14, 20, 540, 0, "Names, emphasised cells, buttons"),
+    ("small", 12, 17, 440, 0, "Metadata, helper text, timestamps"),
     ("label", 11, 16, 600, 0.4, "Table heads, group labels (upper case)"),
+    ("desk", 16, 23, 500, 0, "Reading and task labels"),
     ("amount-lg", 20, 28, 600, -0.2, "Totals (tabular figures)"),
-    ("mono", 11, 16, 500, 0, "Keys (JetBrains Mono), ids"),
+    ("mono", 12, 16, 550, 0, "Keys (JetBrains Mono), ids"),
 ]
 
 SHADOW = {
@@ -93,7 +128,7 @@ SHADOW = {
     "drag": ("0 8 24 -6 #10101A33", "0 8 24 -6 #000000B3"),
 }
 
-FOCUS = "2 px focus/ring outside the control, 2 px gap in the surface colour; never removed, only on keyboard focus (:focus-visible)"
+FOCUS = "3 px focus/ring outside the control, 3 px gap in the surface colour; never removed, only on keyboard focus (:focus-visible)"
 
 # Pairs to check: (foreground token, background token, kind) where kind is text|large|ui
 PAIRS = [

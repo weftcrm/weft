@@ -21,7 +21,7 @@ from contrast import mix, ratio  # noqa: E402
 from make import EDGE_COLOURS  # noqa: E402
 from theme import (INK, PRESETS, SIZE_FACTORS, WHITE, check, correction, dark_text_shade,  # noqa: E402
                    derive, safer_shade, scaled_style)
-from tokens import TYPE, check_pairs, failures  # noqa: E402
+from tokens import TYPE, WORKSPACE, check_pairs, failures  # noqa: E402
 
 OUT = Path(__file__).resolve().parents[3] / "packages" / "theme" / "test" / "python-reference.json"
 
@@ -55,6 +55,8 @@ def main():
         "ratio": [[a, b, ratio(a, b)] for a in ("#FFFFFF", "#1B1B21", "#777777", "#4F5BD5")
                   for b in ("#000000", "#16161A", "#EEF0FC", "#F2B33D")],
         "default": rows(),
+        "workspace": rows(WORKSPACE),
+        "palette": tokens(WORKSPACE),
         "presets": {name: {"accent": acc, "font": font, "size": size, "radius": radius,
                            "tokens": tokens(derive(acc)), "failures": len(check(acc)[1])}
                     for name, (acc, font, size, radius) in PRESETS.items()},
