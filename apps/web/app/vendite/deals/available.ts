@@ -19,7 +19,8 @@ function dealFunctionMissing(error: unknown): boolean {
     error instanceof Error &&
     "code" in error &&
     error.code === "42883" &&
-    (error.message.includes("weft.deals_for(") ||
+    (error.message.includes("weft.deal_writes_open(") ||
+      error.message.includes("weft.deals_for(") ||
       error.message.includes("weft.deal_stages_for(") ||
       error.message.includes("weft.manages_deal_stages(") ||
       error.message.includes("weft.may_read_deals(") ||

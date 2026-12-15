@@ -62,3 +62,11 @@ For manifest format and checks, see [Plugins for developers](/docs/developers/pl
 If Settings says the card is from another release, remove the plugin and
 restore it from the current Weft release within 30 days. For Saluti, select
 **Restore Saluti**. This keeps the plugin's data and installs the current card.
+
+## Change a Sales provider
+
+Open **Settings**, then **Plugins**. Before disabling or removing a provider, check the warning on its row. It lists every enabled plugin that will stop with it. Weft cancels their queued jobs. The owner can enable those plugins again once all their requirements are available.
+
+To replace Sales, install and enable a provider that declares version 1 of the capabilities you need. As owner, choose **Use this plugin for** each capability on its row. Installing a second provider leaves the current selection in place. Weft checks saved records before switching. For quotes and orders it reads saved lines and revisions and checks the signed files against their recorded sizes and hashes. If the check fails, the current assignment stays in place. Check file storage before trying again.
+
+Each capability has one selection per company. Re-enabling a previous provider leaves any replacement selected. Choose the previous provider again to switch back. Changes appear in the audit. Sales records, their numbers and their history stay in the core.

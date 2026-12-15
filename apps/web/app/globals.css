@@ -1908,3 +1908,32 @@ input[type="radio"] {
     display: none;
   }
 }
+
+@media print {
+  body:has(.sales-print) {
+    color-scheme: light;
+  }
+
+  body:has(.sales-print)
+    :is(
+      .shell__header,
+      .shell__skip,
+      .back,
+      .button,
+      nav,
+      form,
+      .form__notice,
+      .field__hint,
+      #prints,
+      #history,
+      .deal-tools
+    ) {
+    display: none;
+  }
+
+  body:has(.sales-print) :is(.shell, .shell__content, .room) {
+    display: block;
+    overflow: visible;
+    height: auto;
+  }
+}

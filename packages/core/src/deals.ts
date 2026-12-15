@@ -3,6 +3,7 @@
 // onto a won stage runs core.contact.became_customer in the same transaction
 // when the contact is not already a customer. The deal row does not write the
 // contact. Undo of the move does not change the contact back.
+
 import { randomUUID } from "node:crypto";
 import type pg from "pg";
 import type { PersonActor } from "./actions.ts";
@@ -18,6 +19,7 @@ import {
   DEAL_STAGE_CREATED_REF,
   DEAL_STAGE_MOVED_REF,
 } from "./deal-actions.ts";
+import { salesBarrierReady } from "./quote-gate.ts";
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: titles must not contain controls.
 const TITLE = /^[^\u0000-\u001F\u007F]{1,80}$/;
@@ -103,6 +105,8 @@ function refusal(error: unknown): never {
     typeof cause === "object" && cause !== null && "code" in cause ? cause.code : undefined;
   if (
     code === "42501" ||
+    code === "55000" ||
+    code === "sales_off" ||
     error instanceof ActionDeniedError ||
     cause instanceof ActionDeniedError
   ) {
@@ -267,6 +271,20 @@ interface DealRow {
   can_move: boolean;
 }
 
+export async function dealWritesOpen(pool: pg.Pool, companyId: string, actor: PersonActor) {
+  return (
+    (await salesBarrierReady()) &&
+    asViewer(
+      pool,
+      companyId,
+      actor,
+      async (client) =>
+        (await client.query<{ ready: boolean }>("select weft.deal_writes_open() as ready")).rows[0]
+          ?.ready === true,
+    )
+  );
+}
+
 export async function listDeals(
   pool: pg.Pool,
   companyId: string,
@@ -274,6 +292,7 @@ export async function listDeals(
   contactId: string | null,
 ): Promise<readonly Deal[]> {
   if (contactId !== null) uuidOf(contactId, "a contact");
+  const writable = await dealWritesOpen(pool, companyId, actor);
   return asViewer(pool, companyId, actor, async (client) => {
     const result = await client.query<DealRow>(
       `select id, contact_id, contact_name, stage_id, title, created_at, can_move
@@ -288,7 +307,7 @@ export async function listDeals(
       title: row.title,
       createdAt:
         row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at),
-      canMove: row.can_move === true,
+      canMove: writable && row.can_move === true,
     }));
   });
 }
@@ -345,6 +364,7 @@ export async function mayCreateDeal(
   contactId: string,
 ): Promise<boolean> {
   uuidOf(contactId, "a contact");
+  if (!(await dealWritesOpen(pool, companyId, actor))) return false;
   return asViewer(pool, companyId, actor, async (client) => {
     const result = await client.query<{ may: boolean }>("select weft.may_create_deal($1) as may", [
       contactId,
@@ -358,6 +378,7 @@ export async function managesDealStages(
   companyId: string,
   actor: PersonActor,
 ): Promise<boolean> {
+  if (!(await dealWritesOpen(pool, companyId, actor))) return false;
   return asViewer(pool, companyId, actor, async (client) => {
     const result = await client.query<{ manages: boolean }>(
       "select weft.manages_deal_stages() as manages",

@@ -2,6 +2,7 @@
 "use server";
 
 import {
+  bindSalesProvider,
   changePlugin,
   installOfficialPlugin,
   installPlugin,
@@ -47,6 +48,14 @@ export async function submitPluginAction(form: FormData): Promise<void> {
         } else {
           answer = (await changePlugin(business, companyId, person, action, id)).answer;
         }
+      } else if (action === "bind") {
+        answer = await bindSalesProvider(
+          business,
+          companyId,
+          person,
+          String(form.get("plugin")),
+          String(form.get("capability")),
+        );
       } else if (action === "saluti") {
         answer = (await installOfficialPlugin(business, companyId, person, SALUTI.id)).answer;
       } else if (action === "vendite") {

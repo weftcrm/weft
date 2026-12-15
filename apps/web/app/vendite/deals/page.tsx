@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { bundlesOffer, readBundles } from "@weft/core";
+
+import { bundlesOffer, dealWritesOpen, readBundles } from "@weft/core";
 import type { Metadata } from "next";
 import { requestLocale, requestTranslator } from "../../../i18n/request";
 import type { MessageKey } from "../../../i18n/translate";
@@ -12,6 +13,7 @@ import { Room } from "../../../ui/room";
 import { Submit } from "../../../ui/submit";
 import { viewer } from "../../contacts/read";
 import { HistorySection } from "../../history/section";
+import { PrintView } from "../print-view";
 import { createDealAction } from "./actions";
 import { dealBoardWhenReady } from "./available";
 import { DealViews, StageEditor } from "./view";
@@ -99,7 +101,9 @@ export default async function DealsPage({
   const { deals, stages, canManage, canCreate } = board;
   // With no contact selected the board has no create form. Show the route
   // to a contact only to a person who can create a deal in some scope.
+  const writable = ready && (await dealWritesOpen(pool, companyId, person));
   const suggestContact =
+    writable &&
     ready &&
     filter === "" &&
     bundlesOffer(await readBundles(pool, companyId, person), "deal", "create", ["title"]);
@@ -142,6 +146,7 @@ export default async function DealsPage({
           {t(key)}
         </p>
       ) : null}
+      {!writable ? <PrintView label={t("sales.printView")} /> : null}
       <div className="deal-tools">
         <nav aria-label={t("deals.title")}>
           <ul className="contacts__views">

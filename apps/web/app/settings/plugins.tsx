@@ -7,6 +7,7 @@ import {
   PLUGIN_ANSWERS,
   type PluginInstallation,
   pluginNeedsReleaseRestore,
+  salesOptions,
   VENDITE_ID,
 } from "@weft/core";
 import { type BarrierCode, targetBarrierStatus } from "@weft/core/plugin-barrier";
@@ -27,11 +28,12 @@ export async function readPluginsFor(person: PersonActor) {
   try {
     const plugins = await listPlugins(pool, companyId, person);
     if (plugins === null) return null;
-    const [failures, barrier] = await Promise.all([
+    const [sales, failures, barrier] = await Promise.all([
+      salesOptions(pool, companyId, person),
       listPluginIntegrityFailures(pool, companyId, person),
       targetBarrierStatus(resolve(process.cwd(), "../..")),
     ]);
-    return { plugins, failures, barrier };
+    return { plugins, failures, barrier, sales };
   } catch (error) {
     logEvent("plugins.unavailable", error);
     return null;
@@ -59,6 +61,7 @@ export function PluginsSection({
   t,
   locale,
   plugins,
+  sales = [],
   failures,
   barrier,
   answer,
@@ -66,16 +69,25 @@ export function PluginsSection({
 }: {
   t: Translate;
   locale: Locale;
+  sales?: Awaited<ReturnType<typeof salesOptions>>;
   plugins: readonly PluginInstallation[];
   failures: readonly string[];
   barrier: BarrierCode;
   answer: unknown;
   issue: unknown;
 }) {
-  const feedback = ([...PLUGIN_ANSWERS, "manifest", "unavailable"] as const).find(
-    (code) => code === answer,
-  );
-  const done = ["installed", "enabled", "disabled", "restored", "uninstalled", "unchanged"];
+  const feedback = (
+    [...PLUGIN_ANSWERS, "bound", "incompatible", "manifest", "unavailable"] as const
+  ).find((code) => code === answer);
+  const done = [
+    "bound",
+    "installed",
+    "enabled",
+    "disabled",
+    "restored",
+    "uninstalled",
+    "unchanged",
+  ];
   const time = new Intl.DateTimeFormat(locale, {
     dateStyle: "medium",
     timeStyle: "short",
@@ -124,6 +136,7 @@ export function PluginsSection({
       {plugins.length === 0 ? null : (
         <ul className="room__list">
           {plugins.map((plugin) => {
+            const option = sales.find((row) => row.plugin === plugin.plugin_id);
             const demo = plugin.plugin_id === SALUTI.id && plugin.publisher === SALUTI.publisher;
             return (
               <li key={plugin.plugin_id}>
@@ -135,6 +148,24 @@ export function PluginsSection({
                   })}
                 </p>
                 <p>{t(`settings.plugins.state.${plugin.state}`)}</p>
+                {option?.offers.map((cap) =>
+                  option.bound.includes(cap) ? (
+                    <p key={cap}>{t("settings.plugins.bound", { cap })}</p>
+                  ) : option.may_bind ? (
+                    <form key={cap} className="form form--inline" action={submitPluginAction}>
+                      <input type="hidden" name="operation" value="bind" />
+                      <input type="hidden" name="plugin" value={plugin.plugin_id} />
+                      <button type="submit" className="button" name="capability" value={cap}>
+                        {t("settings.plugins.bind", { cap })}
+                      </button>
+                    </form>
+                  ) : null,
+                )}
+                {option?.dependants.length ? (
+                  <p className="form__notice" role="status">
+                    {t("settings.plugins.suspend", { plugins: option.dependants.join(", ") })}
+                  </p>
+                ) : null}
                 {feedback !== "release_mismatch" &&
                 plugin.state !== "uninstalled_retained" &&
                 pluginNeedsReleaseRestore(plugin) ? (

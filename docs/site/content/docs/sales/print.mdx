@@ -73,3 +73,5 @@ While Sales is off, stored prints stay listed and downloadable, and the print se
 ## The renderer
 
 Weft makes the PDF with [PDFKit](https://pdfkit.org) (MIT licence) inside the server, with no external service, browser or command, and embeds subsets of IBM Plex Sans (SIL Open Font License 1.1), shipped with Weft. [fontkit](https://github.com/foliojs/fontkit) (MIT licence), which PDFKit itself uses, tells which characters the font draws. The licence check in CI refuses a renderer, or any package under it, without a permissive licence.
+
+Use **Print this view** on a saved order revision or on a quote without a stored print while Sales is off. The browser prints the saved details. For an accepted quote, download the original signed sheet. Its bytes and fingerprint stay the same after a provider change.

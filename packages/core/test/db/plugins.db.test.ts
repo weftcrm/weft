@@ -736,7 +736,7 @@ it("returns the first eight enabled declarations for the proved viewer", async (
   expect(await listed()).toEqual(pluginIds.slice(1));
 });
 
-it("installs the normalized Vendite and Bottega fixtures", async () => {
+it("refuses missing sales capabilities and a conflicting official card", async () => {
   const bottegaFile = new URL(
     "../../../plugin-manifest/fixtures/bottega.manifest.json",
     import.meta.url,
@@ -745,13 +745,13 @@ it("installs the normalized Vendite and Bottega fixtures", async () => {
   const bottega = checkManifestJson(bottegaJson);
   if (!bottega.ok) throw new Error("Invalid fixture: bottega");
   expect(await installPlugin(business, company, owner, bottegaJson)).toEqual({
-    answer: "installed",
+    answer: "capability_missing",
   });
   const saved = await admin.query(
     "select manifest, state from weft.plugins where company_id = $1 and plugin_id = $2",
     [company, bottega.manifest.id],
   );
-  expect(saved.rows).toEqual([{ manifest: bottega.manifest, state: "enabled" }]);
+  expect(saved.rows).toEqual([]);
 
   const venditeFile = new URL(
     "../../../plugin-manifest/fixtures/vendite.manifest.json",

@@ -4353,13 +4353,11 @@ test("denies tax and price lists to a warehouse person and hides the settings li
   }
 });
 
-test("Giulia wins one deal on the board and Anna becomes a customer once", async ({
-  browser,
-  baseURL,
-}) => {
+test("Giulia wins one deal on the board and Anna becomes a customer once", async ({ browser }) => {
   test.setTimeout(120_000);
+  const { app, release } = await salesServer(browser, READY_PORT);
   const context = await browser.newContext({
-    baseURL: baseURL ?? ORIGIN,
+    baseURL: `http://127.0.0.1:${READY_PORT}`,
     locale: "it-IT",
   });
   try {
@@ -4463,6 +4461,8 @@ test("Giulia wins one deal on the board and Anna becomes a customer once", async
     await expect(page.locator("#open-status .badge")).toHaveText("Cliente");
   } finally {
     await context.close();
+    await stopApp(app);
+    await release.remove();
   }
 });
 
@@ -4992,6 +4992,67 @@ test("creates an order from the signed quote and adds a cushion in revision two"
     await expect(add).toHaveCount(0);
   } finally {
     await context.close();
+    await stopApp(app);
+    await release.remove();
+  }
+});
+
+test("warns before disabling Sales and prints the saved order with Sales off", async ({
+  browser,
+}) => {
+  test.setTimeout(120_000);
+  const { app, release } = await salesServer(browser, READY_PORT);
+  const owner = await ownerContext(browser, `http://127.0.0.1:${READY_PORT}`);
+  const context = await browser.newContext({
+    baseURL: `http://127.0.0.1:${READY_PORT}`,
+    locale: "it-IT",
+  });
+  try {
+    const admin = await owner.newPage();
+    await admin.goto("/settings");
+    const plugins = admin.locator("section[aria-labelledby=settings-plugins]");
+    const consumer = "com.example.review";
+    await plugins.locator("input[name=manifest]").setInputFiles({
+      name: "review.json",
+      mimeType: "application/json",
+      buffer: await readFile(
+        new URL(
+          "../../../../packages/core/test/fixtures/quote-review.manifest.json",
+          import.meta.url,
+        ),
+      ),
+    });
+    await plugins.locator("form:has(input[name=manifest]) button").click();
+    const sales = plugins.locator("li").filter({ hasText: "com.weft.vendite" });
+    await expect(sales.locator(".form__notice")).toContainText(consumer);
+    await sales.locator("button[value=disable]").click();
+    await expect(
+      plugins.locator("li").filter({ hasText: consumer }).locator("button[value=enable]"),
+    ).toBeVisible();
+    const page = await context.newPage();
+    await signInGiulia(page);
+    await openAnnaQuotes(page);
+    await page.locator("#panel-quotes").getByRole("link", { name: "Due sedie" }).click();
+    await page.locator('a[href*="?order="]').first().click();
+    await expect(page.getByText("Cuscino", { exact: true })).toBeVisible();
+    await expect(page.locator("select[name=kind]")).toHaveCount(0);
+    await page.emulateMedia({ media: "print" });
+    await expect(page.locator("[data-order-number]")).toContainText("Revisione 2");
+    await expect(page.getByText("Cuscino", { exact: true })).toBeVisible();
+    await expect(page.locator(".shell__header")).toBeHidden();
+    await page.emulateMedia({ media: "screen" });
+    await page.evaluate(() => {
+      window.print = () => {
+        document.body.dataset.printed = "yes";
+      };
+    });
+    await page.getByRole("button", { name: "Stampa questa vista" }).click();
+    await expect(page.locator("body")).toHaveAttribute("data-printed", "yes");
+    await sales.locator("button[value=enable]").click();
+    await expect(sales.locator("button[value=disable]")).toBeVisible();
+  } finally {
+    await context.close();
+    await owner.close();
     await stopApp(app);
     await release.remove();
   }

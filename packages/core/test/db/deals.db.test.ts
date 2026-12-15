@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { randomUUID } from "node:crypto";
 import pg from "pg";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import {
   BUSINESS_ROLE,
   ContactInputError,
+  changePlugin,
   createContact,
   createDeal,
   createDealStage,
@@ -34,6 +35,7 @@ import {
   venditeUserDisable,
   withCompany,
 } from "../../src/index.ts";
+import * as gate from "../../src/plugin-runner/gate.ts";
 import { createTestDatabase, openFullSession, type TestDatabase } from "../../src/testing.ts";
 
 const companyId = randomUUID();
@@ -118,6 +120,7 @@ async function wonMoveFact(dealId: string): Promise<{ actor_name: string; kind: 
 }
 
 beforeAll(async () => {
+  vi.spyOn(gate, "targetBarrierStatus").mockResolvedValue("barrier_ready");
   database = await createTestDatabase();
   runtime = new pg.Pool({ connectionString: database.urlFor(RUNTIME_ROLE) });
   business = new pg.Pool({ connectionString: database.urlFor(BUSINESS_ROLE) });
@@ -135,6 +138,11 @@ beforeAll(async () => {
       passwordHash,
     ),
   );
+  expect(await installOfficialPlugin(business, companyId, owner, "com.weft.tax-it")).toEqual({
+    answer: "installed",
+  });
+  const installed = await installOfficialPlugin(business, companyId, owner, VENDITE_ID);
+  expect(installed.answer).toBe("installed");
   milano = await createSite(business, companyId, owner, "Milano");
   torino = await createSite(business, companyId, owner, "Torino");
   giulia = await member("Giulia", await role("sales"), milano);
@@ -151,6 +159,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  vi.restoreAllMocks();
   await business?.end();
   await runtime?.end();
   await database?.drop();
@@ -266,12 +275,31 @@ it("brings a merged contact's deal to the survivor and returns it on unmerge", a
     siteId: milano,
   });
   const lamp = await createDeal(business, companyId, owner, chiara, "Lampada");
+  await venditeUserDisable(business, companyId, owner);
+  await expect(mergeContacts(business, companyId, owner, anna, chiara)).rejects.toBeInstanceOf(
+    ContactInputError,
+  );
+  await changePlugin(business, companyId, owner, "enable", VENDITE_ID);
   await mergeContacts(business, companyId, owner, anna, chiara);
   const onAnna = (await listDeals(business, companyId, owner, anna)).find(
     (deal) => deal.id === lamp,
   );
   expect(onAnna?.contactId).toBe(anna);
   expect(await listDeals(business, companyId, owner, chiara)).toEqual([]);
+  await venditeUserDisable(business, companyId, owner);
+  await expect(unmergeContacts(business, companyId, owner, anna, chiara)).rejects.toBeInstanceOf(
+    ContactInputError,
+  );
+  await changePlugin(business, companyId, owner, "enable", VENDITE_ID);
+  vi.mocked(gate.targetBarrierStatus).mockResolvedValue("barrier_report_stale");
+  try {
+    await expect(unmergeContacts(business, companyId, owner, anna, chiara)).rejects.toThrow();
+    await expect(moveDeal(business, companyId, owner, lamp, proposalId)).rejects.toBeInstanceOf(
+      DealDeniedError,
+    );
+  } finally {
+    vi.mocked(gate.targetBarrierStatus).mockResolvedValue("barrier_ready");
+  }
   await unmergeContacts(business, companyId, owner, anna, chiara);
   const back = (await listDeals(business, companyId, owner, chiara)).find(
     (deal) => deal.id === lamp,
@@ -294,16 +322,20 @@ it("refuses stage names to warehouse and still lists them for read only", async 
 });
 
 it("keeps readable deals when Sales is off", async () => {
-  expect(await installOfficialPlugin(business, companyId, owner, "com.weft.tax-it")).toEqual({
-    answer: "installed",
-  });
-  const installed = await installOfficialPlugin(business, companyId, owner, VENDITE_ID);
-  expect(installed.answer).toBe("installed");
   const disabled = await venditeUserDisable(business, companyId, owner);
   expect(disabled.answer === "disabled" || disabled.answer === "unchanged").toBe(true);
+  await expect(createDeal(business, companyId, owner, anna, "Refused")).rejects.toBeInstanceOf(
+    DealDeniedError,
+  );
   expect(await venditeAccess(business, companyId, owner)).toBe("plugin_disabled");
   const titles = (await listDeals(business, companyId, giulia, null)).map((deal) => deal.title);
   expect(titles).toEqual(expect.arrayContaining(["Sedia in faggio", "Tavolo in rovere"]));
+  expect((await listDeals(business, companyId, owner, null)).every((row) => !row.canMove)).toBe(
+    true,
+  );
+  expect((await changePlugin(business, companyId, owner, "enable", VENDITE_ID)).answer).toBe(
+    "enabled",
+  );
 });
 
 const MERGE_FIELDS = [

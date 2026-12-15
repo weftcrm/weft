@@ -3,6 +3,7 @@
 // report. The database refuses a write too unless Vendite is enabled and
 // provides sales.quotes. Each quote write action checks the barrier inside its call,
 // so a direct call and a history undo are refused alike. Reads stay open.
+// S41 extends the database check to an explicitly bound replacement.
 import * as gate from "./plugin-runner/gate.ts";
 import { repositoryRoot } from "./repository-root.ts";
 

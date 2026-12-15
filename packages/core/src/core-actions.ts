@@ -40,6 +40,7 @@
 // hand them another one, and the definitions, handlers included, stay in this
 // module and in the registry. Migration 0004 registers the same actions in the
 // database (weft_meta.actions), where the audit writer checks every fact.
+
 import type pg from "pg";
 import type { ActionData, ActionDef, ActionInfo } from "./actions.ts";
 import { type ActivityInput, type TaskChange, taskChangeInput } from "./activities.ts";
@@ -73,6 +74,7 @@ import type {
 } from "./lockout.ts";
 import type { ResetCompletedInput, ResetRequestedInput } from "./password-reset.ts";
 import { QUOTE_ACTIONS } from "./quote-actions.ts";
+import { salesBarrierReady } from "./quote-gate.ts";
 import { RECORD_ACTIONS } from "./record-actions.ts";
 import type {
   CodeRefusedInput,
@@ -1400,9 +1402,11 @@ const CONTACT_MERGED: ActionDef<MergeInput> = {
   undo: { kind: "inverse", action: "core.contact.unmerged@1" },
   content: { keepDays: 365 },
   statements: {
+    close_sales: "select pg_catalog.set_config('weft.sales_barrier','closed',true)",
     merge: "select weft.contact_merge($1, $2, $3) as previous",
   },
   async run(data, call) {
+    if (!(await salesBarrierReady())) await data.run("close_sales", []);
     const merged = await data.run<{ previous: string[] }>("merge", [
       call.callId,
       call.target.id,
@@ -1434,9 +1438,11 @@ const CONTACT_UNMERGED: ActionDef<MergeInput> = {
   undo: { kind: "inverse", action: "core.contact.merged@1" },
   content: { keepDays: 365 },
   statements: {
+    close_sales: "select pg_catalog.set_config('weft.sales_barrier','closed',true)",
     unmerge: "select weft.contact_unmerge($1, $2, $3) as previous",
   },
   async run(data, call) {
+    if (!(await salesBarrierReady())) await data.run("close_sales", []);
     const unmerged = await data.run<{ previous: string[] }>("unmerge", [
       call.callId,
       call.target.id,
@@ -1694,13 +1700,24 @@ const CORE = createActionRegistry([
   ...FILE_ACTIONS,
   // For core.plugin.* facts, the S04 previous body holds the identity recorded
   // after the change. A restore records the version it installs.
-  ...(["disabled", "enabled", "installed", "purged", "restored", "uninstalled"] as const).map(
+  ...(
+    [
+      "bound",
+      "suspended",
+      "disabled",
+      "enabled",
+      "installed",
+      "purged",
+      "restored",
+      "uninstalled",
+    ] as const
+  ).map(
     (event): ActionDef => ({
       id: `core.plugin.${event}`,
       version: 1,
       target: "plugin",
       allow: {
-        system: event === "purged" ? ["plugin_retention"] : [],
+        system: event === "purged" || event === "suspended" ? ["plugin_retention"] : [],
         grant: { resource: "plugin", operation: "update", fields: ["lifecycle"] },
       },
       content: { keepDays: 365 },

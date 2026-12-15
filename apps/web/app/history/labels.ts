@@ -38,6 +38,8 @@ const LABELS = {
   "core.quote_line.removed": "history.action.quoteLineRemoved",
   "core.company_theme.changed": "history.action.themeChanged",
   "core.plugin.disabled": "history.plugin.disabled",
+  "core.plugin.bound": "history.plugin.bound",
+  "core.plugin.suspended": "history.plugin.suspended",
   "core.plugin.enabled": "history.plugin.enabled",
   "core.plugin.installed": "history.plugin.installed",
   "core.plugin.integrity_mismatch": "history.plugin.integrityMismatch",

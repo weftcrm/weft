@@ -363,6 +363,7 @@ export default async function SettingsPage({
               t={t}
               locale={locale}
               plugins={plugins.plugins}
+              sales={plugins.sales}
               failures={plugins.failures}
               barrier={plugins.barrier}
               answer={query.pluginAnswer}
