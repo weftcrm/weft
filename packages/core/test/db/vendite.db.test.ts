@@ -15,6 +15,7 @@ import {
   installOfficialPlugin,
   installPlugin,
   issueInstallCode,
+  JOBS_ROLE,
   listPlugins,
   type PersonActor,
   RUNTIME_ROLE,
@@ -377,5 +378,65 @@ it("installPlugin and installOfficialPlugin leave an official code plugin disabl
     expect(await venditeState(id, person)).toBe("disabled");
   } finally {
     barrier.mockRestore();
+  }
+});
+
+it("restores only consumers suspended by automatic barrier shutdown and audits recovery", async () => {
+  vi.spyOn(gate, "targetBarrierStatus").mockResolvedValue("barrier_ready");
+  try {
+    const { id, person } = await freshOwner("Manager", "manager@example.test", "Workshop");
+    await ensureVendite(business, id, person);
+    const review = await readFile(
+      new URL("../fixtures/quote-review.manifest.json", import.meta.url),
+      "utf8",
+    );
+    const reader = "com.example.review";
+    const manual = "com.example.manual";
+    for (const name of [reader, manual]) {
+      expect(await installPlugin(business, id, person, review.replace(reader, name))).toEqual({
+        answer: "installed",
+      });
+    }
+    await changePlugin(business, id, person, "disable", manual);
+    const state = async (plugin: string) =>
+      (await listPlugins(business, id, person))?.find((row) => row.plugin_id === plugin)?.state;
+    vi.mocked(gate.targetBarrierStatus).mockResolvedValue("barrier_report_stale");
+    await ensureVendite(business, id, person);
+    expect(await state(reader)).toBe("disabled");
+    vi.mocked(gate.targetBarrierStatus).mockResolvedValue("barrier_ready");
+    await ensureVendite(business, id, person);
+    expect(await state(reader)).toBe("enabled");
+    expect(await state(manual)).toBe("disabled");
+    const audit = await admin.query(
+      "select f.action_id from weft.audit_facts f join weft.plugins p on p.id=f.target_id where f.company_id=$1 and p.plugin_id=$2 and f.outcome='succeeded' order by f.occurred_at",
+      [id, reader],
+    );
+    expect(audit.rows.map((row) => row.action_id)).toEqual([
+      "core.plugin.installed",
+      "core.plugin.suspended",
+      "core.plugin.enabled",
+    ]);
+    await venditeUserDisable(business, id, person);
+    await changePlugin(business, id, person, "enable", VENDITE_ID);
+    await ensureVendite(business, id, person);
+    expect(await state(reader)).toBe("disabled");
+    await changePlugin(business, id, person, "enable", reader);
+    await withCompany(db.pool(JOBS_ROLE), id, (client) =>
+      client.query(
+        "select weft.plugin_integrity_quarantine($1,'weft',revision) from weft.plugin_integrity_live($1,'weft')",
+        [VENDITE_ID],
+      ),
+    );
+    expect(await state(reader)).toBe("disabled");
+    expect(
+      (
+        await admin.query(
+          "select actor_name from weft.audit_facts where company_id=$1 and action_id='core.plugin.suspended' order by occurred_at desc limit 1",
+          [id],
+        )
+      ).rows[0].actor_name,
+    ).toBe("plugin_integrity");
+  } finally {
+    vi.restoreAllMocks();
   }
 });

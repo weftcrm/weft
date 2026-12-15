@@ -82,6 +82,8 @@ import {
   undoHistory,
   unmergeContacts,
   VENDITE_ID,
+  venditeAccess,
+  venditeMenu,
   venditeUserDisable,
   withCompany,
 } from "../../src/index.ts";
@@ -1542,9 +1544,23 @@ describe("signed quote", () => {
         ]),
       ),
     ).toEqual({ answer: "installed" });
-    expect(
-      await install(card(replacement, {}, { "sales.quotes": "1", "sales.orders": "1" })),
-    ).toEqual({ answer: "installed" });
+    expect(await install(card("com.example.incomplete", {}, { "sales.quotes": "1" }))).toEqual({
+      answer: "installed",
+    });
+    const types = ["sales.quote", "sales.order"];
+    const candidate = JSON.parse(
+      card(replacement, {}, { "sales.quotes": "1", "sales.orders": "1" }),
+    );
+    candidate.data.adds.recordTypes = types;
+    candidate.data.grants = types.map((resource) => ({
+      resource,
+      op: "read",
+      fields: ["number", "lines"],
+    }));
+    expect(await install(JSON.stringify(candidate))).toEqual({ answer: "installed" });
+    candidate.id = "com.example.partial";
+    candidate.data.grants[0].fields = ["number"];
+    expect(await install(JSON.stringify(candidate))).toEqual({ answer: "installed" });
     const quote = await chairs(first, giulia, "Fabric", hers);
     const line = await addQuoteLine(business, id, giulia, quote, {
       kind: "workshop.fabric",
@@ -1584,7 +1600,20 @@ describe("signed quote", () => {
           path.join(root, "absent"),
         ),
       ).toBe("incompatible");
+      expect(await bind("com.example.partial", "sales.quotes")).toBe("incompatible");
+      expect(await bind("com.example.incomplete", "sales.quotes")).toBe("incompatible");
+      expect(await bind("com.example.workshop", "sales.quotes")).toBe("incompatible");
+      expect(
+        (
+          await admin.query(
+            "select from weft.audit_facts where company_id=$1 and action_id='core.plugin.bound' and outcome='failed'",
+            [id],
+          )
+        ).rowCount,
+      ).toBe(5);
       expect(await bind(replacement, "sales.quotes")).toBe("bound");
+      expect(await venditeMenu(business, id, giulia)).toBe(true);
+      expect(await venditeAccess(business, id, giulia)).toBe("replacement");
       expect((await readOrder(business, id, giulia, quote))?.canEdit).toBe(false);
       expect(await bind(replacement, "sales.orders")).toBe("bound");
       expect(await change("enable", reader)).toEqual({ answer: "enabled" });

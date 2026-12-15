@@ -6,12 +6,14 @@ import { join } from "node:path";
 import { admitContentValue, contentProblem } from "@weft/license-check";
 import { checkManifestJson } from "@weft/plugin-manifest";
 import type pg from "pg";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { asViewer } from "../../src/contacts.ts";
 import {
   BUSINESS_ROLE,
+  bindSalesProvider,
   CatalogDeniedError,
   CatalogInputError,
+  catalogWritesOpen,
   changePlugin,
   checkRegime,
   createOwner,
@@ -32,13 +34,16 @@ import {
   MIGRATOR_ROLE,
   MONEY_CAP,
   type PersonActor,
+  QuoteSalesOffError,
   RUNTIME_ROLE,
   readTaxLine,
   readTaxReadiness,
   selectRegime,
   setPrice,
+  VENDITE_ID,
   withCompany,
 } from "../../src/index.ts";
+import * as gate from "../../src/plugin-runner/gate.ts";
 import { repositoryRoot } from "../../src/repository-root.ts";
 import { createTestDatabase, openFullSession, type TestDatabase } from "../../src/testing.ts";
 
@@ -111,6 +116,7 @@ function sqlCard(id: string, extra: Record<string, unknown> = {}) {
 }
 
 beforeAll(async () => {
+  vi.spyOn(gate, "targetBarrierStatus").mockResolvedValue("barrier_ready");
   db = await createTestDatabase();
   runtime = db.pool(RUNTIME_ROLE);
   business = db.pool(BUSINESS_ROLE);
@@ -120,6 +126,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  vi.restoreAllMocks();
   await db?.drop();
 });
 
@@ -178,6 +185,7 @@ it("catalog creates products, variants and price lists in minor units and refuse
   const { id, person } = await companyOf("Ada", "ada-catalog@example.test", "Bottega");
   await installOfficialPlugin(business, id, person, "com.weft.tax-it");
   await selectRegime(business, id, person, "it");
+  await ensureVendite(business, id, person);
   const product = await createProduct(business, id, person, "Sedia in faggio");
   const variant = await createVariant(business, id, person, product, "Naturale");
   const included = await createPriceList(business, id, person, "Listino ivato", "EUR", true);
@@ -435,6 +443,8 @@ it("tax provider presence requires a company and an open session", async () => {
 it("one company cannot read another company's catalog rows", async () => {
   const first = await companyOf("Ada", "ada-iso@example.test", "Bottega");
   const second = await companyOf("Bea", "bea-iso@example.test", "Officina");
+  await installOfficialPlugin(business, first.id, first.person, "com.weft.tax-it");
+  await ensureVendite(business, first.id, first.person);
   const product = await createProduct(business, first.id, first.person, "Sedia");
   const variant = await createVariant(business, first.id, first.person, product, "Naturale");
   const list = await createPriceList(business, first.id, first.person, "Lista", "EUR", true);
@@ -565,6 +575,7 @@ it("negative money and a non-numeric rate are invalid", async () => {
   );
   await selectRegime(business, id, person, "fy");
   expect((await readTaxLine(business, id, person, -1n, false, "ordinary")).code).toBe("invalid");
+  await ensureVendite(business, id, person);
   const product = await createProduct(business, id, person, "Sedia");
   const variant = await createVariant(business, id, person, product, "Naturale");
   const list = await createPriceList(business, id, person, "Lista", "EUR", true);
@@ -640,4 +651,61 @@ it("a document the licence gate admitted still stores after jsonb text expansion
   );
   expect(stored.rows[0]?.answer).toBe("stored");
   await rm(root, { recursive: true, force: true });
+});
+
+it("keeps the catalog readable and blocks every change without a products provider or ready barrier", async () => {
+  const { id, person } = await companyOf("Shop", "shop@example.test", "Workshop");
+  await installOfficialPlugin(business, id, person, "com.weft.tax-it");
+  await ensureVendite(business, id, person);
+  const product = await createProduct(business, id, person, "Chair");
+  const variant = await createVariant(business, id, person, product, "Natural");
+  const list = await createPriceList(business, id, person, "Retail", "EUR", true);
+  await setPrice(business, id, person, list, variant, 100n);
+  const check = async () => {
+    expect(await catalogWritesOpen(business, id, person)).toBe(false);
+    await expect(createProduct(business, id, person, "Desk")).rejects.toBeInstanceOf(
+      QuoteSalesOffError,
+    );
+    await expect(createVariant(business, id, person, product, "Red")).rejects.toBeInstanceOf(
+      QuoteSalesOffError,
+    );
+    await expect(
+      createPriceList(business, id, person, "Other", "EUR", true),
+    ).rejects.toBeInstanceOf(QuoteSalesOffError);
+    await expect(setPrice(business, id, person, list, variant, 200n)).rejects.toBeInstanceOf(
+      QuoteSalesOffError,
+    );
+    expect((await listPrices(business, id, person))[0]?.amountMinor).toBe(100n);
+  };
+  vi.mocked(gate.targetBarrierStatus).mockResolvedValue("barrier_report_stale");
+  try {
+    await check();
+  } finally {
+    vi.mocked(gate.targetBarrierStatus).mockResolvedValue("barrier_ready");
+  }
+  await changePlugin(business, id, person, "disable", VENDITE_ID);
+  await check();
+  const plugin = "com.example.catalog";
+  const manifest = JSON.stringify({
+    format: 2,
+    id: plugin,
+    version: "1.0.0",
+    publisher: "example",
+    engines: { weft: ">=0.1.0 <1.0.0" },
+    providesCapabilities: { "sales.products": "1" },
+    requiresCapabilities: {},
+    events: { emits: [], subscribes: [] },
+    data: {
+      grants: [{ resource: "sales.product", op: "read", fields: ["name"] }],
+      export: false,
+      search: [],
+      adds: { recordTypes: ["sales.product"], lineKinds: [] },
+    },
+    actions: [],
+  });
+  expect(await installPlugin(business, id, person, manifest)).toEqual({ answer: "installed" });
+  expect(await catalogWritesOpen(business, id, person)).toBe(false);
+  expect(await bindSalesProvider(business, id, person, plugin, "sales.products")).toBe("bound");
+  await setPrice(business, id, person, list, variant, 200n);
+  expect((await listPrices(business, id, person))[0]?.amountMinor).toBe(200n);
 });

@@ -276,6 +276,7 @@ export type ContactProblem =
   | "note"
   | "contact"
   | "merge"
+  | "merge_sales_off"
   | "merge_quote"
   | "merge_accepted"
   | "relation";

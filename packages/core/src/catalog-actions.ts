@@ -2,7 +2,9 @@
 // Catalog actions (S33). Each one is audited. None of them can be undone from
 // the record history: removing a row, and correcting a recorded check, are
 // later slices. Choosing the regime again is how a selection is replaced.
+
 import type { ActionDef } from "./actions.ts";
+import { requireSalesBarrier } from "./quote-gate.ts";
 
 export const PRODUCT_CREATED = "core.catalog.product_created";
 export const VARIANT_CREATED = "core.catalog.variant_created";
@@ -32,6 +34,7 @@ const PRODUCT_CREATED_ACTION: ActionDef<{ id: string; name: string }> = {
     create_product: "select weft.catalog_product_create($1, $2, $3) as previous",
   },
   async run(data, call) {
+    await requireSalesBarrier();
     const written = await data.run<{ previous: string[] | null }>("create_product", [
       call.callId,
       call.input.id,
@@ -52,6 +55,7 @@ const VARIANT_CREATED_ACTION: ActionDef<{ id: string; productId: string; name: s
     create_variant: "select weft.catalog_variant_create($1, $2, $3, $4) as previous",
   },
   async run(data, call) {
+    await requireSalesBarrier();
     const written = await data.run<{ previous: string[] | null }>("create_variant", [
       call.callId,
       call.input.id,
@@ -85,6 +89,7 @@ const PRICE_LIST_CREATED_ACTION: ActionDef<{
     create_list: "select weft.catalog_price_list_create($1, $2, $3, $4, $5) as previous",
   },
   async run(data, call) {
+    await requireSalesBarrier();
     const written = await data.run<{ previous: string[] | null }>("create_list", [
       call.callId,
       call.input.id,
@@ -107,6 +112,7 @@ const PRICE_SET_ACTION: ActionDef<{ listId: string; variantId: string; amountMin
     set_price: "select weft.catalog_price_set($1, $2, $3, $4) as previous",
   },
   async run(data, call) {
+    await requireSalesBarrier();
     const written = await data.run<{ previous: string[] | null }>("set_price", [
       call.callId,
       call.input.listId,

@@ -53,8 +53,6 @@ export async function resolveSalesProvider(
   );
 }
 
-class IncompatibleProvider extends Error {}
-
 interface Probe {
   answer?: string;
   id: string;
@@ -75,38 +73,63 @@ export async function bindSalesProvider(
   capability: string,
   root?: string,
 ) {
-  if (!capabilities.includes(capability) || !(await salesBarrierReady())) return "denied";
+  if (!capabilities.includes(capability)) return "denied";
+  if (!(await salesBarrierReady())) return "barrier";
   try {
     return await asViewer(pool, company, person, async (client) => {
+      await client.query("savepoint sales_check");
       const { rows } = await client.query<{ record: Probe }>(
         "select weft.sales_bind($1,$2) as record",
         [plugin, capability],
       );
       const answer = rows.pop()?.record.answer;
       if (!answer) throw new Error("Missing binding result");
+      if (answer !== "bound") return answer;
+      const verified = new Set<string>();
+      let ok = true;
       for (const { record } of rows) {
-        if (!record.id) throw new IncompatibleProvider();
-        if (capability === "sales.orders" || capability === "sales.quotes") {
-          if (!record.number || !record.document) throw new IncompatibleProvider();
+        if (!record.id) {
+          ok = false;
+          break;
+        }
+        if (capability !== "sales.orders" && capability !== "sales.quotes") continue;
+        // A disabled line provider still leaves its saved printable text.
+        try {
           const doc = quoteDocumentOf(record.document);
           if (
+            !record.number ||
             (record.count !== undefined && doc.lines.length !== record.count) ||
-            doc.lines.some((line) => !line.id || !line.kind || !line.text)
-          )
-            throw new IncompatibleProvider();
-          if (
-            record.sha &&
-            (!record.size ||
-              !(await storedObjectIs(root ?? fileRoot(), company, record.sha, record.size)))
-          )
-            throw new IncompatibleProvider();
+            doc.lines.some((line) => !line.id || !line.kind || !line.text?.trim())
+          ) {
+            ok = false;
+            break;
+          }
+          if (record.sha) {
+            const key = `${record.sha}-${record.size}`;
+            if (
+              !verified.has(key) &&
+              (!record.size ||
+                !(await storedObjectIs(root ?? fileRoot(), company, record.sha, record.size)))
+            ) {
+              ok = false;
+              break;
+            }
+            verified.add(key);
+          }
+        } catch {
+          ok = false;
+          break;
         }
       }
-      if (!(await salesBarrierReady())) throw new IncompatibleProvider();
+      const ready = await salesBarrierReady();
+      if (!ok || !ready) {
+        await client.query("rollback to savepoint sales_check");
+        await client.query("select weft.sales_bind($1,$2,true)", [plugin, capability]);
+        return ready ? "incompatible" : "barrier";
+      }
       return answer;
     });
   } catch (error) {
-    if (error instanceof IncompatibleProvider) return "incompatible";
     if (error instanceof Error && "code" in error && error.code === "42501") return "denied";
     throw error;
   }

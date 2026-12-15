@@ -271,6 +271,7 @@ interface DealRow {
   can_move: boolean;
 }
 
+/** Reuse this hint within one render only. Write actions check again independently. */
 export async function dealWritesOpen(pool: pg.Pool, companyId: string, actor: PersonActor) {
   return (
     (await salesBarrierReady()) &&
@@ -279,8 +280,11 @@ export async function dealWritesOpen(pool: pg.Pool, companyId: string, actor: Pe
       companyId,
       actor,
       async (client) =>
-        (await client.query<{ ready: boolean }>("select weft.deal_writes_open() as ready")).rows[0]
-          ?.ready === true,
+        (
+          await client.query<{ ready: boolean }>(
+            "select weft.sales_available('sales.deals') as ready",
+          )
+        ).rows[0]?.ready === true,
     )
   );
 }
@@ -290,9 +294,10 @@ export async function listDeals(
   companyId: string,
   actor: PersonActor,
   contactId: string | null,
+  writableHint?: boolean,
 ): Promise<readonly Deal[]> {
   if (contactId !== null) uuidOf(contactId, "a contact");
-  const writable = await dealWritesOpen(pool, companyId, actor);
+  const writable = writableHint ?? (await dealWritesOpen(pool, companyId, actor));
   return asViewer(pool, companyId, actor, async (client) => {
     const result = await client.query<DealRow>(
       `select id, contact_id, contact_name, stage_id, title, created_at, can_move
@@ -362,9 +367,10 @@ export async function mayCreateDeal(
   companyId: string,
   actor: PersonActor,
   contactId: string,
+  writableHint?: boolean,
 ): Promise<boolean> {
   uuidOf(contactId, "a contact");
-  if (!(await dealWritesOpen(pool, companyId, actor))) return false;
+  if (!(writableHint ?? (await dealWritesOpen(pool, companyId, actor)))) return false;
   return asViewer(pool, companyId, actor, async (client) => {
     const result = await client.query<{ may: boolean }>("select weft.may_create_deal($1) as may", [
       contactId,
@@ -377,8 +383,9 @@ export async function managesDealStages(
   pool: pg.Pool,
   companyId: string,
   actor: PersonActor,
+  writableHint?: boolean,
 ): Promise<boolean> {
-  if (!(await dealWritesOpen(pool, companyId, actor))) return false;
+  if (!(writableHint ?? (await dealWritesOpen(pool, companyId, actor)))) return false;
   return asViewer(pool, companyId, actor, async (client) => {
     const result = await client.query<{ manages: boolean }>(
       "select weft.manages_deal_stages() as manages",

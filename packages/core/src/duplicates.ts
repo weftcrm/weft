@@ -434,6 +434,8 @@ export async function mergeContacts(
       input,
     });
   } catch (error) {
+    if (errorCode(error instanceof Error ? error.cause : error) === "55000")
+      throw new ContactInputError("merge_sales_off");
     // Acceptance may have committed between the pre-check and the team lock.
     await mergeProblem(pool, companyId, actor, CONTACT_MERGED_REF, survivor, absorbed, false).catch(
       (reason) => {
@@ -476,6 +478,8 @@ export async function unmergeContacts(
       input,
     });
   } catch (error) {
+    if (errorCode(error instanceof Error ? error.cause : error) === "55000")
+      throw new ContactInputError("merge_sales_off");
     // A quote that links a moved deal may arrive between the check and the
     // call. Ask again, so that refusal reads as the same "merge_quote". Any
     // other refusal stays as the call gave it.

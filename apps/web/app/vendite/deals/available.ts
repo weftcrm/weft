@@ -5,6 +5,7 @@
 import {
   type Deal,
   type DealStage,
+  dealWritesOpen,
   listDealStages,
   listDeals,
   managesDealStages,
@@ -19,7 +20,7 @@ function dealFunctionMissing(error: unknown): boolean {
     error instanceof Error &&
     "code" in error &&
     error.code === "42883" &&
-    (error.message.includes("weft.deal_writes_open(") ||
+    (error.message.includes("weft.sales_available(") ||
       error.message.includes("weft.deals_for(") ||
       error.message.includes("weft.deal_stages_for(") ||
       error.message.includes("weft.manages_deal_stages(") ||
@@ -53,10 +54,11 @@ export async function contactDealsWhenReady(
   try {
     const canRead = await mayReadDeals(pool, companyId, person);
     if (!canRead) return CLOSED;
+    const writable = await dealWritesOpen(pool, companyId, person);
     const [deals, stages, canCreate] = await Promise.all([
-      listDeals(pool, companyId, person, contactId),
+      listDeals(pool, companyId, person, contactId, writable),
       listDealStages(pool, companyId, person),
-      mayCreateDeal(pool, companyId, person, contactId),
+      mayCreateDeal(pool, companyId, person, contactId, writable),
     ]);
     return { deals, stages, canCreate, canRead: true };
   } catch (error) {
@@ -75,21 +77,23 @@ export async function dealBoardWhenReady(
   deals: readonly Deal[];
   stages: readonly DealStage[];
   canManage: boolean;
+  writable: boolean;
   canCreate: boolean;
   canRead: boolean;
 } | null> {
   try {
     const canRead = await mayReadDeals(pool, companyId, person);
-    if (!canRead) return { ...CLOSED, canManage: false };
+    if (!canRead) return { ...CLOSED, writable: false, canManage: false };
+    const writable = await dealWritesOpen(pool, companyId, person);
     const [deals, stages, canManage, canCreate] = await Promise.all([
-      listDeals(pool, companyId, person, contactId),
+      listDeals(pool, companyId, person, contactId, writable),
       listDealStages(pool, companyId, person),
-      managesDealStages(pool, companyId, person),
+      managesDealStages(pool, companyId, person, writable),
       contactId === null
         ? Promise.resolve(false)
-        : mayCreateDeal(pool, companyId, person, contactId),
+        : mayCreateDeal(pool, companyId, person, contactId, writable),
     ]);
-    return { deals, stages, canManage, canCreate, canRead: true };
+    return { deals, stages, writable, canManage, canCreate, canRead: true };
   } catch (error) {
     if (dealFunctionMissing(error)) return null;
     throw error;

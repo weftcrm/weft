@@ -1717,7 +1717,12 @@ const CORE = createActionRegistry([
       version: 1,
       target: "plugin",
       allow: {
-        system: event === "purged" || event === "suspended" ? ["plugin_retention"] : [],
+        system:
+          event === "purged"
+            ? ["plugin_retention"]
+            : event === "suspended"
+              ? ["plugin_integrity"]
+              : [],
         grant: { resource: "plugin", operation: "update", fields: ["lifecycle"] },
       },
       content: { keepDays: 365 },

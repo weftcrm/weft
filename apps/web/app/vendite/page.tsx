@@ -94,8 +94,14 @@ export default async function VenditePage({
       <section className="plugin">
         <div>
           <h2 className="room__heading">
-            <Icon name={access === "ready" ? "check-circle" : "info"} />
-            {t(access === "ready" ? "vendite.installed" : "vendite.unavailable")}
+            <Icon name={access === "ready" || access === "replacement" ? "check-circle" : "info"} />
+            {t(
+              access === "replacement"
+                ? "vendite.replacement"
+                : access === "ready"
+                  ? "vendite.installed"
+                  : "vendite.unavailable",
+            )}
           </h2>
           {code && key ? (
             <p className="room__note" data-code={code}>

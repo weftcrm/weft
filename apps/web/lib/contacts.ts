@@ -77,6 +77,7 @@ export const CONTACT_ERRORS = [
   "note",
   "status",
   "merge",
+  "merge_sales_off",
   "merge_quote",
   "merge_accepted",
   "relation",

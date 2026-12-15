@@ -590,6 +590,7 @@ export {
   type CatalogPriceList,
   type CatalogProduct,
   type CatalogVariant,
+  catalogWritesOpen,
   checkRegime,
   createPriceList,
   createProduct,

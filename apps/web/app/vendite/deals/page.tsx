@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { bundlesOffer, dealWritesOpen, readBundles } from "@weft/core";
+import { bundlesOffer, readBundles } from "@weft/core";
 import type { Metadata } from "next";
 import { requestLocale, requestTranslator } from "../../../i18n/request";
 import type { MessageKey } from "../../../i18n/translate";
@@ -59,7 +59,14 @@ export default async function DealsPage({
   const stageFocus = one(query?.stages) === "1" && stageId !== undefined;
   const board = ready
     ? await dealBoardWhenReady(pool, companyId, person, filter === "" ? null : filter)
-    : { deals: [], stages: [], canManage: false, canCreate: false, canRead: false };
+    : {
+        deals: [],
+        stages: [],
+        writable: false,
+        canManage: false,
+        canCreate: false,
+        canRead: false,
+      };
   if (board === null) {
     return (
       <Room
@@ -101,7 +108,7 @@ export default async function DealsPage({
   const { deals, stages, canManage, canCreate } = board;
   // With no contact selected the board has no create form. Show the route
   // to a contact only to a person who can create a deal in some scope.
-  const writable = ready && (await dealWritesOpen(pool, companyId, person));
+  const writable = board.writable;
   const suggestContact =
     writable &&
     ready &&
@@ -110,11 +117,11 @@ export default async function DealsPage({
   const contact = deals.find((deal) => deal.contactId === filter);
   const history =
     ready && currentId !== undefined && !stageFocus
-      ? await historyFor(person, "deal", currentId, undefined)
+      ? await historyFor(person, "deal", currentId, undefined, writable)
       : null;
   const stageHistory =
     ready && stageFocus && stageId !== undefined
-      ? await historyFor(person, "deal_stage", stageId, undefined)
+      ? await historyFor(person, "deal_stage", stageId, undefined, writable)
       : null;
   const key: MessageKey | undefined = code ? `deals.notice.${code}` : undefined;
   const listHref =

@@ -47,8 +47,8 @@ export const QUOTE_JOBS_GRANTS: readonly string[] = [
 /** Quote and order grants from 0043 through 0048 for weft_business. Earlier rollout tests exclude them. */
 // Also includes the S41 provider grants so earlier rollouts omit them.
 export const QUOTE_GRANTS: readonly string[] = [
-  "function weft.deal_writes_open(): EXECUTE",
-  "function weft.sales_bind(p_plugin text, cap text): EXECUTE",
+  "function weft.sales_available(cap text): EXECUTE",
+  "function weft.sales_bind(p_plugin text, cap text, p_failed boolean): EXECUTE",
   "function weft.sales_options(): EXECUTE",
   "function weft.sales_resolve(consumer text, cap text): EXECUTE",
   "function weft.orders_for(): EXECUTE",

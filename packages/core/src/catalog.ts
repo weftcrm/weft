@@ -15,6 +15,7 @@ import {
 } from "./catalog-actions.ts";
 import { asViewer } from "./contacts.ts";
 import { performAction } from "./core-actions.ts";
+import { QuoteSalesOffError, salesBarrierReady } from "./quote-gate.ts";
 import { MONEY_CAP } from "./tax.ts";
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: names must not contain controls.
@@ -56,6 +57,7 @@ function refusal(error: unknown): never {
   const cause = error instanceof ActionFailedError ? error.cause : error;
   const code =
     typeof cause === "object" && cause !== null && "code" in cause ? cause.code : undefined;
+  if (code === "55000" || cause instanceof QuoteSalesOffError) throw new QuoteSalesOffError();
   if (code === "42501" || error instanceof ActionDeniedError) throw new CatalogDeniedError();
   if (code === "22023" || error instanceof CatalogInputError) {
     throw new CatalogInputError("the catalog change was refused");
@@ -83,6 +85,23 @@ async function change(
   } catch (error) {
     refusal(error);
   }
+}
+
+export async function catalogWritesOpen(pool: pg.Pool, companyId: string, actor: PersonActor) {
+  return (
+    (await salesBarrierReady()) &&
+    asViewer(
+      pool,
+      companyId,
+      actor,
+      async (client) =>
+        (
+          await client.query<{ ready: boolean }>(
+            "select weft.sales_available('sales.products') as ready",
+          )
+        ).rows[0]?.ready === true,
+    )
+  );
 }
 
 export async function createProduct(

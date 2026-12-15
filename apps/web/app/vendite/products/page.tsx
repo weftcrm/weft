@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { listProducts, listVariants, readBundles } from "@weft/core";
+import { catalogWritesOpen, listProducts, listVariants, readBundles } from "@weft/core";
 import type { Metadata } from "next";
 import { requestTranslator } from "../../../i18n/request";
 import type { MessageKey } from "../../../i18n/translate";
@@ -14,7 +14,7 @@ import { createProductAction, createVariantAction } from "./actions";
 
 export const dynamic = "force-dynamic";
 
-const CODES = ["created", "invalid", "denied", "unavailable"] as const;
+const CODES = ["catalog_off", "created", "invalid", "denied", "unavailable"] as const;
 
 function notice(value: string | undefined): (typeof CODES)[number] | undefined {
   return CODES.find((code) => code === value);
@@ -38,6 +38,7 @@ export default async function ProductsPage({
   const raw = query?.code;
   const code = notice(Array.isArray(raw) ? raw[0] : raw);
   const ready = person !== undefined && pool !== undefined && companyId !== undefined;
+  const writable = ready && (await catalogWritesOpen(pool, companyId, person));
   const controls = catalogControls(ready ? await readBundles(pool, companyId, person) : []);
   const products = ready ? await listProducts(pool, companyId, person) : [];
   const variants = ready ? await listVariants(pool, companyId, person) : [];
@@ -54,6 +55,9 @@ export default async function ProductsPage({
         </a>
       }
     >
+      {controls.read && !writable && !key ? (
+        <p className="form__notice">{t("catalog.notice.catalog_off")}</p>
+      ) : null}
       {key ? (
         <p className={code === "created" ? "form__notice" : "form__error"} role="status">
           {t(key)}
@@ -89,7 +93,7 @@ export default async function ProductsPage({
               ))}
             </ul>
           </section>
-          {controls.addProduct ? (
+          {writable && controls.addProduct ? (
             <div className="catalog__forms">
               <form className="form" action={createProductAction}>
                 <h2 className="room__heading">

@@ -77,7 +77,7 @@ export function PluginsSection({
   issue: unknown;
 }) {
   const feedback = (
-    [...PLUGIN_ANSWERS, "bound", "incompatible", "manifest", "unavailable"] as const
+    [...PLUGIN_ANSWERS, "barrier", "bound", "incompatible", "manifest", "unavailable"] as const
   ).find((code) => code === answer);
   const done = [
     "bound",

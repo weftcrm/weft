@@ -4238,6 +4238,18 @@ test("shows the tax demo, the unverified mark and keyboard access at 390 px", as
     await expectAt(page, /\/vendite\/tax\?code=installed$/);
     await expect(page.getByText("Non verificato")).toBeVisible();
     await expectVisibleFocus(page, "tax at 390 px");
+  } finally {
+    await context.close();
+  }
+});
+
+test("edits the catalog with a ready Sales provider", async ({ browser }) => {
+  test.setTimeout(120_000);
+  const { app, release } = await salesServer(browser, READY_PORT);
+  const context = await ownerContext(browser, `http://127.0.0.1:${READY_PORT}`);
+  try {
+    const page = await context.newPage();
+    await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/vendite/products");
     await page.getByLabel("Nome del prodotto").fill("Sedia in faggio");
     await page.getByRole("button", { name: "Aggiungi prodotto" }).click();
@@ -4276,6 +4288,8 @@ test("shows the tax demo, the unverified mark and keyboard access at 390 px", as
     await expect(page.locator("li", { hasText: "Escluso" })).toContainText("21,64");
   } finally {
     await context.close();
+    await stopApp(app);
+    await release.remove();
   }
 });
 
@@ -5029,6 +5043,13 @@ test("warns before disabling Sales and prints the saved order with Sales off", a
     await expect(
       plugins.locator("li").filter({ hasText: consumer }).locator("button[value=enable]"),
     ).toBeVisible();
+    const catalog = await owner.newPage();
+    await catalog.goto("/vendite/products");
+    await expect(catalog.getByText("Sedia in faggio", { exact: true }).first()).toBeVisible();
+    await expect(catalog.getByRole("button", { name: "Aggiungi prodotto" })).toHaveCount(0);
+    await catalog.goto("/vendite/price-lists");
+    await expect(catalog.locator("li", { hasText: "Incluso" })).toContainText("120,00 EUR");
+    await expect(catalog.getByRole("button", { name: "Imposta prezzo" })).toHaveCount(0);
     const page = await context.newPage();
     await signInGiulia(page);
     await openAnnaQuotes(page);

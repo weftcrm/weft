@@ -108,6 +108,7 @@ export async function readRecordHistory(
   kind: HistoryKind,
   record: string,
   after?: string | null,
+  dealWritableHint?: boolean,
 ): Promise<RecordHistory | null> {
   const id = contactRelationCursor(record);
   if (historyKind(kind) === null || id === null) return null;
@@ -122,7 +123,8 @@ export async function readRecordHistory(
   if (
     view !== null &&
     ((kind === "quote" && !(await salesBarrierReady())) ||
-      (kind === "deal" && !(await dealWritesOpen(pool, companyId, person))))
+      ((kind === "deal" || kind === "deal_stage") &&
+        !(dealWritableHint ?? (await dealWritesOpen(pool, companyId, person)))))
   ) {
     return { ...view, rows: view.rows.map((row) => ({ ...row, canUndo: false })) };
   }

@@ -246,3 +246,5 @@ The startup test runs the web server with a missing or malformed verifier URL
 and checks its exact diagnostic.
 
 S41 tests [provider versions](../packages/core/test/sales-bindings.test.ts), [a signed quote with an external line and an order](../packages/core/test/db/print.db.test.ts), and [read-only merges](../packages/core/test/db/quotes.db.test.ts). The [browser fixture](../apps/web/test/browser/owner.browser.test.ts) checks the warning before disabling Sales and prints revision two of a saved order while Sales is off.
+
+The S41 consumer fixture proves that the tab returns after re-enabling and a plugin manager can resolve the replacement. It does not read quote data through the plugin API. The upgrade fixture checks all four assignments on a pre-existing Sales installation. The lifecycle test distinguishes audited barrier recovery from a manual shutdown. The catalog fixture checks read-only prices and products during shutdown.

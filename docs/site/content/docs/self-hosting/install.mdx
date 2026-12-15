@@ -293,3 +293,5 @@ An app without a configured store uses a private temporary directory for
 declarative verification.
 
 The S41 migration adds four business functions. Existing Sales installations keep their assignments and enabled or disabled state. Restart all processes with the new release after applying migration 49.
+
+After migration 49, deal and catalog changes require a ready isolation report and enabled providers selected for `sales.deals` and `sales.products` respectively. Check the report and the assignments in **Settings** before resuming writes. A report outage also suspends dependent plugins. When Sales recovers automatically, eligible plugins suspended by that outage resume.

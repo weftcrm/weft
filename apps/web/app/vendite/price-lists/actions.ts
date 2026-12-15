@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 "use server";
 
-import { CatalogDeniedError, CatalogInputError, createPriceList, setPrice } from "@weft/core";
+import {
+  CatalogDeniedError,
+  CatalogInputError,
+  createPriceList,
+  QuoteSalesOffError,
+  setPrice,
+} from "@weft/core";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { instanceCompanyId } from "../../../lib/company";
@@ -36,7 +42,8 @@ export async function createPriceListAction(form: FormData): Promise<void> {
         vatIncluded,
       );
     } catch (error) {
-      if (error instanceof CatalogInputError) code = "invalid";
+      if (error instanceof QuoteSalesOffError) code = "catalog_off";
+      else if (error instanceof CatalogInputError) code = "invalid";
       else if (error instanceof CatalogDeniedError) code = "denied";
       else {
         logEvent("catalog.failed", error);
@@ -62,7 +69,8 @@ export async function setPriceAction(form: FormData): Promise<void> {
     try {
       await setPrice(pool, companyId, person, text(form, "list"), text(form, "variant"), amount);
     } catch (error) {
-      if (error instanceof CatalogInputError) code = "invalid";
+      if (error instanceof QuoteSalesOffError) code = "catalog_off";
+      else if (error instanceof CatalogInputError) code = "invalid";
       else if (error instanceof CatalogDeniedError) code = "denied";
       else {
         logEvent("catalog.failed", error);

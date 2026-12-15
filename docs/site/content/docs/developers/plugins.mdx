@@ -364,3 +364,14 @@ In the project's view, a plugin written only with the MIT kits, running in its o
 Declare `"requiresCapabilities": { "sales.quotes": "^1" }` to depend on quotes. Installation and enabling require a live binding. Disabling the selected provider also disables its consumers. After a replacement, enable the consumer again without changing its manifest.
 
 A declarative provider advertises version 1 of `sales.products`, `sales.deals`, `sales.quotes` or `sales.orders` under `providesCapabilities`. These contracts use the core record reader and existing action permissions. A binding grants no access to another plugin’s code, line kinds or stored files.
+
+Declare the matching record type in `data.adds.recordTypes` and a `read` grant in `data.grants` covering the fields below.
+
+| Capability | Resource | Fields |
+| --- | --- | --- |
+| `sales.products` | `sales.product` | `name` |
+| `sales.deals` | `sales.deal` | `title`, `stage` |
+| `sales.quotes` | `sales.quote` | `number`, `lines` |
+| `sales.orders` | `sales.order` | `number`, `lines` |
+
+The official Sales package uses its built-in reader. For both readers, each line needs a saved kind and printable text. That text keeps lines readable even when the replacement does not own their kind. The host checks stored documents without passing their bytes to the plugin.
