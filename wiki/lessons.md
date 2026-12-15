@@ -57,4 +57,8 @@ Each lesson comes from a gap that review or testing found. The fixes are on `mai
 
 - **Check new references before undoing a merge.** A moved deal can remain unchanged while a later quote links to it. Moving the deal back would separate it from the quote's contact. [Quote tests](../packages/core/test/db/quotes.db.test.ts) check that undo stays blocked and that the refusal mentions the quote only when the caller can read it and its deal.
 
+## Quote numbering
+
+- **Compare text with one definition.** Core and PostgreSQL lowercased U+0130 (dotted capital I) differently, so a prefix could pass one check and fail the other. [Core](../packages/core/src/numbering.ts) now asks `weft.document_key()` for every key, and [numbering tests](../packages/core/test/db/numbering.db.test.ts) compare both over tricky code points.
+
 The reasoning behind the rules is in [Decisions](./decisions.md).

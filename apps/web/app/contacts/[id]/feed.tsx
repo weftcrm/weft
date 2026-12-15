@@ -111,7 +111,9 @@ export function Timeline({
       {visible.length ? (
         <ol>
           {visible.map((entry) => (
-            <li key={entry.id}>{entry.content}</li>
+            <li key={entry.id} data-kind={entry.kind}>
+              {entry.content}
+            </li>
           ))}
         </ol>
       ) : (

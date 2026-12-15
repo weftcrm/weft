@@ -209,7 +209,7 @@ export function DirectoryRows({
 
   const person = (entry: Entry, i: number) => (
     <div className="directory__person">
-      <Avatar name={entry.name} company={compact && entry.company} />
+      <Avatar name={entry.name} company={entry.company} />
       <div>
         <a className="list__title" href={entry.href} onKeyDown={(event) => openPreview(event, i)}>
           {entry.name ?? labels.hidden}
@@ -241,6 +241,22 @@ export function DirectoryRows({
     entry.email?.value ??
     entry.phone?.value ??
     (entry.emailHidden && entry.phoneHidden ? labels.hidden : labels.none);
+
+  function channel(entry: Entry) {
+    const value = entry.email ?? entry.phone;
+    if (!value) return reach(entry);
+    return (
+      <a
+        className="contacts-table__channel"
+        href={value.href}
+        aria-label={value.value}
+        title={value.value}
+      >
+        <Icon name={entry.email ? "mail" : "phone"} size={14} />
+        <span>{value.value}</span>
+      </a>
+    );
+  }
 
   const selected =
     picked.size === 1 ? labels.one : bulk?.selected.replaceAll("{count}", String(picked.size));
@@ -301,6 +317,7 @@ export function DirectoryRows({
         {entries.map((entry, i) => (
           <tr
             key={entry.href}
+            data-preview={index === i || undefined}
             className={picked.has(entry.id) ? "list__item is-selected" : "list__item"}
           >
             {bulk ? (
@@ -326,7 +343,7 @@ export function DirectoryRows({
                 <Status entry={entry} />
               </td>
             ) : null}
-            <td className="contacts-table__secondary">{reach(entry)}</td>
+            <td className="contacts-table__secondary">{channel(entry)}</td>
             <td className="contacts-table__secondary">{entry.site ?? labels.hidden}</td>
             <td className="contacts-table__secondary">{entry.assignee ?? labels.hidden}</td>
             <td className="contacts-table__peek">{peek(entry, i)}</td>
@@ -474,18 +491,26 @@ export function DirectoryRows({
                 className="button button--ghost"
                 type="button"
                 aria-label={labels.previous}
+                title={labels.previous}
                 aria-disabled={index === 0}
                 onClick={() => move(-1)}
               >
                 <Icon name="chevron-left" />
+                <span className="peek__key" aria-hidden="true">
+                  <kbd>K</kbd>
+                </span>
               </button>
               <button
                 className="button button--ghost"
                 type="button"
                 aria-label={labels.next}
+                title={labels.next}
                 aria-disabled={index === entries.length - 1}
                 onClick={() => move(1)}
               >
+                <span className="peek__key" aria-hidden="true">
+                  <kbd>J</kbd>
+                </span>
                 <Icon name="chevron-right" />
               </button>
               <button
@@ -521,7 +546,10 @@ export function DirectoryRows({
                   <dt>{labels.email}</dt>
                   <dd>
                     {current.email ? (
-                      <a href={current.email.href}>{current.email.value}</a>
+                      <a href={current.email.href}>
+                        <Icon name="mail" size={15} />
+                        {current.email.value}
+                      </a>
                     ) : current.emailHidden ? (
                       labels.hidden
                     ) : (
@@ -533,7 +561,10 @@ export function DirectoryRows({
                   <dt>{labels.phone}</dt>
                   <dd>
                     {current.phone ? (
-                      <a href={current.phone.href}>{current.phone.value}</a>
+                      <a href={current.phone.href}>
+                        <Icon name="phone" size={15} />
+                        {current.phone.value}
+                      </a>
                     ) : current.phoneHidden ? (
                       labels.hidden
                     ) : (

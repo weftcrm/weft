@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { listPriceLists, listPrices, listVariants, readTaxLine } from "@weft/core";
+import { listPriceLists, listPrices, listVariants, readBundles, readTaxLine } from "@weft/core";
 import type { Metadata } from "next";
 import { requestLocale, requestTranslator } from "../../../i18n/request";
 import type { MessageKey } from "../../../i18n/translate";
@@ -11,6 +11,7 @@ import { Input } from "../../../ui/input";
 import { Room } from "../../../ui/room";
 import { viewer } from "../../contacts/read";
 import { catalogTaxReadiness } from "../access";
+import { catalogControls } from "../controls";
 import { createPriceListAction, setPriceAction } from "./actions";
 
 export const dynamic = "force-dynamic";
@@ -51,6 +52,7 @@ export default async function PriceListsPage({
     categoryRaw !== undefined && CATEGORY.test(categoryRaw) ? categoryRaw : undefined;
   const code = notice(Array.isArray(raw) ? raw[0] : raw);
   const ready = person !== undefined && pool !== undefined && companyId !== undefined;
+  const controls = catalogControls(ready ? await readBundles(pool, companyId, person) : []);
   const readiness = ready ? await catalogTaxReadiness(person) : "missing";
   const denied = readiness === "denied";
   const lists = ready && !denied ? await listPriceLists(pool, companyId, person) : [];
@@ -76,7 +78,7 @@ export default async function PriceListsPage({
   const key: MessageKey | undefined = code ? `catalog.notice.${code}` : undefined;
   return (
     <Room
-      variant="editor"
+      variant="sales"
       title={t("catalog.priceLists.title")}
       intro={t("catalog.priceLists.intro")}
       before={
@@ -96,116 +98,157 @@ export default async function PriceListsPage({
           {t("catalog.notice.denied")}
         </p>
       ) : (
-        <p className="room__text">{t(readinessKey(readiness))}</p>
+        <p className="catalog-state" data-ready={readiness === "ready"}>
+          <Icon name={readiness === "ready" ? "check-circle" : "info"} />
+          {t(readinessKey(readiness))}
+        </p>
       )}
-      {!denied && lists.length === 0 ? (
-        <p className="room__text">{t("catalog.priceLists.empty")}</p>
-      ) : null}
       {denied ? null : (
-        <>
-          <ul className="room__text">
-            {lists.map((list) => (
-              <li key={list.id}>
-                {list.name} · {list.currency} ·{" "}
-                {list.vatIncluded
-                  ? t("catalog.priceLists.vatIncluded")
-                  : t("catalog.priceLists.vatExcluded")}
-                <ul>
-                  {prices
-                    .filter((price) => price.priceListId === list.id)
-                    .map((price) => {
-                      const variant = variants.find((item) => item.id === price.variantId);
-                      const line = lines.find((item) => item.id === price.id)?.line;
-                      return (
-                        <li key={price.id}>
-                          {variant?.name ?? price.variantId}:{" "}
-                          {formatMinor(price.amountMinor, locale)} {list.currency}
-                          {line?.code === "ready" &&
-                          line.netMinor !== null &&
-                          line.vatMinor !== null ? (
-                            <>
-                              {" "}
-                              · {t("catalog.net")} {formatMinor(line.netMinor, locale)} ·{" "}
-                              {t("catalog.vat")} {formatMinor(line.vatMinor, locale)}
-                            </>
-                          ) : null}
-                        </li>
-                      );
-                    })}
-                </ul>
-              </li>
-            ))}
-          </ul>
-          <form className="form" method="get">
-            <Input
-              name="category"
-              label={t("catalog.priceLists.category")}
-              autoComplete="off"
-              required={false}
-              {...(category !== undefined ? { defaultValue: category } : {})}
-              placeholder={t("catalog.priceLists.categoryPlaceholder")}
-            />
-            <button className="button" type="submit">
-              {t("catalog.priceLists.preview")}
-            </button>
-          </form>
-          <form className="form" action={createPriceListAction}>
-            <Input
-              name="name"
-              label={t("catalog.priceLists.name")}
-              autoComplete="off"
-              maxLength={80}
-            />
-            <Input
-              name="currency"
-              label={t("catalog.priceLists.currency")}
-              autoComplete="off"
-              defaultValue="EUR"
-              maxLength={3}
-            />
-            <label className="field__label">
-              <input type="checkbox" name="vatIncluded" value="yes" defaultChecked />{" "}
-              {t("catalog.priceLists.vatIncluded")}
-            </label>
-            <button className="button button--primary" type="submit">
-              {t("catalog.priceLists.create")}
-            </button>
-          </form>
-          {lists.length > 0 && variants.length > 0 ? (
-            <form className="form" action={setPriceAction}>
-              <label className="field__label" htmlFor="list">
-                {t("catalog.priceLists.title")}
-              </label>
-              <select className="field__input" id="list" name="list" required>
-                {lists.map((list) => (
-                  <option key={list.id} value={list.id}>
+        <div className="catalog">
+          <section className="catalog__body">
+            <h2 className="room__heading">
+              <Icon name="tag" />
+              {t("catalog.prices")}
+              <span>{lists.length}</span>
+            </h2>
+            {lists.length === 0 ? (
+              <p className="room__text">{t("catalog.priceLists.empty")}</p>
+            ) : null}
+            <ul className="catalog-list">
+              {lists.map((list) => (
+                <li key={list.id}>
+                  <h3>
                     {list.name}
-                  </option>
-                ))}
-              </select>
-              <label className="field__label" htmlFor="variant">
-                {t("catalog.variant.name")}
-              </label>
-              <select className="field__input" id="variant" name="variant" required>
-                {variants.map((variant) => (
-                  <option key={variant.id} value={variant.id}>
-                    {variant.name}
-                  </option>
-                ))}
-              </select>
+                    <span>
+                      {list.currency} ·{" "}
+                      {list.vatIncluded
+                        ? t("catalog.priceLists.vatIncluded")
+                        : t("catalog.priceLists.vatExcluded")}
+                    </span>
+                  </h3>
+                  <ul className="catalog-prices">
+                    {prices
+                      .filter((price) => price.priceListId === list.id)
+                      .map((price) => {
+                        const variant = variants.find((item) => item.id === price.variantId);
+                        const line = lines.find((item) => item.id === price.id)?.line;
+                        return (
+                          <li key={price.id}>
+                            <span>{variant?.name ?? price.variantId}</span>
+                            <strong>
+                              {formatMinor(price.amountMinor, locale)} {list.currency}
+                            </strong>
+                            {line?.code === "ready" &&
+                            line.netMinor !== null &&
+                            line.vatMinor !== null ? (
+                              <span className="catalog-prices__tax">
+                                <span>
+                                  {t("catalog.net")}{" "}
+                                  <span>{formatMinor(line.netMinor, locale)}</span>
+                                </span>
+                                <span>
+                                  {t("catalog.vat")}{" "}
+                                  <span>{formatMinor(line.vatMinor, locale)}</span>
+                                </span>
+                              </span>
+                            ) : null}
+                          </li>
+                        );
+                      })}
+                  </ul>
+                </li>
+              ))}
+            </ul>
+            <form className="form form--inline catalog-preview" method="get">
+              <h3 className="room__heading">{t("catalog.preview")}</h3>
               <Input
-                name="amount"
-                label={t("catalog.priceLists.amount")}
+                name="category"
+                label={t("catalog.priceLists.category")}
                 autoComplete="off"
-                inputMode="decimal"
-                placeholder="120"
+                required={false}
+                {...(category !== undefined ? { defaultValue: category } : {})}
+                placeholder={t("catalog.priceLists.categoryPlaceholder")}
               />
               <button className="button" type="submit">
-                {t("catalog.priceLists.set")}
+                {t("catalog.priceLists.preview")}
               </button>
             </form>
+          </section>
+          {controls.addList || (controls.setPrice && lists.length > 0 && variants.length > 0) ? (
+            <div className="catalog__forms">
+              {controls.addList ? (
+                <form className="form" action={createPriceListAction}>
+                  <h2 className="room__heading">
+                    <Icon name="plus" />
+                    {t("catalog.priceLists.create")}
+                  </h2>
+                  <Input
+                    name="name"
+                    label={t("catalog.priceLists.name")}
+                    autoComplete="off"
+                    maxLength={80}
+                  />
+                  <Input
+                    name="currency"
+                    label={t("catalog.priceLists.currency")}
+                    autoComplete="off"
+                    defaultValue="EUR"
+                    maxLength={3}
+                  />
+                  <label className="field__label">
+                    <input type="checkbox" name="vatIncluded" value="yes" defaultChecked />{" "}
+                    {t("catalog.priceLists.vatIncluded")}
+                  </label>
+                  <button className="button button--primary" type="submit">
+                    {t("catalog.priceLists.create")}
+                  </button>
+                </form>
+              ) : null}
+              {controls.setPrice && lists.length > 0 && variants.length > 0 ? (
+                <form className="form" action={setPriceAction}>
+                  <h2 className="room__heading">
+                    <Icon name="tag" />
+                    {t("catalog.priceLists.set")}
+                  </h2>
+                  <div className="field">
+                    <label className="field__label" htmlFor="list">
+                      {t("catalog.priceLists.title")}
+                    </label>
+                    <select className="field__input" id="list" name="list" required>
+                      {lists.map((list) => (
+                        <option key={list.id} value={list.id}>
+                          {list.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label className="field__label" htmlFor="variant">
+                      {t("catalog.variant.name")}
+                    </label>
+                    <select className="field__input" id="variant" name="variant" required>
+                      {variants.map((variant) => (
+                        <option key={variant.id} value={variant.id}>
+                          {variant.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <Input
+                    name="amount"
+                    label={t("catalog.priceLists.amount")}
+                    autoComplete="off"
+                    inputMode="decimal"
+                    placeholder="120"
+                  />
+                  <button className="button" type="submit">
+                    {t("catalog.priceLists.set")}
+                  </button>
+                </form>
+              ) : null}
+            </div>
           ) : null}
-        </>
+        </div>
       )}
     </Room>
   );

@@ -10,6 +10,7 @@ import type { Metadata } from "next";
 import { requestLocale } from "../../../i18n/request";
 import { translator } from "../../../i18n/translate";
 import { NOTIFICATIONS_PATH } from "../../../lib/notifications";
+import { Icon } from "../../../ui/icon";
 import { Room } from "../../../ui/room";
 import { viewer } from "../../contacts/read";
 import { NotificationItem } from "../entry";
@@ -28,11 +29,20 @@ export default async function NotificationPage({ params }: { params: Promise<{ i
   const { id } = await params;
   const person = await viewer();
   const found = person === undefined ? null : await readNotificationFor(person, id);
+  const back = (
+    <a className="back" href={NOTIFICATIONS_PATH}>
+      <Icon name="arrow-left" size={15} />
+      {t("notifications.back")}
+    </a>
+  );
   if (found === null) {
     return (
-      <Room title={t("notifications.title")} intro={t("notifications.gone")}>
-        <a href={NOTIFICATIONS_PATH}>{t("notifications.back")}</a>
-      </Room>
+      <Room
+        variant="notifications"
+        before={back}
+        title={t("notifications.title")}
+        intro={t("notifications.gone")}
+      />
     );
   }
   const when = new Intl.DateTimeFormat(locale, {
@@ -41,11 +51,15 @@ export default async function NotificationPage({ params }: { params: Promise<{ i
     timeZone: found.timeZone,
   });
   return (
-    <Room title={t("notifications.title")} intro={t("notifications.intro")}>
+    <Room
+      variant="notifications"
+      before={back}
+      title={t("notifications.title")}
+      intro={t("notifications.intro")}
+    >
       <ul className="notifications">
         <NotificationItem entry={found.entry} t={t} when={when} markRead={false} />
       </ul>
-      <a href={NOTIFICATIONS_PATH}>{t("notifications.back")}</a>
     </Room>
   );
 }

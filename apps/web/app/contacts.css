@@ -1,60 +1,18 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
-/* The directory and record span the space beside the 232 px workspace rail. */
+/* The directory and record span the space beside either width of the workspace rail. */
 
 .shell__content:has(:is(.room--directory, .room--record)) {
   padding: 0;
 }
 :is(.room--directory, .room--record) {
-  --gutter: var(--space-6);
-  --rail: 232px;
+  --gutter: clamp(var(--space-6), 2.3vw, var(--space-10));
   max-width: none;
-}
-.shell:has(.room--directory, .room--record) .logo {
-  height: 19px;
-}
-@media (min-width: 901px) {
-  .shell:has(.room--directory, .room--record) {
-    & .shell__header {
-      padding-top: 16px;
-    }
-    & .shell__brand {
-      padding-inline: 6px;
-    }
-    & .shell__search {
-      margin: 7px 0 4px;
-      min-height: 32px;
-      padding-block: 5px;
-    }
-    & .shell__label {
-      display: none;
-    }
-    & .shell__menu {
-      gap: 2px;
-    }
-    & .shell__link {
-      min-height: 30px;
-      padding-block: 5px;
-      font-weight: var(--type-body-weight);
-    }
-    & .shell__link[aria-current] {
-      font-weight: var(--type-body-strong-weight);
-    }
-    & .shell__menu .shell__link {
-      padding-left: 34px;
-    }
-    & .shell__menu > li > .icon {
-      left: 8px;
-    }
-    & .shell__menu > li > .keys {
-      right: 8px;
-    }
-  }
 }
 :is(.room--directory, .room--record) .room__header {
   margin: 0;
   padding-inline: var(--gutter);
 }
-:is(.room--directory, .room--record) .room__header .button {
+:where(.room--directory, .room--record) .room__header .button {
   gap: var(--space-2);
 }
 :is(.room--directory, .room--record) .button--primary .kbd {
@@ -68,83 +26,94 @@
   flex-direction: column;
 }
 .room--directory .room__header {
-  min-height: 56px;
-  border-bottom: 1px solid var(--line-default);
-}
-.room--directory .room__title {
-  font-size: var(--type-title-size);
-  font-weight: var(--type-title-weight);
-  line-height: var(--type-title-line);
-  letter-spacing: var(--type-title-tracking);
+  min-height: 64px;
+  padding-block: 10px;
 }
 .contacts__count,
 .contact-tabs__count,
-.contacts__views a span {
-  color: var(--text-muted);
+:where(.contacts__views a) span {
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-weight: var(--type-body-weight);
+  font-weight: 550;
+  font-size: max(11px, 0.8em);
+  line-height: var(--type-label-line);
+  background: var(--bg-subtle);
+  padding: 1px var(--space-1_5);
+  border-radius: var(--radius-xs);
+}
+.contacts__count {
+  color: var(--accent-text);
+  background: var(--accent-soft);
+  padding: 2px var(--space-2);
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-line);
 }
 .contacts__views,
 .room--record .section-links {
   display: flex;
   flex-wrap: nowrap;
-  gap: var(--space-5);
+  gap: 6px;
   overflow-x: auto;
+  scroll-padding-inline: var(--gutter);
   scrollbar-width: thin;
   list-style: none;
-  padding: 0 var(--gutter);
+  padding: 0 var(--gutter) 6px;
   margin: 0;
   border: 0;
-  border-bottom: 1px solid var(--line-default);
+  border-bottom: 1px solid var(--line-strong);
 }
 .contacts__views a,
 .section-links .contact-tab {
   display: inline-flex;
   flex: none;
   align-items: center;
-  gap: 7px;
-  min-height: 39px;
-  padding: 0 2px;
-  color: var(--text-secondary);
+  gap: 9px;
+  min-height: 42px;
+  padding: 8px 14px;
+  color: var(--text-muted);
   font: inherit;
+  font-weight: 580;
+  border-radius: var(--radius-sm);
   text-decoration: none;
   white-space: nowrap;
   cursor: pointer;
   background: none;
   border: 0;
-  border-bottom: 2px solid transparent;
 }
-.contacts__views a:hover,
+:where(.contacts__views) a:hover,
 .section-links .contact-tab:hover {
   color: var(--text-primary);
+  background: var(--bg-subtle);
 }
 .contacts__views a[aria-current],
 .section-links .contact-tab[aria-selected="true"] {
-  border-bottom-color: var(--accent-default);
+  background: var(--bg-active);
+  box-shadow: inset 0 -3px var(--desk-mark);
   color: var(--text-primary);
-  font-weight: var(--type-body-strong-weight);
 }
-.contacts__views a:focus-visible,
+:where(.contacts__views a)[aria-current] span,
+:where(.section-links .contact-tab)[aria-selected="true"] span {
+  color: var(--desk-mark);
+  background: var(--bg-surface);
+}
+:where(.contacts__views) a:focus-visible,
 .section-links .contact-tab:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: -2px;
-}
-.contacts__views a span,
-.contact-tabs__count {
-  font-size: var(--type-small-size);
+  outline: 3px solid var(--focus-ring);
+  outline-offset: -3px;
 }
 .contacts__filters {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  min-height: 52px;
+  min-height: 60px;
   gap: var(--space-2);
-  padding: 10px var(--gutter);
+  padding: 9px var(--gutter);
   position: relative;
 }
 .contacts__search {
   position: relative;
-  flex: 0 1 300px;
+  flex: 0 1 340px;
   min-width: 0;
 }
 .contacts__search .field {
@@ -181,7 +150,7 @@
   right: 10px;
   pointer-events: none;
 }
-.contacts__search:focus-within .keys {
+:where(.contacts__search):focus-within .keys {
   display: none;
 }
 .contacts__chip,
@@ -189,8 +158,8 @@
 .contacts__sort {
   display: inline-flex;
   align-items: center;
-  min-height: 26px;
-  gap: 6px;
+  min-height: 32px;
+  gap: var(--space-1_5);
   border-radius: var(--radius-sm);
   font-size: var(--type-small-size);
   text-decoration: none;
@@ -216,9 +185,9 @@
   text-decoration: underline;
 }
 .contacts__toggle {
-  border-style: dashed;
-  font-weight: var(--type-body-weight);
-  padding: 2px 8px;
+  min-height: var(--control-height);
+  padding: var(--space-1) var(--space-3);
+  color: var(--text-primary);
 }
 .contacts__sort {
   margin-left: auto;
@@ -228,9 +197,13 @@
   margin-right: 10px;
   font-weight: var(--type-body-weight);
 }
+:where(.contacts__sort)[data-descending] .icon {
+  transform: rotate(180deg);
+}
 .contacts__sort:hover,
 .contacts__toggle[aria-expanded="true"] {
-  background: var(--bg-subtle);
+  color: var(--accent-text);
+  background: var(--accent-soft);
 }
 .contacts__options:not([hidden]) {
   display: grid;
@@ -242,11 +215,11 @@
   max-height: min(460px, 60dvh);
   overflow-y: auto;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  padding: var(--space-4);
-  gap: var(--space-3);
+  padding: var(--space-5);
+  gap: var(--space-4);
   background: var(--bg-raised);
   border: 1px solid var(--line-default);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
   box-shadow: var(--shadow-popover);
 }
 .contacts__options .field {
@@ -279,7 +252,9 @@
   position: sticky;
   top: 0;
   z-index: 2;
-  background: var(--bg-subtle);
+  background: var(--bg-chrome);
+  border-top: 1px solid var(--line-default);
+  font-family: var(--font-mono);
   text-transform: uppercase;
   color: var(--text-secondary);
   letter-spacing: var(--type-label-tracking);
@@ -300,7 +275,7 @@
   gap: 3px;
   align-items: center;
 }
-.contacts-table__grid [aria-sort="descending"] .icon {
+:where(.contacts-table__grid) [aria-sort="descending"] .icon {
   transform: rotate(180deg);
 }
 .contacts-table__grid .list__item {
@@ -308,14 +283,19 @@
   padding: 0;
   height: 40px;
   border: none;
+  scroll-margin-block: 48px 80px;
 }
 .contacts-table__grid .list__item:focus-within,
+.contacts-table__grid .list__item[data-preview],
 .contacts-table__grid .list__item.is-selected {
   background: var(--bg-select);
 }
+.contacts-table__grid tr.is-selected > td:first-child {
+  box-shadow: inset 3px 0 var(--desk-mark);
+}
 .contacts-table__grid .list__item:has(.list__title:focus-visible) {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: -2px;
+  outline: 3px solid var(--focus-ring);
+  outline-offset: -3px;
 }
 /* The name focuses the whole row. Other controls keep their own focus ring. */
 @media (forced-colors: none) {
@@ -329,8 +309,8 @@
   gap: 10px;
 }
 .contacts-table__grid .avatar {
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
   font-size: var(--type-label-size);
 }
 .contacts-table__grid .contacts-table__check {
@@ -341,8 +321,9 @@
 .contacts-table__check input {
   vertical-align: middle;
   margin: 0;
-  width: 16px;
-  height: 16px;
+  width: 1.2em;
+  height: 1.2em;
+  font-size: var(--type-desk-size);
   cursor: pointer;
   accent-color: var(--accent-default);
 }
@@ -351,8 +332,8 @@
     appearance: none;
     display: inline-grid;
     place-items: center;
-    border: 1px solid var(--line-control);
-    border-radius: 4px;
+    border: 1.5px solid var(--line-control);
+    border-radius: min(5px, var(--radius-sm));
     background: var(--bg-surface);
   }
   .contacts-table__check input:is(:checked, :indeterminate) {
@@ -392,6 +373,30 @@
 .contacts-table__secondary {
   color: var(--text-secondary);
 }
+.contacts-table__channel {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1_5);
+  min-height: 28px;
+  color: inherit;
+  text-decoration: none;
+  vertical-align: middle;
+  max-width: 100%;
+}
+.contacts-table__channel span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.contacts-table__channel:is(:hover, :focus-visible) {
+  color: var(--accent-text);
+  text-decoration: underline;
+}
+.contacts-table__grid .list__title {
+  display: inline-block;
+  padding-block: var(--space-1);
+  font-weight: var(--weight-emphasis);
+}
 /* Leave room for complete column labels beside a narrow rail or on a tablet.
    The preview always exposes the full value of long addresses and names. */
 @media (min-width: 741px) and (max-width: 1180px) {
@@ -426,26 +431,30 @@
   line-height: var(--type-small-line);
   padding-block: 2px;
 }
-@media (hover: hover) {
+@media (hover: hover) and (min-width: 741px) {
   .contacts-table__grid tr:not(:hover, :focus-within) .directory__peek {
     opacity: 0;
   }
 }
+.contacts__selection {
+  display: flex;
+  flex-direction: column;
+}
+/* Reserve the bar's actual height after the last row, including when a
+   larger text setting makes it grow. Keep it close while the list scrolls. */
 .contacts__bulk {
-  position: fixed;
-  z-index: 4;
-  bottom: 64px;
-  left: calc(50% + var(--rail) / 2);
-  transform: translateX(-50%);
+  position: sticky;
+  z-index: 3;
+  bottom: var(--space-2);
+  align-self: center;
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 5px 8px;
-  box-shadow: var(--shadow-dialog);
+  gap: var(--space-1);
+  margin-block: var(--space-1);
+  padding: var(--space-0_5) var(--space-2);
+  box-shadow: var(--shadow-popover);
   background: var(--bg-raised);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-md);
-  white-space: nowrap;
+  border-radius: var(--radius-sm);
 }
 .contacts__bulk > span {
   display: flex;
@@ -463,8 +472,12 @@
   stroke-width: 3;
 }
 .contacts__bulk > .button {
-  gap: 8px;
+  gap: var(--space-2);
   color: var(--text-secondary);
+}
+.contacts__bulk > .button[aria-haspopup] {
+  background: var(--accent-soft);
+  color: var(--accent-text);
 }
 .contact-dialog {
   width: min(460px, 100vw - 32px);
@@ -477,7 +490,7 @@
   justify-content: space-between;
   margin-bottom: 12px;
 }
-.contact-dialog > header .button {
+.contact-dialog > :where(header) .button {
   padding: 0;
   width: 32px;
 }
@@ -490,7 +503,7 @@
   margin-top: auto;
   min-height: 44px;
   border-top: 1px solid var(--line-default);
-  background: var(--bg-surface);
+  background: var(--bg-chrome);
   font-size: var(--type-small-size);
   color: var(--text-secondary);
 }
@@ -499,7 +512,7 @@
   gap: 4px;
   align-items: center;
 }
-.contacts__footer > .keys span {
+:where(.contacts__footer) > .keys span {
   margin-inline: 2px 12px;
 }
 .contact-pager {
@@ -530,14 +543,10 @@
   place-items: center;
   width: 48px;
   height: 48px;
-  border-radius: var(--radius-full);
-  color: var(--text-secondary);
-  background: var(--bg-subtle);
-  margin-bottom: 8px;
-}
-.empty:has(.empty__create) .empty__mark {
-  background: var(--accent-soft);
+  border-radius: var(--radius-lg);
   color: var(--accent-text);
+  background: var(--accent-soft);
+  margin-bottom: 8px;
 }
 .empty .empty__create,
 .empty .empty__row {
@@ -546,7 +555,7 @@
   gap: 10px;
   max-width: 100%;
   border: 1px solid var(--line-default);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
   padding: 8px 12px;
   color: var(--text-primary);
   text-decoration: none;
@@ -587,6 +596,38 @@
 .room--directory #contacts-notice {
   margin: var(--space-2) var(--gutter);
 }
+.directory-loading {
+  padding: var(--space-6) var(--gutter);
+}
+.directory-loading p,
+.directory-loading span {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  color: var(--text-secondary);
+}
+.directory-loading span {
+  min-height: 44px;
+  border-top: 1px solid var(--line-default);
+}
+.directory-loading i {
+  height: 10px;
+  width: 20%;
+  background: var(--bg-subtle);
+  border-radius: var(--radius-sm);
+}
+.directory-loading i:first-child {
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-full);
+}
+.directory-loading i:nth-child(3) {
+  width: 10%;
+  margin-inline: var(--space-5);
+}
+.directory-loading span:nth-child(odd) i:last-child {
+  width: 28%;
+}
 .contacts__indexed {
   order: 1;
 }
@@ -598,193 +639,93 @@
     --rail: 0px;
     --gutter: var(--space-4);
   }
-  .shell:has(.room--directory, .room--record) {
-    & .shell__header {
-      padding: 6px var(--gutter, 16px);
-      border: none;
-      gap: 4px;
-    }
-    & .shell__brand {
-      padding-left: 0;
-    }
-    & .shell__search {
-      margin-left: auto;
-      flex: none;
-      border: none;
-      background: none;
-      min-width: 40px;
-      justify-content: center;
-      padding: 0;
-      color: var(--text-primary);
-    }
-    & .shell__search .icon {
-      width: 21px;
-      height: 21px;
-    }
-    & .shell__search span {
-      display: none;
-    }
-    & .shell__nav {
-      position: fixed;
-      z-index: 5;
-      inset: auto 0 0;
-      border-top: 1px solid var(--line-default);
-      background: var(--bg-chrome);
-      padding: 5px 8px calc(7px + env(safe-area-inset-bottom));
-    }
-    & .shell__menu .shell__link {
-      font-weight: var(--type-body-weight);
-      font-size: var(--type-small-size);
-    }
-    & .shell__menu .shell__link[aria-current] {
-      color: var(--accent-text);
-      background: transparent;
-    }
-    & .shell__menu li > .icon {
-      width: 21px;
-      height: 21px;
-    }
-    & .shell__content {
-      padding-bottom: calc(64px + env(safe-area-inset-bottom));
-    }
-    & .shell__exit button {
-      font-size: 0;
-      gap: 0;
-    }
-  }
-  html:has(.room--directory, .room--record) {
-    scroll-padding-bottom: 72px;
+  .shell__content:has(:is(.room--directory, .room--record)) {
+    padding-bottom: calc(72px + env(safe-area-inset-bottom));
   }
   .room--directory .room__body {
-    min-height: calc(100dvh - 116px);
+    min-height: calc(100dvh - 128px);
   }
   .contacts__bulk {
-    bottom: calc(78px + env(safe-area-inset-bottom));
+    bottom: calc(76px + env(safe-area-inset-bottom));
   }
 }
 @media (max-width: 740px) {
-  .room--directory .room__body {
-    flex-flow: row wrap;
-    align-content: flex-start;
-    column-gap: 8px;
-    position: relative;
-  }
   .room--directory .room__header {
-    width: 100%;
-    border: 0;
-    min-height: 48px;
+    min-height: 58px;
+    flex-wrap: nowrap;
+    padding-block: var(--space-2);
   }
   .room--directory .room__identity {
     flex: 1;
   }
   .room--directory .room__name {
-    align-items: baseline;
-    gap: 8px;
+    gap: var(--space-2);
   }
   .room--directory .room__title {
     font-size: var(--type-display-size);
     line-height: var(--type-display-line);
-    letter-spacing: var(--type-display-tracking);
   }
   .contacts__count {
     font-size: var(--type-small-size);
+    padding: 0 var(--space-1_5);
   }
-  .room--directory .room__header > .button {
-    position: fixed;
-    z-index: 3;
-    right: var(--gutter);
-    bottom: calc(76px + env(safe-area-inset-bottom));
-    width: 56px;
-    height: 56px;
-    border-radius: var(--radius-full);
-    box-shadow: var(--shadow-drag);
-    padding: 0;
+  :where(.room--directory) .room__header > .button {
+    min-height: 40px;
   }
-  .room--directory .room__header > .button .icon {
-    width: 24px;
-    height: 24px;
-  }
-  .room--directory .room__header > .button span,
-  .room--directory:has(.contacts__bulk) .room__header > .button {
-    display: none;
-  }
-  .room--directory :is(search, .contacts__filters) {
-    display: contents;
-  }
-  .contacts__search {
-    order: 0;
-    flex-basis: 100%;
-    margin: 0 var(--gutter) 14px;
-  }
+  :where(.room--directory .room__header) > .button .keys,
   .contacts__search .keys,
   .contacts__toggle .keys,
-  .room--directory .empty .keys,
-  .contacts__views a span,
+  :where(.room--directory) .empty .keys,
+  :where(.contacts__views a) span,
   .contacts__sort span {
     display: none;
   }
+  .contacts__views {
+    gap: var(--space-1);
+  }
+  .contacts__views a {
+    min-height: 42px;
+    padding-inline: 10px;
+    font-size: var(--type-small-size);
+  }
+  .contacts__filters {
+    padding: var(--space-3) var(--gutter) 0;
+  }
+  .contacts__search {
+    flex: 1 1 0;
+  }
   .contacts__search .field__input {
     min-height: 40px;
-    font-size: 16px;
-    background: var(--bg-subtle);
-    padding-right: 10px;
+    font-size: max(16px, var(--type-body-size));
+    padding-right: var(--space-2);
   }
   .contacts__search .field__input::placeholder {
     font-size: var(--type-body-size);
   }
-  .room--directory .room__body > nav {
-    order: 1;
-    max-width: calc(100% - var(--gutter) * 2);
-    margin-left: var(--gutter);
-  }
-  .contacts__views {
-    padding: 0;
-    gap: 6px;
-    border: none;
-  }
-  .contacts__views a,
   .contacts__toggle {
-    border: none;
-    min-height: 28px;
-    padding: 4px 8px;
-    background: var(--bg-subtle);
-    border-radius: var(--radius-sm);
-    font-size: var(--type-small-size);
-    line-height: var(--type-small-line);
-  }
-  .contacts__views a[aria-current] {
-    background: var(--accent-soft);
-    color: var(--accent-text);
-  }
-  .contacts__menu {
-    order: 2;
-  }
-  .contacts__toggle {
-    gap: 3px;
+    min-height: 40px;
+    padding-inline: var(--space-2);
   }
   .contacts__options:not([hidden]) {
-    top: 142px;
+    top: 56px;
     width: calc(100% - 2 * var(--gutter));
+    padding: var(--space-4);
+    gap: var(--space-3);
   }
   .contacts__options .field__input {
-    padding-inline: 6px;
+    padding-inline: var(--space-1_5);
     font-size: var(--type-body-size);
   }
   .contacts__chip {
-    order: 3;
-    margin-top: 8px;
-  }
-  .contacts__chip:first-of-type {
-    margin-left: var(--gutter);
+    order: 1;
+    max-width: calc(50% - var(--space-1));
   }
   .contacts__sort {
-    order: 4;
-    width: 100%;
-    margin: 10px var(--gutter) 0;
-    font-size: var(--type-label-size);
-    letter-spacing: var(--type-label-tracking);
-    text-transform: uppercase;
-    font-weight: var(--type-label-weight);
+    order: 2;
+    width: calc(100% - var(--space-12));
+    margin-right: auto;
+    margin-left: 0;
+    font-size: var(--type-small-size);
     padding: 0;
   }
   .room--directory #contacts-notice {
@@ -809,7 +750,10 @@
     position: static;
     border: 0;
     background: none;
-    height: 26px;
+    height: 32px;
+  }
+  .contacts-table__grid .contacts-table__channel {
+    display: none;
   }
   .contacts-table__grid th:not(.contacts-table__check),
   .contacts-table__secondary {
@@ -825,9 +769,9 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     align-content: center;
-    min-height: 64px;
+    min-height: 68px;
     height: auto;
-    padding: 9px var(--gutter);
+    padding: var(--space-2) var(--gutter);
     border-bottom: 1px solid var(--line-default);
     gap: 0 6px;
   }
@@ -858,8 +802,15 @@
     min-width: 0;
   }
   .contacts-table__grid .list__title {
+    padding: 0;
     font-size: var(--type-title-size);
     line-height: var(--type-title-line);
+  }
+  .contacts-table__grid tr.is-selected > td:first-child {
+    box-shadow: none;
+  }
+  .contacts-table__grid tr.is-selected {
+    box-shadow: inset 3px 0 var(--desk-mark);
   }
   .contacts-table__summary {
     display: block;
@@ -876,7 +827,8 @@
     grid-area: 1 / 2;
     align-self: end;
     text-align: right;
-    max-width: 9em;
+    max-width: min(9em, 28vw);
+    padding-top: 26px;
   }
   .contacts-table__grid .badge::before {
     display: none;
@@ -887,9 +839,9 @@
     justify-self: end;
   }
   .contacts-table__grid .directory__peek {
-    width: 30px;
-    min-height: 22px;
-    height: 22px;
+    width: 36px;
+    min-height: 26px;
+    height: 26px;
   }
   .contacts-table__grid .list__item .contacts-table__check {
     position: absolute;
@@ -906,7 +858,7 @@
   .contacts-table__grid td.contacts-table__check input {
     width: 36px;
     height: 36px;
-    border-radius: 50%;
+    border-radius: var(--radius-sm);
     opacity: 0;
   }
   .contacts__selection:has(.contacts__bulk) td.contacts-table__check input,
@@ -914,9 +866,24 @@
     opacity: 1;
   }
   .contacts__bulk {
-    max-width: calc(100% - 16px);
+    /* Keep touch actions clear of the tab bar and out of the list. */
+    order: -1;
+    /* A scaled line can leave the sticky layer half a pixel above the
+       viewport. Keep its top border fully visible and fill the seam. */
+    top: 1px;
+    bottom: auto;
+    align-self: stretch;
+    justify-content: center;
+    padding-block: var(--space-1);
+    margin-bottom: 0;
+    border-block: 1px solid var(--line-default);
+    border-radius: 0;
+    box-shadow: 0 -1px 0 var(--bg-raised);
     font-size: var(--type-small-size);
     gap: 0;
+  }
+  .contacts__selection:has(.contacts__bulk) .list__item {
+    scroll-margin-top: 80px;
   }
   .contacts__bulk > .button {
     padding-inline: 8px;
@@ -931,7 +898,7 @@
   .contacts__footer {
     order: 8;
     width: 100%;
-    margin-bottom: 64px;
+    margin-bottom: var(--space-2);
   }
   .contacts__footer .contact-pager .button {
     width: 38px;
@@ -946,17 +913,20 @@
   }
 }
 @media (max-width: 380px) {
-  .contacts__views a,
-  .contacts__toggle {
-    padding-inline: 5px;
+  .contacts__views a {
+    padding-inline: var(--space-2);
   }
-  .contacts__views {
-    gap: 4px;
+  .room--directory .room__header > .button {
+    min-width: 40px;
+  }
+  .room--directory .room__header > .button span,
+  .contacts__toggle .icon {
+    display: none;
   }
 }
 @media (forced-colors: active) {
   .contacts-table__grid .list__item:has(:focus-visible),
-  .contacts__views a:focus-visible,
+  :where(.contacts__views) a:focus-visible,
   .section-links .contact-tab:focus-visible {
     outline-color: Highlight;
   }

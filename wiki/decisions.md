@@ -768,3 +768,13 @@ The line discount runs first in all three modes. For VAT-inclusive prices, round
 - `after_tax` applies the document percentage once to the gross total. [Quote totals](../packages/core/src/quotes.ts) subtract the rounded amount due from the gross total to find the discount. Each VAT rate gets a share proportional to its gross amount. Allocate whole cents first, then give spare cents to the largest fractional remainders, breaking ties in favour of the lower rate. Recalculate net and VAT from each rate’s discounted gross. This preserves the exact amount due regardless of line order.
 
 Migration 0044 changes the [function grants](../packages/core/src/grants.ts) for `weft_business`. The role can call the new versions of `quote_create` and `quote_line_add`, which accept discounts and, for lines, a tax category. The old entry points become internal so writes cannot bypass the new checks and receipts. The role also gains `quote_document_for`, `quote_rule` and `quote_rule_change`. `quote_document_for` reads lines and amounts in one statement so totals still match the displayed lines during concurrent removals. The old app would reject the new grants on connection, so stop it before migrating.
+
+## S37 quote numbering
+
+**2026-12-15.** [Migration 0045](../packages/core/migrations/0045_quote_numbering.sql) gives a quote its number when it is created, in the same transaction. A failed creation rolls the number back, so the series stays gap-free. Numbering at a later step, such as sending, would leave drafts that are never sent without a number.
+
+Allocation locks the counter row of the company, series and year with a row lock in the creating transaction. Concurrent sessions wait for each other and get consecutive numbers. The year is the creation year in the company's time zone.
+
+The database defines the document key once, in `weft.document_key()`: NFKC, no Unicode whitespace, U+0130 written as i with a combining dot, then lowercase. [Core](../packages/core/src/numbering.ts) calls it instead of copying it, because JavaScript and PostgreSQL lowercase U+0130 differently. `weft.document_numbers` reserves each displayed number by that key per company, so one number identifies one document across both series and every format.
+
+All revisions of a quote share the reservation of its first revision. Revisions are linked by `revision_of` and `lineage`, never by their printed number.

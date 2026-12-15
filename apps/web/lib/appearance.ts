@@ -7,10 +7,15 @@
 import type { Appearance, AppearanceMode } from "@weft/core";
 import {
   type CompanyTheme,
+  color,
   companyTheme,
+  type Mode,
+  mix,
   ThemeInputError,
   type ThemeProblem,
   themeVariables,
+  WORKSPACE,
+  workspaceTokens,
 } from "@weft/theme";
 import { SETTINGS_PATH } from "./access";
 
@@ -24,6 +29,38 @@ export const PREFERENCES_ANCHOR = "settings-preferences";
  * The choice is read again at each change, so a later choice of the person wins.
  */
 export const MODE_SCRIPT = `(function(){var d=document.documentElement,m=window.matchMedia("(prefers-color-scheme: dark)");function s(){if(d.getAttribute("data-mode-choice")==="system"){d.setAttribute("data-mode",m.matches?"dark":"light")}}s();m.addEventListener("change",s)})();`;
+
+/** The paper, tint and selected tab belong to the same theme as the desk.
+ * Keep names in ink. Only the glyph and stripe use the company mark. */
+export function navigationTokens(theme: CompanyTheme, mode: Mode) {
+  const tokens = workspaceTokens(theme);
+  const read = (key: string) => color(key, mode, tokens);
+  const mark = read("accent/text");
+  const tint = (name: string, weight: number) =>
+    tokens === WORKSPACE ? read(name) : mix(read(name), mark, weight);
+  return {
+    "--nav-ink": tint("bg/chrome", 0.035),
+    "--nav-hover": tint("bg/subtle", 0.06),
+    "--nav-active": read("bg/active"),
+    "--nav-edge": tint("line/strong", 0.09),
+    "--nav-key": read("text/muted"),
+    "--nav-text": read("text/primary"),
+    "--nav-mark": mark,
+    "--nav-bright": read("text/primary"),
+  };
+}
+
+/** Let the local colour scheme choose at paint time, even without JavaScript.
+ * The editor's preview can use a different mode from the surrounding page. */
+export function appearanceVariables(theme: CompanyTheme): Record<string, string> {
+  const vars = themeVariables(theme);
+  const light = navigationTokens(theme, "light");
+  const dark = navigationTokens(theme, "dark");
+  for (const key of Object.keys(light) as (keyof typeof light)[]) {
+    vars[key] = `light-dark(${light[key]}, ${dark[key]})`;
+  }
+  return vars;
+}
 
 /** The attributes of the root element of every page for an appearance. */
 export function rootAttributes(appearance: Appearance): {
@@ -39,7 +76,7 @@ export function rootAttributes(appearance: Appearance): {
     "data-mode-choice": appearance.mode,
     "data-theme": "company",
     "data-shortcuts": appearance.singleKey ? "on" : "off",
-    style: themeVariables(appearance.theme),
+    style: appearanceVariables(appearance.theme),
   };
 }
 

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { bundlesOffer, readBundles } from "@weft/core";
 import type { Metadata } from "next";
 import { requestLocale, requestTranslator } from "../../../i18n/request";
 import type { MessageKey } from "../../../i18n/translate";
@@ -60,7 +61,7 @@ export default async function DealsPage({
   if (board === null) {
     return (
       <Room
-        variant="editor"
+        variant="sales"
         title={t("deals.title")}
         intro={t("deals.intro")}
         before={
@@ -79,7 +80,7 @@ export default async function DealsPage({
   if (ready && !board.canRead) {
     return (
       <Room
-        variant="editor"
+        variant="sales"
         title={t("deals.title")}
         intro={t("deals.intro")}
         before={
@@ -96,6 +97,13 @@ export default async function DealsPage({
     );
   }
   const { deals, stages, canManage, canCreate } = board;
+  // With no contact selected the board has no create form. Show the route
+  // to a contact only to a person who can create a deal in some scope.
+  const suggestContact =
+    ready &&
+    filter === "" &&
+    bundlesOffer(await readBundles(pool, companyId, person), "deal", "create", ["title"]);
+  const contact = deals.find((deal) => deal.contactId === filter);
   const history =
     ready && currentId !== undefined && !stageFocus
       ? await historyFor(person, "deal", currentId, undefined)
@@ -111,8 +119,16 @@ export default async function DealsPage({
   const bad = code === "invalid" || code === "denied" || code === "unavailable";
   return (
     <Room
-      variant="editor"
+      variant="sales"
       title={t("deals.title")}
+      titleAside={
+        contact ? (
+          <a className="deal-contact" href={`/contacts/${contact.contactId}#deals`}>
+            <Icon name="person" size={14} />
+            {contact.contactName}
+          </a>
+        ) : null
+      }
       intro={t("deals.intro")}
       before={
         <a className="back" href="/vendite">
@@ -126,20 +142,43 @@ export default async function DealsPage({
           {t(key)}
         </p>
       ) : null}
-      <nav aria-label={t("deals.title")}>
-        <ul className="contacts__views">
-          <li>
-            <a href={boardHref} aria-current={view === "board" ? "page" : undefined}>
-              {t("deals.board")}
-            </a>
-          </li>
-          <li>
-            <a href={listHref} aria-current={view === "list" ? "page" : undefined}>
-              {t("deals.list")}
-            </a>
-          </li>
-        </ul>
-      </nav>
+      <div className="deal-tools">
+        <nav aria-label={t("deals.title")}>
+          <ul className="contacts__views">
+            <li>
+              <a href={boardHref} aria-current={view === "board" ? "page" : undefined}>
+                <Icon name="board" />
+                {t("deals.board")}
+              </a>
+            </li>
+            <li>
+              <a href={listHref} aria-current={view === "list" ? "page" : undefined}>
+                <Icon name="fields" />
+                {t("deals.list")}
+              </a>
+            </li>
+          </ul>
+        </nav>
+        {deals.some((deal) => deal.canMove) ? (
+          <div className="deal-hints">
+            {view === "board" ? (
+              <span>
+                <Icon name="grip" size={16} />
+                {t("deals.drag")}
+              </span>
+            ) : null}
+            <span className="keys">
+              <kbd>J</kbd>
+              <kbd>K</kbd>
+              {t("deals.choose")}
+            </span>
+            <span className="keys">
+              <kbd>M</kbd>
+              {t("deals.change")}
+            </span>
+          </div>
+        ) : null}
+      </div>
       {deals.length === 0 ? <p className="room__text">{t("deals.empty")}</p> : null}
       <DealViews
         t={t}
@@ -149,10 +188,24 @@ export default async function DealsPage({
         view={view}
         filter={filter}
         currentId={currentId}
+        moved={code === "moved" || code === "won"}
       />
-      {filter === "" ? <p className="deal-footnote">{t("deals.addFromContact")}</p> : null}
+      {suggestContact ? (
+        <p className="deal-footnote">
+          <Icon name="info" size={15} />
+          {t("deals.addFromContact")}
+          <a href="/contacts">
+            {t("nav.contacts")}
+            <Icon name="arrow-right" size={14} />
+          </a>
+        </p>
+      ) : null}
       {filter !== "" && canCreate ? (
-        <form className="form" action={createDealAction} data-quick-submit="">
+        <form
+          className="form form--inline deal-create"
+          action={createDealAction}
+          data-quick-submit=""
+        >
           <input type="hidden" name="from" value="board" />
           <input type="hidden" name="view" value={view} />
           <input type="hidden" name="filter" value={filter} />

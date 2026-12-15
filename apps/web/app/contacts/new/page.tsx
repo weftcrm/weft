@@ -78,77 +78,93 @@ export default async function NewContactPage({
             }}
           >
             <FormError text={errorText} />
-            <Select
-              name="kind"
-              label={t("contacts.field.kind")}
-              defaultValue="person"
-              options={CONTACT_KINDS.map((kind) => ({
-                value: kind,
-                label: t(`contacts.kind.${kind}`),
-              }))}
-            />
-            <Input
-              name="name"
-              focusCommand={command("name", t("contacts.new.focus"), "N", CONTACT_CREATED_REF)}
-              label={t("contacts.field.name")}
-              hint={t("contacts.new.name.hint")}
-              autoComplete="off"
-              maxLength={CONTACT_LIMITS.name}
-            />
-            <Select
-              name="site"
-              label={t("contacts.field.site")}
-              hint={t("contacts.new.site.hint")}
-              options={offer.sites.map((site) => ({ value: site.id, label: site.name }))}
-            />
-            {offer.fields.has("source") ? (
+            <fieldset>
+              <legend>
+                <Icon name="person" />
+                {t("contacts.new.identity")}
+              </legend>
               <Select
-                name="source"
-                label={t("contacts.field.source")}
-                required={false}
-                defaultValue=""
-                options={[
-                  { value: "", label: t("contacts.new.source.none") },
-                  ...CONTACT_SOURCES.map((source) => ({
-                    value: source,
-                    label: t(`contacts.source.${source}`),
-                  })),
-                ]}
+                name="kind"
+                label={t("contacts.field.kind")}
+                defaultValue="person"
+                options={CONTACT_KINDS.map((kind) => ({
+                  value: kind,
+                  label: t(`contacts.kind.${kind}`),
+                }))}
               />
-            ) : null}
-            {offer.fields.has("email") ? (
-              // Plain text: a browser's email field refuses or rewrites an
-              // accented domain on its own; the server converts it to ASCII.
               <Input
-                name="email"
-                label={t("contacts.field.email")}
-                hint={optional}
-                type="text"
-                inputMode="email"
+                name="name"
+                focusCommand={command("name", t("contacts.new.focus"), "N", CONTACT_CREATED_REF)}
+                label={t("contacts.field.name")}
+                hint={t("contacts.new.name.hint")}
                 autoComplete="off"
-                required={false}
+                maxLength={CONTACT_LIMITS.name}
               />
-            ) : null}
-            {offer.fields.has("phone") ? (
-              <Input
-                name="phone"
-                label={t("contacts.field.phone")}
-                hint={optional}
-                type="tel"
-                autoComplete="off"
-                maxLength={CONTACT_LIMITS.phone}
-                required={false}
+              <Select
+                name="site"
+                label={t("contacts.field.site")}
+                hint={t("contacts.new.site.hint")}
+                options={offer.sites.map((site) => ({ value: site.id, label: site.name }))}
               />
-            ) : null}
-            {offer.fields.has("address") ? (
-              <Input
-                name="address"
-                label={t("contacts.field.address")}
-                hint={optional}
-                autoComplete="off"
-                maxLength={CONTACT_LIMITS.address}
-                required={false}
-              />
+              {offer.fields.has("source") ? (
+                <Select
+                  name="source"
+                  label={t("contacts.field.source")}
+                  required={false}
+                  defaultValue=""
+                  options={[
+                    { value: "", label: t("contacts.new.source.none") },
+                    ...CONTACT_SOURCES.map((source) => ({
+                      value: source,
+                      label: t(`contacts.source.${source}`),
+                    })),
+                  ]}
+                />
+              ) : null}
+            </fieldset>
+            {offer.fields.has("email") ||
+            offer.fields.has("phone") ||
+            offer.fields.has("address") ? (
+              <fieldset>
+                <legend>
+                  <Icon name="phone" />
+                  {t("contacts.new.channels")}
+                </legend>
+                {offer.fields.has("email") ? (
+                  // Plain text: a browser's email field refuses or rewrites an
+                  // accented domain on its own; the server converts it to ASCII.
+                  <Input
+                    name="email"
+                    label={t("contacts.field.email")}
+                    hint={optional}
+                    type="text"
+                    inputMode="email"
+                    autoComplete="off"
+                    required={false}
+                  />
+                ) : null}
+                {offer.fields.has("phone") ? (
+                  <Input
+                    name="phone"
+                    label={t("contacts.field.phone")}
+                    hint={optional}
+                    type="tel"
+                    autoComplete="off"
+                    maxLength={CONTACT_LIMITS.phone}
+                    required={false}
+                  />
+                ) : null}
+                {offer.fields.has("address") ? (
+                  <Input
+                    name="address"
+                    label={t("contacts.field.address")}
+                    hint={optional}
+                    autoComplete="off"
+                    maxLength={CONTACT_LIMITS.address}
+                    required={false}
+                  />
+                ) : null}
+              </fieldset>
             ) : null}
           </NewContactForm>
         </section>

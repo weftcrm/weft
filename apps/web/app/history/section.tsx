@@ -2,6 +2,7 @@
 import type { HistoryKind, RecordHistory } from "@weft/core";
 import type { Translate } from "../../i18n/translate";
 import { errorKey } from "../../lib/forms";
+import { Icon } from "../../ui/icon";
 import { Submit } from "../../ui/submit";
 import { undoHistoryAction } from "./actions";
 import { historyActionLabel } from "./labels";
@@ -38,6 +39,7 @@ export function HistorySection({
       aria-labelledby="history-heading"
     >
       <h2 className="room__heading" id="history-heading">
+        <Icon name="history" size={19} />
         {t("history.heading")}
       </h2>
       {result ? (

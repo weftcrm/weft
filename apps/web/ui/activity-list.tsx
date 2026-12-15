@@ -9,12 +9,14 @@ export function ActivityList({
   t,
   locale,
   agenda = false,
+  sharedZoneId,
   controls,
 }: {
   rows: readonly Activity[];
   t: Translate;
   locale: string;
   agenda?: boolean;
+  sharedZoneId?: string | undefined;
   controls?: (entry: Activity) => ReactNode;
 }) {
   if (rows.length === 0) return <p className="list list--empty">{t("agenda.empty")}</p>;
@@ -29,6 +31,7 @@ export function ActivityList({
   return (
     <ul
       className={agenda ? "timeline timeline--day" : "timeline"}
+      aria-describedby={sharedZoneId}
       data-rows=""
       data-testid={agenda ? "agenda-entries" : "contact-activities"}
     >
@@ -40,9 +43,7 @@ export function ActivityList({
           </time>
           <span className="timeline__mark">
             <Icon
-              name={
-                entry.kind === "task" ? "check-circle" : entry.kind === "call" ? "phone" : "meeting"
-              }
+              name={entry.kind === "task" ? "tickbox" : entry.kind === "call" ? "phone" : "meeting"}
               size={16}
             />
           </span>
@@ -58,8 +59,8 @@ export function ActivityList({
                   {entry.assigneeName ?? t("contacts.hidden")}
                 </span>
               ) : null}
-              <span>{t(`activities.kind.${entry.kind}`)}</span>
-              <span>{entry.timeZone}</span>
+              <span className="timeline__kind">{t(`activities.kind.${entry.kind}`)}</span>
+              {sharedZoneId ? null : <span>{entry.timeZone}</span>}
               {entry.completed ? (
                 <span className="badge badge--green">{t("activities.completed")}</span>
               ) : null}

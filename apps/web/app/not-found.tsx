@@ -7,7 +7,15 @@ import { Room } from "../ui/room";
 export default async function NotFound() {
   const t = await requestTranslator();
   return (
-    <Room title={t("missing.title")} intro={t("missing.hint")}>
+    <Room
+      title={t("missing.title")}
+      intro={t("missing.hint")}
+      leading={
+        <span className="empty__mark">
+          <Icon name="search" size={22} />
+        </span>
+      }
+    >
       <a href="/" className="button button--primary">
         <Icon name="arrow-left" size={16} />
         {t("nav.home")}
