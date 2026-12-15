@@ -61,4 +61,8 @@ Each lesson comes from a gap that review or testing found. The fixes are on `mai
 
 - **Compare text with one definition.** Core and PostgreSQL lowercased U+0130 (dotted capital I) differently, so a prefix could pass one check and fail the other. [Core](../packages/core/src/numbering.ts) now asks `weft.document_key()` for every key, and [numbering tests](../packages/core/test/db/numbering.db.test.ts) compare both over tricky code points.
 
+## Quote print
+
+- **Read the stored object back before recording the fact.** A quote print is reserved and the bytes are stored, and `core.quote.printed` runs only after the stored object matches the rendered digest and size. A missing or damaged object, or a read that throws, releases the reservation and records no fact. [`quote-print.ts`](../packages/core/src/quote-print.ts) does that check, and [print.db.test.ts](../packages/core/test/db/print.db.test.ts) covers a missing object, a damaged one and a read that throws.
+
 The reasoning behind the rules is in [Decisions](./decisions.md).
