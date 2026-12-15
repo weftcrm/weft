@@ -359,12 +359,51 @@ describe("characters the print fonts cannot draw", () => {
     ).rejects.toMatchObject({ fields: ["terms", "line"], characters: ["黄", "😀"] });
   });
 
-  it("never print two different names or terms as the same PDF", async () => {
+  it("are refused in the frozen tax notes and the template's wording, in the print language only", async () => {
+    const { template, fonts, sample } = await setup();
+    if (!sample.money) throw new Error("the sample has money");
+    // A note admitted with a character only in its Italian text.
+    const noted: PrintInput = {
+      ...sample,
+      money: {
+        ...sample.money,
+        legalNotes: [{ en: "Important end", it: "Importante 李 fine" }],
+      },
+    };
+    await expect(
+      renderQuotePdf(template, fonts, { ...noted, language: "it" }),
+    ).rejects.toMatchObject({ fields: ["notes"], characters: ["李"] });
+    const english = await printed(template, fonts, { ...noted, language: "en" });
+    expect(textOf(english.doc)).toContain("Important end");
+    // The regime's frozen name is printed too.
+    await expect(
+      renderQuotePdf(template, fonts, { ...sample, money: { ...sample.money, regime: "黄" } }),
+    ).rejects.toMatchObject({ fields: ["notes"], characters: ["黄"] });
+    // A label of the Italian wording only.
+    const worded: PrintTemplate = {
+      ...template,
+      labels: { ...template.labels, it: { ...template.labels.it, total_gross: "Totale 黄" } },
+    };
+    await expect(
+      renderQuotePdf(worded, fonts, { ...sample, language: "it" }),
+    ).rejects.toMatchObject({ fields: ["labels"], characters: ["黄"] });
+    const fine = await printed(worded, fonts, { ...sample, language: "en" });
+    expect(textOf(fine.doc)).toContain(template.labels.en.total_gross);
+  });
+
+  it("never print two different contact names, company names or terms as the same PDF", async () => {
     const { template, fonts, sample } = await setup();
     const anna = await printed(template, fonts, { ...sample, contact: "Anna Bianchi" });
     const anne = await printed(template, fonts, { ...sample, contact: "Anne Bianchi" });
     expect(sha(anna.bytes)).not.toBe(sha(anne.bytes));
     expect(textOf(anne.doc)).toContain("Anne Bianchi");
+    const before = await printed(template, fonts, sample);
+    const renamed = await printed(template, fonts, {
+      ...sample,
+      company: { ...sample.company, name: "Bottega Esempia" },
+    });
+    expect(sha(renamed.bytes)).not.toBe(sha(before.bytes));
+    expect(textOf(renamed.doc)).toContain("Bottega Esempia");
     const one = await printed(template, fonts, { ...sample, terms: "Consegna in 4 settimane." });
     const two = await printed(template, fonts, { ...sample, terms: "Consegna in 5 settimane." });
     expect(sha(one.bytes)).not.toBe(sha(two.bytes));

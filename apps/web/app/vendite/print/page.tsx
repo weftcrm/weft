@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {
-  loadPrintFonts,
   PRINT_DETAILS_MAX,
   PRINT_TERMS_MAX,
   type PrintSettings,
-  printCoverage,
   quoteWritesOpen,
   readPrintSettings,
 } from "@weft/core";
@@ -14,16 +12,19 @@ import type { MessageKey } from "../../../i18n/translate";
 import { instanceCompanyId } from "../../../lib/company";
 import { businessPool } from "../../../lib/database";
 import { Icon } from "../../../ui/icon";
-import { TextArea } from "../../../ui/input";
 import { Room } from "../../../ui/room";
-import { Submit } from "../../../ui/submit";
 import { viewer } from "../../contacts/read";
-import { changePrintSettingsAction } from "./actions";
+import type { PrintSettingsProblemCode } from "./actions";
+import { PrintSettingsForm } from "./form";
 
 export const dynamic = "force-dynamic";
 
-const CODES = [
-  "saved",
+/** The one notice the address carries: a refusal stays in the form's state. */
+const CODES = ["saved"] as const;
+
+type Code = (typeof CODES)[number];
+
+const PROBLEMS: readonly PrintSettingsProblemCode[] = [
   "sales_off",
   "denied",
   "unavailable",
@@ -31,9 +32,7 @@ const CODES = [
   "details",
   "terms_font",
   "details_font",
-] as const;
-
-type Code = (typeof CODES)[number];
+];
 
 function one(value: string | string[] | undefined): string | undefined {
   return Array.isArray(value) ? value[0] : value;
@@ -85,14 +84,12 @@ export default async function PrintSettingsPage({
     );
   }
   const key: MessageKey | undefined = code ? `printSettings.notice.${code}` : undefined;
-  // Only characters the PDF font cannot print are shown back, whatever the
-  // address holds: the refused box itself is not kept.
-  const characters =
-    code === "terms_font" || code === "details_font"
-      ? printCoverage(await loadPrintFonts())(one(query?.chars) ?? "")
-          .slice(0, 20)
-          .join(" ")
-      : "";
+  const problems = Object.fromEntries(
+    PROBLEMS.map((problem) => [
+      problem,
+      t(`printSettings.notice.${problem}`, { characters: "{characters}" }),
+    ]),
+  ) as Record<PrintSettingsProblemCode, string>;
   return (
     <Room
       variant="editor"
@@ -101,8 +98,8 @@ export default async function PrintSettingsPage({
       before={back}
     >
       {key ? (
-        <p className={code === "saved" ? "form__notice" : "form__error"} role="status">
-          {t(key, { characters })}
+        <p className="form__notice" role="status">
+          {t(key)}
         </p>
       ) : null}
       {writable ? null : (
@@ -110,30 +107,20 @@ export default async function PrintSettingsPage({
           {t("quotes.readOnly")}
         </p>
       )}
-      <form className="form" action={changePrintSettingsAction}>
-        <TextArea
-          name="companyDetails"
-          label={t("printSettings.details")}
-          hint={t("printSettings.details.hint")}
-          maxLength={PRINT_DETAILS_MAX}
-          defaultValue={saved.companyDetails}
-          required={false}
-          disabled={!writable}
-          rows={4}
-        />
-        <TextArea
-          name="terms"
-          label={t("printSettings.terms")}
-          hint={t("printSettings.terms.hint")}
-          maxLength={PRINT_TERMS_MAX}
-          defaultValue={saved.terms}
-          required={false}
-          disabled={!writable}
-          rows={8}
-        />
-        <p className="room__text">{t("printSettings.reprint")}</p>
-        {writable ? <Submit label={t("printSettings.save")} primary /> : null}
-      </form>
+      <PrintSettingsForm
+        texts={{
+          details: t("printSettings.details"),
+          detailsHint: t("printSettings.details.hint"),
+          terms: t("printSettings.terms"),
+          termsHint: t("printSettings.terms.hint"),
+          reprint: t("printSettings.reprint"),
+          save: t("printSettings.save"),
+          problems,
+        }}
+        saved={{ terms: saved.terms, companyDetails: saved.companyDetails }}
+        limits={{ terms: PRINT_TERMS_MAX, details: PRINT_DETAILS_MAX }}
+        writable={writable}
+      />
     </Room>
   );
 }

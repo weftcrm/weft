@@ -1193,9 +1193,11 @@
   "printSettings.notice.details_font": "I dati dell'azienda non sono stati salvati: il carattere del PDF non può stampare questi caratteri: {characters}. Sostituiscili e salva di nuovo.",
   "quotes.print.heading": "PDF",
   "quotes.print.button": "Stampa PDF",
-  "quotes.print.hint": "Il PDF è stampato nella lingua di questa pagina. Stampare di nuovo la stessa revisione dà lo stesso file.",
+  "quotes.print.hint": "Il PDF è stampato nella lingua di questa pagina. Stampare di nuovo dà lo stesso file quando nulla di ciò che mostra è cambiato: la revisione, i nomi del contatto e dell'azienda, le impostazioni di stampa e il modello.",
   "quotes.print.empty": "Non ancora stampato.",
   "quotes.print.download": "Scarica",
+  "quotes.print.downloadCurrent": "Scarica questa stampa",
+  "quotes.print.current": "Appena stampato:",
   "quotes.print.item": "Stampato {date} · {language} · {size}",
   "quotes.print.language.en": "Inglese",
   "quotes.print.language.it": "Italiano",
@@ -1208,5 +1210,7 @@
   "quotes.print.field.title": "il titolo del preventivo",
   "quotes.print.field.number": "il numero del preventivo",
   "quotes.print.field.line": "una riga",
+  "quotes.print.field.notes": "le note fiscali del preventivo",
+  "quotes.print.field.labels": "il testo del modello di stampa",
   "history.action.quotePrinted": "PDF stampato"
 }

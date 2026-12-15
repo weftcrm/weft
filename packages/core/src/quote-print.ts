@@ -6,10 +6,12 @@
 // input (the revision's number, date, title, lines and money snapshot, the
 // contact's and the company's names as they are now, both boxes, the
 // language) with the same template version gives the same bytes, so the
-// same hash and the same print row. A renamed contact or company, a changed
-// box or a new template version gives a new print; earlier prints keep
+// same hash and the same print row. A change of what the PDF shows (a
+// renamed contact or company, other text in a box) or a new template
+// version gives a new print; a change it does not show (spaces at the start
+// of a box, say, which the PDF leaves out) does not. Earlier prints keep
 // their bytes. A print counts once its bytes are stored: the row is reserved,
-// the bytes written, then the audited action publishes it.
+// the bytes written and checked, then the audited action publishes it.
 //
 // Sale terms and the company details are two boxes of the Sales settings,
 // empty until the company fills them: no legal text is written for it.
@@ -338,7 +340,7 @@ export async function printQuote(
   const [template, fonts] = await Promise.all([loadPrintTemplate(), loadPrintFonts()]);
   // A character the fonts cannot draw is refused: it would print as nothing.
   const input = printInputOf(source, lang);
-  assertPrintable(printCoverage(fonts), input);
+  assertPrintable(printCoverage(fonts), template, input);
   const { bytes } = await renderQuotePdf(template, fonts, input);
   const sha256 = createHash("sha256").update(bytes).digest("hex");
   const refused = (error: unknown): never => {
@@ -388,6 +390,13 @@ export async function printQuote(
       throw error;
     }
   }
+  // The stored object must be these bytes, also when an earlier print or
+  // file stored them: a missing or damaged object (after a partial restore,
+  // say) is refused, and no print is recorded for it.
+  if (!(await storedObjectIs(root, companyId, sha256, bytes.byteLength))) {
+    await release();
+    throw new FileStoreError();
+  }
   // 3. The print: the action publishes the row and records the fact.
   try {
     await performAction(pool, {
@@ -407,6 +416,24 @@ export async function printQuote(
   return print;
 }
 
+/** Whether the stored object for a hash is there and holds exactly those bytes. */
+async function storedObjectIs(
+  root: string,
+  companyId: string,
+  sha256: string,
+  byteSize: number,
+): Promise<boolean> {
+  const stream = await openStoredObject(root, companyId, Buffer.from(sha256, "hex"), byteSize);
+  if (!stream) return false;
+  const hash = createHash("sha256");
+  let size = 0;
+  for await (const chunk of stream) {
+    hash.update(chunk);
+    size += chunk.byteLength;
+  }
+  return size === byteSize && hash.digest("hex") === sha256;
+}
+
 /**
  * The characters of a quote the print fonts cannot draw, and the fields that
  * hold them, read from the database. Undefined when the quote prints, or is
@@ -417,8 +444,10 @@ export async function quotePrintGlyphs(
   companyId: string,
   actor: PersonActor,
   quoteId: unknown,
+  language: unknown,
 ): Promise<PrintGlyphError | undefined> {
   if (typeof quoteId !== "string" || !UUID.test(quoteId)) return undefined;
+  const lang = languageOf(language);
   const source = await asViewer(pool, companyId, actor, async (client) => {
     const result = await client.query<{ source: unknown }>(
       "select weft.quote_print_source($1) as source",
@@ -428,7 +457,8 @@ export async function quotePrintGlyphs(
   });
   if (!source) return undefined;
   try {
-    assertPrintable(printCoverage(await loadPrintFonts()), printInputOf(source, "en"));
+    const [template, fonts] = await Promise.all([loadPrintTemplate(), loadPrintFonts()]);
+    assertPrintable(printCoverage(fonts), template, printInputOf(source, lang));
   } catch (error) {
     if (error instanceof PrintGlyphError) return error;
     throw error;

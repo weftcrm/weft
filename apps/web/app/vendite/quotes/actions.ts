@@ -217,7 +217,7 @@ export async function cancelQuoteAction(form: FormData): Promise<void> {
 
 /**
  * Prints this revision as a PDF in the language of the page and stores it.
- * The same revision printed again gives the same file.
+ * Printed again with nothing it shows changed, it gives the same file.
  */
 export async function printQuoteAction(form: FormData): Promise<void> {
   const requestHeaders = await headers();

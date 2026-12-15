@@ -26,6 +26,7 @@ import {
   createQuote,
   createSite,
   createVariant,
+  FileStoreError,
   installOfficialPlugin,
   issueInstallCode,
   JOBS_ROLE,
@@ -44,6 +45,7 @@ import {
   QuoteDeniedError,
   QuoteInputError,
   QuoteSalesOffError,
+  quotePrintGlyphs,
   quotePrintRow,
   RUNTIME_ROLE,
   readPrintedText,
@@ -653,6 +655,35 @@ describe("a print that cannot be stored", () => {
   });
 });
 
+describe("a reprint of bytes that are no longer stored", () => {
+  it("is refused when the stored object is missing or damaged, recording no new print", async () => {
+    const quote = await chairs(first, first.owner, "Ripristino parziale");
+    const print = await printQuote(business, first.id, first.owner, quote, "it", root);
+    expect(await printFacts(first, quote)).toEqual(["succeeded"]);
+    const object = objectPath(first.id, print.sha256);
+    const bytes = await readFile(object);
+    // A partial restore of the storage: the row is there, its bytes are not.
+    await rm(object);
+    const missing = await printQuote(business, first.id, first.owner, quote, "it", root).catch(
+      (caught: unknown) => caught,
+    );
+    expect(missing).toBeInstanceOf(FileStoreError);
+    // The same size with other bytes: damaged.
+    await writeFile(object, Buffer.alloc(bytes.byteLength, 0x20));
+    const damaged = await printQuote(business, first.id, first.owner, quote, "it", root).catch(
+      (caught: unknown) => caught,
+    );
+    expect(damaged).toBeInstanceOf(FileStoreError);
+    expect(await printFacts(first, quote)).toEqual(["succeeded"]);
+    expect(await rowsOf(quote)).toEqual([{ id: print.id, published: true }]);
+    // Once the bytes are back, the reprint is the same print again.
+    await writeFile(object, bytes);
+    const again = await printQuote(business, first.id, first.owner, quote, "it", root);
+    expect(again.id).toBe(print.id);
+    expect(await printFacts(first, quote)).toEqual(["succeeded", "succeeded"]);
+  });
+});
+
 describe("an earlier print of the same bytes", () => {
   it("is returned and offered even past the 50 newest prints of its quote", async () => {
     const quote = await chairs(first, first.owner, "Cinquanta");
@@ -795,6 +826,35 @@ describe("characters the PDF font cannot print", () => {
     expect(error).toMatchObject({ fields: ["contact"], characters: ["黄"] });
     expect(await rowsOf(quote)).toEqual([]);
     expect(await printFacts(first, quote)).toEqual([]);
+  });
+
+  it("refuses a frozen tax note with one in the print language only, and names it for that language", async () => {
+    const quote = await chairs(first, first.owner, "Con una nota");
+    await admin.query(
+      `update weft.quotes
+          set tax_snapshot = pg_catalog.jsonb_set(tax_snapshot, '{legalNotes}', $2::jsonb)
+        where id = $1`,
+      [quote, JSON.stringify([{ en: "Important end", it: "Importante 李 fine" }])],
+    );
+    const error = await printQuote(business, first.id, first.owner, quote, "it", root).catch(
+      (caught: unknown) => caught,
+    );
+    expect(error).toBeInstanceOf(PrintGlyphError);
+    expect(error).toMatchObject({ fields: ["notes"], characters: ["李"] });
+    expect(await rowsOf(quote)).toEqual([]);
+    expect(await printFacts(first, quote)).toEqual([]);
+    // The page names it from the quote, in the language it prints in.
+    expect(await quotePrintGlyphs(business, first.id, first.owner, quote, "it")).toMatchObject({
+      fields: ["notes"],
+      characters: ["李"],
+    });
+    expect(await quotePrintGlyphs(business, first.id, first.owner, quote, "en")).toBeUndefined();
+    const english = await printQuote(business, first.id, first.owner, quote, "en", root);
+    const fonts = await loadPrintFonts();
+    const text = readPrintedText(await readFile(objectPath(first.id, english.sha256)), fonts)
+      .runs.map((run) => run.text)
+      .join("\n");
+    expect(text).toContain("Important end");
   });
 
   it("refuses a box with one, naming the characters, and saves nothing", async () => {

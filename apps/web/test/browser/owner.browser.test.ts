@@ -4700,6 +4700,31 @@ test("Giulia drafts a quote for Anna with two chairs while Sales is on", async (
         const details = admin.getByLabel("Dati dell'azienda");
         await expect(terms).toHaveValue("");
         await expect(details).toHaveValue("");
+        const save = admin.getByRole("button", { name: "Salva le impostazioni di stampa" });
+        // A box the PDF font cannot print is refused in the form: the notice
+        // names the box and the characters, both drafts stay to be corrected,
+        // the address holds none of them, and nothing is saved.
+        await details.fill("東京 1", act);
+        await terms.fill("Consegna rapida.", act);
+        await save.click(act);
+        const refused = admin.locator('[data-print-settings-problem="details_font"]');
+        await expect(refused).toContainText("I dati dell'azienda non sono stati salvati");
+        await expect(refused).toContainText("東 京");
+        await expectAt(admin, /\/vendite\/print$/);
+        await expect(details).toHaveValue("東京 1");
+        await expect(terms).toHaveValue("Consegna rapida.");
+        await details.fill("Via Esempio 1", act);
+        await terms.fill("Consegna 李", act);
+        await save.click(act);
+        const refusedTerms = admin.locator('[data-print-settings-problem="terms_font"]');
+        await expect(refusedTerms).toContainText("Le condizioni di vendita non sono state salvate");
+        await expect(refusedTerms).toContainText("李");
+        await expectAt(admin, /\/vendite\/print$/);
+        await expect(details).toHaveValue("Via Esempio 1");
+        await expect(terms).toHaveValue("Consegna 李");
+        await admin.reload(act);
+        await expect(terms).toHaveValue("");
+        await expect(details).toHaveValue("");
         await details.fill("Via Esempio 1, 20100 Milano\nP. IVA 00000000000", act);
         await terms.fill("Validità dell'offerta: 30 giorni.\nConsegna in 4 settimane.", act);
         await admin.getByRole("button", { name: "Salva le impostazioni di stampa" }).click(act);
@@ -4744,6 +4769,32 @@ test("Giulia drafts a quote for Anna with two chairs while Sales is on", async (
       );
       const shotDir = process.env.WEFT_QUOTE_SHOT_DIR;
       if (shotDir) await writeFile(`${shotDir}/quote-print-terms.pdf`, bytes);
+      // Back to the first boxes, the print is the first file again: it leads
+      // the list, marked, though it was not the newest, and its download is
+      // that file, with no terms.
+      const firstSha = (await old.getAttribute("data-quote-print")) ?? "";
+      const restore = await ownerContext(browser, `http://127.0.0.1:${READY_PORT}`);
+      try {
+        const admin = await restore.newPage();
+        await admin.goto("/vendite/print", act);
+        await admin.getByLabel("Dati dell'azienda").fill("", act);
+        await admin.getByLabel("Condizioni di vendita").fill("", act);
+        await admin.getByRole("button", { name: "Salva le impostazioni di stampa" }).click(act);
+        await expectAt(admin, /\/vendite\/print\?code=saved$/);
+      } finally {
+        await restore.close();
+      }
+      await prints.getByRole("button", { name: "Stampa PDF" }).click(act);
+      await expect(page.getByText("PDF stampato. Scaricalo qui sotto.")).toBeVisible();
+      await expect(prints.locator("[data-quote-print]")).toHaveCount(2);
+      const current = prints.locator("[data-quote-print]").first();
+      await expect(current).toHaveAttribute("data-quote-print", firstSha);
+      await expect(current).toHaveAttribute("data-quote-print-current", "");
+      await expect(current).toContainText("Appena stampato:");
+      await expect(prints.locator("[data-quote-print-current]")).toHaveCount(1);
+      const reprinted = await downloadPrint(current);
+      expect(createHash("sha256").update(reprinted).digest("hex")).toBe(firstSha);
+      expect(printedText(reprinted, fonts)).not.toContain("Consegna in 4 settimane.");
     });
     await test.step("quote-editor-shots", async () => {
       await quoteShot(page, "quote-editor-light", "light", false);

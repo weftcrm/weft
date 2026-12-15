@@ -1193,9 +1193,11 @@
   "printSettings.notice.details_font": "The company details were not saved: the PDF font cannot print these characters: {characters}. Replace them and save again.",
   "quotes.print.heading": "PDF",
   "quotes.print.button": "Print PDF",
-  "quotes.print.hint": "The PDF is printed in the language of this page. Printing the same revision again gives the same file.",
+  "quotes.print.hint": "The PDF is printed in the language of this page. Printing again gives the same file when nothing it shows has changed: the revision, the contact and company names, the print settings and the template.",
   "quotes.print.empty": "Not printed yet.",
   "quotes.print.download": "Download",
+  "quotes.print.downloadCurrent": "Download this print",
+  "quotes.print.current": "Just printed:",
   "quotes.print.item": "Printed {date} · {language} · {size}",
   "quotes.print.language.en": "English",
   "quotes.print.language.it": "Italian",
@@ -1208,5 +1210,7 @@
   "quotes.print.field.title": "the quote title",
   "quotes.print.field.number": "the quote number",
   "quotes.print.field.line": "a line",
+  "quotes.print.field.notes": "the tax notes of the quote",
+  "quotes.print.field.labels": "the wording of the print template",
   "history.action.quotePrinted": "PDF printed"
 }

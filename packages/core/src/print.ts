@@ -677,8 +677,13 @@ export function printCoverage(fonts: PrintFonts): PrintCoverage {
   };
 }
 
-/** A printed field. */
-export type PrintField = "company" | "details" | "terms" | "contact" | "title" | "number" | "line";
+/**
+ * A printed field. `notes` is the tax regime's name and version and its legal
+ * notes, as the snapshot froze them; `labels` is the wording of the template
+ * in the print language.
+ */
+export type PrintField =
+  "company" | "details" | "terms" | "contact" | "title" | "number" | "line" | "notes" | "labels";
 
 export class PrintGlyphError extends Error {
   readonly fields: readonly PrintField[];
@@ -694,9 +699,15 @@ export class PrintGlyphError extends Error {
 
 /**
  * Refuses an input with a character the print fonts cannot draw: such a
- * character would print as nothing, and the PDF would lose it.
+ * character would print as nothing, and the PDF would lose it. Every source of
+ * printed text is checked: the quote's fields, the frozen tax notes and the
+ * template's wording in the print language.
  */
-export function assertPrintable(coverage: PrintCoverage, input: PrintInput): void {
+export function assertPrintable(
+  coverage: PrintCoverage,
+  template: PrintTemplate,
+  input: PrintInput,
+): void {
   const fields: PrintField[] = [];
   const characters = new Set<string>();
   const check = (field: PrintField, value: string) => {
@@ -712,7 +723,26 @@ export function assertPrintable(coverage: PrintCoverage, input: PrintInput): voi
   check("title", input.title);
   check("number", input.number);
   for (const line of input.lines) check("line", line.text);
+  if (input.money) {
+    check("notes", `${input.money.regime} ${input.money.version}`);
+    for (const note of input.money.legalNotes) check("notes", note[input.language]);
+  }
+  for (const label of Object.values(template.labels[input.language])) check("labels", label);
   if (fields.length > 0) throw new PrintGlyphError(fields, [...characters]);
+}
+
+/**
+ * The last guard: no placed text holds a character the fonts cannot draw,
+ * whatever its source. Nothing reaches it that assertPrintable passed, unless
+ * a new source of text is added without a check of its own.
+ */
+function assertLaidOut(coverage: PrintCoverage, layout: PrintLayout): void {
+  const characters = new Set<string>();
+  for (const op of layout.ops) {
+    if (op.op !== "text") continue;
+    for (const char of coverage(op.text)) characters.add(char);
+  }
+  if (characters.size > 0) throw new PrintGlyphError(["labels"], [...characters]);
 }
 
 /** The layout and the PDF bytes of one quote print. */
@@ -721,7 +751,8 @@ export async function renderQuotePdf(
   fonts: PrintFonts,
   input: PrintInput,
 ): Promise<{ readonly layout: PrintLayout; readonly bytes: Buffer }> {
-  assertPrintable(printCoverage(fonts), input);
+  const coverage = printCoverage(fonts);
+  assertPrintable(coverage, template, input);
   const date = /^\d{4}-\d{2}-\d{2}$/.test(input.date)
     ? new Date(`${input.date}T00:00:00Z`)
     : new Date(0);
@@ -756,6 +787,7 @@ export async function renderQuotePdf(
   const layout = layoutQuote(template, input, (value, font, points) =>
     doc.font(font).fontSize(points).widthOfString(value),
   );
+  assertLaidOut(coverage, layout);
   for (let n = 1; n <= layout.pages; n += 1) {
     if (n > 1) doc.addPage(page);
     for (const op of layout.ops) {

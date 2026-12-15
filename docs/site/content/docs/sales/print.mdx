@@ -32,8 +32,8 @@ The PDF is printed in the language of the page, English or Italian. Labels come 
 
 The PDF font, IBM Plex Sans, draws Latin, Greek and Cyrillic letters, digits, punctuation and the euro sign. It has no Chinese, Japanese, Korean, Arabic or Hebrew characters, and no emoji. Weft never drops a character silently:
 
-- A quote with such a character in the contact name, the title, a line, the company name or a print settings box is not printed. The page names the characters and where they are, for example "黄, in the contact name". Change them and print again.
-- The print settings refuse a box with such a character when it is saved, and name the characters.
+- A quote with such a character anywhere the PDF would show it is not printed: the contact name, the title, a line, the company name, a print settings box, the tax notes the quote froze from its pack, or the wording of the print template, in the language of the print. The page names the characters and where they are, for example "黄, in the contact name". Change them and print again. A tax note whose English text prints still prints in English.
+- The print settings refuse a box with such a character when it is saved. The page names the box and the characters, and keeps what you typed in both boxes so you can correct it; the saved boxes stay as they were. What you typed is never put in the page address.
 
 ## Company details and terms of sale
 
@@ -50,15 +50,15 @@ The owner, or anyone whose role holds the Sales settings grant (the same grant t
 
 A print holds exactly what it shows and the template it was made with. Printing again with the same complete input gives exactly the same bytes, so the same SHA-256 hash: the same revision (its number, date, title, lines and money), the same language, the contact's name and the company's name as they are at print time, the same company details and terms of sale, and the same template version. Weft keeps one stored print for those bytes, and lists it once. The PDF holds no print time: its creation date is the date of the revision, and its streams are not compressed, so the result does not depend on the server's clock or compression library. The template and its version are written in the PDF's properties.
 
-A print is a new file when any of that changes: another language, a renamed contact or company, a change of the company details or the terms of sale, a new template version, or another revision. Earlier prints stay as they were printed.
+A print is a new file when what it shows changes: another language, a renamed contact or company, other company details or terms of sale, a new template version, or another revision. A change the PDF does not show gives the same file: for example, spaces at the start of a box or at the end of a line, or blank lines, which the PDF leaves out. Earlier prints stay as they were printed.
 
 ## Storage
 
 A print is stored like a file attached to a contact: on the server's file storage, under the company and the SHA-256 hash of its bytes, never under a name anyone typed. The database keeps the hash, the size, the language and the template version of each print, and who printed it. A stored print is never changed or deleted. The storage cleaner never removes bytes a print names, even when an attached file with the same bytes is deleted.
 
-A print counts only once its file is stored. If the server cannot write the file, nothing is recorded, no print is listed and no print appears in the history: print again once storage works. A print the server started but never finished, for example because it stopped, is removed by the storage cleaner after an hour, and its file too when nothing else names it.
+A print counts only once its file is stored. Printing again checks that the stored file is still there and still holds exactly those bytes: when it is missing or damaged, for example after a partial restore of the storage, the print is refused and nothing is recorded. If the server cannot write the file, nothing is recorded, no print is listed and no print appears in the history: print again once storage works. A print the server started but never finished, for example because it stopped, is removed by the storage cleaner after an hour, and its file too when nothing else names it.
 
-The quote lists its 50 newest prints. When a print gives the same file as an earlier one, older than those 50, the page shows that earlier print first, with its download.
+The quote lists its 50 newest prints. The print you just made comes first, marked **Just printed**, with its own download button, also when it is the same file as an earlier print lower in the list or older than those 50.
 
 ## Who can print and download
 
