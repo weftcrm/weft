@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { type VenditeAccess, venditeAccess } from "@weft/core";
+import { bundlesOffer, readBundles, type VenditeAccess, venditeAccess } from "@weft/core";
 import type { Metadata } from "next";
 import { requestTranslator } from "../../i18n/request";
 import type { MessageKey } from "../../i18n/translate";
@@ -12,6 +12,7 @@ import { Room } from "../../ui/room";
 import { Weave } from "../../ui/weave";
 import { viewer } from "../contacts/read";
 import { tryVendite } from "./actions";
+import { catalogControls } from "./controls";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await requestTranslator();
@@ -62,6 +63,11 @@ export default async function VenditePage({
     actor && pool && companyId !== undefined
       ? await venditeAccess(pool, companyId, actor)
       : "denied";
+  const bundles =
+    actor && pool && companyId !== undefined ? await readBundles(pool, companyId, actor) : [];
+  const catalog = catalogControls(bundles);
+  const deals =
+    bundlesOffer(bundles, "deal", "read", []) || bundlesOffer(bundles, "deal_stage", "read", []);
   const query = await searchParams;
   const raw = query?.code;
   const asked = Array.isArray(raw) ? raw[0] : raw;
@@ -96,19 +102,41 @@ export default async function VenditePage({
             </p>
           ) : null}
           <p className="room__text">{t("vendite.intro")}</p>
-          <ul className="room__text">
-            <li>
-              <a href="/vendite/products">{t("catalog.nav.products")}</a>
-            </li>
-            <li>
-              <a href="/vendite/price-lists">{t("catalog.nav.priceLists")}</a>
-            </li>
-            <li>
-              <a href="/vendite/tax">{t("catalog.nav.tax")}</a>
-            </li>
-            <li>
-              <a href="/vendite/deals">{t("deals.nav")}</a>
-            </li>
+          <ul className="sales-links">
+            {catalog.read ? (
+              <>
+                <li>
+                  <a href="/vendite/products">
+                    <Icon name="package" />
+                    {t("catalog.nav.products")}
+                    <Icon name="arrow-right" />
+                  </a>
+                </li>
+                <li>
+                  <a href="/vendite/price-lists">
+                    <Icon name="tag" />
+                    {t("catalog.nav.priceLists")}
+                    <Icon name="arrow-right" />
+                  </a>
+                </li>
+                <li>
+                  <a href="/vendite/tax">
+                    <Icon name="sliders" />
+                    {t("catalog.nav.tax")}
+                    <Icon name="arrow-right" />
+                  </a>
+                </li>
+              </>
+            ) : null}
+            {deals ? (
+              <li>
+                <a href="/vendite/deals">
+                  <Icon name="board" />
+                  {t("deals.nav")}
+                  <Icon name="arrow-right" />
+                </a>
+              </li>
+            ) : null}
           </ul>
           {access === "ready" ? (
             <form className="form" action={tryVendite}>
