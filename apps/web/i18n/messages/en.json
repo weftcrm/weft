@@ -2,7 +2,7 @@
   "history.acceptance.changed": "Acceptance checklist changed",
   "acceptance.title": "Acceptance checklist",
   "acceptance.intro": "Try the sale on the test server. Save your progress at any time. Saving all eight checks records your approval.",
-  "acceptance.company": "Bottega Esempio · Milano and Torino",
+  "acceptance.company": "Fictional example · Bottega Esempio · Milano and Torino",
   "acceptance.step.1": "Marco signs in with his email, password and authenticator code.",
   "acceptance.step.2": "Marco adds Giulia in Milano and Luca in Torino as salespeople.",
   "acceptance.step.3": "Giulia adds Anna Bianchi from the website.",

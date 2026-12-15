@@ -465,3 +465,41 @@ it("restores only consumers suspended by automatic barrier shutdown and audits r
     vi.restoreAllMocks();
   }
 });
+
+it("leaves a suspended consumer off after Sales is removed, restored and recovered again", async () => {
+  const barrier = vi.spyOn(gate, "targetBarrierStatus").mockResolvedValue("barrier_ready");
+  try {
+    const { id, person } = await freshOwner("Marco", "marco@restore.example", "Bottega Esempio");
+    await ensureVendite(business, id, person);
+    const review = await readFile(
+      new URL("../fixtures/quote-review.manifest.json", import.meta.url),
+      "utf8",
+    );
+    expect(await installPlugin(business, id, person, review)).toEqual({ answer: "installed" });
+    const reader = async () =>
+      (
+        await admin.query(
+          "select state,sales_resume from weft.plugins where company_id=$1 and plugin_id='com.example.review'",
+          [id],
+        )
+      ).rows[0];
+    barrier.mockResolvedValue("barrier_report_stale");
+    await ensureVendite(business, id, person);
+    expect(await reader()).toEqual({ state: "disabled", sales_resume: expect.any(String) });
+    expect(await changePlugin(business, id, person, "uninstall", VENDITE_ID)).toEqual({
+      answer: "uninstalled",
+    });
+    barrier.mockResolvedValue("barrier_ready");
+    expect(await installOfficialPlugin(business, id, person, VENDITE_ID)).toEqual({
+      answer: "restored",
+    });
+    expect(await reader()).toEqual({ state: "disabled", sales_resume: null });
+    barrier.mockResolvedValue("barrier_report_stale");
+    await ensureVendite(business, id, person);
+    barrier.mockResolvedValue("barrier_ready");
+    expect(await ensureVendite(business, id, person)).toEqual({ answer: "enabled", menu: true });
+    expect(await reader()).toEqual({ state: "disabled", sales_resume: null });
+  } finally {
+    barrier.mockRestore();
+  }
+});

@@ -5336,6 +5336,31 @@ function acceptanceDatabase(key: string) {
   return url.href;
 }
 
+async function addSalesContact(page: Page, name: string, site: string) {
+  await page.goto("/contacts/new");
+  await page.getByLabel("Tipo").selectOption({ label: "Persona" });
+  await page.getByLabel("Nome", { exact: true }).fill(name);
+  await page.getByLabel("Provenienza").selectOption({ label: "Sito web" });
+  await page.getByRole("button", { name: "Aggiungi il contatto" }).click();
+  await expectAt(page, CONTACT_PAGE);
+  await expect(page.locator("dl.contact__details")).toContainText(site);
+  await expect(page.locator("dl.contact__details")).toContainText("Sito web");
+}
+
+async function openDealAndQuote(page: Page, deal: string, title: string) {
+  await page.getByRole("tab", { name: /^Trattative/ }).click();
+  const deals = page.locator("#panel-deals");
+  await deals.getByLabel("Titolo").fill(deal);
+  await deals.getByRole("button", { name: "Aggiungi trattativa" }).click();
+  await expect(deals.getByRole("link", { name: deal })).toBeVisible();
+  await page.getByRole("tab", { name: /^Preventivi/ }).click();
+  const quotes = page.locator("#panel-quotes");
+  await quotes.getByLabel("Titolo").fill(title);
+  await quotes.locator("select[name=deal]").selectOption({ label: deal });
+  await quotes.getByRole("button", { name: "Aggiungi preventivo" }).click();
+  await expectAt(page, /code=created$/);
+}
+
 test("S42 accepts a sale across two sites on a fresh install", async ({ browser }) => {
   test.setTimeout(150_000);
   const company = randomUUID();
@@ -5349,6 +5374,7 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
   const admin = await open();
   const page = await open();
   const luca = await open();
+  const errors = [admin, page, luca].map(pageErrors);
   let app: ChildProcess | undefined;
   try {
     const database = acceptanceDatabase("WEFT_DATABASE_URL");
@@ -5398,29 +5424,12 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
     const contact = await test.step("3. Giulia adds Anna from the website", async () => {
       await signInAs(page, `giulia@${domain}`, credentials.Giulia);
       await expectAt(page, /\/$/);
-      await page.goto("/contacts/new");
-      await page.getByLabel("Tipo").selectOption({ label: "Persona" });
-      await page.getByLabel("Nome", { exact: true }).fill("Anna Bianchi");
-      await page.getByLabel("Provenienza").selectOption({ label: "Sito web" });
-      await page.getByRole("button", { name: "Aggiungi il contatto" }).click();
-      await expectAt(page, CONTACT_PAGE);
-      await expect(page.locator("dl.contact__details")).toContainText("Milano");
-      await expect(page.locator("dl.contact__details")).toContainText("Sito web");
+      await addSalesContact(page, "Anna Bianchi", "Milano");
       return new URL(page.url()).pathname;
     });
     const quote =
       await test.step("4. Giulia quotes two discounted products on the deal", async () => {
-        await page.getByRole("tab", { name: /^Trattative/ }).click();
-        const deals = page.locator("#panel-deals");
-        await deals.getByLabel("Titolo").fill("Sala da pranzo");
-        await deals.getByRole("button", { name: "Aggiungi trattativa" }).click();
-        await expect(deals.getByRole("link", { name: "Sala da pranzo" })).toBeVisible();
-        await page.getByRole("tab", { name: /^Preventivi/ }).click();
-        const quotes = page.locator("#panel-quotes");
-        await quotes.getByLabel("Titolo").fill("Arredi per Anna");
-        await quotes.locator("select[name=deal]").selectOption({ label: "Sala da pranzo" });
-        await quotes.getByRole("button", { name: "Aggiungi preventivo" }).click();
-        await expectAt(page, /code=created$/);
+        await openDealAndQuote(page, "Sala da pranzo", "Arredi per Anna");
         const form = page.locator("form:has(select[name=kind])");
         for (const product of products) {
           await form.locator("select[name=kind]").selectOption({ label: "Prodotto" });
@@ -5489,6 +5498,13 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
     await test.step("7. Luca cannot see Anna or the sale. Marco sees all records", async () => {
       await signInAs(luca, `luca@${domain}`, credentials.Luca);
       await expectAt(luca, /\/$/);
+      // Positive controls distinguish site isolation from losing all Sales access.
+      await addSalesContact(luca, "Paolo Bianchi", "Torino");
+      await openDealAndQuote(luca, "Studio a Torino", "Arredi per Paolo");
+      await expect(luca.locator("[data-quote-number]")).toBeVisible();
+      await luca.goto("/contacts");
+      await expect(luca.getByRole("link", { name: "Paolo Bianchi" })).toBeVisible();
+      await expect(luca.getByRole("link", { name: "Anna Bianchi" })).toHaveCount(0);
       await luca.goto("/contacts?q=Anna");
       await expect(luca.getByText("Contatti mostrati: 0")).toBeVisible();
       await luca.keyboard.press("ControlOrMeta+k");
@@ -5501,13 +5517,18 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
         await expect(luca.locator("main")).not.toContainText(
           /Anna|Sala da pranzo|Arredi per Anna|180,00 EUR/,
         );
-        await expect(
-          luca.locator(
-            "[data-deal],[data-quote-number],[data-order-number],[data-signed-sheet],[data-quote-print]",
-          ),
-        ).toHaveCount(0);
-        if (path === quote || path === order)
-          await expect(luca.getByText("Il tuo ruolo non include i preventivi.")).toBeVisible();
+        if (path === "/vendite/deals") {
+          await expect(luca.getByRole("link", { name: "Studio a Torino" })).toBeVisible();
+        } else if (path === "/vendite/quotes") {
+          await expect(luca.getByRole("link", { name: "Arredi per Paolo" })).toBeVisible();
+        } else {
+          await expect(luca.locator("main .form__error[role=status]")).toBeVisible();
+          await expect(
+            luca.locator(
+              "[data-deal],[data-quote-number],[data-order-number],[data-signed-sheet],[data-quote-print]",
+            ),
+          ).toHaveCount(0);
+        }
       }
       await admin.goto("/contacts?q=Anna");
       await expect(admin.getByRole("link", { name: "Anna Bianchi" })).toBeVisible();
@@ -5582,6 +5603,7 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       await admin.reload();
       await expect(admin.locator("fieldset input:checked")).toHaveCount(8);
     });
+    for (const result of errors) expectNoPageErrors(result);
   } finally {
     await Promise.all([admin.close(), page.close(), luca.close()]);
     await stopApp(app);

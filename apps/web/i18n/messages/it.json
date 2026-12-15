@@ -2,7 +2,7 @@
   "history.acceptance.changed": "Lista di verifica aggiornata",
   "acceptance.title": "Collaudo delle vendite",
   "acceptance.intro": "Prova la vendita sul server di test. Puoi salvare i progressi in qualsiasi momento. Quando salvi tutte e otto le spunte, registri la tua approvazione.",
-  "acceptance.company": "Bottega Esempio · Milano e Torino",
+  "acceptance.company": "Esempio fittizio · Bottega Esempio · Milano e Torino",
   "acceptance.step.1": "Marco accede con email, password e codice dell’app.",
   "acceptance.step.2": "Marco aggiunge Giulia a Milano e Luca a Torino con il ruolo Commerciale.",
   "acceptance.step.3": "Giulia aggiunge Anna Bianchi, arrivata dal sito web.",

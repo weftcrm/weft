@@ -195,6 +195,10 @@ export async function ensureVendite(
     if (settled.answer === "needs_enable") {
       // Check the installed release under the team lock, then enable and
       // consume the outage marker atomically. A manual enable never sets this flag.
+      // Hash the files before taking the team lock. Compare the verified card
+      // with the current installation and recheck the outage marker under lock.
+      const verified = await copyOfficialPlugin(official);
+      const readiness = await gate.targetBarrierStatus(repositoryRoot());
       const enabled = await asViewer(
         pool,
         companyId,
@@ -206,7 +210,6 @@ export async function ensureVendite(
           if (!candidate?.allowed) return "denied";
           const marker = await gateOn(client);
           if (!marker || !barrierCode(marker)) return "unchanged";
-          const verified = await copyOfficialPlugin(official);
           if (verified.answer !== "verified") {
             if (verified.answer === INTEGRITY_REFUSAL)
               await client.query("select weft.plugin_integrity_refuse($1,$2,true)", [
@@ -216,8 +219,7 @@ export async function ensureVendite(
             return verified.answer;
           }
           if (!isDeepStrictEqual(candidate.manifest, verified.manifest)) return "release_mismatch";
-          if ((await gate.targetBarrierStatus(repositoryRoot())) !== "barrier_ready")
-            return "denied";
+          if (readiness !== "barrier_ready") return "denied";
           await client.query("select pg_catalog.set_config('weft.sales_auto_enable','yes',true)");
           const result = await client.query<{ answer: PluginAnswer }>(
             "select weft.plugin_change('enable',$1) as answer",

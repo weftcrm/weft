@@ -14,7 +14,7 @@ begin
     if p_operation='disable' then
       update weft.plugins set sales_resume=null where plugin_id=p_plugin_id and sales_resume is not null;
     end if;
-    if p_plugin_id='com.weft.vendite' and p_operation in ('disable','enable')
+    if p_plugin_id='com.weft.vendite' and (p_operation='disable' or (p_operation='enable' and answer='unchanged'))
        and pg_catalog.current_setting('weft.sales_auto_disable',true) is distinct from 'yes'
        and pg_catalog.current_setting('weft.sales_auto_enable',true) is distinct from 'yes' then
       update weft.plugins set sales_resume=null where sales_resume in
@@ -24,6 +24,25 @@ begin
   return answer;
 end
 $$;
+
+-- A manual enable can also come through plugin_install. A restore keeps the
+-- same provider id, even when the barrier leaves the restored row disabled.
+create function weft.sales_forget_dependants() returns trigger
+language plpgsql set search_path = ''
+as $$
+begin
+  if pg_catalog.current_setting('weft.sales_auto_enable',true) is distinct from 'yes'
+     and pg_catalog.current_setting('weft.sales_auto_disable',true) is distinct from 'yes' then
+    update weft.plugins set sales_resume=null where sales_resume=new.id;
+  end if;
+  return new;
+end
+$$;
+revoke all on function weft.sales_forget_dependants() from public;
+create trigger sales_forget_dependants after update of state on weft.plugins
+  for each row when (new.plugin_id='com.weft.vendite' and
+    (old.state='uninstalled_retained' or new.state='enabled'))
+  execute function weft.sales_forget_dependants();
 
 -- Eight fixed positions in chapter order. Never store free text from the form.
 alter table weft.companies add column acceptance text not null default '00000000'
