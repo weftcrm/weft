@@ -33,6 +33,7 @@ export interface Command {
 
 export interface ShortcutTexts {
   readonly search: string;
+  readonly actions: string;
   readonly placeholder: string;
   readonly empty: string;
   readonly hint: string;
@@ -339,6 +340,7 @@ export function Shortcuts({
         className="shell__search"
         onClick={openBar}
         aria-label={texts.search}
+        title={texts.search}
         aria-haspopup="dialog"
       >
         <Icon name="search" />
@@ -350,6 +352,7 @@ export function Shortcuts({
         className="shell__link shell__help"
         onClick={openHelp}
         aria-label={texts.help}
+        title={texts.help}
         aria-haspopup="dialog"
       >
         <Icon name="keyboard" />
@@ -367,7 +370,10 @@ export function Shortcuts({
         }}
       >
         <div className="command__head">
-          <Icon name="command" size={22} />
+          <span className="command__title" aria-hidden="true">
+            <b>&gt;</b>
+            <span>{texts.actions}</span>
+          </span>
           <input
             ref={input}
             className="command__input"
@@ -459,13 +465,18 @@ export function Shortcuts({
           ) : null}
         </div>
       </dialog>
-      <dialog ref={help} className="dialog" aria-labelledby={`${listId}-help`}>
+      <dialog ref={help} className="dialog shortcuts-dialog" aria-labelledby={`${listId}-help`}>
         <div className="dialog__body">
-          <h2 className="dialog__title" id={`${listId}-help`}>
-            {texts.help}
-          </h2>
+          <form method="dialog" className="shortcuts-dialog__head">
+            <h2 className="dialog__title" id={`${listId}-help`}>
+              {texts.help}
+            </h2>
+            <button type="submit" className="button">
+              {texts.close}
+            </button>
+          </form>
           <p className="shortcuts__off">{texts.off}</p>
-          <dl className="shortcuts">
+          <dl className="shortcuts" tabIndex={0} aria-labelledby={`${listId}-help`}>
             {context.map((entry) =>
               entry.keys ? (
                 <div key={entry.id} style={{ display: "contents" }}>
@@ -487,11 +498,6 @@ export function Shortcuts({
               </div>
             ))}
           </dl>
-          <form method="dialog" className="dialog__actions">
-            <button type="submit" className="button">
-              {texts.close}
-            </button>
-          </form>
         </div>
       </dialog>
     </>

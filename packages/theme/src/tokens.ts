@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// The colour tokens of Weft and the one contrast validator, ported from
-// design/identity/source/tokens.py (DESIGN.md, sections 2 and 8). The values
-// are the same; a test compares them with design/identity/weft-tokens.css.
+// Palettes and the shared contrast validator from design/identity/source/tokens.py.
+// parity.test.ts checks both the saved theme contract and the rendered workspace.
 import { ratio } from "./contrast.ts";
 
 export type Mode = "light" | "dark";
@@ -46,6 +45,42 @@ export const COLOR: Readonly<Record<string, Pair>> = Object.freeze({
   "danger/soft": ["#FDECEA", "#331A1A"],
   "danger/solid": ["#C4320A", "#C2392F"],
   "danger/on": ["#FFFFFF", "#FFFFFF"],
+} satisfies Record<string, Pair>);
+
+/**
+ * Rendered surfaces from tokens.py. COLOR stays in lockstep with the S24b
+ * database validator so a saved company colour always has the same verdict.
+ * Checked rows (bg/select) need more contrast than unmarked tabs (bg/active).
+ */
+export const WORKSPACE: Readonly<Record<string, Pair>> = Object.freeze({
+  ...COLOR,
+  "bg/chrome": ["#FCFCFA", "#11131F"],
+  "bg/surface": ["#FFFFFF", "#191B2F"],
+  "bg/raised": ["#FFFFFF", "#191B2F"],
+  "bg/subtle": ["#F6F7FC", "#21253E"],
+  "bg/select": ["#F0F1FC", "#161930"],
+  "bg/active": ["#ECEEF9", "#303452"],
+  "bg/scrim": ["#11132B99", "#11132B99"],
+  "line/default": ["#DCDDE4", "#363950"],
+  "line/strong": ["#DCDEEC", "#3B4160"],
+  "text/primary": ["#141521", "#F7F8FF"],
+  "text/secondary": ["#535664", "#BFC3D9"],
+  "text/muted": ["#595E75", "#C0C6DC"],
+  "accent/default": ["#4F5BD5", "#4F5BD5"],
+  "accent/text": ["#3E4ABE", "#ADB6FF"],
+  "accent/soft": ["#F0F1FC", "#1B1E33"],
+  "desk/mark": ["#404DC3", "#BCC4FF"],
+  "focus/ring": ["#4F5BD5", "#C0C8FF"],
+  "selection/bg": ["#D6DBFF", "#D6DBFF"],
+  "selection/text": ["#15183E", "#15183E"],
+  "paper/dot": ["#CDCFDD", "#3C405D"],
+  "shortcut/bg": ["#FFFFFF", "#202338"],
+  "shortcut/line": ["#CFD1DD", "#40455F"],
+  "shortcut/edge": ["#E1E2EA", "#343852"],
+  "switch/off": ["#737786", "#737786"],
+  "switch/thumb": ["#FFFFFF", "#FFFFFF"],
+  "actor/stitch": ["#F66527", "#F66527"],
+  "actor/text": ["#B13E0C", "#FF945B"],
 } satisfies Record<string, Pair>);
 
 /** The fixed status hues: [light bg, light text, dark bg, dark text]. */

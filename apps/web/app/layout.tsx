@@ -3,6 +3,7 @@ import "./tokens.css";
 import "./tokens-system.css";
 import "./fonts.css";
 import "./globals.css";
+import "./loom.css";
 import "./workspace.css";
 import "./record.css";
 import "./contacts.css";

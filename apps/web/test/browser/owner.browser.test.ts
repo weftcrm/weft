@@ -2564,6 +2564,12 @@ test.describe("appearance in a real browser", () => {
       await signInAs(lucaPage, LUCA, people.Luca);
       await expectAt(lucaPage, /\/$/);
       expect(await token(lucaPage, "--accent-default")).toBe("#4f5bd5");
+      await lucaPage.setViewportSize({ width: 1280, height: 900 });
+      const rail = lucaPage.locator(".shell__header");
+      const initialInk = await rail.evaluate((item) => getComputedStyle(item).backgroundColor);
+      const warp = rail.locator(".loom__core");
+      await expect(warp).toBeVisible();
+      const initialWarp = await warp.evaluate((item) => getComputedStyle(item).backgroundColor);
       await lucaPage.goto("/settings/appearance");
       await expect(
         lucaPage.getByText("L'aspetto dell'azienda lo sceglie una persona il cui ruolo"),
@@ -2638,6 +2644,17 @@ test.describe("appearance in a real browser", () => {
       await lucaPage.goto("/contacts");
       expect(await token(lucaPage, "--accent-default")).toBe(warm["--theme-default-light"]);
       expect(await token(lucaPage, "--radius-sm")).toBe("10px");
+      await expect(rail).not.toHaveCSS("background-color", initialInk);
+      await expect(warp).toBeVisible();
+      await expect(warp).not.toHaveCSS("background-color", initialWarp);
+      await expect(warp).toHaveCSS(
+        "background-color",
+        await rail.locator(".logo__mark").evaluate((mark) => getComputedStyle(mark).fill),
+      );
+      const current = rail.locator('.shell__link[aria-current="page"]');
+      await expect(current).toHaveCSS("border-radius", "10px");
+      await expect(current).toHaveCSS("font-size", "15.5px");
+      await expect(current).toHaveCSS("font-family", /Nunito/);
       expect(await lucaPage.evaluate(() => getComputedStyle(document.body).fontFamily)).toContain(
         "Nunito",
       );
@@ -2722,7 +2739,7 @@ test.describe("appearance in a real browser", () => {
       // His choice wins over the system's.
       await page.goto("/contacts");
       await expect(page.locator("html")).toHaveAttribute("data-mode", "dark");
-      expect(await token(page, "--bg-surface")).toBe("#16161a");
+      expect(await token(page, "--bg-surface")).toBe("#191b2f");
 
       // Marco's pages keep his own choice (the system's, light here).
       const marcoPage = await marco.newPage();
@@ -2747,9 +2764,51 @@ test.describe("appearance in a real browser", () => {
       await signInAs(page, LUCA, people.Luca);
       await expectAt(page, /\/$/);
       await page.waitForLoadState("networkidle");
+      const compact = page.getByRole("button", { name: "Navigazione compatta" });
+      const menu = page.getByRole("navigation", { name: "Menu principale" });
+      await compact.press("Space");
+      await expect(compact).toHaveAttribute("aria-pressed", "true");
+      await expect(menu.getByRole("link", { name: "Contatti" })).toBeVisible();
+      const contactsLink = menu.getByRole("link", { name: "Contatti" });
+      await contactsLink.focus();
+      const label = () =>
+        contactsLink.evaluate((item) => getComputedStyle(item, "::after").content);
+      await expect.poll(label).toBe('"Contatti"');
+      expect(
+        await contactsLink.evaluate((item) => {
+          const box = item.getBoundingClientRect();
+          return document.elementFromPoint(box.right + 75, box.top + box.height / 2) === item;
+        }),
+      ).toBe(true);
+      await page.keyboard.press("Escape");
+      await expect.poll(label).toBe("none");
+      await expect(contactsLink).toBeFocused();
+      await page.keyboard.press("Tab");
+      await page.keyboard.press("Shift+Tab");
+      await expect.poll(label).toBe('"Contatti"');
+      await expectAccessible(page, "compact navigation");
       await page.keyboard.press("g");
       await page.keyboard.press("c");
       await expectAt(page, /\/contacts$/);
+      await expect(compact).toHaveAttribute("aria-pressed", "true");
+      await expect(menu.getByRole("link", { name: "Contatti" })).toHaveAttribute(
+        "aria-current",
+        "page",
+      );
+      await page.reload();
+      await expect(compact).toHaveAttribute("aria-pressed", "true");
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expect(compact).toBeHidden();
+      await expect(menu).toBeInViewport();
+      const create = page.locator('.room__header a[href="/contacts/new"]');
+      await expect(create).toBeInViewport();
+      await expect(create).not.toHaveCSS("position", "fixed");
+      await page.setViewportSize({ width: 1280, height: 900 });
+      await compact.press("Enter");
+      await expect(compact).toHaveAttribute("aria-pressed", "false");
+      await page.reload();
+      await page.waitForLoadState("networkidle");
+      await expect(compact).toHaveAttribute("aria-pressed", "false");
       // In a text field the keys are typed, not shortcuts.
       const search = page.locator("form.contacts__filters input").first();
       await search.focus();
@@ -2759,8 +2818,21 @@ test.describe("appearance in a real browser", () => {
       await search.fill("");
       await page.locator("body").click({ position: { x: 1, y: 1 } });
       await page.keyboard.press("?");
-      await expect(page.getByRole("dialog", { name: "Scorciatoie da tastiera" })).toBeVisible();
+      const help = page.getByRole("dialog", { name: "Scorciatoie da tastiera" });
+      await expect(help).toBeVisible();
+      const originalViewport = page.viewportSize();
+      await page.setViewportSize({ width: 390, height: 480 });
+      const closeHelp = help.getByRole("button", { name: "Chiudi" });
+      await expect(closeHelp).toBeInViewport({ ratio: 1 });
+      await page.keyboard.press("Tab");
+      const keys = help.locator("dl");
+      await expect(keys).toBeFocused();
+      await page.keyboard.press("End");
+      await expect(keys.locator("dd").last()).toBeInViewport({ ratio: 1 });
+      await expect(closeHelp).toBeInViewport({ ratio: 1 });
       await page.keyboard.press("Escape");
+      await expect(help).toBeHidden();
+      if (originalViewport) await page.setViewportSize(originalViewport);
 
       // Off in his preferences: letters do nothing, the command bar still opens.
       await page.goto("/settings");
@@ -3037,7 +3109,7 @@ test.describe("appearance in a real browser", () => {
       expect(await surface("marco", "dark")).toEqual({
         mode: null,
         choice: "system",
-        background: "rgb(22, 22, 26)",
+        background: "rgb(25, 27, 47)",
       });
       expect(await surface("marco", "light")).toEqual({
         mode: null,
@@ -3048,7 +3120,7 @@ test.describe("appearance in a real browser", () => {
       expect(await surface("luca", "light")).toEqual({
         mode: "dark",
         choice: "dark",
-        background: "rgb(22, 22, 26)",
+        background: "rgb(25, 27, 47)",
       });
       // Giulia chose light: light whatever the system says.
       expect(await surface("giulia", "dark")).toEqual({
@@ -3124,6 +3196,8 @@ test.describe("appearance in a real browser", () => {
         await current.keyboard.press("ControlOrMeta+k");
         const bar = current.getByRole("dialog", { name: "Cerca o salta" });
         await expect(bar).toBeVisible();
+        expect(await bar.evaluate((el) => getComputedStyle(el).animationName)).toBe("none");
+        await expect(bar.getByRole("option").first()).toHaveCSS("min-height", "44px");
         await expectAccessible(current, `the open command bar (${mode})`);
         const input = bar.getByRole("combobox");
         await input.fill("zzzzzz");
@@ -3468,12 +3542,16 @@ test.describe("appearance in a real browser", () => {
       expect(blocked, "the head script was removed").toBe(1);
       await expect(page.locator("html")).toHaveAttribute("data-mode-choice", "system");
       await expect(page.locator("html")).toHaveAttribute("data-mode", "dark");
+      const rail = page.locator(".shell__header");
+      const night = await rail.evaluate((node) => getComputedStyle(node).backgroundColor);
       // The device switches to light, then back to dark: the page follows.
       await page.emulateMedia({ colorScheme: "light" });
       await expect(page.locator("html")).toHaveAttribute("data-mode", "light");
       expect(await token(page, "--bg-surface")).toBe("#fff");
+      await expect(rail).not.toHaveCSS("background-color", night);
       await page.emulateMedia({ colorScheme: "dark" });
       await expect(page.locator("html")).toHaveAttribute("data-mode", "dark");
+      await expect(rail).toHaveCSS("background-color", night);
       expectNoPageErrors(errors);
     } finally {
       await marco.close();

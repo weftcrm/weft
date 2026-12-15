@@ -6,49 +6,7 @@
 }
 :is(.room--directory, .room--record) {
   --gutter: var(--space-6);
-  --rail: 232px;
   max-width: none;
-}
-.shell:has(.room--directory, .room--record) .logo {
-  height: 19px;
-}
-@media (min-width: 901px) {
-  .shell:has(.room--directory, .room--record) {
-    & .shell__header {
-      padding-top: 16px;
-    }
-    & .shell__brand {
-      padding-inline: 6px;
-    }
-    & .shell__search {
-      margin: 7px 0 4px;
-      min-height: 32px;
-      padding-block: 5px;
-    }
-    & .shell__label {
-      display: none;
-    }
-    & .shell__menu {
-      gap: 2px;
-    }
-    & .shell__link {
-      min-height: 30px;
-      padding-block: 5px;
-      font-weight: var(--type-body-weight);
-    }
-    & .shell__link[aria-current] {
-      font-weight: var(--type-body-strong-weight);
-    }
-    & .shell__menu .shell__link {
-      padding-left: 34px;
-    }
-    & .shell__menu > li > .icon {
-      left: 8px;
-    }
-    & .shell__menu > li > .keys {
-      right: 8px;
-    }
-  }
 }
 :is(.room--directory, .room--record) .room__header {
   margin: 0;
@@ -598,62 +556,8 @@
     --rail: 0px;
     --gutter: var(--space-4);
   }
-  .shell:has(.room--directory, .room--record) {
-    & .shell__header {
-      padding: 6px var(--gutter, 16px);
-      border: none;
-      gap: 4px;
-    }
-    & .shell__brand {
-      padding-left: 0;
-    }
-    & .shell__search {
-      margin-left: auto;
-      flex: none;
-      border: none;
-      background: none;
-      min-width: 40px;
-      justify-content: center;
-      padding: 0;
-      color: var(--text-primary);
-    }
-    & .shell__search .icon {
-      width: 21px;
-      height: 21px;
-    }
-    & .shell__search span {
-      display: none;
-    }
-    & .shell__nav {
-      position: fixed;
-      z-index: 5;
-      inset: auto 0 0;
-      border-top: 1px solid var(--line-default);
-      background: var(--bg-chrome);
-      padding: 5px 8px calc(7px + env(safe-area-inset-bottom));
-    }
-    & .shell__menu .shell__link {
-      font-weight: var(--type-body-weight);
-      font-size: var(--type-small-size);
-    }
-    & .shell__menu .shell__link[aria-current] {
-      color: var(--accent-text);
-      background: transparent;
-    }
-    & .shell__menu li > .icon {
-      width: 21px;
-      height: 21px;
-    }
-    & .shell__content {
-      padding-bottom: calc(64px + env(safe-area-inset-bottom));
-    }
-    & .shell__exit button {
-      font-size: 0;
-      gap: 0;
-    }
-  }
-  html:has(.room--directory, .room--record) {
-    scroll-padding-bottom: 72px;
+  .shell__content:has(:is(.room--directory, .room--record)) {
+    padding-bottom: calc(72px + env(safe-area-inset-bottom));
   }
   .room--directory .room__body {
     min-height: calc(100dvh - 116px);
@@ -672,7 +576,8 @@
   .room--directory .room__header {
     width: 100%;
     border: 0;
-    min-height: 48px;
+    min-height: 58px;
+    padding-block: var(--space-2);
   }
   .room--directory .room__identity {
     flex: 1;
@@ -689,23 +594,10 @@
   .contacts__count {
     font-size: var(--type-small-size);
   }
-  .room--directory .room__header > .button {
-    position: fixed;
-    z-index: 3;
-    right: var(--gutter);
-    bottom: calc(76px + env(safe-area-inset-bottom));
-    width: 56px;
-    height: 56px;
-    border-radius: var(--radius-full);
-    box-shadow: var(--shadow-drag);
-    padding: 0;
+  :where(.room--directory) .room__header > .button {
+    min-height: 40px;
   }
-  .room--directory .room__header > .button .icon {
-    width: 24px;
-    height: 24px;
-  }
-  .room--directory .room__header > .button span,
-  .room--directory:has(.contacts__bulk) .room__header > .button {
+  :where(.room--directory .room__header) > .button .keys {
     display: none;
   }
   .room--directory :is(search, .contacts__filters) {
