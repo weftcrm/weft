@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Quote actions (S35). Adding a line can be undone while that line is still
-// the one that was added. Creating a quote, registering a kind, and removing
-// a line cannot: a removed line is added again. Nothing here follows another
+// Quote actions (S35, S37). Adding a line can be undone while that line is
+// still the one that was added on the current draft revision. Creating,
+// revising or cancelling a quote, registering a kind, changing the numbering
+// and removing a line cannot: numbers are never given back, and a removed
+// line is added again. Nothing here follows another
 // action. Follow stays inside the core. Each write checks the live barrier
 // before it touches the database, so a stale report refuses an undo as well.
 import type { ActionDef } from "./actions.ts";
@@ -11,11 +13,15 @@ export const QUOTE_CREATED = "core.quote.created";
 export const QUOTE_LINE_ADDED = "core.quote_line.added";
 export const QUOTE_LINE_REMOVED = "core.quote_line.removed";
 export const QUOTE_LINE_KIND_REGISTERED = "core.quote_line_kind.registered";
+export const QUOTE_REVISED = "core.quote.revised";
+export const QUOTE_CANCELLED = "core.quote.cancelled";
 
 export const QUOTE_CREATED_REF = `${QUOTE_CREATED}@1`;
 export const QUOTE_LINE_ADDED_REF = `${QUOTE_LINE_ADDED}@1`;
 export const QUOTE_LINE_REMOVED_REF = `${QUOTE_LINE_REMOVED}@1`;
 export const QUOTE_LINE_KIND_REGISTERED_REF = `${QUOTE_LINE_KIND_REGISTERED}@1`;
+export const QUOTE_REVISED_REF = `${QUOTE_REVISED}@1`;
+export const QUOTE_CANCELLED_REF = `${QUOTE_CANCELLED}@1`;
 
 const KEEP = { keepDays: 365 } as const;
 
@@ -170,10 +176,87 @@ const QUOTE_RULE_ACTION: ActionDef<{ rule: string }> = {
   },
 };
 
+// The target is the draft revision that becomes superseded; the input names
+// the new revision.
+const QUOTE_REVISED_ACTION: ActionDef<{ id: string }> = {
+  id: QUOTE_REVISED,
+  version: 1,
+  target: "quote",
+  allow: { system: [], grant: { resource: "quote", operation: "update", fields: ["lines"] } },
+  undo: {
+    kind: "none",
+    reason: "A revision keeps its number. Cancel it, or revise it again.",
+  },
+  content: KEEP,
+  statements: { revise_quote: "select weft.quote_revise($1, $2, $3) as previous" },
+  async run(data, call) {
+    await requireSalesBarrier();
+    const written = await data.run<{ previous: string[] | null }>("revise_quote", [
+      call.callId,
+      call.target.id,
+      call.input.id,
+    ]);
+    return { content: { previous: written.rows[0]?.previous ?? [] } };
+  },
+};
+
+const QUOTE_CANCELLED_ACTION: ActionDef<Record<string, never>> = {
+  id: QUOTE_CANCELLED,
+  version: 1,
+  target: "quote",
+  allow: { system: [], grant: { resource: "quote", operation: "update", fields: ["lines"] } },
+  undo: { kind: "none", reason: "A cancelled quote keeps its number. Draft a new quote." },
+  content: KEEP,
+  statements: { cancel_quote: "select weft.quote_cancel($1, $2) as previous" },
+  async run(data, call) {
+    await requireSalesBarrier();
+    const written = await data.run<{ previous: string[] | null }>("cancel_quote", [
+      call.callId,
+      call.target.id,
+    ]);
+    return { content: { previous: written.rows[0]?.previous ?? [] } };
+  },
+};
+
+export const NUMBERING_CHANGED_ID = "core.catalog.numbering_changed";
+const NUMBERING_ACTION: ActionDef<{
+  quotePrefix: string;
+  quoteTemplate: string;
+  orderPrefix: string;
+  orderTemplate: string;
+}> = {
+  id: NUMBERING_CHANGED_ID,
+  version: 1,
+  target: "catalog",
+  allow: { system: [], grant: { resource: "catalog", operation: "update", fields: ["regime"] } },
+  undo: {
+    kind: "none",
+    reason: "Save the previous format again. Existing numbers never change.",
+  },
+  content: KEEP,
+  statements: {
+    change_numbering: "select weft.document_series_change($1, $2, $3, $4, $5) as previous",
+  },
+  async run(data, call) {
+    await requireSalesBarrier();
+    const result = await data.run<{ previous: string[] }>("change_numbering", [
+      call.callId,
+      call.input.quotePrefix,
+      call.input.quoteTemplate,
+      call.input.orderPrefix,
+      call.input.orderTemplate,
+    ]);
+    return { content: { previous: result.rows[0]?.previous ?? [] } };
+  },
+};
+
 export const QUOTE_ACTIONS = Object.freeze([
+  NUMBERING_ACTION,
   QUOTE_RULE_ACTION,
+  QUOTE_CANCELLED_ACTION,
   QUOTE_CREATED_ACTION,
   QUOTE_LINE_ADDED_ACTION,
   QUOTE_LINE_KIND_REGISTERED_ACTION,
   QUOTE_LINE_REMOVED_ACTION,
+  QUOTE_REVISED_ACTION,
 ]);

@@ -683,9 +683,27 @@ export {
   setNotificationPreferences,
   sweepNotifications,
 } from "./notifications.ts";
+export {
+  changeNumbering,
+  checkNumbering,
+  DEFAULT_PREFIXES,
+  DEFAULT_TEMPLATE,
+  formatNumber,
+  type Numbering,
+  NumberingDeniedError,
+  NumberingInputError,
+  type NumberingProblem,
+  prefixProblem,
+  readNumbering,
+  type Series,
+  type SeriesKind,
+  samePrefix,
+  templateProblem,
+} from "./numbering.ts";
 export { QuoteSalesOffError, salesBarrierReady } from "./quote-gate.ts";
 export {
   addQuoteLine,
+  cancelQuote,
   changeQuoteRule,
   createQuote,
   listQuoteLineKinds,
@@ -701,12 +719,14 @@ export {
   type QuoteLineInput,
   type QuoteLineKind,
   type QuoteRule,
+  type QuoteStatus,
   QuoteTaxError,
   quoteRule,
   quoteWritesOpen,
   readQuoteDocument,
   registerQuoteLineKind,
   removeQuoteLine,
+  reviseQuote,
   SALES_QUOTES_CAPABILITY,
   VENDITE_PRODUCT_KIND,
 } from "./quotes.ts";
