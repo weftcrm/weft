@@ -69,4 +69,8 @@ Each lesson comes from a gap that review or testing found. The fixes are on `mai
 
 - **A bind mount does not recreate the container when the file changes.** Compose follows the Caddyfile path, not its bytes. [install.sh](../deploy/test-server/install.sh) writes the file's sha256 into the edge service label `org.weftcrm.weft.caddyfile`. A changed Caddyfile then recreates the edge container and keeps its certificate volumes. The install job compares that label with `sha256sum` of `deploy/test-server/Caddyfile`.
 
+## Assistants
+
+- **Hide the new Settings sections when the migration is not there yet.** [`readAssistants`](../apps/web/app/settings/assistants.tsx) returns nothing on PostgreSQL `42501` or `42883` and rethrows every other error. A process that is already on the new app can open Settings before `0058_consent` is applied.
+
 The reasoning behind the rules is in [Decisions](./decisions.md).

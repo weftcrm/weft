@@ -1,0 +1,26 @@
+---
+title: Assistants
+description: Company assistant policy, each person's connections, and the connect screen the shipped edge does not serve.
+---
+
+# Assistants
+
+Assistants start disabled. `assistants_enabled` is false until an owner turns it on. The public assistant API stays closed. The edge returns HTTP 404, before the app, for `/mcp`, `/oauth` (including paths under it), `/.well-known/oauth-*` and `/confirm` (including paths under it).
+
+## Company policy
+
+An owner opens **Settings** and uses **Assistants**. **Allow assistants for this company** starts off. **Allowed roles** lists every role. People lose their connections as soon as they lose their last allowed role. A failed save says to reload and try again. Before migration `0058_consent` is applied, Settings omits these sections.
+
+## My connections
+
+Every signed-in person sees **My connections**. An assistant is an app that can read or edit records on that person's behalf. Each row shows the app name, the return address when there is one, **Read only** or **Read and edit**, and **Last used** in UTC or **Not used yet**. **Disconnect** removes that app.
+
+With no apps connected, an eligible person sees **No apps connected.** Connecting requires two-step sign-in, an allowed role and assistants enabled for the company. Approve access again after 90 days. Weft disconnects apps after 30 days without use.
+
+On **People**, an owner sees the same rows for a person who has a live connection, and can disconnect them there. These lists do not show prompts.
+
+## Connect screen
+
+The app has a page titled **Connect an assistant** at `/oauth/consent/<id>`. It shows the return address and an unverified app name. When the person may connect, they choose **Read only** or **Read and edit** (hidden when the request is read-only), enter an authenticator code, and choose **Connect app** or **Decline**. A code that is wrong or already used asks for the next code. A request that is gone says to start again from the app. The form posts to `/oauth/consent`.
+
+The shipped edge answers 404 on `/oauth` before that page. Registration, token exchange and revocation are not mounted on the web server. Rules for names, limits, token lifetimes and revocation are in [Assistant credentials](/docs/self-hosting/security).
