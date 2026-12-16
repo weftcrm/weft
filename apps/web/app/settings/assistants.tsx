@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { PersonActor } from "@weft/core";
 import { type AssistantSettings, assistantSettings, type Connection } from "@weft/core/assistants";
+import type { Locale } from "../../i18n/locale";
 import type { MessageKey, Translate } from "../../i18n/translate";
 import { instanceCompanyId } from "../../lib/company";
 import { businessPool } from "../../lib/database";
 import { FormError } from "../../ui/input";
 import { assistantAction } from "./assistant-actions";
+import { PersonalKey } from "./personal-key";
 
 export async function readAssistants(person: PersonActor) {
   const pool = businessPool(),
@@ -42,6 +44,12 @@ export function Connections({
               <strong>
                 <bdi>{c.label}</bdi>
               </strong>{" "}
+              {c.kind === "key" && c.expiresAt && (
+                <span className="assistant-detail">
+                  {t("assist.key")} ·{" "}
+                  {t("assist.expires", { time: `${date.format(new Date(c.expiresAt))} UTC` })}
+                </span>
+              )}
               {c.origin && <bdi dir="ltr">{c.origin}</bdi>}
             </div>
             <p className="assistant-detail">
@@ -106,7 +114,7 @@ export function Assistants({
   settings: AssistantSettings;
   t: Translate;
   me: string;
-  locale: string;
+  locale: Locale;
   answer: string | string[] | undefined;
 }) {
   const mine = settings.connections.filter((c) => c.person === me);
@@ -124,6 +132,7 @@ export function Assistants({
       ) : (
         <p className="room__text">{t(settings.eligible ? "assist.none" : "assist.ineligible")}</p>
       )}
+      {settings.eligible && <PersonalKey locale={locale} />}
     </section>
   );
 }

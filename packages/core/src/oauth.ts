@@ -138,6 +138,16 @@ export async function bodyOf(request: Request, signal: AbortSignal, maxBytes = 2
   }
 }
 
+export function assistantName(name: unknown) {
+  // Keep the displayed name in a single alphabet, matching oauth_client_name.
+  const label = typeof name === "string" ? name.normalize("NFC") : "";
+  return /^[A-Za-z0-9À-ÖØ-öø-ÿ][A-Za-z0-9À-ÖØ-öø-ÿ ._+&()'’#-]{0,199}$/u.test(label) &&
+    !label.includes("  ") &&
+    !label.endsWith(" ")
+    ? label
+    : null;
+}
+
 function registration(body: string) {
   const data = JSON.parse(body);
   if (!data || typeof data !== "object" || Array.isArray(data)) return null;
@@ -148,12 +158,9 @@ function registration(body: string) {
     grant_types: types = grants,
     response_types: responses = ["code"],
   } = data;
-  // Keep the displayed name in a single alphabet, matching oauth_client_name.
-  const label = typeof name === "string" ? name.normalize("NFC") : "";
+  const label = assistantName(name);
   if (
-    !/^[A-Za-z0-9À-ÖØ-öø-ÿ][A-Za-z0-9À-ÖØ-öø-ÿ ._+&()'’#-]{0,199}$/u.test(label) ||
-    label.includes("  ") ||
-    label.endsWith(" ") ||
+    !label ||
     method !== "none" ||
     "client_secret" in data ||
     !Array.isArray(types) ||

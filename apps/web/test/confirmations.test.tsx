@@ -170,6 +170,11 @@ it("labels the contacts and the role changes without displaying identifiers", as
     expect(visible).toContain(
       action === "core.contact.merged" ? "Viene unitoRelated" : "Viene ripristinatoRelated",
     );
+    expect(visible).toContain(
+      action === "core.contact.merged"
+        ? "Dati visibili da trasferire"
+        : "Dati visibili da restituire",
+    );
     expect(visible).toContain("Note 1");
     expect(visible).not.toContain(id);
     expect(visible).not.toContain(second);
@@ -189,8 +194,8 @@ it("labels the contacts and the role changes without displaying identifiers", as
   });
   const visible = (await page()).replace(/<[^>]*>/g, "");
   expect(visible).toContain("Member");
-  expect(visible).toContain("Adesso Commerciale");
-  expect(visible).toContain("Dopo la conferma Responsabile di sede");
+  expect(visible).toContain("Adesso: Commerciale");
+  expect(visible).toContain("Dopo la conferma: Responsabile di sede");
   expect(visible).not.toContain(id);
 });
 
@@ -222,6 +227,7 @@ it("shows the approval clock in company time only with visible assistant attribu
       />,
     );
   const approved = "2030-01-01T10:12:00Z";
+  expect(render("Example")).toContain("Assistente di Example (Demo)");
   expect(render("Example", approved)).toContain("Confermato da Example alle 11:12");
   expect(render("Example")).not.toContain("Confermato");
   expect(render(null, approved)).not.toContain("Confermato");

@@ -479,6 +479,14 @@ it("shares sliding write limits across connections and never admits a read token
   const { admin, company, web, contact } = f;
   const second = await fixtureCredential(admin, company, web.id);
   const read = await fixtureCredential(admin, company, web.id, "read");
+  const personal = await fixtureCredential(admin, company, web.id, "read", "key");
+  expect(
+    (await call("history.list", { kind: "contact", record: contact }, modern, {}, personal.token))
+      .data.rows,
+  ).toBeInstanceOf(Array);
+  expect(
+    (await call("contact.status_set", { contact, status }, modern, {}, personal.token)).http,
+  ).toBe(403);
   const set = { contact, status };
   const note = { contact, text: "Sample" };
   expect((await call("contact.status_set", set, modern, {}, read.token)).http).toBe(403);

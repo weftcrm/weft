@@ -5818,11 +5818,9 @@ test("connects an assistant across sign-in and exchanges the code without browse
       page.getByText("The code is incorrect or already used. Try the next code."),
     ).toBeVisible();
     await expect(page.getByRole("radio", { name: /Read only/ })).toBeChecked();
+    const consentStep = totpStep(Date.now()) + 1;
     // End the external navigation inside Chromium. Nothing leaves the fixture.
-    await typeQuietly(
-      page.getByLabel("Authenticator code"),
-      totpCode(seed, totpStep(Date.now()) + 1),
-    );
+    await typeQuietly(page.getByLabel("Authenticator code"), totpCode(seed, consentStep));
     const sent = page.waitForResponse(
       (r) => r.request().method() === "POST" && new URL(r.url()).pathname === "/oauth/consent",
     );
@@ -5875,6 +5873,38 @@ test("connects an assistant across sign-in and exchanges the code without browse
       ).toBe(true);
     }
     await people.getByRole("button", { name: /Disconnect Example/ }).click();
+    await expect(mine.getByText("No apps connected.")).toBeVisible();
+
+    // Key forms and consent share the same per-network one-second window.
+    await page.waitForTimeout(1000);
+    await mine.getByRole("button", { name: "Create a personal key" }).click();
+    await mine.getByLabel("Key name").fill("Notebook");
+    await mine.getByLabel("Days until expiry").fill("7");
+    await mine.getByRole("radio", { name: /Read only/ }).check();
+    await typeQuietly(mine.getByLabel("Authenticator code"), loginCode);
+    const create = mine.getByRole("button", { name: "Create key", exact: true });
+    await create.click();
+    await expect(mine.getByRole("alert")).toBeVisible();
+    await expect(mine.getByRole("radio", { name: /Read only/ })).toBeChecked();
+    // The consent already used the next step in the drift window.
+    while (totpStep(Date.now()) < consentStep) await page.waitForTimeout(500);
+    await typeQuietly(mine.getByLabel("Authenticator code"), totpCode(seed, consentStep + 1));
+    await create.click();
+    const dialog = mine.getByRole("dialog");
+    await expect.poll(() => dialog.isVisible()).toBe(true);
+    const field = mine.locator("textarea");
+    expect(/^wfk_[\w-]{43}$/.test(await field.inputValue())).toBe(true);
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await expect.poll(async () => (await field.inputValue()).length).toBe(0);
+    await expect(mine.getByText(/Personal key · Expires/)).toBeVisible();
+    await expect(people.getByText(/Personal key · Expires/)).toBeVisible();
+    await expect(mine.getByText("Read only · Not used yet")).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true,
+    );
+    await page.reload();
+    expect((await field.inputValue()).length).toBe(0);
+    await people.getByRole("button", { name: /Disconnect Notebook/ }).click();
     await expect(mine.getByText("No apps connected.")).toBeVisible();
   } finally {
     await context.close();

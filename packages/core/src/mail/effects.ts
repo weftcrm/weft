@@ -171,7 +171,7 @@ async function confirmationMailOf(
       locale: string;
       connection: string;
       app: string;
-      origin: string;
+      origin: string | null;
     }>("select * from weft.connection_mail_target($1,$2,$3)");
     if (!target || !NOTIFICATION_ID.test(target.connection)) return;
     const subject =
@@ -181,7 +181,7 @@ async function confirmationMailOf(
     return {
       to: target.address,
       subject,
-      text: `${subject}\n\n${target.app} (${target.origin})\n\n${app.origin}/settings#settings-assistants`,
+      text: `${subject}\n\n${target.app} (${target.origin ?? (target.locale === "it" ? "chiave personale" : "personal key")})\n\n${app.origin}/settings#settings-assistants`,
     };
   }
   const [target] = await gate.ask<{ address: string; locale: string; confirmation: string }>(

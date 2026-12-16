@@ -63,7 +63,7 @@ export async function proxy(request: NextRequest): Promise<Response | undefined>
     !serverAction &&
     ((verb === "GET" &&
       (path === "/oauth/authorize" || /^\/oauth\/continue\/[\w-]{16}$/.test(path))) ||
-      (verb === "POST" && path === "/oauth/consent"))
+      (verb === "POST" && (path === "/oauth/consent" || path === "/oauth/keys")))
   )
     return undefined;
   if (appAccess(request.method, path, serverAction, "anonymous") === 405) {

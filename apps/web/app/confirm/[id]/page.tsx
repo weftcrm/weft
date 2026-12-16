@@ -124,10 +124,10 @@ export default async function ReviewPage({ params }: { params: Promise<{ id: str
             </strong>
           </p>
           <p>
-            {t("confirm.before")} <bdi>{assignments(view.before)}</bdi>
+            {t("confirm.before")}: <bdi>{assignments(view.before)}</bdi>
           </p>
           <p>
-            {t("confirm.after")}{" "}
+            {t("confirm.after")}:{" "}
             <strong>
               <bdi>{assignments(view.after)}</bdi>
             </strong>
@@ -157,7 +157,9 @@ export default async function ReviewPage({ params }: { params: Promise<{ id: str
       )}
       {moved.length > 0 && (
         <p>
-          <strong>{t("confirm.visible")}</strong>
+          <strong>
+            {t(view.action === "core.contact.unmerged" ? "confirm.return" : "confirm.visible")}
+          </strong>
           <br />
           {moved.map(([kind, n]) => t(`confirm.moved.${kind}` as MessageKey, { n })).join(" · ")}
         </p>
