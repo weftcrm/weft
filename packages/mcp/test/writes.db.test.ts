@@ -733,7 +733,10 @@ it("lists and calls Sales only while Vendite is enabled and gates writes on the 
   barrier.mockResolvedValue("barrier_ready");
   clock.mockReturnValue(now + 8000);
   await listed(f.token, all);
+  const pending = await invitation("quote.cancel", { quote });
+  expect((await reviewConfirmation(...web(), pending)).state).toBe("pending");
   expect((await venditeUserDisable(...web())).answer).toBe("disabled");
+  expect((await reviewConfirmation(...web(), pending)).state).toBe("changed");
   await off();
   await unknown(all, f.token);
 });
@@ -836,7 +839,15 @@ it("refuses inherited discounts at the SQL writer under both assistant credentia
 
 it("moves deals alone and inside an approved order with the real nested customer follow", async () => {
   await enableSales();
-  const standalone = await createDeal(...web(), f.contact, "Standalone");
+  const priceId = await chairPrice();
+  const second = await createVariant(...web(), await createProduct(...web(), "Table"), "Oak");
+  const list = (await listPrices(...web()))[0]?.priceListId;
+  await setPrice(...web(), list, second, 10000n);
+  const secondPrice = (await listPrices(...web())).find((p) => p.variantId === second)?.id;
+  // Use the salesperson's own MCP connection and web session for the sale.
+  f = { ...f, ...(await salesWriter(f.siteId)) };
+  const firstBuyer = await contact("Initial buyer");
+  const standalone = await createDeal(...web(), firstBuyer, "Standalone");
   const stage = (await listDealStages(...web())).find((s) => s.type === "won")?.id;
   await plain("deal.move", { deal: standalone, stage });
   const { contact: buyer } = await plain("contact.create", {
@@ -847,7 +858,6 @@ it("moves deals alone and inside an approved order with the real nested customer
   });
   const { deal } = await plain("deal.create", { contact: buyer, title: "Linked" });
   const { quote } = await plain("quote.create", { contact: buyer, title: "Order", deal });
-  const priceId = await chairPrice();
   await plain("quote.line_add", {
     quote,
     kind: "vendite.product",
@@ -857,10 +867,6 @@ it("moves deals alone and inside an approved order with the real nested customer
     category: "standard",
   });
   // The salesperson adds the discounted product in Weft.
-  const second = await createVariant(...web(), await createProduct(...web(), "Table"), "Oak");
-  const list = (await listPrices(...web()))[0]?.priceListId;
-  await setPrice(...web(), list, second, 10000n);
-  const secondPrice = (await listPrices(...web())).find((p) => p.variantId === second)?.id;
   await addQuoteLine(...web(), quote, {
     kind: "vendite.product",
     priceId: secondPrice,
@@ -916,7 +922,7 @@ it("moves deals alone and inside an approved order with the real nested customer
     expect(rows.rows).toEqual([
       {
         credential: "assistant",
-        target_id: f.contact,
+        target_id: firstBuyer,
         action_id: "core.contact.became_customer",
         ordinal: null,
         parent_ordinal: null,
@@ -982,8 +988,7 @@ it("moves deals alone and inside an approved order with the real nested customer
   }
 });
 
-it("keeps a delegated writer inside their assigned site", async () => {
-  const site = await createSite(...web(), "Other");
+async function salesWriter(site: string) {
   const role = (await readRoles(...web())).find((r) => r.readyKey === "sales");
   if (!role) throw new Error("Missing role");
   const person = await createPerson(
@@ -993,9 +998,18 @@ it("keeps a delegated writer inside their assigned site", async () => {
   );
   await setPersonRoles(...web(), person, [role.id]);
   await setPersonSites(...web(), person, [site]);
-  await openFullSession(db, person);
+  const session = await openFullSession(db, person);
   await f.admin.query("update weft.roles set assistants_allowed=true where id=$1", [role.id]);
-  const { token } = await fixtureCredential(f.admin, f.company, person, "write");
+  const grant = await fixtureCredential(f.admin, f.company, person, "write");
+  return {
+    ...grant,
+    web: { kind: "user" as const, id: person, credential: { kind: "web" as const, session } },
+  };
+}
+
+it("keeps a delegated writer inside their assigned site", async () => {
+  const site = await createSite(...web(), "Other");
+  const { token } = await salesWriter(site);
   const edit = (name: string, args: object) => call(name, args, modern, {}, token);
   expect(
     (await edit("contact.create", { site, kind: "person", name: "In scope" })).data.status,
