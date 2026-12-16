@@ -2,7 +2,7 @@
 
 Weft is an open source modular platform with AI at the center, launched as a CRM. In the target architecture, a small core will hold what every company needs, plugins will add to it, and every feature will be an action that people use by clicking and AI uses on their behalf, within the same permissions. It will need only the app and a PostgreSQL database. Password-reset mail and an account-lock notice, as shipped, also need the `work` process and an SMTP server. The worker sends only to an address on the allow-list. The [README](../README.md) has the longer description.
 
-Much of this does not exist yet. Settings can record an assistant policy. It shows each person's connections and can disconnect them. Assistants start disabled. [`packages/mcp`](../packages/mcp) is a separate process. At `POST /mcp` it lists twenty-one read tools. A connection with editing access also lists twelve ordinary changes and five requests that a person must approve in the app. The test-server edge sends that path, and the protected-resource document, to that process. OAuth and confirmation stay on the app. [Status](./status.md) says what has shipped.
+Much of this does not exist yet. Settings can record an assistant policy. It shows each person's connections and can disconnect them. Assistants start disabled. [`packages/mcp`](../packages/mcp) is a separate process. At `POST /mcp` it lists twenty-one read tools. A connection with editing access also lists twelve ordinary changes and five requests that a person must approve in the app. The test-server edge sends that path, and the protected-resource document, to that process. OAuth, personal keys and confirmation stay on the app. [Status](./status.md) says what has shipped.
 
 ## Wiki pages
 

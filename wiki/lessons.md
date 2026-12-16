@@ -80,5 +80,6 @@ Each lesson comes from a gap that review or testing found. The fixes are on `mai
 ## MCP writes
 
 - **An echoed client state is only a poll.** [`writes.ts`](../packages/mcp/src/writes.ts) accepts `requestState` solely to read `weft.confirmation_result`. It does not create, approve or execute a request, even when the client says it accepted the invitation. The person still decides on the web page.
+- **A personal key spends the same authenticator as sign-in.** [`0061_personal_keys.sql`](../packages/core/migrations/0061_personal_keys.sql) checks the same factor, the same `last_step` and the same failed-attempt count as sign-in and OAuth consent. Five wrong codes lock the factor and make a later issue `not_enrollable`. An existing key then fails reads with `42501`. The database stores only the SHA-256 digest.
 
 The reasoning behind the rules is in [Decisions](./decisions.md).
