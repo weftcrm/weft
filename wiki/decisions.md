@@ -837,8 +837,14 @@ The 2026-12-09 session proof still applies to a browser session on `weft_busines
 
 **2026-12-16.** Each core action version is classified once, as exposed, confirmable or excluded. [0053_credentials.sql](../packages/core/migrations/0053_credentials.sql) adds the class column, the excluded default, and the exposed and confirmable lists. [0054_tool_catalogue.sql](../packages/core/migrations/0054_tool_catalogue.sql) inserts `core.contact.status_changed_many` as confirmable and moves `core.contact.file_removed` to excluded. [catalogue.ts](../packages/core/src/tools/catalogue.ts) describes those classes. No transport or dispatcher reads that module.
 
-Follow paths live in `weft_meta.assistant_follows`. A path names a reviewed root, a parent and a child action version. Nothing in the database or the runtime reads those paths yet, so membership is not yet enforced. It grants no permission.
+Follow paths live in `weft_meta.assistant_follows`. A path names a reviewed root, a parent and a child action version. [0055_confirmations.sql](../packages/core/migrations/0055_confirmations.sql) reads that row when a confirmed child step opens, and refuses a child that is not on the path. The path still grants no permission.
 
-A confirmed effect is refused. `weft.team_effect` raises `confirmation unavailable` when the attempt carries a confirmation. No confirmation can run until an executor binds and checks that exact step. An empty argument object still requires a checked step. SQL `NULL` means the writer has no argument contract.
+When an attempt carries a confirmation, `weft.team_effect` locks that review and marks the matching step checked. The step must already be claimed, the review must be `bound` to the same web session, and the arguments must equal the stored step, including an empty object. SQL `NULL` is refused (`assistant_excluded`). A reserved step that is missing, past `bound_until`, or past the attempt lease raises `confirmation unavailable`.
 
-**Reason:** the catalogue can name what a later assistant may call without giving that call a way to run.
+**Reason:** the catalogue can name what a later assistant may call. The confirmation row, not the catalogue module, is what allows one reviewed call to run.
+
+## Delegated write review
+
+**2026-12-16.** `weft.request_confirmation` runs as security definer and is granted only to `weft_assistant`. It requires the current proof to be an assistant write credential, stores the plan snapshot and the handler input, and returns only the request id. `weft.review_confirmation` is granted only to `weft_business`. A null decision opens the page and inserts a nonce for that web session. The nonce is stored as SHA-256 and expires at 10 minutes or at the invitation, whichever is sooner. A decision deletes that nonce and every other nonce for the request, so one pending review accepts one decision. The page at [`apps/web/app/confirm/[id]/actions.ts`](../apps/web/app/confirm/[id]/actions.ts) sends the request id, `approved` or `denied`, the nonce and the digest. A retry after approval sends the request id and `retry`, then calls `executeConfirmation`, which requires a web session and runs only while the review state is still `approved`. The server action ignores any other form field.
+
+**Reason:** the browser must not choose the action, the target or the handler input. Those were stored when the assistant login asked for review. The person only accepts or refuses that snapshot, with a nonce bound to this session and this page.
