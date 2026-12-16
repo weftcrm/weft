@@ -80,6 +80,7 @@ Each lesson comes from a gap that review or testing found. The fixes are on `mai
 ## MCP writes
 
 - **An echoed client state is only a poll.** [`writes.ts`](../packages/mcp/src/writes.ts) accepts `requestState` solely to read `weft.confirmation_result`. It does not create, approve or execute a request, even when the client says it accepted the invitation. The person still decides on the web page.
+- **A priced line inherits the document discount.** [`0062_assistant_sales.sql`](../packages/core/migrations/0062_assistant_sales.sql) rejects a non-zero `p_discount` when the proof is not `web`, then inserts the line and reads the locked draft. A priced line on a draft whose `discount_bps` is not 0 raises `assistant_excluded` with detail `discount_web_only` and rolls the line and its effect back. Refusing only the line argument would still apply a discount entered in the app. [`writes.db.test.ts`](../packages/mcp/test/writes.db.test.ts) covers both the assistant credential and the confirmed credential.
 - **A personal key spends the same authenticator as sign-in.** [`0061_personal_keys.sql`](../packages/core/migrations/0061_personal_keys.sql) checks the same factor, the same `last_step` and the same failed-attempt count as sign-in and OAuth consent. Five wrong codes lock the factor and make a later issue `not_enrollable`. An existing key then fails reads with `42501`. The database stores only the SHA-256 digest.
 
 The reasoning behind the rules is in [Decisions](./decisions.md).
