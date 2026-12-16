@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Run only with a disposable installation and no other benchmark on the host.
 import { randomBytes, randomUUID } from "node:crypto";
-import { Agent, get } from "node:https";
+import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import { connect, type TLSSocket } from "node:tls";
+import { Worker } from "node:worker_threads";
 import type pg from "pg";
 
 const invalid = () => "wfa_" + randomBytes(32).toString("base64url");
-const p95 = (xs: number[]) => xs.sort((a, b) => a - b)[Math.ceil(xs.length * 0.95) - 1] ?? Infinity;
-
 export async function load(
   admin: pg.Client,
   base: string,
@@ -18,16 +17,23 @@ export async function load(
   connection: string,
   salesWrite?: () => Promise<boolean>,
 ) {
-  // Keep the foreground connections separate from the burst client's
-  // socket pool. Pair each loaded interval with its own warm baseline.
-  const pages = new Agent({ keepAlive: true, maxSockets: 2 });
+  // The burst client creates twenty requests in one turn. Its event loop
+  // must never be responsible for recording when a page finishes.
   const paths = ["/sign-in", "/contacts"];
+  const pages = new Worker(new URL("./mcp-pages.ts", import.meta.url), {
+    workerData: { base, cookie, paths },
+  });
+  async function sample(count: number): Promise<number[]> {
+    const reply = once(pages, "message");
+    pages.postMessage(count);
+    return (await reply)[0];
+  }
   const rounds = salesWrite ? 5 : 1;
   const samples = [];
   try {
     for (let i = 0; i < rounds; i++) samples.push(await measure());
   } finally {
-    pages.destroy();
+    await pages.terminate();
   }
   const median = (values: number[]) =>
     values.sort((a, b) => a - b)[Math.floor(values.length / 2)] ?? Infinity;
@@ -51,34 +57,6 @@ export async function load(
     const background = new Set<Promise<void>>();
     const failures = new Set<string>();
     const counts = new Map<string, number>();
-    async function sample(count: number) {
-      return Promise.all(
-        paths.map(async (path) => {
-          const times = [];
-          for (let i = 0; i < count; i++) {
-            const start = performance.now();
-            await new Promise<void>((resolve, reject) => {
-              get(
-                base + path,
-                { agent: pages, headers: path === "/contacts" ? { cookie } : {} },
-                (response) => {
-                  response.on("error", reject);
-                  response.on("end", () => {
-                    if (response.statusCode !== 200)
-                      reject(new Error("Page failed " + path + " " + response.statusCode));
-                    else resolve();
-                  });
-                  response.resume();
-                },
-              ).on("error", reject);
-            });
-            times.push(performance.now() - start);
-            await delay(30);
-          }
-          return p95(times);
-        }),
-      );
-    }
     function partial(header: boolean) {
       const socket = connect(
         { host: hostname, servername: hostname, port: Number(port || 443) },
@@ -126,7 +104,9 @@ export async function load(
       background.add(job);
       void job.finally(() => background.delete(job));
     }
+    const durations: number[] = [];
     const burst = () => {
+      const start = performance.now();
       for (let i = 0; i < 4; i++) {
         flood("/mcp", '{"jsonrpc":"2.0","id":1,"method":"tools/list"}');
         flood(
@@ -151,6 +131,7 @@ export async function load(
         );
         flood("/confirm/" + randomUUID());
       }
+      durations.push(performance.now() - start);
     };
     await sample(40);
     const baseline = await sample(200);
@@ -195,6 +176,7 @@ export async function load(
         console.log("Completed Sales writes", writes);
         if (!writes) throw new Error("No Sales writes under load");
       }
+      console.log("Median client time scheduling 20 requests, ms", median(durations).toFixed(2));
       const remaining = Number(
         (await admin.query("select count(*) from weft.push_queue where connected=$1", [connection]))
           .rows[0].count,
