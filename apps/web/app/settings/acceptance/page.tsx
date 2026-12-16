@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-
 import { acceptanceChecklist } from "@weft/core";
 import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";

@@ -19,7 +19,6 @@
 // An anonymous visitor sent to sign in from the page of one notification (the
 // link of an email, S24) keeps that path in a short-lived cookie
 // (lib/destination.ts), so sign-in and the second factor end there.
-
 import type { NextRequest } from "next/server";
 import { appAccess, SIGN_IN_PATH } from "./lib/access";
 import { destinationCookie } from "./lib/destination";
@@ -54,9 +53,6 @@ export async function proxy(request: NextRequest): Promise<Response | undefined>
   }
   if (!throughEdge(request.headers, secret)) return edgeRefusal();
   const path = request.nextUrl.pathname;
-  if (path === "/settings/acceptance" && !salesAcceptanceEnabled()) {
-    return new Response(null, { status: 404, headers: { "cache-control": "no-store" } });
-  }
   const verb = request.method.toUpperCase();
   if (STATIC.test(path) && (verb === "GET" || verb === "HEAD")) return undefined;
   const serverAction = request.headers.has("next-action");
@@ -72,6 +68,9 @@ export async function proxy(request: NextRequest): Promise<Response | undefined>
   } catch (error) {
     logEvent("proxy.session-unchecked", error);
     return refusalPage(request.headers, 503);
+  }
+  if (visitor !== "anonymous" && path === "/settings/acceptance" && !salesAcceptanceEnabled()) {
+    return new Response(null, { status: 404, headers: { "cache-control": "no-store" } });
   }
   const access = appAccess(request.method, path, serverAction, visitor);
   if (access === "allow") return undefined;

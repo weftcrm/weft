@@ -9,7 +9,6 @@
 // whom manages them (the owner), the statuses of the contacts (statuses.tsx,
 // S15). The forms are in actions.ts; the page shows a refused form again with a
 // fixed reason, never with a value typed.
-
 import {
   contactRelationCursor,
   LOCKOUT_BOUNDS,

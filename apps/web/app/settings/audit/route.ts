@@ -14,7 +14,6 @@ import { sameOrigin } from "../../../lib/access";
 import { authSettings } from "../../../lib/auth";
 import { historyContext, maySearchAuditFor } from "../../../lib/history";
 import { escapeHtml, localeOf } from "../../../lib/refusal";
-import { salesAcceptanceEnabled } from "../../../lib/sales-acceptance";
 import { ForbiddenError, requirePerson } from "../../../lib/visitor";
 import { STANDALONE_BRAND, STANDALONE_STYLE } from "../../../ui/standalone";
 import { historyActionLabel } from "../../history/labels";
@@ -35,15 +34,12 @@ function searchPage(request: NextRequest, actor: string, view?: ActorHistory, in
           timeStyle: "short",
           timeZone: view.timeZone,
         });
-  const rows = salesAcceptanceEnabled()
-    ? view?.rows
-    : view?.rows.filter((row) => row.action !== "core.acceptance.changed");
   const result =
-    rows === undefined
+    view === undefined
       ? ""
-      : rows.length === 0
+      : view.rows.length === 0
         ? `<p>${esc(t("history.audit.empty"))}</p>`
-        : `<ul>${rows
+        : `<ul>${view.rows
             .map(
               (r) =>
                 `<li><strong>${esc((r.kind === "plugin" ? historyActionLabel(t, r.action) : undefined) ?? `${r.action}@${r.version}`)}</strong> · ${esc(r.kind)} · ${esc(r.target)} · ${esc(r.outcome)} · <time datetime="${esc(r.occurredAt)}">${esc(format?.format(new Date(r.occurredAt)) ?? "")}</time></li>`,

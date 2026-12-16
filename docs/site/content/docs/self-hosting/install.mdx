@@ -49,7 +49,7 @@ Weft reads its settings from the environment only. Keep the secrets out of the r
 - `WEFT_DATABASE_URL`: a connection as `weft_runtime`.
 - `WEFT_BUSINESS_DATABASE_URL`: a connection as `weft_business`.
 - `WEFT_JOBS_DATABASE_URL`: a connection as `weft_jobs`, used by official plugin verification. When `WEFT_DATABASE_URL` or `WEFT_BUSINESS_DATABASE_URL` is set, the app refuses to start if this setting is missing. A value that is not a PostgreSQL connection URL is refused whether or not those settings are set.
-- `WEFT_SALES_ACCEPTANCE` (internal: test server only) is off by default. Set it to `1` on the web server to enable the owner’s Sales acceptance checklist and approval. Any other value hides the checklist and returns 404 for reads and saves. Disabling it preserves saved progress.
+- `WEFT_SALES_ACCEPTANCE` (internal: test server only) is off by default. Set it to `1` on the web server to enable the owner’s Sales acceptance checklist and approval. Any other value hides the checklist and returns 404 for signed-in reads and saves. Disabling it preserves saved progress.
 - `WEFT_COMPANY_ID`: the uuid of the company this instance serves. It is not a secret.
 - `WEFT_AUTH_SECRET`: the key that signs sessions and protects the second factor and the password reset links, at least 32 characters. Generate it on the server as random characters, for example with `openssl rand -hex 32`. It is a secret. Changing it:
   - signs everyone out;
