@@ -16,12 +16,12 @@ docs/site/
       crm/            contacts
       developers/     plugins: the card, the check command, the SDK
       images/         screenshots from the app with fictional examples
-      agents/         reserved: tools for AI agents, once the MCP server exists
+      agents/         assistant tool catalogue
 ```
 
 Each page is MDX with plain Markdown inside, and starts with a frontmatter `title` and `description`. Links between pages use the site path, such as `/docs/accounts/sign-in`. Pages describe only what is merged on `main`, checked against the code, never against plans. Examples use the invented company Bottega Esempio and its people and products; never real people, customers or addresses.
 
-`agents/` does not exist yet: the MCP server is not built.
+Run `node packages/core/src/tools/docs.ts` from the repository root to regenerate the assistant catalogue. There is no MCP endpoint.
 
 ## The rule
 

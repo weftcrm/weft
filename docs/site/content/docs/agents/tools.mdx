@@ -1,0 +1,102 @@
+---
+title: Assistant tool catalogue
+description: How Weft classifies operations, permissions and confirmation requirements.
+---
+
+# Assistant tool catalogue
+
+This reference describes the access rules in the core. This version has no assistant endpoint. The operations below cannot be called by external apps.
+
+Each operation uses the person's permissions. Record, field and site restrictions still apply. A change that involves several records requires access to all of them. A refused step cancels the entire operation.
+
+The page size defaults to 25 records and has a maximum of 100. A page may contain up to 64 KiB. A cursor expires after 15 minutes and belongs to one connection and query.
+
+## Read access
+
+| Tool | Inputs | Required permission | Effect |
+| --- | --- | --- | --- |
+| `contact.list` | filters, sort | contact read | Search the contact directory. |
+| `contact.get` | contact | contact read | Read visible fields, channels and notes. |
+| `contact.duplicates` | contact | contact read | List visible possible duplicates. |
+| `contact.merges` | contact | contact read | List merge history. |
+| `contact.statuses` | none | team member | List available statuses. |
+| `contact.status` | contact | contact status read | Read current status and changes. |
+| `contact.activities` | contact | contact activities read | List visible activities. |
+| `contact.relations` | contact, search | contact relations read | List relationships and candidates. |
+| `contact.custom` | contact | contact field read | Read permitted custom fields. |
+| `contact.custom_search` | field, value | contact field read | Search an indexed field. |
+| `agenda.list` | day | contact activities read | Read the agenda for one day. |
+| `history.list` | record type, record | record read | List visible events. |
+| `file.list` | contact | contact files read | List attachment metadata. |
+| `file.get` | contact, file | contact files read | Read metadata and the contact page link. |
+| `person.list` | none | user read | List visible team members. |
+| `site.list` | none | site read | List visible sites. |
+| `role.list` | none | role read | List visible roles. |
+| `record.types` | type | record read | List record definitions. |
+| `record.list` | version | record read | List records. |
+| `record.get` | record | record read | Read a record. |
+| `deal.list` | contact | deal read | List deals. |
+| `deal.stages` | none | deal read | Read deal stages. |
+| `catalog.products` | none | catalog read | List products. |
+| `catalog.variants` | none | catalog read | List variants. |
+| `catalog.price_lists` | none | catalog read | List price lists. |
+| `catalog.prices` | none | catalog read | Read current prices. |
+| `catalog.regimes` | none | catalog read | Read tax regimes. |
+| `catalog.tax_line` | amount, tax mode, category | catalog read | Preview a line amount. |
+| `quote.list` | contact | quote read | List quotes. |
+| `quote.get` | quote | quote read | Read a revision and totals. |
+| `quote.print_page` | quote | quote read | Return the signed-in quote page link. Printing requires a separate form submission. |
+| `quote.prints` | quote | quote read | List past prints without PDF data. |
+| `order.get` | quote, optional revision | quote read | Read an order revision. |
+
+## Changes without a confirmation step
+
+| Tool | Inputs | Required permission | Effect |
+| --- | --- | --- | --- |
+| `contact.create` | kind, name, site, contact details | create contact (name) | Add a contact. |
+| `contact.note_add` | contact, text | update contact (notes) | Add a note. |
+| `contact.activity_add` | contact, kind, title, time, assignee | update contact (activities) | Add an activity or task. |
+| `contact.task_change` | contact, task, revision, change | update contact (activities) | Edit, complete or reassign a task. |
+| `contact.phone_change` | contact, channel, number | update contact (phone) | Replace an existing phone number. |
+| `contact.status_set` | contact, status | update contact (status) | Change one status. |
+| `contact.mark_customer` | contact | update contact (status) | Move one contact to customer status. |
+| `contact.relation_set` | contacts, type, direction, revision | update contact (relations) | Set a relationship between two contacts. |
+| `contact.custom_set` | contact, field, value | update contact (custom_fields) | Set a custom field. |
+| `contact.private_custom_set` | contact, field, value | update contact (private_custom_fields) | Set a private custom field. |
+| `contact.file_restore` | contact, file | update contact (files) | Restore a retained attachment. |
+| `deal.create` | contact, title | create deal (title) | Add a deal. |
+| `deal.move` | deal, stage | update deal (stage) | Move a deal. A win can also update the contact. |
+| `quote.create` | contact, title, optional deal | create quote (title) | Add a draft without a discount. |
+| `quote.line_add` | draft, kind, text, quantity, pricing | update quote (lines) | Add a line without a discount. |
+| `history.undo` | record, event | inverse action grant | Undo an eligible ordinary change. |
+
+## Changes that require confirmation
+
+| Tool | Inputs | Required permission | Effect |
+| --- | --- | --- | --- |
+| `contact.merge` | survivor, absorbed contact | update contact (address, email, name, notes, phone, source, status) | Combine two contacts and move linked records. |
+| `contact.unmerge` | survivor, absorbed contact | update contact (address, email, name, notes, phone, source, status) | Reverse the latest eligible merge. |
+| `contact.status_bulk` | 1–100 distinct contacts, status | update contact (status) | Change all statuses atomically, in selection order. |
+| `person.roles_set` | another person, role IDs | update user (roles) | Replace all role assignments. |
+| `person.sites_set` | another person, site IDs | update user (sites) | Replace all site assignments. |
+| `quote.cancel` | draft quote | update quote (lines) | Cancel a draft and keep its number. |
+| `quote.line_remove` | draft quote, line | update quote (lines) | Remove a line and recalculate totals. |
+| `catalog.price_set` | list, variant, minor units | update catalog (amount) | Set a variant price in an existing list. |
+| `catalog.regime_select` | regime ID | update catalog (regime) | Select the company tax regime. |
+| `catalog.numbering_set` | quote and order prefixes and templates | update catalog (regime) | Set both document series for future numbers. |
+| `catalog.quote_rule_set` | calculation rule | update catalog (regime) | Set the calculation rule for future documents. |
+| `order.create` | accepted quote | update quote (lines) | Create an order and mark the linked deal won or the contact as a customer. |
+| `order.revise` | quote, previous revision, line change | update quote (lines) | Add a line without a new discount or remove a line in a new revision. |
+
+## Outside the catalogue
+
+- Installation, sign-in, passwords, recovery and account protection stay in Weft.
+- Create people and sites, change account state, reset verification and manage role policies in Settings. Changes to your own roles or sites require the web app.
+- Administration, appearance, disk limits, assistant policy, audit searches, language, notifications and preferences stay in Weft.
+- Manage plugins and their bindings in Settings. Plugin writes and individual record requests are outside this catalogue.
+- Use the contact form for duplicate checks on unsaved details. Configure statuses, fields and indexes in Weft.
+- Use Weft to delete tasks, clear custom values, remove relationships or undo changes that require confirmation.
+- Upload, download, remove or share files and revoke links in Weft.
+- Use Weft to change record definitions, records and record links.
+- Create products, variants and price lists, verify tax regimes and configure stages in Weft.
+- Enter discounts in Weft, including on new order lines. Use Weft for quote revisions, signed acceptance, printing, PDF downloads, print settings and line kind registration.

@@ -60,6 +60,7 @@ const SHIPPED = [
   "0051_disk_data",
   "0052_acceptance_version",
   "0053_credentials",
+  "0054_tool_catalogue",
 ];
 
 const databases: TestDatabase[] = [];

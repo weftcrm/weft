@@ -5,7 +5,13 @@ import pg from "pg";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { loadShippedMigrations, migrate } from "../../src/admin.ts";
 import { CONTACT_RELATION_CHANGED_REF } from "../../src/core-actions.ts";
-import { CATALOG_GRANTS, DEAL_GRANTS, DIRECTORY_GRANT, QUOTE_GRANTS } from "../../src/grants.ts";
+import {
+  BULK_STATUS_GRANT,
+  CATALOG_GRANTS,
+  DEAL_GRANTS,
+  DIRECTORY_GRANT,
+  QUOTE_GRANTS,
+} from "../../src/grants.ts";
 import {
   ActionDeniedError,
   addContactNote,
@@ -418,6 +424,7 @@ it("keeps the S16 SQL contract and undoes a populated merge after upgrading from
       "function weft.record_history_for(p_kind text, p_record uuid, p_after uuid): EXECUTE",
       "function weft.record_types_for(p_type uuid): EXECUTE",
       "function weft.records_for(p_version uuid, p_after uuid): EXECUTE",
+      BULK_STATUS_GRANT,
       DIRECTORY_GRANT,
       ...CATALOG_GRANTS,
       ...DEAL_GRANTS,

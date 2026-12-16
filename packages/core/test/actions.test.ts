@@ -294,6 +294,7 @@ describe("action registry", () => {
       "core.contact.private_custom_value_changed@1",
       "core.contact.relation_changed@1",
       "core.contact.status_changed@1",
+      "core.contact.status_changed_many@1",
       "core.contact.task_changed@1",
       "core.contact.unmerged@1",
       "core.contact_custom_type.fields_published@1",
