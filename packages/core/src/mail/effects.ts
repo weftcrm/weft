@@ -161,9 +161,25 @@ export function mailOfEffect(payload: unknown, links: ResetLinkKey): OutgoingMai
 async function confirmationMailOf(
   gate: EffectGate,
   source: NotificationMailSource | undefined,
+  connected: boolean,
 ): Promise<OutgoingMail | undefined> {
   const app = readAppOrigin(source?.appUrl);
   if (!("origin" in app)) return;
+  if (connected) {
+    const [target] = await gate.ask<{ address: string; locale: string; connection: string }>(
+      "select * from weft.connection_mail_target($1,$2,$3)",
+    );
+    if (!target || !NOTIFICATION_ID.test(target.connection)) return;
+    const subject =
+      target.locale === "it"
+        ? "Un nuovo assistente è stato collegato al tuo account"
+        : "A new assistant was connected to your account";
+    return {
+      to: target.address,
+      subject,
+      text: `${subject}\n\n${app.origin}/settings#settings-assistants`,
+    };
+  }
   const [target] = await gate.ask<{ address: string; locale: string; confirmation: string }>(
     "select * from weft.confirmation_mail_target($1,$2,$3)",
   );
@@ -227,9 +243,14 @@ export function mailAdapter(
       payload !== null &&
       Object.keys(payload).length === 2 &&
       own(payload, "kind") === "mail" &&
-      own(payload, "template") === "assistant_confirmation";
+      (own(payload, "template") === "assistant_confirmation" ||
+        own(payload, "template") === "assistant_connected");
     const mail = confirmation
-      ? await confirmationMailOf(gate, notifications)
+      ? await confirmationMailOf(
+          gate,
+          notifications,
+          own(payload, "template") === "assistant_connected",
+        )
       : notification
         ? await notificationMailOf(gate, notifications)
         : mailOfEffect(effect.payload, links);

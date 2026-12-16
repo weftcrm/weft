@@ -826,3 +826,36 @@ input[type="file"]::file-selector-button {
   display: block;
   color: var(--accent-text);
 }
+
+.assistant-list {
+  list-style: none;
+  padding: 0;
+  margin: var(--space-3) 0;
+}
+.assistant-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  border-bottom: 1px solid var(--line-default);
+  padding-block: var(--space-2);
+  overflow-wrap: anywhere;
+}
+.assistant-list [role="switch"] {
+  min-width: 6rem;
+}
+.assistant-app {
+  display: grid;
+  padding: var(--space-4);
+  border: 1px solid var(--line-default);
+  border-radius: var(--radius-md);
+  overflow-wrap: anywhere;
+  gap: var(--space-1);
+}
+.assistant-app bdi {
+  margin-bottom: var(--space-2);
+}
+.assistant-consent .choices__option {
+  align-items: baseline;
+}

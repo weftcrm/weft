@@ -39,6 +39,11 @@ Opening one lets you check the details before you decide. A request leaves the b
 decline it, execution starts or it expires. Task email preferences do not apply to these requests.
 This release keeps external assistant access disabled.
 
+When an app first exchanges an approved code, Weft alerts you in the bell, by email and on
+registered push devices. Open **Settings → Assistants** to review and disconnect apps.
+Assistant emails follow your Weft language. If a push provider rejects a device with HTTP 403,
+404 or 410, Weft removes that registration. Enable push on that device again to reconnect it.
+
 If the installation sends mail and allows your address, you also get a short notice and a link. To review a request, sign in to Weft. Opening the link never approves it. The public edge still blocks confirmation pages in this release.
 
 For push, open **Notifications**, find **Assistant requests** under **Your choices**, name the device and choose **Enable on this device**. On iPhone, add Weft to the Home Screen first and open it from there. Edge on Windows is unsupported. You can list and remove up to five devices. Signing out removes that session’s device. A password change, password reset or account deactivation removes all of them.

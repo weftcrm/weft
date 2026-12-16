@@ -27,7 +27,7 @@ import { translator } from "../i18n/translate";
 import { STANDALONE_BRAND, STANDALONE_STYLE } from "../ui/standalone";
 import { ENROLMENT_PATH, SIGN_IN_PATH, sameOrigin } from "./access";
 import { authSettings, type StepForm, type StepReply } from "./auth";
-import { afterSignIn, DESTINATION_COOKIE } from "./destination";
+import { afterSignIn, connectionId, connectionPath, DESTINATION_COOKIE } from "./destination";
 import { logEvent } from "./log";
 import { escapeHtml, localeOf } from "./refusal";
 
@@ -120,9 +120,10 @@ export async function handleStep(
   }
   const enrolling = fields.includes("ticket");
   let ticket: string | undefined;
+  let rid: string | undefined;
   const back = (error: SecondFactorError) => {
     const response = NextResponse.redirect(
-      new URL(`${ENROLMENT_PATH}?error=${error}`, origin),
+      new URL(`${ENROLMENT_PATH}?error=${error}${rid ? `&connect=${rid}` : ""}`, origin),
       303,
     );
     response.headers.set("cache-control", "no-store");
@@ -133,6 +134,7 @@ export async function handleStep(
   let form: StepForm;
   try {
     const data = await request.formData();
+    rid = connectionId(data.get("connect"));
     const values = Object.fromEntries(fields.map((name) => [name, field(data, name)]));
     if (fields.some((name) => values[name] === undefined)) return back("code");
     form = values as unknown as StepForm;
@@ -160,7 +162,7 @@ export async function handleStep(
   if (result.outcome !== "ok") return back(result.outcome);
   // The page of the notification the person opened signed out, kept by the
   // proxy, or home; used up here.
-  const kept = request.cookies.get(DESTINATION_COOKIE)?.value;
+  const kept = rid ? connectionPath(rid) : request.cookies.get(DESTINATION_COOKIE)?.value;
   const response =
     enrolling && result.recoveryCodes !== undefined
       ? new NextResponse(recoveryCodesPage(request.headers, result.recoveryCodes, kept), {
@@ -169,7 +171,8 @@ export async function handleStep(
         })
       : NextResponse.redirect(new URL(afterSignIn(kept), origin), 303);
   response.headers.set("cache-control", "no-store");
-  if (kept !== undefined) response.cookies.set(DESTINATION_COOKIE, "", { path: "/", maxAge: 0 });
+  if (!rid && kept !== undefined)
+    response.cookies.set(DESTINATION_COOKIE, "", { path: "/", maxAge: 0 });
   if (enrolling) keepOffer(response, origin, undefined);
   for (const cookie of result.headers.getSetCookie()) response.headers.append("set-cookie", cookie);
   return response;

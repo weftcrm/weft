@@ -198,6 +198,9 @@ jobs:
           # S42 starts with its own empty install, independent of the owner demos.
           WEFT_ADMIN_DATABASE_URL=postgres://postgres@localhost:5432/postgres WEFT_DATABASE_NAME=weft_s42 pnpm db:provision
           WEFT_MIGRATOR_DATABASE_URL=postgres://weft_migrator@localhost:5432/weft_s42 pnpm db:migrate
+          # Browser consent runs with a separate issuer and owner.
+          WEFT_ADMIN_DATABASE_URL=postgres://postgres@localhost:5432/postgres WEFT_DATABASE_NAME=weft_consent pnpm db:provision
+          WEFT_MIGRATOR_DATABASE_URL=postgres://weft_migrator@localhost:5432/weft_consent pnpm db:migrate
       - name: Build the web app
         run: pnpm --filter @weft/web build
       # Everything the sealed tests are given: the app's database and address, a

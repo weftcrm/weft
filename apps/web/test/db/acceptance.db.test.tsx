@@ -492,6 +492,7 @@ describe("auth acceptance gate on the web", () => {
       "/forgot-password",
       "/notifications",
       "/notifications/[id]",
+      "/oauth/consent/[rid]",
       "/records",
       "/reset-password",
       "/settings",
@@ -517,6 +518,9 @@ describe("auth acceptance gate on the web", () => {
       "/contacts/[id]/files",
       "/contacts/[id]/plugin-tabs",
       "/files/c/download",
+      "/oauth/authorize",
+      "/oauth/consent",
+      "/oauth/continue/[rid]",
       "/settings/audit",
       "/sign-out",
       "/two-factor/enrol",
@@ -541,16 +545,19 @@ describe("auth acceptance gate on the web", () => {
     }
     for (const path of [...pages, ...handlers.filter((each) => !each.startsWith("/api/"))]) {
       const open = PUBLIC_PATHS.includes(path);
+      // OAuth route handlers apply their own session rules after admission.
+      const authorize = path === "/oauth/authorize";
+      const consent = path === "/oauth/consent";
       const action = { "next-action": "7f00" };
       // An anonymous visitor: the public pages with their server actions, and sign-out.
       expect(await proxied("GET", path, anonymous), `anonymous GET ${path}`).toBe(
-        open ? "allow" : 303,
+        open || authorize ? "allow" : 303,
       );
       expect(await proxied("HEAD", path, anonymous), `anonymous HEAD ${path}`).toBe(
         open ? "allow" : 303,
       );
       expect(await proxied("POST", path, anonymous), `anonymous POST ${path}`).toBe(
-        open || path === SIGN_OUT_PATH ? "allow" : 403,
+        open || consent || path === SIGN_OUT_PATH ? "allow" : 403,
       );
       expect(
         await proxied("POST", path, { ...anonymous, ...action }),
@@ -558,10 +565,10 @@ describe("auth acceptance gate on the web", () => {
       ).toBe(open ? "allow" : 403);
       // A restricted session: the second-factor page, its forms and sign-out; no server action.
       expect(await proxied("GET", path, restricted), `restricted GET ${path}`).toBe(
-        path === "/two-factor" ? "allow" : 403,
+        authorize || path === "/two-factor" ? "allow" : 403,
       );
       expect(await proxied("POST", path, restricted), `restricted POST ${path}`).toBe(
-        path === SIGN_OUT_PATH || forms.includes(path) ? "allow" : 403,
+        consent || path === SIGN_OUT_PATH || forms.includes(path) ? "allow" : 403,
       );
       expect(
         await proxied("POST", path, { ...restricted, ...action }),
@@ -576,6 +583,9 @@ describe("auth acceptance gate on the web", () => {
       for (const method of ["OPTIONS", "PUT", "DELETE", "PATCH"]) {
         expect(await proxied(method, path, full), `${method} ${path}`).toBe(405);
       }
+    }
+    for (const visitor of [anonymous, restricted, full]) {
+      expect(await proxied("GET", "/oauth/continue/abcdefghijklmnop", visitor)).toBe("allow");
     }
     // The favicon (S24b) is a built file: every visitor gets it, as /favicon.ico;
     // a look-alike path is not.

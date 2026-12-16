@@ -5,9 +5,9 @@ import { isIP } from "node:net";
 import type pg from "pg";
 import { withCompany } from "./context.ts";
 
-const digest = (value: string) => createHash("sha256").update(value).digest();
-const opaque = (prefix: string) => prefix + randomBytes(32).toString("base64url");
-const clientId = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
+export const digest = (value: string) => createHash("sha256").update(value).digest();
+export const opaque = (prefix: string) => prefix + randomBytes(32).toString("base64url");
+export const clientId = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const reserved = new Set([
   "code",
   "error",
@@ -42,8 +42,14 @@ function callback(value: unknown) {
     [...url.searchParams.keys()].some((key) => reserved.has(key))
   )
     return null;
-  const loopback = url.hostname === "127.0.0.1" || url.hostname === "[::1]";
-  if (url.protocol !== "https:" && !(loopback && url.protocol === "http:")) return null;
+  const loopback =
+    url.protocol === "http:" && (url.hostname === "127.0.0.1" || url.hostname === "[::1]");
+  if (
+    url.protocol !== "https:" &&
+    !loopback &&
+    !(url.hostname === "localhost" && url.protocol === "http:")
+  )
+    return null;
   return { url, loopback };
 }
 
@@ -57,7 +63,7 @@ export function registeredRedirect(registered: string, requested: string) {
   return a.url.href === b.url.href;
 }
 
-function origin(value: string) {
+export function origin(value: string) {
   const url = new URL(value);
   if (url.protocol !== "https:" || url.origin !== value)
     throw new Error("Expected an HTTPS issuer origin");
@@ -93,7 +99,7 @@ export function protectedResourceMetadata(issuer: string) {
   };
 }
 
-const headers = {
+export const headers = {
   "cache-control": "no-store",
   pragma: "no-cache",
   "referrer-policy": "no-referrer",
@@ -104,7 +110,7 @@ const json = (body: unknown, status = 200) => Response.json(body, { status, head
 const error = (value: string, status = 400) => json({ error: value }, status);
 const revoked = () => new Response(null, { status: 200, headers });
 
-async function bodyOf(request: Request, signal: AbortSignal) {
+export async function bodyOf(request: Request, signal: AbortSignal) {
   const reader = request.body?.getReader();
   if (!reader) return "";
   const chunks: Uint8Array[] = [];
@@ -145,7 +151,7 @@ function registration(body: string) {
     typeof name !== "string" ||
     !name.trim() ||
     name.length > 200 ||
-    /\p{Cc}/u.test(name) ||
+    /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/u.test(name) ||
     method !== "none" ||
     "client_secret" in data ||
     !Array.isArray(types) ||
@@ -170,7 +176,7 @@ function registration(body: string) {
   };
 }
 
-function parseForm(body: string) {
+export function parseForm(body: string) {
   const form = new URLSearchParams(body);
   if (
     /%(?![\da-f]{2})/i.test(body) ||
@@ -183,9 +189,9 @@ function parseForm(body: string) {
   return form;
 }
 
-function level(scope: string | null) {
+export function level(scope: string | null) {
   if (scope === null || scope === "read") return scope;
-  if (scope === "read write" || scope === "write read") return "write";
+  if (scope === "write" || scope === "read write" || scope === "write read") return "write";
   return "invalid";
 }
 
@@ -198,12 +204,12 @@ const limits = new Map([
 
 // Each sliding window starts with no recorded hits. Eviction cannot reset the
 // global route limit. Hold the concurrency slot through transaction cleanup.
-function admission() {
+export function admission(routesLimits = limits) {
   const routes = new Map<string, number[]>(),
     addresses = new Map<string, number[]>();
   const active = new Map<string, number>();
   return (path: string, ip: string) => {
-    const limit = limits.get(path);
+    const limit = routesLimits.get(path);
     const count = active.get(path) ?? 0;
     if (!limit || count >= limit.active) return null;
     const now = performance.now();
@@ -220,6 +226,22 @@ function admission() {
     active.set(path, count + 1);
     return () => active.set(path, (active.get(path) ?? 1) - 1);
   };
+}
+
+// The edge sends an IP literal. Expand compressed fields before selecting
+// the network, so equivalent spellings and IPv6 privacy addresses share a bucket.
+export function sourceNetwork(ip: string) {
+  if (isIP(ip) === 4) return ip;
+  const [left = "", right] = new URL(`http://[${ip}]/`).hostname.slice(1, -1).split("::");
+  const a = left ? left.split(":") : [];
+  const b = right ? right.split(":") : [];
+  const fields = [...a, ...Array(8 - a.length - b.length).fill("0"), ...b];
+  if (fields.slice(0, 6).join(":") === "0:0:0:0:0:ffff")
+    return fields
+      .slice(6)
+      .flatMap((word) => [parseInt(word, 16) >> 8, parseInt(word, 16) & 255])
+      .join(".");
+  return fields.slice(0, 4).join(":") + "::/64";
 }
 
 export function createOAuthBackchannel(
@@ -247,7 +269,8 @@ export function createOAuthBackchannel(
     if (!limits.has(path)) return error("not_found", 404);
     if (request.method !== "POST") return error("invalid_request", 405);
     if (url.search || request.headers.has("authorization")) return error("invalid_request");
-    const release = enter(path, ip);
+    const sourceIp = sourceNetwork(ip);
+    const release = enter(path, sourceIp);
     if (!release) return error("slow_down", 429);
     const deadline = performance.now() + 10000;
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(10000)]);
@@ -275,7 +298,7 @@ export function createOAuthBackchannel(
       if (register) {
         const data = registration(body);
         if (!data) return error("invalid_client_metadata");
-        const source = createHmac("sha256", edgeSecret).update(ip).digest();
+        const source = createHmac("sha256", edgeSecret).update(sourceIp).digest();
         const id = await execute<string | null>("select weft.oauth_register($1,$2,$3) as result", [
           data.client_name,
           data.redirect_uris,

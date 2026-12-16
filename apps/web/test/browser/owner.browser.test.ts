@@ -43,10 +43,13 @@
 //   hands one to a matcher: addresses and the page's errors are checked with
 //   test/browser/safe-expect.ts, which prints neither, since the CI log keeps
 //   what a failing matcher prints.
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
+import { createServer } from "node:https";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -75,6 +78,7 @@ import {
   totpStep,
   withCompany,
 } from "@weft/core";
+import { createOAuthBackchannel } from "@weft/core/assistants";
 import { targetBarrierStatus } from "@weft/core/plugin-barrier";
 import { mailText, startSmtpStub } from "@weft/core/testing";
 import saluti from "@weft/plugin-saluti/manifest.json" with { type: "json" };
@@ -5330,11 +5334,11 @@ async function downloaded(button: Locator) {
 
 // Weft allows one company per database. CI provisions the sibling alongside
 // the main browser database, using the same restricted roles.
-function acceptanceDatabase(key: string) {
+function acceptanceDatabase(key: string, suffix = "_s42") {
   const connection = process.env[key];
   if (!connection) throw new Error(`${key} is required`);
   const url = new URL(connection);
-  url.pathname += "_s42";
+  url.pathname += suffix;
   return url.href;
 }
 
@@ -5611,5 +5615,224 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
     await Promise.all([admin.close(), page.close(), luca.close()]);
     await stopApp(app);
     await release.remove();
+  }
+});
+
+// Use TLS even on the test machine. Chromium must enforce __Host- cookies
+// through the password and two-factor redirects. No public OAuth route is needed.
+test("connects an assistant across sign-in and exchanges the code without browser cookies", async ({
+  browser,
+}) => {
+  test.setTimeout(90000);
+  const company = randomUUID(),
+    edge = randomBytes(32).toString("hex");
+  const database = acceptanceDatabase("WEFT_DATABASE_URL", "_consent");
+  const code = await installAndIssueCode(company, database);
+  const pool = createPool(database);
+  const dir = await mkdtemp(join(tmpdir(), "consent-"));
+  execFileSync(
+    "openssl",
+    [
+      "req",
+      "-x509",
+      "-newkey",
+      "rsa:2048",
+      "-nodes",
+      "-days",
+      "1",
+      "-subj",
+      "/CN=localhost",
+      "-keyout",
+      join(dir, "key"),
+      "-out",
+      join(dir, "cert"),
+    ],
+    { stdio: "ignore" },
+  );
+  const port = 3105;
+  let answer: URLSearchParams | undefined;
+  const headers = { [EDGE_HEADER]: edge, [CLIENT_IP_HEADER]: "192.0.2.31" };
+  const server = createServer(
+    { key: await readFile(join(dir, "key")), cert: await readFile(join(dir, "cert")) },
+    (req, res) => {
+      if (req.url?.startsWith("/callback?")) {
+        answer = new URL(req.url, "https://localhost").searchParams;
+        res.writeHead(200, { "content-type": "text/plain" }).end("Done");
+        return;
+      }
+      const upstream = httpRequest(
+        {
+          hostname: "127.0.0.1",
+          port,
+          path: req.url,
+          method: req.method,
+          headers: { ...req.headers, ...headers, "x-forwarded-proto": "https" },
+        },
+        (response) => {
+          res.writeHead(response.statusCode ?? 500, response.headers);
+          response.pipe(res);
+        },
+      );
+      upstream.on("error", () => res.writeHead(502).end());
+      req.pipe(upstream);
+    },
+  );
+  await rm(dir, { recursive: true });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("Missing browser origin");
+  const issuer = `https://127.0.0.1:${address.port}`;
+  const context = await browser.newContext({
+    baseURL: issuer,
+    locale: "en",
+    ignoreHTTPSErrors: true,
+  });
+  const page = await context.newPage();
+  const email = "owner@example.test";
+  let app: ChildProcess | undefined;
+  try {
+    app = await startApp(
+      port,
+      {
+        WEFT_BASE_URL: issuer,
+        WEFT_EDGE_SECRET: edge,
+        WEFT_COMPANY_ID: company,
+        WEFT_DATABASE_URL: database,
+        WEFT_BUSINESS_DATABASE_URL: acceptanceDatabase("WEFT_BUSINESS_DATABASE_URL", "_consent"),
+        WEFT_JOBS_DATABASE_URL: acceptanceDatabase("WEFT_JOBS_DATABASE_URL", "_consent"),
+      },
+      { status: 200, headers },
+    );
+    const masked = nothingMasked();
+    await maskSecrets(page, masked);
+    await page.goto("/setup");
+    await typeQuietly(page.locator("input[name=code]"), code);
+    await page.getByLabel("Your name").fill("Owner");
+    await page.getByLabel("Email").fill(email);
+    for (const field of ["password", "confirm"])
+      await typeQuietly(page.locator(`input[name=${field}]`), PASSWORD);
+    await page.getByRole("button", { name: "Create the owner" }).click();
+    await expectAt(page, /\/two-factor$/);
+    await expect(page.locator("input[name=code]")).toBeVisible();
+    const seed = secretOfKey(masked.keys[0] ?? "");
+    // Keep the previous step in the drift window until enrolment commits.
+    while (Date.now() % 30000 > 25000) await page.waitForTimeout(500);
+    await typeQuietly(page.locator("input[name=code]"), totpCode(seed, totpStep(Date.now()) - 1));
+    await page.getByRole("button", { name: "Turn on two-step sign-in" }).click();
+    await expect.poll(() => masked.codePages).toBe(1);
+    await page.unrouteAll({ behavior: "wait" });
+    await page.goto("/settings");
+    for (const name of ["Allow assistants for this company", "Owner"]) {
+      const toggle = page.getByRole("switch", { name, exact: true });
+      await expect(toggle).toHaveAttribute("aria-checked", "false");
+      await toggle.click();
+      await expect(toggle).toHaveAttribute("aria-checked", "true");
+    }
+    await page.context().clearCookies();
+    const handle = createOAuthBackchannel(pool, company, issuer, edge);
+    const uri = `${issuer}/callback`;
+    const registered = await handle(
+      new Request(issuer + "/oauth/register", {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({
+          client_name: "Example",
+          token_endpoint_auth_method: "none",
+          redirect_uris: [uri],
+        }),
+      }),
+    );
+    expect(registered.status).toBe(201);
+    const client = ((await registered.json()) as { client_id: string }).client_id;
+    const verifier = randomBytes(32).toString("base64url"),
+      resource = issuer + "/mcp";
+    const params = new URLSearchParams({
+      response_type: "code",
+      resource,
+      client_id: client,
+      redirect_uri: uri,
+      scope: "read write",
+      state: "example",
+      code_challenge_method: "S256",
+      code_challenge: createHash("sha256").update(verifier).digest("base64url"),
+    });
+    await page.goto("/oauth/authorize?" + params);
+    await expectAt(page, /\/sign-in\?connect=[\w-]{16}$/);
+    const rid = new URL(page.url()).searchParams.get("connect");
+    const parallel = await page.context().newPage();
+    await parallel.goto("/oauth/authorize?" + params);
+    const second = new URL(parallel.url()).searchParams.get("connect");
+    expect(Boolean(second && second !== rid)).toBe(true);
+    await page.getByLabel("Email").fill(email);
+    await typeQuietly(page.getByLabel("Password", { exact: true }), PASSWORD);
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expectAt(page, /\/two-factor\?connect=[\w-]{16}$/);
+    const loginCode = totpCode(seed, totpStep(Date.now()));
+    await typeQuietly(page.getByLabel("Code from the app"), loginCode);
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await expectAt(page, /\/oauth\/consent\/[\w-]{16}$/);
+    expect(new URL(page.url()).pathname.endsWith("/" + rid)).toBe(true);
+    await parallel.goto("/oauth/continue/" + second);
+    await expectAt(parallel, /\/oauth\/consent\/[\w-]{16}$/);
+    await parallel.close();
+    expect(
+      (await page.context().cookies()).some((c) => c.name.startsWith("__Host-weft-oauth-")),
+    ).toBe(false);
+    await expect(page.getByText("Example", { exact: true })).toBeVisible();
+    await expect(page.getByText(issuer, { exact: true })).toBeVisible();
+    await expect(page.getByRole("radio", { name: /Read and edit/ })).toBeChecked();
+    await page.getByRole("radio", { name: /Read only/ }).check();
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true,
+    );
+    await typeQuietly(page.getByLabel("Authenticator code"), loginCode);
+    await page.getByRole("button", { name: "Connect app" }).click();
+    await expect(
+      page.getByText("The code is incorrect or already used. Try the next code."),
+    ).toBeVisible();
+    await expect(page.getByRole("radio", { name: /Read only/ })).toBeChecked();
+    // End the external navigation inside Chromium. Nothing leaves the fixture.
+    await typeQuietly(
+      page.getByLabel("Authenticator code"),
+      totpCode(seed, totpStep(Date.now()) + 1),
+    );
+    const sent = page.waitForResponse(
+      (r) => r.request().method() === "POST" && new URL(r.url()).pathname === "/oauth/consent",
+    );
+    await page.getByRole("button", { name: "Connect app" }).click();
+    expect((await sent).status()).toBe(303);
+    await expect.poll(() => answer?.has("code")).toBe(true);
+    expect(answer?.get("iss") === issuer && answer?.get("state") === "example").toBe(true);
+    const pair = await handle(
+      new Request(issuer + "/oauth/token", {
+        method: "POST",
+        headers,
+        credentials: "omit",
+        body: new URLSearchParams({
+          grant_type: "authorization_code",
+          code: answer?.get("code") ?? "",
+          client_id: client,
+          code_verifier: verifier,
+          resource,
+        }),
+      }),
+    );
+    expect(pair.status).toBe(200);
+    expect(pair.headers.has("set-cookie")).toBe(false);
+    expect(((await pair.json()) as { scope: string }).scope === "read").toBe(true);
+    await page.goto("/settings");
+    const mine = page.locator('[aria-labelledby="settings-assistants"]');
+    await expect(mine.locator("strong bdi")).toBeVisible();
+    const people = page.locator('[data-team="people"]');
+    await expect(people.locator("strong bdi")).toBeVisible();
+    await people.getByRole("button", { name: /Disconnect Example/ }).click();
+    await expect(mine.getByText("No apps connected.")).toBeVisible();
+  } finally {
+    await context.close();
+    server.close();
+    server.closeAllConnections();
+    await stopApp(app);
+    await pool.end();
   }
 });

@@ -65,8 +65,10 @@ it("accepts only canonical callbacks and varies only a loopback IP port", () => 
     expect(registeredRedirect(`${base}/cb`, `${base}:55100/cb`)).toBe(true);
     expect(registeredRedirect(`${base}/cb`, `${base}:55100/other`)).toBe(false);
   }
+  expect(registeredRedirect("http://localhost:8111/", "http://localhost:8111/")).toBe(true);
+  expect(registeredRedirect("http://localhost:8111/", "http://localhost:8112/")).toBe(false);
+  expect(registeredRedirect("https://127.0.0.1/", "https://127.0.0.1:8112/")).toBe(false);
   for (const invalid of [
-    "http://localhost/",
     "http://app.example.test/",
     "https://user@app.example.test/",
     "https://app.example.test/a/../callback",

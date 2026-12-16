@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { generateVAPIDKeys } from "web-push";
 import { assistantFixture } from "../../src/assistant-demo.ts";
+import { changeAssistants } from "../../src/assistants.ts";
 import { requestConfirmation } from "../../src/confirmations.ts";
 import {
   deliverPendingEffects,
@@ -65,7 +66,8 @@ afterEach(async () => {
 
 it("sends a link-only email through the worker and encrypts the push for a pinned socket", async () => {
   const input = subscription();
-  await register(input);
+  await register({ ...input, locale: "en" });
+  await changeAssistants(f.business, f.company, f.web, { locale: "it" });
   const id = await request();
   const mail = vi.fn(async () => randomUUID());
   await deliverPendingEffects(
@@ -81,8 +83,8 @@ it("sends a link-only email through the worker and encrypts the push for a pinne
   expect(mail).toHaveBeenCalledWith(
     {
       to: "owner@example.test",
-      subject: "There is a request from your assistant",
-      text: `There is a request from your assistant\n\n${origin}/confirm/${id}`,
+      subject: "C’è una richiesta dal tuo assistente",
+      text: `C’è una richiesta dal tuo assistente\n\n${origin}/confirm/${id}`,
     },
     expect.anything(),
   );
@@ -216,3 +218,21 @@ it("runs without mail and leaves the bell and push available", async () => {
   await send();
   expect(post).toHaveBeenCalledOnce();
 });
+
+it.each([403, 404, 410])(
+  "retires a device on %i and records only the host and status",
+  async (status) => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await register();
+      await request();
+      post.mockResolvedValueOnce(status);
+      await send();
+      expect(log).toHaveBeenCalledWith("Push delivery failed", host, status);
+      expect(await queue()).toBe(0);
+      expect(await pushDevices(f.business, f.company, f.web)).toHaveLength(0);
+    } finally {
+      log.mockRestore();
+    }
+  },
+);

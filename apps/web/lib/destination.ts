@@ -7,6 +7,16 @@
 // path on this app: anything else is never written and never followed, so
 // the cookie cannot send anyone elsewhere. Pure, so each rule has a unit test.
 
+// The public ID travels with the tab. Only its corresponding HttpOnly
+// cookie carries the request, and only a full session can consume it.
+export function connectionId(value: unknown) {
+  return typeof value === "string" && /^[\w-]{16}$/.test(value) ? value : undefined;
+}
+
+export function connectionPath(id: string) {
+  return `/oauth/continue/${id}`;
+}
+
 /** The cookie that holds the destination. */
 export const DESTINATION_COOKIE = "weft-next";
 
@@ -18,7 +28,10 @@ const NOTIFICATION_PAGE =
 
 /** `value` when it is the path of one notification or confirmation, and undefined otherwise. */
 export function signInDestination(value: unknown): string | undefined {
-  return typeof value === "string" && NOTIFICATION_PAGE.test(value) ? value : undefined;
+  return typeof value === "string" &&
+    (NOTIFICATION_PAGE.test(value) || /^\/oauth\/continue\/[\w-]{16}$/.test(value))
+    ? value
+    : undefined;
 }
 
 /**

@@ -31,6 +31,7 @@ import {
   type Site,
   type TeamMember,
 } from "@weft/core";
+import type { Connection } from "@weft/core/assistants";
 import { useId } from "react";
 import type { MessageKey, Translate } from "../../i18n/translate";
 import { instanceCompanyId } from "../../lib/company";
@@ -51,6 +52,7 @@ import {
   setRoles,
   setSites,
 } from "./actions";
+import { Connections } from "./assistants";
 import { People } from "./people";
 
 interface Team {
@@ -264,6 +266,8 @@ export function TeamSection({
   t,
   me,
   team,
+  connections = [],
+  locale = "en",
   audit = false,
   done,
   error,
@@ -273,6 +277,8 @@ export function TeamSection({
   me: string;
   team: Team;
   audit?: boolean;
+  connections?: Connection[];
+  locale?: string;
   done: TeamDone | undefined;
   error: TeamError | undefined;
 }) {
@@ -372,6 +378,16 @@ export function TeamSection({
                     </a>
                   ) : null}
                 </div>
+                {connections.some((c) => c.person === member.id) && (
+                  <div>
+                    <h4>{t("assist.heading")}</h4>
+                    <Connections
+                      t={t}
+                      locale={locale}
+                      connections={connections.filter((c) => c.person === member.id)}
+                    />
+                  </div>
+                )}
                 <PersonAccessPart
                   t={t}
                   access={accessOf.get(member.id)}

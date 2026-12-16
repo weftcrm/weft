@@ -57,6 +57,15 @@ export async function proxy(request: NextRequest): Promise<Response | undefined>
   const verb = request.method.toUpperCase();
   if (STATIC.test(path) && (verb === "GET" || verb === "HEAD")) return undefined;
   const serverAction = request.headers.has("next-action");
+  // These handlers admit by network and route before consulting the session.
+  // Authorization only validates a client. Continuation and consent require a full session.
+  if (
+    !serverAction &&
+    ((verb === "GET" &&
+      (path === "/oauth/authorize" || /^\/oauth\/continue\/[\w-]{16}$/.test(path))) ||
+      (verb === "POST" && path === "/oauth/consent"))
+  )
+    return undefined;
   if (appAccess(request.method, path, serverAction, "anonymous") === 405) {
     return new Response(null, {
       status: 405,
