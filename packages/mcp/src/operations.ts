@@ -1,0 +1,282 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import * as core from "@weft/core/mcp-writes";
+import type pg from "pg";
+import { BadInput, notice, uuid } from "./reads.ts";
+
+type Context = [pg.Pool, string, core.PersonActor];
+const text = (maxLength: number) => ({ type: "string" as const, minLength: 1, maxLength });
+const choice = <const T extends readonly string[]>(...values: T) => ({
+  type: "string" as const,
+  enum: values,
+});
+const ids = (minItems: number) => ({
+  type: "array" as const,
+  items: uuid,
+  uniqueItems: true,
+  minItems,
+  maxItems: 100,
+});
+type Field =
+  typeof uuid | ReturnType<typeof text> | ReturnType<typeof choice> | ReturnType<typeof ids>;
+type Fields = Record<string, Field>;
+type Args<F extends Fields> = {
+  [K in keyof F]: F[K] extends { items: unknown }
+    ? string[]
+    : F[K] extends { enum: readonly (infer T)[] }
+      ? T
+      : string;
+};
+
+function parse(field: Field, value: unknown): string | string[] {
+  if ("items" in field) {
+    if (!Array.isArray(value) || value.length < field.minItems || value.length > field.maxItems)
+      throw new BadInput();
+    const list = value.map((item) => parse(uuid, item) as string);
+    if (new Set(list).size !== list.length) throw new BadInput();
+    return list;
+  }
+  if (typeof value !== "string" || value.includes("\0") || /\p{Cs}/u.test(value))
+    throw new BadInput();
+  if ("pattern" in field) {
+    if (!new RegExp(field.pattern).test(value)) throw new BadInput();
+    return value.toLowerCase();
+  }
+  if (
+    "enum" in field
+      ? !field.enum.includes(value)
+      : !value.length || Array.from(value).length > field.maxLength
+  )
+    throw new BadInput();
+  return value;
+}
+
+type Plan =
+  | { kind: "read"; confirmation: string }
+  | { kind: "write"; run: (ctx: Context) => Promise<unknown> }
+  | { kind: "confirm"; request: core.ReviewRequest; key?: string };
+
+export function operation<R extends Fields, O extends Fields>(
+  name: string,
+  description: string,
+  required: R,
+  optional: O,
+  plan: (args: Args<R> & Partial<Args<O>>) => Plan,
+) {
+  const readOnlyHint = name === "confirmation.result";
+  const properties: Fields = { ...required, ...optional };
+  const keys = Object.keys(required);
+  return {
+    tool: {
+      name,
+      description: description + " " + notice,
+      inputSchema: { type: "object", properties, required: keys, additionalProperties: false },
+      annotations: {
+        readOnlyHint,
+        destructiveHint:
+          !readOnlyHint &&
+          !["contact.create", "contact.note_add", "contact.activity_add"].includes(name),
+        openWorldHint: false,
+      },
+    },
+    prepare(input: unknown) {
+      if (
+        !input ||
+        typeof input !== "object" ||
+        Array.isArray(input) ||
+        keys.some((k) => !Object.hasOwn(input, k))
+      )
+        throw new BadInput();
+      const values = Object.fromEntries(
+        Object.entries(input).map(([k, v]) => {
+          const field = properties[k];
+          if (!field || !Object.hasOwn(properties, k)) throw new BadInput();
+          return [k, parse(field, v)];
+        }),
+      );
+      return plan(values as Args<R> & Partial<Args<O>>);
+    },
+  };
+}
+
+export function review<R extends Fields>(
+  name: string,
+  description: string,
+  required: R,
+  request: (args: Args<R>) => core.ReviewRequest,
+) {
+  return operation(
+    name,
+    description +
+      " Requires confirmation in Weft within 15 minutes. Reuse request_key on retries. Choose a new key to repeat.",
+    required,
+    { request_key: text(64) },
+    (a) => ({
+      kind: "confirm",
+      request: request(a),
+      ...(a.request_key ? { key: a.request_key } : {}),
+    }),
+  );
+}
+const write = (run: (ctx: Context) => Promise<unknown>): Plan => ({ kind: "write", run });
+const limits = core.CONTACT_LIMITS;
+const localTime = text(16);
+const merge = { survivor: uuid, absorbed: uuid };
+export const operations = [
+  operation(
+    "confirmation.result",
+    "Check a request made by this connection.",
+    { confirmation: uuid },
+    {},
+    (a) => ({ kind: "read", confirmation: a.confirmation }),
+  ),
+  operation(
+    "contact.create",
+    "Create a contact at one of your sites.",
+    { name: text(limits.name), kind: choice(...core.CONTACT_KINDS), site: uuid },
+    {
+      source: choice(...core.CONTACT_SOURCES),
+      email: text(limits.email),
+      phone: text(limits.phone),
+      address: text(limits.address),
+    },
+    ({ site, ...a }) =>
+      write(async (ctx) => ({ contact: await core.createContact(...ctx, { ...a, siteId: site }) })),
+  ),
+  operation(
+    "contact.note_add",
+    "Add a note.",
+    { contact: uuid, text: text(limits.note) },
+    {},
+    (a) => write((ctx) => core.addContactNote(...ctx, a.contact, a.text)),
+  ),
+  operation(
+    "contact.activity_add",
+    "Schedule a call, meeting or task at company local time (YYYY-MM-DDTHH:mm). Only tasks require an assignee.",
+    { contact: uuid, kind: choice(...core.ACTIVITY_KINDS), title: text(200), localTime },
+    { assignee: uuid },
+    (a) =>
+      write((ctx) =>
+        core.addContactActivity(...ctx, a.contact, { ...a, assignee: a.assignee ?? null }),
+      ),
+  ),
+  operation(
+    "contact.task_change",
+    "Edit title and localTime, complete, or reassign a task at its current revision.",
+    {
+      contact: uuid,
+      operation: choice("edit", "complete", "reassign"),
+      task: uuid,
+      revision: uuid,
+    },
+    { title: text(200), localTime, assignee: uuid },
+    (a) =>
+      write(async (ctx) => ({
+        revision: await core.changeContactTask(...ctx, a.contact, core.taskChangeInput(a)),
+      })),
+  ),
+  operation(
+    "contact.phone_change",
+    "Replace a phone number.",
+    { contact: uuid, channel: uuid, phone: text(limits.phone) },
+    {},
+    (a) => write((ctx) => core.changeContactPhone(...ctx, a.contact, a.channel, a.phone)),
+  ),
+  operation(
+    "contact.status_set",
+    "Change one contact's status.",
+    { contact: uuid, status: uuid },
+    {},
+    (a) =>
+      write(async (ctx) => ({ changed: await core.setContactStatus(...ctx, a.contact, a.status) })),
+  ),
+  operation(
+    "contact.mark_customer",
+    "Mark one contact as a customer.",
+    { contact: uuid },
+    {},
+    (a) =>
+      write(async (ctx) => ({ destination: await core.markContactCustomer(...ctx, a.contact) })),
+  ),
+  operation(
+    "contact.relation_set",
+    "Link two contacts. Supply the revision to replace an existing link.",
+    { contact: uuid, related: uuid, type: text(64) },
+    { direction: choice("incoming", "outgoing"), revision: uuid },
+    (a) =>
+      write((ctx) =>
+        core.setContactRelation(
+          ...ctx,
+          a.contact,
+          core.contactRelationChange(
+            a.contact,
+            a.related,
+            a.revision ?? null,
+            a.type,
+            a.direction ?? null,
+          ),
+        ),
+      ),
+  ),
+  ...(["team", "owner"] as const).map((access) =>
+    operation(
+      access === "team" ? "contact.custom_set" : "contact.private_custom_set",
+      "Set a " +
+        (access === "owner" ? "private" : "shared") +
+        " custom field using a JSON-encoded value.",
+      { contact: uuid, field: uuid, value: text(65536) },
+      {},
+      (a) =>
+        write((ctx) => core.setContactCustomValue(...ctx, a.contact, a.field, access, a.value)),
+    ),
+  ),
+  operation(
+    "contact.file_restore",
+    "Restore a retained attachment.",
+    { contact: uuid, file: uuid },
+    {},
+    (a) => write((ctx) => core.restoreContactFile(...ctx, a.contact, a.file)),
+  ),
+  operation(
+    "history.undo",
+    "Undo one eligible ordinary change.",
+    {
+      kind: choice("contact", "contact_status", "record", "record_type", "company_theme"),
+      record: uuid,
+      fact: uuid,
+    },
+    {},
+    (a) => write((ctx) => core.undoHistory(...ctx, a.kind, a.record, a.fact)),
+  ),
+  review("contact.merge", "Move the absorbed contact into the survivor.", merge, (a) => ({
+    action: "core.contact.merged",
+    target: a.survivor,
+    input: { absorbedId: a.absorbed },
+  })),
+  review("contact.unmerge", "Reverse the latest eligible merge.", merge, (a) => ({
+    action: "core.contact.unmerged",
+    target: a.survivor,
+    input: { absorbedId: a.absorbed },
+  })),
+  review(
+    "contact.status_bulk",
+    "Change all listed statuses together.",
+    { contacts: ids(1), status: uuid },
+    (a) => ({
+      action: "core.contact.status_changed_many",
+      target: a.contacts[0] ?? "",
+      input: { contacts: a.contacts, status: a.status },
+    }),
+  ),
+  review(
+    "person.roles_set",
+    "Replace all roles of another person.",
+    { person: uuid, roles: ids(0) },
+    (a) => ({ action: "core.person.roles_set", target: a.person, input: { ids: a.roles } }),
+  ),
+  review(
+    "person.sites_set",
+    "Replace all sites of another person.",
+    { person: uuid, sites: ids(0) },
+    (a) => ({ action: "core.person.sites_set", target: a.person, input: { ids: a.sites } }),
+  ),
+];

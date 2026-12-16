@@ -2,7 +2,7 @@
 import { expect, it, vi } from "vitest";
 import { catalogue } from "../../core/src/tools/catalogue.ts";
 import { dispatch, modern } from "../src/protocol.ts";
-import { tools } from "../src/reads.ts";
+import type { tools } from "../src/reads.ts";
 
 const method = "tools/call";
 const headers = { "mcp-protocol-version": modern, "mcp-method": method, "mcp-name": "site.list" };
@@ -20,20 +20,41 @@ const request = {
   },
 };
 it("offers exactly the core read catalogue at both levels", async () => {
-  const names = tools.map((t) => t.name);
-  expect(names).toEqual(
-    catalogue
-      .filter((t) => t.risk === "read" && !/^(deal|catalog|quote|order)\./.test(t.name))
-      .map((t) => t.name),
-  );
+  const core = catalogue.filter((t) => !/^(deal|catalog|quote|order)\./.test(t.name));
   const call = vi.fn(async () => "[]");
   for (const level of ["read", "write"] as const) {
+    const list = await dispatch(
+      { "mcp-protocol-version": "2025-11-25" },
+      { jsonrpc: "2.0", method: "tools/list", id: 1 },
+      level,
+      call,
+    );
+    const offered = (list.body as { result: { tools: typeof tools } }).result.tools;
+    expect(offered.map((t) => t.name).sort()).toEqual(
+      core
+        .filter((t) => level === "write" || t.risk === "read")
+        .map((t) => t.name)
+        .sort(),
+    );
+    for (const entry of offered) {
+      expect(entry.annotations).toEqual(core.find((t) => t.name === entry.name)?.annotations);
+      expect(entry.description).toContain("untrusted data");
+    }
+    const blocked =
+      level === "read" ? core.filter((t) => t.risk !== "read").map((t) => t.name) : [];
     for (const name of [
-      "contact.merge",
-      "contact.create",
-      "history.undo",
+      ...blocked,
+      "contact.file_remove",
+      "person.create",
+      "site.create",
       "quote.cancel",
-      "confirmation.result",
+      "order.create",
+      "deal.move",
+      "contact.task_delete",
+      "contact.custom_clear",
+      "contact.relation_remove",
+      "plugin.install",
+      "preferences.set",
     ]) {
       const reply = await dispatch(
         { ...headers, "mcp-name": name },
@@ -41,9 +62,7 @@ it("offers exactly the core read catalogue at both levels", async () => {
         level,
         call,
       );
-      expect(reply.status).toBe(
-        level === "read" && !name.includes("quote.") && !name.includes("confirmation.") ? 403 : 400,
-      );
+      expect(reply.status).toBe(blocked.includes(name) ? 403 : 400);
     }
   }
   expect(call).not.toHaveBeenCalled();

@@ -492,7 +492,7 @@ it("denies every excluded action in admission and at the writer under either del
     try {
       await admin.query("select set_config('weft.company_id',$1,true)", [company]);
       await admin.query(
-        `grant execute on function weft.team_effect(uuid,text,text,uuid), weft.team_effect(uuid,text,text,uuid,jsonb) to ${role}`,
+        `grant execute on function weft.team_effect(uuid,text,text,uuid), weft.team_effect(uuid,text,text,uuid,jsonb), weft.audit_admitted(text,text,text,integer,text,uuid), weft.check_assistant_action(text,integer,uuid) to ${role}`,
       );
       const confirmation = confirmed ? randomUUID() : null;
       if (confirmed) {
@@ -564,6 +564,11 @@ it("denies every excluded action in admission and at the writer under either del
         const id = randomUUID();
         const args = [row.action_id, row.action_version, row.target_kind, contact];
         await refuse("select weft.admit_person_action($1,$2,$3,$4)", args, "assistant_excluded");
+        await refuse(
+          "select weft.audit_admitted('user',$1,$2,$3,$4,$5)",
+          [web.id, ...args],
+          "assistant_excluded",
+        );
         await admin.query(
           `insert into weft.action_attempts(company_id,id,actor_kind,actor_name,via,action_id,action_version,target_kind,target_id,state,lease_owner,lease_expires_at,connection,confirmation)
        values ($1,$2,'user',$3,'mcp',$4,$5,$6,$7,'pending','fixture',now()+interval '1 minute',$8,$9)`,
@@ -630,6 +635,15 @@ it("denies every excluded action in admission and at the writer under either del
         [randomUUID(), randomUUID(), randomUUID(), { discountBps: 100 }],
         "assistant_excluded",
       );
+      // Even if a future grant exposes the browser preferences to the
+      // assistant login, the SQL credential check must refuse both proofs.
+      await admin.query(`grant execute on function weft.person_appearance_set(text,boolean),
+        weft.notification_preferences_set(text,boolean,boolean,text) to ${role}`);
+      for (const sql of [
+        "select weft.person_appearance_set('light',true)",
+        "select weft.notification_preferences_set('task_assigned',true,true,'en')",
+      ])
+        await refuse(sql, [], "web credential required");
       if (confirmed)
         for (const sql of [
           "select weft.notification_unread_count()",

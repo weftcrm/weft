@@ -10,7 +10,9 @@ import {
   SERVER_INFO_META_KEY,
   specTypeSchemas,
 } from "@modelcontextprotocol/server";
-import { BadInput, tools } from "./reads.ts";
+import { operations } from "./operations.ts";
+import { BadInput, notice, tools } from "./reads.ts";
+import { type Prompt, Refused } from "./writes.ts";
 
 export const modern = "2026-07-28";
 const legacy = ["2025-11-25", "2025-06-18"];
@@ -18,26 +20,11 @@ const supported = [modern, ...legacy];
 const serverInfo = { name: "weft", version: "1.0.0" };
 const capabilities = { tools: {} };
 const cache = { ttlMs: 0, cacheScope: "private" };
-const writes = new Set([
-  "contact.create",
-  "contact.note_add",
-  "contact.activity_add",
-  "contact.task_change",
-  "contact.phone_change",
-  "contact.status_set",
-  "contact.mark_customer",
-  "contact.relation_set",
-  "contact.custom_set",
-  "contact.private_custom_set",
-  "contact.file_restore",
-  "contact.merge",
-  "contact.unmerge",
-  "contact.status_bulk",
-  "contact.file_remove",
-  "person.roles_set",
-  "person.sites_set",
-  "history.undo",
-]);
+const reads = [
+  ...tools,
+  ...operations.filter((o) => o.tool.annotations.readOnlyHint).map((o) => o.tool),
+];
+const writes = operations.filter((o) => !o.tool.annotations.readOnlyHint).map((o) => o.tool);
 
 function decodeName(value: string | undefined) {
   if (!value?.startsWith("=?base64?") || !value.endsWith("?=")) return value;
@@ -51,7 +38,7 @@ export async function dispatch(
   headers: IncomingHttpHeaders,
   body: unknown,
   level: "read" | "write",
-  call: (name: string, args: unknown) => Promise<string>,
+  call: (name: string, args: unknown, state: unknown) => Promise<string | Prompt>,
 ): Promise<Reply> {
   const request = isJSONRPCRequest(body);
   const oversizedId =
@@ -139,21 +126,61 @@ export async function dispatch(
     return success({ supportedVersions: supported, capabilities, ...cache });
   if (method === "ping") return success({});
   if (method === "tools/list" && !params?.cursor)
-    return success({ tools, ...(current ? cache : {}) });
+    return success({
+      tools: level === "write" ? [...reads, ...writes] : reads,
+      ...(current ? cache : {}),
+    });
   if (method !== "tools/call" && method !== "tools/list")
     return fail(current ? 404 : 200, Code.MethodNotFound, "Method not found");
   const name = params?.name;
   if (typeof name === "string" && method === "tools/call") {
-    if (level === "read" && writes.has(name)) return { status: 403, scope: true };
-    if (tools.some((t) => t.name === name)) {
+    const write = writes.some((t) => t.name === name);
+    if (level === "read" && write) return { status: 403, scope: true };
+    if (write || reads.some((t) => t.name === name)) {
+      const content = (data: object) => [
+        { type: "text", text: JSON.stringify({ notice, ...data }) },
+      ];
       try {
-        const text = await call(name, params?.arguments === undefined ? {} : params.arguments);
-        return success({ content: [{ type: "text", text }] });
+        const state = params?.requestState;
+        if (
+          (state !== undefined && (!current || !write)) ||
+          (params?.inputResponses !== undefined && state === undefined)
+        )
+          throw new BadInput();
+        const answer = await call(
+          name,
+          params?.arguments === undefined ? {} : params.arguments,
+          state,
+        );
+        if (typeof answer === "string")
+          return success({ content: [{ type: "text", text: answer }] });
+        const { confirmation, url, requestState } = answer;
+        const prompt = {
+          mode: "url",
+          elicitationId: confirmation,
+          url,
+          message: "Review this request in Weft. " + notice,
+        };
+        if (current)
+          return success({
+            resultType: "input_required",
+            inputRequests: { review: { method: "elicitation/create", params: prompt } },
+            requestState,
+          });
+        if (version === "2025-11-25")
+          return fail(200, -32042, "Confirmation required", { elicitations: [prompt] });
+        return success({
+          content: content({ status: "confirmation_required", confirmation, url }),
+        });
       } catch (error) {
+        if (error instanceof Refused) {
+          if (error.message === "slow_down") return fail(429, -32000, "slow_down");
+          return success({ isError: true, content: content({ error: error.message }) });
+        }
         if (!(error instanceof BadInput)) throw error;
         return success({
           isError: true,
-          content: [{ type: "text", text: "Invalid arguments or expired cursor." }],
+          content: content({ error: "Invalid arguments or expired cursor." }),
         });
       }
     }

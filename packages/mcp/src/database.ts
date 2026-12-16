@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createConnection } from "node:net";
-import { holdConnection, proveCredential } from "@weft/core/mcp";
+import { holdConnection, onHeldConnection, proveCredential } from "@weft/core/mcp";
 import type pg from "pg";
 import { serialize } from "pg-protocol";
 
+export type Transaction = <R>(
+  work: (client: pg.PoolClient, person: string) => Promise<R>,
+) => Promise<R>;
 export type Identity = { person: string; connection: string; level: "read" | "write" };
 export class InvalidToken extends Error {}
 
@@ -31,9 +34,7 @@ export async function session<T>(
   company: string,
   token: string,
   signal: AbortSignal,
-  run: (
-    transaction: <R>(work: (client: pg.PoolClient, person: string) => Promise<R>) => Promise<R>,
-  ) => Promise<T>,
+  run: (transaction: Transaction) => Promise<T>,
 ) {
   signal.throwIfAborted();
   const held = await holdConnection(pool);
@@ -43,22 +44,24 @@ export async function session<T>(
   };
   signal.addEventListener("abort", abort, { once: true });
   try {
-    return await run(async (work) => {
-      signal.throwIfAborted();
-      return held.inCompany(company, async (client) => {
+    return await onHeldConnection(pool, held, signal, () =>
+      run(async (work) => {
         signal.throwIfAborted();
-        const person = await proveCredential(client, { kind: "assistant", token }).catch(
-          (error) => {
-            if (error.code === "42501") throw new InvalidToken();
-            throw error;
-          },
-        );
-        signal.throwIfAborted();
-        const result = await work(client, person);
-        signal.throwIfAborted();
-        return result;
-      });
-    });
+        return held.inCompany(company, async (client) => {
+          signal.throwIfAborted();
+          const person = await proveCredential(client, { kind: "assistant", token }).catch(
+            (error) => {
+              if (error.code === "42501") throw new InvalidToken();
+              throw error;
+            },
+          );
+          signal.throwIfAborted();
+          const result = await work(client, person);
+          signal.throwIfAborted();
+          return result;
+        });
+      }),
+    );
   } finally {
     signal.removeEventListener("abort", abort);
     // inCompany awaits the active query and rollback, and marks a failed

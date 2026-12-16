@@ -6,8 +6,7 @@ description: Database upgrade, access limits and an isolated operator check for 
 # Assistant credentials
 
 Assistants start disabled. The owner can configure access in **Settings → Company → Assistants**.
-The public assistant API remains closed even when the owner enables access.
-The edge returns HTTP 404 for assistant requests, authorization, discovery and confirmation paths.
+The edge serves discovery and forwards `/mcp` to a separate process. A connection needs a valid access token for the installation.
 
 ## Upgrade
 
@@ -41,9 +40,7 @@ The `retain` and `work` processes remove invalid credentials and record revocati
 
 Migration `0057_oauth` gives `weft_runtime` four operations for public clients. They cover
 registration, code exchange, refresh and revocation. An older app refuses these new grants.
-Migration `0058_consent` adds the browser flow. Registration, token exchange and revocation
-remain disconnected from the web server. The following rules describe
-the implementation tested against PostgreSQL.
+Migration `0058_consent` adds the browser flow. The web server handles registration, token exchange and revocation.
 
 - Clients register with `token_endpoint_auth_method=none` and use S256 proof keys. Weft
   issues no client secret and does not fetch client metadata documents. App names use Latin
@@ -73,8 +70,7 @@ no active connection for 30 days.
 
 ## Reviewing a delegated write
 
-A request appears in the person's bell. Open it in Weft to check the contacts, document and
-any related changes. Declining runs nothing. Confirming authorizes one operation with the
+A request appears in the person’s bell and can also arrive by email or push. Open it in Weft to check the app name, target and proposed changes. Declining runs nothing. Confirming authorizes one operation with the
 displayed inputs. A changed record or line invalidates the review even if the total stays the same.
 
 An invitation lasts 15 minutes. If execution was interrupted after approval, only the same
@@ -85,7 +81,7 @@ still pass its locked checks before the original attempt deadline (60 seconds fr
 Signing out or losing access stops an outstanding write.
 
 The worker clears the review contents and result 24 hours after completion. Audit history
-keeps the link to the decision. The public edge continues to block the review page in this release.
+keeps the link to the decision.
 
 ## Check a disposable installation
 

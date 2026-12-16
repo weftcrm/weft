@@ -221,6 +221,7 @@ describe("row-level security", () => {
       "assistant_connection_use",
       "assistant_connections",
       "assistant_person_rates",
+      "assistant_request_keys",
       "assistant_tokens",
       "audit_content",
       "audit_facts",

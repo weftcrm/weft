@@ -21,6 +21,7 @@
 // a function it may call). Anything else, and any reason the holder gives (such
 // as a session lock whose state is not known), discards it, so the server ends
 // that session and everything it held.
+import { AsyncLocalStorage } from "node:async_hooks";
 import type pg from "pg";
 
 /** Name of the transaction-local setting the policies read. */
@@ -210,6 +211,22 @@ export async function holdConnection(pool: pg.Pool): Promise<HeldConnection> {
   return { client, signal: controller.signal, inCompany, open, release };
 }
 
+// A transport can hold one cancellable backend across the registry's
+// sequential transactions. Each transaction still establishes its own proof.
+const scoped = new AsyncLocalStorage<{
+  pool: pg.Pool;
+  held: HeldConnection;
+  signal: AbortSignal;
+}>();
+export function onHeldConnection<T>(
+  pool: pg.Pool,
+  held: HeldConnection,
+  signal: AbortSignal,
+  work: () => Promise<T>,
+) {
+  return scoped.run({ pool, held, signal }, work);
+}
+
 /**
  * Runs `work` in a transaction whose context is `companyId`, then commits; rolls
  * back when `work` throws. The setting is transaction-local (set_config with
@@ -229,6 +246,16 @@ export async function withCompany<T>(
   work: (client: pg.PoolClient) => Promise<T>,
 ): Promise<T> {
   if (!UUID.test(companyId)) throw new Error("the company id must be a uuid");
+  const scope = scoped.getStore();
+  if (scope?.pool === pool) {
+    scope.signal.throwIfAborted();
+    return scope.held.inCompany(companyId, async (client) => {
+      scope.signal.throwIfAborted();
+      const result = await work(client);
+      scope.signal.throwIfAborted();
+      return result;
+    });
+  }
   const held = await holdConnection(pool);
   try {
     return await held.inCompany(companyId, work);

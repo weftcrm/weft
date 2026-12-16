@@ -67,6 +67,8 @@ it("opens from the bell and renders the reviewed change with one decision form",
   });
   const form = await page();
   expect(form).toContain("Example");
+  expect(form).toContain("Demo (nome dichiarato)");
+  expect(form.replace(/<[^>]*>/g, "")).not.toContain(id);
   expect(form).toContain('value="approved"');
   expect(form).toContain('value="denied"');
   expect(form).not.toContain('value="retry"');
