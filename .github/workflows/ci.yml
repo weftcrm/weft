@@ -835,7 +835,31 @@ jobs:
           exit 1
       - name: Check the installed instance
         working-directory: apps/web
-        run: sudo WEFT_HOME="$WEFT_HOME" NODE_EXTRA_CA_CERTS="$RUNNER_TEMP/weft-edge-root.crt" "$(command -v node)" test/install/check-installed.ts
+        env:
+          LOAD: ${{ !matrix.over_earlier && 'sales' || '' }}
+        run: |
+          set -euo pipefail
+          if [[ "$LOAD" == sales ]]; then
+            # Only the disposable web and MCP containers and checker use this
+            # test release. Leave the image and the checkout untouched.
+            web="$(node --input-type=module -e '
+              import { releaseRoot } from "./test/browser/release-root.ts";
+              console.log((await releaseRoot("../..")).web);
+            ')"
+            barrier() {
+              for service in app mcp; do
+                for name in target-key.json target.json; do
+                  docker cp "$1/packages/core/barrier/$name" "weft-$service-1:/srv/weft/packages/core/barrier/$name"
+                done
+              done
+            }
+            trap 'barrier "$GITHUB_WORKSPACE"' EXIT
+            barrier "$web/../.."
+            cd "$web"
+          fi
+          sudo WEFT_HOME="$WEFT_HOME" NODE_EXTRA_CA_CERTS="$RUNNER_TEMP/weft-edge-root.crt" \
+            WEFT_MCP_LOAD="$LOAD" WEFT_OFFICIAL_PLUGIN_ROOT="$GITHUB_WORKSPACE/plugins" \
+            "$(command -v node)" "$GITHUB_WORKSPACE/apps/web/test/install/check-installed.ts"
       # The logs of the app, the edge and the disk measurement are printed only when they were read
       # whole, the values of weft.env's passwords and secrets were read, and a
       # search for those values ran and found none. Any other outcome fails
