@@ -14,7 +14,6 @@
 	servers {
 		timeouts {
 			read_header 5s
-			read_body 30s
 		}
 	}
 	log default {
@@ -48,6 +47,9 @@
 	}
 	encode zstd gzip
 	@limited path /mcp /oauth/* /confirm/*
+	timeouts @limited {
+		read_timeout 30s
+	}
 	request_body @limited {
 		max_size 256KB
 	}

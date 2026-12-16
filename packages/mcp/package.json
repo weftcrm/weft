@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test:db": "node ../../scripts/run-tests.mjs --class db --require \"test/reads.db.test.ts::runs every read as the delegated person and binds pagination to the connection\"",
+    "test:db": "node ../../scripts/run-tests.mjs --class db --require \"test/admission.db.test.ts::keeps capacity for a real read while two networks present unproven uploads\" --require \"test/reads.db.test.ts::runs every read as the delegated person and binds pagination to the connection\" --require \"test/reads.db.test.ts::keeps notes inside the JSON page and continues without duplicates\" --require \"test/reads.db.test.ts::applies site and field masks, file visibility and role revocation to reads\"",
     "test": "node ../../scripts/run-tests.mjs --class unit --require \"test/protocol.test.ts::offers exactly the core read catalogue at both levels\""
   },
   "dependencies": {

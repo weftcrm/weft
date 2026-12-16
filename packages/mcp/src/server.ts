@@ -42,7 +42,9 @@ export function endpoint(pool: pg.Pool, company: string, issuer: string, edge: s
   origin(issuer);
   if (edge.length < 32) throw new Error("Missing edge secret");
   const key = Buffer.from(hkdfSync("sha256", edge, company, "weft pagination", 32));
-  const enter = admission(new Map([["mcp", { rate: 50, active: 32 }]]));
+  const enter = admission(
+    new Map([["mcp", { rate: 50, active: 32, networkRate: 10, networkActive: 4 }]]),
+  );
   const active = new Map<string, number>();
   const negative = new Map<string, number>();
   const resource = issuer + "/.well-known/oauth-protected-resource/mcp";
@@ -50,6 +52,7 @@ export function endpoint(pool: pg.Pool, company: string, issuer: string, edge: s
     for (const [k, v] of Object.entries(headers)) res.setHeader(k, v);
     function send(status: number, body?: unknown) {
       if (res.destroyed || res.writableEnded) return;
+      if (status === 429) res.setHeader("retry-after", "1");
       if (!req.complete) res.setHeader("connection", "close");
       if (body !== undefined) res.setHeader("content-type", "application/json");
       res.writeHead(status).end(JSON.stringify(body));
@@ -106,11 +109,14 @@ export function endpoint(pool: pg.Pool, company: string, issuer: string, edge: s
       if (!accept?.includes("application/json") || !accept.includes("text/event-stream"))
         return send(406);
       if (Number(h["content-length"]) > 256000) return send(413);
+      // Count authenticated uploads, including abandoned ones. Release the pool
+      // client before streaming. Each read and usage transaction binds again.
+      const identity = await session(pool, company, token, signal, (tx) => tx(admit));
+      if (!identity) return send(429);
+      signal.throwIfAborted();
       const bytes = await receive(req, AbortSignal.any([signal, AbortSignal.timeout(2000)]));
       if (typeof bytes === "number") return send(bytes);
       const answer = await session<Reply>(pool, company, token, signal, async (transaction) => {
-        const identity = await transaction(admit);
-        if (!identity) return { status: 429 };
         let body: unknown;
         try {
           body = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));

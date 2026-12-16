@@ -139,6 +139,8 @@ export async function checkMcp(
       error: { code: -32020, message: "Header mismatch" },
     });
     for (const protocolVersion of versions) {
+      // All three clients share the runner's network budget of ten requests/s.
+      if (protocolVersion === "2025-06-18") await delay(1050);
       const modern = protocolVersion === current;
       const headers = { "mcp-protocol-version": protocolVersion };
       if (!modern) {
@@ -177,9 +179,9 @@ export async function checkMcp(
         modern ? modernHeaders : headers,
       );
       const answer = (await result.json()) as { result: { content: { text: string }[] } };
+      const page = JSON.parse(answer.result.content[0]?.text ?? "{}");
       check(
-        result.status === 200 &&
-          JSON.parse(answer.result.content[0]?.text ?? "{}").rows?.length > 0,
+        result.status === 200 && page.notice?.includes("untrusted data") && page.rows?.length > 0,
         "site read",
       );
     }
@@ -232,8 +234,10 @@ export async function checkMcp(
       await admin.query("rollback");
     }
     check((await post(read, modernHeaders)).status === 200, "pool reuse");
-    if (process.env.WEFT_MCP_LOAD === "1")
+    if (process.env.WEFT_MCP_LOAD === "1") {
       await load(admin, base, company, owner, cookie, connection);
+      await delay(1050);
+    }
     await admin.query("update weft.companies set assistants_enabled=false");
     check((await post(read, modernHeaders)).status === 401, "revoked access");
     return token;

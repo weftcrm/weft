@@ -31,9 +31,15 @@ describe("database status", () => {
       total: MIGRATIONS.length,
       upToDate: true,
     });
+    const tables = (
+      await runtime.query(
+        "select count(*)::int as total from pg_catalog.pg_tables where schemaname = 'weft'",
+      )
+    ).rows[0].total;
+    expect(tables).toBeGreaterThan(0);
     expect(status.rowLevelSecurity).toEqual({
-      tables: 87,
-      protectedTables: 87,
+      tables,
+      protectedTables: tables,
       roleCanBypass: false,
       active: true,
     });

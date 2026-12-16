@@ -78,7 +78,9 @@ createServer((request, response) => {
   const confirmation = pathname.startsWith("/confirm/");
   // Keep the framework and its session pool out of anonymous bursts.
   // The consent handler still checks all requests, including cookie holders.
-  const anonymousAuthorize = pathname === "/oauth/authorize" && !request.headers.cookie;
+  const anonymousAuthorize =
+    pathname === "/oauth/authorize" &&
+    !/(?:^|;\s*)(?:__Secure-)?weft\.session_token=[^;\s]/.test(request.headers.cookie ?? "");
   if (confirmation || anonymousAuthorize) {
     const ip = request.headers["x-weft-client-ip"];
     const sent = request.headers[EDGE_HEADER];
