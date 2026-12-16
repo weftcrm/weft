@@ -327,6 +327,29 @@ async function race(...calls: (() => Promise<Response>)[]) {
   return (await Promise.all(pending)).map((r) => r.status).sort();
 }
 
+it("leaves codes and refresh tokens usable when the team lock times out", async () => {
+  const pending = await consent();
+  const live = await consent();
+  const pair = await exchange(live.form);
+  await f.admin.query("begin");
+  try {
+    await f.admin.query("select weft.lock_team($1)", [f.company]);
+    const responses = await Promise.all([
+      post(pending.form),
+      post(refresh(pair)),
+      revoke(pair.access_token),
+    ]);
+    expect(responses.map((response) => response.status)).toEqual([503, 503, 503]);
+  } finally {
+    await f.admin.query("rollback");
+  }
+  expect(await state(pending.id)).toBe("pending");
+  expect(await state(live.id)).toBe("live");
+  expect(await proof(pair.access_token)).toBe(f.web.id);
+  await exchange(pending.form);
+  await exchange(refresh(pair));
+}, 10000);
+
 it("serializes competing redemption, refresh and revocation behind the team lock", async () => {
   const a = await consent();
   expect(

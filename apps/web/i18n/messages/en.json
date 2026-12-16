@@ -959,7 +959,7 @@
   "notifications.more": "Older notifications",
   "notifications.back": "Back to notifications",
   "notifications.preferences": "Your choices",
-  "notifications.preferencesIntro": "Only you can change these. Email is off until you turn it on, and at most {count} emails an hour are sent to you; past that, notifications stay in the bell.",
+  "notifications.preferencesIntro": "Task emails are off until you enable them. Weft sends up to {count} per hour. Further notifications stay in the bell. Assistant emails use your Weft language.",
   "notifications.kind.task_assigned": "A task is assigned to me",
   "notifications.inApp": "Show in the bell",
   "notifications.email": "Send me an email",

@@ -959,7 +959,7 @@
   "notifications.more": "Notifiche meno recenti",
   "notifications.back": "Torna alle notifiche",
   "notifications.preferences": "Le tue preferenze",
-  "notifications.preferencesIntro": "Solo tu puoi cambiarle. Le email restano disattivate finché non le attivi, e ne ricevi al massimo {count} all'ora; oltre, le notifiche restano nella campanella.",
+  "notifications.preferencesIntro": "Le email per le attività sono disattivate finché non le attivi. Ne ricevi al massimo {count} ogni ora. Le altre notifiche restano nella campanella. Le email per gli assistenti seguono la lingua di Weft.",
   "notifications.kind.task_assigned": "Mi viene assegnato un compito",
   "notifications.inApp": "Mostra nella campanella",
   "notifications.email": "Inviami un'email",
