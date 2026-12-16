@@ -65,13 +65,29 @@ services:
       - file_tmp:/var/lib/weft/files/tmp
     networks: [internal]
 
+  mcp:
+    image: weft-app:local
+    restart: unless-stopped
+    logging: *logging
+    depends_on:
+      db:
+        condition: service_healthy
+    working_dir: /srv/weft/packages/mcp
+    command: ["node", "src/main.ts"]
+    environment:
+      WEFT_ASSISTANT_DATABASE_URL: postgres://weft_assistant:${WEFT_ASSISTANT_PASSWORD:?set in weft.env}@db:5432/weft
+      WEFT_COMPANY_ID: ${WEFT_COMPANY_ID:?set in weft.env}
+      WEFT_BASE_URL: https://${WEFT_SITE_ADDRESS:?set in weft.env}
+      WEFT_EDGE_SECRET: ${WEFT_EDGE_SECRET:?set in weft.env}
+    networks: [internal]
+
   edge:
     labels:
       org.weftcrm.weft.caddyfile: "@CADDYFILE_SHA256@"
     image: caddy:2.11.9@sha256:05d7be1eb161002c57802c6e55758fb833decec4de0ad085a91306d42c7dba41
     restart: unless-stopped
     logging: *logging
-    depends_on: [app]
+    depends_on: [app, mcp]
     ports:
       - "80:80"
       - "443:443"

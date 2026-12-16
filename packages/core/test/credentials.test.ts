@@ -44,11 +44,11 @@ it("keeps credential proofs in the adapter across production packages and apps",
 
 it("reserves the assistant routes before the application proxy", () => {
   const config = readFileSync(join(root, "deploy/test-server/Caddyfile"), "utf8");
-  const rules = config.split("reverse_proxy")[0] ?? "";
-  expect(rules).toContain(
-    "@reserved path /mcp /mcp/* /oauth /oauth/* /.well-known/oauth-* /confirm /confirm/*",
-  );
-  expect(rules).toContain("respond @reserved 404");
+  const rules = config.split("reverse_proxy app:3000")[0] ?? "";
+  expect(rules).toContain("@assistant path /mcp /.well-known/oauth-protected-resource/mcp");
+  expect(rules).toContain("reverse_proxy @assistant mcp:3000");
+  expect(rules).toContain("@limited path /mcp /oauth/* /confirm/*");
+  expect(rules).toContain("max_size 256KB");
 });
 
 it("keeps the write lock order visible in the migration", () => {

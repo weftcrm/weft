@@ -319,7 +319,7 @@ it("file retention starts without mail settings", async () => {
     "utf8",
   );
   expect(install.includes("migrate --through=24")).toBe(true);
-  expect(install.includes("services=(app edge retain work)")).toBe(true);
+  expect(install.includes("services=(app edge retain work mcp)")).toBe(true);
   // Every process that connects as weft_jobs (work and, since S23, retain)
   // stops after the partial migration and before the last one.
   const stop = install.indexOf("for service in work retain");

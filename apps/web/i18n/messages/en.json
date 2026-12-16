@@ -970,6 +970,7 @@
   "notifications.kind.task_assigned": "A task is assigned to me",
   "notifications.inApp": "Show in the bell",
   "notifications.email": "Send me an email",
+  "notifications.requestLanguage": "Assistant requests use the language set when connecting or registering a device. Otherwise, they use this email language.",
   "notifications.locale": "Email language",
   "notifications.save": "Save choices",
   "notifications.done.read": "Marked as read.",

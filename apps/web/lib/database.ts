@@ -26,7 +26,7 @@ const holder = globalThis as typeof globalThis & {
 export function pluginHostPool(): pg.Pool | undefined {
   const url = process.env.WEFT_JOBS_DATABASE_URL?.trim();
   if (!url) return undefined;
-  holder.weftPluginHostPool ??= createPool(url, { role: JOBS_ROLE });
+  holder.weftPluginHostPool ??= createPool(url, { role: JOBS_ROLE, max: 1 });
   return holder.weftPluginHostPool;
 }
 
@@ -40,7 +40,7 @@ export async function closePluginHostPool(): Promise<void> {
 export function runtimePool(): pg.Pool | undefined {
   const url = process.env.WEFT_DATABASE_URL;
   if (!url) return undefined;
-  holder.weftRuntimePool ??= createPool(url);
+  holder.weftRuntimePool ??= createPool(url, { max: 8 });
   return holder.weftRuntimePool;
 }
 
@@ -55,7 +55,7 @@ export async function closeRuntimePool(): Promise<void> {
 export function businessPool(): pg.Pool | undefined {
   const url = process.env.WEFT_BUSINESS_DATABASE_URL;
   if (!url) return undefined;
-  holder.weftBusinessPool ??= createPool(url, { role: BUSINESS_ROLE });
+  holder.weftBusinessPool ??= createPool(url, { role: BUSINESS_ROLE, max: 9 });
   return holder.weftBusinessPool;
 }
 

@@ -325,14 +325,14 @@ it("admits one continuation and one code under concurrent load", async () => {
           ).rows[0].n,
         { timeout: 1000, interval: 10 },
       )
-      .toBe(3);
+      .toBe(2);
   } finally {
     await f.admin.query("commit");
   }
   const answers = await pending;
   expect(answers.filter((r) => location(r).searchParams.has("code"))).toHaveLength(1);
-  expect(answers.filter((r) => r.status === 400)).toHaveLength(2);
-  expect(answers.filter((r) => r.status === 429)).toHaveLength(17);
+  expect(answers.filter((r) => r.status === 400)).toHaveLength(1);
+  expect(answers.filter((r) => r.status === 429)).toHaveLength(18);
   expect(await count("oauth_grants")).toBe(1);
   expect((await factor()).failed_attempts).toBe(0);
 });
@@ -687,11 +687,11 @@ it("bounds form bytes, body time and concurrent uploads by network before spendi
   expect((await post(new ReadableStream(), "192.0.2.7", "4097")).status).toBe(413);
   expect((await post("x".repeat(4097), "192.0.2.7")).status).toBe(413);
   const cancel = vi.fn();
-  const blocked = Array.from({ length: 3 }, (_, i) =>
-    post(new ReadableStream({ cancel }), "2001:db8::" + (i + 1)),
+  const blocked = Array.from({ length: 2 }, (_, i) =>
+    post(new ReadableStream({ cancel }), "2001:db8:" + (i + 1) + "::1"),
   );
-  expect((await post("foo", "2001:db8::9")).status).toBe(429);
-  expect(location(await submit(form, code(), {}, handle)).searchParams.has("code")).toBe(true);
+  expect((await post("foo", "2001:db8:3::9")).status).toBe(429);
   expect((await Promise.all(blocked)).every((r) => r.status === 408)).toBe(true);
-  expect(cancel).toHaveBeenCalledTimes(3);
+  expect(cancel).toHaveBeenCalledTimes(2);
+  expect(location(await submit(form, code(), {}, handle)).searchParams.has("code")).toBe(true);
 });

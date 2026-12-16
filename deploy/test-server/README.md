@@ -277,3 +277,20 @@ reference in the same shell.
 ```sh
 sudo docker image rm --no-prune "$pin"
 ```
+
+## Assistant endpoint
+
+The edge forwards `/mcp` and its protected resource metadata to an internal
+process with only the assistant database role and no mounted storage.
+OAuth and review pages use the web service. Enable assistants in Settings
+and allow a role before connecting a person with two factors. Both consent
+levels currently expose only reads. Public clients must support PKCE and
+dynamic registration. A read already executing when access is revoked can
+finish against its original statement snapshot.
+
+See the [phone checklist](../../wiki/push-acceptance.md) for verified combinations.
+To rotate VAPID keys, stop the app and worker and back up the root-only settings.
+Remove both VAPID settings together and rerun the installer. Remove old
+subscriptions from Notifications and enable each device again. The browser
+replaces a subscription tied to the previous key. The worker reports delivery
+failures by provider and status only and removes devices on 403, 404 or 410.

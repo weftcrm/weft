@@ -7,6 +7,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./mcp": "./src/mcp.ts",
     "./assistants": "./src/assistants.ts",
     "./admin": "./src/admin.ts",
     "./file-limits": "./src/file-limits.ts",

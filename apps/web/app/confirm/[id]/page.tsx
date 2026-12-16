@@ -12,6 +12,20 @@ import { decideAction } from "./actions";
 
 export const dynamic = "force-dynamic";
 
+const renders = new Map<string, number>();
+async function limitedReview(...args: Parameters<typeof reviewConfirmation>) {
+  const person = args[2].id;
+  if ((renders.get(person) ?? 0) >= 2) return null;
+  renders.set(person, (renders.get(person) ?? 0) + 1);
+  try {
+    return await reviewConfirmation(...args);
+  } finally {
+    const left = (renders.get(person) ?? 1) - 1;
+    if (left) renders.set(person, left);
+    else renders.delete(person);
+  }
+}
+
 export default async function ReviewPage({ params }: { params: Promise<{ id: string }> }) {
   const locale = await requestLocale(),
     t = translator(locale);
@@ -21,7 +35,7 @@ export default async function ReviewPage({ params }: { params: Promise<{ id: str
     id = notificationId((await params).id);
   const review =
     actor && pool && company && id
-      ? await reviewConfirmation(pool, company, actor, id).catch(() => null)
+      ? await limitedReview(pool, company, actor, id).catch(() => null)
       : null;
   const back = (
     <a href="/notifications" className="back">

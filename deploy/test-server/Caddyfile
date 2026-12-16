@@ -11,6 +11,12 @@
 # header of every logged request and answer.
 {
 	admin off
+	servers {
+		timeouts {
+			read_header 5s
+			read_body 30s
+		}
+	}
 	log default {
 		output stderr
 		format filter {
@@ -41,8 +47,24 @@
 		}
 	}
 	encode zstd gzip
-	@reserved path /mcp /mcp/* /oauth /oauth/* /.well-known/oauth-* /confirm /confirm/*
-	respond @reserved 404
+	@limited path /mcp /oauth/* /confirm/*
+	request_body @limited {
+		max_size 256KB
+	}
+	@assistant path /mcp /.well-known/oauth-protected-resource/mcp
+	reverse_proxy @assistant mcp:3000 {
+		header_up X-Weft-Client-Ip {remote_host}
+		header_up X-Weft-Edge-Secret {$WEFT_EDGE_SECRET}
+		header_up -Cookie
+	}
+	respond /mcp/* 404
+	@private path /confirm/* /oauth/*
+	header @private {
+		>Cache-Control no-store
+		>Referrer-Policy no-referrer
+		>X-Frame-Options DENY
+		+Content-Security-Policy "frame-ancestors 'none'"
+	}
 	reverse_proxy app:3000 {
 		header_up X-Weft-Client-Ip {remote_host}
 		header_up X-Weft-Edge-Secret {$WEFT_EDGE_SECRET}
