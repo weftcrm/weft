@@ -1,6 +1,6 @@
 ---
 title: Assistants
-description: Company assistant policy, each person's connections, and how to review a change.
+description: Company assistant policy, each person's connections, and how to connect an app and review a change.
 ---
 
 # Assistants
@@ -23,7 +23,7 @@ On **People**, an owner sees the same rows for a person who has a live connectio
 
 The app has a page titled **Connect an assistant** at `/oauth/consent/<id>`. It shows the return address and an unverified app name. When the person may connect, they choose **Read only** or **Read and edit** (hidden when the request is read-only), enter an authenticator code, and choose **Connect app** or **Decline**. A code that is wrong or already used asks for the next code. A request that is gone says to start again from the app. The form posts to `/oauth/consent`.
 
-Rules for names, limits, token lifetimes and revocation are in [Assistant credentials](/docs/self-hosting/security).
+See [Connect an assistant](/docs/agents/connect) for registration, discovery and the MCP endpoint. Rules for names, limits, token lifetimes and revocation are in [Assistant credentials](/docs/self-hosting/security).
 
 ## Review a change
 

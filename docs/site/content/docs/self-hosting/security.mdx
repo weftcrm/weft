@@ -5,8 +5,9 @@ description: Database upgrade, access limits and an isolated operator check for 
 
 # Assistant credentials
 
-Assistants start disabled. The owner can configure access in **Settings → Company → Assistants**.
-The edge serves discovery and forwards `/mcp` to a separate process. A connection needs a valid access token for the installation.
+Assistants start disabled. A new installation keeps `assistants_enabled` false until an owner turns it on in **Settings → Assistants**.
+Each connection needs a valid access token for this installation. The person chooses read-only or editing access when they [connect an assistant](/docs/agents/connect).
+The edge forwards `/mcp` and `/.well-known/oauth-protected-resource/mcp` to the MCP process, and forwards OAuth, the authorization-server document and `/confirm` to the app. Paths under `/mcp/` answer 404.
 
 ## Upgrade
 
@@ -40,7 +41,7 @@ The `retain` and `work` processes remove invalid credentials and record revocati
 
 Migration `0057_oauth` gives `weft_runtime` four operations for public clients. They cover
 registration, code exchange, refresh and revocation. An older app refuses these new grants.
-Migration `0058_consent` adds the browser flow. The web server handles registration, token exchange and revocation.
+Migration `0058_consent` adds the browser flow. Migration `0059_assistant_reads` records admitted MCP requests per person and per connection. Migration `0060_assistant_writes` adds per-person write limits and tracks retries of approval requests. The app serves registration, token exchange, revocation and the authorization-server document. The following rules describe the implementation tested against PostgreSQL.
 
 - Clients register with `token_endpoint_auth_method=none` and use S256 proof keys. Weft
   issues no client secret and does not fetch client metadata documents. App names use Latin
@@ -81,7 +82,7 @@ still pass its locked checks before the original attempt deadline (60 seconds fr
 Signing out or losing access stops an outstanding write.
 
 The worker clears the review contents and result 24 hours after completion. Audit history
-keeps the link to the decision.
+keeps the link to the decision. The edge forwards the review page to the app. Assistants stay disabled until an owner turns them on.
 
 ## Check a disposable installation
 

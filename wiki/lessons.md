@@ -73,4 +73,8 @@ Each lesson comes from a gap that review or testing found. The fixes are on `mai
 
 - **Hide the new Settings sections when the migration is not there yet.** [`readAssistants`](../apps/web/app/settings/assistants.tsx) returns nothing on PostgreSQL `42501` or `42883` and rethrows every other error. A process that is already on the new app can open Settings before `0058_consent` is applied.
 
+## MCP reads
+
+- **Count the request in the database and in the process.** [`0059_assistant_reads.sql`](../packages/core/migrations/0059_assistant_reads.sql) refuses a person over 240 hits a minute or a connection over 120 a minute or 2,000 an hour, and does not store that hit. [`server.ts`](../packages/mcp/src/server.ts) also refuses before the database when the process is already at 50 new `/mcp` requests a second or 32 in flight. Either check alone is not the limit.
+
 The reasoning behind the rules is in [Decisions](./decisions.md).

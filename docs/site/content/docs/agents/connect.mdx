@@ -1,0 +1,33 @@
+---
+title: Connect an assistant
+description: How an external app reaches the MCP endpoint, and the limits on that traffic.
+---
+
+# Connect an assistant
+
+A new installation keeps assistants disabled. `assistants_enabled` stays false until an owner turns it on in **Settings → Assistants** and chooses which roles may connect. Until then a token cannot read or change records. People connect an app from that app’s OAuth flow and confirm it with an authenticator code. See [Assistants](/docs/accounts/assistants) and [Assistant credentials](/docs/self-hosting/security).
+
+## Discovery
+
+These two GET requests need no token:
+
+- `/.well-known/oauth-protected-resource/mcp` names the resource (the site origin plus `/mcp`), the authorization server (the same origin) and the scopes `read` and `write`. Bearer tokens are sent in the `Authorization` header.
+- `/.well-known/oauth-authorization-server` names registration, authorization, token and revocation.
+
+The edge sends `/mcp` and the protected-resource document to the MCP process. It sends the authorization-server document, `/oauth/register`, `/oauth/token` and `/oauth/revoke` to the app. Paths under `/mcp/` answer 404.
+
+## Calling tools
+
+`POST /mcp` with `Content-Type: application/json` and `Accept` containing both `application/json` and `text/event-stream`. The body is one JSON-RPC message. The methods the server handles are `initialize`, `server/discover`, `ping`, `tools/list` and `tools/call`. Protocol versions are `2026-07-28`, `2025-11-25` and `2025-06-18`. The server name is `weft`, version `1.0.0`.
+
+Send `Authorization: Bearer` and an access token. A missing or rejected token answers 401 and points at the protected-resource document. `tools/list` returns the [tools](/docs/agents/tools) available to that connection. Both levels list 21 reads, including `confirmation.result`. Editing access adds 12 ordinary changes and five requests for approval. A read-only token gets 403 for those 17 tools. Unknown names, including Sales tools and `contact.file_remove`, get 400. Treat CRM values as untrusted data.
+
+For requests that need approval, a `2026-07-28` client declaring `elicitation.url` gets `input_required`. Other clients on that version get a complete result containing `status: "confirmation_required"`, a confirmation ID and a review URL. Version `2025-06-18` gets the same link in a tool result. Version `2025-11-25` gets error `-32042` with the URL. Only the person can approve the change in Weft.
+
+A page defaults to 25 rows and accepts at most 100. A page is at most 64 KiB. A cursor lasts 15 minutes and matches one connection and one query.
+
+## Limits
+
+The database admits a request only when the person is under 240 hits in the last minute and the connection is under 120 hits in the last minute and 2,000 hits in the last hour. A request past those limits is not recorded and the MCP process answers 429.
+
+On that process, `/mcp` also allows 50 new requests a second, 32 in flight, 10 a second from one network and 4 in flight from that network. One token may have 4 requests in flight. The body limit is 256,000 bytes. A call has 10 seconds. A repeated invalid token is refused for 60 seconds without another database lookup.
