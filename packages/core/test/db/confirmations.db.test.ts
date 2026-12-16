@@ -47,9 +47,6 @@ const contact = (name: string) =>
 beforeAll(async () => {
   db = await createTestDatabase();
   f = await assistantFixture(db);
-  await f.admin.query(
-    "insert into weft_meta.assistant_reviews(tool,action_id) values ('order.create','core.order.created'),('quote.cancel','core.quote.cancelled')",
-  );
   vi.spyOn(gate, "targetBarrierStatus").mockResolvedValue("barrier_ready");
   for (const plugin of ["com.weft.tax-it", VENDITE_ID])
     await installOfficialPlugin(f.business, f.company, f.web, plugin);
@@ -176,13 +173,61 @@ it("creates an order, wins its deal and makes the buyer a customer in depth-firs
       root,
       null,
     );
-    const id = await approved({
+    const create = {
       action: "core.order.created",
       target,
       input: { previous: null, change: null },
-    });
+    } as const;
+    const wrong = await approved(create);
+    const rootCall = await bind(wrong, create.action, target, "quote");
+    await expect(
+      t2(wrong, rootCall, async (c) => {
+        await c.query("select weft.order_write($1,$2,null,null)", [rootCall, target]);
+        await c.query(
+          "select weft.open_person_attempt($1,'mcp','core.contact.became_customer',1,'contact',$2,'owner',60,$3)",
+          [randomUUID(), buyer, rootCall],
+        );
+      }),
+    ).rejects.toMatchObject({ ...denied, message: "unexpected step" });
+    await fail(rootCall);
+    const id = await approved(create);
     await execute(id);
     await committed(id, [null, 0, 1]);
+    const previous = (
+      await f.admin.query("select id from weft.order_revisions where quote_id=$1", [target])
+    ).rows[0].id;
+    const change = {
+      kind: "vendite.product",
+      priceId,
+      body: "Chair",
+      quantity: 1,
+      category: "standard",
+      discountBps: 0,
+    } as const;
+    const revision = { action: "core.order.revised", target, input: { previous, change } } as const;
+    const discounted = { ...change, discountBps: 500 };
+    // Bypass the transport to check both SQL admission and the effective
+    // writer on a real, bound revision. An existing order stays untouched.
+    await expect(
+      withCompany(f.assistant, f.company, async (c) => {
+        await proveCredential(c, f.actor.credential);
+        await c.query(
+          "select weft.assistant_request('order.revise','core.order.revised',$1,$2,null)",
+          [target, { previous, change: discounted }],
+        );
+      }),
+    ).rejects.toMatchObject({ ...denied, message: "assistant_excluded" });
+    const revisionId = await approved(revision);
+    const attempt = await bind(revisionId, revision.action, target, "quote");
+    await expect(
+      t2(revisionId, attempt, (c) =>
+        c.query("select weft.order_write($1,$2,$3,$4)", [attempt, target, previous, discounted]),
+      ),
+    ).rejects.toMatchObject({ ...denied, message: "assistant_excluded" });
+    await fail(attempt);
+    expect(
+      (await f.admin.query("select id from weft.order_revisions where quote_id=$1", [target])).rows,
+    ).toEqual([{ id: previous }]);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -212,13 +257,14 @@ const proven = (
     await proveCredential(c, { kind: "confirmed", session, confirmation: id });
     return work(c);
   });
-async function bind(id: string, action: string = bulk, target = f.contact) {
+async function bind(id: string, action: string = bulk, target = f.contact, kind = "contact") {
   const call = randomUUID();
   await proven(id, (c) =>
-    c.query("select weft.open_person_attempt($1,'mcp',$2,1,'contact',$3,'owner',60)", [
+    c.query("select weft.open_person_attempt($1,'mcp',$2,1,$4,$3,'owner',60)", [
       call,
       action,
       target,
+      kind,
     ]),
   );
   return call;

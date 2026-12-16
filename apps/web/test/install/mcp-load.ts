@@ -15,6 +15,7 @@ export async function load(
   owner: string,
   cookie: string,
   connection: string,
+  salesWrite?: () => Promise<boolean>,
 ) {
   const { hostname, port } = new URL(base);
   const sockets = new Set<TLSSocket>();
@@ -133,7 +134,27 @@ export async function load(
   try {
     burst();
     await delay(1000);
-    const stressed = await sample(150);
+    // Share the edge admission budget with invalid traffic. Only count
+    // completed writes during the timed window, and respect the person cap.
+    let writes = 0;
+    let sampling = true;
+    async function salesPressure() {
+      if (!salesWrite) return;
+      for (let i = 0; sampling && i < 24 && writes < 10; i++) {
+        if (await salesWrite()) writes++;
+        await delay(320);
+      }
+    }
+    const [stressed] = await Promise.all([
+      sample(150).finally(() => {
+        sampling = false;
+      }),
+      salesPressure(),
+    ]);
+    if (salesWrite) {
+      console.log("Completed Sales writes", writes);
+      if (!writes) throw new Error("No Sales writes under load");
+    }
     const remaining = Number(
       (await admin.query("select count(*) from weft.push_queue where connected=$1", [connection]))
         .rows[0].count,

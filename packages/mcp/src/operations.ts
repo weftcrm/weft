@@ -16,8 +16,10 @@ const ids = (minItems: number) => ({
   minItems,
   maxItems: 100,
 });
+const amount = { type: "integer", minimum: 0, maximum: 999999999999 } as const;
 const quantity = { type: "integer", minimum: 1, maximum: 9999 } as const;
 type Field =
+  | typeof amount
   | typeof quantity
   | typeof uuid
   | ReturnType<typeof text>
@@ -25,7 +27,7 @@ type Field =
   | ReturnType<typeof ids>;
 type Fields = Record<string, Field>;
 type Args<F extends Fields> = {
-  [K in keyof F]: F[K] extends typeof quantity
+  [K in keyof F]: F[K] extends typeof quantity | typeof amount
     ? number
     : F[K] extends { items: unknown }
       ? string[]
@@ -81,7 +83,7 @@ export function operation<R extends Fields, O extends Fields>(
   description: string,
   required: R,
   optional: O,
-  plan: (args: Args<R> & Partial<Args<O>>) => Plan,
+  plan: (args: Args<R> & Partial<Args<O>>, company: string) => Plan,
 ) {
   const readOnlyHint = name === "confirmation.result";
   const properties: Fields = { ...required, ...optional };
@@ -106,7 +108,7 @@ export function operation<R extends Fields, O extends Fields>(
         openWorldHint: false,
       },
     },
-    prepare(input: unknown) {
+    prepare(input: unknown, company: string) {
       if (
         !input ||
         typeof input !== "object" ||
@@ -121,26 +123,27 @@ export function operation<R extends Fields, O extends Fields>(
           return [k, parse(field, v)];
         }),
       );
-      return plan(values as Args<R> & Partial<Args<O>>);
+      return plan(values as Args<R> & Partial<Args<O>>, company);
     },
   };
 }
 
+const reviewHint =
+  " Requires confirmation in Weft within 15 minutes. Reuse request_key on retries. Choose a new key to repeat.";
 export function review<R extends Fields>(
   name: string,
   description: string,
   required: R,
-  request: (args: Args<R>) => core.ReviewRequest,
+  request: (args: Args<R>, company: string) => core.ReviewRequest,
 ) {
   return operation(
     name,
-    description +
-      " Requires confirmation in Weft within 15 minutes. Reuse request_key on retries. Choose a new key to repeat.",
+    description + reviewHint,
     required,
     { request_key: text(64) },
-    (a) => ({
+    (a, company) => ({
       kind: "confirm",
-      request: request(a),
+      request: request(a, company),
       ...(a.request_key ? { key: a.request_key } : {}),
     }),
   );
@@ -317,6 +320,109 @@ export const operations = [
       undo: a,
       run: (ctx) => core.undoHistory(...ctx, a.kind, a.record, a.fact),
     }),
+  ),
+  review("quote.cancel", "Cancel a draft quote.", { quote: uuid }, (a) => ({
+    action: "core.quote.cancelled",
+    target: a.quote,
+    input: {},
+  })),
+  review(
+    "quote.line_remove",
+    "Remove a line from a draft quote.",
+    { quote: uuid, line: uuid },
+    (a) => ({ action: "core.quote_line.removed", target: a.quote, input: { lineId: a.line } }),
+  ),
+  review(
+    "catalog.price_set",
+    "Set a variant price in an existing list in minor currency units.",
+    { list: uuid, variant: uuid, amountMinor: amount },
+    (a) => ({
+      action: "core.catalog.price_set",
+      target: a.variant,
+      input: { listId: a.list, variantId: a.variant, amountMinor: String(a.amountMinor) },
+    }),
+  ),
+  review(
+    "catalog.regime_select",
+    "Select an enabled tax regime.",
+    { regime: text(16) },
+    (a, company) => ({
+      action: "core.catalog.regime_selected",
+      target: company,
+      input: { regimeId: a.regime },
+    }),
+  ),
+  review(
+    "catalog.numbering_set",
+    "Set both series. Each template needs {prefix}, {year} and {seq} or {seq:4} (width 1-9).",
+    {
+      quotePrefix: text(16),
+      quoteTemplate: text(60),
+      orderPrefix: text(16),
+      orderTemplate: text(60),
+    },
+    ({ quotePrefix, quoteTemplate, orderPrefix, orderTemplate }, company) => ({
+      action: "core.catalog.numbering_changed",
+      target: company,
+      input: { quotePrefix, quoteTemplate, orderPrefix, orderTemplate },
+    }),
+  ),
+  review(
+    "catalog.quote_rule_set",
+    "Set the calculation rule for future documents.",
+    { rule: choice("none", "before_tax", "after_tax") },
+    (a, company) => ({
+      action: "core.catalog.quote_rule_changed",
+      target: company,
+      input: { rule: a.rule },
+    }),
+  ),
+  review(
+    "order.create",
+    "Create an order from an accepted quote. Win the linked deal and mark the contact as a customer.",
+    { quote: uuid },
+    (a) => ({
+      action: "core.order.created",
+      target: a.quote,
+      input: { previous: null, change: null },
+    }),
+  ),
+  operation(
+    "order.revise",
+    "Revise the latest order. Supply only remove (line ID), or kind, body and quantity with priceId and category for a product." +
+      reviewHint,
+    { quote: uuid, previous: uuid },
+    {
+      remove: uuid,
+      kind: text(80),
+      body: text(500),
+      quantity,
+      priceId: uuid,
+      category: text(32),
+      request_key: text(64),
+    },
+    ({ quote, previous, remove, kind, body, quantity, priceId, category, request_key }) => {
+      let change: core.OrderChange;
+      if (remove) {
+        if (kind || body || quantity || priceId || category) throw new BadInput();
+        change = { remove };
+      } else {
+        if (!kind || !body || !quantity || !!priceId !== !!category) throw new BadInput();
+        change = {
+          kind,
+          body,
+          quantity,
+          priceId: priceId ?? null,
+          category: category ?? null,
+          discountBps: 0,
+        };
+      }
+      return {
+        kind: "confirm",
+        ...(request_key ? { key: request_key } : {}),
+        request: { action: "core.order.revised", target: quote, input: { previous, change } },
+      };
+    },
   ),
   review("contact.merge", "Move the absorbed contact into the survivor.", merge, (a) => ({
     action: "core.contact.merged",

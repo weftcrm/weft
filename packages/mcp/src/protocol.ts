@@ -54,7 +54,10 @@ export async function dispatch(
   body: unknown,
   level: "read" | "write",
   call: (name: string, args: unknown, state: unknown) => Promise<string | Prompt>,
-  salesAccess: (includeWrites: boolean) => Promise<"off" | "read" | "write"> = async () => "off",
+  salesAccess: (
+    includeWrites: boolean,
+    listing: boolean,
+  ) => Promise<"off" | "read" | "write"> = async () => "off",
 ): Promise<Reply> {
   const request = isJSONRPCRequest(body);
   const oversizedId =
@@ -146,7 +149,10 @@ export async function dispatch(
   const callingSales = method === "tools/call" && typeof name === "string" && salesTool(name);
   const sales =
     listing || callingSales
-      ? await salesAccess(listing ? level === "write" : writes.some((t) => t.name === name))
+      ? await salesAccess(
+          listing ? level === "write" : writes.some((t) => t.name === name),
+          listing,
+        )
       : "off";
   const available = (tool: { name: string; annotations: { readOnlyHint: boolean } }) =>
     !salesTool(tool.name) ||

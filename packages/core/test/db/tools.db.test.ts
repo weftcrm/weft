@@ -59,7 +59,6 @@ it("matches every SQL admission class and every versioned follow path independen
   );
   expect(reviewable.rows).toEqual(
     confirmed
-      .filter(({ name }) => name.startsWith("contact.") || name.startsWith("person."))
       .map(({ name, action }) => ({ name, action }))
       .sort((a, b) => a.name.localeCompare(b.name)),
   );

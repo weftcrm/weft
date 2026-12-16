@@ -57,7 +57,7 @@ export async function runOperation(
         (await c.query<{ r: Result }>("select weft.confirmation_result($1) as r", [id])).rows[0]?.r,
     );
   try {
-    const plan = op.prepare(input);
+    const plan = op.prepare(input, scope.company);
     if (state !== undefined && plan.kind !== "confirm") throw new BadInput();
     if (plan.kind === "read") {
       const row = await result(plan.confirmation);
@@ -148,6 +148,7 @@ export async function runOperation(
       if (e.code === "42501" || e.code === "P0002")
         throw new Refused(e.message === "self_change_web_only" ? e.message : "denied");
       if (e.code === "22023" && e.message === "request_key_conflict") throw new Refused(e.message);
+      if (e.code === "22023" || e.code === "22P02") throw new BadInput();
     }
     throw e;
   }

@@ -5,9 +5,40 @@ import type { PersonActor } from "./actions.ts";
 import type { ContactStatus } from "./contact-statuses.ts";
 import { asViewer } from "./contacts.ts";
 import { performAction } from "./core-actions.ts";
-import { type QuoteDocument, quoteDocumentOf } from "./quotes.ts";
+import { type QuoteDocument, type QuoteRule, quoteDocumentOf } from "./quotes.ts";
+
+type Numbering = {
+  quotePrefix: string;
+  quoteTemplate: string;
+  orderPrefix: string;
+  orderTemplate: string;
+};
+export type OrderChange =
+  | { remove: string }
+  | {
+      kind: string;
+      body: string;
+      quantity: number;
+      priceId: string | null;
+      category: string | null;
+      discountBps: 0;
+    };
 
 export type ReviewRequest =
+  | { action: "core.quote_line.removed"; target: string; input: { lineId: string } }
+  | {
+      action: "core.catalog.price_set";
+      target: string;
+      input: { listId: string; variantId: string; amountMinor: string };
+    }
+  | { action: "core.catalog.regime_selected"; target: string; input: { regimeId: string } }
+  | { action: "core.catalog.numbering_changed"; target: string; input: Numbering }
+  | { action: "core.catalog.quote_rule_changed"; target: string; input: { rule: QuoteRule } }
+  | {
+      action: "core.order.revised";
+      target: string;
+      input: { previous: string; change: OrderChange };
+    }
   | { action: "core.quote.cancelled"; target: string; input: Record<string, never> }
   | { action: "core.order.created"; target: string; input: { previous: null; change: null } }
   | {
@@ -35,6 +66,21 @@ export interface ConfirmationView {
   number?: string;
   revision?: number;
   document?: QuoteDocument;
+  proposed?: QuoteDocument;
+  removed?: string;
+  price?: {
+    list: string;
+    product: string;
+    variant: string;
+    currency: string;
+    included: boolean;
+    old: string | null;
+    amount: string;
+  };
+  regime?: { old: string | null; next: string; verified: boolean };
+  item?: { product: string; variant: string; list: string };
+  numbering?: { old: Numbering; next: Numbering };
+  rule?: { old: QuoteRule; next: QuoteRule };
   deal?: string;
   dealTitle?: string;
   member?: string;
@@ -88,6 +134,8 @@ export function reviewConfirmation(
     ).rows[0].review;
     if ("view" in result && result.view.document)
       result.view.document = quoteDocumentOf(result.view.document);
+    if ("view" in result && result.view.proposed)
+      result.view.proposed = quoteDocumentOf(result.view.proposed);
     return result;
   });
 }
@@ -118,7 +166,9 @@ export async function executeConfirmation(
         ? "contact"
         : action.startsWith("core.person.")
           ? "user"
-          : "quote",
+          : action.startsWith("core.catalog.")
+            ? "catalog"
+            : "quote",
       id: target,
     },
   });
