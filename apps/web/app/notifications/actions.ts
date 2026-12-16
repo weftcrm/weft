@@ -19,12 +19,15 @@ import {
   notificationsAvailable,
   openNotification,
   type PersonActor,
+  removePushDevice,
   setNotificationPreferences,
+  subscribePush,
 } from "@weft/core";
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import type pg from "pg";
+import { requestLocale } from "../../i18n/request";
 import { instanceCompanyId } from "../../lib/company";
 import { contactPath } from "../../lib/contacts";
 import { businessPool } from "../../lib/database";
@@ -149,4 +152,39 @@ export async function savePreferencesAction(form: FormData): Promise<void> {
     result = { error: refusal(caught) };
   }
   answer(result);
+}
+
+export async function enablePushAction(
+  label: string,
+  endpoint: string,
+  p256dh: string,
+  auth: string,
+) {
+  const from = await caller();
+  if (typeof from === "string" || !process.env.WEFT_VAPID_PUBLIC_KEY) return false;
+  try {
+    await subscribePush(from.pool, from.companyId, from.actor, {
+      label,
+      endpoint,
+      p256dh,
+      auth,
+      locale: await requestLocale(),
+    });
+  } catch {
+    return false;
+  }
+  revalidatePath(NOTIFICATIONS_PATH);
+  return true;
+}
+
+export async function removePushAction(id: string) {
+  const from = await caller();
+  if (typeof from === "string" || !notificationId(id)) return false;
+  try {
+    await removePushDevice(from.pool, from.companyId, from.actor, id);
+  } catch {
+    return false;
+  }
+  revalidatePath(NOTIFICATIONS_PATH);
+  return true;
 }

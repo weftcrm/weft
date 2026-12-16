@@ -3,7 +3,7 @@
 // email links to, when they opened that link signed out. The proxy keeps that
 // path in a short-lived cookie as it sends them to sign in; sign-in, the
 // second factor and the page of recovery codes take them there at the end,
-// instead of the home page. Only the page of one notification is kept, as a
+// instead of the home page. Only a notification or confirmation page is kept, as a
 // path on this app: anything else is never written and never followed, so
 // the cookie cannot send anyone elsewhere. Pure, so each rule has a unit test.
 
@@ -14,9 +14,9 @@ export const DESTINATION_COOKIE = "weft-next";
 export const DESTINATION_MINUTES = 15;
 
 const NOTIFICATION_PAGE =
-  /^\/notifications\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+  /^\/(?:notifications|confirm)\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-/** `value` when it is the path of one notification's page, and undefined otherwise. */
+/** `value` when it is the path of one notification or confirmation, and undefined otherwise. */
 export function signInDestination(value: unknown): string | undefined {
   return typeof value === "string" && NOTIFICATION_PAGE.test(value) ? value : undefined;
 }

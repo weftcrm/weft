@@ -1,18 +1,18 @@
 # Test server: install with Docker Compose
 
-This folder installs Weft on one Linux server with Docker Compose: PostgreSQL 19, the Weft app, the Caddy edge proxy in front of it, and the `work` command once mail is set up. It is the setup of the test server (slice S13). CI runs the same install on a fresh Linux runner in every pull request (job "Test server install" in `.github/workflows/ci.yml`).
+This folder installs Weft on one Linux server with Docker Compose: PostgreSQL 19, the Weft app, the Caddy edge proxy in front of it, and the `retain` and `work` commands. It is the setup of the test server (slice S13). CI runs the same install on a fresh Linux runner in every pull request (job "Test server install" in `.github/workflows/ci.yml`).
 
 The public page [Install with Docker Compose](../../docs/site/content/docs/self-hosting/docker-compose.mdx) describes the same setup for any administrator.
 
-| File                                   | What it is                                                      |
-| -------------------------------------- | --------------------------------------------------------------- |
-| `install.sh`                           | The install, and every upgrade. Run as root.                    |
-| `compose.yaml`                         | The services: `db`, `app`, `edge`, and `work` (profile `mail`). |
-| `Caddyfile`                            | The edge: TLS, and the two headers the app trusts (S12).        |
-| `Dockerfile`                           | The app's image, built from the checkout.                       |
-| `weft-disk.sh`                         | Measures what Weft uses on the disk and records it.             |
-| `weft-disk.service`, `weft-disk.timer` | Run the measurement every 5 minutes.                            |
-| `compose.ci.yaml`                      | CI only. Never on a server.                                     |
+| File                                   | What it is                                               |
+| -------------------------------------- | -------------------------------------------------------- |
+| `install.sh`                           | The install, and every upgrade. Run as root.             |
+| `compose.yaml`                         | The services: `db`, `app`, `edge`, `retain` and `work`.  |
+| `Caddyfile`                            | The edge: TLS, and the two headers the app trusts (S12). |
+| `Dockerfile`                           | The app's image, built from the checkout.                |
+| `weft-disk.sh`                         | Measures what Weft uses on the disk and records it.      |
+| `weft-disk.service`, `weft-disk.timer` | Run the measurement every 5 minutes.                     |
+| `compose.ci.yaml`                      | CI only. Never on a server.                              |
 
 ## Before you start
 
@@ -73,7 +73,9 @@ The owner opens `/setup` on the host name (`https://` followed by the host name 
 
 ## Mail
 
-Without mail settings the `work` command does not run, and Weft sends no mail: no password reset links, no notices of blocked accounts. To turn mail on, **the owner** edits `/opt/weft/weft.env` (`sudoedit /opt/weft/weft.env`) and adds:
+The installer generates `WEFT_VAPID_PUBLIC_KEY` and `WEFT_VAPID_PRIVATE_KEY` together in the root-only settings file. Keep them on upgrades. Only `work` receives the private key. The app sends the public key to browsers for push registration.
+
+Without mail settings, `work` runs but sends no email. To turn mail on, **the owner** edits `/opt/weft/weft.env` (`sudoedit /opt/weft/weft.env`) and adds:
 
 ```sh
 WEFT_SMTP_HOST=
@@ -84,7 +86,7 @@ WEFT_SMTP_FROM=
 WEFT_MAIL_ALLOWLIST=
 ```
 
-Take the host, port, user and password from the mail provider's SMTP settings; for a provider that authenticates with an API key, `WEFT_SMTP_PASSWORD` holds that key. `WEFT_SMTP_FROM` is an address of a domain the provider has verified. `WEFT_MAIL_ALLOWLIST` lists, separated by commas, the only addresses Weft may write to. The owner types the password; never copy it into a chat, a ticket or a log. Then run the install again (it keeps everything else): it starts `work`. To turn mail off, remove `WEFT_SMTP_PASSWORD` and run the install again: it stops and removes `work`. `work` also sends notification emails (S24), with links to the site address: the compose file gives it `WEFT_BASE_URL` from `WEFT_SITE_ADDRESS`, so there is nothing to add.
+Take the host, port, user and password from the mail provider's SMTP settings; for a provider that authenticates with an API key, `WEFT_SMTP_PASSWORD` holds that key. `WEFT_SMTP_FROM` is an address of a domain the provider has verified. `WEFT_MAIL_ALLOWLIST` lists, separated by commas, the only addresses Weft may write to. The owner types the password; never copy it into a chat, a ticket or a log. Then run the install again. To turn mail off, remove `WEFT_SMTP_PASSWORD` and run the install again. `work` also sends notification emails (S24), with links to the site address: the compose file gives it `WEFT_BASE_URL` from `WEFT_SITE_ADDRESS`, so there is nothing to add.
 
 ## Disk space
 
@@ -105,7 +107,7 @@ The timer measures Weft's usage every 5 minutes. It skips a sample while the ins
 
 This is an admission policy on measurements, not a limit the disk enforces byte by byte. Weft refuses new records, uploads and sessions from the latest measurement. It does not bound the bytes that the database (its write-ahead log included) or the logs write between two measurements, and the reserved margin does not either: it is the room past the cap in which sign-in is still admitted. The logs are bounded only per container, by Docker's rotation (3 files of 10 MB each).
 
-Uploaded files are stored on the `file_objects` volume at `/var/lib/weft/files`. The app also mounts `file_tmp` at `/var/lib/weft/files/tmp` for an upload that has not been published. `retain` and `work` mount only `file_objects`. `retain` deletes a removed file's bytes and old notifications, and does not need mail settings, so it runs on a default install. `work` still runs only while the mail settings exist (see Mail).
+Uploaded files are stored on the `file_objects` volume at `/var/lib/weft/files`. The app also mounts `file_tmp` at `/var/lib/weft/files/tmp` for an upload that has not been published. `retain` and `work` mount only `file_objects`. `retain` deletes a removed file's bytes and old notifications, and does not need mail settings, so it runs on a default install. `work` also runs with mail off.
 
 The cap never grows by itself. Only a person whose role may change the disk cap raises it, in Settings, under Disk space: the ready role "owner" may, and every person who holds it. The new cap is at most what the disk holds by the latest measurement, less the reserved margin, which stays free. Every container keeps at most 3 log files of 10 MB.
 

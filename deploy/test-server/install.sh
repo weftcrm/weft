@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
 # Installs Weft on a test server with Docker Compose (S13): PostgreSQL 19, the
-# app, its edge proxy (Caddy), the retain command (file bytes, no mail) and,
-# once the mail settings exist, the work command; then the disk measurement
+# app, its edge proxy (Caddy), the retain command (file bytes, no mail) and
+# the work command (push and optional mail); then the disk measurement
 # every 5 minutes. Run as root from a
 # checkout of the repository, with the host name and the email address for
 # certificates in two shell variables:
@@ -417,6 +417,26 @@ install -d -m 700 "$BUILDX_DIR" "$BUILDKIT_OWNED"
   ) 9<"$WEFT_HOME"
 ) 8<"$BUILDX_DIR"
 
+# Use built-in crypto so the installer works with older app images too.
+# Neither key appears in Docker logs or command arguments. Keep the pair
+# across upgrades. The uncompressed public point starts with byte 0x04.
+if ! grep -qE '^WEFT_VAPID_(PUBLIC|PRIVATE)_KEY=' "$ENV_FILE"; then
+  pair="$(docker run --rm --network none --log-driver none --workdir /srv/weft/packages/core \
+    --entrypoint node "$IMAGE" --input-type=module -e '
+      import {generateKeyPairSync} from "node:crypto";
+      const {privateKey} = generateKeyPairSync("ec", {namedCurve: "prime256v1"});
+      const {x, y, d} = privateKey.export({format: "jwk"});
+      const point = Buffer.concat([Buffer.of(4), Buffer.from(x, "base64url"), Buffer.from(y, "base64url")]);
+      console.log("WEFT_VAPID_PUBLIC_KEY=" + point.toString("base64url"));
+      console.log("WEFT_VAPID_PRIVATE_KEY=" + d);
+    ')"
+  printf '%s\n' "$pair" >>"$ENV_FILE"
+  unset pair
+fi
+[[ "$(setting WEFT_VAPID_PUBLIC_KEY)" =~ ^B[A-Za-z0-9_-]{86}$ &&
+   "$(setting WEFT_VAPID_PRIVATE_KEY)" =~ ^[A-Za-z0-9_-]{43}$ ]] ||
+  fail "check WEFT_VAPID_PUBLIC_KEY and WEFT_VAPID_PRIVATE_KEY in weft.env"
+
 # 6. The database, its roles and their passwords, the migrations, the fixture.
 compose up --detach --wait db
 # Prepare the company subdirectory before mounting it into the web process.
@@ -458,16 +478,11 @@ core app node src/cli.ts load-fixture
 # and a failed one stops the install. On an upgrade, the containers that run
 # keep running until step 8.
 compose exec -T db psql -U postgres -d weft -v ON_ERROR_STOP=1 -q -c 'select weft.manage_disk_budget()' >/dev/null
-services=(app edge retain)
-profile=()
-if [ -n "$(setting WEFT_SMTP_PASSWORD)" ]; then
-  services+=(work)
-  profile=(--profile mail)
-fi
+services=(app edge retain work)
 # The app and the work command use the image built in step 5; the edge's comes
 # from its registry.
 compose pull --quiet edge
-compose "${profile[@]}" up --no-start --no-recreate "${services[@]}"
+compose up --no-start --no-recreate "${services[@]}"
 sed "s|@WEFT_HOME@|$WEFT_HOME|g" "$here/weft-disk.service" >/etc/systemd/system/weft-disk.service
 install -m 644 "$here/weft-disk.timer" /etc/systemd/system/weft-disk.timer
 systemctl daemon-reload
@@ -497,8 +512,8 @@ measure_disk "step 7" "nothing new was started"
 # them from this revision's image. An earlier one would refuse its new
 # connections once the grants changed.
 for service in work retain; do
-  if [ -n "$(compose --profile mail ps --quiet "$service")" ]; then
-    compose --profile mail stop "$service"
+  if [ -n "$(compose ps --quiet "$service")" ]; then
+    compose stop "$service"
     say "stopped $service, which connects as weft_jobs, before the migrations"
   fi
 done
@@ -506,16 +521,9 @@ compose up --detach --wait app
 measure_disk "step 8" "the edge was not started or restarted"
 WEFT_MIGRATOR_DATABASE_URL="postgres://weft_migrator:$(setting WEFT_MIGRATOR_PASSWORD)@db:5432/weft" \
   core -e WEFT_MIGRATOR_DATABASE_URL app node src/cli.ts migrate
-if [ "${#profile[@]}" -gt 0 ]; then
-  compose --profile mail up --detach --wait --remove-orphans "${services[@]}"
-else
-  compose up --detach --wait --remove-orphans "${services[@]}"
-  # A work command started while the mail settings existed keeps their old
-  # values: stop and remove it, so no mail goes out.
-  if [ -n "$(compose --profile mail ps --all --quiet work)" ]; then
-    compose --profile mail rm --stop --force work >/dev/null
-  fi
-  say "the work command does not run: weft.env has no WEFT_SMTP_PASSWORD, so no mail goes out"
+compose up --detach --wait --remove-orphans "${services[@]}"
+if [ -z "$(setting WEFT_SMTP_PASSWORD)" ]; then
+  say "work runs without email because weft.env has no WEFT_SMTP_PASSWORD"
 fi
 
 # 9. The app refuses a request that bypasses the edge (S12).

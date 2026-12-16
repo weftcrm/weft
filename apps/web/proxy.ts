@@ -29,7 +29,8 @@ import { salesAcceptanceEnabled } from "./lib/sales-acceptance";
 import { readVisitor } from "./lib/visitor";
 
 /** The build's own files and the favicon (S24b), which hold no data and need no session. */
-const STATIC = /^\/(?:_next\/static\/|_next\/image(?:\/|$)|favicon\.ico$|icon\.svg$)/;
+const STATIC =
+  /^\/(?:_next\/static\/|_next\/image(?:\/|$)|favicon\.ico$|icon\.svg$|manifest\.webmanifest$|push\.js$)/;
 
 /**
  * The sign-in page as an absolute address, which the runtime requires of a

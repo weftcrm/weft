@@ -301,6 +301,10 @@ it("the app mounts only its company and retention mounts both file volumes", asy
   expect(retain).toContain("file_tmp:/var/lib/weft/files/tmp\n");
   expect(work).toContain("file_objects:/var/lib/weft/files\n");
   expect(work.includes("file_tmp")).toBe(false);
+  expect(work).not.toContain("profiles:");
+  expect(work).toContain("WEFT_VAPID_PRIVATE_KEY");
+  expect(app).toContain("WEFT_VAPID_PUBLIC_KEY");
+  expect(app).not.toContain("WEFT_VAPID_PRIVATE_KEY");
 });
 
 it("file retention starts without mail settings", async () => {
@@ -315,13 +319,13 @@ it("file retention starts without mail settings", async () => {
     "utf8",
   );
   expect(install.includes("migrate --through=24")).toBe(true);
-  expect(install.includes("services=(app edge retain)")).toBe(true);
+  expect(install.includes("services=(app edge retain work)")).toBe(true);
   // Every process that connects as weft_jobs (work and, since S23, retain)
   // stops after the partial migration and before the last one.
   const stop = install.indexOf("for service in work retain");
   expect(stop).toBeGreaterThan(install.indexOf("migrate --through=24"));
   expect(stop).toBeLessThan(install.lastIndexOf("node src/cli.ts migrate"));
-  const command = install.indexOf('compose --profile mail stop "$service"', stop);
+  const command = install.indexOf('compose stop "$service"', stop);
   expect(command).toBeGreaterThan(stop);
   expect(command).toBeLessThan(install.lastIndexOf("node src/cli.ts migrate"));
   const installed = await readFile(

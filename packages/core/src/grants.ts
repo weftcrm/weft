@@ -256,7 +256,17 @@ export const CREDENTIAL_GRANTS = [
 export const BULK_STATUS_GRANT =
   "function weft.contact_set_status_many(p_call uuid, p_contacts uuid[], p_status uuid): EXECUTE";
 
+export const PUSH_JOBS_GRANTS = [
+  "function weft.confirmation_mail_target(p_effect uuid, p_owner text, p_claim_token uuid): EXECUTE",
+  "function weft.claim_push(): EXECUTE",
+  "function weft.push_target(p_token uuid): EXECUTE",
+  "function weft.finish_push(p_token uuid, p_retry boolean, p_gone boolean): EXECUTE",
+];
+
 export const CONFIRMATION_GRANTS = [
+  "function weft.push_devices_for(): EXECUTE",
+  "function weft.push_subscribe(p_label text, p_locale text, p_endpoint text, p_key text, p_auth text): EXECUTE",
+  "function weft.push_remove(p_device uuid): EXECUTE",
   "function weft.confirmed_input(p_call uuid): EXECUTE",
   "function weft.finish_confirmed_root(p_call uuid, p_owner text, p_body jsonb): EXECUTE",
   "function weft.finish_confirmed_step(p_call uuid, p_owner text, p_body jsonb): EXECUTE",
@@ -501,6 +511,7 @@ export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Obje
     // 0046_quote_print: the same pass removes quote prints reserved and never
     // published, and queues their bytes.
     ...QUOTE_JOBS_GRANTS,
+    ...PUSH_JOBS_GRANTS,
     // 0027_notifications, granted by 0028: the pass removes old and read
     // notifications in bounded batches, and the delivery asks, for a claimed
     // notification email, whether and to whom it may go.

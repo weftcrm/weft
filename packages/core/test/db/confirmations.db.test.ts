@@ -226,7 +226,7 @@ const fail = (call: string) =>
     c.query("select weft.fail_person_call($1,'owner')", [call]),
   );
 
-it("requires a write credential, sends only a bell link and records a refusal", async () => {
+it("requires a write credential, queues mail with a bell link and records a refusal", async () => {
   const read = await fixtureCredential(f.admin, f.company, f.web.id, "read");
   await expect(request(batch(), read.actor)).rejects.toMatchObject(denied);
   const { id, decision, approve } = await pending();
@@ -234,7 +234,7 @@ it("requires a write credential, sends only a bell link and records a refusal", 
   expect(bell.rows[0]).toMatchObject({ kind: "assistant_confirmation", confirmation: id });
   expect(
     (await f.admin.query("select emailed from weft.notifications where subject_id=$1", [id])).rows,
-  ).toEqual([{ emailed: false }]);
+  ).toEqual([{ emailed: true }]);
   expect(
     (
       await f.admin.query(

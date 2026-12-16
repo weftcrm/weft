@@ -15,6 +15,8 @@ import {
   type NotificationPreferences,
   notificationsAvailable,
   type PersonActor,
+  type PushDevice,
+  pushDevices,
   readNotification,
   readNotificationPreferences,
   readNotifications,
@@ -69,6 +71,7 @@ export type NotificationsView =
   | {
       readonly available: true;
       readonly page: NotificationPage;
+      readonly devices: PushDevice[] | undefined;
       readonly preferences: NotificationPreferences;
     };
 
@@ -78,11 +81,18 @@ export function readNotificationsFor(
 ): Promise<NotificationsView | undefined> {
   return asPerson(async (pool, companyId) => {
     if (!(await notificationsAvailable(pool, companyId))) return { available: false } as const;
-    const [page, preferences] = await Promise.all([
+    const [page, preferences, devices] = await Promise.all([
       readNotifications(pool, companyId, person, after),
       readNotificationPreferences(pool, companyId, person),
+      // During an upgrade the new app starts before migration 0056.
+      process.env.WEFT_VAPID_PUBLIC_KEY
+        ? pushDevices(pool, companyId, person).catch((error: unknown) => {
+            if ((error as { code?: unknown } | null)?.code === "42883") return undefined;
+            throw error;
+          })
+        : undefined,
     ]);
-    return { available: true, page, preferences } as const;
+    return { available: true, page, preferences, devices } as const;
   });
 }
 

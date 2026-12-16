@@ -30,12 +30,14 @@
     "@weft/theme": "workspace:*",
     "fontkit": "3.0.0",
     "pdfkit": "0.21.0",
-    "pg": "8.23.1"
+    "pg": "8.23.1",
+    "web-push": "4.0.0"
   },
   "devDependencies": {
     "@types/node": "26.6.12",
     "@types/pdfkit": "0.17.7",
     "@types/pg": "8.23.1",
+    "@types/web-push": "3.6.4",
     "@weft/plugin-saluti": "workspace:*",
     "typescript": "7.0.2",
     "vitest": "5.1.2"

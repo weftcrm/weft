@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # The test server (S13): PostgreSQL 19, the Weft app and its edge proxy, the
-# retain command (file bytes, no mail), and, once the mail settings exist, the
-# work command (profile "mail"). install.sh
+# retain command (file bytes, no mail), and the work command (push and
+# optional mail). install.sh
 # copies this file to WEFT_HOME and runs it with the settings of
 # WEFT_HOME/weft.env; the file names the settings, never their values.
 #
@@ -49,6 +49,7 @@ services:
       WEFT_BUSINESS_DATABASE_URL: postgres://weft_business:${WEFT_BUSINESS_PASSWORD:?set in weft.env}@db:5432/weft
       WEFT_JOBS_DATABASE_URL: postgres://weft_jobs:${WEFT_JOBS_PASSWORD:?set in weft.env}@db:5432/weft
       WEFT_COMPANY_ID: ${WEFT_COMPANY_ID:?set in weft.env}
+      WEFT_VAPID_PUBLIC_KEY: ${WEFT_VAPID_PUBLIC_KEY:?set in weft.env}
       WEFT_AUTH_SECRET: ${WEFT_AUTH_SECRET:?set in weft.env}
       WEFT_BASE_URL: https://${WEFT_SITE_ADDRESS:?set in weft.env}
       WEFT_EDGE_SECRET: ${WEFT_EDGE_SECRET:?set in weft.env}
@@ -118,7 +119,6 @@ services:
 
   work:
     image: weft-app:local
-    profiles: [mail]
     restart: unless-stopped
     logging: *logging
     depends_on:
@@ -130,9 +130,11 @@ services:
       WEFT_JOBS_DATABASE_URL: postgres://weft_jobs:${WEFT_JOBS_PASSWORD:?set in weft.env}@db:5432/weft
       WEFT_INDEXER_DATABASE_URL: postgres://weft_indexer:${WEFT_INDEXER_PASSWORD:?set in weft.env}@db:5432/weft
       WEFT_COMPANY_ID: ${WEFT_COMPANY_ID:?set in weft.env}
+      WEFT_VAPID_PUBLIC_KEY: ${WEFT_VAPID_PUBLIC_KEY:?set in weft.env}
       WEFT_AUTH_SECRET: ${WEFT_AUTH_SECRET:?set in weft.env}
       # A notification email links back to the app (S24).
       WEFT_BASE_URL: https://${WEFT_SITE_ADDRESS:?set in weft.env}
+      WEFT_VAPID_PRIVATE_KEY: ${WEFT_VAPID_PRIVATE_KEY:?set in weft.env}
       WEFT_SMTP_HOST: ${WEFT_SMTP_HOST:-}
       WEFT_SMTP_PORT: ${WEFT_SMTP_PORT:-}
       WEFT_SMTP_USER: ${WEFT_SMTP_USER:-}
@@ -143,9 +145,19 @@ services:
     volumes:
       # Stored bytes only, the same objects retain deletes (S23).
       - file_objects:/var/lib/weft/files
-    # The work command has no port to check.
+    # The work command has no port to check. As for retain, Compose
+    # waits for the worker process instead of probing the app's port.
     healthcheck:
-      disable: true
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "const c=require('fs').readFileSync('/proc/1/cmdline').toString(); if(!c.includes('src/cli.ts') || !c.includes('work')) process.exit(1)",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 20
     networks: [internal, public]
 
 volumes:

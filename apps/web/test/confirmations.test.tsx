@@ -109,3 +109,39 @@ it("runs the reserved operation only for a successful approval", async () => {
   await expect(decideAction(form)).rejects.toThrow("NEXT_REDIRECT");
   expect(executeConfirmation).toHaveBeenCalledExactlyOnceWith({}, "company", {}, id);
 });
+
+it("prevents framing the review and keeps the link through sign-in", async () => {
+  const { default: config } = await import("../next.config");
+  const { signInDestination } = await import("../lib/destination");
+  const rules = await config.headers?.();
+  const review = rules?.find((rule) => rule.source === "/confirm/:path*");
+  expect(review?.headers).toEqual(
+    expect.arrayContaining([
+      { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
+      { key: "X-Frame-Options", value: "DENY" },
+    ]),
+  );
+  expect(signInDestination(`/confirm/${id}`)).toBe(`/confirm/${id}`);
+  expect(signInDestination(`/confirm/${id}?decision=approved`)).toBeUndefined();
+});
+
+it("offers the iPhone setup hint in both languages and keeps removal available at the device limit", async () => {
+  const { PushSettings } = await import("../app/notifications/push-settings");
+  for (const locale of ["en", "it"] as const) {
+    const t = translator(locale);
+    const html = renderToStaticMarkup(<PushSettings devices={[]} publicKey="" locale={locale} />);
+    expect(html).toContain(t("push.enable"));
+    expect(html).toContain(t("push.iphone"));
+    const devices = Array.from({ length: 5 }, (_, i) => ({
+      id: String(i),
+      label: `Phone ${i + 1}`,
+      current: false,
+    }));
+    const full = renderToStaticMarkup(
+      <PushSettings devices={devices} publicKey="" locale={locale} />,
+    );
+    expect(full).toContain(t("push.limit"));
+    expect(full).not.toContain(t("push.enable"));
+    expect(full.match(/<button/g)).toHaveLength(5);
+  }
+});

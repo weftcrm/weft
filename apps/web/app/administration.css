@@ -800,3 +800,29 @@ input[type="file"]::file-selector-button {
     outline: 2px solid Highlight;
   }
 }
+
+.push-settings {
+  display: grid;
+  gap: var(--space-3);
+  border-top: 1px solid var(--line-default);
+  margin-top: var(--space-5);
+  padding-top: var(--space-5);
+}
+.push-settings :is(h3, p, ul) {
+  margin: 0;
+}
+.push-settings ul {
+  padding: 0;
+}
+.push-settings li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding-block: var(--space-2);
+  overflow-wrap: anywhere;
+}
+.push-settings small {
+  display: block;
+  color: var(--accent-text);
+}

@@ -35,7 +35,7 @@
 //              of the restart demo uses --backoff='0 seconds' so the swept job
 //              is available at once. A transient database error does not end
 //              the repeating worker. After each pass it sends the pending mail
-//              (S08); it refuses to start when a mail setting is missing,
+//              (S08) when enabled. It refuses incomplete mail settings,
 //              naming the setting and never printing a value. A notification
 //              email (S24) is sent only when the database answers, just
 //              before it, that it still may go (weft.notification_mail_target).
@@ -44,6 +44,8 @@
 //              WEFT_COMPANY_ID: the company
 //              WEFT_SMTP_HOST, WEFT_SMTP_PORT, WEFT_SMTP_USER, WEFT_SMTP_PASSWORD,
 //              WEFT_SMTP_FROM: the mail server (src/mail/settings.ts)
+//              An empty SMTP password or no SMTP settings disables mail.
+//              WEFT_VAPID_PUBLIC_KEY, WEFT_VAPID_PRIVATE_KEY: push credentials
 //              WEFT_MAIL_ALLOWLIST: the exact addresses mail may go to
 //              WEFT_AUTH_SECRET: the sign-in secret, for the reset links
 //              WEFT_BASE_URL: the app's address, for the notification links
@@ -67,13 +69,21 @@ import pg from "pg";
 import { sweepStoredFiles } from "./files.ts";
 import { loadFixture } from "./fixture.ts";
 import { createPool } from "./index.ts";
-import { deliverPendingEffects, enqueuePing, runOnce, runWorker, sweepAssistants } from "./jobs.ts";
+import {
+  deliverPendingEffects,
+  type EffectAdapter,
+  enqueuePing,
+  runOnce,
+  runWorker,
+  sweepAssistants,
+} from "./jobs.ts";
 import { mailFromEnvironment } from "./mail/worker.ts";
 import { migrate } from "./migrate.ts";
 import { loadShippedMigrations } from "./migration-files.ts";
 import { sweepNotifications } from "./notifications.ts";
 import { CompanySetUpError, INSTALL_CODE_VALID_HOURS, issueInstallCode } from "./owner.ts";
 import { sweepPlugins } from "./plugins.ts";
+import { deliverPush, pushSettings, runPush } from "./push-worker.ts";
 import { INDEXER_ROLE, JOBS_ROLE, provisionDatabase, provisionRoles, ROLES } from "./roles.ts";
 
 function requireEnv(name: string): string {
@@ -179,8 +189,14 @@ async function main(command: string | undefined): Promise<void> {
       return;
     }
     case "work": {
-      // Before anything else: a worker that cannot send mail does not start.
-      const mail = mailFromEnvironment(process.env);
+      // Compose explicitly supplies an empty password when mail is off.
+      const mailOff =
+        process.env.WEFT_SMTP_PASSWORD === "" ||
+        !Object.keys(process.env).some((name) => name.startsWith("WEFT_SMTP_"));
+      const mail = mailOff ? undefined : mailFromEnvironment(process.env);
+      // Retire disabled mail so it cannot accumulate or leave on a later install.
+      const deliver: EffectAdapter = mail?.deliver ?? (async () => ({ failed: true }));
+      const push = pushSettings(process.env);
       const args = process.argv.slice(3);
       const leaseArg = args.find((arg) => arg.startsWith("--lease-seconds="));
       const leaseSeconds =
@@ -191,13 +207,13 @@ async function main(command: string | undefined): Promise<void> {
         intervalArg === undefined ? undefined : Number(intervalArg.slice("--interval-ms=".length));
       const companyId = requireEnv("WEFT_COMPANY_ID");
       const indexerUrl = requireEnv("WEFT_INDEXER_DATABASE_URL");
-      const pool = createPool(requireEnv("WEFT_JOBS_DATABASE_URL"), { role: JOBS_ROLE });
+      const pool = createPool(requireEnv("WEFT_JOBS_DATABASE_URL"), { role: JOBS_ROLE, max: 3 });
       const indexer = createPool(indexerUrl, { role: INDEXER_ROLE, max: 1 });
       const work = {
         indexer,
         leaseSeconds,
         stopAfterClaim: args.includes("--stop-after-claim"),
-        handlers: mail.handlers,
+        handlers: mail?.handlers ?? {},
         ...(backoffArg === undefined ? {} : { backoff: backoffArg.slice("--backoff=".length) }),
       };
       const report = (result: Awaited<ReturnType<typeof runOnce>>, delivered: number) => {
@@ -210,7 +226,8 @@ async function main(command: string | undefined): Promise<void> {
           const result = await runOnce(pool, companyId, work);
           const delivered = work.stopAfterClaim
             ? 0
-            : await deliverPendingEffects(pool, companyId, mail.deliver);
+            : await deliverPendingEffects(pool, companyId, deliver);
+          if (push && !work.stopAfterClaim) await deliverPush(pool, companyId, push);
           report(result, delivered);
           return;
         }
@@ -218,12 +235,18 @@ async function main(command: string | undefined): Promise<void> {
         const stop = () => controller.abort();
         process.on("SIGINT", stop);
         process.on("SIGTERM", stop);
-        await runWorker(pool, companyId, {
-          ...work,
-          ...(intervalMs === undefined ? {} : { intervalMs }),
-          signal: controller.signal,
-          deliver: mail.deliver,
-        });
+        const sending = push ? runPush(pool, companyId, push, controller.signal) : undefined;
+        try {
+          await runWorker(pool, companyId, {
+            ...work,
+            ...(intervalMs === undefined ? {} : { intervalMs }),
+            signal: controller.signal,
+            deliver,
+          });
+        } finally {
+          controller.abort();
+          await sending;
+        }
       } finally {
         await Promise.all([pool.end(), indexer.end()]);
       }
