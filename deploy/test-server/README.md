@@ -19,7 +19,7 @@ The public page [Install with Docker Compose](../../docs/site/content/docs/self-
 Check each point. Stop and ask the owner when one fails.
 
 1. **The server.** Ubuntu 24.04 LTS, Ubuntu 26.04 LTS or Debian 12, with root access (sudo). Use one Weft instance per server.
-2. **The tools.** Docker Engine from [Docker's repository](https://docs.docker.com/engine/install/), with the Compose and Buildx plugins (`docker compose version` and `docker buildx version` both answer). The host also needs `git`, `curl`, `python3`, `openssl`, `flock` and systemd. Node.js, PostgreSQL and Caddy run in pinned container images.
+2. **The tools.** Docker Engine from [Docker's repository](https://docs.docker.com/engine/install/), with the Compose and Buildx plugins (`docker compose version` and `docker buildx version` both answer). The host also needs `git`, `curl`, `python3`, `openssl`, `sha256sum`, `flock` and systemd. Node.js, PostgreSQL and Caddy run in pinned container images.
 3. **Free disk.** At least 5 GB free on the disk that holds Docker's data (`docker info --format '{{.DockerRootDir}}'`, usually `/var/lib/docker`). Check with `df -h /var/lib/docker`. The install refuses to start with less, and changes nothing.
 4. **Ports.** Check that TCP ports 80 and 443 are free (`ss -ltn 'sport = :80 or sport = :443'` prints no listener). Docker-published ports bypass normal ufw rules. On an Internet-reachable host without an effective firewall for Docker traffic, both ports become public as soon as the edge starts. Verify the intended exposure and any firewall rules before running the installer.
 5. **The host name.** A DNS record (A, and AAAA if the server has IPv6) points the host name at the server's address. Use a **DNS-only** record so the edge sees the client's real address and can obtain its own certificate from Let's Encrypt. Anyone who looks up the record can see the server's address. Confirm this exposure before publishing the record and running the installer.
@@ -47,7 +47,7 @@ The install:
 4. builds the app's image with a dedicated Buildx builder and prunes that builder's cache after a successful build. It removes unused, untagged app images it can attribute to this installation;
 5. starts PostgreSQL, creates the five roles and the database (`provision`), sets the roles' passwords, applies the migrations (`migrate`) and loads the test fixture, the example company "Bottega Esempio" (`load-fixture`). Loading it again keeps the company and its installation;
 6. marks the disk budget as managed, pulls the edge's image and creates the containers and volumes of the app and the edge without starting them, installs the systemd timer `weft-disk.timer`, and records a first disk measurement. If it fails, the install stops: on a new install nothing else starts; on an upgrade, the app and the edge that ran before keep running as they were;
-7. starts the app, measures again once it is ready, and only then starts the edge. If that measurement fails, the install stops before it starts or restarts the edge;
+7. starts the app, measures again once it is ready, and only then starts the edge. A changed `Caddyfile` recreates the edge container and keeps its certificate volumes. If that measurement fails, the install stops before it starts or restarts the edge;
 8. checks that the app answers 403 to a request that bypasses the edge.
 
 It ends with `install: Weft runs at https://` and the host name. Any other end is a failure: read the line before it.

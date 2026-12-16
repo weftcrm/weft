@@ -162,7 +162,7 @@ core() {
 
 # 1. What the server needs.
 [ "$(id -u)" = 0 ] || fail "run as root (sudo): it writes $WEFT_HOME and the systemd units"
-for tool in docker curl python3 openssl awk df flock systemctl; do
+for tool in docker curl python3 openssl awk df flock systemctl sha256sum; do
   command -v "$tool" >/dev/null || fail "$tool is missing; install it first"
 done
 docker info >/dev/null 2>&1 || fail "the Docker daemon does not answer"
@@ -362,6 +362,10 @@ say "settings in $ENV_FILE (root only)"
 # 4. The compose files and the measurement, next to the settings.
 install -m 600 "$here/compose.yaml" "$WEFT_HOME/compose.yaml"
 install -m 644 "$here/Caddyfile" "$WEFT_HOME/Caddyfile"
+# Compose tracks the bind mount path, not its contents. Include the digest in
+# the service configuration so step 8 replaces Caddy when its rules change.
+caddy_hash="$(sha256sum < "$WEFT_HOME/Caddyfile" | awk '{print $1}')"
+sed -i "s/@CADDYFILE_SHA256@/$caddy_hash/" "$WEFT_HOME/compose.yaml"
 install -m 700 "$here/weft-disk.sh" "$WEFT_HOME/weft-disk.sh"
 if [ -n "$COMPOSE_EXTRA" ]; then
   install -m 600 "$COMPOSE_EXTRA" "$WEFT_HOME/compose.override.yaml"

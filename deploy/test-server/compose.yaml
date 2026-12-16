@@ -65,6 +65,8 @@ services:
     networks: [internal]
 
   edge:
+    labels:
+      org.weftcrm.weft.caddyfile: "@CADDYFILE_SHA256@"
     image: caddy:2.11.9@sha256:05d7be1eb161002c57802c6e55758fb833decec4de0ad085a91306d42c7dba41
     restart: unless-stopped
     logging: *logging

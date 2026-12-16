@@ -573,6 +573,8 @@ jobs:
             WEFT_COMPOSE_EXTRA="$GITHUB_WORKSPACE/deploy/test-server/compose.ci.yaml" \
             deploy/test-server/install.sh 2>&1 | tee "$RUNNER_TEMP/install.txt"
           test "$(docker run --rm --network none --entrypoint printenv weft-app:local WEFT_VERSION)" = "$GITHUB_SHA"
+          test "$(docker inspect --format '{{index .Config.Labels "org.weftcrm.weft.caddyfile"}}' weft-edge-1)" = \
+            "$(sha256sum deploy/test-server/Caddyfile | awk '{print $1}')"
           if [ "$OVER_EARLIER" = true ]; then
             sudo kill "$watching" || true
             wait "$watching" || true
