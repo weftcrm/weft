@@ -354,9 +354,13 @@ const WEB_CORE = [
 
 const WEB_ONLY = new Set([...WEB_CORE, ...WEB_CATALOG, ...WEB_DEAL, ...WEB_QUOTE, ...WEB_PLUGINS]);
 
-// No authorization server is installed. Future back-channel grants belong
-// exclusively to the runtime role and never accept a person proof.
-const OAUTH_BACKCHANNEL: readonly string[] = [];
+// These grants never accept a person proof.
+export const OAUTH_BACKCHANNEL: readonly string[] = [
+  "function weft.oauth_register(p_name text, p_redirects text[], p_source bytea): EXECUTE",
+  "function weft.oauth_redeem(p_client uuid, p_code bytea, p_verifier text, p_resource text, p_redirect text, p_access bytea, p_next bytea): EXECUTE",
+  "function weft.oauth_rotate(p_client uuid, p_token bytea, p_resource text, p_level text, p_access bytea, p_next bytea): EXECUTE",
+  "function weft.oauth_revoke(p_client uuid, p_token bytea): EXECUTE",
+];
 
 export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Object.freeze({
   [ASSISTANT_ROLE]: Object.freeze([...ASSISTANT_READ, ...ASSISTANT_WRITE]),

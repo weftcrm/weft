@@ -915,6 +915,7 @@
   "confirm.bound": "The action is in progress. Reload to check the result.",
   "confirm.approved": "You already confirmed this action. Retry before the approval expires.",
   "confirm.unavailable": "Request unavailable.",
+  "notifications.reuse": "We disconnected an assistant because its authorization code or refresh token was used twice.",
   "notifications.taskAssigned": "{actor} assigned you a task: {title}",
   "notifications.someone": "Someone",
   "notifications.onContact": "Contact: {contact}",

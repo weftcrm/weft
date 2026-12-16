@@ -30,6 +30,32 @@ Password changes, password resets and authenticator lockout invalidate existing 
 Recovery cannot reactivate them. A read already in progress may complete using its original snapshot.
 The `retain` and `work` processes remove invalid credentials and record revocations.
 
+## OAuth storage and exchange
+
+Migration `0057_oauth` gives `weft_runtime` four operations for public clients. They cover
+registration, code exchange, refresh and revocation. An older app refuses these new grants.
+The HTTP adapter remains disconnected from the web server. The following rules describe
+the implementation tested against PostgreSQL.
+
+- Clients register with `token_endpoint_auth_method=none` and use S256 proof keys. Weft
+  issues no client secret and does not fetch client metadata documents.
+- For code exchange, supply `resource` as the configured HTTPS origin followed by `/mcp`.
+  The code lasts ten minutes. Clients may omit `redirect_uri`. A supplied value must
+  match the callback used for approval exactly, including any loopback port.
+- On refresh, omitting `resource` inherits that same resource. Any supplied value must
+  match it. Omitting `scope` keeps the approved permissions. A client with `read write`
+  can request a `read` access token without changing the original approval.
+- Access tokens last at most one hour. Each refresh replaces the refresh token. Reusing
+  a valid code or a spent refresh token with matching proof disconnects the assistant
+  and adds a warning to the person's bell. Weft stores SHA-256 digests of these credentials.
+- Approval ends after 90 days or 30 days without use, whichever comes first.
+  Refreshing credentials does not count as activity.
+
+Each installation holds up to 300 client registrations. In a rolling hour, Weft accepts
+up to 60 registrations overall and ten per source address. Cleanup removes registrations
+without approval after one hour. After approval, cleanup removes clients that have had
+no active connection for 30 days.
+
 ## Reviewing a delegated write
 
 A request appears in the person's bell. Open it in Weft to check the contacts, document and

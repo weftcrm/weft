@@ -16,9 +16,9 @@ import { markReadAction, openAction } from "./actions";
 
 /** What a row shows, and the name its actions get from it. */
 function partsOf(entry: NotificationEntry, t: Translate, when: Intl.DateTimeFormat) {
-  if (entry.kind === "assistant_confirmation") {
+  if (entry.kind !== "task_assigned") {
     const time = when.format(new Date(entry.createdAt));
-    const text = t("confirm.title");
+    const text = entry.kind === "assistant_reuse" ? t("notifications.reuse") : t("confirm.title");
     return { text, time, contact: null, name: ` – ${text} – ${time}` };
   }
   const text = t("notifications.taskAssigned", {
@@ -111,7 +111,7 @@ export function NotificationItem({
               {t("notifications.open")}
               {named}
             </a>
-          ) : (
+          ) : entry.kind === "assistant_reuse" ? null : (
             <form action={openAction}>
               <input type="hidden" name="id" value={entry.id} />
               <button className="button button--primary" type="submit" data-row="">

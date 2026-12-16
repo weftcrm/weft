@@ -17,6 +17,7 @@
 			wrap json
 			fields {
 				request>headers delete
+				request>uri delete
 				resp_headers delete
 				headers delete
 			}
@@ -34,6 +35,7 @@
 			wrap json
 			fields {
 				request>headers delete
+				request>uri delete
 				resp_headers delete
 			}
 		}
