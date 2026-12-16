@@ -223,6 +223,8 @@ const ASSISTANT_READ = [
   "function weft.tax_regimes(): EXECUTE",
   "function weft.team_members(): EXECUTE",
   "function weft.prove_assistant(p_token text): EXECUTE",
+  "function weft.assistant_quote_page(p_quote uuid): EXECUTE",
+  "function weft.assistant_sales_enabled(): EXECUTE",
   "function weft.bind_assistant(p_token text): EXECUTE",
 ];
 const ASSISTANT_WRITE = [

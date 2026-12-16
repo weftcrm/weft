@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createConnection } from "node:net";
 import { holdConnection, onHeldConnection, proveCredential } from "@weft/core/mcp";
+import { salesBarrierReady } from "@weft/core/mcp-writes";
 import type pg from "pg";
 import { serialize } from "pg-protocol";
 
@@ -70,6 +71,16 @@ export async function session<T>(
       cancelled && !(await cancelled) ? new Error("Uncertain cancellation") : undefined,
     );
   }
+}
+
+export async function salesAccess(transaction: Transaction, includeWrites: boolean) {
+  const enabled = await transaction(
+    async (client) =>
+      (await client.query("select weft.assistant_sales_enabled() as enabled")).rows[0]?.enabled ===
+      true,
+  );
+  if (!enabled) return "off";
+  return includeWrites && (await salesBarrierReady()) ? "write" : "read";
 }
 
 export async function admit(client: pg.PoolClient, person: string): Promise<Identity | null> {

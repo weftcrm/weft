@@ -81,7 +81,11 @@ it("runs every read as the delegated person and binds pagination to the connecti
     const f = await assistantFixture(db);
     const query = reader(f);
     const { version, record, second, field, value } = await seedSearch(db, f);
-    const values: Record<string, string> = {
+    const values: Record<string, string | number | boolean> = {
+      amountMinor: 1200,
+      vatIncluded: false,
+      category: "standard",
+      quote: randomUUID(),
       contact: f.contact,
       kind: "record",
       day: "2026-07-28",

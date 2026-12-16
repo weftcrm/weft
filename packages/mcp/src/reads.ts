@@ -14,13 +14,15 @@ const paging = {
 };
 type Field = {
   type: string;
+  minimum?: number;
+  maximum?: number;
   pattern?: string;
   maxLength?: number;
   minLength?: number;
   enum?: string[];
 };
 type Fields = Record<string, Field>;
-type Args = Record<string, string | number>;
+type Args = Record<string, string | number | boolean>;
 type Read = {
   description: string;
   fields?: Fields;
@@ -36,10 +38,69 @@ const contact = {
   required: ["contact"],
   args: (a: Args) => [a.contact],
 };
+const quote = {
+  fields: { quote: uuid },
+  required: ["quote"],
+  args: (a: Args) => [a.quote],
+};
 const files =
   "select id,display_name,byte_size,media_type,added_at from weft.contact_files_for($1)";
 const definitions = new Map<string, Read>(
   Object.entries({
+    "catalog.products": {
+      description: "List products.",
+      sql: "select id,name from weft.catalog_products() order by name,id",
+    },
+    "catalog.variants": {
+      description: "List product variants.",
+      sql: "select id,product_id,name from weft.catalog_variants() order by name,id",
+    },
+    "catalog.price_lists": {
+      description: "List price lists with currency and VAT mode.",
+      sql: "select id,name,currency,vat_included from weft.catalog_price_lists() order by name,id",
+    },
+    "catalog.prices": {
+      description: "List current prices in minor units.",
+      sql: "select id,price_list_id,variant_id,amount_minor from weft.catalog_prices() order by price_list_id,variant_id,id",
+    },
+    "catalog.regimes": {
+      description: "List tax regimes and the current selection.",
+      sql: "select regime_id,plugin_id,mark,state,verified,selected from weft.tax_regimes() order by regime_id,plugin_id",
+    },
+    "catalog.tax_line": {
+      description: "Preview tax for a line amount in minor units under the selected regime.",
+      fields: {
+        amountMinor: { type: "integer", minimum: 0, maximum: 999999999999 },
+        vatIncluded: { type: "boolean" },
+        category: { type: "string", pattern: "^[a-z][a-z0-9_]{0,31}$" },
+      },
+      required: ["amountMinor", "vatIncluded", "category"],
+      single: true,
+      sql: "select code,net_minor,vat_minor,gross_minor from weft.tax_line($1,$2,$3)",
+      args: (a) => [a.amountMinor, a.vatIncluded, a.category],
+    },
+    "deal.stages": {
+      description: "List visible deal stages in board order.",
+      sql: "select id,parent_id,type,ready_key,label,colour,stage_position from weft.deal_stages_for()",
+    },
+    "deal.list": {
+      description: "List visible deals, optionally for one contact.",
+      fields: contact.fields,
+      args: contact.args,
+      sql: "select id,contact_id,contact_name,stage_id,title,created_at from weft.deals_for($1)",
+    },
+    "quote.print_page": {
+      ...quote,
+      description:
+        "Link to print history in Weft. A signed-in reader must press Print to generate a PDF.",
+      single: true,
+      sql: "select id from weft.assistant_quote_page($1) as id where id is not null",
+    },
+    "quote.prints": {
+      ...quote,
+      description: "List the 50 most recent published prints without PDF data.",
+      sql: "select id,byte_size,language,template_version,printed_at from weft.quote_prints_for($1) order by printed_at desc,id desc",
+    },
     "contact.list": {
       description: "Search visible contacts by name, phone or email. Sort by name.",
       fields: {
@@ -220,7 +281,12 @@ function valid(read: Read, input: unknown): input is Args {
       const f = fields[k];
       if (!Object.hasOwn(fields, k) || !f) return false;
       if (f.type === "integer")
-        return Number.isSafeInteger(v) && v >= 1 && v <= PAGE_BOUNDS.maxSize;
+        return (
+          Number.isSafeInteger(v) &&
+          v >= (f.minimum ?? 1) &&
+          v <= (f.maximum ?? PAGE_BOUNDS.maxSize)
+        );
+      if (f.type === "boolean") return typeof v === "boolean";
       return (
         typeof v === "string" &&
         v.length <= (f.maxLength ?? 200) &&
@@ -285,6 +351,8 @@ export async function readTool(
   if (tool === "contact.relations" && page)
     Object.assign(context, { candidates: page.candidates, moreCandidates: page.moreCandidates });
   if (types && first) context.selected = first.selected;
+  if (tool === "quote.print_page" && first)
+    context.url = `${scope.issuer}/vendite/quotes/${first.id}#prints`;
   if (tool.startsWith("file.") && first)
     context.url = scope.issuer + "/contacts/" + filters.contact;
   for (let n = Math.min(rows.length, size); n >= 0; n--) {

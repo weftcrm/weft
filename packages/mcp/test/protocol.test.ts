@@ -20,7 +20,11 @@ const request = {
   },
 };
 it("offers exactly the core read catalogue at both levels", async () => {
-  const core = catalogue.filter((t) => !/^(deal|catalog|quote|order)\./.test(t.name));
+  const core = catalogue.filter(
+    (t) =>
+      !/^(catalog|quote|order)\./.test(t.name) ||
+      (t.risk !== "confirm" && !["quote.list", "quote.get", "order.get"].includes(t.name)),
+  );
   const call = vi.fn(async () => "[]");
   for (const level of ["read", "write"] as const) {
     const list = await dispatch(
@@ -28,6 +32,7 @@ it("offers exactly the core read catalogue at both levels", async () => {
       { jsonrpc: "2.0", method: "tools/list", id: 1 },
       level,
       call,
+      async () => "write",
     );
     const offered = (list.body as { result: { tools: typeof tools } }).result.tools;
     expect(offered.map((t) => t.name).sort()).toEqual(
@@ -49,7 +54,16 @@ it("offers exactly the core read catalogue at both levels", async () => {
       "site.create",
       "quote.cancel",
       "order.create",
-      "deal.move",
+      "catalog.price_list_create",
+      "quote.list",
+      "quote.get",
+      "quote.revise",
+      "quote.accept",
+      "quote.print",
+      "quote.line_remove",
+      "order.revise",
+      "sales.quotes.list",
+      "sales.orders.list",
       "contact.task_delete",
       "contact.custom_clear",
       "contact.relation_remove",
@@ -61,6 +75,7 @@ it("offers exactly the core read catalogue at both levels", async () => {
         { ...request, params: { ...request.params, name } },
         level,
         call,
+        async () => "write",
       );
       expect(reply.status).toBe(blocked.includes(name) ? 403 : 400);
     }
