@@ -380,6 +380,14 @@ create trigger attribute before insert on weft.audit_facts
 create trigger attribute before insert or update of actor_kind on weft.team_effects
   for each row execute function weft.attribute_person_call();
 
+-- Task notifications are emitted before the audit fact. Capture the same
+-- transaction proof here, without storing a name or label in the notification.
+alter table weft.notifications add column connection uuid,
+  add foreign key (company_id,connection) references weft.assistant_connections(company_id,id);
+alter table weft.notifications alter column connection set default
+  case when weft.current_company_id() is not null then (weft.current_proof()).connection end;
+create index on weft.notifications(company_id,connection) where connection is not null;
+
 -- Policy changes already own the team lock. Sign-in never calls this function.
 create function weft.revoke_assistant(p_id uuid) returns void
   language plpgsql security definer set search_path = '' as $$
@@ -447,7 +455,12 @@ declare
   c uuid;
   n integer := 0;
 begin
-  if not exists (select from weft.assistant_connections where company_id = company) then return 0; end if;
+  -- An idle worker must not serialize team edits just because history is retained.
+  if not exists (
+    select from weft.assistant_connections a where a.company_id = company
+      and (a.revoked_at < statement_timestamp() - interval '12 months'
+        or (a.state = 'live' and not weft.assistant_usable(a.id)))
+  ) then return 0; end if;
   perform weft.lock_team(company);
   for c in select id from weft.assistant_connections
       where company_id = company and state = 'live' and not weft.assistant_usable(id)
@@ -462,6 +475,7 @@ begin
         and not exists (select from weft.team_effects where connection = a.id)
         and not exists (select from weft.audit_facts where connection = a.id)
         and not exists (select from weft.assistant_confirmations where connection = a.id)
+        and not exists (select from weft.notifications where connection = a.id)
       order by a.id limit 100
   loop
     delete from weft.assistant_connection_use where connection = c;
@@ -741,6 +755,24 @@ AS $$
   end
   $$;
 
+-- Keep the person's name and the app's self-reported label separate so
+-- clients can localize attribution. Both follow the viewer's name permission.
+create function weft.actor_details(p_viewer uuid, p_person uuid, p_connection uuid) returns jsonb
+  language plpgsql stable set search_path = '' as $$
+declare
+  person_name text;
+  label text;
+begin
+  if p_person is not null then person_name := weft.person_name_for(p_viewer,p_person); end if;
+  if person_name is not null and p_connection is not null then
+    select c.label into strict label from weft.assistant_connections c
+      where c.id = p_connection and c.company_id = weft.require_company() and c.person = p_person;
+    return jsonb_build_object('actorName',person_name,'assistantLabel',label);
+  end if;
+  return jsonb_build_object('actorName',person_name);
+end $$;
+revoke all on function weft.actor_details(uuid,uuid,uuid) from public;
+
 CREATE OR REPLACE FUNCTION weft.record_history_for_s20(p_kind text, p_record uuid, p_after uuid)
  RETURNS jsonb
  LANGUAGE plpgsql
@@ -792,14 +824,9 @@ AS $$
         'rows', coalesce((select jsonb_agg(jsonb_build_object(
           'id', (s.f).id, 'action', (s.f).action_id, 'version', (s.f).action_version,
           'occurredAt', (s.f).occurred_at, 'outcome', (s.f).outcome,
-          'actorName', case when (s.f).actor_kind = 'user'
-                            then case when (s.f).via = 'mcp' then
-                              'Assistant of ' || weft.person_name_for(viewer,(s.f).actor_name::uuid)
-                              || ' (' || (select c.label from weft.assistant_connections c
-                                            where c.id = (s.f).connection) || ')'
-                            else weft.person_name_for(viewer, (s.f).actor_name::uuid) end end,
           'canUndo', weft.history_inverse(viewer, s.f) is not null
-        ) order by (s.f).occurred_at desc, (s.f).id desc) from shown s), '[]'),
+        ) || weft.actor_details(viewer,case when (s.f).actor_kind = 'user' then (s.f).actor_name::uuid end,
+                                (s.f).connection) order by (s.f).occurred_at desc, (s.f).id desc) from shown s), '[]'),
         'next', case when (select count(*) from page) > 50
                 then (select (s.f).id from shown s order by (s.f).occurred_at, (s.f).id limit 1) end,
         'timeZone', (select c.time_zone from weft.companies c where c.id = company),
@@ -810,6 +837,25 @@ AS $$
       )
     );
   end
+  $$;
+
+create or replace function weft.notification_view(p_person uuid, p_notification weft.notifications)
+  returns jsonb
+  language sql stable set search_path = ''
+  as $$
+    select pg_catalog.jsonb_build_object(
+        'id', p_notification.id, 'kind', p_notification.kind,
+        'createdAt', pg_catalog.to_char(p_notification.created_at at time zone 'UTC',
+          'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+        'read', p_notification.read_at is not null,
+        'title', a.title, 'contactId', c.id,
+        'contactName', case when 'name' = any (weft.visible_fields(p_person, 'contact', c.id,
+          array[c.site_id], c.assignee)) then c.name end)
+        || weft.actor_details(p_person, p_notification.actor, p_notification.connection)
+      from weft.activities a
+      join weft.contacts c on c.company_id = a.company_id and c.id = a.contact_id
+     where a.company_id = p_notification.company_id and a.id = p_notification.subject_id
+       and weft.notification_visible(p_person, p_notification)
   $$;
 
 -- Keep browser-only reads and changes behind an explicit proof check, even

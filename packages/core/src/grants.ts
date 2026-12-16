@@ -14,8 +14,7 @@
 // column entry is a column-level grant, such as UPDATE (name).
 import { ASSISTANT_ROLE, BUSINESS_ROLE, INDEXER_ROLE, JOBS_ROLE, RUNTIME_ROLE } from "./roles.ts";
 
-/** Grants 0040 adds for weft_business. Earlier rollout tests exclude them. */
-export const CATALOG_GRANTS: readonly string[] = [
+const WEB_CATALOG = [
   "function weft.catalog_product_create(p_call uuid, p_id uuid, p_name text): EXECUTE",
   "function weft.catalog_variant_create(p_call uuid, p_id uuid, p_product uuid, p_name text): EXECUTE",
   "function weft.catalog_price_list_create(p_call uuid, p_id uuid, p_name text, p_currency text, p_vat_included boolean): EXECUTE",
@@ -24,8 +23,13 @@ export const CATALOG_GRANTS: readonly string[] = [
   "function weft.catalog_regime_check(p_call uuid, p_plugin text): EXECUTE",
   "function weft.tax_regime_store(p_plugin_id text, p_document jsonb): EXECUTE",
   "function weft.tax_provider_present(): EXECUTE",
-  "function weft.tax_readiness(): EXECUTE",
   "function weft.tax_div_half_up(p_num bigint, p_den bigint): EXECUTE",
+];
+
+/** Grants 0040 adds for weft_business. Earlier rollout tests exclude them. */
+export const CATALOG_GRANTS: readonly string[] = [
+  ...WEB_CATALOG,
+  "function weft.tax_readiness(): EXECUTE",
   "function weft.tax_line(p_amount bigint, p_vat_included boolean, p_category text): EXECUTE",
   "function weft.catalog_products(): EXECUTE",
   "function weft.catalog_variants(): EXECUTE",
@@ -44,33 +48,17 @@ export const QUOTE_JOBS_GRANTS: readonly string[] = [
   "function weft.quote_print_reap(p_limit integer): EXECUTE",
 ];
 
-/** Quote and order grants from 0043 through 0048 for weft_business. Earlier rollout tests exclude them. */
-// Also includes the S41 provider grants so earlier rollouts omit them.
-// The S42 checklist follows the same rollout boundary.
-export const QUOTE_GRANTS: readonly string[] = [
-  "function weft.sales_available(cap text): EXECUTE",
+const WEB_QUOTE = [
   "function weft.sales_bind(p_plugin text, cap text, p_failed boolean): EXECUTE",
   "function weft.acceptance_checklist(p_steps text, p_version text): EXECUTE",
   "function weft.sales_options(): EXECUTE",
   "function weft.sales_resolve(consumer text, cap text): EXECUTE",
-  "function weft.orders_for(): EXECUTE",
   "function weft.order_write(p_call uuid, p_quote uuid, p_previous uuid, p_change jsonb): EXECUTE",
-  "function weft.order_for(p_quote uuid, p_revision uuid): EXECUTE",
   "function weft.quote_can_accept(p_quote uuid): EXECUTE",
   "function weft.quote_accept(p_call uuid, p_quote uuid, p_upload uuid): EXECUTE",
   "function weft.quote_sheet_for(p_quote uuid): EXECUTE",
-  "function weft.quote_line_add(p_call uuid, p_line uuid, p_quote uuid, p_kind text, p_price uuid, p_body text, p_quantity integer, p_category text, p_discount integer): EXECUTE",
-  "function weft.quote_create(p_call uuid, p_id uuid, p_contact uuid, p_deal uuid, p_title text, p_discount integer): EXECUTE",
-  "function weft.quote_document_for(p_quote uuid): EXECUTE",
-  "function weft.quote_rule(p_contact uuid): EXECUTE",
   "function weft.quote_rule_change(p_call uuid, p_rule text): EXECUTE",
   "function weft.quote_line_remove(p_call uuid, p_quote uuid, p_line uuid): EXECUTE",
-  "function weft.quotes_for(p_contact uuid): EXECUTE",
-  "function weft.quote_lines_for(p_quote uuid): EXECUTE",
-  "function weft.quote_line_kinds_for(): EXECUTE",
-  "function weft.may_read_quotes(): EXECUTE",
-  "function weft.may_create_quote(p_contact uuid): EXECUTE",
-  "function weft.quote_writes_open(): EXECUTE",
   "function weft.quote_revise(p_call uuid, p_quote uuid, p_id uuid): EXECUTE",
   "function weft.quote_cancel(p_call uuid, p_quote uuid): EXECUTE",
   "function weft.document_trim(p_text text): EXECUTE",
@@ -84,21 +72,45 @@ export const QUOTE_GRANTS: readonly string[] = [
   "function weft.quote_print_hold(p_print uuid): EXECUTE",
   "function weft.quote_print_publish(p_call uuid, p_quote uuid, p_print uuid): EXECUTE",
   "function weft.quote_print_abandon(p_print uuid): EXECUTE",
-  "function weft.quote_prints_for(p_quote uuid): EXECUTE",
   "function weft.quote_print_row(p_quote uuid, p_print uuid): EXECUTE",
   "function weft.quote_print_download(p_quote uuid, p_print uuid): EXECUTE",
 ];
 
-/** Grants 0042 adds for weft_business. Earlier rollout tests exclude them. */
-export const DEAL_GRANTS: readonly string[] = [
-  "function weft.deal_create(p_call uuid, p_id uuid, p_contact uuid, p_title text): EXECUTE",
-  "function weft.deal_move(p_call uuid, p_deal uuid, p_stage uuid): EXECUTE",
+/** Quote and order grants from 0043 through 0048 for weft_business. Earlier rollout tests exclude them. */
+// Also includes the S41 provider grants so earlier rollouts omit them.
+// The S42 checklist follows the same rollout boundary.
+export const QUOTE_GRANTS: readonly string[] = [
+  ...WEB_QUOTE,
+  "function weft.sales_available(cap text): EXECUTE",
+  "function weft.orders_for(): EXECUTE",
+  "function weft.order_for(p_quote uuid, p_revision uuid): EXECUTE",
+  "function weft.quote_line_add(p_call uuid, p_line uuid, p_quote uuid, p_kind text, p_price uuid, p_body text, p_quantity integer, p_category text, p_discount integer): EXECUTE",
+  "function weft.quote_create(p_call uuid, p_id uuid, p_contact uuid, p_deal uuid, p_title text, p_discount integer): EXECUTE",
+  "function weft.quote_document_for(p_quote uuid): EXECUTE",
+  "function weft.quote_rule(p_contact uuid): EXECUTE",
+  "function weft.quotes_for(p_contact uuid): EXECUTE",
+  "function weft.quote_lines_for(p_quote uuid): EXECUTE",
+  "function weft.quote_line_kinds_for(): EXECUTE",
+  "function weft.may_read_quotes(): EXECUTE",
+  "function weft.may_create_quote(p_contact uuid): EXECUTE",
+  "function weft.quote_writes_open(): EXECUTE",
+  "function weft.quote_prints_for(p_quote uuid): EXECUTE",
+];
+
+const WEB_DEAL = [
   "function weft.deal_stage_create(p_call uuid, p_stage uuid, p_type text, p_parent uuid, p_label text, p_colour text): EXECUTE",
   "function weft.deal_stage_change(p_call uuid, p_stage uuid, p_label text, p_colour text): EXECUTE",
   "function weft.deal_stage_move(p_call uuid, p_stage uuid, p_direction text): EXECUTE",
+  "function weft.manages_deal_stages(): EXECUTE",
+];
+
+/** Grants 0042 adds for weft_business. Earlier rollout tests exclude them. */
+export const DEAL_GRANTS: readonly string[] = [
+  ...WEB_DEAL,
+  "function weft.deal_create(p_call uuid, p_id uuid, p_contact uuid, p_title text): EXECUTE",
+  "function weft.deal_move(p_call uuid, p_deal uuid, p_stage uuid): EXECUTE",
   "function weft.deals_for(p_contact uuid): EXECUTE",
   "function weft.deal_stages_for(): EXECUTE",
-  "function weft.manages_deal_stages(): EXECUTE",
   "function weft.may_read_deals(): EXECUTE",
   "function weft.may_create_deal(p_contact uuid): EXECUTE",
 ];
@@ -110,6 +122,26 @@ export const DIRECTORY_GRANT =
 const READ_MIGRATIONS = [
   "table weft_meta.schema_migrations: SELECT",
   "function weft.current_company_id(): EXECUTE",
+];
+
+const WEB_PLUGINS = [
+  "function weft.plugin_install(p_card text): EXECUTE",
+  "function weft.plugin_install(p_card text, p_enable boolean): EXECUTE",
+  "function weft.plugin_change(p_operation text, p_plugin_id text): EXECUTE",
+  "function weft.plugins_for(): EXECUTE",
+  "function weft.plugin_declarations(p_plugin_id text, p_surface text): EXECUTE",
+  "function weft.plugin_slot(p_slot text, p_byte_limit integer): EXECUTE",
+  "function weft.plugin_slot_cards(p_slot text, p_byte_limit integer): EXECUTE",
+  "function weft.plugin_context_issue(p_hash bytea, p_plugin text, p_operation text, p_target uuid, p_parent bytea, p_caller text, p_publisher text): EXECUTE",
+  "function weft.plugin_context_project(p_hash bytea, p_plugin text, p_operation text, p_target uuid, p_fields text[]): EXECUTE",
+  "function weft.plugin_context_release(p_hash bytea): EXECUTE",
+  "function weft.plugin_runner_person(p_token bytea, p_plugin text, p_target uuid, p_digest text, p_publisher text, p_version text): EXECUTE",
+  "function weft.plugin_data_get(p_plugin_id text, p_resource text, p_key text): EXECUTE",
+  "function weft.plugin_data_put(p_plugin_id text, p_resource text, p_key text, p_label text, p_value jsonb): EXECUTE",
+  "function weft.plugin_search(p_plugin_id text, p_prefix text): EXECUTE",
+  "function weft.plugin_integrity_candidate(p_id text): EXECUTE",
+  "function weft.plugin_integrity_refuse(p_id text, p_publisher text, p_bad_package boolean): EXECUTE",
+  "function weft.plugin_integrity_failures(): EXECUTE",
 ];
 
 export const PLUGIN_GRANTS: Readonly<Record<string, readonly string[]>> = {
@@ -127,25 +159,7 @@ export const PLUGIN_GRANTS: Readonly<Record<string, readonly string[]>> = {
     "function weft.plugin_integrity_live(p_id text, p_publisher text): EXECUTE",
     "function weft.plugin_integrity_quarantine(p_id text, p_publisher text, p_revision uuid): EXECUTE",
   ],
-  [BUSINESS_ROLE]: [
-    "function weft.plugin_install(p_card text): EXECUTE",
-    "function weft.plugin_install(p_card text, p_enable boolean): EXECUTE",
-    "function weft.plugin_change(p_operation text, p_plugin_id text): EXECUTE",
-    "function weft.plugins_for(): EXECUTE",
-    "function weft.plugin_declarations(p_plugin_id text, p_surface text): EXECUTE",
-    "function weft.plugin_slot(p_slot text, p_byte_limit integer): EXECUTE",
-    "function weft.plugin_slot_cards(p_slot text, p_byte_limit integer): EXECUTE",
-    "function weft.plugin_context_issue(p_hash bytea, p_plugin text, p_operation text, p_target uuid, p_parent bytea, p_caller text, p_publisher text): EXECUTE",
-    "function weft.plugin_context_project(p_hash bytea, p_plugin text, p_operation text, p_target uuid, p_fields text[]): EXECUTE",
-    "function weft.plugin_context_release(p_hash bytea): EXECUTE",
-    "function weft.plugin_runner_person(p_token bytea, p_plugin text, p_target uuid, p_digest text, p_publisher text, p_version text): EXECUTE",
-    "function weft.plugin_data_get(p_plugin_id text, p_resource text, p_key text): EXECUTE",
-    "function weft.plugin_data_put(p_plugin_id text, p_resource text, p_key text, p_label text, p_value jsonb): EXECUTE",
-    "function weft.plugin_search(p_plugin_id text, p_prefix text): EXECUTE",
-    "function weft.plugin_integrity_candidate(p_id text): EXECUTE",
-    "function weft.plugin_integrity_refuse(p_id text, p_publisher text, p_bad_package boolean): EXECUTE",
-    "function weft.plugin_integrity_failures(): EXECUTE",
-  ],
+  [BUSINESS_ROLE]: WEB_PLUGINS,
 };
 
 const ASSISTANT_READ = [
@@ -238,6 +252,88 @@ export const CREDENTIAL_GRANTS = [
   "function weft.sweep_assistants(): EXECUTE",
 ] as const;
 
+const WEB_CORE = [
+  CREDENTIAL_GRANTS[0],
+  "function weft.prove_session(p_token text): EXECUTE",
+  "function weft.team_create_site(p_call uuid, p_site uuid, p_name text): EXECUTE",
+  "function weft.team_create_person(p_call uuid, p_person uuid, p_name text, p_email text, p_password_hash text): EXECUTE",
+  "function weft.team_set_roles(p_call uuid, p_person uuid, p_roles uuid[]): EXECUTE",
+  "function weft.team_set_sites(p_call uuid, p_person uuid, p_sites uuid[]): EXECUTE",
+  // 0012_grants_followup: the owner's lockout settings (S09), for a person
+  // whose bundle covers them. The runtime role no longer runs them.
+  "function weft.manages_lockout(): EXECUTE",
+  "function weft.lockout_settings_for(): EXECUTE",
+  "function weft.locked_accounts_for(): EXECUTE",
+  "function weft.unlock_person_account(p_call_id uuid, p_user_id uuid): EXECUTE",
+  "function weft.change_person_lockout_settings(p_call_id uuid, p_max_failures integer, p_window_minutes integer, p_lock_minutes integer): EXECUTE",
+  // 0013_required_second_factor: who is active and has a second factor,
+  // which roles require it, and the owner's changes of those.
+  "function weft.team_access(): EXECUTE",
+  "function weft.role_second_factor(): EXECUTE",
+  "function weft.team_reset_second_factor(p_call uuid, p_person uuid): EXECUTE",
+  "function weft.team_deactivate_person(p_call uuid, p_person uuid): EXECUTE",
+  "function weft.team_reactivate_person(p_call uuid, p_person uuid): EXECUTE",
+  "function weft.team_set_role_second_factor(p_call uuid, p_role uuid, p_required boolean): EXECUTE",
+  // The owner reads the budget and authorises a larger cap, in their
+  // own name, through the admitted call of core.disk.cap_authorised@1.
+  "function weft.manages_disk_cap(): EXECUTE",
+  "function weft.disk_budget_for(): EXECUTE",
+  "function weft.audit_search_actor(p_call uuid, p_actor uuid, p_reason text, p_after uuid): EXECUTE",
+  "function weft.audit_search_owner(): EXECUTE",
+  "function weft.record_contract_write(p_call uuid, p_action text, p_target uuid, p_input jsonb): EXECUTE",
+  "function weft.authorise_disk_cap(p_call uuid, p_cap bigint): EXECUTE",
+  // 0016_contact_statuses: the statuses of the company, the status of a
+  // contact and its history, read as the person may see them; the list of
+  // contacts of 0015 with each status and a filter by it; a change of
+  // status, the move to a customer status, and the owner's changes of the
+  // statuses, in the person's own name through their admitted calls.
+  "function weft.manages_contact_statuses(): EXECUTE",
+  "function weft.contact_status_create(p_call uuid, p_status uuid, p_seed uuid, p_type text, p_parent uuid, p_label text, p_colour text): EXECUTE",
+  "function weft.contact_status_change(p_call uuid, p_status uuid, p_label text, p_colour text): EXECUTE",
+  "function weft.contact_status_move(p_call uuid, p_status uuid, p_direction text): EXECUTE",
+  // 0017_duplicates: the duplicate check before adding a contact, the
+  // possible duplicates and the merges of a contact, read as the person may
+  // see them; what would stop a merge or its undo; and the admitted calls of
+  // core.contact.merged@1 and core.contact.unmerged@1.
+  "function weft.contact_duplicate_check(p_name text, p_email text, p_phone text): EXECUTE",
+  "function weft.contact_merge(p_call uuid, p_survivor uuid, p_absorbed uuid): EXECUTE",
+  "function weft.contact_unmerge(p_call uuid, p_survivor uuid, p_absorbed uuid): EXECUTE",
+  "function weft.contact_custom_publish(p_call uuid, p_target uuid, p_input jsonb): EXECUTE",
+  "function weft.contact_custom_settings(): EXECUTE",
+  // 0024_files: a person reads and changes files only through these
+  // functions, and only for a contact their bundle already reaches.
+  "function weft.contact_file_assert_read(p_contact uuid): EXECUTE",
+  "function weft.contact_file_capabilities_for(p_contact uuid): EXECUTE",
+  "function weft.contact_file_add(p_call uuid, p_contact uuid, p_file uuid, p_upload uuid, p_display_name text): EXECUTE",
+  "function weft.contact_file_remove(p_call uuid, p_contact uuid, p_file uuid): EXECUTE",
+  "function weft.contact_file_capability_create(p_call uuid, p_contact uuid, p_file uuid, p_capability uuid, p_token_hash bytea): EXECUTE",
+  "function weft.contact_file_capability_revoke(p_call uuid, p_contact uuid, p_file uuid, p_capability uuid): EXECUTE",
+  "function weft.contact_file_download(p_contact uuid, p_file uuid): EXECUTE",
+  // 0027_notifications, granted by 0028: a person reads and changes only
+  // their own notifications and preferences, taken from the proved session.
+  "function weft.notifications_for(p_after uuid): EXECUTE",
+  "function weft.notification_unread_count(): EXECUTE",
+  "function weft.notification_entry(p_id uuid): EXECUTE",
+  "function weft.notification_open(p_id uuid): EXECUTE",
+  "function weft.notification_mark_read(p_id uuid): EXECUTE",
+  "function weft.notifications_mark_all_read(): EXECUTE",
+  "function weft.notification_preferences_for(): EXECUTE",
+  "function weft.notification_preferences_set(p_kind text, p_in_app boolean, p_email boolean, p_locale text): EXECUTE",
+  // 0029_appearance, granted by 0030: a person reads the appearance and
+  // saves their own mode and shortcut switch, from the proved session; the
+  // company theme changes only inside an admitted call, for a bundle that
+  // updates it.
+  "function weft.appearance_for(): EXECUTE",
+  "function weft.person_appearance_set(p_mode text, p_single_key boolean): EXECUTE",
+  "function weft.company_theme_set(p_call uuid, p_expected_revision uuid, p_accent text, p_label text, p_font text, p_size text, p_radius integer): EXECUTE",
+];
+
+const WEB_ONLY = new Set([...WEB_CORE, ...WEB_CATALOG, ...WEB_DEAL, ...WEB_QUOTE, ...WEB_PLUGINS]);
+
+// No authorization server is installed. Future back-channel grants belong
+// exclusively to the runtime role and never accept a person proof.
+const OAUTH_BACKCHANNEL: readonly string[] = [];
+
 export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Object.freeze({
   [ASSISTANT_ROLE]: Object.freeze([...ASSISTANT_READ, ...ASSISTANT_WRITE]),
   [INDEXER_ROLE]: Object.freeze([
@@ -250,6 +346,7 @@ export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Obje
     "function weft.contact_index_cleanup(p_id uuid): EXECUTE",
   ]),
   [RUNTIME_ROLE]: Object.freeze([
+    ...OAUTH_BACKCHANNEL,
     ...READ_MIGRATIONS,
     // 0002_companies
     "table weft.companies: SELECT",
@@ -410,47 +507,22 @@ export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Obje
   // actions, and reaches the action log only through the functions of the
   // person, never through those of the system (0004, 0006).
   [BUSINESS_ROLE]: Object.freeze([
-    CREDENTIAL_GRANTS[0],
-    "function weft.prove_session(p_token text): EXECUTE",
+    ...WEB_CORE,
+    // These functions also accept a delegated proof.
     "function weft.my_bundles(): EXECUTE",
     "function weft.team_members(): EXECUTE",
     "function weft.sites_for(): EXECUTE",
     "function weft.roles_for(): EXECUTE",
-    "function weft.team_create_site(p_call uuid, p_site uuid, p_name text): EXECUTE",
-    "function weft.team_create_person(p_call uuid, p_person uuid, p_name text, p_email text, p_password_hash text): EXECUTE",
-    "function weft.team_set_roles(p_call uuid, p_person uuid, p_roles uuid[]): EXECUTE",
-    "function weft.team_set_sites(p_call uuid, p_person uuid, p_sites uuid[]): EXECUTE",
     "function weft.admit_person_action(p_action_id text, p_action_version integer, p_target_kind text, p_target_id uuid): EXECUTE",
     "function weft.open_person_attempt(p_call_id uuid, p_via text, p_action_id text, p_action_version integer, p_target_kind text, p_target_id uuid, p_owner text, p_lease_seconds integer): EXECUTE",
     "function weft.touch_person_attempt(p_call_id uuid, p_lease_seconds integer): EXECUTE",
     "function weft.finish_person_call(p_call_id uuid, p_body jsonb): EXECUTE",
     "function weft.fail_person_call(p_call_id uuid, p_owner text): EXECUTE",
-    // 0012_grants_followup: the owner's lockout settings (S09), for a person
-    // whose bundle covers them. The runtime role no longer runs them.
-    "function weft.manages_lockout(): EXECUTE",
-    "function weft.lockout_settings_for(): EXECUTE",
-    "function weft.locked_accounts_for(): EXECUTE",
-    "function weft.unlock_person_account(p_call_id uuid, p_user_id uuid): EXECUTE",
-    "function weft.change_person_lockout_settings(p_call_id uuid, p_max_failures integer, p_window_minutes integer, p_lock_minutes integer): EXECUTE",
-    // 0013_required_second_factor: who is active and has a second factor,
-    // which roles require it, and the owner's changes of those.
-    "function weft.team_access(): EXECUTE",
-    "function weft.role_second_factor(): EXECUTE",
-    "function weft.team_reset_second_factor(p_call uuid, p_person uuid): EXECUTE",
-    "function weft.team_deactivate_person(p_call uuid, p_person uuid): EXECUTE",
-    "function weft.team_reactivate_person(p_call uuid, p_person uuid): EXECUTE",
-    "function weft.team_set_role_second_factor(p_call uuid, p_role uuid, p_required boolean): EXECUTE",
     // 0014_disk_budget: every call asks whether it may grow the instance at
     // its disk cap before it is admitted.
     "function weft.disk_admits(p_kind text): EXECUTE",
     "function weft.disk_admits_action(p_action_id text): EXECUTE",
-    // and the owner reads the budget and authorises a larger cap, in their
-    // own name, through the admitted call of core.disk.cap_authorised@1.
-    "function weft.manages_disk_cap(): EXECUTE",
-    "function weft.disk_budget_for(): EXECUTE",
     "function weft.agenda_for(p_day date, p_after uuid): EXECUTE",
-    "function weft.audit_search_actor(p_call uuid, p_actor uuid, p_reason text, p_after uuid): EXECUTE",
-    "function weft.audit_search_owner(): EXECUTE",
     "function weft.contact_change_phone(p_call uuid, p_contact uuid, p_channel uuid, p_phone text): EXECUTE",
     "function weft.history_undo_target(p_kind text, p_anchor uuid, p_fact uuid): EXECUTE",
     "function weft.prepare_history_undo(p_call uuid, p_kind text, p_anchor uuid, p_fact uuid): EXECUTE",
@@ -459,8 +531,6 @@ export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Obje
     "function weft.record_for(p_record uuid): EXECUTE",
     "function weft.records_for(p_version uuid, p_after uuid): EXECUTE",
     "function weft.record_contract_limits(): EXECUTE",
-    "function weft.record_contract_write(p_call uuid, p_action text, p_target uuid, p_input jsonb): EXECUTE",
-    "function weft.authorise_disk_cap(p_call uuid, p_cap bigint): EXECUTE",
     // 0015_contacts: a person's contacts, read as that person may see them,
     // a page at a time, and created or noted in their own name through the
     // admitted calls of core.contact.created@1 and core.contact.note_added@1,
@@ -478,69 +548,25 @@ export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Obje
     "function weft.contact_add_activity(p_call uuid, p_contact uuid, p_kind text, p_title text, p_local text, p_assignee uuid): EXECUTE",
     "function weft.contact_change_task(p_call uuid, p_contact uuid, p_operation text, p_task uuid, p_revision uuid, p_title text, p_local text, p_assignee uuid): EXECUTE",
     "function weft.contact_add_note(p_call uuid, p_contact uuid, p_body text): EXECUTE",
-    // 0016_contact_statuses: the statuses of the company, the status of a
-    // contact and its history, read as the person may see them; the list of
-    // contacts of 0015 with each status and a filter by it; a change of
-    // status, the move to a customer status, and the owner's changes of the
-    // statuses, in the person's own name through their admitted calls.
     "function weft.contacts_for(p_search text, p_email text, p_kind text, p_source text, p_site uuid, p_assignee uuid, p_status uuid, p_after uuid, p_limit integer): EXECUTE",
     "function weft.contact_statuses_for(): EXECUTE",
-    "function weft.manages_contact_statuses(): EXECUTE",
     "function weft.contact_status_for(p_contact uuid): EXECUTE",
     "function weft.contact_status_changes_for(p_contact uuid): EXECUTE",
     "function weft.contact_set_status(p_call uuid, p_contact uuid, p_status uuid): EXECUTE",
     "function weft.contact_become_customer(p_call uuid, p_contact uuid): EXECUTE",
-    "function weft.contact_status_create(p_call uuid, p_status uuid, p_seed uuid, p_type text, p_parent uuid, p_label text, p_colour text): EXECUTE",
-    "function weft.contact_status_change(p_call uuid, p_status uuid, p_label text, p_colour text): EXECUTE",
-    "function weft.contact_status_move(p_call uuid, p_status uuid, p_direction text): EXECUTE",
-    // 0017_duplicates: the duplicate check before adding a contact, the
-    // possible duplicates and the merges of a contact, read as the person may
-    // see them; what would stop a merge or its undo; and the admitted calls of
-    // core.contact.merged@1 and core.contact.unmerged@1.
-    "function weft.contact_duplicate_check(p_name text, p_email text, p_phone text): EXECUTE",
     "function weft.contact_duplicates_for(p_contact uuid): EXECUTE",
     "function weft.contact_merges_for(p_contact uuid): EXECUTE",
     "function weft.contact_merge_problem(p_survivor uuid, p_absorbed uuid, p_undo boolean): EXECUTE",
-    "function weft.contact_merge(p_call uuid, p_survivor uuid, p_absorbed uuid): EXECUTE",
-    "function weft.contact_unmerge(p_call uuid, p_survivor uuid, p_absorbed uuid): EXECUTE",
     "function weft.contact_status_origins_for(p_contact uuid): EXECUTE",
     // 0018_relations: masked links and a change admitted on both endpoints.
     "function weft.contact_relations_for(p_contact uuid, p_search text, p_after uuid): EXECUTE",
     "function weft.contact_custom_for(p_contact uuid): EXECUTE",
-    "function weft.contact_custom_publish(p_call uuid, p_target uuid, p_input jsonb): EXECUTE",
-    "function weft.contact_custom_settings(): EXECUTE",
     "function weft.contact_custom_write(p_call uuid, p_action text, p_contact uuid, p_input jsonb): EXECUTE",
     "function weft.contact_relation_set(p_call uuid, p_contact uuid, p_related uuid, p_expected_revision uuid, p_type text, p_direction text): EXECUTE",
     "function weft.contact_relation_history_for(p_contact uuid): EXECUTE",
-    // 0024_files: a person reads and changes files only through these
-    // functions, and only for a contact their bundle already reaches.
     "function weft.file_limits(): EXECUTE",
-    "function weft.contact_file_assert_read(p_contact uuid): EXECUTE",
     "function weft.contact_files_for(p_contact uuid): EXECUTE",
-    "function weft.contact_file_capabilities_for(p_contact uuid): EXECUTE",
-    "function weft.contact_file_add(p_call uuid, p_contact uuid, p_file uuid, p_upload uuid, p_display_name text): EXECUTE",
-    "function weft.contact_file_remove(p_call uuid, p_contact uuid, p_file uuid): EXECUTE",
     "function weft.contact_file_restore(p_call uuid, p_contact uuid, p_file uuid): EXECUTE",
-    "function weft.contact_file_capability_create(p_call uuid, p_contact uuid, p_file uuid, p_capability uuid, p_token_hash bytea): EXECUTE",
-    "function weft.contact_file_capability_revoke(p_call uuid, p_contact uuid, p_file uuid, p_capability uuid): EXECUTE",
-    "function weft.contact_file_download(p_contact uuid, p_file uuid): EXECUTE",
-    // 0027_notifications, granted by 0028: a person reads and changes only
-    // their own notifications and preferences, taken from the proved session.
-    "function weft.notifications_for(p_after uuid): EXECUTE",
-    "function weft.notification_unread_count(): EXECUTE",
-    "function weft.notification_entry(p_id uuid): EXECUTE",
-    "function weft.notification_open(p_id uuid): EXECUTE",
-    "function weft.notification_mark_read(p_id uuid): EXECUTE",
-    "function weft.notifications_mark_all_read(): EXECUTE",
-    "function weft.notification_preferences_for(): EXECUTE",
-    "function weft.notification_preferences_set(p_kind text, p_in_app boolean, p_email boolean, p_locale text): EXECUTE",
-    // 0029_appearance, granted by 0030: a person reads the appearance and
-    // saves their own mode and shortcut switch, from the proved session; the
-    // company theme changes only inside an admitted call, for a bundle that
-    // updates it.
-    "function weft.appearance_for(): EXECUTE",
-    "function weft.person_appearance_set(p_mode text, p_single_key boolean): EXECUTE",
-    "function weft.company_theme_set(p_call uuid, p_expected_revision uuid, p_accent text, p_label text, p_font text, p_size text, p_radius integer): EXECUTE",
     // 0040_catalog_tax: products, prices and the selected tax regime.
     ...CATALOG_GRANTS,
     ...DEAL_GRANTS,
@@ -557,6 +583,7 @@ export type FunctionClass =
 export function functionClass(grant: string): FunctionClass {
   if (ASSISTANT_READ.includes(grant)) return "assistant-read";
   if (ASSISTANT_WRITE.includes(grant)) return "assistant-write";
-  if (INTENDED_GRANTS[BUSINESS_ROLE]?.includes(grant)) return "web-only";
+  if (WEB_ONLY.has(grant)) return "web-only";
+  if (OAUTH_BACKCHANNEL.includes(grant)) return "oauth-backchannel";
   return "not-person";
 }

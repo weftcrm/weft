@@ -12,6 +12,10 @@ The edge returns HTTP 404 for assistant requests, authorization, discovery and c
 
 Stop the app and workers before upgrading manually. Run `pnpm db:provision` before
 `pnpm db:migrate` to create the `weft_assistant` login for migration `0053_credentials`.
+Allow extra downtime and free disk space on installations with large audit logs. This migration
+rewrites the audit, attempt and team effect tables under exclusive locks, validates references and
+builds indexes. Test the upgrade on a backup to estimate the maintenance window.
+
 Restart the upgraded app and workers. Keep this login out of the web and worker configuration.
 The installer provisions it automatically.
 

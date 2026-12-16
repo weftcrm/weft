@@ -19,6 +19,7 @@
   "acceptance.save": "Salva verifiche",
   "acceptance.saved": "Progressi salvati.",
   "acceptance.approved": "Tutti gli otto passaggi sono stati approvati.",
+  "actor.assistant": "Assistente di {person} (nome dichiarato: {app})",
   "history.heading": "Cronologia della scheda",
   "history.empty": "Nessuna voce nella cronologia.",
   "history.more": "Voci precedenti",

@@ -9,6 +9,7 @@
 // contact, in one minute) are numbered among themselves: "1 of 2 alike".
 import type { NotificationEntry } from "@weft/core";
 import type { Translate } from "../../i18n/translate";
+import { actorLabel } from "../../lib/actor-label";
 import { Avatar } from "../../ui/avatar";
 import { Icon } from "../../ui/icon";
 import { markReadAction, openAction } from "./actions";
@@ -16,7 +17,7 @@ import { markReadAction, openAction } from "./actions";
 /** What a row shows, and the name its actions get from it. */
 function partsOf(entry: NotificationEntry, t: Translate, when: Intl.DateTimeFormat) {
   const text = t("notifications.taskAssigned", {
-    actor: entry.actorName ?? t("notifications.someone"),
+    actor: actorLabel(t, entry, "notifications.someone"),
     title: entry.title,
   });
   const contact = t("notifications.onContact", {

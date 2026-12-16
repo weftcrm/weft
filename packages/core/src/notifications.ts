@@ -58,6 +58,7 @@ export interface NotificationEntry {
   readonly contactName: string | null;
   /** Who made the change, or null when the person does not read that name. */
   readonly actorName: string | null;
+  readonly assistantLabel?: string;
 }
 
 /**

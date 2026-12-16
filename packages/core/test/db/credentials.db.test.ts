@@ -11,8 +11,10 @@ import { functionClass, INTENDED_GRANTS } from "../../src/grants.ts";
 import {
   ActionDeniedError,
   ASSISTANT_ROLE,
+  addContactActivity,
   addContactNote,
   BUSINESS_ROLE,
+  changePassword,
   createOwner,
   createPerson,
   createPool,
@@ -28,12 +30,19 @@ import {
   readContactFiles,
   readContactStatuses,
   readContacts,
+  readNotifications,
   readRecordHistory,
   resetSecondFactor,
   setPersonRoles,
   undoHistory,
   withCompany,
 } from "../../src/index.ts";
+import {
+  completePasswordReset,
+  hashResetToken,
+  resetLinkKey,
+  resetToken,
+} from "../../src/password-reset.ts";
 import {
   createTestDatabase,
   openFullSession,
@@ -122,9 +131,15 @@ it("matches every executable pg_proc signature to the role manifest", async () =
     expect(signatures.sort(), role).toEqual(
       INTENDED_GRANTS[role]?.filter((s) => s.startsWith("function ")).sort(),
     );
-    if (role === ASSISTANT_ROLE)
-      for (const signature of signatures)
-        expect(functionClass(signature)).toMatch(/^assistant-(read|write)$/);
+    for (const signature of signatures) {
+      const classification = functionClass(signature);
+      if (role === ASSISTANT_ROLE)
+        expect(classification, signature).toMatch(/^assistant-(read|write)$/);
+      if (role === BUSINESS_ROLE)
+        expect(classification, signature).toMatch(/^(web-only|assistant-read|assistant-write)$/);
+      if (classification === "web-only") expect(role, signature).toBe(BUSINESS_ROLE);
+      if (classification === "oauth-backchannel") expect(role, signature).toBe(RUNTIME_ROLE);
+    }
   }
   const pool = createPool(db.urlFor(ASSISTANT_ROLE), { role: ASSISTANT_ROLE });
   try {
@@ -167,13 +182,42 @@ it("uses the bound identity for the directory, team, file metadata, actions and 
     ]);
   }
   const history = await readRecordHistory(business, company, web, "contact", contact);
-  expect(history?.rows.map((r) => r.actorName)).toContain("Assistant of Demo Owner (Demo)");
+  expect(history?.rows).toContainEqual(
+    expect.objectContaining({ actorName: "Demo Owner", assistantLabel: "Demo" }),
+  );
   const read = await issue("read");
   expect(await readContacts(assistant, company, read.actor)).toHaveLength(1);
   await expect(
     addContactNote(assistant, company, read.actor, contact, "no"),
   ).rejects.toBeInstanceOf(ActionDeniedError);
   await expect(open(actor, 60, "web")).rejects.toMatchObject(denied);
+});
+
+it("attributes delegated task notifications to the same person and app as history", async () => {
+  const { admin, company, web, contact, business, assistant } = f;
+  const person = await createPerson(
+    business,
+    company,
+    web,
+    { name: "Demo Assigner", email: "assigner@example.test" },
+    async () => "fixture",
+  );
+  const owner = (await admin.query("select id from weft.roles where ready_key='owner'")).rows[0].id;
+  await setPersonRoles(business, company, web, person, [owner]);
+  await openFullSession(db, person);
+  const grant = await fixtureCredential(admin, company, person);
+  await addContactActivity(assistant, company, grant.actor, contact, {
+    kind: "task",
+    title: "Follow up",
+    localTime: "2030-05-08T10:00",
+    assignee: web.id,
+  });
+  await setPersonRoles(business, company, web, person, []);
+  const attribution = { actorName: "Demo Assigner", assistantLabel: "Demo" };
+  expect((await readNotifications(business, company, web)).rows[0]).toMatchObject(attribution);
+  expect(
+    (await readRecordHistory(business, company, web, "contact", contact))?.rows[0],
+  ).toMatchObject(attribution);
 });
 
 it("proves the same credential again on a follow and attributes both facts", async () => {
@@ -649,87 +693,159 @@ it("applies switch and role loss in the same commit, including revocation facts"
   }
 });
 
-it("checks each pair of active paths on two connections at an advisory barrier", async () => {
+it("skips the team lock when only usable or recently revoked connections remain", async () => {
+  await cleanup();
+  await f.admin.query("begin");
+  try {
+    await f.admin.query("select weft.lock_team($1)", [f.company]);
+    await withCompany(jobs, f.company, async (client) => {
+      await client.query("set local lock_timeout='500ms'");
+      expect((await client.query("select weft.sweep_assistants() as n")).rows).toEqual([{ n: 0 }]);
+    });
+  } finally {
+    await f.admin.query("rollback");
+  }
+});
+
+it("races every pair of assistant, team, sign-in and worker paths at the effect transaction", async () => {
   const paths = [
     "write",
     "fail",
     "reconcile",
-    "revoke",
-    "lockout",
-    "password",
     "cleanup",
     "use",
+    "roles",
+    "deactivate",
+    "resetFactor",
+    "lockout",
+    "password",
+    "resetPassword",
   ] as const;
   type Path = (typeof paths)[number];
-  const { admin, company, web } = f;
-  const clients = {
-    assistant: await db.connect(ASSISTANT_ROLE),
-    jobs: await db.connect(JOBS_ROLE),
-    policy: await db.connect(MIGRATOR_ROLE),
-    auth: await db.connect(RUNTIME_ROLE),
-  };
-  const role = (path: Path) =>
-    path === "write" || path === "fail" || path === "use"
-      ? "assistant"
-      : path === "cleanup" || path === "reconcile"
-        ? "jobs"
-        : path === "revoke"
-          ? "policy"
-          : "auth";
-  const second = {
-    assistant: await db.connect(ASSISTANT_ROLE),
-    jobs: await db.connect(JOBS_ROLE),
-    auth: await db.connect(RUNTIME_ROLE),
-    policy: clients.policy,
-  };
+  const { admin, company, web, business, assistant } = f;
+  // Sign-in translates some transaction failures into ordinary refusals. Check
+  // the server errors too, so a deadlock or lock timeout cannot count as one.
+  const runtime = db.pool(RUNTIME_ROLE);
+  const lockErrors: string[] = [];
+  runtime.on("connect", (client) => {
+    client.connection.on("errorMessage", ({ code }: pg.DatabaseError) => {
+      if (code === "40P01" || code === "55P03") lockErrors.push(code);
+    });
+  });
+  const keys = twoFactorKeys(randomUUID());
+  const links = resetLinkKey(randomUUID());
+  const owner = (await admin.query("select id from weft.roles where ready_key='owner'")).rows[0].id;
+  // The public team and sign-in APIs each use several transactions. Pause only the
+  // lease renewal inside the effect, after admission and before the handler's locks.
+  const key = 43210;
+  await admin.query(`
+    create function public.pause_effect() returns trigger language plpgsql as $$
+    begin
+      if session_user in ('weft_runtime','weft_business') then
+        set local lock_timeout = '2s';
+        perform pg_advisory_xact_lock_shared(${key});
+      end if;
+      return new;
+    end $$;
+    create trigger pause_effect before update of lease_expires_at on weft.action_attempts
+      for each row when (new.state = 'pending') execute function public.pause_effect()`);
   for (const [index, left] of paths.entries())
     for (const right of paths.slice(index + 1)) {
       const pair = [left, right];
-      const { actor, connection } = await issue();
+      const label = pair.join(" + ");
+      const userId = await createPerson(
+        business,
+        company,
+        web,
+        { name: "Demo", email: `${left}-${right}@example.test` },
+        async () => "fixture",
+      );
+      await setPersonRoles(business, company, web, userId, [owner]);
+      const sessionToken = await openFullSession(db, userId);
+      const { actor, connection } = await fixtureCredential(admin, company, userId);
       const call = await open(
         actor,
         pair.includes("reconcile") && !pair.includes("write") ? 0 : 60,
       );
-      if (pair.includes("cleanup")) {
-        const stale = await issue();
+      // A write has a live lease. Give the worker a different expired attempt
+      // in that pair, otherwise its scan would always find an empty queue.
+      const expired =
+        pair.includes("write") && pair.includes("reconcile") ? await open(actor, 0) : undefined;
+      let login = "";
+      if (pair.includes("lockout")) {
+        login = await openPasswordSession(db, userId);
+        await admin.query(
+          "update weft_auth.two_factors set secret=$1,failed_attempts=4 where user_id=$2",
+          [sealTotpSecret(keys, userId, randomBytes(20)), userId],
+        );
+      }
+      const reset = randomUUID();
+      const token = resetToken(links, reset);
+      if (pair.includes("resetPassword"))
+        await admin.query(
+          `insert into weft_auth.password_resets(id,user_id,token_hash,credential_version,expires_at)
+          select $1,id,$2,credential_version,now()+interval '1 hour' from weft_auth.users where id=$3`,
+          [reset, hashResetToken(token), userId],
+        );
+      const stale = pair.includes("cleanup")
+        ? await fixtureCredential(admin, company, userId)
+        : undefined;
+      if (stale) {
         await admin.query("update weft.assistant_connections set expires_at=now() where id=$1", [
           stale.connection,
         ]);
       }
-      const key = 100 + index;
-      await admin.query("select pg_advisory_lock($1)", [key]);
-      const run = async (client: pg.Client, path: Path) => {
-        await client.query("begin");
-        try {
+      const run = async (path: Path) => {
+        switch (path) {
+          case "roles":
+            return setPersonRoles(business, company, web, userId, []);
+          case "deactivate":
+            return deactivatePerson(business, company, web, userId);
+          case "resetFactor":
+            return resetSecondFactor(business, company, web, userId);
+          case "lockout": {
+            const result = await verifyTotpCode(runtime, company, keys, {
+              userId,
+              sessionToken: login,
+              code: "invalid",
+            });
+            return result.ok ? "unexpected success" : result.reason;
+          }
+          case "password": {
+            const result = await changePassword(
+              runtime,
+              company,
+              { userId, sessionToken },
+              async (hash) => hash === "fixture",
+              async () => "changed",
+            );
+            return result.ok ? "changed" : result.reason;
+          }
+          case "resetPassword": {
+            const result = await completePasswordReset(
+              runtime,
+              company,
+              links,
+              { token },
+              async () => "reset",
+            );
+            return result.ok ? "reset" : result.reason;
+          }
+        }
+        // These are the SQL entry points used by the adapter and the worker.
+        const pool = path === "cleanup" || path === "reconcile" ? jobs : assistant;
+        return withCompany(pool, company, async (client) => {
           await client.query("set local lock_timeout='2s'");
-          await client.query("select set_config('weft.company_id',$1,true)", [company]);
           if (path === "write" || path === "use") await proveCredential(client, actor.credential);
           await client.query("select pg_advisory_xact_lock_shared($1)", [key]);
           switch (path) {
             case "write":
-              await effect(client, call);
-              break;
+              return effect(client, call);
             case "fail":
               await client.query("select weft.fail_person_call($1,'fixture')", [call]);
               break;
             case "reconcile":
               await client.query("select weft.reconcile_expired_attempts()");
-              break;
-            case "revoke":
-              await client.query("select weft.revoke_assistant($1)", [connection]);
-              break;
-            case "lockout":
-              await client.query("select id from weft_auth.users where id=$1 for update", [web.id]);
-              await client.query(
-                "update weft_auth.two_factors set locked_at=now() where user_id=$1",
-                [web.id],
-              );
-              break;
-            case "password":
-              await client.query(
-                "update weft_auth.users set credential_version=credential_version+1 where id=$1",
-                [web.id],
-              );
               break;
             case "cleanup":
               await client.query("select weft.sweep_assistants()");
@@ -738,17 +854,10 @@ it("checks each pair of active paths on two connections at an advisory barrier",
               await client.query("select weft.record_assistant_use($1)", [connection]);
               break;
           }
-          await client.query("commit");
-          return "ok";
-        } catch (error) {
-          await client.query("rollback");
-          return (error as { code: string }).code;
-        }
+        });
       };
-      const running = Promise.all([
-        run(clients[role(left)], left),
-        run(second[role(right)], right),
-      ]);
+      await admin.query("select pg_advisory_lock($1)", [key]);
+      const running = Promise.allSettled(pair.map(run));
       try {
         await expect
           .poll(
@@ -756,39 +865,78 @@ it("checks each pair of active paths on two connections at an advisory barrier",
               Number(
                 (
                   await admin.query(
-                    "select count(*) from pg_locks where locktype='advisory' and objid=$1 and not granted",
+                    "select count(*) from pg_locks where database=(select oid from pg_database where datname=current_database()) and locktype='advisory' and objid=$1 and not granted",
                     [key],
                   )
                 ).rows[0].count,
               ),
-            { interval: 5, timeout: 1500 },
+            { interval: 5, timeout: 1500, message: label },
           )
           .toBe(2);
       } finally {
         await admin.query("select pg_advisory_unlock($1)", [key]);
       }
       const outcomes = await running;
-      const invalidated = pair.some((p) => p === "lockout" || p === "password" || p === "revoke");
-      for (const [i, path] of pair.entries()) {
-        const mayLose =
-          (path === "write" && (invalidated || pair.includes("fail"))) ||
-          (path === "use" && invalidated);
-        expect(mayLose ? ["ok", "42501"] : ["ok"], pair.join(" + ")).toContain(outcomes[i]);
+      expect(lockErrors, label).toEqual([]);
+      if (pair.includes("password") && pair.includes("resetPassword")) {
+        expect(
+          [
+            ["changed", "link"],
+            ["refused", "reset"],
+          ],
+          label,
+        ).toContainEqual(outcomes.map((result) => result.status === "fulfilled" && result.value));
       }
-      const success = left === "write" && outcomes[0] === "ok";
+      const closesSessions = pair.includes("deactivate") || pair.includes("resetFactor");
+      const passwordEvent = pair.includes("password") || pair.includes("resetPassword");
+      const adminEvent = closesSessions || pair.includes("roles");
+      const invalidated = adminEvent || passwordEvent || pair.includes("lockout");
+      for (const [i, path] of pair.entries()) {
+        const outcome = outcomes[i];
+        if (path === "lockout" || path === "password" || path === "resetPassword") {
+          const success = path === "lockout" ? "locked" : path === "password" ? "changed" : "reset";
+          const mayLose =
+            closesSessions ||
+            (path === "lockout" && passwordEvent) ||
+            (pair.includes("password") && pair.includes("resetPassword"));
+          expect(outcome?.status, label).toBe("fulfilled");
+          const allowed = mayLose
+            ? [success, path === "resetPassword" ? "link" : "refused"]
+            : [success];
+          if (outcome?.status === "fulfilled") expect(allowed, label).toContain(outcome.value);
+        } else if (outcome?.status === "rejected") {
+          const mayLose =
+            (path === "write" && (invalidated || pair.includes("fail"))) ||
+            (path === "use" && invalidated);
+          if (!mayLose) throw outcome.reason;
+          expect(outcome.reason, label).toMatchObject(denied);
+        }
+      }
+      if (expired)
+        expect(
+          (await admin.query("select outcome from weft.audit_facts where id=$1", [expired])).rows,
+          label,
+        ).toEqual([{ outcome: "failed" }]);
+      const success = left === "write" && outcomes[0]?.status === "fulfilled";
       if (!success && !pair.includes("fail") && !pair.includes("reconcile")) await fail(call);
       const facts = await admin.query("select outcome from weft.audit_facts where id=$1", [call]);
-      expect(facts.rows, pair.join(" + ")).toEqual([{ outcome: success ? "succeeded" : "failed" }]);
+      expect(facts.rows, label).toEqual([{ outcome: success ? "succeeded" : "failed" }]);
       const used = await admin.query(
         "select day from weft.assistant_connection_use where connection=$1",
         [connection],
       );
-      expect(used.rowCount).toBe(right === "use" && outcomes[1] === "ok" ? 1 : 0);
-      if (pair.includes("lockout"))
-        await admin.query("update weft_auth.two_factors set locked_at=null where user_id=$1", [
-          web.id,
-        ]);
-      if (invalidated) await expect(check(actor)).rejects.toMatchObject(denied);
-      else expect(await check(actor)).toBe(web.id);
+      expect(used.rowCount, label).toBe(
+        pair.includes("use") && outcomes[pair.indexOf("use")]?.status === "fulfilled" ? 1 : 0,
+      );
+      const revoked = [...(adminEvent ? [connection] : []), ...(stale ? [stale.connection] : [])];
+      if (revoked.length) {
+        const retired = await admin.query(
+          "select id from weft.assistant_connections where id=any($1) and state='revoked'",
+          [revoked],
+        );
+        expect(retired.rowCount, label).toBe(revoked.length);
+      }
+      if (invalidated) await expect(check(actor), label).rejects.toMatchObject(denied);
+      else expect(await check(actor), label).toBe(userId);
     }
-}, 30000);
+}, 60000);

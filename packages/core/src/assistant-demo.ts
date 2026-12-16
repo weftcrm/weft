@@ -78,10 +78,10 @@ export async function assistantDemo() {
   try {
     const { company, business, web, contact } = await assistantFixture(db);
     const history = await readRecordHistory(business, company, web, "contact", contact);
-    const name = history?.rows[0]?.actorName;
-    if (name !== "Assistant of Demo Owner (Demo)")
+    const entry = history?.rows[0];
+    if (entry?.actorName !== "Demo Owner" || entry.assistantLabel !== "Demo")
       throw new Error("Expected a delegated contact creation");
-    return name;
+    return `Assistant of ${entry.actorName} (${entry.assistantLabel})`;
   } finally {
     await db.drop();
   }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { HistoryKind, RecordHistory } from "@weft/core";
 import type { Translate } from "../../i18n/translate";
+import { actorLabel } from "../../lib/actor-label";
 import { errorKey } from "../../lib/forms";
 import { Icon } from "../../ui/icon";
 import { Submit } from "../../ui/submit";
@@ -56,7 +57,7 @@ export function HistorySection({
             return (
               <li key={fact.id}>
                 <div>
-                  <strong>{action}</strong> · {fact.actorName ?? t("contacts.hidden")} ·{" "}
+                  <strong>{action}</strong> · {actorLabel(t, fact, "contacts.hidden")} ·{" "}
                   <time dateTime={fact.occurredAt}>{time.format(new Date(fact.occurredAt))}</time>
                   {fact.custom === undefined ? null : (
                     <>
