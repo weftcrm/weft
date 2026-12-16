@@ -2,8 +2,8 @@
   "report": {
     "schema": 1,
     "environment": "target",
-    "commit": "cd9322322a2065277c9c49938fdddd1eb55b2b98",
-    "fingerprint": "57101419bee3d1a7ff456ed836b41ca717f6bdf012870f8d06ccae0cc13d5626",
+    "commit": "3a1664a0b3038dffb783875ef0e5706b2dcde364",
+    "fingerprint": "693ee333904d1e70bf55d898fadd46c5c0d81309acb82de70bb24efbcf22bb73",
     "host": {
       "os": "Ubuntu 26.04.1 LTS",
       "kernel": "7.0.0",
@@ -20,7 +20,7 @@
       "node": "24.22.3"
     },
     "runtimeBase": "node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8",
-    "image": "sha256:7744362b492cb10c0b4682648289fd15e4b6093a1d83c250fbdf5ed811bf80cb",
+    "image": "sha256:ecb62cd29bed1a42ecd9e79a553e6f5d6e1c815a98b93b1ed44fc0cc96f6482a",
     "brokerUid": 61000,
     "limits": {
       "memoryMiB": 128,
@@ -135,7 +135,7 @@
       "broker_crash": "broker_failed",
       "sibling_stop": "stopped",
       "wall_deadline": "wall_timeout",
-      "wall_observed_ms": "12153",
+      "wall_observed_ms": "12149",
       "revoked_work": "context_denied",
       "core_death": "lease_recovered_empty_cgroup",
       "older_fact": "denied",
@@ -152,7 +152,7 @@
       "failed_release": "logged_later_recipient_delivered"
     }
   },
-  "sha256": "10e3d751ec1206a5c5b0db345fb676900c8a96cd5004c42c02cf8eb6fc9a3b37",
+  "sha256": "3e971b26540f4ff7d86e995cce972e6cd3781a9291e8f346e48ccda7eb2a7c6c",
   "key": "43f12e128bbc32ca241d14b82e8817d9f5531d293c0321f42c847761219b5fb3",
-  "signature": "/MBJT7MX9J574v5V1TMyrgV7yb5XkdlKpYW/hP5E8xEIELlrbBYDF4urLxA4oOpAtYIxGnrP3wR4hraCSfn0Ag=="
+  "signature": "CQXZdNjDAoVve/yqAQy8o8QmKeO4Wz2L+EyZIg+/PjUzLocYSMRJDyhAdEe18d3VvfwZBvh4bE5nmOU7eganDw=="
 }
