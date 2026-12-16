@@ -1,6 +1,6 @@
 ---
 title: Notifications
-description: The bell in the main menu, what makes a notification (a task assigned to you), the email that links back to Weft, your own choices for the bell, email and email language, the limits, and how long notifications are kept.
+description: The bell in the main menu, task notifications, assistant review links by email and Web Push, your choices for task delivery, the limits, and how long notifications are kept.
 ---
 
 # Notifications
@@ -61,11 +61,11 @@ Under **Your choices** on the Notifications page you choose, for a task notifica
 - **Send me an email**, off to start with;
 - **Email language**, English or Italian, preselected with the language of the interface.
 
-Only you can change your choices. Weft checks the choice when the notification is made, and email again just before it leaves: turning email on later sends nothing for earlier notifications, and turning it off stops the emails not yet sent. If a teammate assigns you a task while you save your choices, one waits for the other, so the choice you saved is the one used. For a task, with both off, Weft makes no notification. With only the bell off, Weft keeps that task notification out of the bell, so the email's link still opens. An assistant review always goes to the bell and is not emailed. It does not follow these choices.
+Only you can change your choices. Weft checks the choice when the notification is made, and email again just before it leaves: turning email on later sends nothing for earlier notifications, and turning it off stops the emails not yet sent. If a teammate assigns you a task while you save your choices, one waits for the other, so the choice you saved is the one used. For a task, with both off, Weft makes no notification. With only the bell off, Weft keeps that task notification out of the bell, so the email's link still opens. An assistant review always goes to the bell. When mail is on and your address is allowed, it is also emailed, and it can be pushed to a device you enrolled. It does not follow these task choices.
 
 ## Limits
 
-- At most **10 emails an hour** to one person. Past that, the notification still goes to the bell, and no email is queued. A bulk reassignment of many tasks therefore sends you at most 10 emails in an hour.
+- At most **10 task emails an hour** to one person. Past that, no task email is queued. When the task bell is on, the task notification still goes to the bell. With the task bell off, Weft inserts no notification. An assistant review email is not part of this count. A bulk reassignment of many tasks therefore sends you at most 10 task emails in an hour.
 - Each task assigned to you is one notification and, with email on, one email, even when two tasks have the same title and contact. If a teammate sends the same task form twice (for example after a lost connection), that makes two tasks, so you get two notifications and two emails.
 - At most **200 notifications** kept for one person: a newer one removes the oldest.
 - Notifications you read are removed after **30 days**, and any notification after **90 days**, 100 at a time, by each pass of the `work` command and of the `retain` command. `retain` runs also when mail is off.
