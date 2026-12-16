@@ -15,6 +15,7 @@ import { asViewer } from "../../src/contacts.ts";
 import {
   BULK_STATUS_GRANT,
   CATALOG_GRANTS,
+  CONFIRMATION_GRANTS,
   CREDENTIAL_GRANTS,
   DEAL_GRANTS,
   DIRECTORY_GRANT,
@@ -236,6 +237,7 @@ describe("rollout", () => {
               !CATALOG_GRANTS.includes(grant) &&
               !DEAL_GRANTS.includes(grant) &&
               !QUOTE_GRANTS.includes(grant) &&
+              !CONFIRMATION_GRANTS.some((entry) => entry === grant) &&
               !CREDENTIAL_GRANTS.some((entry) => entry === grant) &&
               !QUOTE_JOBS_GRANTS.includes(grant) &&
               !QUOTE_UPLOAD_GRANTS.includes(grant) &&

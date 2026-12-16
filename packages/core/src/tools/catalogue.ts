@@ -112,7 +112,7 @@ export const confirmed = [
     "setContactStatuses",
     "contact_set_status_many",
     "1–100 distinct contacts, status",
-    "Change all statuses atomically, in selection order.",
+    "Change all statuses atomically, in selection order. The web form skips refused contacts.",
     "contacts status",
     [status],
   ),
@@ -338,7 +338,6 @@ export const ordinary = [
     "Move a deal. A win can also update the contact.",
     undefined,
     [customer],
-    "deal_move_enabled",
   ),
   write(
     "quote.create",
@@ -693,7 +692,7 @@ export const exclusions = [
   exclude(
     "Administration, appearance, disk limits, assistant policy, audit searches, language, notifications and preferences stay in Weft.",
     "acceptance.changed audit.actor_searched company_theme.changed disk.cap_authorised",
-    "applyThemeAction authoriseDiskCapAction settings/audit setLocale openAction markReadAction markAllReadAction savePreferencesAction",
+    "applyThemeAction authoriseDiskCapAction settings/audit setLocale decideAction openAction markReadAction markAllReadAction savePreferencesAction",
   ),
   exclude(
     "Manage plugins and their bindings in Settings. Plugin writes and individual record requests are outside this catalogue.",

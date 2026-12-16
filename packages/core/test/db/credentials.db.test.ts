@@ -5,6 +5,7 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { loadShippedMigrations, migrate } from "../../src/admin.ts";
 import { assistantFixture, fixtureCredential } from "../../src/assistant-demo.ts";
 import { createActionRegistry } from "../../src/audit.ts";
+import { requestConfirmation, reviewConfirmation } from "../../src/confirmations.ts";
 import { proveCredential } from "../../src/credentials.ts";
 import { loadFixture } from "../../src/fixture.ts";
 import { functionClass, INTENDED_GRANTS } from "../../src/grants.ts";
@@ -496,8 +497,8 @@ it("denies every excluded action in admission and at the writer under either del
       const confirmation = confirmed ? randomUUID() : null;
       if (confirmed) {
         await admin.query(
-          `insert into weft.assistant_confirmations(company_id,id,connection,decided_session,state)
-       select $1,$2,$3,id,'approved' from weft_auth.sessions where token=$4`,
+          `insert into weft.assistant_confirmations(company_id,id,connection,decided_session,state,approved_until)
+       select $1,$2,$3,id,'approved',now()+interval '1 minute' from weft_auth.sessions where token=$4`,
           [company, confirmation, connection, web.credential.session],
         );
         await admin.query(
@@ -526,13 +527,43 @@ it("denies every excluded action in admission and at the writer under either del
         returns jsonb language sql stable set search_path = '' as $$
           select current_setting('fixture.inverse')::jsonb where f.id is not null
         $$`);
+      if (!confirmed) {
+        // Keep the inverse ordinary. Change only the source category, then
+        // only its provenance, so neither refusal can come from the inverse.
+        const call = randomUUID();
+        await admin.query(
+          "select weft.open_person_attempt($1,'mcp',$2,1,'contact',$3,'fixture',60)",
+          [call, note, contact],
+        );
+        await admin.query("select set_config('fixture.inverse',$1,true)", [
+          { action: `${note}@1`, kind: "contact", id: contact, input: {} },
+        ]);
+        const sql = "select weft.prepare_history_undo($1,'contact',$2,$3)";
+        const args = [call, contact, source];
+        await admin.query(`set local role ${role}`);
+        await admin.query(sql, args);
+        await admin.query("reset role");
+        await admin.query(`alter function weft.history_anchor_fact(text,uuid,uuid) rename to original_anchor;
+          create function weft.history_anchor_fact(p_kind text,p_anchor uuid,p_fact uuid) returns weft.audit_facts
+          language plpgsql stable set search_path='' as $$
+          declare src weft.audit_facts:=weft.original_anchor(p_kind,p_anchor,p_fact);
+          begin
+            if current_setting('fixture.source')='action' then src.action_id:='core.contact.merged';
+            else src.confirmation:=gen_random_uuid(); end if;
+            return src;
+          end $$`);
+        for (const category of ["action", "confirmation"]) {
+          await admin.query("select set_config('fixture.source',$1,true)", [category]);
+          await refuse(sql, args, "assistant_excluded");
+        }
+        await admin.query(`drop function weft.history_anchor_fact(text,uuid,uuid);
+          alter function weft.original_anchor(text,uuid,uuid) rename to history_anchor_fact`);
+      }
       for (const row of actions.rows) {
         if (!confirmed && row.assistant === "exposed") continue;
         const id = randomUUID();
         const args = [row.action_id, row.action_version, row.target_kind, contact];
-        const root = confirmed && row.assistant === "confirmable";
-        if (!root)
-          await refuse("select weft.admit_person_action($1,$2,$3,$4)", args, "assistant_excluded");
+        await refuse("select weft.admit_person_action($1,$2,$3,$4)", args, "assistant_excluded");
         await admin.query(
           `insert into weft.action_attempts(company_id,id,actor_kind,actor_name,via,action_id,action_version,target_kind,target_id,state,lease_owner,lease_expires_at,connection,confirmation)
        values ($1,$2,'user',$3,'mcp',$4,$5,$6,$7,'pending','fixture',now()+interval '1 minute',$8,$9)`,
@@ -551,27 +582,6 @@ it("denies every excluded action in admission and at the writer under either del
           [id, contact, source],
           "assistant_excluded",
         );
-        if (root) {
-          if (row.action_id === "core.contact.status_changed_many") {
-            await refuse(
-              "select weft.team_effect($1,$2,$3,$4)",
-              [id, row.action_id, row.target_kind, contact],
-              "assistant_excluded",
-            );
-            await refuse(
-              "select weft.team_effect($1,$2,$3,$4,$5)",
-              [
-                id,
-                row.action_id,
-                row.target_kind,
-                contact,
-                { contacts: [contact], status: randomUUID() },
-              ],
-              "confirmation unavailable",
-            );
-          }
-          continue;
-        }
         await refuse(
           "select weft.team_effect($1,$2,$3,$4,'{}'::jsonb)",
           [id, row.action_id, row.target_kind, contact],
@@ -795,6 +805,12 @@ it("races every pair of assistant, team, sign-in and worker paths at the effect 
     "lockout",
     "password",
     "resetPassword",
+    "request",
+    "decision",
+    "bind",
+    "confirmed",
+    "revoke",
+    "switch",
   ] as const;
   type Path = (typeof paths)[number];
   const { admin, company, web, business, assistant } = f;
@@ -813,6 +829,12 @@ it("races every pair of assistant, team, sign-in and worker paths at the effect 
   // The public team and sign-in APIs each use several transactions. Pause only the
   // lease renewal inside the effect, after admission and before the handler's locks.
   const key = 43210;
+  const policy = db.pool(MIGRATOR_ROLE);
+  const action = "core.contact.status_changed_many";
+  const status = (
+    await admin.query("select id from weft.contact_statuses where type='lost' limit 1")
+  ).rows[0].id;
+  const input = { contacts: [f.contact], status };
   await admin.query(`
     create function public.pause_effect() returns trigger language plpgsql as $$
     begin
@@ -846,6 +868,47 @@ it("races every pair of assistant, team, sign-in and worker paths at the effect 
       // in that pair, otherwise its scan would always find an empty queue.
       const expired =
         pair.includes("write") && pair.includes("reconcile") ? await open(actor, 0) : undefined;
+      const browser = {
+        kind: "user",
+        id: userId,
+        credential: { kind: "web", session: sessionToken },
+      } as const;
+      async function prepare(approve: boolean) {
+        const id = await requestConfirmation(assistant, company, actor, {
+          action,
+          target: f.contact,
+          input,
+        });
+        const review = await reviewConfirmation(business, company, browser, id);
+        if (review.state !== "pending" || !review.nonce) throw new Error("Missing challenge");
+        const decision = {
+          decision: "approved",
+          nonce: review.nonce,
+          digest: review.digest,
+        } as const;
+        if (approve) await reviewConfirmation(business, company, browser, id, decision);
+        return { id, ...decision };
+      }
+      const page = pair.includes("decision") ? await prepare(false) : undefined;
+      const approval = pair.includes("bind") ? await prepare(true) : undefined;
+      const bound = pair.includes("confirmed") ? await prepare(true) : undefined;
+      const confirmedCall = randomUUID(),
+        bindingCall = randomUUID();
+      const bind = (client: pg.ClientBase, id: string) =>
+        client.query("select weft.open_person_attempt($1,'mcp',$2,1,'contact',$3,'fixture',60)", [
+          id,
+          action,
+          f.contact,
+        ]);
+      if (bound)
+        await withCompany(business, company, async (client) => {
+          await proveCredential(client, {
+            kind: "confirmed",
+            session: sessionToken,
+            confirmation: bound.id,
+          });
+          await bind(client, confirmedCall);
+        });
       let login = "";
       if (pair.includes("lockout")) {
         login = await openPasswordSession(db, userId);
@@ -908,16 +971,83 @@ it("races every pair of assistant, team, sign-in and worker paths at the effect 
           }
         }
         // These are the SQL entry points used by the adapter and the worker.
-        const pool = path === "cleanup" || path === "reconcile" ? jobs : assistant;
+        const pool =
+          path === "cleanup" || path === "reconcile"
+            ? jobs
+            : path === "revoke" || path === "switch"
+              ? policy
+              : path === "decision" || path === "bind" || path === "confirmed"
+                ? business
+                : assistant;
         return withCompany(pool, company, async (client) => {
           await client.query("set local lock_timeout='2s'");
-          if (path === "write" || path === "use") await proveCredential(client, actor.credential);
+          if (path === "write" || path === "use" || path === "request")
+            await proveCredential(client, actor.credential);
+          if (path === "decision") await proveCredential(client, browser.credential);
+          if (path === "confirmed" || path === "bind") {
+            const review = path === "confirmed" ? bound : approval;
+            if (!review) throw new Error("Missing approval");
+            await proveCredential(client, {
+              kind: "confirmed",
+              session: sessionToken,
+              confirmation: review.id,
+            });
+          }
           await client.query("select pg_advisory_xact_lock_shared($1)", [key]);
           switch (path) {
+            case "switch":
+              await client.query("select weft.lock_team($1)", [company]);
+              await client.query("update weft.companies set assistants_enabled=false");
+              break;
+            case "revoke":
+              await client.query("select weft.revoke_assistant($1)", [connection]);
+              break;
+            case "request":
+              await client.query("select weft.request_confirmation($1,$2,$3)", [
+                action,
+                f.contact,
+                input,
+              ]);
+              break;
+            case "decision":
+              await client.query("select weft.review_confirmation($1,'approved',$2,$3)", [
+                page?.id,
+                page?.nonce,
+                page?.digest,
+              ]);
+              break;
+            case "bind":
+              await bind(client, bindingCall);
+              break;
+            case "confirmed": {
+              const child = randomUUID();
+              await client.query("select weft.touch_person_attempt($1,60)", [confirmedCall]);
+              await client.query("select weft.contact_set_status_many($1,$2,$3)", [
+                confirmedCall,
+                input.contacts,
+                status,
+              ]);
+              await client.query(
+                "select weft.open_person_attempt($1,'mcp','core.contact.status_changed',1,'contact',$2,'fixture',60,$3)",
+                [child, f.contact, confirmedCall],
+              );
+              await client.query("select weft.contact_set_status($1,$2,$3)", [
+                child,
+                f.contact,
+                status,
+              ]);
+              await client.query("select weft.finish_confirmed_step($1,'fixture',null)", [child]);
+              await client.query("select weft.finish_confirmed_root($1,'fixture',null)", [
+                confirmedCall,
+              ]);
+              break;
+            }
             case "write":
               return effect(client, call);
             case "fail":
               await client.query("select weft.fail_person_call($1,'fixture')", [call]);
+              if (bound)
+                await client.query("select weft.fail_person_call($1,'fixture')", [confirmedCall]);
               break;
             case "reconcile":
               await client.query("select weft.reconcile_expired_attempts()");
@@ -964,7 +1094,11 @@ it("races every pair of assistant, team, sign-in and worker paths at the effect 
       }
       const closesSessions = pair.includes("deactivate") || pair.includes("resetFactor");
       const passwordEvent = pair.includes("password") || pair.includes("resetPassword");
-      const adminEvent = closesSessions || pair.includes("roles");
+      const adminEvent =
+        closesSessions ||
+        pair.includes("roles") ||
+        pair.includes("switch") ||
+        pair.includes("revoke");
       const invalidated = adminEvent || passwordEvent || pair.includes("lockout");
       for (const [i, path] of pair.entries()) {
         const outcome = outcomes[i];
@@ -982,11 +1116,29 @@ it("races every pair of assistant, team, sign-in and worker paths at the effect 
         } else if (outcome?.status === "rejected") {
           const mayLose =
             (path === "write" && (invalidated || pair.includes("fail"))) ||
-            (path === "use" && invalidated);
+            (path === "use" && invalidated) ||
+            (["decision", "request", "bind", "confirmed"].includes(path) && invalidated) ||
+            (path === "confirmed" && pair.includes("fail"));
           if (!mayLose) throw outcome.reason;
           expect(outcome.reason, label).toMatchObject(denied);
         }
       }
+      if (pair.includes("switch"))
+        await admin.query("update weft.companies set assistants_enabled=true");
+      if (bound) {
+        const succeeded = outcomes[pair.indexOf("confirmed")]?.status === "fulfilled";
+        if (!succeeded) await fail(confirmedCall);
+        expect(
+          (
+            await admin.query("select state from weft.assistant_confirmations where id=$1", [
+              bound.id,
+            ])
+          ).rows,
+          label,
+        ).toEqual([{ state: succeeded ? "done" : "failed" }]);
+      }
+      if (approval && outcomes[pair.indexOf("bind")]?.status === "fulfilled")
+        await fail(bindingCall);
       if (expired)
         expect(
           (await admin.query("select outcome from weft.audit_facts where id=$1", [expired])).rows,

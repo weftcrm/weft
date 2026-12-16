@@ -9,7 +9,7 @@ Weft tells you when a teammate assigns you a task. You see it in the bell, and, 
 
 ## What makes a notification
 
-Today there is one kind: **a task is assigned to you**. That happens when a teammate creates a task assigned to you, reassigns a task to you, or undoes a change so that a task is yours again (see the tasks of a contact in [Contacts](/docs/crm/contacts)).
+A task notification means **a task is assigned to you**. That happens when a teammate creates a task assigned to you, reassigns a task to you, or undoes a change so that a task is yours again (see the tasks of a contact in [Contacts](/docs/crm/contacts)).
 
 Weft does not notify you:
 
@@ -25,16 +25,23 @@ Press **G** then **N** to open Notifications. **J** and **K** move between the *
 
 When the bell is empty, **Open agenda** takes you to the day’s activities. If you have turned off **Show in the bell**, the empty list explains why new assignments will not appear there. Choose **Change preferences** to reach that setting, then select **Show in the bell** and **Save choices** to turn it back on.
 
-Each notification shows who assigned the task, its title and the contact, as you can see them now. Weft stores no copy of the task: it reads them again each time you open the bell. A notification shows only while the task exists, is still assigned to you and you can see it. Otherwise, for example if you lost access to its contact or the task went to someone else, it is not in the bell at all and does not count as unread. If you get access back, it is there again, unread.
+Each task notification shows who assigned the task, its title and the contact, as you can see them now. Weft stores no copy of the task: it reads them again each time you open the bell. A notification shows only while the task exists, is still assigned to you and you can see it. Otherwise, for example if you lost access to its contact or the task went to someone else, it is not in the bell at all and does not count as unread. If you get access back, it is there again, unread.
 
 - **Open** goes to the contact and marks the notification as read.
 - **Mark as read** marks one notification; **Mark all as read** marks every one.
 
 Nobody else sees, opens or marks your notifications, the owner included.
 
+## Assistant requests
+
+The bell also supports [requests to review a change](/docs/self-hosting/security).
+Opening one lets you check the details before you decide. A request leaves the bell when you
+decline it, execution starts or it expires. Task email preferences do not apply to these requests.
+This release keeps external assistant access disabled.
+
 ## Email
 
-Email is off until you turn it on. When it is on, Weft queues one email for each notification, in the language you chose, in the same step as the change that caused it. The email says only that a task was assigned to you and links to that notification in Weft: it carries no title, name or other detail. The link shows the notification without marking it read; **Open** marks it and goes to the contact. If you are signed out, Weft asks you to sign in and then takes you back to the notification.
+Email is off until you turn it on. When it is on, Weft queues one email for each task notification, in the language you chose, in the same step as the change that caused it. The email says only that a task was assigned to you and links to that notification in Weft: it carries no title, name or other detail. The link shows the notification without marking it read; **Open** marks it and goes to the contact. If you are signed out, Weft asks you to sign in and then takes you back to the notification.
 
 Just before an email leaves, Weft checks again that the notification is still there, that you can still see the task, that it is still yours, that your account is active and that email is still on. If not, the email is not sent, now or later. When you save your choices, or someone changes your access or the task, and Weft confirms it, no email for that notification starts after that. A change made between that check and the moment Weft starts sending the email waits for that moment, usually a fraction of a second, and then applies: that email had already started, even if Weft was still connecting to the mail server. Nothing waits for the mail server's answer. The check waits at most 2 seconds for each of the four things it locks (8 seconds in all at worst); if other changes hold one of them up longer, that email is not sent, now or later.
 

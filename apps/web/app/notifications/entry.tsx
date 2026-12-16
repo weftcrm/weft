@@ -16,6 +16,11 @@ import { markReadAction, openAction } from "./actions";
 
 /** What a row shows, and the name its actions get from it. */
 function partsOf(entry: NotificationEntry, t: Translate, when: Intl.DateTimeFormat) {
+  if (entry.kind === "assistant_confirmation") {
+    const time = when.format(new Date(entry.createdAt));
+    const text = t("confirm.title");
+    return { text, time, contact: null, name: ` – ${text} – ${time}` };
+  }
   const text = t("notifications.taskAssigned", {
     actor: actorLabel(t, entry, "notifications.someone"),
     title: entry.title,
@@ -88,23 +93,34 @@ export function NotificationItem({
   const named = <span className="shell__hidden">{`${name}${place}`}</span>;
   return (
     <li className={entry.read ? "notification" : "notification notification--unread"}>
-      <Avatar name={entry.actorName} />
+      <Avatar name={entry.kind === "task_assigned" ? entry.actorName : null} />
       <div>
         <p className="notification__meta">
           {entry.read ? null : <span className="notification__new">{t("notifications.new")}</span>}
           <time dateTime={entry.createdAt}>{time}</time>
         </p>
         <p className="notification__text">{text}</p>
-        <p className="notification__contact">{contact}</p>
+        {contact && <p className="notification__contact">{contact}</p>}
         <div className="form form--inline">
-          <form action={openAction}>
-            <input type="hidden" name="id" value={entry.id} />
-            <button className="button button--primary" type="submit" data-row="">
+          {entry.kind === "assistant_confirmation" ? (
+            <a
+              href={`/confirm/${entry.confirmation}`}
+              className="button button--primary"
+              data-row=""
+            >
               {t("notifications.open")}
               {named}
-              <Icon name="arrow-right" size={15} />
-            </button>
-          </form>
+            </a>
+          ) : (
+            <form action={openAction}>
+              <input type="hidden" name="id" value={entry.id} />
+              <button className="button button--primary" type="submit" data-row="">
+                {t("notifications.open")}
+                {named}
+                <Icon name="arrow-right" size={15} />
+              </button>
+            </form>
+          )}
           {!markRead || entry.read ? null : (
             <form action={markReadAction}>
               <input type="hidden" name="id" value={entry.id} />

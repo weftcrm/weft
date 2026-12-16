@@ -111,12 +111,22 @@ it("sends only reviewed values to every checked writer, including ordered and ne
   } as const;
   let withDeal = true;
   const attempts = new Map<string, string>();
+  const stack: string[] = [];
+  const observed = new Set<string>();
   const writes: unknown[][] = [];
   const pool = {
     async query(query: string | pg.QueryConfig, values: unknown[] = []) {
       if (typeof query === "string") {
-        if (query.includes("open_person_attempt"))
-          attempts.set(String(values[0]), `${values[2]}@${values[3]}`);
+        if (query.includes("open_person_attempt")) {
+          const ref = `${values[2]}@${values[3]}`;
+          attempts.set(String(values[0]), ref);
+          if (stack.length && confirmed.some((row) => row.action === stack[0])) {
+            observed.add([stack[0], stack.at(-1), ref].join("/"));
+          }
+          stack.push(ref);
+        }
+        if (query.includes("finish_person_call"))
+          expect(stack.pop()).toBe(attempts.get(String(values[0])));
         return { rows: [{ company, person, held: true, problem: null }] };
       }
       const [call, ...args] = query.values ?? [];
@@ -183,7 +193,11 @@ it("sends only reviewed values to every checked writer, including ordered and ne
   expect(writes.splice(0)).toEqual([
     ["core.order.revised@1", "order_write", a, b, { ...line, category: null, discountBps: 0 }],
   ]);
+  expect(observed).toEqual(
+    new Set(followPaths.map(({ root, parent, child }) => [root, parent, child].join("/"))),
+  );
   for (const edge of followPaths) {
+    expect(ordinary.some((row) => row.action === edge.child)).toBe(true);
     expect(confirmed.some((row) => row.action === edge.root)).toBe(true);
     expect(
       [...ordinary, ...confirmed].find((row) => row.action === edge.parent)?.follows,

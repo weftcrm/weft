@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { executeConfirmation, reviewConfirmation } from "@weft/core";
+import { renderToStaticMarkup } from "react-dom/server";
+import { beforeEach, expect, it, vi } from "vitest";
+import { decideAction } from "../app/confirm/[id]/actions";
+import ReviewPage from "../app/confirm/[id]/page";
+import { NotificationList } from "../app/notifications/entry";
+import { translator } from "../i18n/translate";
+import { resetFakeRequest } from "./fake-request";
+
+vi.mock("next/headers", () => import("./fake-request"));
+vi.mock("../lib/database", () => ({ businessPool: () => ({}) }));
+vi.mock("../lib/company", () => ({ instanceCompanyId: () => "company" }));
+vi.mock("../lib/visitor", () => ({
+  requirePerson: async () => ({}),
+  refuseRestricted: async () => {},
+}));
+vi.mock("../app/contacts/read", () => ({ viewer: async () => ({}) }));
+vi.mock("@weft/core", async (original) => ({
+  ...(await original<typeof import("@weft/core")>()),
+  reviewConfirmation: vi.fn(),
+  executeConfirmation: vi.fn(),
+}));
+
+const id = "00000000-0000-4000-8000-000000000001";
+const page = async () =>
+  renderToStaticMarkup(await ReviewPage({ params: Promise.resolve({ id }) }));
+const review = {
+  state: "pending",
+  label: "Demo",
+  digest: "hash",
+  nonce: "challenge",
+  expires: "2030-01-01T10:00:00Z",
+  view: {
+    target: id,
+    action: "core.contact.status_changed_many",
+    contacts: [{ id, name: "Example", status: { readyKey: "new", label: null } }],
+    destination: { label: null, readyKey: "lost" },
+    timeZone: "UTC",
+  },
+} as const;
+beforeEach(() => {
+  vi.clearAllMocks();
+  resetFakeRequest({ acceptLanguage: "it" });
+});
+
+it("opens from the bell and renders the reviewed change with one decision form", async () => {
+  const html = renderToStaticMarkup(
+    <NotificationList
+      rows={[
+        {
+          id,
+          kind: "assistant_confirmation",
+          confirmation: id,
+          createdAt: review.expires,
+          read: false,
+        },
+      ]}
+      when={new Intl.DateTimeFormat("it")}
+      t={translator("it")}
+    />,
+  );
+  expect(html).toContain(`href="/confirm/${id}"`);
+  vi.mocked(reviewConfirmation).mockResolvedValue({
+    ...review,
+    view: { ...review.view, contacts: [...review.view.contacts] },
+  });
+  const form = await page();
+  expect(form).toContain("Example");
+  expect(form).toContain('value="approved"');
+  expect(form).toContain('value="denied"');
+  expect(form).not.toContain('value="retry"');
+  expect(executeConfirmation).not.toHaveBeenCalled();
+});
+it("offers retry only after approval and explains changed and expired requests", async () => {
+  vi.mocked(reviewConfirmation).mockResolvedValue({
+    ...review,
+    state: "approved",
+    nonce: null,
+    view: { ...review.view, contacts: [...review.view.contacts] },
+  });
+  const html = await page();
+  expect(html).toContain("Riprova");
+  expect(html).not.toContain('name="nonce"');
+  for (const state of ["changed", "expired"] as const) {
+    vi.mocked(reviewConfirmation).mockResolvedValue({ state });
+    const result = await page();
+    expect(result).toContain(state === "changed" ? "cambiata" : "Scaduta");
+    expect(result).not.toContain('name="decision"');
+  }
+});
+it("runs the reserved operation only for a successful approval", async () => {
+  const form = new FormData();
+  form.set("id", id);
+  form.set("decision", "approved");
+  form.set("nonce", "challenge");
+  form.set("digest", "hash");
+  form.set("target", "ignored");
+  vi.mocked(reviewConfirmation)
+    .mockResolvedValueOnce({ state: "changed" })
+    .mockResolvedValueOnce({
+      ...review,
+      state: "approved",
+      nonce: null,
+      view: { ...review.view, contacts: [...review.view.contacts] },
+    });
+  await expect(decideAction(form)).rejects.toThrow("NEXT_REDIRECT");
+  expect(executeConfirmation).not.toHaveBeenCalled();
+  await expect(decideAction(form)).rejects.toThrow("NEXT_REDIRECT");
+  expect(executeConfirmation).toHaveBeenCalledExactlyOnceWith({}, "company", {}, id);
+});

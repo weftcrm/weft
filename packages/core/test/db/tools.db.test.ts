@@ -9,6 +9,7 @@ import {
   changeContactTask,
   createContact,
   createDeal,
+  createPerson,
   installOfficialPlugin,
   listDealStages,
   moveDeal,
@@ -20,11 +21,13 @@ import {
   setContactCustomValue,
   setContactRelation,
   setContactStatus,
+  setPersonRoles,
+  setPersonSites,
   undoHistory,
   VENDITE_ID,
 } from "../../src/index.ts";
 import * as gate from "../../src/plugin-runner/gate.ts";
-import { createTestDatabase, type TestDatabase } from "../../src/testing.ts";
+import { createTestDatabase, openFullSession, type TestDatabase } from "../../src/testing.ts";
 import { confirmed, exclusions, followPaths, ordinary } from "../../src/tools/catalogue.ts";
 
 let db: TestDatabase;
@@ -88,11 +91,7 @@ it("enters the typed effect first in every active reviewed writer and follow", a
     expect(normalized, tool.name).toMatch(
       new RegExp(`,[ ]*${object.replaceAll(", ", ",").replace(/[(){}]/g, "\\$&")}\\)$`),
     );
-    if (tool.sql !== tool.writer) {
-      expect(rows.rows.find((row) => row.proname === tool.sql)?.prosrc).toContain(
-        "return weft.deal_move_enabled(p_call,p_deal,p_stage)",
-      );
-    }
+    expect(tool.sql).toBe(tool.writer);
   }
 });
 
@@ -140,6 +139,35 @@ it("commits an ordered batch and rolls back earlier children on a denied contact
     setContactStatuses(business, company, web, [contact, randomUUID()], open),
   ).rejects.toThrow();
   expect((await read()).map((r) => r.status_id)).toEqual([lost, lost]);
+  expect(await facts()).toHaveLength(3);
+
+  // The salesperson can change their own contact but not the owner's.
+  const user = await createPerson(
+    business,
+    company,
+    web,
+    { name: "Sales", email: "sales@example.test" },
+    async () => "fixture",
+  );
+  const role = (await admin.query("select id from weft.roles where ready_key='sales'")).rows[0].id;
+  await setPersonRoles(business, company, web, user, [role]);
+  await setPersonSites(business, company, web, user, [siteId]);
+  const sales = {
+    kind: "user",
+    id: user,
+    credential: { kind: "web", session: await openFullSession(db, user) },
+  } as const;
+  const own = await createContact(business, company, sales, {
+    name: "Own",
+    kind: "person",
+    siteId,
+  });
+  await expect(
+    setContactStatuses(business, company, sales, [own, contact], lost),
+  ).rejects.toThrow();
+  expect(
+    (await admin.query("select status_id from weft.contacts where id=$1", [own])).rows[0].status_id,
+  ).not.toBe(lost);
   expect(await facts()).toHaveLength(3);
   await expect(
     setContactStatuses(business, company, web, [contact, contact], open),

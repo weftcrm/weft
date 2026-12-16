@@ -30,6 +30,22 @@ Password changes, password resets and authenticator lockout invalidate existing 
 Recovery cannot reactivate them. A read already in progress may complete using its original snapshot.
 The `retain` and `work` processes remove invalid credentials and record revocations.
 
+## Reviewing a delegated write
+
+A request appears in the person's bell. Open it in Weft to check the contacts, document and
+any related changes. Declining runs nothing. Confirming authorizes one operation with the
+displayed inputs. A changed record or line invalidates the review even if the total stays the same.
+
+An invitation lasts 15 minutes. If execution was interrupted after approval, only the same
+signed-in session can retry for up to two minutes, and never beyond the invitation deadline.
+Once Weft reserves the approval for an attempt, it cannot be reused. If that happens just
+before expiry, the write transaction may start after the 15 minutes, but each writer must
+still pass its locked checks before the original attempt deadline (60 seconds from reservation).
+Signing out or losing access stops an outstanding write.
+
+The worker clears the review contents and result 24 hours after completion. Audit history
+keeps the link to the decision. The public edge continues to block the review page in this release.
+
 ## Check a disposable installation
 
 On a disposable PostgreSQL server with local trust authentication, set `DATABASE_URL` to its administrator

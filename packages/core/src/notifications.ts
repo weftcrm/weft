@@ -45,21 +45,28 @@ export const NOTIFICATION_LOCALES = Object.freeze(["en", "it"] as const);
 export type NotificationLocale = (typeof NOTIFICATION_LOCALES)[number];
 
 /** One entry of the bell, as the person may read it now. */
-export interface NotificationEntry {
+interface BellEntry {
   readonly id: string;
-  readonly kind: NotificationKind;
   /** The instant it was made, ISO 8601 in UTC. */
   readonly createdAt: string;
   readonly read: boolean;
-  /** The title of the task. */
-  readonly title: string;
-  readonly contactId: string;
-  /** The contact's name, or null when the person does not read it. */
-  readonly contactName: string | null;
-  /** Who made the change, or null when the person does not read that name. */
-  readonly actorName: string | null;
-  readonly assistantLabel?: string;
 }
+
+export type NotificationEntry = BellEntry &
+  (
+    | { readonly kind: "assistant_confirmation"; readonly confirmation: string }
+    | {
+        readonly kind: NotificationKind;
+        /** The title of the task. */
+        readonly title: string;
+        readonly contactId: string;
+        /** The contact's name, or null when the person does not read it. */
+        readonly contactName: string | null;
+        /** Who made the change, or null when the person does not read that name. */
+        readonly actorName: string | null;
+        readonly assistantLabel?: string;
+      }
+  );
 
 /**
  * What the worker may send for a notification email effect: the address and

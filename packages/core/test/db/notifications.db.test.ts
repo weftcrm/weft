@@ -20,6 +20,7 @@ import { asViewer } from "../../src/contacts.ts";
 import {
   BULK_STATUS_GRANT,
   CATALOG_GRANTS,
+  CONFIRMATION_GRANTS,
   CREDENTIAL_GRANTS,
   DEAL_GRANTS,
   DIRECTORY_GRANT,
@@ -351,6 +352,7 @@ describe("rollout", () => {
         ...CATALOG_GRANTS,
         ...DEAL_GRANTS,
         ...QUOTE_GRANTS,
+        ...CONFIRMATION_GRANTS,
         ...CREDENTIAL_GRANTS,
         ...QUOTE_JOBS_GRANTS,
         ...QUOTE_UPLOAD_GRANTS,
