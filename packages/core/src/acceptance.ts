@@ -19,6 +19,7 @@ export function acceptanceState(
   expectedVersion?: string,
 ) {
   const version = weftVersion();
+  if (!version) throw new Error("Sales acceptance requires a Weft build identifier");
   if (expectedVersion !== undefined && expectedVersion !== version) return Promise.resolve(null);
   return asViewer(pool, company, person, async (client) => {
     const { rows } = await client.query<{ state: AcceptanceState | null }>(

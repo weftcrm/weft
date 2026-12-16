@@ -105,7 +105,10 @@ export async function migrate(
       await client.query("begin");
       try {
         if (migration.name === "0051_acceptance_version") {
-          await client.query("select set_config('weft.build_id', $1, true)", [weftVersion()]);
+          // Fresh installs can run from a source archive before the web build.
+          const version = weftVersion();
+          if (version)
+            await client.query("select set_config('weft.build_id', $1, true)", [version]);
         }
         await client.query(migration.sql);
         await client.query(

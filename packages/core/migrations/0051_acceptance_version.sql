@@ -7,11 +7,15 @@ alter table weft.companies
 do $$
 declare
   prior text := pg_catalog.current_setting('weft.company_id',true);
-  version_id text := pg_catalog.current_setting('weft.build_id');
+  version_id text;
   company uuid;
 begin
   alter table weft.companies no force row level security;
-  for company in select id from weft.companies loop
+  for company in select id from weft.companies where acceptance='11111111' loop
+    version_id := pg_catalog.current_setting('weft.build_id',true);
+    if version_id is null or version_id='' then
+      raise exception 'an existing Sales approval requires a Weft build identifier';
+    end if;
     perform pg_catalog.set_config('weft.company_id',company::text,true);
     -- A completed checklist's last successful change is its approval.
     -- Do not invent a person or date if retention already removed the fact.
@@ -21,7 +25,7 @@ begin
           from weft.audit_facts where company_id=company
             and action_id='core.acceptance.changed' and outcome='succeeded'
           order by occurred_at desc limit 1), '{}'::jsonb)
-      where id=company and acceptance='11111111';
+      where id=company;
   end loop;
   perform pg_catalog.set_config('weft.company_id',coalesce(prior,''),true);
   alter table weft.companies force row level security;
