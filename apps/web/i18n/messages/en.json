@@ -11,6 +11,8 @@
   "acceptance.step.6": "The order matches the quote, the deal is won and Anna is a customer.",
   "acceptance.step.7": "Luca cannot see Anna or the sale. Marco sees the contact, deal, quote, signed sheet and order.",
   "acceptance.step.8": "Marco turns Sales off. The quote and order remain readable and printable. Turning Sales back on restores editing.",
+  "acceptance.unknown": "unknown",
+  "acceptance.unavailable": "Weft cannot identify the running version. Saving is disabled.",
   "acceptance.version": "Running version {version}",
   "acceptance.redo": "To redo. Last approved version: {version}.",
   "acceptance.by": "Approved by {person} on {date} UTC.",

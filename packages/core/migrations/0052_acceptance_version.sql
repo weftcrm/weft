@@ -12,10 +12,8 @@ declare
 begin
   alter table weft.companies no force row level security;
   for company in select id from weft.companies where acceptance='11111111' loop
-    version_id := pg_catalog.current_setting('weft.build_id',true);
-    if version_id is null or version_id='' then
-      raise exception 'an existing Sales approval requires a Weft build identifier';
-    end if;
+    -- Never treat an unidentified legacy approval as approval of a later checkout.
+    version_id := coalesce(nullif(pg_catalog.current_setting('weft.source_version',true),''),'unknown');
     perform pg_catalog.set_config('weft.company_id',company::text,true);
     -- A completed checklist's last successful change is its approval.
     -- Do not invent a person or date if retention already removed the fact.
@@ -48,8 +46,8 @@ begin
   person := weft.require_full_person();
   if not exists (select from weft.user_roles u join weft.roles r on r.id=u.role_id
       where u.user_id=person and r.ready_key='owner') then return null; end if;
-  if p_version is null or p_version !~ '^[A-Za-z0-9_-]{1,128}$' then
-    raise exception 'invalid build identifier';
+  if (p_version is null and p_steps is not null) or p_version !~ '^[0-9a-f]{40}$' then
+    raise exception 'a source commit is required to save the checklist';
   end if;
   select case when acceptance_version is null or acceptance_version=p_version
               then acceptance else '00000000' end, acceptance_approval

@@ -63,11 +63,20 @@ export default async function AcceptancePage({
       }
     >
       <section className="room__section">
-        <form className="form" action={save.bind(null, version)}>
-          <p>{t("acceptance.version", { version: version.slice(0, 10) })}</p>
+        <form className="form" action={version ? save.bind(null, version) : undefined}>
+          <p>
+            {version
+              ? t("acceptance.version", { version: version.slice(0, 10) })
+              : t("acceptance.unavailable")}
+          </p>
           {redo && (
             <p className="form__notice" role="status">
-              {t("acceptance.redo", { version: approval.version.slice(0, 10) })}
+              {t("acceptance.redo", {
+                version:
+                  approval.version === "unknown"
+                    ? t("acceptance.unknown")
+                    : approval.version.slice(0, 10),
+              })}
               {approval.actor && approval.at && (
                 <>
                   {" "}
@@ -79,7 +88,7 @@ export default async function AcceptancePage({
               )}
             </p>
           )}
-          <fieldset className="choices acceptance" key={version + state.steps}>
+          <fieldset className="choices acceptance" disabled={!version} key={version + state.steps}>
             <legend className="field__label">{t("acceptance.company")}</legend>
             {steps.map((step) => (
               <label className="choices__option" key={step}>
@@ -97,7 +106,7 @@ export default async function AcceptancePage({
               {t(complete ? "acceptance.approved" : "acceptance.saved")}
             </p>
           ) : null}
-          <Submit label={t("acceptance.save")} primary />
+          {version && <Submit label={t("acceptance.save")} primary />}
         </form>
       </section>
     </Room>

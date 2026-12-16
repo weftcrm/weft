@@ -15,6 +15,7 @@
 #   WEFT_EDGE_TLS       an email address for Let's Encrypt, or "internal" for
 #                       Caddy's local authority (CI only; required on the
 #                       first run)
+#   WEFT_VERSION        full source commit for an archive without Git metadata
 #   WEFT_HOME           where the settings and the compose files live
 #                       (/opt/weft by default): an absolute path of plain
 #                       characters, owned by root along its whole length, with
@@ -53,6 +54,7 @@ WEFT_HOME_DIR="${WEFT_HOME:-/opt/weft}"
 SITE_INPUT="${WEFT_SITE_ADDRESS:-}"
 TLS_INPUT="${WEFT_EDGE_TLS:-}"
 COMPOSE_EXTRA="${WEFT_COMPOSE_EXTRA:-}"
+SOURCE_VERSION="${WEFT_VERSION:-}"
 # Then none of them, nor any other WEFT_* or POSTGRES_* variable, stays in the
 # environment: Compose would let it override weft.env.
 while IFS= read -r name; do
@@ -166,6 +168,15 @@ done
 docker info >/dev/null 2>&1 || fail "the Docker daemon does not answer"
 docker compose version >/dev/null 2>&1 || fail "the Docker Compose plugin is missing"
 docker buildx version >/dev/null 2>&1 || fail "the Docker Buildx plugin is missing"
+
+# Rebuilding the same checkout must keep its Sales approval. A source
+# archive can pass its commit explicitly, without copying .git into the image.
+if [ -e "$repo/.git" ]; then
+  SOURCE_VERSION="$(git -c safe.directory="$repo" -C "$repo" rev-parse --verify HEAD)" ||
+    fail "could not read the source commit"
+fi
+[[ -z "$SOURCE_VERSION" || "$SOURCE_VERSION" =~ ^[0-9a-f]{40}$ ]] ||
+  fail "WEFT_VERSION must be a full Git commit SHA"
 
 # WEFT_HOME holds root's secrets and the command systemd runs as root: a plain
 # absolute path, and every part of it that exists a real directory (no
@@ -391,7 +402,7 @@ install -d -m 700 "$BUILDX_DIR" "$BUILDKIT_OWNED"
   fi
   say "building $IMAGE"
   buildx build --builder "$BUILDER" --output "type=docker,dest=$archive" --file "$here/Dockerfile" \
-    --label "$IMAGE_LABEL" --tag "$IMAGE" "$repo"
+    --build-arg "WEFT_VERSION=$SOURCE_VERSION" --label "$IMAGE_LABEL" --tag "$IMAGE" "$repo"
   (
     flock --exclusive --timeout 105 9 || fail "could not lock the disk budget"
     timeout --kill-after=5s 120s docker load --input "$archive" >/dev/null

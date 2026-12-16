@@ -6,11 +6,11 @@ import { weftVersion } from "./version.ts";
 
 interface AcceptanceState {
   steps: string;
-  version: string;
+  version: string | null;
   approval: { version: string; actor?: string; name?: string | null; at?: string } | null;
 }
 
-/** Omit steps to read. Reject a stale form before applying its checks to another build. */
+/** Omit steps to read. Reject a stale form before applying its checks to another version. */
 export function acceptanceState(
   pool: pg.Pool,
   company: string,
@@ -19,7 +19,7 @@ export function acceptanceState(
   expectedVersion?: string,
 ) {
   const version = weftVersion();
-  if (!version) throw new Error("Sales acceptance requires a Weft build identifier");
+  if (!version && steps !== undefined) return Promise.resolve(null);
   if (expectedVersion !== undefined && expectedVersion !== version) return Promise.resolve(null);
   return asViewer(pool, company, person, async (client) => {
     const { rows } = await client.query<{ state: AcceptanceState | null }>(

@@ -105,10 +105,10 @@ export async function migrate(
       await client.query("begin");
       try {
         if (migration.name === "0052_acceptance_version") {
-          // Fresh installs can run from a source archive before the web build.
+          // Source archives may have no commit metadata.
           const version = weftVersion();
           if (version)
-            await client.query("select set_config('weft.build_id', $1, true)", [version]);
+            await client.query("select set_config('weft.source_version', $1, true)", [version]);
         }
         await client.query(migration.sql);
         await client.query(

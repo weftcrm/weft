@@ -26,7 +26,9 @@ RUN pnpm install --frozen-lockfile --store-dir /tmp/pnpm-store \
     && mkdir -p /var/lib/weft/files/tmp \
     && chown -R node:node /srv/weft/apps/web/.next /var/lib/weft/files/tmp
 
-ENV NODE_ENV=production WEFT_LISTEN_HOST=0.0.0.0
+ARG WEFT_VERSION
+ENV WEFT_VERSION=${WEFT_VERSION} \
+    NODE_ENV=production WEFT_LISTEN_HOST=0.0.0.0
 USER node
 WORKDIR /srv/weft/apps/web
 EXPOSE 3000

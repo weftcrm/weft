@@ -108,6 +108,7 @@ jobs:
     env:
       # The sealed browser tests only (scripts/run-tests.mjs).
       WEFT_BROWSER_RUNS: sealed
+      WEFT_VERSION: ${{ github.sha }}
     steps:
       # The checkout under test, with its history: the trusted commit is read
       # from it.
@@ -571,6 +572,7 @@ jobs:
           sudo WEFT_HOME="$WEFT_HOME" WEFT_SITE_ADDRESS="$WEFT_SITE_ADDRESS" WEFT_EDGE_TLS="$WEFT_EDGE_TLS" \
             WEFT_COMPOSE_EXTRA="$GITHUB_WORKSPACE/deploy/test-server/compose.ci.yaml" \
             deploy/test-server/install.sh 2>&1 | tee "$RUNNER_TEMP/install.txt"
+          test "$(docker run --rm --network none --entrypoint printenv weft-app:local WEFT_VERSION)" = "$GITHUB_SHA"
           if [ "$OVER_EARLIER" = true ]; then
             sudo kill "$watching" || true
             wait "$watching" || true
@@ -728,6 +730,7 @@ jobs:
           test -f "$slow_lock"
           sudo WEFT_HOME="$WEFT_HOME" WEFT_COMPOSE_EXTRA="$GITHUB_WORKSPACE/deploy/test-server/compose.ci.yaml" \
             deploy/test-server/install.sh | tee "$RUNNER_TEMP/reinstall.txt"
+          test "$(docker run --rm --network none --entrypoint printenv weft-app:local WEFT_VERSION)" = "$GITHUB_SHA"
           wait "$lock_job"
           docker run --rm --network none --entrypoint sh weft-app:local -ec '
             test -f /srv/weft/deploy/test-server/plugin-barrier.sh
