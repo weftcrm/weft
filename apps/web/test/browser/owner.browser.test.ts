@@ -2448,7 +2448,9 @@ test.describe("contacts in a real browser", () => {
       await choices.getByRole("button", { name: "Salva le preferenze" }).click();
       await expect(list).toContainText("La campanella è disattivata");
       await list.getByRole("link", { name: "Modifica preferenze" }).click();
-      await expect(choices.getByRole("heading")).toBeFocused();
+      await expect(
+        choices.getByRole("heading", { name: "Le tue preferenze", exact: true }),
+      ).toBeFocused();
       await choices.getByLabel("Mostra nella campanella").check();
       await choices.getByRole("button", { name: "Salva le preferenze" }).click();
       await expect(list.getByRole("link", { name: "Apri l’agenda" })).toBeVisible();

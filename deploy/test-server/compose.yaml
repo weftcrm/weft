@@ -145,9 +145,19 @@ services:
     volumes:
       # Stored bytes only, the same objects retain deletes (S23).
       - file_objects:/var/lib/weft/files
-    # The work command has no port to check.
+    # The work command has no port to check. As for retain, Compose
+    # waits for the worker process instead of probing the app's port.
     healthcheck:
-      disable: true
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "const c=require('fs').readFileSync('/proc/1/cmdline').toString(); if(!c.includes('src/cli.ts') || !c.includes('work')) process.exit(1)",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 20
     networks: [internal, public]
 
 volumes:
