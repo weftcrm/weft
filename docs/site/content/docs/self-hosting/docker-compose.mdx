@@ -151,7 +151,7 @@ To upgrade from S34 to S35, rerun the installer so it applies
 An old process refuses those grants on its next database connection.
 
 For upgrades from S35 through S42, rerun the installer. It applies the pending
-migrations in order, from `0044_quote_money` through `0050_acceptance`. The S39
+migrations in order, from `0044_quote_money` through `0051_disk_data`. The S39
 to S40 upgrade adds three functions for `weft_business`. Stop any separately
 managed app, `work` and `retain` processes before the upgrade and restart
 them with the new release afterward. Old processes refuse the new grants.

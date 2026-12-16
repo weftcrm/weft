@@ -501,6 +501,62 @@ describe("disk budget of a managed server", () => {
 });
 
 describe("disk budget on a database installed before it", () => {
+  it("preserves an owner-raised cap and the block at that cap across migration 0051", async () => {
+    const before = await createTestDatabase({ migrate: false });
+    const pool = new pg.Pool({ connectionString: before.urlFor(RUNTIME_ROLE), max: 2 });
+    const owners = new pg.Pool({ connectionString: before.urlFor(BUSINESS_ROLE), max: 2 });
+    try {
+      const shipped = await loadShippedMigrations();
+      const migrator = await before.connect(MIGRATOR_ROLE);
+      const upgrade = shipped.findIndex((migration) => migration.name === "0051_disk_data");
+      expect(upgrade).toBeGreaterThan(0);
+      await migrate(migrator, shipped.slice(0, upgrade));
+      const observer = await before.connect("admin");
+      const company = randomUUID();
+      await loadFixture(pool, company);
+      const code = await issueInstallCode(pool, company);
+      const owner = await createOwner(
+        pool,
+        company,
+        { code, name: "Owner", email: "owner@example.test" },
+        fixtureHash,
+      );
+      const actor: PersonActor = {
+        kind: "user",
+        id: owner,
+        session: await openFullSession(before, owner),
+      };
+      await observer.query(
+        "select weft.record_disk_measurement(0, 0, 100, 200, 0, 20000000000, 4000000000)",
+      );
+      expect(await authoriseDiskCap(owners, company, actor, 8 * GB)).toEqual({ ok: true });
+
+      // Removing the image charge should restore sign-in but still block writes.
+      await observer.query(
+        "select weft.record_disk_measurement(1000000000, 0, 3000000000, 5000000000, 0, 20000000000, 4000000000)",
+      );
+      const snapshot =
+        "select cap_bytes, cap_changed_at, cap_reached_at from weft_meta.disk_budget";
+      const original = (await observer.query(snapshot)).rows[0];
+      expect(original.cap_changed_at).toBeInstanceOf(Date);
+      expect(original.cap_reached_at).toBeInstanceOf(Date);
+      await migrate(migrator, shipped);
+      expect((await observer.query(snapshot)).rows[0]).toEqual(original);
+      expect(await readDiskBudget(owners, company, actor)).toMatchObject({
+        capBytes: 8 * GB,
+        status: "full",
+        measurement: { usedBytes: 8 * GB },
+      });
+      await assertDiskAdmits(pool, "sign_in");
+      for (const kind of ["record", "upload"] as const) {
+        await expect(assertDiskAdmits(pool, kind)).rejects.toMatchObject({ status: "full" });
+      }
+    } finally {
+      await Promise.all([pool.end(), owners.end()]);
+      await before.drop();
+    }
+  });
+
   it("gives the owner of a company that existed before migration 0014 the field disk_cap", async () => {
     const before = await createTestDatabase({ migrate: false });
     try {
