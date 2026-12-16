@@ -121,8 +121,18 @@ export async function runOperation(
   } catch (e) {
     if (e instanceof core.ActionFailedError)
       throw new Refused(e.recorded === "unknown" ? "outcome_unknown" : "failed");
-    if (e instanceof core.ActionDeniedError) throw new Refused("denied");
     if (
+      e instanceof core.ActionDeniedError ||
+      e instanceof core.DealDeniedError ||
+      e instanceof core.QuoteDeniedError ||
+      e instanceof core.QuoteSalesOffError
+    )
+      throw new Refused("denied");
+    if (e instanceof core.QuoteTaxError) throw new Refused("tax_required");
+    if (e instanceof core.QuoteNumberTakenError) throw new Refused("number_taken");
+    if (
+      e instanceof core.DealInputError ||
+      e instanceof core.QuoteInputError ||
       e instanceof core.ActivityInputError ||
       e instanceof core.ContactInputError ||
       e instanceof core.ContactStatusInputError ||

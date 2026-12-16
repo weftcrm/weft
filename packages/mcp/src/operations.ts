@@ -16,18 +16,35 @@ const ids = (minItems: number) => ({
   minItems,
   maxItems: 100,
 });
+const quantity = { type: "integer", minimum: 1, maximum: 9999 } as const;
 type Field =
-  typeof uuid | ReturnType<typeof text> | ReturnType<typeof choice> | ReturnType<typeof ids>;
+  | typeof quantity
+  | typeof uuid
+  | ReturnType<typeof text>
+  | ReturnType<typeof choice>
+  | ReturnType<typeof ids>;
 type Fields = Record<string, Field>;
 type Args<F extends Fields> = {
-  [K in keyof F]: F[K] extends { items: unknown }
-    ? string[]
-    : F[K] extends { enum: readonly (infer T)[] }
-      ? T
-      : string;
+  [K in keyof F]: F[K] extends typeof quantity
+    ? number
+    : F[K] extends { items: unknown }
+      ? string[]
+      : F[K] extends { enum: readonly (infer T)[] }
+        ? T
+        : string;
 };
 
-function parse(field: Field, value: unknown): string | string[] {
+function parse(field: Field, value: unknown): string | string[] | number {
+  if ("minimum" in field) {
+    if (
+      typeof value !== "number" ||
+      !Number.isSafeInteger(value) ||
+      value < field.minimum ||
+      value > field.maximum
+    )
+      throw new BadInput();
+    return value;
+  }
   if ("items" in field) {
     if (!Array.isArray(value) || value.length < field.minItems || value.length > field.maxItems)
       throw new BadInput();
@@ -78,7 +95,14 @@ export function operation<R extends Fields, O extends Fields>(
         readOnlyHint,
         destructiveHint:
           !readOnlyHint &&
-          !["contact.create", "contact.note_add", "contact.activity_add"].includes(name),
+          ![
+            "contact.create",
+            "contact.note_add",
+            "contact.activity_add",
+            "deal.create",
+            "quote.create",
+            "quote.line_add",
+          ].includes(name),
         openWorldHint: false,
       },
     },
@@ -132,6 +156,45 @@ export const operations = [
     { confirmation: uuid },
     {},
     (a) => ({ kind: "read", confirmation: a.confirmation }),
+  ),
+  operation(
+    "deal.create",
+    "Create a deal for one contact.",
+    { contact: uuid, title: text(80) },
+    {},
+    (a) => write(async (ctx) => ({ deal: await core.createDeal(...ctx, a.contact, a.title) })),
+  ),
+  operation(
+    "deal.move",
+    "Move a deal to a stage. Winning can also mark the contact as a customer.",
+    { deal: uuid, stage: uuid },
+    {},
+    (a) =>
+      write(async (ctx) => ({ changed: (await core.moveDeal(...ctx, a.deal, a.stage)).changed })),
+  ),
+  operation(
+    "quote.create",
+    "Create a draft quote without a discount. Optionally link a deal for the same contact.",
+    { contact: uuid, title: text(80) },
+    { deal: uuid },
+    (a) =>
+      write(async (ctx) => ({ quote: await core.createQuote(...ctx, a.contact, a.title, a.deal) })),
+  ),
+  operation(
+    "quote.line_add",
+    "Add a line without a discount. For vendite.product supply priceId and tax category. Omit both for vendite.note.",
+    { quote: uuid, kind: text(80), body: text(500), quantity },
+    { priceId: uuid, category: text(32) },
+    (a) =>
+      write(async (ctx) => ({
+        line: await core.addQuoteLine(...ctx, a.quote, {
+          kind: a.kind,
+          body: a.body,
+          quantity: a.quantity,
+          priceId: a.priceId,
+          category: a.category,
+        }),
+      })),
   ),
   operation(
     "contact.create",

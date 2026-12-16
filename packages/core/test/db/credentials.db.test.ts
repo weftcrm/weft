@@ -618,16 +618,20 @@ it("denies every excluded action in admission and at the writer under either del
           "self_change_web_only",
         );
       }
-      await refuse(
-        "select weft.quote_create($1,$2,$3,null,'title',1)",
-        [randomUUID(), randomUUID(), contact],
-        "assistant_excluded",
-      );
-      await refuse(
-        "select weft.quote_line_add($1,$2,$3,'text',null,'text',1,null,1)",
-        [randomUUID(), randomUUID(), randomUUID()],
-        "assistant_excluded",
-      );
+      // Exercise the SQL entry points independently of the MCP schema.
+      // Neither credential may omit the zero or supply a discount.
+      for (const discount of [null, 1, 10000]) {
+        await refuse(
+          "select weft.quote_create($1,$2,$3,null,'title',$4)",
+          [randomUUID(), randomUUID(), contact, discount],
+          "assistant_excluded",
+        );
+        await refuse(
+          "select weft.quote_line_add($1,$2,$3,'vendite.product',$4,'text',1,'standard',$5)",
+          [randomUUID(), randomUUID(), randomUUID(), randomUUID(), discount],
+          "assistant_excluded",
+        );
+      }
       if (!confirmed)
         await admin.query(
           "grant execute on function weft.order_write(uuid,uuid,uuid,jsonb) to weft_assistant",

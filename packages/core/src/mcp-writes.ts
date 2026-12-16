@@ -26,7 +26,17 @@ export {
   ContactInputError,
   createContact,
 } from "./contacts.ts";
+export { createDeal, DealDeniedError, DealInputError, moveDeal } from "./deals.ts";
 export { FileInputError } from "./file-limits.ts";
 export { restoreContactFile } from "./files.ts";
 export { changeContactPhone, HistoryInputError, undoHistory } from "./history.ts";
+export { QuoteSalesOffError } from "./quote-gate.ts";
+export {
+  addQuoteLine,
+  createQuote,
+  QuoteDeniedError,
+  QuoteInputError,
+  QuoteNumberTakenError,
+  QuoteTaxError,
+} from "./quotes.ts";
 export { RecordInputError } from "./record-json.ts";

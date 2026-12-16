@@ -22,6 +22,7 @@ import {
   JOBS_ROLE,
   listDealStages,
   listPrices,
+  printQuote,
   publishContactFields,
   readContactCustomFields,
   readContactStatuses,
@@ -33,6 +34,7 @@ import {
   setPersonSites,
   setPrice,
   VENDITE_ID,
+  venditeUserDisable,
   withCompany,
 } from "@weft/core";
 import { createTestDatabase, openFullSession } from "@weft/core/testing";
@@ -43,20 +45,15 @@ import { session } from "../src/database.ts";
 import { modern } from "../src/protocol.ts";
 import { endpoint } from "../src/server.ts";
 
-// Exercise the shared paths on the wire without registering Sales in the
-// shipped catalogue. Only the two tool descriptors are added by the fixture.
+// Only this fixture offers order.create, to exercise the confirmed follow
+// chain alongside a regular move through the production deal tool.
 vi.mock("../src/operations.ts", async (original) => {
   const mod = await original<typeof import("../src/operations.ts")>();
-  const { moveDeal } = await import("@weft/core");
   const { uuid } = await import("../src/reads.ts");
   return {
     ...mod,
     operations: [
       ...mod.operations,
-      mod.operation("deal.move", "Move", { deal: uuid, stage: uuid }, {}, (a) => ({
-        kind: "write",
-        run: (ctx) => moveDeal(...ctx, a.deal, a.stage),
-      })),
       mod.review("order.create", "Order", { quote: uuid }, (a) => ({
         action: "core.order.created",
         target: a.quote,
@@ -549,11 +546,159 @@ it("shares sliding write limits across connections and never admits a read token
   await plain("contact.status_set", set);
 });
 
-it("moves deals alone and inside an approved order with the real nested customer follow", async () => {
-  vi.spyOn(gate, "targetBarrierStatus").mockResolvedValue("barrier_ready");
+async function enableSales() {
+  const barrier = vi.spyOn(gate, "targetBarrierStatus").mockResolvedValue("barrier_ready");
   for (const plugin of ["com.weft.tax-it", VENDITE_ID])
     await installOfficialPlugin(...web(), plugin);
   await selectRegime(...web(), "it");
+  return barrier;
+}
+
+it("reads the catalogue and drafts without discounts under the connected person", async () => {
+  await enableSales();
+  const product = await createProduct(...web(), "Chair");
+  const variant = await createVariant(...web(), product, "Blue");
+  const list = await createPriceList(...web(), "Retail", "EUR", true);
+  await setPrice(...web(), list, variant, 12200n);
+  const { token } = await fixtureCredential(f.admin, f.company, f.web.id, "read", "key");
+  const read = async (name: string, args: object = {}) =>
+    (await call(name, args, modern, {}, token)).data;
+  expect((await read("catalog.products")).rows).toEqual([{ id: product, name: "Chair" }]);
+  expect((await read("catalog.variants")).rows).toMatchObject([
+    { id: variant, product_id: product },
+  ]);
+  expect((await read("catalog.price_lists")).rows).toMatchObject([
+    { id: list, vat_included: true },
+  ]);
+  const prices = await read("catalog.prices");
+  expect(prices.rows).toMatchObject([
+    { price_list_id: list, variant_id: variant, amount_minor: "12200" },
+  ]);
+  expect((await read("catalog.regimes")).rows).toContainEqual(
+    expect.objectContaining({ regime_id: "it", selected: true }),
+  );
+  expect(
+    (
+      await read("catalog.tax_line", {
+        amountMinor: 12200,
+        vatIncluded: true,
+        category: "standard",
+      })
+    ).rows,
+  ).toEqual([{ code: "ready", net_minor: "10000", vat_minor: "2200", gross_minor: "12200" }]);
+  const draft = { contact: f.contact, title: "Draft" };
+  const { deal } = await plain("deal.create", draft);
+  expect((await read("deal.list", { contact: f.contact })).rows).toMatchObject([{ id: deal }]);
+  const { quote } = await plain("quote.create", { ...draft, deal });
+  const priced = {
+    quote,
+    kind: "vendite.product",
+    priceId: prices.rows[0].id,
+    body: "Chair",
+    quantity: 2,
+    category: "standard",
+  };
+  for (const discount of [{ discountBps: 100 }, { discount: 1 }, { discount_bps: 0 }]) {
+    expect((await call("quote.create", { ...draft, ...discount })).data.error).toMatch(
+      /Invalid arguments/,
+    );
+    expect((await call("quote.line_add", { ...priced, ...discount })).data.error).toMatch(
+      /Invalid arguments/,
+    );
+  }
+  for (const quantity of [0, 1.5, 10000, "1"])
+    expect((await call("quote.line_add", { ...priced, quantity })).data.error).toMatch(
+      /Invalid arguments/,
+    );
+  const { line } = await plain("quote.line_add", priced);
+  await plain("quote.line_add", { quote, kind: "vendite.note", body: "Delivery", quantity: 1 });
+  expect((await f.admin.query("select id,deal_id,discount_bps from weft.quotes")).rows).toEqual([
+    { id: quote, deal_id: deal, discount_bps: 0 },
+  ]);
+  expect(
+    (
+      await f.admin.query(
+        "select id,discount_bps,gross_minor from weft.quote_lines where price_id is not null",
+      )
+    ).rows,
+  ).toEqual([{ id: line, discount_bps: 0, gross_minor: "24400" }]);
+  const discounted = await createQuote(...web(), f.contact, "Web", null, 1000);
+  expect((await call("quote.line_add", { ...priced, quote: discounted })).data.error).toBe(
+    "denied",
+  );
+  expect(
+    (await f.admin.query("select from weft.quote_lines where quote_id=$1", [discounted])).rowCount,
+  ).toBe(0);
+  await addQuoteLine(...web(), discounted, priced);
+  expect(
+    (
+      await f.admin.query("select gross_minor from weft.quote_lines where quote_id=$1", [
+        discounted,
+      ])
+    ).rows,
+  ).toEqual([{ gross_minor: "21960" }]);
+
+  expect((await read("quote.print_page", { quote })).url).toBe(
+    `${issuer}/vendite/quotes/${quote}#prints`,
+  );
+  expect((await read("quote.prints", { quote })).rows).toEqual([]);
+  const root = await mkdtemp(join(tmpdir(), "print-"));
+  try {
+    const print = await printQuote(...web(), quote, "en", root);
+    expect((await read("quote.prints", { quote })).rows).toEqual([
+      {
+        id: print.id,
+        language: "en",
+        template_version: print.templateVersion,
+        byte_size: String(print.byteSize),
+        printed_at: expect.any(String),
+      },
+    ]);
+    await f.admin.query(
+      "delete from weft.role_grants where operation='read' and resource in ('quote','catalog')",
+    );
+    expect((await read("quote.print_page", { quote })).url).toBeUndefined();
+    expect((await read("quote.prints", { quote })).rows).toEqual([]);
+    expect((await read("catalog.prices")).rows).toEqual([]);
+  } finally {
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
+it("keeps Sales readable while the provider or barrier blocks writes", async () => {
+  const barrier = await enableSales();
+  const args = { contact: f.contact, title: "Test" };
+  const { deal } = await plain("deal.create", args);
+  const { quote } = await plain("quote.create", args);
+  const stage = (await call("deal.stages", {})).data.rows.find(
+    (s: { type: string }) => s.type === "lost",
+  ).id;
+  const read = await fixtureCredential(f.admin, f.company, f.web.id, "read");
+  const writes = [
+    ["deal.create", args],
+    ["deal.move", { deal, stage }],
+    ["quote.create", args],
+    ["quote.line_add", { quote, kind: "vendite.note", body: "Text", quantity: 1 }],
+  ] as const;
+  for (const [name, input] of writes)
+    expect((await call(name, input, modern, {}, read.token)).http).toBe(403);
+  const closed = async () => {
+    for (const [name, input] of writes)
+      expect((await call(name, input)).data.error, name).toBe("denied");
+    expect((await call("deal.list", {})).data.rows).toMatchObject([{ id: deal }]);
+    expect((await call("quote.print_page", { quote })).data.url).toBe(
+      `${issuer}/vendite/quotes/${quote}#prints`,
+    );
+  };
+  barrier.mockResolvedValue("barrier_report_stale");
+  await closed();
+  barrier.mockResolvedValue("barrier_ready");
+  expect((await venditeUserDisable(...web())).answer).toBe("disabled");
+  await closed();
+});
+
+it("moves deals alone and inside an approved order with the real nested customer follow", async () => {
+  await enableSales();
   const standalone = await createDeal(...web(), f.contact, "Standalone");
   const stage = (await listDealStages(...web())).find((s) => s.type === "won")?.id;
   await plain("deal.move", { deal: standalone, stage });
@@ -664,6 +809,20 @@ it("keeps a delegated writer inside their assigned site", async () => {
     "denied",
   );
   expect((await edit(bulk, { contacts: [f.contact], status })).data.error).toBe("denied");
+  await enableSales();
+  const args = { contact: f.contact, title: "Other site" };
+  const { deal } = await plain("deal.create", args);
+  const { quote } = await plain("quote.create", args);
+  const stage = (await listDealStages(...web())).find((s) => s.type === "won")?.id;
+  expect((await edit("deal.list", {})).data.rows).toEqual([]);
+  expect((await edit("deal.create", args)).data.error).toBe("denied");
+  expect((await edit("deal.move", { deal, stage })).data.error).toBe("denied");
+  expect((await edit("quote.create", args)).data.error).toBe("denied");
+  expect(
+    (await edit("quote.line_add", { quote, kind: "vendite.note", body: "Text", quantity: 1 })).data
+      .error,
+  ).toBe("denied");
+  expect((await edit("quote.print_page", { quote })).data.url).toBeUndefined();
   expect((await f.admin.query("select id from weft.assistant_confirmations")).rowCount).toBe(0);
 });
 

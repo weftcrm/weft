@@ -354,8 +354,8 @@ export const ordinary = [
     "addQuoteLineAction",
     "addQuoteLine",
     "quote_line_add",
-    "draft, kind, text, quantity, pricing",
-    "Add a line without a discount.",
+    "quote, kind, body, quantity, optional priceId and category",
+    "Add a line without a discount. Priced lines require a draft without a document discount.",
   ),
 ];
 
@@ -553,7 +553,15 @@ export const reads = [
     "Read a record.",
     "record read",
   ),
-  read("deal.list", "Board", "listDeals", "deals_for", "contact", "List deals.", "deal read"),
+  read(
+    "deal.list",
+    "Board",
+    "listDeals",
+    "deals_for",
+    "optional contact",
+    "List deals.",
+    "deal read",
+  ),
   read(
     "deal.stages",
     "Board",
@@ -613,7 +621,7 @@ export const reads = [
     "Price preview",
     "readTaxLine",
     "tax_line",
-    "amount, tax mode, category",
+    "amountMinor, vatIncluded, category",
     "Preview a line amount.",
     "catalog read",
   ),
@@ -630,8 +638,8 @@ export const reads = [
   read(
     "quote.print_page",
     "Quote page",
-    "readQuoteDocument",
-    "quote_document_for",
+    "readTool",
+    "assistant_quote_page",
     "quote",
     "Return the signed-in quote page link. Printing requires a separate form submission.",
     "quote read",
@@ -642,7 +650,7 @@ export const reads = [
     "listQuotePrints",
     "quote_prints_for",
     "quote",
-    "List past prints without PDF data.",
+    "List the 50 newest prints without PDF data.",
     "quote read",
   ),
   read(

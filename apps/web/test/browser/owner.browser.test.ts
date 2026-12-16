@@ -4642,6 +4642,26 @@ test("Giulia drafts a quote for Anna with two chairs while Sales is on", async (
       for await (const chunk of stream) chunks.push(Buffer.from(chunk));
       return Buffer.concat(chunks);
     };
+    await test.step("opening print history requires sign-in and never prints", async () => {
+      const link = new URL(page.url());
+      link.search = "";
+      link.hash = "prints";
+      const visitor = await browser.newPage();
+      try {
+        await visitor.goto(link.href);
+        expect(new URL(visitor.url()).pathname).toBe("/sign-in");
+        await expect(visitor.locator("[data-quote-prints]")).toHaveCount(0);
+      } finally {
+        await visitor.close();
+      }
+      const download = await context.request.get("/vendite/quotes/print");
+      expect(download.status()).toBe(405);
+      expect(download.headers().allow).toBe("POST");
+      await page.goto(link.href);
+      await page.reload();
+      await expect(page.locator("[data-quote-prints]")).toBeVisible();
+      await expect(page.locator("[data-quote-print]")).toHaveCount(0);
+    });
     await test.step("quote-print", async () => {
       const prints = page.locator("[data-quote-prints]");
       await expect(prints).toContainText("Non ancora stampato.");
