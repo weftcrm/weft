@@ -915,6 +915,7 @@
   "confirm.bound": "Operazione in corso. Ricarica per vedere il risultato.",
   "confirm.approved": "Hai già confermato questa operazione. Riprova prima della scadenza.",
   "confirm.unavailable": "Richiesta non disponibile.",
+  "notifications.reuse": "Abbiamo scollegato un assistente perché il codice di autorizzazione o il token di rinnovo è stato usato due volte.",
   "notifications.taskAssigned": "{actor} ti ha assegnato un compito: {title}",
   "notifications.someone": "Qualcuno",
   "notifications.onContact": "Contatto: {contact}",

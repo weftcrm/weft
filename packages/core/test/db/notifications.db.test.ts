@@ -24,6 +24,7 @@ import {
   CREDENTIAL_GRANTS,
   DEAL_GRANTS,
   DIRECTORY_GRANT,
+  OAUTH_BACKCHANNEL,
   PLUGIN_GRANTS,
   PUSH_JOBS_GRANTS,
   QUOTE_GRANTS,
@@ -356,6 +357,7 @@ describe("rollout", () => {
         ...CONFIRMATION_GRANTS,
         ...CREDENTIAL_GRANTS,
         ...QUOTE_JOBS_GRANTS,
+        ...OAUTH_BACKCHANNEL,
         ...PUSH_JOBS_GRANTS,
         ...QUOTE_UPLOAD_GRANTS,
       ];

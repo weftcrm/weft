@@ -283,6 +283,8 @@ async function main(): Promise<void> {
       "/mcp/",
       "/oauth/authorize",
       "/oauth/token",
+      "/oauth/register",
+      "/oauth/revoke",
       "/.well-known/oauth-authorization-server",
       "/.well-known/oauth-protected-resource/mcp",
       "/confirm/request",
@@ -574,6 +576,10 @@ async function main(): Promise<void> {
     check(
       access.every((line) => !line.includes('"headers"')),
       "no access line of the edge holds request or response headers",
+    );
+    check(
+      access.every((line) => !line.includes('"uri"')),
+      "no access line of the edge holds a request URI",
     );
     ok("the edge logs its requests without their headers");
   } finally {
