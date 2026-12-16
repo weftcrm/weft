@@ -835,9 +835,9 @@ The 2026-12-09 session proof still applies to a browser session on `weft_busines
 
 ## S44 assistant tool catalogue
 
-**2026-12-16.** Each core action version is classified once, as exposed, confirmable or excluded, in [0054_tool_catalogue.sql](../packages/core/migrations/0054_tool_catalogue.sql). [catalogue.ts](../packages/core/src/tools/catalogue.ts) describes those classes. No transport or dispatcher reads that module.
+**2026-12-16.** Each core action version is classified once, as exposed, confirmable or excluded. [0053_credentials.sql](../packages/core/migrations/0053_credentials.sql) adds the class column, the excluded default, and the exposed and confirmable lists. [0054_tool_catalogue.sql](../packages/core/migrations/0054_tool_catalogue.sql) inserts `core.contact.status_changed_many` as confirmable and moves `core.contact.file_removed` to excluded. [catalogue.ts](../packages/core/src/tools/catalogue.ts) describes those classes. No transport or dispatcher reads that module.
 
-Follow paths live in `weft_meta.assistant_follows`. A path names a reviewed root, a parent and a child action version. Membership is necessary for that child to occur under the root. It grants no permission.
+Follow paths live in `weft_meta.assistant_follows`. A path names a reviewed root, a parent and a child action version. Nothing in the database or the runtime reads those paths yet, so membership is not yet enforced. It grants no permission.
 
 A confirmed effect is refused. `weft.team_effect` raises `confirmation unavailable` when the attempt carries a confirmation. No confirmation can run until an executor binds and checks that exact step. An empty argument object still requires a checked step. SQL `NULL` means the writer has no argument contract.
 
