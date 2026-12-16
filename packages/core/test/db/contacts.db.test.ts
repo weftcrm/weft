@@ -1162,7 +1162,7 @@ describe("contacts after a change of sites", () => {
 describe("contacts at the disk cap", () => {
   it("refuse a new contact and a new note once the cap is reached, before anything runs, while every read goes on", async () => {
     await admin.query(
-      "select weft.record_disk_measurement($1, 0, 0, 0, 0, $2, $3)",
+      "select weft.record_disk_measurement(0, 0, $1, 0, 0, $2, $3)",
       [6_000_000_000, 20_000_000_000, 4_000_000_000],
     );
     const before = await factCount(people.giulia);

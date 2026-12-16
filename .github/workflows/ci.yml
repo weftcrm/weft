@@ -577,11 +577,11 @@ jobs:
             # It upgraded the S23 install: its retain, the one process that
             # connects as weft_jobs without mail, stopped before the
             # migrations, and runs again, a new container of this image, after
-            # migration 0028, and the later grants through 0051 (versioned acceptance).
+            # migration 0028, and the later grants through 0052 (versioned acceptance).
             grep -q "stopped retain, which connects as weft_jobs, before the migrations" "$RUNNER_TEMP/install.txt"
             compose() { sudo docker compose --project-name weft --env-file "$WEFT_HOME/weft.env" -f "$WEFT_HOME/compose.yaml" "$@"; }
             test "$(compose exec -T db psql -U postgres -d weft -v ON_ERROR_STOP=1 -Atqc \
-              'select max(version) from weft_meta.schema_migrations')" = 51
+              'select max(version) from weft_meta.schema_migrations')" = 52
             now="$(compose ps --quiet --status running retain)"
             test -n "$now"
             test "$now" != "$(cat "$RUNNER_TEMP/s23-retain.txt")"
@@ -702,6 +702,11 @@ jobs:
           measured="$(measure)"
           read -r layer_images _ <<<"$measured"
           test "$layer_images" -ge "$((stale_images + 16777216))"
+          docker exec --user root weft-app-1 sh -ec 'head -c 16777216 /dev/urandom >"$WEFT_FILE_ROOT/tmp/disk-fixture"'
+          measure >/dev/null
+          sudo docker exec weft-db-1 psql -U postgres -d weft -v ON_ERROR_STOP=1 -Atqc \
+            'select used_bytes = database_bytes + files_bytes and files_bytes < 16777216 from weft_meta.disk_budget' | grep -qx t
+          docker exec --user root weft-app-1 sh -ec 'rm "$WEFT_FILE_ROOT/tmp/disk-fixture"'
           docker exec --user root weft-app-1 rm /layer-fixture
           builder=buildx_buildkit_weft-test-server0
           old_builder_image="$(docker commit "$builder" weft-buildkit-control:old)"
@@ -761,7 +766,7 @@ jobs:
           awk '/^#[0-9]+ .*RUN printf other-project-cache/ {step=$1}
                $1 == step && $2 == "CACHED" {hit=1}
                END {exit !hit}' "$fixture/rebuild.txt"
-      - name: The disk measurement charges Weft's images and container layers only
+      - name: Image diagnostics exclude other projects and only data counts toward the cap
         run: |
           set -euo pipefail
           measure() {

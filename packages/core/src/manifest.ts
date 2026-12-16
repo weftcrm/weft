@@ -265,7 +265,12 @@ export const MIGRATIONS: readonly MigrationEntry[] = Object.freeze([
   },
   {
     version: 51,
-    name: "0051_acceptance_version",
+    name: "0051_disk_data",
+    checksum: "80923976cad6e4a035f5db3bd716e9380147fa18729ee231345713303b56794a",
+  },
+  {
+    version: 52,
+    name: "0052_acceptance_version",
     checksum: "855e2734243666d20496dafa62dab9e11dc05af393f15ca6eb918ccc34cf85f2",
   },
 ]);

@@ -1534,7 +1534,7 @@ it("tags an existing approval with the migration build and retains its actor and
   try {
     const owner = await legacy.connect(MIGRATOR_ROLE);
     const shipped = await loadShippedMigrations();
-    await migrate(owner, shipped, 50);
+    await migrate(owner, shipped, 51);
     const runtime = legacy.pool(RUNTIME_ROLE);
     const business = legacy.pool(BUSINESS_ROLE);
     await withCompany(runtime, COMPANY, (client) =>

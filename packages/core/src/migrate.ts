@@ -104,7 +104,7 @@ export async function migrate(
     for (const migration of migrations.slice(recorded.rows.length, through)) {
       await client.query("begin");
       try {
-        if (migration.name === "0051_acceptance_version") {
+        if (migration.name === "0052_acceptance_version") {
           // Fresh installs can run from a source archive before the web build.
           const version = weftVersion();
           if (version)

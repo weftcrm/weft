@@ -145,7 +145,7 @@ Until a person signs in, Weft opens only the home page, `/sign-in`, `/forgot-pas
 
 ## Disk space
 
-Every Weft database holds a disk cap, 5 GB on a new instance, which Weft applies to every change once the server measures what Weft uses: at the cap, new records and uploads are refused, while reading and signing in go on, and the refusal holds until the owner raises the cap, in Settings. On a database the install script did not set up, nothing is refused until the server measures; once it has, or on one the install script set up, a measurement older than 15 minutes refuses new records and uploads. The install with Docker Compose measures every 5 minutes: see [Disk space](/docs/self-hosting/docker-compose#disk-space).
+The database and stored files count toward a 5 GB default cap. At the cap Weft refuses new records and uploads. Writes resume when a fresh measurement falls below the cap or the owner raises it above usage in Settings. On a database the install script did not set up, nothing is refused until the server measures; once it has, or on one the install script set up, a measurement older than 15 minutes refuses new records and uploads. The install with Docker Compose measures every 5 minutes: see [Disk space](/docs/self-hosting/docker-compose#disk-space).
 
 ## Behind the edge proxy
 
@@ -270,7 +270,7 @@ process refuses those grants on its next database connection.
 
 For each upgrade from S35 through S42, stop the app, `work` and `retain`
 before running `pnpm db:migrate`. This applies pending migrations in order,
-from `0044_quote_money` through `0051_acceptance_version`. For S39 to S40, `0048_orders`
+from `0044_quote_money` through `0052_acceptance_version`. For S39 to S40, `0048_orders`
 grants three new functions to `weft_business`. Old processes refuse those
 grants on their next connection. Start the new processes after migration.
 

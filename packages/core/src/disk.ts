@@ -1,18 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The disk budget of an installed instance (slice S13, migration 0014).
 //
-// The server measures what the instance uses on its disk (the images, the
-// build cache, the database, the files and the logs) and writes it into the
-// database (deploy/test-server/weft-disk.sh); the app never measures. From the
+// Since migration 0051 only the database and stored files count. The server
+// also reports images, build cache and logs for diagnostics in Settings.
+// deploy/test-server/weft-disk.sh records the sample. From the
 // latest measurement the database decides where the instance stands:
 //
 //   ok              below the alert threshold
 //   alert           at or above the alert threshold (WEFT_DISK_ALERT_BYTES of
 //                   the server, 4 GB unless set: a proposal for the owner)
-//   full            at or above the cap (5 GB when installed), or once it was:
-//                   new records and uploads are refused; reads and sign-in go
-//                   on. The refusal is held until the owner authorises a
-//                   larger cap: a later, smaller measurement does not end it.
+//   full            at or above the cap (5 GB when installed). New records
+//                   and uploads resume below the cap. Reads and sign-in go on.
 //   beyond_reserve  at or above the cap plus the reserved margin (250 MB):
 //                   nothing that grows is accepted, sign-in included
 //   stale           the latest measurement is older than 15 minutes, or a
