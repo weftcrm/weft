@@ -316,3 +316,21 @@ The fixture opens separate pools for the `weft_runtime`, `weft_business` and `we
 [confirmation-delivery.db.test.ts](../packages/core/test/db/confirmation-delivery.db.test.ts) is in the database class. It checks a link-only confirmation email, a push posted once to a pinned public address, a limit of five devices, a sixth refusal, a full queue of 1,000 that still keeps the bell and the email, one retry, no redirect, and `work --once` with an empty `WEFT_SMTP_PASSWORD`, which fails the mail effect and still leaves the bell and the push.
 
 [push.test.ts](../packages/core/test/push.test.ts) is a core unit file. It accepts only `https` endpoints on `web.push.apple.com`, `fcm.googleapis.com` and `updates.push.services.mozilla.com`, refuses other hosts, ports, users and fragments, refuses special-purpose addresses, and refuses a VAPID private key that does not match the public key without printing either.
+
+## OAuth grants
+
+[oauth.test.ts](../packages/core/test/oauth.test.ts) is a unit file, so `pnpm --filter @weft/core test` runs it with the unit class. CI runs that class from `pnpm test` in **Lint, typecheck, unit tests, licences**. To run that file alone:
+
+```sh
+pnpm --filter @weft/core exec vitest run test/oauth.test.ts
+```
+
+It publishes one issuer, S256 and public clients without a database. It accepts only canonical callbacks and varies only a loopback port. It refuses bad forms, oversize bodies, client secrets and untrusted addresses before the pool. It caps requests per route and per address, releases an aborted stream, and expects both Caddy log filters to delete `request>uri`.
+
+[oauth.db.test.ts](../packages/core/test/db/oauth.db.test.ts) is in the database class, so `pnpm test:db` runs it on PostgreSQL 19 and 18. To run that file alone:
+
+```sh
+PG_MAJOR=19 DATABASE_URL=postgres://postgres@localhost:5432/weft_test pnpm --filter @weft/core exec vitest run test/db/oauth.db.test.ts
+```
+
+The fixture registers through `weft_runtime`. Only its administrator connection inserts the pending grant. The file checks bindings before activation, one revocation and one `assistant_reuse` bell when a still-valid code or a spent refresh token is reused with a matching proof, and no disconnect when an expired code is replayed or the proof does not match. It keeps one immutable grant through cookie expiry and removes stale pending connections. It checks client, resource and scope on spent tokens, that refresh is not use, that a narrower read token is refused at the writer, and that unknown and other-client revocations are ignored. It checks credential version, second-factor generation and enrolment on redemption, an end after 30 idle days or 90 days, one winner behind the team lock, and registration budgets of 10 from one source in a rolling hour, 60 in that hour and 300 clients, including release of a stale slot. `weft_runtime` can execute only `oauth_redeem`, `oauth_register`, `oauth_revoke` and `oauth_rotate`. The runtime, assistant and business logins cannot read `weft.oauth_grants`.
