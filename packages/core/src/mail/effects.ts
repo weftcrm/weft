@@ -11,11 +11,13 @@
 // one whose answer was lost throws, and the delivery marks it unknown, never to
 // be sent again.
 //
-// Three mails exist: the reset link (S08), the notice of a lock (S09) and a
-// notification (S24). All go through the same allow-list, here and again in
+// Mail includes the reset link (S08), the notice of a lock (S09), task notifications
+// (S24) and confirmation requests. All use the same allow-list, here and again in
 // the driver. A notification email carries only the link back to the app.
 //
-// The payload of a notification email holds no address, no id and no record
+// Confirmation requests use weft.confirmation_mail_target to check the claim,
+// recipient and pending review independently of the settings for tasks.
+// The payload of a task notification email holds no address, no id and no record
 // value: only its kind. The adapter asks the database, through
 // weft.notification_mail_target (the jobs role only), for the address, the
 // language and the notification of that effect, at the moment it prepares the
@@ -156,6 +158,27 @@ export function mailOfEffect(payload: unknown, links: ResetLinkKey): OutgoingMai
   return passwordResetMail(reset.to, reset.locale, resetLink(reset.link, token));
 }
 
+async function confirmationMailOf(
+  gate: EffectGate,
+  source: NotificationMailSource | undefined,
+): Promise<OutgoingMail | undefined> {
+  const app = readAppOrigin(source?.appUrl);
+  if (!("origin" in app)) return;
+  const [target] = await gate.ask<{ address: string; locale: string; confirmation: string }>(
+    "select * from weft.confirmation_mail_target($1,$2,$3)",
+  );
+  if (!target || !NOTIFICATION_ID.test(target.confirmation)) return;
+  const subject =
+    target.locale === "it"
+      ? "C’è una richiesta dal tuo assistente"
+      : "There is a request from your assistant";
+  return {
+    to: target.address,
+    subject,
+    text: `${subject}\n\n${app.origin}/confirm/${target.confirmation}`,
+  };
+}
+
 /** What a notification email needs besides its payload. */
 export interface NotificationMailSource {
   /** The app's address (WEFT_BASE_URL), for the link. */
@@ -198,9 +221,18 @@ export function mailAdapter(
 ): (effect: ClaimedEffect, window: EffectWindow, gate: EffectGate) => Promise<EffectPlan> {
   return async (effect, _window, gate) => {
     const notification = isNotificationPayload(effect.payload);
-    const mail = notification
-      ? await notificationMailOf(gate, notifications)
-      : mailOfEffect(effect.payload, links);
+    const payload = effect.payload;
+    const confirmation =
+      typeof payload === "object" &&
+      payload !== null &&
+      Object.keys(payload).length === 2 &&
+      own(payload, "kind") === "mail" &&
+      own(payload, "template") === "assistant_confirmation";
+    const mail = confirmation
+      ? await confirmationMailOf(gate, notifications)
+      : notification
+        ? await notificationMailOf(gate, notifications)
+        : mailOfEffect(effect.payload, links);
     // Nothing Weft knows how to write, or an address the allow-list refuses:
     // nothing will leave. The driver checks the allow-list again when it sends.
     if (mail === undefined || !isAllowedRecipient(settings.allowList, mail.to)) {

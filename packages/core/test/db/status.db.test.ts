@@ -32,8 +32,8 @@ describe("database status", () => {
       upToDate: true,
     });
     expect(status.rowLevelSecurity).toEqual({
-      tables: 81,
-      protectedTables: 81,
+      tables: 83,
+      protectedTables: 83,
       roleCanBypass: false,
       active: true,
     });

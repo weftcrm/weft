@@ -24,6 +24,7 @@ import { Submit } from "../../ui/submit";
 import { viewer } from "../contacts/read";
 import { markAllReadAction, savePreferencesAction } from "./actions";
 import { NotificationList } from "./entry";
+import { PushSettings } from "./push-settings";
 import { readNotificationsFor } from "./read";
 
 export const dynamic = "force-dynamic";
@@ -172,6 +173,13 @@ export default async function NotificationsPage({
                 <Submit primary label={t("notifications.save")} />
               </form>
             ))}
+            {view.devices && process.env.WEFT_VAPID_PUBLIC_KEY && (
+              <PushSettings
+                devices={view.devices}
+                publicKey={process.env.WEFT_VAPID_PUBLIC_KEY}
+                locale={locale}
+              />
+            )}
           </section>
         </div>
       )}

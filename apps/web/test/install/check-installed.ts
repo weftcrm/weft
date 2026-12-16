@@ -531,6 +531,20 @@ async function main(): Promise<void> {
     );
     ok("file retention deletes a removed file that had an expired link, without mail");
 
+    check(
+      compose("ps", "--status", "running", "--services").split("\n").includes("work"),
+      "the push worker runs without SMTP",
+    );
+    check(
+      need("WEFT_VAPID_PUBLIC_KEY").length === 87 && need("WEFT_VAPID_PRIVATE_KEY").length === 43,
+      "the installer created both VAPID keys",
+    );
+    for (const asset of ["/manifest.webmanifest", "/push.js"]) {
+      const response = await fetch(BASE + asset, { redirect: "manual" });
+      check(response.status === 200, "the push assets load before sign-in");
+    }
+    ok("push assets and worker are available with mail off");
+
     // 4. The logs. Requests the client leaves before the answer is complete
     // make the edge log a warning with the request it sent to the app, which
     // carries the edge's secret: the edge's log filter must drop it.
@@ -539,7 +553,7 @@ async function main(): Promise<void> {
       await response.body?.cancel();
     }
     const secrets = Object.entries(env)
-      .filter(([key]) => /_(PASSWORD|SECRET)$/.test(key))
+      .filter(([key]) => /_(PASSWORD|SECRET|PRIVATE_KEY)$/.test(key))
       .map(([, value]) => value);
     check(
       secrets.length >= 7 && secrets.every((value) => value.length >= 32),

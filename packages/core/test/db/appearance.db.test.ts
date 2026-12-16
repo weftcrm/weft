@@ -20,6 +20,7 @@ import {
   DEAL_GRANTS,
   DIRECTORY_GRANT,
   PLUGIN_GRANTS,
+  PUSH_JOBS_GRANTS,
   QUOTE_GRANTS,
   QUOTE_JOBS_GRANTS,
   QUOTE_UPLOAD_GRANTS,
@@ -240,6 +241,7 @@ describe("rollout", () => {
               !CONFIRMATION_GRANTS.some((entry) => entry === grant) &&
               !CREDENTIAL_GRANTS.some((entry) => entry === grant) &&
               !QUOTE_JOBS_GRANTS.includes(grant) &&
+              !PUSH_JOBS_GRANTS.includes(grant) &&
               !QUOTE_UPLOAD_GRANTS.includes(grant) &&
               grant !== BULK_STATUS_GRANT &&
               grant !== DIRECTORY_GRANT,

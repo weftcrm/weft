@@ -39,7 +39,13 @@ Opening one lets you check the details before you decide. A request leaves the b
 decline it, execution starts or it expires. Task email preferences do not apply to these requests.
 This release keeps external assistant access disabled.
 
-## Email
+If the installation sends mail and allows your address, you also get a short notice and a link. To review a request, sign in to Weft. Opening the link never approves it. The public edge still blocks confirmation pages in this release.
+
+For push, open **Notifications**, find **Assistant requests** under **Your choices**, name the device and choose **Enable on this device**. On iPhone, add Weft to the Home Screen first and open it from there. Edge on Windows is unsupported. You can list and remove up to five devices. Signing out removes that session’s device. A password change, password reset or account deactivation removes all of them.
+
+A push contains a generic title and the request ID. It has no approval buttons. If delivery fails or the queue of 1,000 deliveries fills up, the bell and email still work independently.
+
+## Task email
 
 Email is off until you turn it on. When it is on, Weft queues one email for each task notification, in the language you chose, in the same step as the change that caused it. The email says only that a task was assigned to you and links to that notification in Weft: it carries no title, name or other detail. The link shows the notification without marking it read; **Open** marks it and goes to the contact. If you are signed out, Weft asks you to sign in and then takes you back to the notification.
 

@@ -692,7 +692,7 @@ export const exclusions = [
   exclude(
     "Administration, appearance, disk limits, assistant policy, audit searches, language, notifications and preferences stay in Weft.",
     "acceptance.changed audit.actor_searched company_theme.changed disk.cap_authorised",
-    "applyThemeAction authoriseDiskCapAction settings/audit setLocale decideAction openAction markReadAction markAllReadAction savePreferencesAction",
+    "applyThemeAction authoriseDiskCapAction settings/audit setLocale decideAction openAction markReadAction markAllReadAction savePreferencesAction enablePushAction removePushAction",
   ),
   exclude(
     "Manage plugins and their bindings in Settings. Plugin writes and individual record requests are outside this catalogue.",

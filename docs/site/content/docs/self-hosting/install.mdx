@@ -13,7 +13,7 @@ Weft has no packaged release yet. This page describes what a server needs to run
 - **PostgreSQL 19 or 18.** Weft's database and browser tests run on both.
 - **A superuser connection** to that server, for each run of `pnpm db:provision`: on the first install and on every upgrade. The app never holds it.
 
-The `work` command, which sends mail, also needs an SMTP server (see [The work command](#the-work-command)). The app, the setup of the first owner, and the `retain` command run without one. `retain` deletes stored files whose retention ended. It publishes an upload whose saved bytes match the recorded size when the contact has fewer than 10 published files, abandons that upload when the contact already has 10 even if the bytes match, and abandons one that has waited an hour without those bytes.
+To send mail, the `work` command needs an SMTP server (see [The work command](#the-work-command)). The app, the setup of the first owner, and the `retain` command run without one. `retain` deletes stored files whose retention ended. It publishes an upload whose saved bytes match the recorded size when the contact has fewer than 10 published files, abandons that upload when the contact already has 10 even if the bytes match, and abandons one that has waited an hour without those bytes.
 
 ## Database roles
 
@@ -176,7 +176,9 @@ Each pass runs at most one job that is due, then sends at most 20 pending mails.
 - Without options, `work` repeats its pass until it is stopped (SIGINT or SIGTERM). A temporary database error does not stop it: it tries again after a pause.
 - With `--once`, it runs a single pass and exits. An error ends it.
 
-`work` refuses to start when a mail setting is missing or malformed: it names the setting and never prints its value.
+Set `WEFT_SMTP_PASSWORD` to an empty string to run without mail. With mail enabled, `work` checks the settings at startup and reports only the name of an invalid setting.
+
+For push, generate a VAPID pair once at installation. Give `WEFT_VAPID_PUBLIC_KEY` to the app and `work`, and `WEFT_VAPID_PRIVATE_KEY` only to `work`. Use the HTTPS site origin for `WEFT_BASE_URL`. The Compose installer does this automatically.
 
 When sending fails before Weft started to hand over the message itself, the mail is marked as not sent. When the answer is lost after Weft started to hand over the message, Weft cannot know whether the server accepted it: it marks that mail as unknown and never sends it again. The mail may or may not have arrived.
 

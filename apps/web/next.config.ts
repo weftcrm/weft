@@ -11,10 +11,21 @@ const nextConfig: NextConfig = {
   // a reset link is in the fragment, which no browser puts in a Referer; this
   // keeps even the path of these pages to themselves.
   async headers() {
-    return ["/reset-password", "/forgot-password"].map((source) => ({
-      source,
-      headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
-    }));
+    return ["/reset-password", "/forgot-password"]
+      .map((source) => ({
+        source,
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      }))
+      .concat([
+        {
+          source: "/confirm/:path*",
+          headers: [
+            { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
+            { key: "X-Frame-Options", value: "DENY" },
+            { key: "Referrer-Policy", value: "no-referrer" },
+          ],
+        },
+      ]);
   },
 };
 

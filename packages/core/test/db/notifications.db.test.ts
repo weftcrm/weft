@@ -25,6 +25,7 @@ import {
   DEAL_GRANTS,
   DIRECTORY_GRANT,
   PLUGIN_GRANTS,
+  PUSH_JOBS_GRANTS,
   QUOTE_GRANTS,
   QUOTE_JOBS_GRANTS,
   QUOTE_UPLOAD_GRANTS,
@@ -355,6 +356,7 @@ describe("rollout", () => {
         ...CONFIRMATION_GRANTS,
         ...CREDENTIAL_GRANTS,
         ...QUOTE_JOBS_GRANTS,
+        ...PUSH_JOBS_GRANTS,
         ...QUOTE_UPLOAD_GRANTS,
       ];
       expect(held, role).toEqual(

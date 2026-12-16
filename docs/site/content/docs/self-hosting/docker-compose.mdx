@@ -5,7 +5,7 @@ description: The install script for one Linux server with Docker Compose (Postgr
 
 # Install with Docker Compose
 
-Weft's repository holds an install for one Linux server with Docker Compose, in `deploy/test-server/`. It runs PostgreSQL 19, the Weft app, the Caddy edge proxy in front of it, and the `retain` command, and, once mail is set up, the `work` command. It is meant for a test server: it loads the example company "Bottega Esempio". Weft's CI installs it on a fresh Linux machine in every pull request.
+Weft's repository holds an install for one Linux server with Docker Compose, in `deploy/test-server/`. It runs PostgreSQL 19, the Weft app, the Caddy edge proxy in front of it, and the `retain` and `work` commands. It is meant for a test server: it loads the example company "Bottega Esempio". Weft's CI installs it on a fresh Linux machine in every pull request.
 
 To install from the source instead, see [Install Weft](/docs/self-hosting/install).
 
@@ -57,7 +57,9 @@ The owner uses it on the setup page (see [Sign in](/docs/accounts/sign-in)).
 
 ## Mail
 
-Add the mail settings to `/opt/weft/weft.env`: `WEFT_SMTP_HOST`, `WEFT_SMTP_PORT`, `WEFT_SMTP_USER`, `WEFT_SMTP_PASSWORD`, `WEFT_SMTP_FROM` and `WEFT_MAIL_ALLOWLIST` (see [The work command](/docs/self-hosting/install#the-work-command)). Then run the install again: it starts `work`. Until `WEFT_SMTP_PASSWORD` is there, `work` does not run and Weft sends no mail; when it is removed, the next install stops and removes `work`. `retain` runs either way: it does not need the mail settings.
+Add the mail settings to `/opt/weft/weft.env`: `WEFT_SMTP_HOST`, `WEFT_SMTP_PORT`, `WEFT_SMTP_USER`, `WEFT_SMTP_PASSWORD`, `WEFT_SMTP_FROM` and `WEFT_MAIL_ALLOWLIST` (see [The work command](/docs/self-hosting/install#the-work-command)). Run the install again to enable mail. Remove `WEFT_SMTP_PASSWORD` and rerun the installer to turn mail off. Both `work` and `retain` run either way.
+
+The installer generates `WEFT_VAPID_PUBLIC_KEY` and `WEFT_VAPID_PRIVATE_KEY` for push notifications and preserves them on upgrades. Keep both in the root-only settings file. Only `work` receives the private key.
 
 ## Stored files
 
@@ -67,7 +69,7 @@ The app mounts only this company's directory from `file_objects`, and mounts `fi
 
 `retain` runs `node src/cli.ts retain` from `packages/core`. It also removes old and read notifications, with or without mail. It mounts `file_objects` at `/var/lib/weft/files` and `file_tmp` at `/var/lib/weft/files/tmp`. On `file_tmp` it only removes scratch uploads older than an hour. On `file_objects` it deletes stored files whose retention ended. An upload there is published when its saved bytes match the recorded size and the contact has fewer than 10 published files. A recovered upload is abandoned when it has waited an hour and its bytes are missing or do not match, and also when the bytes match but the contact already has 10 published files. Partial scratch files in the company directory on `file_objects` are also removed when they are older than an hour.
 
-`work` sets the same `WEFT_FILE_ROOT` and mounts only `file_objects`, the stored objects `retain` also deletes. It still runs only when the mail settings exist.
+`work` sets the same `WEFT_FILE_ROOT` and mounts only `file_objects`, the stored objects `retain` also deletes.
 
 Before the app starts, the installer creates the company directory and `tmp` on those volumes, gives them to the user the app runs as, and sets their mode to 0700.
 
