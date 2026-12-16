@@ -252,7 +252,11 @@ export const CREDENTIAL_GRANTS = [
   "function weft.sweep_assistants(): EXECUTE",
 ] as const;
 
+export const BULK_STATUS_GRANT =
+  "function weft.contact_set_status_many(p_call uuid, p_contacts uuid[], p_status uuid): EXECUTE";
+
 const WEB_CORE = [
+  BULK_STATUS_GRANT,
   CREDENTIAL_GRANTS[0],
   "function weft.prove_session(p_token text): EXECUTE",
   "function weft.team_create_site(p_call uuid, p_site uuid, p_name text): EXECUTE",

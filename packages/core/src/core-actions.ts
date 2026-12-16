@@ -51,6 +51,7 @@ import { CONTACT_CUSTOM_ACTIONS } from "./contact-custom-actions.ts";
 import { type ContactRelationChange, contactRelationChange } from "./contact-relations.ts";
 import type {
   BecameCustomerOutput,
+  BulkStatusInput,
   StatusChangeInput,
   StatusChangeOutput,
   StatusCreation,
@@ -1345,6 +1346,30 @@ const CONTACT_STATUS_CHANGED: ActionDef<StatusChangeInput, StatusChangeOutput> =
   },
 };
 
+// Validate the whole ordered selection in SQL. Each follow uses the single
+// contact writer so one refusal rolls back the batch and all of its facts.
+const CONTACT_STATUS_CHANGED_MANY: ActionDef<BulkStatusInput> = {
+  id: "core.contact.status_changed_many",
+  version: 1,
+  target: "contact",
+  allow: { system: [], grant: { resource: "contact", operation: "update", fields: ["status"] } },
+  undo: { kind: "none", reason: "Change the selected contacts again." },
+  statements: { batch: "select weft.contact_set_status_many($1, $2, $3) as contacts" },
+  async run(data, call) {
+    const { contacts, status } = call.input;
+    const batch = await data.run<{ contacts: string[] }>("batch", [call.callId, contacts, status]);
+    const ordered = batch.rows[0]?.contacts;
+    if (!ordered?.length) throw new Error("Missing status batch");
+    return {
+      follow: ordered.map((id) => ({
+        action: "core.contact.status_changed@1",
+        target: { kind: "contact", id },
+        input: { statusId: status },
+      })),
+    };
+  },
+};
+
 /**
  * A contact becomes a customer: it moves to the first status of type
  * "customer", unless its status is of that type already. A won deal runs it
@@ -1696,6 +1721,7 @@ const CORE = createActionRegistry([
   CONTACT_ACTIVITY_ADDED,
   CONTACT_TASK_CHANGED,
   CONTACT_STATUS_CHANGED,
+  CONTACT_STATUS_CHANGED_MANY,
   CONTACT_BECAME_CUSTOMER,
   CONTACT_STATUS_CREATED,
   CONTACT_STATUS_EDITED,

@@ -18,6 +18,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadShippedMigrations, migrate } from "../../src/admin.ts";
 import { asViewer } from "../../src/contacts.ts";
 import {
+  BULK_STATUS_GRANT,
   CATALOG_GRANTS,
   CREDENTIAL_GRANTS,
   DEAL_GRANTS,
@@ -345,6 +346,7 @@ describe("rollout", () => {
       const added = [
         ...(S24_GRANTS[role] ?? []),
         ...LATER_GRANTS,
+        BULK_STATUS_GRANT,
         DIRECTORY_GRANT,
         ...CATALOG_GRANTS,
         ...DEAL_GRANTS,

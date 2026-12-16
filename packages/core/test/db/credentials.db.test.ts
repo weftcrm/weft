@@ -481,7 +481,7 @@ it("checks the token kind, audience, deadlines and hourly usage independently", 
 it("denies every excluded action in admission and at the writer under either delegation class", async () => {
   const { admin, company, contact, connection, web } = f;
   const actions = await admin.query(
-    `select action_id,action_version,target_kind,assistant from weft_meta.actions where grant_operation is not null and assistant<>'exposed'`,
+    `select action_id,action_version,target_kind,assistant from weft_meta.actions order by action_id,action_version`,
   );
   expect(actions.rows.length).toBeGreaterThan(40);
   for (const confirmed of [false, true]) {
@@ -491,7 +491,7 @@ it("denies every excluded action in admission and at the writer under either del
     try {
       await admin.query("select set_config('weft.company_id',$1,true)", [company]);
       await admin.query(
-        `grant execute on function weft.team_effect(uuid,text,text,uuid) to ${role}`,
+        `grant execute on function weft.team_effect(uuid,text,text,uuid), weft.team_effect(uuid,text,text,uuid,jsonb) to ${role}`,
       );
       const confirmation = confirmed ? randomUUID() : null;
       if (confirmed) {
@@ -513,15 +513,69 @@ it("denies every excluded action in admission and at the writer under either del
         await admin.query("rollback to boundary");
         await admin.query("release boundary");
       }
+      // Most actions have no shipped inverse. Give a real visible event
+      // each possible inverse in turn, retaining the actual proof, anchor,
+      // attempt, target and undo checks. The fixture rolls back with the grants.
+      const source = (
+        await admin.query(
+          "select id from weft.audit_facts where action_id='core.contact.created' and target_id=$1",
+          [contact],
+        )
+      ).rows[0].id;
+      await admin.query(`create or replace function weft.history_inverse(p_person uuid, f weft.audit_facts)
+        returns jsonb language sql stable set search_path = '' as $$
+          select current_setting('fixture.inverse')::jsonb where f.id is not null
+        $$`);
       for (const row of actions.rows) {
-        if (confirmed && row.assistant === "confirmable") continue;
+        if (!confirmed && row.assistant === "exposed") continue;
         const id = randomUUID();
         const args = [row.action_id, row.action_version, row.target_kind, contact];
-        await refuse("select weft.admit_person_action($1,$2,$3,$4)", args, "assistant_excluded");
+        const root = confirmed && row.assistant === "confirmable";
+        if (!root)
+          await refuse("select weft.admit_person_action($1,$2,$3,$4)", args, "assistant_excluded");
         await admin.query(
           `insert into weft.action_attempts(company_id,id,actor_kind,actor_name,via,action_id,action_version,target_kind,target_id,state,lease_owner,lease_expires_at,connection,confirmation)
        values ($1,$2,'user',$3,'mcp',$4,$5,$6,$7,'pending','fixture',now()+interval '1 minute',$8,$9)`,
           [company, id, web.id, ...args, connection, confirmation],
+        );
+        await admin.query("select set_config('fixture.inverse',$1,true)", [
+          {
+            action: `${row.action_id}@${row.action_version}`,
+            kind: row.target_kind,
+            id: contact,
+            input: {},
+          },
+        ]);
+        await refuse(
+          "select weft.prepare_history_undo($1,'contact',$2,$3)",
+          [id, contact, source],
+          "assistant_excluded",
+        );
+        if (root) {
+          if (row.action_id === "core.contact.status_changed_many") {
+            await refuse(
+              "select weft.team_effect($1,$2,$3,$4)",
+              [id, row.action_id, row.target_kind, contact],
+              "assistant_excluded",
+            );
+            await refuse(
+              "select weft.team_effect($1,$2,$3,$4,$5)",
+              [
+                id,
+                row.action_id,
+                row.target_kind,
+                contact,
+                { contacts: [contact], status: randomUUID() },
+              ],
+              "confirmation unavailable",
+            );
+          }
+          continue;
+        }
+        await refuse(
+          "select weft.team_effect($1,$2,$3,$4,'{}'::jsonb)",
+          [id, row.action_id, row.target_kind, contact],
+          "assistant_excluded",
         );
         await refuse(
           "select weft.team_effect($1,$2,$3,$4)",
@@ -529,12 +583,24 @@ it("denies every excluded action in admission and at the writer under either del
           "assistant_excluded",
         );
       }
-      for (const action of ["core.person.roles_set", "core.person.sites_set"])
+      for (const action of ["core.person.roles_set", "core.person.sites_set"]) {
+        const call = randomUUID();
+        await admin.query(
+          `insert into weft.action_attempts(company_id,id,actor_kind,actor_name,via,action_id,action_version,target_kind,target_id,state,lease_owner,lease_expires_at,connection,confirmation)
+           values ($1,$2,'user',$3,'mcp',$4,1,'user',$3::text::uuid,'pending','fixture',now()+interval '1 minute',$5,$6)`,
+          [company, call, web.id, action, connection, confirmation],
+        );
+        for (const sql of [
+          "select weft.team_effect($1,$2,'user',$3)",
+          "select weft.team_effect($1,$2,'user',$3,'{}')",
+        ])
+          await refuse(sql, [call, action, web.id], "self_change_web_only");
         await refuse(
           "select weft.admit_person_action($1,1,'user',$2)",
           [action, web.id],
           "self_change_web_only",
         );
+      }
       await refuse(
         "select weft.quote_create($1,$2,$3,null,'title',1)",
         [randomUUID(), randomUUID(), contact],
@@ -543,6 +609,15 @@ it("denies every excluded action in admission and at the writer under either del
       await refuse(
         "select weft.quote_line_add($1,$2,$3,'text',null,'text',1,null,1)",
         [randomUUID(), randomUUID(), randomUUID()],
+        "assistant_excluded",
+      );
+      if (!confirmed)
+        await admin.query(
+          "grant execute on function weft.order_write(uuid,uuid,uuid,jsonb) to weft_assistant",
+        );
+      await refuse(
+        "select weft.order_write($1,$2,$3,$4)",
+        [randomUUID(), randomUUID(), randomUUID(), { discountBps: 100 }],
         "assistant_excluded",
       );
       if (confirmed)
