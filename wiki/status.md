@@ -1,6 +1,6 @@
 # Status
 
-As of 2026-12-16, S42 is the latest slice. The work is split into slices, numbered S01 onwards. The current goal is the core plus a minimal Sales plugin.
+As of 2026-12-16, S43 is the latest slice. The work is split into slices, numbered S01 onwards. The current goal is the core plus a minimal Sales plugin.
 
 ## Phase 3 slices
 
@@ -55,6 +55,7 @@ As of 2026-12-16, S42 is the latest slice. The work is split into slices, number
 - **S41, Sales replacement** adds [0049](../packages/core/migrations/0049_sales_bindings.sql). Owners select Sales providers in [Plugins](../docs/site/content/docs/team/plugins.mdx). Disabling a provider suspends its dependants. Saved records remain readable and printable.
 
 - **S42, end-to-end acceptance** adds [0050](../packages/core/migrations/0050_acceptance.sql), the [owner checklist](../docs/site/content/docs/team/acceptance.mdx) and a required [Playwright sale](../apps/web/test/browser/owner.browser.test.ts) on a fresh install with two sites and five ready roles. CI runs it on PostgreSQL 19 and 18. The project maintainer must separately approve all eight steps on the test server.
+- **S43, assistant credentials** is on `main` and disabled. [0053_credentials.sql](../packages/core/migrations/0053_credentials.sql) adds the sixth database login, `weft_assistant`. A transaction proves one delegated credential and stores that person on the transaction proof. Later reads and changes use that proof, check the person's grants, and name the person in history. Revoking access, resetting the authenticator, changing or resetting the password, or locking the authenticator invalidates the credential. There is no connection screen and no public assistant API. The edge answers 404 for the reserved assistant, authorization, discovery and confirmation paths. See [Decisions](./decisions.md#s43-delegated-credentials).
 
 ## Contacts interface
 
@@ -64,6 +65,6 @@ The UI refresh foundation is on `main` (pull request 61): a side menu that follo
 
 ## Next
 
-After phase 3, the [plan](../docs/piano-cuore.md) starts with the MCP server for external assistants.
+S43 is on `main` and leaves delegated credentials disabled. There is no connection screen and no public assistant API. The next slice is not chosen here.
 
 Update this page in the pull request that merges a slice. Back to the [Overview](./overview.md).

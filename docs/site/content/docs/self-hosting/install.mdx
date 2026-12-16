@@ -269,11 +269,14 @@ To upgrade from S34 to S35, stop the app, `work` and `retain` before applying
 migration. The migration grants 9 functions to `weft_business`. An old
 process refuses those grants on its next database connection.
 
-For each upgrade from S35 through S42, stop the app, `work` and `retain`
+For each upgrade from S35 through S43, stop the app, `work` and `retain`
 before running `pnpm db:migrate`. This applies pending migrations in order,
-from `0044_quote_money` through `0052_acceptance_version`. For S39 to S40, `0048_orders`
+from `0044_quote_money` through `0053_credentials`. For S39 to S40, `0048_orders`
 grants three new functions to `weft_business`. Old processes refuse those
 grants on their next connection. Start the new processes after migration.
+Migration `0053_credentials` rewrites the audit, attempt and team effect tables
+under exclusive locks. Allow downtime and free disk. See
+[Assistant credentials](/docs/self-hosting/security).
 
 S35 ships Sales 0.2.0. A Sales that S34 installed keeps its 0.1.0 card after
 the migration, and Settings, Plugins says it was installed from another
