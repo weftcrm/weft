@@ -21,3 +21,11 @@ Use separate browser profiles for Marco, Giulia and Luca. Bottega Esempio and ev
 8. As Marco, disable [Sales](/docs/team/plugins). Read the quote and download its saved PDF. Open the order and print its view. Enable Sales again and check that editing is available.
 
 Tick each step you have verified and choose **Save checklist**. You can save partial progress. Saving all eight checks records approval. Clear a check and save again to reopen the review. The audit records the owner and the previous and new selections for each change. Automated tests use their own installation and cannot approve the test server.
+
+## After an update
+
+Approval applies to the running Weft build. Restarting the same build keeps the checklist approved. A different build shows **To redo** (**Da rifare**) with the last approved version, who approved it and when. Verify all eight steps again. You can save partial progress without losing the previous approval. Saving all eight checks approves the new build.
+
+The page shows the first ten characters of each build ID. Weft compares the full Next.js build ID and records it alongside the previous and new selections in the audit log. Rebuilding the same source can produce a new build ID. Before a first build, a source checkout uses the full Git commit instead.
+
+The migration assigns existing approvals to the version running when the migration is applied. It preserves the original approver and date when the audit record is still available.

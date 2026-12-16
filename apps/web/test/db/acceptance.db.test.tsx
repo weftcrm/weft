@@ -414,6 +414,44 @@ describe("auth acceptance gate on the web", () => {
     expectHolds(await result.text(), "core.acceptance.changed@1");
   });
 
+  it("requires a fresh approval for a different build and keeps both audit records", async () => {
+    as(cookies.marco);
+    vi.stubEnv("WEFT_SALES_ACCEPTANCE", "1");
+    const owner = await requirePerson(fakeRequest.headers);
+    const pool = businessPool();
+    if (!pool) throw new Error("Missing business pool");
+    const page = async () =>
+      renderToStaticMarkup(await AcceptancePage({ searchParams: Promise.resolve({}) }));
+    const first = "firstbuild-123456789";
+    const second = "otherbuild-123456789";
+    vi.stubEnv("WEFT_BUILD_ID", first);
+    await acceptanceChecklist(pool, company, owner, "11111111");
+    expectHolds(await page(), "All eight steps approved.");
+    expect(await acceptanceChecklist(pool, company, owner)).toBe("11111111");
+
+    vi.stubEnv("WEFT_BUILD_ID", second);
+    const html = await page();
+    expectHolds(html, "To redo");
+    expectHolds(html, "firstbuild");
+    expectHolds(html, "Marco");
+    expectLacks(html, "checked=");
+    expectLacks(html, first);
+    await acceptanceChecklist(pool, company, owner, "10000000");
+    expectHolds(await page(), "firstbuild");
+    expect(await acceptanceChecklist(pool, company, owner)).toBe("10000000");
+    await acceptanceChecklist(pool, company, owner, "11111111");
+    expectHolds(await page(), "All eight steps approved.");
+    expectLacks(await page(), "To redo");
+    const result = await admin.query(
+      `select c.body->'previous'->>2 as version from weft.audit_content c
+       join weft.audit_facts f on f.id=c.fact_id where f.action_id='core.acceptance.changed'
+       and c.body->'previous'->>1='11111111' and c.body->'previous'->>2 in ($1,$2)
+       order by f.occurred_at`,
+      [first, second],
+    );
+    expect(result.rows).toEqual([{ version: first }, { version: second }]);
+  });
+
   it("refuses an anonymous visitor and a restricted session on every page and route handler the rules do not open, and opens them all to a full session", async () => {
     vi.stubEnv("WEFT_SALES_ACCEPTANCE", "1");
     const { pages, handlers } = appRoutes();

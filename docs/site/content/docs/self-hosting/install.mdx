@@ -270,7 +270,7 @@ process refuses those grants on its next database connection.
 
 For each upgrade from S35 through S42, stop the app, `work` and `retain`
 before running `pnpm db:migrate`. This applies pending migrations in order,
-from `0044_quote_money` through `0050_acceptance`. For S39 to S40, `0048_orders`
+from `0044_quote_money` through `0051_acceptance_version`. For S39 to S40, `0048_orders`
 grants three new functions to `weft_business`. Old processes refuse those
 grants on their next connection. Start the new processes after migration.
 

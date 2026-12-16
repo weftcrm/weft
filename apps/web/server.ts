@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Guard the streaming routes before Next.js parses their HTTP method or body.
+import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import { sweepOfficialPluginStages } from "@weft/core";
@@ -20,6 +21,7 @@ if (jobsUrl && (!/^postgres(?:ql)?:\/\//i.test(jobsUrl) || !URL.canParse(jobsUrl
 const hostname = process.env.WEFT_LISTEN_HOST ?? "127.0.0.1";
 await sweepOfficialPluginStages();
 // The app is always this folder, whatever folder the process starts in.
+process.env.WEFT_BUILD_ID = readFileSync(new URL(".next/BUILD_ID", import.meta.url), "utf8").trim();
 const app = next({ dev: false, dir: fileURLToPath(new URL(".", import.meta.url)), hostname, port });
 await app.prepare();
 const handle = app.getRequestHandler();

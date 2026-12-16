@@ -577,11 +577,11 @@ jobs:
             # It upgraded the S23 install: its retain, the one process that
             # connects as weft_jobs without mail, stopped before the
             # migrations, and runs again, a new container of this image, after
-            # migration 0028, and the later grants through 0050 (acceptance).
+            # migration 0028, and the later grants through 0051 (versioned acceptance).
             grep -q "stopped retain, which connects as weft_jobs, before the migrations" "$RUNNER_TEMP/install.txt"
             compose() { sudo docker compose --project-name weft --env-file "$WEFT_HOME/weft.env" -f "$WEFT_HOME/compose.yaml" "$@"; }
             test "$(compose exec -T db psql -U postgres -d weft -v ON_ERROR_STOP=1 -Atqc \
-              'select max(version) from weft_meta.schema_migrations')" = 50
+              'select max(version) from weft_meta.schema_migrations')" = 51
             now="$(compose ps --quiet --status running retain)"
             test -n "$now"
             test "$now" != "$(cat "$RUNNER_TEMP/s23-retain.txt")"
