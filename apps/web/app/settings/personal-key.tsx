@@ -35,7 +35,10 @@ export function PersonalKey({ locale }: { locale: Locale }) {
     setBusy(true);
     setError(undefined);
     try {
-      const body = new URLSearchParams({ action: form ? "issue" : "open", nonce });
+      const body = new URLSearchParams({
+        action: form ? "issue" : nonce ? "cancel" : "open",
+        nonce,
+      });
       if (form) {
         const fields = new FormData(form);
         for (const name of ["name", "level", "days", "totp"])
@@ -60,7 +63,8 @@ export function PersonalKey({ locale }: { locale: Locale }) {
         token?: string;
       };
       if (!form && answer.nonce) setNonce(answer.nonce);
-      else if (answer.outcome === "unavailable") setError(t("assist.wait"));
+      else if (answer.outcome === "cancelled") setNonce("");
+      else if (answer.outcome === "limit") setError(t("assist.wait"));
       else if (answer.outcome === "wrong_code") setError(t("assist.wrong"));
       else if (answer.outcome === "invalid_name") setError(t("assist.invalidName"));
       else if (answer.outcome === "issued" && answer.token && value.current && result.current) {
@@ -125,16 +129,8 @@ export function PersonalKey({ locale }: { locale: Locale }) {
             <button type="submit" className="button button--primary" disabled={busy}>
               {t("assist.issue")}
             </button>
-            <button
-              type="button"
-              className="button"
-              disabled={busy}
-              onClick={() => {
-                setNonce("");
-                setError(undefined);
-              }}
-            >
-              {t("appearance.confirm.cancel")}
+            <button type="button" className="button" disabled={busy} onClick={() => submit()}>
+              {t("assist.cancel")}
             </button>
           </div>
         </form>
@@ -168,7 +164,7 @@ export function PersonalKey({ locale }: { locale: Locale }) {
               className="button button--primary"
               onClick={() => result.current?.close()}
             >
-              {t("shell.shortcuts.close")}
+              {t("assist.close")}
             </button>
           </div>
         </div>

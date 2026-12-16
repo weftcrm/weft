@@ -172,20 +172,47 @@ describe("a row of the bell", () => {
   };
   const when = new Intl.DateTimeFormat("it", { timeZone: "Europe/Rome" });
 
-  it("identifies a delegated assignment and marks the app name as self-reported", () => {
-    for (const [locale, text] of [
-      ["it", "Assistente di Marco (nome dichiarato: Demo)"],
-      ["en", "Assistant of Marco (declared name: Demo)"],
+  it("distinguishes a delegated assignment by a personal key from one by an app", () => {
+    for (const [locale, assistantKind, text] of [
+      ["it", "access", "Assistente di Marco (Demo)"],
+      ["en", "access", "Assistant of Marco (Demo)"],
+      ["it", "key", "Assistente di Marco (chiave personale: Demo)"],
+      ["en", "key", "Assistant of Marco (personal key: Demo)"],
     ] as const) {
       const html = renderToStaticMarkup(
         <NotificationItem
-          entry={{ ...entry, assistantLabel: "Demo" }}
+          entry={{ ...entry, assistantKind, assistantLabel: "Demo" }}
           t={translator(locale)}
           when={when}
           markRead
         />,
       );
       expect(html).toContain(text);
+    }
+  });
+
+  it("names the personal key on connection and confirmation notices", () => {
+    for (const notice of [
+      { kind: "assistant_connected", app: "Demo", origin: null },
+      { kind: "assistant_confirmation", confirmation: ID },
+    ] as const) {
+      const html = renderToStaticMarkup(
+        <NotificationItem
+          entry={{
+            id: ID,
+            createdAt: entry.createdAt,
+            read: false,
+            ...notice,
+            actorName: "Marco",
+            assistantKind: "key",
+            assistantLabel: "Demo",
+          }}
+          t={translator("it")}
+          when={when}
+          markRead
+        />,
+      );
+      expect(html).toContain("Assistente di Marco (chiave personale: Demo)");
     }
   });
 

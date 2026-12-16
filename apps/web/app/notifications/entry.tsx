@@ -18,12 +18,20 @@ import { markReadAction, openAction } from "./actions";
 function partsOf(entry: NotificationEntry, t: Translate, when: Intl.DateTimeFormat) {
   if (entry.kind !== "task_assigned") {
     const time = when.format(new Date(entry.createdAt));
-    const text =
-      entry.kind === "assistant_connected"
-        ? t("assist.connected", { app: entry.app, origin: entry.origin ?? t("assist.key") })
-        : entry.kind === "assistant_reuse"
-          ? t("notifications.reuse")
-          : t("confirm.title");
+    const key =
+      entry.assistantKind === "key"
+        ? actorLabel(t, { ...entry, actorName: entry.actorName ?? null }, "assist.key")
+        : null;
+    let text: string;
+    if (entry.kind === "assistant_connected") {
+      text = key
+        ? t("assist.keyConnected", { actor: key })
+        : t("assist.connected", { app: entry.app, origin: entry.origin ?? t("assist.key") });
+    } else if (entry.kind === "assistant_confirmation") {
+      text = key ? `${t("confirm.title")} · ${key}` : t("confirm.title");
+    } else {
+      text = t("notifications.reuse");
+    }
     return { text, time, contact: null, name: ` – ${text} – ${time}` };
   }
   const text = t("notifications.taskAssigned", {

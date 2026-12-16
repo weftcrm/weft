@@ -171,10 +171,13 @@ async function personalKey(
     signal.throwIfAborted();
     await c.query("set local lock_timeout='2s'; set local statement_timeout='5s'");
     if (form.get("action") === "open") {
-      const nonce = (await c.query("select weft.assistant_key_form() as nonce")).rows[0].nonce;
-      return nonce ? { nonce } : { outcome: "unavailable" };
+      return (await c.query("select weft.assistant_key_form() as form")).rows[0].form;
     }
     const nonce = form.get("nonce") ?? "";
+    if (form.get("action") === "cancel" && clientId.test(nonce)) {
+      await c.query("select weft.assistant_key_cancel($1)", [nonce]);
+      return { outcome: "cancelled" };
+    }
     const name = assistantName(form.get("name"));
     const access = form.get("level");
     const days = form.get("days") ?? "";

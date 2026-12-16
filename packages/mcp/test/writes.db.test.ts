@@ -129,8 +129,8 @@ async function call(
       params: { name, arguments: args, ...(current ? { _meta: meta } : {}), ...extra },
     }),
   });
-  if (res.status === 403)
-    return { http: 403, data: undefined, result: undefined, error: undefined };
+  if (res.status === 401 || res.status === 403)
+    return { http: res.status, data: undefined, result: undefined, error: undefined };
   const wire = (await res.json()) as {
     result?: {
       content?: { text: string }[];
@@ -487,6 +487,13 @@ it("shares sliding write limits across connections and never admits a read token
   expect(
     (await call("contact.status_set", { contact, status }, modern, {}, personal.token)).http,
   ).toBe(403);
+  await admin.query("update weft.assistant_connections set expires_at=now() where id=$1", [
+    personal.connection,
+  ]);
+  expect(
+    (await call("history.list", { kind: "contact", record: contact }, modern, {}, personal.token))
+      .http,
+  ).toBe(401);
   const set = { contact, status };
   const note = { contact, text: "Sample" };
   expect((await call("contact.status_set", set, modern, {}, read.token)).http).toBe(403);

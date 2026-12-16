@@ -411,8 +411,8 @@ it("revokes pending codes on role loss even if the owner turns the role back on"
   ).toBe("revoked");
 });
 
-async function keyPost(fields: Record<string, string>, actor = f.web) {
-  const response = await browser()(
+function keyResponse(fields: Record<string, string>, actor = f.web) {
+  return browser()(
     new Request(issuer + "/oauth/keys", {
       method: "POST",
       headers: { ...headers, origin: issuer },
@@ -420,6 +420,9 @@ async function keyPost(fields: Record<string, string>, actor = f.web) {
     }),
     { ...session, actor: async () => actor },
   );
+}
+async function keyPost(fields: Record<string, string>, actor = f.web) {
+  const response = await keyResponse(fields, actor);
   expect(response.status).toBe(200);
   expect(response.headers.get("cache-control")).toBe("no-store");
   return (await response.json()) as { nonce?: string; outcome?: string; token?: string };
@@ -513,12 +516,92 @@ it.each(["company", "role", "lockout"])(
     if (event === "lockout")
       await f.admin.query("update weft_auth.two_factors set locked_at=now()");
     expect((await reviewConsent(f.business, f.company, f.web, tabView.rid))?.eligible).toBe(false);
-    expect((await keyPost({ action: "open" })).nonce).toBeUndefined();
+    expect((await keyPost({ action: "open" })).outcome).toBe("not_enrollable");
     expect((await keyIssue(nonce)).outcome).toBe("not_enrollable");
     expect(await keyCount()).toBe(0);
     if (event !== "lockout") expect(await count("assistant_key_forms")).toBe(0);
   },
 );
+
+it("releases a cancelled form only for its own session and distinguishes the quota", async () => {
+  const nonce = await keyForm();
+  const other = {
+    ...f.web,
+    credential: { kind: "web" as const, session: await openFullSession(db, f.web.id) },
+  };
+  for (let i = 1; i < 10; i++) await keyForm();
+  await keyPost({ action: "cancel", nonce }, other);
+  expect((await keyPost({ action: "open" })).outcome).toBe("limit");
+  expect((await keyPost({ action: "cancel", nonce })).outcome).toBe("cancelled");
+  expect((await keyIssue(nonce)).outcome).toBe("invalid_request");
+  await keyForm();
+  expect(await count("assistant_key_forms")).toBe(10);
+});
+
+it("refuses key and consent submissions after deactivation", async () => {
+  const nonce = await keyForm();
+  const t = await page(await tab());
+  await f.admin.query("update weft_auth.users set deactivated_at=now() where id=$1", [f.web.id]);
+  expect((await keyResponse({ action: "open" })).status).toBe(403);
+  expect(
+    (
+      await keyResponse({
+        action: "issue",
+        nonce,
+        name: "Notebook",
+        level: "read",
+        days: "1",
+        totp: code(),
+      })
+    ).status,
+  ).toBe(403);
+  expect((await submit(t)).status).toBe(403);
+  expect(await keyCount()).toBe(0);
+  expect(await count("oauth_grants")).toBe(0);
+});
+
+it("requires an enrolled authenticator even when an allowed role permits password-only sessions", async () => {
+  const { company, business, web } = f;
+  const person = await createPerson(
+    business,
+    company,
+    web,
+    { name: "Member", email: "member@example.test" },
+    async () => "fixture",
+  );
+  const role = (await assistantSettings(business, company, web)).roles.find(
+    (r) => r.readyKey === "sales",
+  );
+  if (!role) throw new Error("Missing role");
+  await changeAssistants(business, company, web, { role: role.id, enabled: true });
+  await setPersonRoles(business, company, web, person, [role.id]);
+  f.web = {
+    kind: "user",
+    id: person,
+    credential: { kind: "web", session: await openPasswordSession(db, person) },
+  };
+  const t = await page(await tab());
+  expect(t.eligible).toBe(false);
+  expect(location(await submit(t)).searchParams.get("error")).toBe("not_enrollable");
+  expect((await keyPost({ action: "open" })).outcome).toBe("not_enrollable");
+  expect(await keyCount()).toBe(0);
+});
+
+it("locks the factor after five failed key submissions and invalidates an existing key", async () => {
+  const { token } = await keyIssue(await keyForm());
+  if (!token) throw new Error("Missing key");
+  const actor = { kind: "user", id: f.web.id, credential: { kind: "assistant", token } } as const;
+  const read = () => readRecordHistory(f.assistant, f.company, actor, "contact", f.contact);
+  expect((await read())?.rows.length).toBeGreaterThan(0);
+  const nonce = await keyForm();
+  for (let i = 1; i <= 5; i++) {
+    expect((await keyIssue(nonce, { totp: "" })).outcome).toBe("wrong_code");
+    expect(await factor()).toEqual({ failed_attempts: i, locked: i === 5 });
+  }
+  expect((await keyIssue(nonce, { totp: code(1) })).outcome).toBe("not_enrollable");
+  expect(await keyCount()).toBe(1);
+  await expect(read()).rejects.toMatchObject({ code: "42501" });
+});
 
 it("issues a live key once, announces it and keeps its History name after disconnect", async () => {
   const nonce = await keyForm();
@@ -546,7 +629,7 @@ it("issues a live key once, announces it and keeps its History name after discon
   expect(stored.rows).toEqual([{ hashed: true, bounded: true }]);
   const notices = await readNotifications(f.business, f.company, f.web);
   expect(notices.rows.filter((n) => n.kind === "assistant_connected")).toMatchObject([
-    { app: "Notebook", origin: null },
+    { app: "Notebook", origin: null, assistantKind: "key", actorName: "Demo Owner" },
   ]);
   expect(await count("notification_emails")).toBe(1);
   const actor = { kind: "user", id: f.web.id, credential: { kind: "assistant", token } } as const;
@@ -557,7 +640,11 @@ it("issues a live key once, announces it and keeps its History name after discon
     readRecordHistory(f.assistant, f.company, actor, "contact", f.contact),
   ).rejects.toMatchObject({ code: "42501" });
   const history = await readRecordHistory(f.business, f.company, f.web, "contact", f.contact);
-  expect(history?.rows[0]?.assistantLabel).toBe("Notebook");
+  expect(history?.rows[0]).toMatchObject({
+    assistantLabel: "Notebook",
+    assistantKind: "key",
+    actorName: "Demo Owner",
+  });
 });
 
 it("lets only the owner see and disconnect another person's apps", async () => {

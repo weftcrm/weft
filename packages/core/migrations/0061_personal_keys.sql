@@ -15,20 +15,28 @@ alter table weft.assistant_key_forms enable row level security;
 alter table weft.assistant_key_forms force row level security;
 create policy tenant on weft.assistant_key_forms using (company_id=weft.current_company_id());
 
-create function weft.assistant_key_form() returns uuid
+create function weft.assistant_key_form() returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare me uuid := weft.require_web_credential();
   proof weft.session_proofs := weft.current_proof();
   nonce uuid;
 begin
-  if not weft.assistant_enrollable(me) then return null; end if;
+  if not weft.assistant_enrollable(me) then return '{"outcome":"not_enrollable"}'; end if;
   perform pg_advisory_xact_lock(hashtextextended('key-forms:'||me,0));
   if (select count(*) from weft.assistant_key_forms where company_id=proof.company_id
-      and person=me and expires>statement_timestamp())>=10 then return null; end if;
+      and person=me and expires>statement_timestamp())>=10 then return '{"outcome":"limit"}'; end if;
   insert into weft.assistant_key_forms(company_id,person,session_id,credential_version)
     select proof.company_id,me,s.id,s.credential_version from weft_auth.sessions s
     where s.id=proof.session_id returning id into nonce;
-  return nonce;
+  return jsonb_build_object('nonce',nonce);
+end $$;
+
+create function weft.assistant_key_cancel(p_nonce uuid) returns void
+language plpgsql security definer set search_path = '' as $$
+declare me uuid := weft.require_web_credential();
+begin
+  delete from weft.assistant_key_forms where company_id=weft.require_company() and id=p_nonce
+    and person=me and session_id=(weft.current_proof()).session_id;
 end $$;
 
 create function weft.assistant_key_lock(p_nonce uuid) returns text
@@ -97,9 +105,9 @@ begin
   return 'issued';
 end $$;
 
-revoke all on function weft.assistant_key_form(),weft.assistant_key_lock(uuid),
+revoke all on function weft.assistant_key_form(),weft.assistant_key_cancel(uuid),weft.assistant_key_lock(uuid),
   weft.assistant_key_issue(uuid,text,text,integer,bigint,bytea,bytea,text) from public;
-grant execute on function weft.assistant_key_form(),weft.assistant_key_lock(uuid),
+grant execute on function weft.assistant_key_form(),weft.assistant_key_cancel(uuid),weft.assistant_key_lock(uuid),
   weft.assistant_key_issue(uuid,text,text,integer,bigint,bytea,bytea,text) to weft_business;
 
 create trigger announce_key after insert on weft.assistant_connections
@@ -133,3 +141,50 @@ begin
       from weft.assistant_connections c left join weft.assistant_connection_use h on h.connection=c.id
       where (owner or c.person=me) and c.state='live' and weft.assistant_usable(c.id)),'[]'));
 end $$;
+
+-- Only expose the connection type when the viewer can see the actor.
+create or replace function weft.actor_details(p_viewer uuid,p_person uuid,p_connection uuid) returns jsonb
+language plpgsql stable set search_path = '' as $$
+declare person_name text;
+  attribution jsonb;
+begin
+  if p_person is not null then person_name := weft.person_name_for(p_viewer,p_person); end if;
+  if person_name is not null and p_connection is not null then
+    select jsonb_build_object('actorName',person_name,'assistantLabel',c.label,'assistantKind',c.kind)
+      into strict attribution from weft.assistant_connections c
+      where c.id=p_connection and c.company_id=weft.require_company() and c.person=p_person;
+    return attribution;
+  end if;
+  return jsonb_build_object('actorName',person_name);
+end $$;
+
+-- Add display data only after the existing review has checked ownership
+-- and validity. Keep the approved snapshot and its digest unchanged.
+alter function weft.review_confirmation(uuid,text,text,text) rename to review_confirmation_base;
+revoke all on function weft.review_confirmation_base(uuid,text,text,text) from weft_business;
+create function weft.review_confirmation(p_id uuid,p_decision text,p_nonce text,p_digest text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare result jsonb := weft.review_confirmation_base(p_id,p_decision,p_nonce,p_digest);
+  me uuid := weft.require_web_credential();
+begin
+  if result ? 'view' then
+    return result || (select weft.actor_details(me,me,r.connection) - 'assistantLabel'
+      from weft.assistant_confirmations r where r.company_id=weft.require_company() and r.id=p_id);
+  end if;
+  return result;
+end $$;
+revoke all on function weft.review_confirmation(uuid,text,text,text) from public;
+grant execute on function weft.review_confirmation(uuid,text,text,text) to weft_business;
+
+alter function weft.notification_view(uuid,weft.notifications) rename to notification_without_key_details;
+create function weft.notification_view(p_person uuid,p_notification weft.notifications)
+returns jsonb language plpgsql stable set search_path = '' as $$
+declare result jsonb := weft.notification_without_key_details(p_person,p_notification);
+begin
+  if result is not null and p_notification.kind in ('assistant_connected','assistant_confirmation')
+      and p_notification.recipient=p_person then
+    return result || weft.actor_details(p_person,p_person,p_notification.connection);
+  end if;
+  return result;
+end $$;
+revoke all on function weft.notification_view(uuid,weft.notifications) from public;
