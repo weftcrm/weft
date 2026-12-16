@@ -832,3 +832,13 @@ Deal writes require `sales.deals`. Products, variants, lists and prices require 
 **Reason:** the login that can read session tokens must not also be the login that acts for a person. A delegated credential is proved inside the transaction, then checked against the same grants as that person.
 
 The 2026-12-09 session proof still applies to a browser session on `weft_business`. It is not the only way a transaction stores a person: `weft_assistant` stores one too, and a second credential in that transaction is refused.
+
+## S44 assistant tool catalogue
+
+**2026-12-16.** Each core action version is classified once, as exposed, confirmable or excluded, in [0054_tool_catalogue.sql](../packages/core/migrations/0054_tool_catalogue.sql). [catalogue.ts](../packages/core/src/tools/catalogue.ts) describes those classes. No transport or dispatcher reads that module.
+
+Follow paths live in `weft_meta.assistant_follows`. A path names a reviewed root, a parent and a child action version. Membership is necessary for that child to occur under the root. It grants no permission.
+
+A confirmed effect is refused. `weft.team_effect` raises `confirmation unavailable` when the attempt carries a confirmation. No confirmation can run until an executor binds and checks that exact step. An empty argument object still requires a checked step. SQL `NULL` means the writer has no argument contract.
+
+**Reason:** the catalogue can name what a later assistant may call without giving that call a way to run.

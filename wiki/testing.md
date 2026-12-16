@@ -71,7 +71,7 @@ The [Vendite upgrade test](../packages/core/test/db/vendite-upgrade.db.test.ts) 
 
 S37 [numbering tests](../packages/core/test/db/numbering.db.test.ts) cover the default quote and order series on separate counters, the year rollover in the company time zone and numbers longer than N digits. They check consecutive numbers for concurrent sessions and no gap after a rollback or a failed save. Settings tests refuse people without the Sales settings grant, refuse invalid formats and prefixes in core and in the database, and audit a change that applies to new numbers only. Identifier tests refuse series or format edits that would repeat a number and an allocation whose number was already given, without skipping one. They compare the core and database keys over Unicode whitespace, dotted and dotless i, sigma, sharp s, ligatures and fullwidth forms. Further tests cover company and site isolation, cancellation, revision 2 with revision 1 readable, a revision refused without a ready tax pack, and Sales off. [`numbering.test.ts`](../packages/core/test/numbering.test.ts) checks formatting and the rule each invalid prefix or format breaks without a database.
 
-S38 [print unit tests](../packages/core/test/print.test.ts) cover the A4 layout, neutral tax labels, the same bytes for the same input, and a refusal when IBM Plex Sans has no glyph for a character. [print.db.test.ts](../packages/core/test/db/print.db.test.ts) covers storage under the sha256, a failed store with no row and no fact, reaping an unpublished reservation after one hour, a missing or damaged object, a read-back that throws, an earlier print past the 50 newest, both settings boxes, grants, site and company isolation, and Sales off. The action registry expects `core.quote.printed@1` and `core.catalog.print_settings_changed@1`. Security tests expect `weft_jobs` to hold `weft.quote_print_reap(p_limit integer)`, and they include `quote_prints` and `sales_print_settings`. Appearance and notification rollout tests omit that grant before migration 0046, and they check the runtime connection after the migrations they apply. The migrations list includes `0046_quote_print`, `0047_quote_acceptance`, `0048_orders`, `0049_sales_bindings`, `0050_acceptance`, `0051_disk_data`, `0052_acceptance_version` and `0053_credentials`. Status tests expect the shipped migration count, 53, and 79 protected tables. The sealed quote flow in [`owner.browser.test.ts`](../apps/web/test/browser/owner.browser.test.ts) prints twice with the same hash, downloads the file, refuses a character the font cannot draw in each settings box, saves both boxes, and prints again. [`acceptance.db.test.tsx`](../apps/web/test/db/acceptance.db.test.tsx) lists `/vendite/print` and `/vendite/quotes/print`. The [CI install job](../.github/workflows/ci.yml) expects the schema version of the latest migration file.
+S38 [print unit tests](../packages/core/test/print.test.ts) cover the A4 layout, neutral tax labels, the same bytes for the same input, and a refusal when IBM Plex Sans has no glyph for a character. [print.db.test.ts](../packages/core/test/db/print.db.test.ts) covers storage under the sha256, a failed store with no row and no fact, reaping an unpublished reservation after one hour, a missing or damaged object, a read-back that throws, an earlier print past the 50 newest, both settings boxes, grants, site and company isolation, and Sales off. The action registry expects `core.quote.printed@1` and `core.catalog.print_settings_changed@1`. Security tests expect `weft_jobs` to hold `weft.quote_print_reap(p_limit integer)`, and they include `quote_prints` and `sales_print_settings`. Appearance and notification rollout tests omit that grant before migration 0046, and they check the runtime connection after the migrations they apply. The migrations list includes `0046_quote_print`, `0047_quote_acceptance`, `0048_orders`, `0049_sales_bindings`, `0050_acceptance`, `0051_disk_data`, `0052_acceptance_version`, `0053_credentials` and `0054_tool_catalogue`. Status tests expect the shipped migration count, 54, and 79 protected tables. The sealed quote flow in [`owner.browser.test.ts`](../apps/web/test/browser/owner.browser.test.ts) prints twice with the same hash, downloads the file, refuses a character the font cannot draw in each settings box, saves both boxes, and prints again. [`acceptance.db.test.tsx`](../apps/web/test/db/acceptance.db.test.tsx) lists `/vendite/print` and `/vendite/quotes/print`. The [CI install job](../.github/workflows/ci.yml) expects the schema version of the latest migration file.
 
 The [print and acceptance tests](../packages/core/test/db/print.db.test.ts) exercise file storage, hash verification, quote permissions, the storage cleaner and audit receipts. S39 checks that an empty draft and an older draft without saved totals are refused both before upload and with a ready receipt. The tests observe PostgreSQL lock waits during acceptance, revision and direct line edits. They also check both directions of a contact merge, refusal of direct updates and truncation, and isolation of signed receipts from contact attachments.
 
@@ -276,3 +276,27 @@ It checks the role manifest against executable signatures, bound identity for di
 On the upgrade run the test server install job takes the latest file matching `packages/core/migrations/[0-9]*.sql` and checks `max(version)` against that file's numeric prefix. Both install jobs check that the running `weft-edge-1` container label `org.weftcrm.weft.caddyfile` equals `sha256sum` of `deploy/test-server/Caddyfile`.
 
 [Grant tests](../packages/core/test/db/grants.db.test.ts) check owner access, partial saves, reopening and audit facts. [Sales recovery tests](../packages/core/test/db/vendite.db.test.ts) cover a manual disable during an outage, a manual Sales enable and a removal followed by a restore before a later outage.
+
+## S44 assistant tool catalogue
+
+[tools.test.ts](../packages/core/test/tools.test.ts) is a unit file, so `pnpm --filter @weft/core test` runs it. To run that file alone:
+
+```sh
+pnpm --filter @weft/core exec vitest run test/tools.test.ts
+```
+
+It expects every core action version in the ordinary, confirmable or excluded lists, unique catalogue names, every web action and route export to be named, and [tools.mdx](../docs/site/content/docs/agents/tools.mdx) to equal the text from `renderTools()`. It also checks that a page cursor matches only the same connection and query until its deadline.
+
+Regenerate that page from `packages/core`:
+
+```sh
+node src/tools/docs.ts
+```
+
+[tools.db.test.ts](../packages/core/test/db/tools.db.test.ts) is in the database class, so `pnpm test:db` runs it. To run that file alone:
+
+```sh
+PG_MAJOR=19 DATABASE_URL=postgres://postgres@localhost:5432/weft_test pnpm --filter @weft/core exec vitest run test/db/tools.db.test.ts
+```
+
+It expects each action row's assistant class and each `weft_meta.assistant_follows` edge to match the catalogue, and each reviewed writer to enter `weft.team_effect` with that action first.

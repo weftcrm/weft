@@ -1,6 +1,6 @@
 # Status
 
-As of 2026-12-16, S43 is the latest slice. The work is split into slices, numbered S01 onwards. The current goal is the core plus a minimal Sales plugin.
+As of 2026-12-16, S44 is the latest slice. The work is split into slices, numbered S01 onwards. The current goal is the core plus a minimal Sales plugin.
 
 ## Phase 3 slices
 
@@ -56,6 +56,7 @@ As of 2026-12-16, S43 is the latest slice. The work is split into slices, number
 
 - **S42, end-to-end acceptance** adds [0050](../packages/core/migrations/0050_acceptance.sql), the [owner checklist](../docs/site/content/docs/team/acceptance.mdx) and a required [Playwright sale](../apps/web/test/browser/owner.browser.test.ts) on a fresh install with two sites and five ready roles. CI runs it on PostgreSQL 19 and 18. The project maintainer must separately approve all eight steps on the test server.
 - **S43, assistant credentials** is on `main` and disabled. Provisioning creates the sixth database login, `weft_assistant` ([roles.ts](../packages/core/src/roles.ts)). [0053_credentials.sql](../packages/core/migrations/0053_credentials.sql) grants that login use of the `weft` schema. A transaction proves one delegated credential and stores that person on the transaction proof. Later reads and changes use that proof, check the person's grants, and name the person in history. Revoking access, resetting the authenticator, changing or resetting the password, or locking the authenticator invalidates the credential. There is no connection screen and no public assistant API. The edge answers 404 for the reserved assistant, authorization, discovery and confirmation paths. See [Decisions](./decisions.md#s43-delegated-credentials).
+- **S44, assistant tool catalogue** is on `main`. [0054_tool_catalogue.sql](../packages/core/migrations/0054_tool_catalogue.sql) classifies each action version as exposed, confirmable or excluded, and stores follow paths in `weft_meta.assistant_follows`. A follow path grants no permission. [catalogue.ts](../packages/core/src/tools/catalogue.ts) only describes those classes: no transport or dispatcher reads it. `weft.team_effect` refuses a confirmed effect until an executor can bind and check that step. There is no assistant endpoint, no OAuth, no confirmation issuer and no executor. See [Decisions](./decisions.md#s44-assistant-tool-catalogue).
 
 ## Contacts interface
 
@@ -65,6 +66,6 @@ The UI refresh foundation is on `main` (pull request 61): a side menu that follo
 
 ## Next
 
-S43 is on `main` and leaves delegated credentials disabled. There is no connection screen and no public assistant API. The next slice is not chosen here.
+S44 is on `main`. The catalogue describes permissions and confirmation classes. There is no assistant endpoint, no OAuth, no confirmation issuer and no executor. The next slice is not chosen here.
 
 Update this page in the pull request that merges a slice. Back to the [Overview](./overview.md).
