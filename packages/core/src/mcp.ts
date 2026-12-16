@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Narrow entry point for the HTTP processes. Keep plugin hosts and writers
+// out of the transport's module graph.
+export { holdConnection } from "./context.ts";
+export { proveCredential } from "./credentials.ts";
+export {
+  admission,
+  createOAuthBackchannel,
+  digest,
+  headers,
+  origin,
+  protectedResourceMetadata,
+  sourceNetwork,
+} from "./oauth.ts";
+export { createPool } from "./pool.ts";
+export { ASSISTANT_ROLE } from "./roles.ts";
+export { PAGE_BOUNDS, pageSize, readCursor, signCursor } from "./tools/cursor.ts";

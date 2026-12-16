@@ -202,6 +202,7 @@ export function createOAuthBrowser(config: Browser) {
   const key = Buffer.from(
     hkdfSync("sha256", secret, company, `oauth continuation v1 ${issuer}`, 32),
   );
+  const bodies = new Map<string, number>();
   const enter = admission(
     new Map([
       // Reserve a fifth of the authorization rate for signed-in people during bursts.
@@ -318,16 +319,21 @@ export function createOAuthBrowser(config: Browser) {
         if (!release) return fail(429);
         const ok = await asViewer(business, company, actor, async (c) => {
           await c.query("set local lock_timeout='2s'; set local statement_timeout='5s'");
-          const row = await c.query("select weft.oauth_continue($1,$2,$3,$4,$5,$6,$7,$8) as ok", [
-            Buffer.from(rid, "base64url"),
-            pending.client,
-            pending.uri,
-            pending.resource,
-            Buffer.from(pending.challenge, "base64url"),
-            pending.scope,
-            pending.state,
-            new Date(pending.expires),
-          ]);
+          // Bound the deadline by both clocks. A small host/DB skew must
+          // never extend consent or invalidate a freshly issued cookie.
+          const row = await c.query(
+            "select weft.oauth_continue($1,$2,$3,$4,$5,$6,$7,least($8::timestamptz,clock_timestamp()+interval '10 minutes')) as ok",
+            [
+              Buffer.from(rid, "base64url"),
+              pending.client,
+              pending.uri,
+              pending.resource,
+              Buffer.from(pending.challenge, "base64url"),
+              pending.scope,
+              pending.state,
+              new Date(pending.expires),
+            ],
+          );
           signal.throwIfAborted();
           return row.rows[0].ok;
         });
@@ -357,8 +363,10 @@ export function createOAuthBrowser(config: Browser) {
       if (!actor || actor === "restricted") return fail(403);
       // Only a full session may stream a form. Slow or malformed input never
       // occupies an approval slot or spends the transaction rate budget.
+      if ((bodies.get(actor.id) ?? 0) >= 2) return fail(429);
       const finishBody = enter("body", network);
       if (!finishBody) return fail(429);
+      bodies.set(actor.id, (bodies.get(actor.id) ?? 0) + 1);
       const deadline = AbortSignal.any([signal, AbortSignal.timeout(2000)]);
       let body: string | null;
       try {
@@ -366,6 +374,9 @@ export function createOAuthBrowser(config: Browser) {
       } catch {
         return fail(deadline.aborted ? 408 : 400);
       } finally {
+        const active = (bodies.get(actor.id) ?? 1) - 1;
+        if (active) bodies.set(actor.id, active);
+        else bodies.delete(actor.id);
         finishBody();
       }
       if (body === null) return fail(413);

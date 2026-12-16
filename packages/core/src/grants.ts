@@ -163,6 +163,7 @@ export const PLUGIN_GRANTS: Readonly<Record<string, readonly string[]>> = {
 };
 
 const ASSISTANT_READ = [
+  "function weft.assistant_admission(): EXECUTE",
   "function weft.agenda_for(p_day date, p_after uuid): EXECUTE",
   "function weft.catalog_price_lists(): EXECUTE",
   "function weft.catalog_prices(): EXECUTE",

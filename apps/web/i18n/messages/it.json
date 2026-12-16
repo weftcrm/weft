@@ -970,6 +970,7 @@
   "notifications.kind.task_assigned": "Mi viene assegnato un compito",
   "notifications.inApp": "Mostra nella campanella",
   "notifications.email": "Inviami un'email",
+  "notifications.requestLanguage": "Per le richieste degli assistenti usiamo la lingua scelta al collegamento o sul dispositivo. Altrimenti usiamo questa lingua.",
   "notifications.locale": "Lingua delle email",
   "notifications.save": "Salva le preferenze",
   "notifications.done.read": "Segnata come letta.",

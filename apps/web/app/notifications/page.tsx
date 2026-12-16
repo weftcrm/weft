@@ -170,6 +170,7 @@ export default async function NotificationsPage({
                   }))}
                   defaultValue={view.preferences.locale ?? locale}
                 />
+                <p className="room__text">{t("notifications.requestLanguage")}</p>
                 <Submit primary label={t("notifications.save")} />
               </form>
             ))}

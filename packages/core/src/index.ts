@@ -2,9 +2,7 @@
 // @weft/core: what the app uses at run time. Admin operations (provisioning and
 // migrations) are in "@weft/core/admin"; the database test harness is in
 // "@weft/core/testing".
-import pg from "pg";
-import { ASSISTANT_ROLE, RUNTIME_ROLE } from "./roles.ts";
-import { assertRuntimeConnection } from "./session.ts";
+import * as pools from "./pool.ts";
 
 export {
   ACTION_ID,
@@ -494,60 +492,8 @@ export {
   venditeUserDisable,
 } from "./vendite.ts";
 
-export interface PoolOptions {
-  /** The role every connection must be: weft_runtime (default), weft_jobs, weft_business, weft_assistant or weft_indexer. */
-  role?: string;
-  /** Longest wait for a connection, new or from a full pool. */
-  connectionTimeoutMillis?: number;
-  /** Longest run of one statement, enforced by the server; 0 for none. */
-  statementTimeoutMillis?: number;
-  /** Longest wait for one query, enforced by the client when the server stops answering. */
-  queryTimeoutMillis?: number;
-  /** Called when an idle connection fails, for example when the server restarts. */
-  onIdleError?: (error: Error) => void;
-  /** Most connections open at once. Defaults to 10. */
-  max?: number;
-}
-
-/** The waits of the runtime pool, so a database that stops answering fails fast. */
-export const POOL_TIMEOUTS = Object.freeze({
-  connectionTimeoutMillis: 5_000,
-  statementTimeoutMillis: 10_000,
-  queryTimeoutMillis: 15_000,
-});
-
-function logIdleError(error: Error): void {
-  // The message of a pg error names no password or connection string.
-  console.error(`weft: an idle database connection failed: ${error.message}`);
-}
-
-/**
- * A connection pool for a runtime role. Every new connection must pass the runtime
- * check (session.ts) before anyone uses it, so a misconfigured connection string
- * that names a privileged role fails instead of running queries. Every wait is
- * bounded, and a connection that fails while idle is logged and replaced, not
- * thrown as an unhandled error.
- */
-export function createPool(connectionString: string, options: PoolOptions = {}): pg.Pool {
-  const role = options.role ?? RUNTIME_ROLE;
-  const pool = new pg.Pool({
-    connectionString,
-    max: options.max ?? 10,
-    application_name: "weft",
-    keepAlive: true,
-    connectionTimeoutMillis:
-      options.connectionTimeoutMillis ?? POOL_TIMEOUTS.connectionTimeoutMillis,
-    statement_timeout:
-      role === ASSISTANT_ROLE
-        ? 5000
-        : (options.statementTimeoutMillis ?? POOL_TIMEOUTS.statementTimeoutMillis),
-    query_timeout: options.queryTimeoutMillis ?? POOL_TIMEOUTS.queryTimeoutMillis,
-    onConnect: (client) => assertRuntimeConnection(client, role),
-  });
-  const onIdleError = options.onIdleError ?? logIdleError;
-  pool.on("error", (error) => onIdleError(error));
-  return pool;
-}
+export type PoolOptions = pools.PoolOptions;
+export const { createPool, POOL_TIMEOUTS } = pools;
 
 export { acceptanceChecklist, acceptanceState } from "./acceptance.ts";
 export {

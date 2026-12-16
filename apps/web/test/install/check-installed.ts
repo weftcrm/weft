@@ -53,7 +53,9 @@ import {
 } from "@weft/core";
 import { openFullSession, type TestDatabase } from "@weft/core/testing";
 import { hashPassword } from "better-auth/crypto";
+import { serializeSignedCookie } from "better-call";
 import pg from "pg";
+import { checkMcp } from "./mcp.ts";
 
 const HOME = process.env.WEFT_HOME ?? "/opt/weft";
 const ENV_FILE = `${HOME}/weft.env`;
@@ -278,26 +280,6 @@ async function main(): Promise<void> {
       })) === 200,
       "the edge replaces the secret a client sends",
     );
-    for (const path of [
-      "/mcp",
-      "/mcp/",
-      "/oauth/authorize",
-      "/oauth/continue/abcdefghijklmnop",
-      "/oauth/consent",
-      "/oauth/consent/abcdefghijklmnop",
-      "/oauth/token",
-      "/oauth/register",
-      "/oauth/revoke",
-      "/.well-known/oauth-authorization-server",
-      "/.well-known/oauth-protected-resource/mcp",
-      "/confirm/request",
-    ]) {
-      for (const method of ["GET", "POST"])
-        check(
-          (await status(path, { method, redirect: "manual" })) === 404,
-          `Reserved path ${path} returned an unexpected response`,
-        );
-    }
     const plain = await fetch(`http://${SITE}/stato`, { redirect: "manual" });
     await plain.body?.cancel();
     check(
@@ -550,6 +532,17 @@ async function main(): Promise<void> {
     }
     ok("push assets and worker are available with mail off");
 
+    const sessionCookie =
+      (
+        await serializeSignedCookie(
+          "__Secure-weft.session_token",
+          session,
+          need("WEFT_AUTH_SECRET"),
+        )
+      ).split(";")[0] ?? "";
+    const bearer = await checkMcp(admin, BASE, COMPANY, ownerId, sessionCookie);
+    ok("assistant discovery, stateless reads, consent scope and cancellation through the edge");
+
     // 4. The logs. Requests the client leaves before the answer is complete
     // make the edge log a warning with the request it sent to the app, which
     // carries the edge's secret: the edge's log filter must drop it.
@@ -565,6 +558,10 @@ async function main(): Promise<void> {
       "weft.env holds the generated passwords and secrets",
     );
     const logs = compose("logs", "--no-color", "--no-log-prefix");
+    check(
+      !logs.includes(bearer) && !logs.includes(session),
+      "no assistant or browser credential in logs",
+    );
     check(logs.length > 0, "the containers have logs");
     check(
       secrets.every((value) => !logs.includes(value)),

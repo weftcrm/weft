@@ -309,7 +309,12 @@ export function createOAuthBackchannel(
       if (type !== (register ? "application/json" : "application/x-www-form-urlencoded"))
         return error("invalid_request", 415);
       signal.throwIfAborted();
-      const body = await bodyOf(request, signal);
+      const deadline = AbortSignal.any([signal, AbortSignal.timeout(2000)]);
+      const body = await bodyOf(request, deadline).catch((error) => {
+        if (deadline.aborted) return undefined;
+        throw error;
+      });
+      if (body === undefined) return error("invalid_request", 408);
       if (body === null) return error("invalid_request", 413);
       if (register) {
         const data = registration(body);

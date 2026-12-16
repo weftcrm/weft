@@ -257,7 +257,7 @@ check_env_file() {
 check_passwords() {
   local key value
   for key in POSTGRES_PASSWORD WEFT_MIGRATOR_PASSWORD WEFT_RUNTIME_PASSWORD \
-    WEFT_BUSINESS_PASSWORD WEFT_JOBS_PASSWORD WEFT_INDEXER_PASSWORD; do
+    WEFT_BUSINESS_PASSWORD WEFT_ASSISTANT_PASSWORD WEFT_JOBS_PASSWORD WEFT_INDEXER_PASSWORD; do
     value="$(setting "$key")"
     [ -z "$value" ] && [ "$1" = some ] && continue
     [[ "$value" =~ ^[0-9a-f]{32,}$ ]] ||
@@ -346,7 +346,7 @@ touch "$ENV_FILE"
 chmod 600 "$ENV_FILE"
 check_env_file
 for key in POSTGRES_PASSWORD WEFT_MIGRATOR_PASSWORD WEFT_RUNTIME_PASSWORD \
-  WEFT_BUSINESS_PASSWORD WEFT_JOBS_PASSWORD WEFT_INDEXER_PASSWORD WEFT_AUTH_SECRET WEFT_EDGE_SECRET; do
+  WEFT_BUSINESS_PASSWORD WEFT_ASSISTANT_PASSWORD WEFT_JOBS_PASSWORD WEFT_INDEXER_PASSWORD WEFT_AUTH_SECRET WEFT_EDGE_SECRET; do
   ensure "$key" "$(openssl rand -hex 32)"
 done
 ensure WEFT_COMPANY_ID "$(cat /proc/sys/kernel/random/uuid)"
@@ -467,6 +467,9 @@ WEFT_ADMIN_DATABASE_URL="$admin_url" WEFT_DATABASE_NAME=weft \
   # command predates the indexer. S22 provisioning creates it on upgrade.
   printf "select pg_catalog.format('alter role %%I password %%L', rolname, '%s') from pg_catalog.pg_roles where rolname = 'weft_indexer' %s\n" \
     "$(setting WEFT_INDEXER_PASSWORD)" '\gexec'
+  # Older provisioning commands also predate the assistant login.
+  printf "select pg_catalog.format('alter role %%I password %%L', rolname, '%s') from pg_catalog.pg_roles where rolname = 'weft_assistant' %s\n" \
+    "$(setting WEFT_ASSISTANT_PASSWORD)" '\gexec'
 } | compose exec -T db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -q
 WEFT_MIGRATOR_DATABASE_URL="postgres://weft_migrator:$(setting WEFT_MIGRATOR_PASSWORD)@db:5432/weft" \
   core -e WEFT_MIGRATOR_DATABASE_URL app node src/cli.ts migrate --through=24
@@ -478,7 +481,7 @@ core app node src/cli.ts load-fixture
 # and a failed one stops the install. On an upgrade, the containers that run
 # keep running until step 8.
 compose exec -T db psql -U postgres -d weft -v ON_ERROR_STOP=1 -q -c 'select weft.manage_disk_budget()' >/dev/null
-services=(app edge retain work)
+services=(app edge retain work mcp)
 # The app and the work command use the image built in step 5; the edge's comes
 # from its registry.
 compose pull --quiet edge

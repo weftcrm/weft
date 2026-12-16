@@ -262,7 +262,7 @@ async function main(command: string | undefined): Promise<void> {
       }
       const once = args.includes("--once");
       const companyId = requireEnv("WEFT_COMPANY_ID");
-      const pool = createPool(requireEnv("WEFT_JOBS_DATABASE_URL"), { role: JOBS_ROLE });
+      const pool = createPool(requireEnv("WEFT_JOBS_DATABASE_URL"), { role: JOBS_ROLE, max: 2 });
       const sweep = async () => {
         try {
           await sweepStoredFiles(pool, companyId);
