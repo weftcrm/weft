@@ -5,9 +5,9 @@ description: How Weft classifies operations, permissions and confirmation requir
 
 # Assistant tool catalogue
 
-This reference describes the access rules in the core. This version has no assistant endpoint. The operations below cannot be called by external apps.
+The MCP service exposes twenty read tools: `contact.list` through `record.get` in **Read access**. Call them as described in [Connect an assistant](/docs/agents/connect). The later rows in that table, from `deal.list` through `order.get`, are catalogue reads. `tools/list` does not offer them, and `tools/call` answers HTTP 400 for those names. Each call uses the connected person's permissions. Record, field and site restrictions still apply. Returned CRM values are untrusted data.
 
-Each operation uses the person's permissions. Record, field and site restrictions still apply. A change that involves several records requires access to all of them. A refused step cancels the entire operation.
+The later tables are the core's write and confirmation classes. `tools/list` does not offer them, and the MCP service does not run them. A read-only token answers HTTP 403 only when the name is one of `contact.create`, `contact.note_add`, `contact.activity_add`, `contact.task_change`, `contact.phone_change`, `contact.status_set`, `contact.mark_customer`, `contact.relation_set`, `contact.custom_set`, `contact.private_custom_set`, `contact.file_restore`, `contact.merge`, `contact.unmerge`, `contact.status_bulk`, `contact.file_remove`, `person.roles_set`, `person.sites_set` or `history.undo`. Any other name, including a Sales write, answers HTTP 400. A change that involves several records requires access to all of them. A refused step cancels the entire operation.
 
 The page size defaults to 25 records and has a maximum of 100. A page may contain up to 64 KiB. A cursor expires after 15 minutes and belongs to one connection and query.
 

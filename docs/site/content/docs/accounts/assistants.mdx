@@ -1,11 +1,11 @@
 ---
 title: Assistants
-description: Company assistant policy, each person's connections, and the connect screen the shipped edge does not serve.
+description: Company assistant policy, each person's connections, and how an app connects.
 ---
 
 # Assistants
 
-Assistants start disabled. `assistants_enabled` is false until an owner turns it on. The public assistant API stays closed. The edge returns HTTP 404, before the app, for `/mcp`, `/oauth` (including paths under it), `/.well-known/oauth-*` and `/confirm` (including paths under it).
+Assistants start disabled. `assistants_enabled` is false until an owner turns it on. A new installation stays that way. The read-only MCP endpoint is described in [Connect an assistant](/docs/agents/connect). Until an owner allows assistants, a token cannot read records.
 
 ## Company policy
 
@@ -23,4 +23,4 @@ On **People**, an owner sees the same rows for a person who has a live connectio
 
 The app has a page titled **Connect an assistant** at `/oauth/consent/<id>`. It shows the return address and an unverified app name. When the person may connect, they choose **Read only** or **Read and edit** (hidden when the request is read-only), enter an authenticator code, and choose **Connect app** or **Decline**. A code that is wrong or already used asks for the next code. A request that is gone says to start again from the app. The form posts to `/oauth/consent`.
 
-The shipped edge answers 404 on `/oauth` before that page. Registration, token exchange and revocation are not mounted on the web server. Rules for names, limits, token lifetimes and revocation are in [Assistant credentials](/docs/self-hosting/security).
+The app serves that page, and it serves registration, token exchange and revocation. The edge forwards `/oauth` and `/confirm` to the app. It forwards `/mcp` to the MCP process. Rules for names, limits, token lifetimes and revocation are in [Assistant credentials](/docs/self-hosting/security).
