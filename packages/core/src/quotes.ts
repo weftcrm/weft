@@ -81,6 +81,8 @@ export class QuoteDeniedError extends Error {
   }
 }
 
+export class QuoteDiscountError extends QuoteDeniedError {}
+
 export type QuoteStatus = "draft" | "superseded" | "cancelled" | "accepted";
 
 export interface Quote {
@@ -217,6 +219,13 @@ export function refusal(error: unknown): never {
   }
   // 55000: Vendite is not enabled for quote writes.
   if (code === "55000") throw new QuoteSalesOffError();
+  if (
+    code === "42501" &&
+    cause instanceof Error &&
+    "detail" in cause &&
+    cause.detail === "discount_web_only"
+  )
+    throw new QuoteDiscountError();
   if (
     code === "42501" ||
     error instanceof ActionDeniedError ||

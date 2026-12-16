@@ -5,10 +5,12 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  ASSISTANT_ROLE,
   acceptQuote,
   addContactNote,
   addQuoteLine,
   attachContactFile,
+  BUSINESS_ROLE,
   createContact,
   createDeal,
   createPerson,
@@ -37,6 +39,7 @@ import {
   venditeUserDisable,
   withCompany,
 } from "@weft/core";
+import { proveCredential } from "@weft/core/mcp";
 import { createTestDatabase, openFullSession } from "@weft/core/testing";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { assistantFixture, fixtureCredential } from "../../core/src/assistant-demo.ts";
@@ -95,13 +98,14 @@ afterEach(() => {
 });
 
 async function call(
-  name: string,
+  name: string | null,
   args: unknown,
   version = modern,
   extra: object = {},
   token = f.token,
 ) {
   const current = version === modern;
+  const method = name === null ? "tools/list" : "tools/call";
   const headers = {
     "x-weft-edge-secret": edge,
     "x-weft-client-ip": `2001:db8:${++network}::1`,
@@ -109,7 +113,7 @@ async function call(
     accept: "application/json, text/event-stream",
     authorization: "Bearer " + token,
     "mcp-protocol-version": version,
-    ...(current ? { "mcp-method": "tools/call", "mcp-name": name } : {}),
+    ...(current ? { "mcp-method": method, ...(name === null ? {} : { "mcp-name": name }) } : {}),
   };
   const meta = {
     "io.modelcontextprotocol/protocolVersion": modern,
@@ -121,15 +125,21 @@ async function call(
     method: "POST",
     body: JSON.stringify({
       jsonrpc: "2.0",
-      method: "tools/call",
+      method,
       id: 1,
-      params: { name, arguments: args, ...(current ? { _meta: meta } : {}), ...extra },
+      params: {
+        ...(name === null ? {} : { name, arguments: args }),
+        ...(current ? { _meta: meta } : {}),
+        ...extra,
+      },
     }),
   });
   if (res.status === 401 || res.status === 403)
     return { http: res.status, data: undefined, result: undefined, error: undefined };
   const wire = (await res.json()) as {
     result?: {
+      tools?: { name: string }[];
+      cacheScope?: string;
       content?: { text: string }[];
       requestState?: string;
       resultType?: string;
@@ -624,7 +634,7 @@ it("reads the catalogue and drafts without discounts under the connected person"
   ).toEqual([{ id: line, discount_bps: 0, gross_minor: "24400" }]);
   const discounted = await createQuote(...web(), f.contact, "Web", null, 1000);
   expect((await call("quote.line_add", { ...priced, quote: discounted })).data.error).toBe(
-    "denied",
+    "discount_web_only",
   );
   expect(
     (await f.admin.query("select from weft.quote_lines where quote_id=$1", [discounted])).rowCount,
@@ -665,36 +675,158 @@ it("reads the catalogue and drafts without discounts under the connected person"
   }
 });
 
-it("keeps Sales readable while the provider or barrier blocks writes", async () => {
+it("lists and calls Sales only while Vendite is enabled and gates writes on the barrier", async () => {
+  const read = await fixtureCredential(f.admin, f.company, f.web.id, "read");
+  const reads = [
+    "catalog.products",
+    "catalog.variants",
+    "catalog.price_lists",
+    "catalog.prices",
+    "catalog.regimes",
+    "catalog.tax_line",
+    "deal.stages",
+    "deal.list",
+    "quote.print_page",
+    "quote.prints",
+  ];
+  const writes = ["deal.create", "deal.move", "quote.create", "quote.line_add"];
+  const all = [...reads, ...writes];
+  async function listed(token: string, expected: string[]) {
+    const { result } = await call(null, {}, modern, {}, token);
+    expect(result?.cacheScope).toBe("private");
+    const names = result?.tools?.map((t) => t.name);
+    expect(names).toContain("site.list");
+    expect(names?.filter((name) => all.includes(name)).sort()).toEqual([...expected].sort());
+  }
+  async function unknown(names: string[], token: string) {
+    for (const name of names)
+      expect(await call(name, {}, modern, {}, token), name).toMatchObject({
+        http: 400,
+        error: { code: -32602, message: "Unknown tool or invalid parameters" },
+      });
+  }
+  async function off() {
+    await listed(f.token, []);
+    await listed(read.token, []);
+    await unknown(writes, read.token);
+  }
+  await off();
+  await unknown(["catalog.products", "deal.create"], f.token);
   const barrier = await enableSales();
+  await listed(f.token, all);
+  await listed(read.token, reads);
+  for (const name of writes) expect((await call(name, {}, modern, {}, read.token)).http).toBe(403);
   const args = { contact: f.contact, title: "Test" };
   const { deal } = await plain("deal.create", args);
   const { quote } = await plain("quote.create", args);
-  const stage = (await call("deal.stages", {})).data.rows.find(
-    (s: { type: string }) => s.type === "lost",
-  ).id;
-  const read = await fixtureCredential(f.admin, f.company, f.web.id, "read");
-  const writes = [
-    ["deal.create", args],
-    ["deal.move", { deal, stage }],
-    ["quote.create", args],
-    ["quote.line_add", { quote, kind: "vendite.note", body: "Text", quantity: 1 }],
-  ] as const;
-  for (const [name, input] of writes)
-    expect((await call(name, input, modern, {}, read.token)).http).toBe(403);
-  const closed = async () => {
-    for (const [name, input] of writes)
-      expect((await call(name, input)).data.error, name).toBe("denied");
-    expect((await call("deal.list", {})).data.rows).toMatchObject([{ id: deal }]);
-    expect((await call("quote.print_page", { quote })).data.url).toBe(
-      `${issuer}/vendite/quotes/${quote}#prints`,
-    );
-  };
   barrier.mockResolvedValue("barrier_report_stale");
-  await closed();
+  await listed(f.token, reads);
+  await unknown(writes, f.token);
+  expect((await call("deal.list", {})).data.rows).toMatchObject([{ id: deal }]);
+  expect((await call("quote.print_page", { quote })).data.url).toBe(
+    `${issuer}/vendite/quotes/${quote}#prints`,
+  );
   barrier.mockResolvedValue("barrier_ready");
+  await listed(f.token, all);
   expect((await venditeUserDisable(...web())).answer).toBe("disabled");
-  await closed();
+  await off();
+  await unknown(all, f.token);
+});
+
+async function chairPrice() {
+  const product = await createProduct(...web(), "Chair");
+  const variant = await createVariant(...web(), product, "Blue");
+  const list = await createPriceList(...web(), "Retail", "EUR", true);
+  await setPrice(...web(), list, variant, 12000n);
+  const priceId = (await listPrices(...web())).find((p) => p.variantId === variant)?.id;
+  if (!priceId) throw new Error("Missing price");
+  return priceId;
+}
+
+it("refuses inherited discounts at the SQL writer under both assistant credentials", async () => {
+  await enableSales();
+  const price = await chairPrice();
+  const quote = await createQuote(...web(), f.contact, "Web", null, 1000);
+  const { admin, company, connection } = f;
+  for (const role of [ASSISTANT_ROLE, BUSINESS_ROLE]) {
+    const id = randomUUID();
+    const confirmation = randomUUID();
+    await admin.query("begin");
+    try {
+      await admin.query("select set_config('weft.company_id',$1,true)", [company]);
+      if (role === BUSINESS_ROLE) {
+        // Drafting has no confirmed route. Model an admitted child and pass
+        // its checked arguments to the real effect gate for this transaction.
+        await admin.query(
+          `insert into weft.assistant_confirmations(company_id,id,connection,decided_session,state,root_call,bound_until)
+           select $1,$2,$3,id,'bound',gen_random_uuid(),now()+interval '1 minute' from weft_auth.sessions where token=$4`,
+          [company, confirmation, connection, f.web.credential.session],
+        );
+        await admin.query(
+          `insert into weft.assistant_confirmation_steps(company_id,confirmation,ordinal,parent_ordinal,
+            action_id,action_version,target_kind,target_id,args,claimed,effect_checked) values
+            ($1,$2,0,null,'core.quote.cancelled',1,'quote',$3,'{}',null,true),
+            ($1,$2,1,0,'core.quote_line.added',1,'quote',$3,'{}',$4,false)`,
+          [company, confirmation, quote, id],
+        );
+        await admin.query(
+          `insert into weft.action_attempts(company_id,id,actor_kind,actor_name,via,action_id,action_version,
+           target_kind,target_id,state,lease_owner,lease_expires_at,connection,confirmation) values
+           ($1,$2,'user',$3,'mcp','core.quote_line.added',1,'quote',$4,'pending','fixture',now()+interval '1 minute',$5,$6)`,
+          [company, id, f.web.id, quote, connection, confirmation],
+        );
+        await admin.query(`create or replace function weft.team_effect(p_call uuid,p_action text,p_target_kind text,p_target uuid)
+          returns uuid language sql security definer set search_path = '' as $$
+            select weft.team_effect(p_call,p_action,p_target_kind,p_target,'{}'::jsonb)
+          $$`);
+      }
+      await admin.query(`set local role ${role}`);
+      if (role === BUSINESS_ROLE)
+        await proveCredential(admin, {
+          kind: "confirmed",
+          confirmation,
+          session: f.web.credential.session,
+        });
+      else {
+        await proveCredential(admin, f.actor.credential);
+        await admin.query(
+          "select weft.open_person_attempt($1,'mcp','core.quote_line.added',1,'quote',$2,'fixture',60)",
+          [id, quote],
+        );
+      }
+      await admin.query("savepoint line");
+      await expect(
+        admin.query(
+          "select weft.quote_line_add($1,$2,$3,'vendite.product',$4,'Chair',1,'standard',0)",
+          [id, randomUUID(), quote, price],
+        ),
+      ).rejects.toMatchObject({
+        code: "42501",
+        message: "assistant_excluded",
+        detail: "discount_web_only",
+      });
+      await admin.query("rollback to line");
+      await admin.query("reset role");
+      expect(
+        (await admin.query("select from weft.quote_lines where quote_id=$1", [quote])).rowCount,
+      ).toBe(0);
+      expect((await admin.query("select from weft.team_effects where id=$1", [id])).rowCount).toBe(
+        0,
+      );
+      await admin.query(`set local role ${role}`);
+      const note = randomUUID();
+      await admin.query(
+        "select weft.quote_line_add($1,$2,$3,'vendite.note',null,'Note',1,null,0)",
+        [id, note, quote],
+      );
+      await admin.query("reset role");
+      expect(
+        (await admin.query("select id from weft.quote_lines where quote_id=$1", [quote])).rows,
+      ).toEqual([{ id: note }]);
+    } finally {
+      await admin.query("rollback");
+    }
+  }
 });
 
 it("moves deals alone and inside an approved order with the real nested customer follow", async () => {
@@ -705,12 +837,7 @@ it("moves deals alone and inside an approved order with the real nested customer
   const buyer = await contact("Order buyer");
   const deal = await createDeal(...web(), buyer, "Linked");
   const quote = await createQuote(...web(), buyer, "Order", deal);
-  const product = await createProduct(...web(), "Chair");
-  const variant = await createVariant(...web(), product, "Blue");
-  const list = await createPriceList(...web(), "Retail", "EUR", true);
-  await setPrice(...web(), list, variant, 12000n);
-  const priceId = (await listPrices(...web())).find((p) => p.variantId === variant)?.id;
-  if (!priceId) throw new Error("Missing price");
+  const priceId = await chairPrice();
   await addQuoteLine(...web(), quote, {
     kind: "vendite.product",
     priceId,

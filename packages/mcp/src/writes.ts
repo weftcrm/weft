@@ -119,6 +119,7 @@ export async function runOperation(
       requestState: signed(row),
     };
   } catch (e) {
+    if (e instanceof core.QuoteDiscountError) throw new Refused("discount_web_only");
     if (e instanceof core.ActionFailedError)
       throw new Refused(e.recorded === "unknown" ? "outcome_unknown" : "failed");
     if (

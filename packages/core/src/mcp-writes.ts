@@ -30,11 +30,12 @@ export { createDeal, DealDeniedError, DealInputError, moveDeal } from "./deals.t
 export { FileInputError } from "./file-limits.ts";
 export { restoreContactFile } from "./files.ts";
 export { changeContactPhone, HistoryInputError, undoHistory } from "./history.ts";
-export { QuoteSalesOffError } from "./quote-gate.ts";
+export { QuoteSalesOffError, salesBarrierReady } from "./quote-gate.ts";
 export {
   addQuoteLine,
   createQuote,
   QuoteDeniedError,
+  QuoteDiscountError,
   QuoteInputError,
   QuoteNumberTakenError,
   QuoteTaxError,

@@ -11,7 +11,7 @@ import {
   sourceNetwork,
 } from "@weft/core/mcp";
 import type pg from "pg";
-import { admit, InvalidToken, session } from "./database.ts";
+import { admit, InvalidToken, salesAccess, session } from "./database.ts";
 import { dispatch, type Reply } from "./protocol.ts";
 import { Oversize, readTool, tools } from "./reads.ts";
 import { runOperation } from "./writes.ts";
@@ -128,20 +128,25 @@ export function endpoint(pool: pg.Pool, company: string, issuer: string, edge: s
             body: { jsonrpc: "2.0", error: { code: -32700, message: "Parse error" } },
           };
         }
-        const reply = await dispatch(h, body, identity.level, (tool, args, state) =>
-          !tools.some((t) => t.name === tool)
-            ? runOperation(
-                pool,
-                transaction,
-                { ...identity, company, issuer, key: stateKey },
-                token,
-                tool,
-                args,
-                state,
-              )
-            : transaction((client) =>
-                readTool(client, { ...identity, company, issuer, key }, tool, args),
-              ),
+        const reply = await dispatch(
+          h,
+          body,
+          identity.level,
+          (tool, args, state) =>
+            !tools.some((t) => t.name === tool)
+              ? runOperation(
+                  pool,
+                  transaction,
+                  { ...identity, company, issuer, key: stateKey },
+                  token,
+                  tool,
+                  args,
+                  state,
+                )
+              : transaction((client) =>
+                  readTool(client, { ...identity, company, issuer, key }, tool, args),
+                ),
+          (writes) => salesAccess(transaction, writes),
         );
         if (
           reply.status === 200 &&

@@ -169,8 +169,9 @@ export async function checkMcp(
         };
       };
       check(
-        body.result.tools.length === 52 &&
-          body.result.tools.filter((t) => t.annotations.readOnlyHint).length === 31 &&
+        body.result.tools.length === 38 &&
+          !body.result.tools.some((t) => /^(catalog|deal|quote|order)\./.test(t.name)) &&
+          body.result.tools.filter((t) => t.annotations.readOnlyHint).length === 21 &&
           body.result.tools.some((t) => t.name === "confirmation.result") &&
           isDeepStrictEqual(
             body.result.tools
@@ -192,13 +193,9 @@ export async function checkMcp(
               "contact.status_set",
               "contact.task_change",
               "contact.unmerge",
-              "deal.create",
-              "deal.move",
               "history.undo",
               "person.roles_set",
               "person.sites_set",
-              "quote.create",
-              "quote.line_add",
             ],
           ) &&
           (!modern || body.result.cacheScope === "private"),
@@ -232,64 +229,35 @@ export async function checkMcp(
       params: { _meta: meta, name, arguments: args, ...extra },
     });
     const modernCall = (name: string) => ({ ...modernHeaders, "mcp-name": name });
-    // A fresh install has no Sales provider. Core lists remain readable
-    // and no credential can turn a closed Sales gate into a mutation.
-    const stages = (
-      await admin.query(
-        "select id,parent_id,type,ready_key,label,colour,position as stage_position from weft.deal_stages where company_id=$1 order by position",
-        [company],
-      )
-    ).rows;
-    check(stages.length === 4, "initial deal stages");
-    const quote = randomUUID();
-    const draft = { contact, title: "Draft" };
-    const line = { quote, kind: "vendite.note", body: "Delivery", quantity: 1 };
-    const empty = { rows: [], next: null };
-    const invalid = { error: "Invalid arguments or expired cursor." };
-    const denied = { error: "denied" };
-    const sales: [string, object, object][] = [
-      ["catalog.products", {}, empty],
-      ["catalog.variants", {}, empty],
-      ["catalog.price_lists", {}, empty],
-      ["catalog.prices", {}, empty],
-      ["catalog.regimes", {}, empty],
-      [
-        "catalog.tax_line",
-        { amountMinor: 100, vatIncluded: false, category: "standard" },
-        {
-          rows: [{ code: "missing", net_minor: null, vat_minor: null, gross_minor: null }],
-          next: null,
-        },
-      ],
-      ["deal.stages", {}, { rows: stages, next: null }],
-      ["deal.list", { contact }, empty],
-      ["deal.create", draft, denied],
-      ["deal.move", { deal: randomUUID(), stage: stages[1].id }, denied],
-      ["quote.create", draft, denied],
-      ["quote.line_add", line, denied],
-      ["quote.create", { ...draft, discountBps: 100 }, invalid],
-      ["quote.line_add", { ...line, discountBps: 100 }, invalid],
-      ["quote.print_page", { quote }, empty],
-      ["quote.prints", { quote }, empty],
+    // A fresh company has no enabled Sales plugin. Hidden tools use the
+    // same wire error as unknown names, even with missing arguments.
+    const sales = [
+      "catalog.products",
+      "catalog.variants",
+      "catalog.price_lists",
+      "catalog.prices",
+      "catalog.regimes",
+      "catalog.tax_line",
+      "deal.stages",
+      "deal.list",
+      "deal.create",
+      "deal.move",
+      "quote.create",
+      "quote.line_add",
+      "quote.print_page",
+      "quote.prints",
     ];
     for (const version of versions) {
-      for (const [index, [name, args, data]] of sales.entries()) {
+      for (const [index, name] of sales.entries()) {
         if (index % 8 === 0) await delay(1050);
         const modern = version === current;
-        const { content } = complete(data).result;
         await golden(
           modern
-            ? invoke(name, args)
-            : { ...rpc, method: "tools/call", params: { name, arguments: args } },
+            ? invoke(name, {})
+            : { ...rpc, method: "tools/call", params: { name, arguments: {} } },
           modern ? modernCall(name) : { "mcp-protocol-version": version },
-          200,
-          {
-            ...rpc,
-            result: {
-              ...(modern ? complete(data).result : { content }),
-              ...("error" in data ? { isError: true } : {}),
-            },
-          },
+          modern ? 400 : 200,
+          { ...rpc, error: { code: -32602, message: "Unknown tool or invalid parameters" } },
         );
       }
     }

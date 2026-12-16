@@ -27,6 +27,8 @@ const reads = [
 ];
 const writes = operations.filter((o) => !o.tool.annotations.readOnlyHint).map((o) => o.tool);
 
+const salesTool = (name: string) => /^(catalog|deal|quote|order)\./.test(name);
+
 function supportsUrl(capabilities: unknown) {
   if (!capabilities || typeof capabilities !== "object" || !("elicitation" in capabilities))
     return false;
@@ -52,6 +54,7 @@ export async function dispatch(
   body: unknown,
   level: "read" | "write",
   call: (name: string, args: unknown, state: unknown) => Promise<string | Prompt>,
+  salesAccess: (includeWrites: boolean) => Promise<"off" | "read" | "write"> = async () => "off",
 ): Promise<Reply> {
   const request = isJSONRPCRequest(body);
   const oversizedId =
@@ -138,18 +141,28 @@ export async function dispatch(
   if (current && method === "server/discover")
     return success({ supportedVersions: supported, capabilities, ...cache });
   if (method === "ping") return success({});
-  if (method === "tools/list" && !params?.cursor)
+  const name = params?.name;
+  const listing = method === "tools/list" && !params?.cursor;
+  const callingSales = method === "tools/call" && typeof name === "string" && salesTool(name);
+  const sales =
+    listing || callingSales
+      ? await salesAccess(listing ? level === "write" : writes.some((t) => t.name === name))
+      : "off";
+  const available = (tool: { name: string; annotations: { readOnlyHint: boolean } }) =>
+    !salesTool(tool.name) ||
+    sales === "write" ||
+    (sales === "read" && tool.annotations.readOnlyHint);
+  if (listing)
     return success({
-      tools: level === "write" ? [...reads, ...writes] : reads,
+      tools: (level === "write" ? [...reads, ...writes] : reads).filter(available),
       ...(current ? cache : {}),
     });
   if (method !== "tools/call" && method !== "tools/list")
     return fail(current ? 404 : 200, Code.MethodNotFound, "Method not found");
-  const name = params?.name;
   if (typeof name === "string" && method === "tools/call") {
-    const write = writes.some((t) => t.name === name);
+    const write = writes.some((t) => t.name === name && available(t));
     if (level === "read" && write) return { status: 403, scope: true };
-    if (write || reads.some((t) => t.name === name)) {
+    if (write || reads.some((t) => t.name === name && available(t))) {
       const content = (data: object) => [
         { type: "text", text: JSON.stringify({ notice, ...data }) },
       ];

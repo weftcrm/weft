@@ -32,6 +32,7 @@ it("offers exactly the core read catalogue at both levels", async () => {
       { jsonrpc: "2.0", method: "tools/list", id: 1 },
       level,
       call,
+      async () => "write",
     );
     const offered = (list.body as { result: { tools: typeof tools } }).result.tools;
     expect(offered.map((t) => t.name).sort()).toEqual(
@@ -74,6 +75,7 @@ it("offers exactly the core read catalogue at both levels", async () => {
         { ...request, params: { ...request.params, name } },
         level,
         call,
+        async () => "write",
       );
       expect(reply.status).toBe(blocked.includes(name) ? 403 : 400);
     }
