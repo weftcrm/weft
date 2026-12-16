@@ -6,6 +6,7 @@ import { requestTranslator } from "../../../i18n/request";
 import { isOwner } from "../../../lib/auth";
 import { instanceCompanyId } from "../../../lib/company";
 import { businessPool } from "../../../lib/database";
+import { salesAcceptanceEnabled } from "../../../lib/sales-acceptance";
 import { refuseRestricted, requirePerson } from "../../../lib/visitor";
 import { Icon } from "../../../ui/icon";
 import { Room } from "../../../ui/room";
@@ -14,11 +15,13 @@ import { Submit } from "../../../ui/submit";
 const steps = [1, 2, 3, 4, 5, 6, 7, 8] as const;
 
 export async function generateMetadata() {
+  if (!salesAcceptanceEnabled()) notFound();
   const t = await requestTranslator();
   return { title: `${t("acceptance.title")} · Weft` };
 }
 
 async function checklist(value?: string) {
+  if (!salesAcceptanceEnabled()) notFound();
   const request = await headers();
   await refuseRestricted(request);
   const person = await requirePerson(request);

@@ -158,6 +158,7 @@ Never print this file, and never copy a value out of it. It has one format, whic
 | `WEFT_SITE_ADDRESS`                                                                               | the host name                                   | the install, from the command |
 | `WEFT_EDGE_TLS`                                                                                   | the email for Let's Encrypt                     | the install, from the command |
 | `WEFT_DISK_ALERT_BYTES`                                                                           | the disk alert, in bytes; below the cap         | the install (4000000000)      |
+| `WEFT_SALES_ACCEPTANCE`                                                                           | Sales checklist (internal: test server only)    | the owner, set to `1`         |
 | `WEFT_SMTP_*`, `WEFT_MAIL_ALLOWLIST`                                                              | mail                                            | the owner                     |
 
 ## Measure the code-plugin barrier on the target

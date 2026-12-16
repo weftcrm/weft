@@ -28,6 +28,7 @@ import { readdirSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  acceptanceChecklist,
   BUSINESS_ROLE,
   createOwner,
   createPool,
@@ -42,7 +43,7 @@ import { hashPassword } from "better-auth/crypto";
 import { NextRequest } from "next/server";
 import pg from "pg";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   DELETE as authDelete,
   GET as authGet,
@@ -51,6 +52,7 @@ import {
   POST as authPost,
   PUT as authPut,
 } from "../../app/api/auth/[...all]/route";
+import AcceptancePage, { generateMetadata } from "../../app/settings/acceptance/page";
 import {
   addPerson,
   deactivateAction,
@@ -58,16 +60,18 @@ import {
   setRoles,
   unlockAction,
 } from "../../app/settings/actions";
+import { POST as searchActorAudit } from "../../app/settings/audit/route";
+import SettingsPage from "../../app/settings/page";
 import TwoFactorPage from "../../app/two-factor/page";
 import { POST as acceptQuote } from "../../app/vendite/quotes/[id]/accept/route";
 import { PUBLIC_PATHS, SECOND_FACTOR_FORMS, SIGN_OUT_PATH } from "../../lib/access";
 import { authSettings, CLIENT_IP_HEADER, createAuth } from "../../lib/auth";
-import { closeBusinessPool, closeRuntimePool, runtimePool } from "../../lib/database";
+import { businessPool, closeBusinessPool, closeRuntimePool, runtimePool } from "../../lib/database";
 import { EDGE_HEADER } from "../../lib/edge";
-import { readVisitor } from "../../lib/visitor";
+import { readVisitor, requirePerson } from "../../lib/visitor";
 import { proxy } from "../../proxy";
 import { fakeRequest, resetFakeRequest } from "../fake-request";
-import { expectEnds } from "../secret-matchers";
+import { expectEnds, expectHolds, expectLacks } from "../secret-matchers";
 
 vi.mock("next/headers", () => import("../fake-request"));
 
@@ -357,10 +361,61 @@ afterAll(async () => {
 });
 
 beforeEach(() => resetFakeRequest());
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
 
 // The tests run in order: each starts where the one before ended.
 describe("auth acceptance gate on the web", () => {
+  it("hides the sales checklist and refuses reads and saves until explicitly enabled", async () => {
+    const path = "/settings/acceptance";
+    const props = { searchParams: Promise.resolve({}) };
+    as(cookies.marco);
+    for (const value of [undefined, "0", "false"]) {
+      vi.stubEnv("WEFT_SALES_ACCEPTANCE", value);
+      expectLacks(renderToStaticMarkup(await SettingsPage(props)), path);
+      await expectEnds(AcceptancePage(props), { notFound: true });
+      await expectEnds(generateMetadata(), { notFound: true });
+      const anonymous = await proxy(new NextRequest(`${BASE}${path}`));
+      expect(anonymous?.status).toBe(303);
+      expect(anonymous?.headers.get("location")).toBe(`${BASE}/sign-in`);
+      expect(await proxied("POST", path, { "next-action": "7f00" })).toBe(403);
+      for (const cookie of [cookies.restricted, cookies.marco]) {
+        expect(await proxied("GET", path, { cookie })).toBe(404);
+        expect(await proxied("POST", path, { cookie, "next-action": "7f00" })).toBe(404);
+      }
+    }
+    vi.stubEnv("WEFT_SALES_ACCEPTANCE", "1");
+    expectHolds(renderToStaticMarkup(await SettingsPage(props)), path);
+    expectHolds(renderToStaticMarkup(await AcceptancePage(props)), 'type="checkbox"');
+  });
+
+  it("keeps the owner's approval in audit searches after disabling the checklist", async () => {
+    as(cookies.marco);
+    vi.stubEnv("WEFT_SALES_ACCEPTANCE", "1");
+    const owner = await requirePerson(fakeRequest.headers);
+    const pool = businessPool();
+    if (!pool) throw new Error("Missing business pool");
+    expect(await acceptanceChecklist(pool, company, owner, "11111111")).toBe("11111111");
+
+    vi.stubEnv("WEFT_SALES_ACCEPTANCE", undefined);
+    const result = await searchActorAudit(
+      new NextRequest(`${BASE}/settings/audit`, {
+        method: "POST",
+        headers: {
+          cookie: cookies.marco,
+          origin: BASE,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        body: new URLSearchParams({ actor: owner.id, reason: "Review approval history" }),
+      }),
+    );
+    expect(result.status).toBe(200);
+    expectHolds(await result.text(), "core.acceptance.changed@1");
+  });
+
   it("refuses an anonymous visitor and a restricted session on every page and route handler the rules do not open, and opens them all to a full session", async () => {
+    vi.stubEnv("WEFT_SALES_ACCEPTANCE", "1");
     const { pages, handlers } = appRoutes();
     // A new page or route handler must be added here, and so decided.
     expect(pages).toEqual([

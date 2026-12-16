@@ -25,6 +25,7 @@ import { destinationCookie } from "./lib/destination";
 import { edgeRefusal, edgeSecret, readBaseURL, throughEdge } from "./lib/edge";
 import { logEvent } from "./lib/log";
 import { refusalPage } from "./lib/refusal";
+import { salesAcceptanceEnabled } from "./lib/sales-acceptance";
 import { readVisitor } from "./lib/visitor";
 
 /** The build's own files and the favicon (S24b), which hold no data and need no session. */
@@ -67,6 +68,9 @@ export async function proxy(request: NextRequest): Promise<Response | undefined>
   } catch (error) {
     logEvent("proxy.session-unchecked", error);
     return refusalPage(request.headers, 503);
+  }
+  if (visitor !== "anonymous" && path === "/settings/acceptance" && !salesAcceptanceEnabled()) {
+    return new Response(null, { status: 404, headers: { "cache-control": "no-store" } });
   }
   const access = appAccess(request.method, path, serverAction, visitor);
   if (access === "allow") return undefined;

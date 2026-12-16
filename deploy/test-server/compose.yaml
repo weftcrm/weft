@@ -52,6 +52,7 @@ services:
       WEFT_AUTH_SECRET: ${WEFT_AUTH_SECRET:?set in weft.env}
       WEFT_BASE_URL: https://${WEFT_SITE_ADDRESS:?set in weft.env}
       WEFT_EDGE_SECRET: ${WEFT_EDGE_SECRET:?set in weft.env}
+      WEFT_SALES_ACCEPTANCE: ${WEFT_SALES_ACCEPTANCE:-0}
       WEFT_FILE_ROOT: /var/lib/weft/files
     volumes:
       # The web process can write only this company's objects and uploads.

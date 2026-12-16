@@ -5383,6 +5383,7 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       READY_PORT,
       {
         WEFT_COMPANY_ID: company,
+        WEFT_SALES_ACCEPTANCE: "1",
         WEFT_DATABASE_URL: database,
         WEFT_BUSINESS_DATABASE_URL: acceptanceDatabase("WEFT_BUSINESS_DATABASE_URL"),
         WEFT_JOBS_DATABASE_URL: acceptanceDatabase("WEFT_JOBS_DATABASE_URL"),
