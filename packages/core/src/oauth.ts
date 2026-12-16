@@ -110,7 +110,11 @@ const json = (body: unknown, status = 200) => Response.json(body, { status, head
 const error = (value: string, status = 400) => json({ error: value }, status);
 const revoked = () => new Response(null, { status: 200, headers });
 
-export async function bodyOf(request: Request, signal: AbortSignal, maxBytes = 256 * 1024) {
+export async function bodyOf(
+  request: Pick<Request, "body">,
+  signal: AbortSignal,
+  maxBytes = 256 * 1024,
+) {
   signal.throwIfAborted();
   const reader = request.body?.getReader();
   if (!reader) return "";
@@ -276,7 +280,9 @@ export function createOAuthBackchannel(
   if (edgeSecret.length < 32) throw new Error("Missing edge secret");
   const resource = `${origin(issuer)}/mcp`;
   const enter = admission();
-  return async (request: Request): Promise<Response> => {
+  return async (
+    request: Pick<Request, "method" | "url" | "headers" | "signal" | "body">,
+  ): Promise<Response> => {
     const url = new URL(request.url);
     const path = url.pathname;
     if (
