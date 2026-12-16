@@ -82,6 +82,8 @@ interface Target {
   locale: string;
   confirmation: string;
   connection?: string;
+  app?: string;
+  origin?: string;
   ttl: number;
 }
 
@@ -141,8 +143,8 @@ export async function deliverPush(
       const id = row.connection ?? row.confirmation;
       const title = row.connection
         ? row.locale === "it"
-          ? "Nuovo assistente collegato"
-          : "New assistant connected"
+          ? `Assistente collegato · ${row.app} (${row.origin})`
+          : `Assistant connected · ${row.app} (${row.origin})`
         : row.locale === "it"
           ? "Richiesta del tuo assistente"
           : "Request from your assistant";

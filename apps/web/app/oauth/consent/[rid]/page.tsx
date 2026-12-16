@@ -29,7 +29,9 @@ export default async function ConsentPage({
         variant="entry"
         title={t("assist.title")}
         intro={t(error === "not_enrollable" ? "assist.ineligible" : "assist.invalid")}
-      />
+      >
+        <a href="/">{t("assist.back")}</a>
+      </Room>
     );
   return (
     <Room variant="entry" title={t("assist.title")} intro={t("assist.verify")}>
@@ -37,10 +39,10 @@ export default async function ConsentPage({
         <input type="hidden" name="rid" value={rid} />
         <input type="hidden" name="nonce" value={review.nonce} />
         <div className="assistant-app">
-          <span className="field__label">{t("assist.app")}</span>
-          <bdi>{review.name}</bdi>
           <span className="field__label">{t("assist.origin")}</span>
           <strong dir="ltr">{review.origin}</strong>
+          <span className="field__label">{t("assist.app")}</span>
+          <bdi>{review.name}</bdi>
         </div>
         {review.eligible ? (
           <>
@@ -57,8 +59,7 @@ export default async function ConsentPage({
                     />
                     <span>
                       <strong>{t(`assist.${level}`)}</strong>
-                      <br />
-                      {t(`assist.${level}Detail`)}
+                      <span className="assistant-detail">{t(`assist.${level}Detail`)}</span>
                     </span>
                   </label>
                 ),
@@ -74,6 +75,12 @@ export default async function ConsentPage({
               inputMode="numeric"
               maxLength={10}
             />
+          </>
+        ) : (
+          <p className="room__text">{t("assist.ineligible")}</p>
+        )}
+        <div className="assistant-actions">
+          {review.eligible && (
             <button
               type="submit"
               className="button button--primary"
@@ -82,13 +89,11 @@ export default async function ConsentPage({
             >
               {t("assist.allow")}
             </button>
-          </>
-        ) : (
-          <p className="room__text">{t("assist.ineligible")}</p>
-        )}
-        <button type="submit" className="button" name="decision" value="deny" formNoValidate>
-          {t("assist.deny")}
-        </button>
+          )}
+          <button type="submit" className="button" name="decision" value="deny" formNoValidate>
+            {t("assist.deny")}
+          </button>
+        </div>
       </form>
     </Room>
   );

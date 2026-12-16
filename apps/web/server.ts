@@ -26,7 +26,8 @@ const handle = app.getRequestHandler();
 
 createServer((request, response) => {
   const pathname = (request.url ?? "").split("?", 1)[0] ?? "";
-  if (FILE_ROUTE.test(pathname)) {
+  const consent = /^\/oauth\/consent\/?$/.test(pathname);
+  if (consent || FILE_ROUTE.test(pathname)) {
     const headers = new Headers();
     const sent = request.headers[EDGE_HEADER];
     if (typeof sent === "string") headers.set(EDGE_HEADER, sent);
@@ -34,6 +35,7 @@ createServer((request, response) => {
     try {
       if (!throughEdge(headers, edgeSecret())) status = 403;
       else if (request.method !== "POST") status = 405;
+      else if (consent && Number(request.headers["content-length"]) > 4096) status = 413;
     } catch {
       status = 503;
     }
@@ -43,6 +45,17 @@ createServer((request, response) => {
       response.writeHead(status).end();
       return;
     }
+  }
+  // Bound slow uploads before the framework can buffer a copy. Once the body
+  // is complete, the normal database deadlines govern the response.
+  if (consent && !request.complete) {
+    const timeout = setTimeout(() => {
+      if (request.complete || response.headersSent) return;
+      response.writeHead(408, { "cache-control": "no-store", connection: "close" }).end();
+    }, 2000);
+    const clear = () => clearTimeout(timeout);
+    request.once("end", clear);
+    response.once("close", clear);
   }
   void handle(request, response).catch(() => {
     if (response.headersSent) response.destroy();

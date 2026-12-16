@@ -207,6 +207,7 @@ export default async function TwoFactorPage({
       : t("twoFactor.intro");
   return (
     <Room variant="entry" title={t("twoFactor.title")} intro={intro}>
+      {rid && <p className="room__text">{t("assist.next")}</p>}
       <p className="room__text">{t("twoFactor.signedInAs", { name, email })}</p>
       {optional ? (
         <p className="room__text">

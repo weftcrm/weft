@@ -110,7 +110,8 @@ const json = (body: unknown, status = 200) => Response.json(body, { status, head
 const error = (value: string, status = 400) => json({ error: value }, status);
 const revoked = () => new Response(null, { status: 200, headers });
 
-export async function bodyOf(request: Request, signal: AbortSignal) {
+export async function bodyOf(request: Request, signal: AbortSignal, maxBytes = 256 * 1024) {
+  signal.throwIfAborted();
   const reader = request.body?.getReader();
   if (!reader) return "";
   const chunks: Uint8Array[] = [];
@@ -125,7 +126,7 @@ export async function bodyOf(request: Request, signal: AbortSignal) {
       signal.throwIfAborted();
       if (part.done) break;
       size += part.value.byteLength;
-      if (size > 256 * 1024) {
+      if (size > maxBytes) {
         cancel();
         return null;
       }
@@ -147,11 +148,12 @@ function registration(body: string) {
     grant_types: types = grants,
     response_types: responses = ["code"],
   } = data;
+  // Keep the displayed name in a single alphabet, matching oauth_client_name.
+  const label = typeof name === "string" ? name.normalize("NFC") : "";
   if (
-    typeof name !== "string" ||
-    !name.trim() ||
-    name.length > 200 ||
-    /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/u.test(name) ||
+    !/^[A-Za-z0-9À-ÖØ-öø-ÿ][A-Za-z0-9À-ÖØ-öø-ÿ ._+&()'’#-]{0,199}$/u.test(label) ||
+    label.includes("  ") ||
+    label.endsWith(" ") ||
     method !== "none" ||
     "client_secret" in data ||
     !Array.isArray(types) ||
@@ -168,7 +170,7 @@ function registration(body: string) {
   )
     return null;
   return {
-    client_name: name.trim(),
+    client_name: label,
     redirect_uris: redirects,
     token_endpoint_auth_method: "none",
     grant_types: [...grants],
@@ -204,10 +206,13 @@ const limits = new Map([
 
 // Each sliding window starts with no recorded hits. Eviction cannot reset the
 // global route limit. Hold the concurrency slot through transaction cleanup.
-export function admission(routesLimits = limits) {
+type Budget = { rate: number; active: number; networkRate?: number; networkActive?: number };
+
+export function admission(routesLimits: ReadonlyMap<string, Budget> = limits) {
   const routes = new Map<string, number[]>(),
     addresses = new Map<string, number[]>();
   const active = new Map<string, number>();
+  const networkActive = new Map<string, number>();
   return (path: string, ip: string) => {
     const limit = routesLimits.get(path);
     const count = active.get(path) ?? 0;
@@ -218,13 +223,24 @@ export function admission(routesLimits = limits) {
     if (global.length >= limit.rate) return null;
     const key = `${path}:${ip}`;
     const local = recent(addresses.get(key));
-    if (local.length >= Math.ceil(limit.rate / 2)) return null;
+    const concurrent = networkActive.get(key) ?? 0;
+    if (
+      local.length >= (limit.networkRate ?? Math.ceil(limit.rate / 2)) ||
+      concurrent >= (limit.networkActive ?? Math.ceil(limit.active / 2))
+    )
+      return null;
     routes.set(path, [...global, now]);
     addresses.delete(key);
     if (addresses.size >= 50000) addresses.delete(addresses.keys().next().value as string);
     addresses.set(key, [...local, now]);
     active.set(path, count + 1);
-    return () => active.set(path, (active.get(path) ?? 1) - 1);
+    networkActive.set(key, concurrent + 1);
+    return () => {
+      active.set(path, (active.get(path) ?? 1) - 1);
+      const left = (networkActive.get(key) ?? 1) - 1;
+      if (left) networkActive.set(key, left);
+      else networkActive.delete(key);
+    };
   };
 }
 

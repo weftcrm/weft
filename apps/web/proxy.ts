@@ -57,7 +57,7 @@ export async function proxy(request: NextRequest): Promise<Response | undefined>
   const verb = request.method.toUpperCase();
   if (STATIC.test(path) && (verb === "GET" || verb === "HEAD")) return undefined;
   const serverAction = request.headers.has("next-action");
-  // These handlers admit by network and route before consulting the session.
+  // Each handler checks its own inputs and applies separate network limits.
   // Authorization only validates a client. Continuation and consent require a full session.
   if (
     !serverAction &&

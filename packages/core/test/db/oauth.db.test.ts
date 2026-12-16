@@ -438,6 +438,7 @@ it("keeps the OAuth routines separate from browser proofs and CRM operations", a
     "lock_team",
     "assistant_enrollable",
     "assistant_usable",
+    "oauth_client_name",
     "oauth_mint",
     "oauth_reuse",
     "revoke_assistant",

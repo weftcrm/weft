@@ -166,9 +166,13 @@ async function confirmationMailOf(
   const app = readAppOrigin(source?.appUrl);
   if (!("origin" in app)) return;
   if (connected) {
-    const [target] = await gate.ask<{ address: string; locale: string; connection: string }>(
-      "select * from weft.connection_mail_target($1,$2,$3)",
-    );
+    const [target] = await gate.ask<{
+      address: string;
+      locale: string;
+      connection: string;
+      app: string;
+      origin: string;
+    }>("select * from weft.connection_mail_target($1,$2,$3)");
     if (!target || !NOTIFICATION_ID.test(target.connection)) return;
     const subject =
       target.locale === "it"
@@ -177,7 +181,7 @@ async function confirmationMailOf(
     return {
       to: target.address,
       subject,
-      text: `${subject}\n\n${app.origin}/settings#settings-assistants`,
+      text: `${subject}\n\n${target.app} (${target.origin})\n\n${app.origin}/settings#settings-assistants`,
     };
   }
   const [target] = await gate.ask<{ address: string; locale: string; confirmation: string }>(

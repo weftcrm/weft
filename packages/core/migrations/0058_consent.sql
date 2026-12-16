@@ -1,4 +1,12 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
+-- Accept one consistent spelling at registration and again for existing clients.
+create function weft.oauth_client_name(label text) returns boolean
+language sql immutable strict set search_path = '' as $$
+  select label collate "C" ~ '^[A-Za-z0-9À-ÖØ-öø-ÿ][A-Za-z0-9À-ÖØ-öø-ÿ ._+&()''’#-]{0,199}$'
+    and label not like '%  %' and right(label,1)<>' '
+$$;
+revoke all on function weft.oauth_client_name(text) from public;
+
 -- Localhost uses the registered port. Only literal HTTP loopback addresses
 -- can select another port during authorization.
 create or replace function weft.oauth_register(p_name text,p_redirects text[],p_source bytea) returns uuid
@@ -7,7 +15,7 @@ declare company uuid := weft.require_company();
   result uuid;
   cutoff timestamptz;
 begin
-  if p_name is null or p_name ~ '[\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]' then return null; end if;
+  if weft.oauth_client_name(p_name) is not true then return null; end if;
   if p_source is null or octet_length(p_source)<>32 or array_ndims(p_redirects) is distinct from 1 or exists (
     select from unnest(p_redirects) u where u is null or octet_length(u)>2048 or
       u !~ '^(https://[^/@#[:space:]]+|http://(localhost|127[.]0[.]0[.]1|\[::1\])(:[0-9]+)?)/[^#[:space:]]*$'
@@ -77,6 +85,7 @@ create table weft.oauth_requests (
   expires timestamptz not null,
   unique(company_id,id), unique(company_id,rid)
 );
+create index oauth_person_expiry on weft.oauth_requests(company_id,person,expires);
 create index oauth_expiry on weft.oauth_requests(company_id,expires);
 alter table weft.oauth_requests enable row level security;
 alter table weft.oauth_requests force row level security;
@@ -86,7 +95,7 @@ create function weft.oauth_client(p_id uuid) returns jsonb
 language sql stable security definer set search_path = '' as $$
   select jsonb_build_object('redirects',redirects,'known',last_consent is not null)
     from weft.oauth_clients where company_id=weft.require_company() and id=p_id
-    and name !~ '[\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]'
+    and weft.oauth_client_name(name)
     and (last_consent is not null or created_at+interval '1 hour'>clock_timestamp())
 $$;
 revoke all on function weft.oauth_client(uuid) from public;
@@ -99,13 +108,18 @@ declare me uuid := weft.require_web_credential();
   proof weft.session_proofs := weft.current_proof();
 begin
   if p_expires<=clock_timestamp() or p_expires>clock_timestamp()+interval '10 minutes' then return false; end if;
+  -- Share a quota across the person's sessions. Consumed rows must survive
+  -- until their cookie expires, so they also count against the limit.
+  perform pg_advisory_xact_lock(hashtextextended('oauth-requests:'||me,0));
+  if (select count(*) from weft.oauth_requests where company_id=proof.company_id
+      and person=me and expires>statement_timestamp())>=10 then return null; end if;
   insert into weft.oauth_requests(company_id,rid,person,session_id,credential_version,client,
     redirect_uri,resource,challenge,requested,state,expires)
     select proof.company_id,p_rid,me,s.id,s.credential_version,p_client,
       p_uri,p_resource,p_challenge,p_requested,p_state,p_expires
     from weft_auth.sessions s where s.id=proof.session_id and exists (
       select from weft.oauth_clients c cross join lateral unnest(c.redirects) u
-        where c.id=p_client and (c.last_consent is not null or c.created_at+interval '1 hour'>clock_timestamp())
+        where c.id=p_client and weft.oauth_client_name(c.name) and (c.last_consent is not null or c.created_at+interval '1 hour'>clock_timestamp())
         and (u=p_uri or
           regexp_replace(u,'^(http://(127[.]0[.]0[.]1|\[::1\])):[0-9]+/','\1/') =
           regexp_replace(p_uri,'^(http://(127[.]0[.]0[.]1|\[::1\])):[0-9]+/','\1/'))
@@ -172,7 +186,7 @@ begin
   answer := jsonb_build_object('redirect',r.redirect_uri,'state',r.state);
   if p_level='deny' then
     update weft.oauth_requests set nonce=null where id=r.id;
-    if app.last_consent is null then return invalid; end if;
+    if app.last_consent is null then return '{"outcome":"declined"}'; end if;
     return answer||'{"outcome":"access_denied"}'::jsonb;
   end if;
   select * into f from weft_auth.two_factors where user_id=me for update;
@@ -308,6 +322,10 @@ returns jsonb language sql stable set search_path = '' as $$
   select case when p_notification.kind in ('assistant_reuse','assistant_connected') then
     jsonb_build_object('id',p_notification.id,'kind',p_notification.kind,
       'createdAt',p_notification.created_at,'read',p_notification.read_at is not null)
+    || case when p_notification.kind='assistant_connected' then
+      (select jsonb_build_object('app',c.label,'origin',c.callback_origin)
+         from weft.assistant_connections c where c.id=p_notification.connection and c.person=p_person)
+      else '{}'::jsonb end
     else weft.security_notification_view(p_person,p_notification) end
   where weft.notification_visible(p_person,p_notification)
 $$;
@@ -361,12 +379,12 @@ begin
 end $$;
 
 create function weft.connection_mail_target(p_effect uuid,p_owner text,p_claim_token uuid)
-returns table(address text,locale text,connection uuid)
+returns table(address text,locale text,connection uuid,app text,origin text)
 language plpgsql security definer set search_path = '' set lock_timeout='2s' as $$
 begin
   perform pg_advisory_xact_lock_shared(hashtextextended('weft.team:'||weft.require_company()::text,0));
   return query
-    select u.email::text,coalesce(c.ui_locale,(select d.locale from weft.push_devices d where d.person=c.person order by d.created_at desc limit 1),pref.locale,'en'),c.id
+    select u.email::text,coalesce(c.ui_locale,(select d.locale from weft.push_devices d where d.person=c.person order by d.created_at desc limit 1),pref.locale,'en'),c.id,c.label,c.callback_origin
     from weft.external_effects e
     join weft.notification_emails m on m.id=e.id
     join weft.notifications n on n.id=m.notification
@@ -405,12 +423,12 @@ begin
 end $$;
 
 create function weft.connection_push_target(p_token uuid)
-returns table(endpoint text,p256dh text,auth text,locale text,connection uuid,ttl integer)
+returns table(endpoint text,p256dh text,auth text,locale text,connection uuid,ttl integer,app text,origin text)
 language plpgsql security definer set search_path = '' set lock_timeout='1s' as $$
 begin
   return query
     select d.endpoint,d.p256dh,d.auth,d.locale,c.id,
-      greatest(0,floor(extract(epoch from q.queued+interval '15 minutes'-clock_timestamp()))::int)
+      greatest(0,floor(extract(epoch from q.queued+interval '15 minutes'-clock_timestamp()))::int),c.label,c.callback_origin
     from weft.push_queue q join weft.push_devices d on d.id=q.device
     join weft.assistant_connections c on c.id=q.connected and c.person=d.person
     join weft_auth.sessions s on s.id=d.session_id and s.user_id=d.person

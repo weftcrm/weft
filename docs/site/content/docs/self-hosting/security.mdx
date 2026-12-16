@@ -5,7 +5,7 @@ description: Database upgrade, access limits and an isolated operator check for 
 
 # Assistant credentials
 
-Assistants start disabled. The owner can configure access in **Settings → Assistants**.
+Assistants start disabled. The owner can configure access in **Settings → Company → Assistants**.
 The public assistant API remains closed even when the owner enables access.
 The edge returns HTTP 404 for assistant requests, authorization, discovery and confirmation paths.
 
@@ -26,7 +26,7 @@ The owner enables assistants for the company and selects which roles may connect
 A person needs at least one permitted role and an unlocked authenticator. Each approval requires
 a fresh authenticator code. Check the app’s self-declared name and callback origin before choosing
 read-only access or read and write (the default when requested). Weft sends a notification on
-first exchange. People can disconnect their own apps under **Assistants**. Owners can also
+first exchange. People can disconnect their own apps under **My connections**. Owners can also
 review each person’s apps, access levels and last use under **People** and disconnect them there.
 These views do not contain prompts.
 A read-only connection can never add to the person's permissions. Write access also requires the person's
@@ -46,8 +46,13 @@ remain disconnected from the web server. The following rules describe
 the implementation tested against PostgreSQL.
 
 - Clients register with `token_endpoint_auth_method=none` and use S256 proof keys. Weft
-  issues no client secret and does not fetch client metadata documents. The callback port
-  can vary for HTTP loopback IP literals. A localhost name requires the registered port.
+  issues no client secret and does not fetch client metadata documents. App names use Latin
+  letters (including Latin-1 accents), digits, single spaces and limited punctuation.
+  Names are unverified. Check the return address before approving.
+- Each person can have up to ten unexpired connection requests across all sessions.
+  Used requests count until expiry. A consent form has a 4 KB limit and two seconds to upload.
+- The callback port can vary for HTTP loopback IP literals. A localhost name requires
+  the registered port.
   The `write` scope includes read access.
 - For code exchange, supply `resource` as the configured HTTPS origin followed by `/mcp`.
   The code lasts ten minutes. Clients may omit `redirect_uri`. A supplied value must

@@ -29,7 +29,7 @@ export default async function SignInPage({
   const rid = connectionId(params.connect);
   const error = errorKey(SIGN_IN_ERRORS, params.error);
   return (
-    <Room variant="entry" title={t("signIn.title")} intro={t("signIn.intro")}>
+    <Room variant="entry" title={t("signIn.title")} intro={t(rid ? "assist.next" : "signIn.intro")}>
       {params.reset === "done" && error === undefined ? (
         <p className="room__text" role="status">
           {t("signIn.resetDone")}

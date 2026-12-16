@@ -204,7 +204,10 @@ export function createOAuthBrowser(config: Browser) {
   );
   const enter = admission(
     new Map([
-      ["authorize", { rate: 20, active: 16 }],
+      // Reserve a fifth of the authorization rate for signed-in people during bursts.
+      ["authorize", { rate: 16, active: 12, networkRate: 4, networkActive: 4 }],
+      ["signed-in", { rate: 4, active: 4 }],
+      ["body", { rate: 20, active: 16, networkRate: 6, networkActive: 3 }],
       ["continue", { rate: 10, active: 16 }],
       ["consent", { rate: 5, active: 8 }],
     ]),
@@ -233,8 +236,8 @@ export function createOAuthBrowser(config: Browser) {
       (url.search && route !== "authorize")
     )
       return fail();
-    const release = enter(route, sourceNetwork(ip));
-    if (!release) return fail(429);
+    const network = sourceNetwork(ip);
+    let release: (() => void) | null = null;
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(10000)]);
     try {
       signal.throwIfAborted();
@@ -248,6 +251,14 @@ export function createOAuthBrowser(config: Browser) {
         const client = form?.get("client_id") ?? "";
         const uri = form?.get("redirect_uri") ?? "";
         if (!form || !clientId.test(client) || !uri) return fail();
+        if (cookies.length >= 3) return fail(429);
+        release = enter(route, network);
+        if (!release) {
+          const actor = await session.actor();
+          if (!actor || actor === "restricted") return fail(429);
+          release = enter("signed-in", network);
+          if (!release) return fail(429);
+        }
         const registration = await withCompany(runtime, company, async (c) => {
           await c.query("set local statement_timeout='5s'");
           return (await c.query("select weft.oauth_client($1) as app", [client])).rows[0].app as {
@@ -272,7 +283,6 @@ export function createOAuthBrowser(config: Browser) {
         if (form.get("resource") !== resource) return reject("invalid_target");
         const scope = level(form.get("scope")) ?? "write";
         if (scope === "invalid") return reject("invalid_scope");
-        if (cookies.length >= 3) return fail(429);
         const id = randomBytes(12).toString("base64url");
         const pending: Pending = {
           client,
@@ -302,8 +312,10 @@ export function createOAuthBrowser(config: Browser) {
         const pending = JSON.parse(plain.toString()) as Pending;
         if (pending.expires <= Date.now()) return fail();
         const actor = await session.actor();
-        if (actor === "restricted") return fail(403);
+        if (actor === "restricted") return redirect(issuer + "/two-factor?connect=" + rid);
         if (!actor) return redirect(issuer + "/sign-in?connect=" + rid);
+        release = enter(route, network);
+        if (!release) return fail(429);
         const ok = await asViewer(business, company, actor, async (c) => {
           await c.query("set local lock_timeout='2s'; set local statement_timeout='5s'");
           const row = await c.query("select weft.oauth_continue($1,$2,$3,$4,$5,$6,$7,$8) as ok", [
@@ -319,7 +331,9 @@ export function createOAuthBrowser(config: Browser) {
           signal.throwIfAborted();
           return row.rows[0].ok;
         });
-        const response = ok ? redirect(issuer + "/oauth/consent/" + rid) : fail();
+        const response = ok
+          ? redirect(issuer + "/oauth/consent/" + rid)
+          : fail(ok === null ? 429 : 400);
         response.headers.set("set-cookie", cookie(rid, ""));
         return response;
       }
@@ -337,7 +351,24 @@ export function createOAuthBrowser(config: Browser) {
         request.headers.get("content-type")?.split(";")[0] !== "application/x-www-form-urlencoded"
       )
         return fail(415);
-      const body = await bodyOf(request, signal);
+      const length = request.headers.get("content-length");
+      if (length !== null && (!/^\d+$/.test(length) || Number(length) > 4096)) return fail(413);
+      const actor = await session.actor();
+      if (!actor || actor === "restricted") return fail(403);
+      // Only a full session may stream a form. Slow or malformed input never
+      // occupies an approval slot or spends the transaction rate budget.
+      const finishBody = enter("body", network);
+      if (!finishBody) return fail(429);
+      const deadline = AbortSignal.any([signal, AbortSignal.timeout(2000)]);
+      let body: string | null;
+      try {
+        body = await bodyOf(request, deadline, 4096);
+      } catch {
+        return fail(deadline.aborted ? 408 : 400);
+      } finally {
+        finishBody();
+      }
+      if (body === null) return fail(413);
       const form = body && parseForm(body);
       if (
         !form ||
@@ -347,11 +378,12 @@ export function createOAuthBrowser(config: Browser) {
         (form.get("decision") === "approve" && !["read", "write"].includes(form.get("level") ?? ""))
       )
         return fail();
-      const actor = await session.actor();
-      if (!actor || actor === "restricted") return fail(403);
+      release = enter(route, network);
+      if (!release) return fail(429);
       const answer = await issue(config, actor, form, session.locale, signal);
       if (answer.outcome === "code")
         return callback(answer.redirect, issuer, answer.state, { code: answer.code });
+      if (answer.outcome === "declined") return new Response(null, { status: 200, headers });
       if (answer.outcome === "access_denied")
         return callback(answer.redirect, issuer, answer.state, { error: "access_denied" });
       if (answer.outcome === "wrong_code" || answer.outcome === "not_enrollable") {
@@ -365,7 +397,7 @@ export function createOAuthBrowser(config: Browser) {
       if ((error as { code?: string })?.code === "42501") return fail(403);
       return fail(signal.aborted ? 408 : 503);
     } finally {
-      release();
+      release?.();
     }
   };
 }

@@ -180,8 +180,30 @@ const signIn = async (value: string) =>
   });
 
 it("limits IPv6 registrations by network, preserves other budgets and refuses invisible names", async () => {
-  for (const name of ["A\u202eB", "A\u200bB", "A\ufe0fB"])
+  for (const name of [
+    "A\u202eB",
+    "A\u200bB",
+    "A\ufe0fB",
+    "A\u2028B",
+    "A\u2029B",
+    "A\u2800B",
+    "A\u0338B",
+    "\u0421lient",
+    "A  B",
+    " App",
+    "App ",
+    "A\u00a0B",
+    "A\u0300\u0301\u0302B",
+  ]) {
     expect((await register("2001:db8::1", name)).status).toBe(400);
+    expect(
+      (await f.admin.query("select weft.oauth_client_name($1) as valid", [name])).rows[0].valid,
+    ).toBe(false);
+  }
+  expect((await register("192.0.2.5", "Caffe\u0300")).status).toBe(201);
+  expect(
+    (await f.admin.query("select name from weft.oauth_clients where name='Caffè'")).rowCount,
+  ).toBe(1);
   for (let n = 1; n <= 10; n++) expect((await register(`2001:db8::${n}`)).status).toBe(201);
   expect((await register("2001:0db8:0:0:1234::99")).status).toBe(429);
   expect((await register("2001:db8:0:1::1")).status).toBe(201);
@@ -196,9 +218,15 @@ it("writes nothing during anonymous load and never redirects to unverified or ne
   ];
   const before = await counts();
   const handle = browser();
-  const results = await Promise.all(Array.from({ length: 50 }, () => start(query(), "", handle)));
-  expect(results.filter((r) => r.status === 303)).toHaveLength(10);
-  expect(results.filter((r) => r.status === 429)).toHaveLength(40);
+  const anonymous = { ...session, actor: async () => undefined };
+  const results = await Promise.all(
+    Array.from({ length: 50 }, () =>
+      handle(new Request(issuer + "/oauth/authorize?" + query(), { headers }), anonymous),
+    ),
+  );
+  expect(results.filter((r) => r.status === 303)).toHaveLength(4);
+  expect(results.filter((r) => r.status === 429)).toHaveLength(46);
+  expect((await start(query(), "", handle)).status).toBe(303);
   for (const [key, value] of Object.entries({
     resource: issuer,
     client_id: randomUUID(),
@@ -216,7 +244,9 @@ it("writes nothing during anonymous load and never redirects to unverified or ne
   expect((await start(doubles)).status).toBe(400);
   expect(await counts()).toEqual(before);
   const denied = await page(await tab());
-  expect((await submit(denied, "", { decision: "deny" })).status).toBe(400);
+  const refusal = await submit(denied, "", { decision: "deny" });
+  expect(refusal.status).toBe(200);
+  expect(refusal.headers.has("location")).toBe(false);
   expect((await resume(denied)).status).toBe(400);
 });
 
@@ -487,7 +517,7 @@ it("does not spend a TOTP attempt for a foreign origin or a duplicate field", as
   expect((await factor()).failed_attempts).toBe(0);
 });
 
-it("checks a continuation before sign-in and refuses restricted sessions without spending it", async () => {
+it("checks a continuation before sign-in and resumes the second factor without spending it", async () => {
   const t = await tab();
   const request = () =>
     new Request(issuer + "/oauth/continue/" + t.rid, { headers: { ...headers, cookie: t.cookie } });
@@ -495,9 +525,10 @@ it("checks a continuation before sign-in and refuses restricted sessions without
   const login = await handle(request(), { ...session, actor: async () => undefined });
   expect(location(login).pathname).toBe("/sign-in");
   expect(location(login).searchParams.get("connect") === t.rid).toBe(true);
-  expect((await handle(request(), { ...session, actor: async () => "restricted" })).status).toBe(
-    403,
-  );
+  const second = await handle(request(), { ...session, actor: async () => "restricted" });
+  expect(second.status).toBe(303);
+  expect(location(second).pathname).toBe("/two-factor");
+  expect(location(second).searchParams.get("connect") === t.rid).toBe(true);
   expect(await count("oauth_requests")).toBe(0);
   expect((await resume(t, handle)).status).toBe(303);
 });
@@ -515,6 +546,11 @@ it("notifies on activation and retains the approved name on writes", async () =>
   const response = await exchange(approval);
   expect(response.status).toBe(200);
   const { access_token } = (await response.json()) as { access_token: string };
+  await f.admin.query("update weft.oauth_clients set name='Changed' where id=$1", [client]);
+  const notice = (await readNotifications(f.business, f.company, f.web)).rows.find(
+    (n) => n.kind === "assistant_connected",
+  );
+  expect(notice).toMatchObject({ app: "Example", origin: "http://localhost:5566" });
   const jobs = db.pool(JOBS_ROLE);
   const mail = vi.fn(async () => randomUUID());
   await deliverPendingEffects(
@@ -530,7 +566,9 @@ it("notifies on activation and retains the approved name on writes", async () =>
   expect(mail).toHaveBeenCalledWith(
     expect.objectContaining({
       subject: "Un nuovo assistente è stato collegato al tuo account",
-      text: expect.stringContaining(issuer + "/settings#settings-assistants"),
+      text: expect.stringContaining(
+        `Example (http://localhost:5566)\n\n${issuer}/settings#settings-assistants`,
+      ),
     }),
     expect.anything(),
   );
@@ -542,7 +580,6 @@ it("notifies on activation and retains the approved name on writes", async () =>
     { resolve: async () => ["2606:4700:4700::1111"], post },
   );
   expect(post).toHaveBeenCalledTimes(1);
-  await f.admin.query("update weft.oauth_clients set name='Changed' where id=$1", [client]);
   await addContactNote(
     f.assistant,
     f.company,
@@ -552,4 +589,109 @@ it("notifies on activation and retains the approved name on writes", async () =>
   );
   const history = await readRecordHistory(f.business, f.company, f.web, "contact", f.contact);
   expect(history?.rows[0]?.assistantLabel).toBe("Example");
+});
+
+it("reserves authorization capacity for a signed-in person during a multi-network burst", async () => {
+  const handle = browser();
+  const anonymous = { ...session, actor: async () => undefined };
+  const traffic = await Promise.all(
+    Array.from({ length: 32 }, (_, i) =>
+      handle(
+        new Request(issuer + "/oauth/authorize?" + query(), {
+          headers: { ...headers, "x-weft-client-ip": `192.0.2.${i + 10}` },
+        }),
+        anonymous,
+      ),
+    ),
+  );
+  expect(traffic.some((r) => r.status === 429)).toBe(true);
+  expect((await start(query(), "", handle)).status).toBe(303);
+  expect(await count("oauth_requests")).toBe(0);
+});
+
+it("limits unexpired request rows across concurrent sessions of one person", async () => {
+  const other = {
+    ...session,
+    actor: async () => ({
+      ...f.web,
+      credential: { kind: "web" as const, session: await openFullSession(db, f.web.id) },
+    }),
+  };
+  const tabs = await Promise.all(Array.from({ length: 14 }, () => tab()));
+  const results = await Promise.all(
+    tabs.map(({ rid, cookie }, i) =>
+      browser()(
+        new Request(issuer + "/oauth/continue/" + rid, { headers: { ...headers, cookie } }),
+        i % 2 === 0 ? session : other,
+      ),
+    ),
+  );
+  expect(results.filter((r) => r.status === 303)).toHaveLength(10);
+  expect(results.filter((r) => r.status === 429)).toHaveLength(4);
+  expect(await count("oauth_requests")).toBe(10);
+  await f.admin.query("update weft.oauth_requests set expires=now()");
+  expect((await resume(await tab())).status).toBe(303);
+});
+
+it("keeps authenticated approvals available during anonymous stalled and refused posts", async () => {
+  const form = await page(await tab());
+  const handle = browser();
+  const anonymous = { ...session, actor: vi.fn(async () => undefined) };
+  const junk = (i: number, origin: string) =>
+    new Request(issuer + "/oauth/consent", {
+      method: "POST",
+      headers: {
+        ...headers,
+        "x-weft-client-ip": `192.0.2.${1 + (i % 2)}`,
+        origin,
+        "content-type": "application/x-www-form-urlencoded",
+      },
+      body: new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode("rid="));
+        },
+      }),
+      duplex: "half",
+    });
+  const refused = await Promise.all(
+    Array.from({ length: 10 }, (_, i) => handle(junk(i, "https://other.example.test"), anonymous)),
+  );
+  expect(refused.every((r) => r.status === 403)).toBe(true);
+  expect(anonymous.actor).not.toHaveBeenCalled();
+  const stalled = await Promise.all(
+    Array.from({ length: 8 }, (_, i) => handle(junk(i, issuer), anonymous)),
+  );
+  expect(stalled.every((r) => r.status === 403)).toBe(true);
+  expect(location(await submit(form, code(), {}, handle)).searchParams.has("code")).toBe(true);
+});
+
+it("bounds form bytes, body time and concurrent uploads by network before spending approval slots", async () => {
+  const form = await page(await tab());
+  const handle = browser();
+  const post = (body: ReadableStream | string, ip: string, size?: string) =>
+    handle(
+      new Request(issuer + "/oauth/consent", {
+        method: "POST",
+        headers: {
+          ...headers,
+          "x-weft-client-ip": ip,
+          origin: issuer,
+          "content-type": "application/x-www-form-urlencoded",
+          ...(size ? { "content-length": size } : {}),
+        },
+        body,
+        duplex: "half",
+      }),
+      session,
+    );
+  expect((await post(new ReadableStream(), "192.0.2.7", "4097")).status).toBe(413);
+  expect((await post("x".repeat(4097), "192.0.2.7")).status).toBe(413);
+  const cancel = vi.fn();
+  const blocked = Array.from({ length: 3 }, (_, i) =>
+    post(new ReadableStream({ cancel }), "2001:db8::" + (i + 1)),
+  );
+  expect((await post("foo", "2001:db8::9")).status).toBe(429);
+  expect(location(await submit(form, code(), {}, handle)).searchParams.has("code")).toBe(true);
+  expect((await Promise.all(blocked)).every((r) => r.status === 408)).toBe(true);
+  expect(cancel).toHaveBeenCalledTimes(3);
 });

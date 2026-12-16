@@ -5767,6 +5767,10 @@ test("connects an assistant across sign-in and exchanges the code without browse
     await typeQuietly(page.getByLabel("Password", { exact: true }), PASSWORD);
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
     await expectAt(page, /\/two-factor\?connect=[\w-]{16}$/);
+    await expect(page.getByText(/review the app’s request/)).toBeVisible();
+    await parallel.goto("/oauth/continue/" + second);
+    await expectAt(parallel, /\/two-factor\?connect=[\w-]{16}$/);
+    expect(new URL(parallel.url()).searchParams.get("connect") === second).toBe(true);
     const loginCode = totpCode(seed, totpStep(Date.now()));
     await typeQuietly(page.getByLabel("Code from the app"), loginCode);
     await page.getByRole("button", { name: "Continue", exact: true }).click();
@@ -5774,6 +5778,10 @@ test("connects an assistant across sign-in and exchanges the code without browse
     expect(new URL(page.url()).pathname.endsWith("/" + rid)).toBe(true);
     await parallel.goto("/oauth/continue/" + second);
     await expectAt(parallel, /\/oauth\/consent\/[\w-]{16}$/);
+    await parallel.getByRole("button", { name: "Decline" }).click();
+    await expect(parallel.getByRole("heading", { name: "Connection declined" })).toBeVisible();
+    await expect(parallel.getByRole("link", { name: "Back to Weft" })).toHaveAttribute("href", "/");
+    expect(new URL(parallel.url()).origin === issuer).toBe(true);
     await parallel.close();
     expect(
       (await page.context().cookies()).some((c) => c.name.startsWith("__Host-weft-oauth-")),
@@ -5781,11 +5789,29 @@ test("connects an assistant across sign-in and exchanges the code without browse
     await expect(page.getByText("Example", { exact: true })).toBeVisible();
     await expect(page.getByText(issuer, { exact: true })).toBeVisible();
     await expect(page.getByRole("radio", { name: /Read and edit/ })).toBeChecked();
+    await expect(page.getByText("App name (unverified)")).toBeVisible();
+    for (const viewport of [
+      { width: 1440, height: 1000 },
+      { width: 390, height: 844 },
+    ]) {
+      await page.setViewportSize(viewport);
+      expect(
+        await page.getByRole("radio").evaluateAll((inputs) =>
+          inputs.every((input) => {
+            const box = input.getBoundingClientRect();
+            return (
+              box.width === 18 &&
+              box.height === 18 &&
+              box.x === inputs[0]?.getBoundingClientRect().x
+            );
+          }),
+        ),
+      ).toBe(true);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+        true,
+      );
+    }
     await page.getByRole("radio", { name: /Read only/ }).check();
-    await page.setViewportSize({ width: 390, height: 844 });
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
-      true,
-    );
     await typeQuietly(page.getByLabel("Authenticator code"), loginCode);
     await page.getByRole("button", { name: "Connect app" }).click();
     await expect(
@@ -5826,6 +5852,28 @@ test("connects an assistant across sign-in and exchanges the code without browse
     await expect(mine.locator("strong bdi")).toBeVisible();
     const people = page.locator('[data-team="people"]');
     await expect(people.locator("strong bdi")).toBeVisible();
+    await expect(mine.getByText("Read only · Not used yet")).toBeVisible();
+    for (const viewport of [
+      { width: 1440, height: 1000 },
+      { width: 390, height: 844 },
+    ]) {
+      await page.setViewportSize(viewport);
+      expect(
+        await people.locator(".team__assistants").evaluate((section) => {
+          const style = getComputedStyle(section);
+          const identity = section.querySelector(".assistant-identity")?.getBoundingClientRect();
+          const detail = section.querySelector(".assistant-detail")?.getBoundingClientRect();
+          return (
+            parseFloat(style.paddingLeft) > 0 &&
+            parseFloat(style.paddingRight) > 0 &&
+            !!identity &&
+            !!detail &&
+            detail.top > identity.bottom &&
+            document.documentElement.scrollWidth <= innerWidth
+          );
+        }),
+      ).toBe(true);
+    }
     await people.getByRole("button", { name: /Disconnect Example/ }).click();
     await expect(mine.getByText("No apps connected.")).toBeVisible();
   } finally {

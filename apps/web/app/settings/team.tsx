@@ -378,16 +378,6 @@ export function TeamSection({
                     </a>
                   ) : null}
                 </div>
-                {connections.some((c) => c.person === member.id) && (
-                  <div>
-                    <h4>{t("assist.heading")}</h4>
-                    <Connections
-                      t={t}
-                      locale={locale}
-                      connections={connections.filter((c) => c.person === member.id)}
-                    />
-                  </div>
-                )}
                 <PersonAccessPart
                   t={t}
                   access={accessOf.get(member.id)}
@@ -410,6 +400,16 @@ export function TeamSection({
                     </button>
                   </form>
                 ) : null}
+                {connections.some((c) => c.person === member.id) && (
+                  <div className="team__assistants">
+                    <h4 className="field__label">{t("assist.heading")}</h4>
+                    <Connections
+                      t={t}
+                      locale={locale}
+                      connections={connections.filter((c) => c.person === member.id)}
+                    />
+                  </div>
+                )}
                 {canSetSites && member.siteIds !== null && sites.length > 0 ? (
                   <form className="form" action={setSites}>
                     <input type="hidden" name="person" value={member.id} />

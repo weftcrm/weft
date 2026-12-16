@@ -34,10 +34,21 @@ export async function oauthBrowser(request: Request) {
         return visitorOf(session) === "restricted" ? "restricted" : personOf(session);
       },
     });
-    if (response.status < 400) return response;
+    if (response.status === 303) return response;
     const t = translator(locale);
-    const title = escapeHtml(t("assist.title"));
-    const text = escapeHtml(t(response.status === 503 ? "unavailable.signIn" : "assist.invalid"));
+    const declined = response.status === 200;
+    const title = escapeHtml(t(declined ? "assist.declined" : "assist.title"));
+    const text = escapeHtml(
+      t(
+        declined
+          ? "assist.closed"
+          : response.status === 429
+            ? "assist.limit"
+            : response.status === 503
+              ? "unavailable.signIn"
+              : "assist.invalid",
+      ),
+    );
     const styleHash = createHash("sha256").update(STANDALONE_STYLE).digest("base64");
     response.headers.set("content-type", "text/html; charset=utf-8");
     response.headers.set(
@@ -45,7 +56,7 @@ export async function oauthBrowser(request: Request) {
       `default-src 'none'; frame-ancestors 'none'; style-src 'sha256-${styleHash}'`,
     );
     return new Response(
-      `<!doctype html><html lang="${locale}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title} · Weft</title><style>${STANDALONE_STYLE}</style></head><body><main>${STANDALONE_BRAND}<h1>${title}</h1><p>${text}</p></main></body></html>`,
+      `<!doctype html><html lang="${locale}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title} · Weft</title><style>${STANDALONE_STYLE}</style></head><body><main>${STANDALONE_BRAND}<h1>${title}</h1><p>${text}</p><p><a href="/">${escapeHtml(t("assist.back"))}</a></p></main></body></html>`,
       response,
     );
   } catch {

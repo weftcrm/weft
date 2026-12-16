@@ -36,5 +36,10 @@ export async function assistantAction(form: FormData) {
     }
   }
   revalidatePath("/settings");
-  if (!saved) redirect("/settings?assistants=failed#settings-assistants");
+  if (!saved)
+    redirect(
+      operation === "disconnect"
+        ? "/settings?assistants=failed#settings-assistants"
+        : "/settings?assistants=policy#settings-assistant-policy",
+    );
 }

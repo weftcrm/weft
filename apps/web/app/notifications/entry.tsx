@@ -20,7 +20,7 @@ function partsOf(entry: NotificationEntry, t: Translate, when: Intl.DateTimeForm
     const time = when.format(new Date(entry.createdAt));
     const text =
       entry.kind === "assistant_connected"
-        ? t("assist.connected")
+        ? t("assist.connected", { app: entry.app, origin: entry.origin })
         : entry.kind === "assistant_reuse"
           ? t("notifications.reuse")
           : t("confirm.title");

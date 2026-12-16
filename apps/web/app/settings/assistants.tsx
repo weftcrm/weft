@@ -37,16 +37,18 @@ export function Connections({
     <ul className="assistant-list">
       {connections.map((c) => (
         <li key={c.id}>
-          <div>
-            <strong>
-              <bdi>{c.label}</bdi>
-            </strong>{" "}
-            {c.origin && <bdi dir="ltr">{c.origin}</bdi>}
-            <p className="team__detail">
+          <div className="assistant-connection">
+            <div className="assistant-identity">
+              <strong>
+                <bdi>{c.label}</bdi>
+              </strong>{" "}
+              {c.origin && <bdi dir="ltr">{c.origin}</bdi>}
+            </div>
+            <p className="assistant-detail">
               {t(`assist.${c.level}`)} ·{" "}
-              {t("assist.last", {
-                time: c.lastUse ? date.format(new Date(c.lastUse)) + " UTC" : t("assist.never"),
-              })}
+              {c.lastUse
+                ? t("assist.last", { time: `${date.format(new Date(c.lastUse))} UTC` })
+                : t("assist.never")}
             </p>
           </div>
           <form action={assistantAction}>
@@ -80,7 +82,7 @@ function Toggle({
         <input type="hidden" name="target" value={target} />
         <button
           type="submit"
-          className={enabled ? "button button--primary" : "button"}
+          className="assistant-switch"
           role="switch"
           aria-checked={enabled}
           aria-label={label}
@@ -111,33 +113,55 @@ export function Assistants({
   return (
     <section className="room__section" aria-labelledby="settings-assistants">
       <h2 className="room__heading" id="settings-assistants">
-        {t("assist.heading")}
+        {t("assist.mine")}
       </h2>
       <FormError text={answer === "failed" ? t("assist.failed") : undefined} />
-      {settings.owner && (
-        <>
-          <p className="room__text">{t("assist.policy")}</p>
-          <ul className="assistant-list">
-            <Toggle target="company" label={t("assist.company")} enabled={settings.enabled} t={t} />
-            {settings.roles.map((role) => (
-              <Toggle
-                key={role.id}
-                target={role.id}
-                label={role.name ?? t(`settings.team.role.${role.readyKey}` as MessageKey)}
-                enabled={role.allowed}
-                t={t}
-              />
-            ))}
-          </ul>
-        </>
-      )}
-      <h3 className="team__heading">{t("assist.mine")}</h3>
-      <p className="room__text">{t("assist.duration")}</p>
+      <p className="room__text">
+        {t("assist.about")} {t("assist.duration")}
+      </p>
       {mine.length ? (
         <Connections connections={mine} locale={locale} t={t} />
       ) : (
         <p className="room__text">{t(settings.eligible ? "assist.none" : "assist.ineligible")}</p>
       )}
+    </section>
+  );
+}
+
+export function AssistantPolicy({
+  settings,
+  t,
+  answer,
+}: {
+  settings: AssistantSettings;
+  t: Translate;
+  answer: string | string[] | undefined;
+}) {
+  if (!settings.owner) return null;
+  return (
+    <section className="room__section" aria-labelledby="settings-assistant-policy">
+      <h2 className="room__heading" id="settings-assistant-policy">
+        {t("assist.heading")}
+      </h2>
+      <FormError text={answer === "policy" ? t("assist.failed") : undefined} />
+      <p className="room__text">{t("assist.policy")}</p>
+      <ul className="assistant-list assistant-company">
+        <Toggle target="company" label={t("assist.company")} enabled={settings.enabled} t={t} />
+      </ul>
+      <h3 className="field__label" id="assistant-roles">
+        {t("assist.roles")}
+      </h3>
+      <ul className="assistant-list assistant-roles" aria-labelledby="assistant-roles">
+        {settings.roles.map((role) => (
+          <Toggle
+            key={role.id}
+            target={role.id}
+            label={role.name ?? t(`settings.team.role.${role.readyKey}` as MessageKey)}
+            enabled={role.allowed}
+            t={t}
+          />
+        ))}
+      </ul>
     </section>
   );
 }
