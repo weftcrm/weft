@@ -60,6 +60,8 @@ The page size defaults to 25 records and has a maximum of 100. A page may contai
 
 ## Changes without a confirmation step
 
+Over MCP, editing access runs twelve of these immediately: `contact.create`, `contact.note_add`, `contact.activity_add`, `contact.task_change`, `contact.phone_change`, `contact.status_set`, `contact.mark_customer`, `contact.relation_set`, `contact.custom_set`, `contact.private_custom_set`, `contact.file_restore` and `history.undo`. It runs five confirmation tools: `contact.merge`, `contact.unmerge`, `contact.status_bulk`, `person.roles_set` and `person.sites_set`. Every other name in these two tables, including the Sales rows, answers HTTP 400.
+
 | Tool | Inputs | Required permission | Effect |
 | --- | --- | --- | --- |
 | `contact.create` | kind, name, site, contact details | create contact (name) | Add a contact. |

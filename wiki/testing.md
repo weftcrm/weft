@@ -343,9 +343,9 @@ The fixture registers through `weft_runtime`. Only its administrator connection 
 pnpm --filter @weft/mcp test
 ```
 
-`protocol.test.ts` compares the exported tools array with the twenty core reads. It then calls `tools/call` for selected names at read access and at write access. "Both levels" means those two access levels. It does not call `tools/list`, and it does not compare protocol versions. A read-level call of a core write name expects 403. A Sales write name expects 400 at both access levels.
+The test named `offers exactly the core read catalogue at both levels` calls `tools/list` at read access and at write access. It expects the core catalogue names, excluding names that start with `deal.`, `catalog.`, `quote.` or `order.`. Write access also includes the non-read names in that set. It then calls `tools/call` and expects the handler not to run. A read-level call of a non-read core name expects 403. `contact.file_remove` and the other names in that test expect 400 at both levels.
 
-[`admission.db.test.ts`](../packages/mcp/test/admission.db.test.ts) and [`reads.db.test.ts`](../packages/mcp/test/reads.db.test.ts) are in the database class, so `pnpm test:db` runs them on PostgreSQL 19 and 18. To run that package's database tests alone, with the same database settings as the database section above:
+[`admission.db.test.ts`](../packages/mcp/test/admission.db.test.ts), [`reads.db.test.ts`](../packages/mcp/test/reads.db.test.ts) and [`writes.db.test.ts`](../packages/mcp/test/writes.db.test.ts) are in the database class, so `pnpm test:db` runs them on PostgreSQL 19 and 18. The `@weft/mcp` database script names the three read requires plus eight write requires: a writer stays inside the assigned site, nested transactions do not commit the held session, protocol retries deduplicate and an accept is a poll until a web decision, a fresh key is reserved once, team changes and merge reversals run only through the deciding session, ordinary contact edits are attributed and only eligible changes undo, sliding write limits are shared and a read token is never admitted, and deals move alone and inside an approved order. To run that package's database tests alone, with the same database settings as the database section above:
 
 ```sh
 PG_MAJOR=19 DATABASE_URL=postgres://postgres@localhost:5432/weft_test pnpm --filter @weft/mcp test:db
