@@ -105,7 +105,7 @@ const NONCE_BYTES = 12;
 const TAG_BYTES = 16;
 
 /** AES-256-GCM: nonce, ciphertext and tag together. `context` must match when it is opened. */
-function seal(key: Buffer, plain: Buffer, context: string): Buffer {
+export function seal(key: Buffer, plain: Buffer, context: string): Buffer {
   const nonce = randomBytes(NONCE_BYTES);
   const cipher = createCipheriv("aes-256-gcm", key, nonce);
   cipher.setAAD(Buffer.from(context, "utf8"));
@@ -114,7 +114,7 @@ function seal(key: Buffer, plain: Buffer, context: string): Buffer {
 }
 
 /** The plain bytes of `sealed`, or undefined when it was altered or sealed for another context. */
-function open(key: Buffer, sealed: Buffer, context: string): Buffer | undefined {
+export function open(key: Buffer, sealed: Buffer, context: string): Buffer | undefined {
   if (sealed.length < NONCE_BYTES + TAG_BYTES) return undefined;
   try {
     const decipher = createDecipheriv("aes-256-gcm", key, sealed.subarray(0, NONCE_BYTES));
@@ -130,6 +130,19 @@ function open(key: Buffer, sealed: Buffer, context: string): Buffer | undefined 
 }
 
 const secretContext = (userId: string) => `weft totp secret v1 ${userId.toLowerCase()}`;
+
+export function matchSealedTotp(
+  keys: TwoFactorKeys,
+  userId: string,
+  sealed: Buffer,
+  code: unknown,
+  now: number,
+  after?: number | null,
+) {
+  const secret = open(keys.secret, sealed, secretContext(userId));
+  if (secret === undefined) throw new TwoFactorKeyError();
+  return matchTotp(secret, code, now, after);
+}
 
 /** The secret as the database keeps it: sealed, bound to the person. */
 export function sealTotpSecret(keys: TwoFactorKeys, userId: string, secret: Buffer): Buffer {
@@ -550,10 +563,8 @@ export async function verifyTotpCode(
   const row = stored.rows[0];
   if (row === undefined) return refused("refused");
   if (row.locked || row.failed_attempts >= TOTP_ATTEMPT_BUDGET) return refused("locked");
-  const secret = open(keys.secret, row.secret, secretContext(request.userId));
-  if (secret === undefined) throw new TwoFactorKeyError();
   const after = row.last_step === null ? null : Number(row.last_step);
-  const matched = matchTotp(secret, request.code, now, after);
+  const matched = matchSealedTotp(keys, request.userId, row.secret, request.code, now, after);
 
   if (matched !== undefined) {
     const token = sessionToken();

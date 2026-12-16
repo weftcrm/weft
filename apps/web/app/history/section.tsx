@@ -57,7 +57,8 @@ export function HistorySection({
             return (
               <li key={fact.id}>
                 <div>
-                  <strong>{action}</strong> · {actorLabel(t, fact, "contacts.hidden")} ·{" "}
+                  <strong>{action}</strong> ·{" "}
+                  <bdi>{actorLabel(t, fact, "contacts.hidden", "history.assistant")}</bdi> ·{" "}
                   <time dateTime={fact.occurredAt}>{time.format(new Date(fact.occurredAt))}</time>
                   {fact.custom === undefined ? null : (
                     <>

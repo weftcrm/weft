@@ -5,9 +5,10 @@ export function actorLabel(
   t: Translate,
   { actorName, assistantLabel }: { actorName: string | null; assistantLabel?: string },
   hidden: MessageKey,
+  label: "history.assistant" | "actor.assistant" = "actor.assistant",
 ): string {
   if (actorName === null) return t(hidden);
   return assistantLabel === undefined
     ? actorName
-    : t("actor.assistant", { person: actorName, app: assistantLabel });
+    : t(label, { person: actorName, app: assistantLabel });
 }

@@ -29,7 +29,12 @@ import { requestLocale } from "../../i18n/request";
 import { type Translate, translator } from "../../i18n/translate";
 import { SECOND_FACTOR_FORMS, SIGN_IN_PATH, SIGN_OUT_PATH, visitorOf } from "../../lib/access";
 import { enrolmentOfferFor, secondFactorState } from "../../lib/auth";
-import { afterSignIn, DESTINATION_COOKIE } from "../../lib/destination";
+import {
+  afterSignIn,
+  connectionId,
+  connectionPath,
+  DESTINATION_COOKIE,
+} from "../../lib/destination";
 import { errorKey } from "../../lib/forms";
 import { ENROLMENT_COOKIE, SECOND_FACTOR_ERRORS } from "../../lib/second-factor";
 import { readSession } from "../../lib/visitor";
@@ -65,7 +70,9 @@ function Enrolment({
   offer,
   t,
   error,
+  rid,
 }: {
+  rid: string | undefined;
   offer: EnrolmentOffer;
   t: Translate;
   error: string | undefined;
@@ -91,6 +98,7 @@ function Enrolment({
             {t("twoFactor.enrol.confirmHeading")}
           </h2>
           <form className="form" method="post" action={SECOND_FACTOR_FORMS.enrol}>
+            {rid && <input type="hidden" name="connect" value={rid} />}
             <FormError text={error} />
             <input type="hidden" name="ticket" value={offer.ticket} />
             <Input
@@ -115,7 +123,9 @@ function Verification({
   state,
   t,
   error,
+  rid,
 }: {
+  rid: string | undefined;
   state: TwoFactorState;
   t: Translate;
   error: string | undefined;
@@ -133,6 +143,7 @@ function Verification({
             </p>
           ) : (
             <form className="form" method="post" action={SECOND_FACTOR_FORMS.verify}>
+              {rid && <input type="hidden" name="connect" value={rid} />}
               <FormError text={error} />
               <Input
                 name="code"
@@ -154,6 +165,7 @@ function Verification({
             {t("twoFactor.recover.text", { count: String(state.recoveryCodesLeft) })}
           </p>
           <form className="form" method="post" action={SECOND_FACTOR_FORMS.recover}>
+            {rid && <input type="hidden" name="connect" value={rid} />}
             {state.locked ? <FormError text={error} /> : null}
             <Input name="code" label={t("twoFactor.recover.code")} autoComplete="off" />
             <button type="submit" className="button">
@@ -179,7 +191,10 @@ export default async function TwoFactorPage({
   // (S11): the page offers enrolment by choice. Any other full session is done.
   const optional = visitorOf(session) === "full";
   // The page of the notification the person opened signed out, or home (S24).
-  const next = afterSignIn((await cookies()).get(DESTINATION_COOKIE)?.value);
+  const rid = connectionId((await searchParams).connect);
+  const next = rid
+    ? connectionPath(rid)
+    : afterSignIn((await cookies()).get(DESTINATION_COOKIE)?.value);
   if (optional && enrolled) redirect(next);
   const t = translator(await requestLocale());
   const code = errorKey(SECOND_FACTOR_ERRORS, (await searchParams).error);
@@ -192,6 +207,7 @@ export default async function TwoFactorPage({
       : t("twoFactor.intro");
   return (
     <Room variant="entry" title={t("twoFactor.title")} intro={intro}>
+      {rid && <p className="room__text">{t("assist.next")}</p>}
       <p className="room__text">{t("twoFactor.signedInAs", { name, email })}</p>
       {optional ? (
         <p className="room__text">
@@ -199,9 +215,14 @@ export default async function TwoFactorPage({
         </p>
       ) : null}
       {enrolled ? (
-        <Verification state={await secondFactorState(session.user.id)} t={t} error={error} />
+        <Verification
+          state={await secondFactorState(session.user.id)}
+          t={t}
+          error={error}
+          rid={rid}
+        />
       ) : (
-        <Enrolment offer={await offerFor(session)} t={t} error={error} />
+        <Enrolment offer={await offerFor(session)} t={t} error={error} rid={rid} />
       )}
     </Room>
   );

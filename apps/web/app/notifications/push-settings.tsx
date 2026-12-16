@@ -38,6 +38,15 @@ export function PushSettings({
       const key = Uint8Array.from(atob(publicKey.replaceAll("-", "+").replaceAll("_", "/")), (c) =>
         c.charCodeAt(0),
       );
+      const current = await registration.pushManager.getSubscription();
+      const saved = current?.options.applicationServerKey;
+      if (
+        current &&
+        (!saved ||
+          saved.byteLength !== key.length ||
+          new Uint8Array(saved).some((v, i) => v !== key[i]))
+      )
+        await current.unsubscribe();
       const subscription = await registration.pushManager.subscribe({
         userVisibleOnly: true,
         applicationServerKey: key,

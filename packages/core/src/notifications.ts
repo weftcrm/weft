@@ -55,6 +55,7 @@ interface BellEntry {
 export type NotificationEntry = BellEntry &
   (
     | { readonly kind: "assistant_reuse" }
+    | { readonly kind: "assistant_connected"; readonly app: string; readonly origin: string }
     | { readonly kind: "assistant_confirmation"; readonly confirmation: string }
     | {
         readonly kind: NotificationKind;

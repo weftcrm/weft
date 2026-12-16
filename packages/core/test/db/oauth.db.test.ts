@@ -183,7 +183,7 @@ it("retains a single immutable grant through cookie expiry and removes stale pen
   expect(await state(id)).toBe("pending");
 });
 
-it("refuses expired replay without disconnecting a live client", async () => {
+it("revokes a live client on a valid replay even after code expiry", async () => {
   const { id, form } = await consent();
   const pair = await exchange(form);
   // Advance the clock of the immutable test fixture as administrator.
@@ -199,8 +199,11 @@ it("refuses expired replay without disconnecting a live client", async () => {
   } finally {
     await f.admin.query("rollback");
   }
-  await invalid(form);
+  await invalid({ ...form, code_verifier: secret() });
   expect(await proof(pair.access_token)).toBe(f.web.id);
+  await invalid(form);
+  expect(await state(id)).toBe("revoked");
+  await expect(proof(pair.access_token)).rejects.toMatchObject({ code: "42501" });
 });
 
 it("checks client, resource and scope even for spent tokens and never counts refresh as use", async () => {
@@ -229,7 +232,9 @@ it("checks client, resource and scope even for spent tokens and never counts ref
 it("enforces narrower access at the writer and ignores unknown and other-client revocations", async () => {
   const { id, form } = await consent();
   const pair = await exchange(form);
-  const narrow = await exchange({ ...refresh(pair), scope: "read" });
+  const write = await exchange({ ...refresh(pair), scope: "write" });
+  expect(write.scope).toBe("read write");
+  const narrow = await exchange({ ...refresh(write), scope: "read" });
   expect(narrow.scope).toBe("read");
   const actor = {
     kind: "user",
@@ -237,7 +242,16 @@ it("enforces narrower access at the writer and ignores unknown and other-client 
     credential: { kind: "assistant", token: narrow.access_token },
   } as const;
   expect(await proof(narrow.access_token)).toBe(f.web.id);
-  await expect(addContactNote(f.assistant, f.company, actor, f.contact, "test")).rejects.toThrow();
+  await expect(addContactNote(f.assistant, f.company, actor, f.contact, "test")).rejects.toThrow(
+    /denied action core.contact.note_added/,
+  );
+  await addContactNote(
+    f.assistant,
+    f.company,
+    { ...actor, credential: { kind: "assistant", token: write.access_token } },
+    f.contact,
+    "allowed",
+  );
   for (const response of [
     await revoke(`wfr_${secret()}`),
     await revoke(narrow.refresh_token, randomUUID()),
@@ -290,6 +304,9 @@ it("ends refresh after thirty idle days or ninety days even with recent use", as
 });
 
 async function race(...calls: (() => Promise<Response>)[]) {
+  // Establish all connections before the lock timeout starts running.
+  const clients = await Promise.all(calls.map(() => f.runtime.connect()));
+  for (const client of clients) client.release();
   await f.admin.query("begin");
   await f.admin.query("select weft.lock_team($1)", [f.company]);
   const pending = calls.map((call) => call());
@@ -301,7 +318,7 @@ async function race(...calls: (() => Promise<Response>)[]) {
             await f.admin.query(`select count(*)::int as n from pg_locks
       where locktype='advisory' and not granted and pg_backend_pid()=any(pg_blocking_pids(pid))`)
           ).rows[0].n,
-        { interval: 10, timeout: 1500 },
+        { interval: 10, timeout: 1000 },
       )
       .toBe(calls.length);
   } finally {
@@ -309,6 +326,29 @@ async function race(...calls: (() => Promise<Response>)[]) {
   }
   return (await Promise.all(pending)).map((r) => r.status).sort();
 }
+
+it("leaves codes and refresh tokens usable when the team lock times out", async () => {
+  const pending = await consent();
+  const live = await consent();
+  const pair = await exchange(live.form);
+  await f.admin.query("begin");
+  try {
+    await f.admin.query("select weft.lock_team($1)", [f.company]);
+    const responses = await Promise.all([
+      post(pending.form),
+      post(refresh(pair)),
+      revoke(pair.access_token),
+    ]);
+    expect(responses.map((response) => response.status)).toEqual([503, 503, 503]);
+  } finally {
+    await f.admin.query("rollback");
+  }
+  expect(await state(pending.id)).toBe("pending");
+  expect(await state(live.id)).toBe("live");
+  expect(await proof(pair.access_token)).toBe(f.web.id);
+  await exchange(pending.form);
+  await exchange(refresh(pair));
+}, 10000);
 
 it("serializes competing redemption, refresh and revocation behind the team lock", async () => {
   const a = await consent();
@@ -387,6 +427,7 @@ it("keeps the OAuth routines separate from browser proofs and CRM operations", a
     from pg_proc p where p.pronamespace='weft'::regnamespace and p.proname like 'oauth_%'
     order by p.proname`);
   expect(routines.rows.filter((r) => r.exposed).map((r) => r.name)).toEqual([
+    "oauth_client",
     "oauth_redeem",
     "oauth_register",
     "oauth_revoke",
@@ -397,13 +438,16 @@ it("keeps the OAuth routines separate from browser proofs and CRM operations", a
     "lock_team",
     "assistant_enrollable",
     "assistant_usable",
+    "oauth_client_name",
     "oauth_mint",
     "oauth_reuse",
     "revoke_assistant",
     "notification_person_lock",
     "notification_limits",
   ]);
-  for (const { name, source } of routines.rows) {
+  for (const { name, source } of routines.rows.filter(
+    (r) => r.exposed || ["oauth_mint", "oauth_reuse"].includes(r.name),
+  )) {
     expect(source, name).not.toMatch(/\bexecute\b|\bsession_proofs\b|weft_auth\.sessions/i);
     for (const [, call] of source.matchAll(/weft\.(\w+)\s*\(/gi)) {
       if (

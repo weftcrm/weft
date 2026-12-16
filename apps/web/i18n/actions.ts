@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 "use server";
+import { changeAssistants } from "@weft/core/assistants";
 import { cookies, headers } from "next/headers";
-import { refuseRestricted } from "../lib/visitor";
+import { instanceCompanyId } from "../lib/company";
+import { businessPool } from "../lib/database";
+import { personOf, readSession, refuseRestricted } from "../lib/visitor";
 import { isLocale, LOCALE_COOKIE } from "./locale";
 
 const ONE_YEAR_IN_SECONDS = 60 * 60 * 24 * 365;
@@ -18,6 +21,15 @@ export async function setLocale(form: FormData): Promise<void> {
   await refuseRestricted(await headers());
   const locale = form.get("locale");
   if (!isLocale(locale)) return;
+  const company = instanceCompanyId(),
+    pool = businessPool();
+  if (company && pool) {
+    const actor = personOf(await readSession(await headers()));
+    if (actor)
+      await changeAssistants(pool, company, actor, { locale }).catch((error) => {
+        if (error.code !== "42883") throw error;
+      });
+  }
   (await cookies()).set(LOCALE_COOKIE, locale, {
     path: "/",
     maxAge: ONE_YEAR_IN_SECONDS,

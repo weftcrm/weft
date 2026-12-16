@@ -81,6 +81,9 @@ interface Target {
   auth: string;
   locale: string;
   confirmation: string;
+  connection?: string;
+  app?: string;
+  origin?: string;
   ttl: number;
 }
 
@@ -130,17 +133,25 @@ export async function deliverPush(
     if (!address || !addresses.every(publicAddress)) throw new Error("Invalid address");
     const family = isIP(address);
     const started = await withCompany(pool, company, async (client) => {
-      const row = (await client.query<Target>("select * from weft.push_target($1)", [token]))
-        .rows[0];
+      const row =
+        (await client.query<Target>("select * from weft.push_target($1)", [token])).rows[0] ??
+        (await client.query<Target>("select * from weft.connection_push_target($1)", [token]))
+          .rows[0];
       if (!row || row.ttl <= 0) return;
       const url = pushEndpoint(row.endpoint);
       if (!url || url.hostname !== host) return;
-      const title =
-        row.locale === "it" ? "Richiesta del tuo assistente" : "Request from your assistant";
+      const id = row.connection ?? row.confirmation;
+      const title = row.connection
+        ? row.locale === "it"
+          ? `Assistente collegato · ${row.app} (${row.origin})`
+          : `Assistant connected · ${row.app} (${row.origin})`
+        : row.locale === "it"
+          ? "Richiesta del tuo assistente"
+          : "Request from your assistant";
       const { headers, body } = generateRequestDetails(
         { endpoint: url.href, keys: { auth: row.auth, p256dh: row.p256dh } },
-        JSON.stringify({ title, id: row.confirmation }),
-        { vapidDetails: vapid, TTL: row.ttl, topic: row.confirmation.replaceAll("-", "") },
+        JSON.stringify(row.connection ? { title, id, connected: true } : { title, id }),
+        { vapidDetails: vapid, TTL: row.ttl, topic: id.replaceAll("-", "") },
       );
       // One fresh socket. Keep the hostname for Host, SNI and certificate
       // validation. No second resolution, pooled sockets or redirects.
@@ -170,11 +181,17 @@ export async function deliverPush(
     // Never log a capability URL, key, payload or provider response.
     status = 0;
   }
+  if (status < 200 || status >= 300)
+    console.error(
+      "Push delivery failed",
+      PUSH_HOSTS.has(host) ? host : "unknown",
+      status || "transport",
+    );
   await withCompany(pool, company, (client) =>
     client.query("select weft.finish_push($1,$2,$3)", [
       token,
       status === 0 || status === 408 || status === 429 || status >= 500,
-      status === 404 || status === 410,
+      status === 403 || status === 404 || status === 410,
     ]),
   );
   return true;

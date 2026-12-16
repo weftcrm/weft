@@ -18,7 +18,12 @@ import { markReadAction, openAction } from "./actions";
 function partsOf(entry: NotificationEntry, t: Translate, when: Intl.DateTimeFormat) {
   if (entry.kind !== "task_assigned") {
     const time = when.format(new Date(entry.createdAt));
-    const text = entry.kind === "assistant_reuse" ? t("notifications.reuse") : t("confirm.title");
+    const text =
+      entry.kind === "assistant_connected"
+        ? t("assist.connected", { app: entry.app, origin: entry.origin })
+        : entry.kind === "assistant_reuse"
+          ? t("notifications.reuse")
+          : t("confirm.title");
     return { text, time, contact: null, name: ` – ${text} – ${time}` };
   }
   const text = t("notifications.taskAssigned", {
@@ -110,6 +115,10 @@ export function NotificationItem({
             >
               {t("notifications.open")}
               {named}
+            </a>
+          ) : entry.kind === "assistant_connected" ? (
+            <a className="button" href="/settings#settings-assistants">
+              {t("assist.heading")}
             </a>
           ) : entry.kind === "assistant_reuse" ? null : (
             <form action={openAction}>

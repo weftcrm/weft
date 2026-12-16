@@ -6,6 +6,7 @@ import Link from "next/link";
 import { requestLocale } from "../../i18n/request";
 import { translator } from "../../i18n/translate";
 import { FORGOT_PASSWORD_PATH } from "../../lib/access";
+import { connectionId } from "../../lib/destination";
 import { errorKey, SIGN_IN_ERRORS } from "../../lib/forms";
 import { FormError, Input } from "../../ui/input";
 import { Room } from "../../ui/room";
@@ -25,9 +26,10 @@ export default async function SignInPage({
 }) {
   const t = translator(await requestLocale());
   const params = await searchParams;
+  const rid = connectionId(params.connect);
   const error = errorKey(SIGN_IN_ERRORS, params.error);
   return (
-    <Room variant="entry" title={t("signIn.title")} intro={t("signIn.intro")}>
+    <Room variant="entry" title={t("signIn.title")} intro={t(rid ? "assist.next" : "signIn.intro")}>
       {params.reset === "done" && error === undefined ? (
         <p className="room__text" role="status">
           {t("signIn.resetDone")}
@@ -39,6 +41,7 @@ export default async function SignInPage({
         </p>
       ) : null}
       <form className="form" action={signIn}>
+        {rid && <input type="hidden" name="connect" value={rid} />}
         <FormError text={error === undefined ? undefined : t(`signIn.error.${error}`)} />
         <Input name="email" label={t("signIn.email")} type="email" autoComplete="username" />
         <Input

@@ -13,16 +13,22 @@ import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { ENROLMENT_PATH, SIGN_IN_PATH } from "../../lib/access";
 import { signInWithPassword } from "../../lib/auth";
-import { afterSignIn, DESTINATION_COOKIE } from "../../lib/destination";
+import {
+  afterSignIn,
+  connectionId,
+  connectionPath,
+  DESTINATION_COOKIE,
+} from "../../lib/destination";
 import { readSignInForm, type SignInError } from "../../lib/forms";
 import { logEvent } from "../../lib/log";
 import { refuseRestricted } from "../../lib/visitor";
 
-const refused = (error: SignInError): never => redirect(`${SIGN_IN_PATH}?error=${error}`);
-
 export async function signIn(form: FormData): Promise<void> {
   const requestHeaders = await headers();
   await refuseRestricted(requestHeaders);
+  const rid = connectionId(form.get("connect"));
+  const refused = (error: SignInError): never =>
+    redirect(`${SIGN_IN_PATH}?error=${error}${rid ? `&connect=${rid}` : ""}`);
   const credentials = readSignInForm(form);
   if (credentials === undefined) return refused("credentials");
 
@@ -36,7 +42,8 @@ export async function signIn(form: FormData): Promise<void> {
     logEvent("sign-in.unavailable", error);
     return refused("unavailable");
   }
-  if (!full) redirect(ENROLMENT_PATH);
+  if (!full) redirect(ENROLMENT_PATH + (rid ? `?connect=${rid}` : ""));
+  if (rid) redirect(connectionPath(rid));
   // The second factor, when one follows, reads the destination; here it is used up.
   const jar = await cookies();
   const kept = jar.get(DESTINATION_COOKIE)?.value;

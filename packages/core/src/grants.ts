@@ -257,6 +257,8 @@ export const BULK_STATUS_GRANT =
   "function weft.contact_set_status_many(p_call uuid, p_contacts uuid[], p_status uuid): EXECUTE";
 
 export const PUSH_JOBS_GRANTS = [
+  "function weft.connection_mail_target(p_effect uuid, p_owner text, p_claim_token uuid): EXECUTE",
+  "function weft.connection_push_target(p_token uuid): EXECUTE",
   "function weft.confirmation_mail_target(p_effect uuid, p_owner text, p_claim_token uuid): EXECUTE",
   "function weft.claim_push(): EXECUTE",
   "function weft.push_target(p_token uuid): EXECUTE",
@@ -272,6 +274,14 @@ export const CONFIRMATION_GRANTS = [
   "function weft.finish_confirmed_step(p_call uuid, p_owner text, p_body jsonb): EXECUTE",
   "function weft.open_person_attempt(p_call_id uuid, p_via text, p_action_id text, p_action_version integer, p_target_kind text, p_target_id uuid, p_owner text, p_lease_seconds integer, p_parent uuid): EXECUTE",
   "function weft.review_confirmation(p_id uuid, p_decision text, p_nonce text, p_digest text): EXECUTE",
+  "function weft.oauth_continue(p_rid bytea, p_client uuid, p_uri text, p_resource text, p_challenge bytea, p_requested text, p_state text, p_expires timestamp with time zone): EXECUTE",
+  "function weft.oauth_consent_lock(p_rid bytea, p_nonce uuid): EXECUTE",
+  "function weft.oauth_review(p_rid bytea): EXECUTE",
+  "function weft.oauth_consent_issue(p_rid bytea, p_nonce uuid, p_level text, p_step bigint, p_check bytea, p_code bytea, p_locale text): EXECUTE",
+  "function weft.assistant_settings(): EXECUTE",
+  "function weft.assistant_policy(p_role uuid, p_enabled boolean): EXECUTE",
+  "function weft.assistant_disconnect(p_connection uuid): EXECUTE",
+  "function weft.assistant_language(p_locale text): EXECUTE",
 ] as const;
 
 const WEB_CORE = [
@@ -356,6 +366,7 @@ const WEB_ONLY = new Set([...WEB_CORE, ...WEB_CATALOG, ...WEB_DEAL, ...WEB_QUOTE
 
 // These grants never accept a person proof.
 export const OAUTH_BACKCHANNEL: readonly string[] = [
+  "function weft.oauth_client(p_id uuid): EXECUTE",
   "function weft.oauth_register(p_name text, p_redirects text[], p_source bytea): EXECUTE",
   "function weft.oauth_redeem(p_client uuid, p_code bytea, p_verifier text, p_resource text, p_redirect text, p_access bytea, p_next bytea): EXECUTE",
   "function weft.oauth_rotate(p_client uuid, p_token bytea, p_resource text, p_level text, p_access bytea, p_next bytea): EXECUTE",

@@ -48,6 +48,7 @@ import { ContactIndexSettings, CustomFieldSettings } from "../contacts/custom/se
 import { HistorySection } from "../history/section";
 import { catalogTaxReadiness, numberingReadable } from "../vendite/access";
 import { changeOwnPasswordAction, changeThresholdsAction, unlockAction } from "./actions";
+import { AssistantPolicy, Assistants, readAssistants } from "./assistants";
 import { DiskSection, readDiskFor } from "./disk";
 import { PluginsSection, readPluginsFor } from "./plugins";
 import { PreferencesSection } from "./preferences";
@@ -241,6 +242,7 @@ export default async function SettingsPage({
   const t = translator(locale);
   const query = (await searchParams) ?? {};
   const { full, secondFactor, person, overview } = await signedIn();
+  const assistants = person && (await readAssistants(person));
   const team = person === undefined ? undefined : await readTeamFor(person);
   const disk = person === undefined ? undefined : await readDiskFor(person);
   const statuses = person === undefined ? undefined : await readStatusesFor(person);
@@ -280,6 +282,8 @@ export default async function SettingsPage({
       label: t("settings.password.heading"),
       icon: "lock",
     });
+  if (assistants)
+    personal.push({ href: "#settings-assistants", label: t("assist.mine"), icon: "message" });
   const company: SettingsLink[] = [];
   if (overview && salesAcceptanceEnabled())
     company.push({
@@ -292,6 +296,12 @@ export default async function SettingsPage({
   if (person && (await numberingReadable(person)))
     company.push({ href: "/vendite/numbering", label: t("numbering.title"), icon: "tag" });
   if (team) company.push({ href: "#team", label: t("settings.team.heading"), icon: "users" });
+  if (assistants?.owner)
+    company.push({
+      href: "#settings-assistant-policy",
+      label: t("assist.heading"),
+      icon: "sliders",
+    });
   if (plugins)
     company.push({
       href: "#settings-plugins",
@@ -355,15 +365,29 @@ export default async function SettingsPage({
               <PasswordHint t={t} />
             )
           ) : null}
+          {assistants && person && (
+            <Assistants
+              settings={assistants}
+              me={person.id}
+              locale={locale}
+              t={t}
+              answer={query.assistants}
+            />
+          )}
           {team === undefined ? null : (
             <TeamSection
               t={t}
               me={person?.id ?? ""}
               team={team}
+              locale={locale}
+              connections={assistants?.owner ? assistants.connections : []}
               audit={audit}
               done={errorKey(TEAM_DONE, query.done)}
               error={errorKey(TEAM_ERRORS, query.error)}
             />
+          )}
+          {assistants?.owner && (
+            <AssistantPolicy settings={assistants} t={t} answer={query.assistants} />
           )}
           {plugins === null ? null : (
             <PluginsSection
