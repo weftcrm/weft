@@ -285,7 +285,7 @@ grants three new functions to `weft_business`. Old processes refuse those
 grants on their next connection. Start the new processes after migration.
 Migration `0053_credentials` rewrites the audit, attempt and team effect tables
 under exclusive locks. Allow downtime and free disk. See
-[Assistant credentials](/docs/self-hosting/security). Migration `0059_assistant_reads` is the per-person and per-connection quota for MCP reads. A hand-run install also starts `node src/main.ts` from `packages/mcp` with `WEFT_ASSISTANT_DATABASE_URL` (the `weft_assistant` login), `WEFT_COMPANY_ID`, `WEFT_BASE_URL` and `WEFT_EDGE_SECRET`. Assistants stay disabled until an owner turns them on.
+[Assistant credentials](/docs/self-hosting/security). Migration `0059_assistant_reads` is the per-person and per-connection quota for MCP reads. Migration `0060_assistant_writes` adds the per-person write windows and the request-key table. A hand-run install also starts `node src/main.ts` from `packages/mcp` with `WEFT_ASSISTANT_DATABASE_URL` (the `weft_assistant` login), `WEFT_COMPANY_ID`, `WEFT_BASE_URL` and `WEFT_EDGE_SECRET`. Assistants stay disabled until an owner turns them on.
 
 S35 ships Sales 0.2.0. A Sales that S34 installed keeps its 0.1.0 card after
 the migration, and Settings, Plugins says it was installed from another
