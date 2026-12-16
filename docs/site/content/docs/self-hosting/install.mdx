@@ -67,7 +67,7 @@ Without `WEFT_AUTH_SECRET` and `WEFT_BASE_URL`, nobody can sign in.
 - `WEFT_INDEXER_DATABASE_URL`: a separate connection to the same database as `weft_indexer`.
 - `WEFT_COMPANY_ID`: the same company.
 - `WEFT_AUTH_SECRET`: the same secret as the app, to write the password reset links.
-- `WEFT_BASE_URL`: the same address as the app, to write the links in notification emails. `work` reads it with the app's rule and refuses to start without it, when it is not `https` (except `http://localhost` or `http://127.0.0.1`), or when it holds a user name or a password.
+- `WEFT_BASE_URL`: the same address as the app, to write the links in notification emails and to sign push. With mail on, or with a VAPID pair set, `work` reads it with the app's rule and refuses to start without it, when it is not `https` (except `http://localhost` or `http://127.0.0.1` for mail), or when it holds a user name or a password. Push needs an `https` origin. With mail off and no VAPID pair, `work` still starts.
 - `WEFT_SMTP_HOST`, `WEFT_SMTP_PORT`, `WEFT_SMTP_USER`, `WEFT_SMTP_PASSWORD`: the mail server. Ports 465 and 2465 use TLS from the start. Any other port must offer STARTTLS, except a server on the same machine (`localhost`, `127.0.0.1` or `::1`), which is reached without TLS.
 - `WEFT_SMTP_FROM`: the sender, a bare email address.
 - `WEFT_MAIL_ALLOWLIST`: the exact addresses mail may go to, separated by commas. Weft sends no mail to any other address. When the setting is missing or empty, `work` still starts, but sends no mail at all.
