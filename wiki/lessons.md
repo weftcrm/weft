@@ -65,4 +65,8 @@ Each lesson comes from a gap that review or testing found. The fixes are on `mai
 
 - **Read the stored object back before recording the fact.** A quote print is reserved and the bytes are stored, and `core.quote.printed` runs only after the stored object matches the rendered digest and size. A missing or damaged object, or a read that throws, releases the reservation and records no fact. [`quote-print.ts`](../packages/core/src/quote-print.ts) does that check, and [print.db.test.ts](../packages/core/test/db/print.db.test.ts) covers a missing object, a damaged one and a read that throws.
 
+## Edge proxy
+
+- **A bind mount does not recreate the container when the file changes.** Compose follows the Caddyfile path, not its bytes. [install.sh](../deploy/test-server/install.sh) writes the file's sha256 into the edge service label `org.weftcrm.weft.caddyfile`. A changed Caddyfile then recreates the edge container and keeps its certificate volumes. The install job compares that label with `sha256sum` of `deploy/test-server/Caddyfile`.
+
 The reasoning behind the rules is in [Decisions](./decisions.md).
