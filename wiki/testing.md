@@ -300,3 +300,15 @@ PG_MAJOR=19 DATABASE_URL=postgres://postgres@localhost:5432/weft_test pnpm --fil
 ```
 
 It expects each action row's assistant class and each `weft_meta.assistant_follows` edge to match the catalogue, and each reviewed writer to enter `weft.team_effect` with that action first.
+
+## Delegated write review
+
+[confirmations.db.test.ts](../packages/core/test/db/confirmations.db.test.ts) is in the database class, so `pnpm test:db` runs it. To run that file alone:
+
+```sh
+PG_MAJOR=19 DATABASE_URL=postgres://postgres@localhost:5432/weft_test pnpm --filter @weft/core exec vitest run test/db/confirmations.db.test.ts
+```
+
+The fixture opens separate pools for the `weft_runtime`, `weft_business` and `weft_assistant` login roles. Requests go through the assistant pool. Reviews and execution go through the business pool. The file checks a write credential, a bell entry that is not emailed, a 15-minute invitation, a nonce bound to one session, and a plan digest that is the stored fingerprint and is not session-specific. It also checks one winner among two taps, a single reservation, and a refusal after that reservation is used.
+
+[confirmations.test.tsx](../apps/web/test/confirmations.test.tsx) is a web unit file. It renders the review page in Italian, expects the bell link `/confirm/<id>`, and checks that an approved decision calls `executeConfirmation` with the request id. The server action reads the request id, the decision, the nonce and the digest. A pending form also posts those four fields and does not post the action or the handler input ([`page.tsx`](../apps/web/app/confirm/[id]/page.tsx)).
