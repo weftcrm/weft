@@ -389,7 +389,7 @@ export const operations = [
   ),
   operation(
     "order.revise",
-    "Revise the latest order. Supply only remove (line ID), or kind, body and quantity with priceId and category for a product." +
+    "Revise the latest order. Supply only remove (line ID), or kind, body and quantity with priceId and category for a product. Add priced lines to orders with a document discount in Weft." +
       reviewHint,
     { quote: uuid, previous: uuid },
     {

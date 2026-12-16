@@ -145,6 +145,8 @@ export async function runOperation(
     if (e instanceof Error && "code" in e) {
       if (e.code === "54000")
         throw new Refused(e.message === "use_bulk_tool" ? "use_bulk_tool" : "slow_down");
+      if (e.code === "42501" && "detail" in e && e.detail === "discount_web_only")
+        throw new Refused("discount_web_only");
       if (e.code === "42501" || e.code === "P0002")
         throw new Refused(e.message === "self_change_web_only" ? e.message : "denied");
       if (e.code === "22023" && e.message === "request_key_conflict") throw new Refused(e.message);

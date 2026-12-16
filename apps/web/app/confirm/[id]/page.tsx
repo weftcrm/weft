@@ -64,10 +64,15 @@ export default async function ReviewPage({ params }: { params: Promise<{ id: str
   const percent = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 2 });
   const region = (code: string | null) => {
     if (!code) return t("confirm.none");
-    if (!/^[a-z]{2}$/.test(code)) return t("confirm.region");
+    const name = /^[a-z]{2}$/.test(code)
+      ? new Intl.DisplayNames(locale, { type: "region", fallback: "none" }).of(code.toUpperCase())
+      : undefined;
     return (
-      new Intl.DisplayNames(locale, { type: "region", fallback: "none" }).of(code.toUpperCase()) ??
-      t("confirm.region")
+      name ?? (
+        <>
+          {t("confirm.region")} · <bdi>{code}</bdi>
+        </>
+      )
     );
   };
   const series = (value: NonNullable<typeof numbering>["old"]) => (

@@ -15,7 +15,7 @@ With editing access and a valid plugin barrier report, four tools run immediatel
 
 Eight more Sales changes require approval. For example, draft a quote using `quote.create` and `quote.line_add`. Send the link from `quote.print_page` to the person who will print the quote and accept it with the signed sheet in Weft. Request `order.create` with that quote. The review shows the sale, the linked deal and any change to customer status. Check `confirmation.result` for the outcome.
 
-For `order.revise`, supply the quote and latest order revision IDs. To remove a line, supply its ID in `remove`. To add a line, send `kind`, `body` and `quantity`, plus `priceId` and `category` for a product. Existing discounts on the signed document stay in place. Enter a new discount in Weft. If a review reports `changed`, check the current document and start a fresh request.
+For `order.revise`, supply the quote and latest order revision IDs. To remove a line, supply its ID in `remove`. To add a line, send `kind`, `body` and `quantity`, plus `priceId` and `category` for a product. Existing discounts on the signed document stay in place. Use Weft to enter a new discount or add a priced line to an order with a document discount (`discount_web_only`). If a review reports `changed`, check the current document and start a fresh request.
 
 ## Requesting a change
 

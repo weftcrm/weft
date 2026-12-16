@@ -100,7 +100,7 @@ it("enters the typed effect first in every active reviewed writer and follow", a
       .map((key) => `'${key}', p_${key}`)
       .join(", ");
     const normalized = first
-      .replace("weft.order_change_input(p_change)", "p_change")
+      .replace("weft.order_revision_input(p_quote, p_previous, p_change)", "p_change")
       .replaceAll(", ", ",");
     const object = args ? `jsonb_build_object(${fields})` : "'{}'::jsonb";
     expect(normalized, tool.name).toMatch(

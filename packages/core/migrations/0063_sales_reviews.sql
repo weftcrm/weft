@@ -9,6 +9,86 @@ insert into weft_meta.assistant_reviews(tool,action_id) values
   ('order.create','core.order.created'),
   ('order.revise','core.order.revised');
 
+-- Revision one copies the signed quote verbatim. Later revisions may
+-- carry its terms forward, but a newly priced line would also receive
+-- the signed document discount. Check the immutable revision selected by
+-- the writer before admitting that change, even for a bound confirmation.
+create function weft.order_revision_input(p_quote uuid,p_previous uuid,p_change jsonb)
+returns jsonb language plpgsql stable set search_path='' as $$
+begin
+  if p_previous is not null and p_change->>'priceId' is not null
+     and (weft.current_proof()).credential is distinct from 'web'
+     and weft.quote_accept_allowed(p_quote) and exists (
+       select from weft.order_revisions r
+       where r.quote_id=p_quote and r.id=p_previous
+         and (r.document->>'discountBps')::integer is distinct from 0
+     ) then
+    raise exception 'assistant_excluded' using errcode='42501', detail='discount_web_only';
+  end if;
+  return weft.order_change_input(p_change);
+end $$;
+revoke all on function weft.order_revision_input(uuid,uuid,jsonb) from public;
+
+-- Resolve tied won stages in the same order as the reviewed follow.
+CREATE OR REPLACE FUNCTION weft.order_write(p_call uuid, p_quote uuid, p_previous uuid, p_change jsonb)
+ RETURNS text[]
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $$
+  declare
+    company uuid := weft.team_effect(p_call, case when p_previous is null then 'core.order.created'
+      else 'core.order.revised' end, 'quote', p_quote,
+      jsonb_build_object('quote', p_quote, 'previous', p_previous, 'change', weft.order_revision_input(p_quote, p_previous, p_change)));
+    source weft.quotes%rowtype;
+    saved weft.order_revisions%rowtype;
+    next_revision integer := 1;
+    won uuid;
+    current_stage uuid;
+    move_seq integer;
+    changed jsonb;
+    kept text[];
+  begin
+    if not weft.order_sales_on() then raise exception 'Sales is off' using errcode = '55000'; end if;
+    select * into source from weft.quotes where id=p_quote for update;
+    if not found or not weft.quote_accept_allowed(p_quote) then
+      raise exception 'quote access required' using errcode = '42501';
+    end if;
+    if p_previous is not null then
+      select revision+1 into next_revision from weft.order_revisions
+        where company_id=company and quote_id=p_quote and id=p_previous;
+      if not found then raise exception 'invalid revision' using errcode = '22023'; end if;
+    elsif source.deal_id is not null then
+      select s.id, d.stage_id into won, current_stage from weft.deal_stages s join weft.deals d on d.company_id=s.company_id
+        where d.id=source.deal_id and s.type='won'
+        order by (s.id=d.stage_id) desc, s.top desc, s.position, s.id limit 1 for update of d;
+      if not found then raise exception 'won stage required' using errcode = '22023'; end if;
+      -- The deal row is locked until the follow commits. Reserve the same
+      -- sequence as deal_move and require that move at commit, except on a no-op.
+      if current_stage <> won then
+        select coalesce(pg_catalog.max(m.seq),0)+1 into move_seq
+          from weft.deal_moves m where m.deal_id=source.deal_id;
+      end if;
+    end if;
+    insert into weft.order_revisions(company_id,quote_id,revision,document,won_deal,won_seq)
+      values(company,p_quote,next_revision,p_change,
+        case when move_seq is not null then source.deal_id end,move_seq) returning * into saved;
+    kept := array[saved.id::text, saved.number, saved.revision::text];
+    if p_previous is not null then
+      if p_change->>'remove' is not null then
+        select l.value into changed from weft.order_revisions r
+          cross join lateral pg_catalog.jsonb_array_elements(r.document->'lines') l
+         where r.id=p_previous and (l.value->>'id')::uuid=(p_change->>'remove')::uuid;
+        kept := kept || array['removed',changed::text];
+      else
+        kept := kept || array['added',(saved.document->'lines'->-1)::text];
+      end if;
+    end if;
+    update weft.team_effects set previous=kept where id=p_call;
+    return kept || array[source.contact_id::text, source.deal_id::text, won::text];
+  end
+  $$;
+
 -- Called under the team lock at request, decision and effect time. The
 -- wire input, writer arguments and display values have different shapes.
 create function weft.review_catalog(p_action text,p_target uuid,p_input jsonb)
@@ -67,7 +147,9 @@ begin
     select jsonb_build_object('quotePrefix',q.prefix,'quoteTemplate',q.template,
       'orderPrefix',o.prefix,'orderTemplate',o.template) into series
       from weft.document_series_of(company,'quote') q cross join weft.document_series_of(company,'order') o;
-    details := jsonb_build_object('numbering',jsonb_build_object('old',series,'next',p_input));
+    details := jsonb_build_object('numbering',jsonb_build_object('old',series,
+      'next',p_input || jsonb_build_object('quotePrefix',weft.document_trim(args->>'quote_prefix'),
+        'orderPrefix',weft.document_trim(args->>'order_prefix'))));
   elsif p_action='core.catalog.quote_rule_changed' then
     prior := weft.quote_rule(null);
     if prior is null then raise exception 'rule unavailable' using errcode='42501'; end if;
@@ -123,7 +205,7 @@ begin
       or p_input is distinct from jsonb_build_object('previous',prior.id,'change',change)
       or jsonb_typeof(change) is distinct from 'object'
     then raise exception 'invalid revision' using errcode='22023'; end if;
-    perform weft.order_change_input(change);
+    perform weft.order_revision_input(q.id,prior.id,change);
     removed := (change->>'remove')::uuid;
     price := (change->>'priceId')::uuid;
     if removed is not null then
@@ -135,6 +217,10 @@ begin
     then raise exception 'invalid line' using errcode='22023'; end if;
     source := prior.document;
     revision := revision || to_jsonb(prior);
+    if q.deal_id is not null then
+      revision := revision || jsonb_build_array((select d.stage_id from weft.deals d
+        where d.id=q.deal_id for share));
+    end if;
     args := p_input || jsonb_build_object('quote',q.id);
     if price is not null then
       if not weft.catalog_can_read() then raise exception 'catalog unavailable' using errcode='42501'; end if;
