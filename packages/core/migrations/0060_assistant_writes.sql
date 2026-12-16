@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
 -- Serialize the sliding windows across all grants of the same person.
 alter table weft.assistant_person_rates add column writes jsonb not null default '[]';
-create function weft.assistant_write(p_tool text) returns void
+create function weft.assistant_write(p_tool text,p_record uuid default null,p_fact uuid default null) returns void
 language plpgsql security definer set search_path='' as $$
 declare
   p weft.session_proofs := weft.current_proof();
@@ -9,12 +9,27 @@ declare
   stamp timestamptz;
   minute_count integer;
   same_count integer;
+  bucket text := p_tool;
 begin
   if p.credential is distinct from 'assistant' or p.level is distinct from 'write'
      or p_tool is null or length(p_tool)>64 then
     raise exception 'write credential required' using errcode='42501';
   end if;
   perform weft.check_assistant(p);
+  if p_tool='contact.mark_customer' then
+    bucket := 'contact.status_set';
+  elsif p_tool='history.undo' then
+    bucket := case split_part(weft.history_undo_target('contact',p_record,p_fact)->>'action','@',1)
+      when 'core.contact.status_changed' then 'contact.status_set'
+      when 'core.contact.became_customer' then 'contact.status_set'
+      when 'core.contact.phone_changed' then 'contact.phone_change'
+      when 'core.contact.relation_changed' then 'contact.relation_set'
+      when 'core.contact.task_changed' then 'contact.task_change'
+      when 'core.contact.custom_value_changed' then 'contact.custom_set'
+      when 'core.contact.private_custom_value_changed' then 'contact.private_custom_set'
+      when 'core.contact.file_restored' then 'contact.file_restore'
+      else p_tool end;
+  end if;
   insert into weft.assistant_person_rates(company_id,id) values(p.company_id,p.person)
     on conflict do nothing;
   select writes into strict recent from weft.assistant_person_rates
@@ -22,19 +37,19 @@ begin
   stamp := clock_timestamp();
   select coalesce(jsonb_agg(v),'[]'),
     count(*) filter(where (v->>0)::timestamptz>stamp-interval '1 minute'),
-    count(*) filter(where v->>1=p_tool)
+    count(*) filter(where v->>1=bucket)
     into recent,minute_count,same_count from jsonb_array_elements(recent) v
     where (v->>0)::timestamptz>stamp-interval '10 minutes';
   if minute_count>=30 then raise exception 'slow_down' using errcode='54000'; end if;
   if same_count>=10 then
-    if p_tool='contact.status_set' then raise exception 'use_bulk_tool' using errcode='54000'; end if;
+    if bucket='contact.status_set' then raise exception 'use_bulk_tool' using errcode='54000'; end if;
     raise exception 'slow_down' using errcode='54000';
   end if;
-  update weft.assistant_person_rates set writes=recent || jsonb_build_array(jsonb_build_array(stamp,p_tool))
+  update weft.assistant_person_rates set writes=recent || jsonb_build_array(jsonb_build_array(stamp,bucket))
     where company_id=p.company_id and id=p.person;
 end $$;
-revoke all on function weft.assistant_write(text) from public;
-grant execute on function weft.assistant_write(text) to weft_assistant;
+revoke all on function weft.assistant_write(text,uuid,uuid) from public;
+grant execute on function weft.assistant_write(text,uuid,uuid) to weft_assistant;
 
 -- Store only digests of the caller's key and arguments. A key can be
 -- claimed before its invitation is inserted in the same transaction.
@@ -101,6 +116,19 @@ end $$;
 revoke all on function weft.confirmation_result(uuid) from public;
 grant execute on function weft.confirmation_result(uuid) to weft_assistant;
 
+-- The request entry point owns deduplication and admission for every invitation.
+revoke execute on function weft.request_confirmation(text,uuid,jsonb) from weft_assistant;
+create table weft_meta.assistant_reviews (
+  tool text primary key,
+  action_id text unique not null,
+  action_version integer not null default 1,
+  foreign key (action_id,action_version) references weft_meta.actions
+);
+insert into weft_meta.assistant_reviews(tool,action_id) values
+  ('contact.merge','core.contact.merged'),('contact.unmerge','core.contact.unmerged'),
+  ('contact.status_bulk','core.contact.status_changed_many'),
+  ('person.roles_set','core.person.roles_set'),('person.sites_set','core.person.sites_set');
+
 create function weft.assistant_request(p_tool text,p_action text,p_target uuid,p_input jsonb,p_key text)
 returns jsonb language plpgsql security definer set search_path='' as $$
 declare
@@ -112,13 +140,18 @@ declare
 begin
   if p.credential is distinct from 'assistant' or p.level is distinct from 'write'
     or p_tool is null or p_action is null or length(p_key) not between 1 and 64
-    or (p_tool,p_action) not in (
-      ('contact.merge','core.contact.merged'),('contact.unmerge','core.contact.unmerged'),
-      ('contact.status_bulk','core.contact.status_changed_many'),
-      ('person.roles_set','core.person.roles_set'),('person.sites_set','core.person.sites_set'),
-      ('order.create','core.order.created'),('quote.cancel','core.quote.cancelled')
-    ) then
+    or not exists(select from weft_meta.assistant_reviews where tool=p_tool and action_id=p_action) then
     raise exception 'invalid request' using errcode='42501';
+  end if;
+  -- Retries can read a live reservation without serializing unrelated changes.
+  -- Recheck under the team lock on misses, including concurrent first requests.
+  select * into existing from weft.assistant_request_keys
+    where company_id=p.company_id and connection=p.connection and tool=p_tool and identity=ident
+      and (reusable_after is null or reusable_after>clock_timestamp());
+  if found then
+    perform weft.check_assistant(p);
+    if existing.digest<>args then raise exception 'request_key_conflict' using errcode='22023'; end if;
+    return weft.confirmation_result(existing.confirmation);
   end if;
   perform weft.lock_team(p.company_id);
   perform from weft.assistant_connections where id=p.connection for share;
@@ -144,6 +177,33 @@ begin
 end $$;
 revoke all on function weft.assistant_request(text,text,uuid,jsonb,text) from public;
 grant execute on function weft.assistant_request(text,text,uuid,jsonb,text) to weft_assistant;
+
+-- Enumerate only records visible on the current contact. An activity may
+-- have a different original contact with a narrower set of read grants.
+create function weft.review_moves(p_contact uuid,p_survivor uuid,p_merge uuid) returns jsonb
+language sql stable set search_path='' as $$
+  with visible(kind,row_id) as (
+    select 'channel',c.id from weft.contact_channels_for(p_contact) c
+      where p_merge is not null or not exists (
+        select from weft.contact_channels o
+        where o.contact_id=p_survivor and o.kind=c.kind and o.value=c.value)
+    union all select 'note',id from weft.contact_notes_for(p_contact)
+    union all select 'status_change',id from weft.contact_status_changes_for(p_contact)
+    union all select 'deal',id from weft.deals_for(p_contact)
+    union all select 'quote',id from weft.quotes_for(p_contact)
+    union all select 'activity',a.id from weft.activities a join weft.contacts c on c.id=a.contact_id
+      where c.id=p_contact and 'activities'=any(weft.visible_fields(
+        weft.require_full_person(),'contact',c.id,array[c.site_id],c.assignee))
+      and weft.activity_origin_visible(weft.require_full_person(),a)
+  )
+  select coalesce(jsonb_object_agg(kind,n),'{}') from (
+    select v.kind,count(*) n from visible v
+    where p_merge is null or exists(select from weft.contact_merge_moves m
+      where m.merge_id=p_merge and m.kind=v.kind and m.row_id=v.row_id)
+    group by v.kind
+  ) counts
+$$;
+revoke all on function weft.review_moves(uuid,uuid,uuid) from public;
 
 -- Build the display and the typed writer arguments together. Recompute
 -- both at decision and at the first effect under the existing team lock.
@@ -208,22 +268,13 @@ begin
       jsonb_build_array(chosen_merge,jsonb_agg(to_jsonb(c) order by c.id))
       into view_data,revision from weft.contacts c join weft.contact_statuses s on s.id=c.status_id
       where c.id in (p_target,absorbed);
-    select jsonb_object_agg(kind,n) into moved from
-      (select kind,count(*) n from weft.contact_merge_moves where merge_id=chosen_merge group by kind) m;
+    moved := weft.review_moves(p_target,p_target,chosen_merge);
     view_data := view_data || jsonb_build_object('moved',moved);
   else
     plan := weft.review_initial_plan(p_action,p_target,p_input,p_origin);
     if p_action='core.contact.merged' then
       absorbed := (p_input->>'absorbedId')::uuid;
-      select jsonb_build_object(
-        'channel',(select count(*) from weft.contact_channels c where c.contact_id=absorbed and
-          not exists(select from weft.contact_channels o where o.contact_id=p_target and o.kind=c.kind and o.value=c.value)),
-        'note',(select count(*) from weft.notes where contact_id=absorbed),
-        'activity',(select count(*) from weft.activities where contact_id=absorbed),
-        'status_change',(select count(*) from weft.contact_status_changes where contact_id=absorbed),
-        'deal',(select count(*) from weft.deals where contact_id=absorbed),
-        'quote',(select count(*) from weft.quotes where contact_id=absorbed)
-      ) into moved;
+      moved := weft.review_moves(absorbed,p_target,null);
       plan := jsonb_set(plan,'{snapshot,view,moved}',moved);
     end if;
     return plan;
@@ -236,3 +287,26 @@ begin
       'revision',weft.review_digest(revision)));
 end $$;
 revoke all on function weft.review_plan(text,uuid,jsonb,uuid) from public;
+
+-- Enrich only the rows whose actor the existing history projection discloses.
+alter function weft.record_history_for(text,uuid,uuid) rename to record_history_without_decisions;
+revoke all on function weft.record_history_without_decisions(text,uuid,uuid) from weft_business,weft_assistant;
+create function weft.record_history_for(p_kind text,p_record uuid,p_after uuid) returns jsonb
+language plpgsql stable security definer set search_path='' as $$
+declare
+  base jsonb := weft.record_history_without_decisions(p_kind,p_record,p_after);
+begin
+  if base is null then return null; end if;
+  return jsonb_set(base,'{rows}',(
+    select coalesce(jsonb_agg(e.row || case when r.decided_at is not null
+      and e.row->>'actorName' is not null and e.row ? 'assistantLabel'
+      then jsonb_build_object('confirmedAt',r.decided_at) else '{}'::jsonb end order by e.n),'[]')
+    from jsonb_array_elements(base->'rows') with ordinality e(row,n)
+    left join weft.audit_facts a on a.company_id=weft.require_company()
+      and a.id=(e.row->>'id')::uuid and a.credential='assistant_confirmed'
+    left join weft.assistant_confirmations r on r.company_id=a.company_id
+      and r.id=a.confirmation and r.connection=a.connection and r.decision='approved'
+  ));
+end $$;
+revoke all on function weft.record_history_for(text,uuid,uuid) from public;
+grant execute on function weft.record_history_for(text,uuid,uuid) to weft_business,weft_assistant;

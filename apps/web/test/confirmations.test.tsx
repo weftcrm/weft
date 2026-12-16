@@ -147,3 +147,83 @@ it("offers the iPhone setup hint in both languages and keeps removal available a
     expect(full.match(/<button/g)).toHaveLength(5);
   }
 });
+
+it("labels the contacts and the role changes without displaying identifiers", async () => {
+  const second = "00000000-0000-4000-8000-000000000002";
+  for (const action of ["core.contact.merged", "core.contact.unmerged"] as const) {
+    vi.mocked(reviewConfirmation).mockResolvedValue({
+      ...review,
+      view: {
+        ...review.view,
+        action,
+        destination: null,
+        contacts: [
+          review.view.contacts[0],
+          { ...review.view.contacts[0], id: second, name: "Related" },
+        ],
+        moved: { note: 1 },
+      },
+    });
+    const html = await page();
+    const visible = html.replace(/<[^>]*>/g, "");
+    expect(visible).toContain("RestaExample");
+    expect(visible).toContain(
+      action === "core.contact.merged" ? "Viene unitoRelated" : "Viene ripristinatoRelated",
+    );
+    expect(visible).toContain("Note 1");
+    expect(visible).not.toContain(id);
+    expect(visible).not.toContain(second);
+    expect(html.includes("/contacts/" + second)).toBe(action === "core.contact.merged");
+  }
+  vi.mocked(reviewConfirmation).mockResolvedValue({
+    ...review,
+    view: {
+      ...review.view,
+      action: "core.person.roles_set",
+      destination: null,
+      contacts: [],
+      member: "Member",
+      before: [{ name: null, ready_key: "sales" }],
+      after: [{ name: null, ready_key: "site_manager" }],
+    },
+  });
+  const visible = (await page()).replace(/<[^>]*>/g, "");
+  expect(visible).toContain("Member");
+  expect(visible).toContain("Adesso Commerciale");
+  expect(visible).toContain("Dopo la conferma Responsabile di sede");
+  expect(visible).not.toContain(id);
+});
+
+it("shows the approval clock in company time only with visible assistant attribution", async () => {
+  const { HistorySection } = await import("../app/history/section");
+  const entry = {
+    id,
+    action: "core.contact.merged",
+    version: 1,
+    canUndo: false,
+    outcome: "succeeded" as const,
+    occurredAt: "2030-01-01T10:14:00Z",
+    assistantLabel: "Demo",
+  };
+  const render = (actorName: string | null, confirmedAt?: string) =>
+    renderToStaticMarkup(
+      <HistorySection
+        t={translator("it")}
+        locale="it"
+        kind="contact"
+        id={id}
+        answer={undefined}
+        history={{
+          rows: [{ ...entry, actorName, ...(confirmedAt ? { confirmedAt } : {}) }],
+          timeZone: "Europe/Rome",
+          next: null,
+          canEditPhone: false,
+        }}
+      />,
+    );
+  const approved = "2030-01-01T10:12:00Z";
+  expect(render("Example", approved)).toContain("Confermato da Example alle 11:12");
+  expect(render("Example")).not.toContain("Confermato");
+  expect(render(null, approved)).not.toContain("Confermato");
+  expect(render(null, approved)).not.toContain("Demo");
+});

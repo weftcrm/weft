@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+
 import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type pg from "pg";
-import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { assistantFixture, fixtureCredential } from "../../src/assistant-demo.ts";
 import {
   executeConfirmation,
   type ReviewRequest,
-  requestConfirmation,
   reviewConfirmation,
 } from "../../src/confirmations.ts";
 import { proveCredential } from "../../src/credentials.ts";
@@ -34,6 +34,7 @@ import {
 } from "../../src/index.ts";
 import * as gate from "../../src/plugin-runner/gate.ts";
 import { createTestDatabase, openFullSession, type TestDatabase } from "../../src/testing.ts";
+import { requestConfirmation } from "./confirmation-request.ts";
 
 let db: TestDatabase;
 let f: Awaited<ReturnType<typeof assistantFixture>>;
@@ -46,6 +47,9 @@ const contact = (name: string) =>
 beforeAll(async () => {
   db = await createTestDatabase();
   f = await assistantFixture(db);
+  await f.admin.query(
+    "insert into weft_meta.assistant_reviews(tool,action_id) values ('order.create','core.order.created'),('quote.cancel','core.quote.cancelled')",
+  );
   vi.spyOn(gate, "targetBarrierStatus").mockResolvedValue("barrier_ready");
   for (const plugin of ["com.weft.tax-it", VENDITE_ID])
     await installOfficialPlugin(f.business, f.company, f.web, plugin);
@@ -54,6 +58,9 @@ beforeAll(async () => {
     (await readContactStatuses(f.business, f.company, f.web)).find((s) => s.type === "lost")?.id ??
     "";
   other = await openFullSession(db, f.web.id);
+});
+beforeEach(async () => {
+  await f.admin.query("update weft.assistant_person_rates set writes='[]'");
 });
 afterAll(async () => {
   vi.restoreAllMocks();

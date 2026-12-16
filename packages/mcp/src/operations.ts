@@ -52,7 +52,11 @@ function parse(field: Field, value: unknown): string | string[] {
 
 type Plan =
   | { kind: "read"; confirmation: string }
-  | { kind: "write"; run: (ctx: Context) => Promise<unknown> }
+  | {
+      kind: "write";
+      undo?: { record: string; fact: string };
+      run: (ctx: Context) => Promise<unknown>;
+    }
   | { kind: "confirm"; request: core.ReviewRequest; key?: string };
 
 export function operation<R extends Fields, O extends Fields>(
@@ -240,12 +244,16 @@ export const operations = [
     "history.undo",
     "Undo one eligible ordinary change.",
     {
-      kind: choice("contact", "contact_status", "record", "record_type", "company_theme"),
+      kind: choice("contact"),
       record: uuid,
       fact: uuid,
     },
     {},
-    (a) => write((ctx) => core.undoHistory(...ctx, a.kind, a.record, a.fact)),
+    (a) => ({
+      kind: "write",
+      undo: a,
+      run: (ctx) => core.undoHistory(...ctx, a.kind, a.record, a.fact),
+    }),
   ),
   review("contact.merge", "Move the absorbed contact into the survivor.", merge, (a) => ({
     action: "core.contact.merged",

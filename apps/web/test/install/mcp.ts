@@ -262,7 +262,11 @@ export async function checkMcp(
     );
     const batch = "contact.status_bulk";
     const args = { contacts: [contact], status };
-    const prompt = await post(invoke(batch, args), modernCall(batch));
+    const reviewMeta = {
+      ...meta,
+      "io.modelcontextprotocol/clientCapabilities": { elicitation: { url: {} } },
+    };
+    const prompt = await post(invoke(batch, args, { _meta: reviewMeta }), modernCall(batch));
     const wire = (await prompt.json()) as { result: { requestState: string } };
     const { requestState } = wire.result;
     const invitation = await admin.query(
@@ -293,9 +297,19 @@ export async function checkMcp(
         }),
       "URL review",
     );
+    await golden(
+      invoke(batch, args),
+      modernCall(batch),
+      200,
+      complete({ status: "confirmation_required", confirmation, url }),
+    );
     const pending = complete({ status: "pending", expires, outcome: null, confirmation });
     await golden(
-      invoke(batch, args, { requestState, inputResponses: { review: { action: "accept" } } }),
+      invoke(batch, args, {
+        _meta: reviewMeta,
+        requestState,
+        inputResponses: { review: { action: "accept" } },
+      }),
       modernCall(batch),
       200,
       pending,

@@ -2,6 +2,7 @@
 
 import type { IncomingHttpHeaders } from "node:http";
 import {
+  CLIENT_CAPABILITIES_META_KEY,
   ProtocolErrorCode as Code,
   classifyInboundRequest,
   isJSONRPCNotification,
@@ -25,6 +26,18 @@ const reads = [
   ...operations.filter((o) => o.tool.annotations.readOnlyHint).map((o) => o.tool),
 ];
 const writes = operations.filter((o) => !o.tool.annotations.readOnlyHint).map((o) => o.tool);
+
+function supportsUrl(capabilities: unknown) {
+  if (!capabilities || typeof capabilities !== "object" || !("elicitation" in capabilities))
+    return false;
+  const { elicitation } = capabilities;
+  if (!elicitation || typeof elicitation !== "object" || !("url" in elicitation)) return false;
+  return (
+    elicitation.url !== null &&
+    typeof elicitation.url === "object" &&
+    !Array.isArray(elicitation.url)
+  );
+}
 
 function decodeName(value: string | undefined) {
   if (!value?.startsWith("=?base64?") || !value.endsWith("?=")) return value;
@@ -161,7 +174,7 @@ export async function dispatch(
           url,
           message: "Review this request in Weft. " + notice,
         };
-        if (current)
+        if (current && supportsUrl(params?._meta?.[CLIENT_CAPABILITIES_META_KEY]))
           return success({
             resultType: "input_required",
             inputRequests: { review: { method: "elicitation/create", params: prompt } },

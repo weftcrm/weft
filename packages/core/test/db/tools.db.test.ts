@@ -54,6 +54,22 @@ it("matches every SQL admission class and every versioned follow path independen
   ];
   expect(rows.rows).toHaveLength(expected.length);
   expect(rows.rows).toEqual(expect.arrayContaining(expected));
+  const reviewable = await f.admin.query(
+    "select tool as name,action_id||'@'||action_version as action from weft_meta.assistant_reviews order by tool",
+  );
+  expect(reviewable.rows).toEqual(
+    confirmed
+      .filter(({ name }) => name.startsWith("contact.") || name.startsWith("person."))
+      .map(({ name, action }) => ({ name, action }))
+      .sort((a, b) => a.name.localeCompare(b.name)),
+  );
+  expect(
+    (
+      await f.admin.query(
+        "select has_function_privilege('weft_assistant','weft.request_confirmation(text,uuid,jsonb)','execute') as allowed",
+      )
+    ).rows[0].allowed,
+  ).toBe(false);
   const edges =
     await f.admin.query(`select root_id||'@'||root_version as root,parent_id||'@'||parent_version as parent,
  child_id||'@'||child_version as child from weft_meta.assistant_follows`);

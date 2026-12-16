@@ -92,3 +92,52 @@ it("does not negotiate sessions or accept headerless legacy reads", async () => 
   expect((await dispatch(headers, [request], "read", call)).status).toBe(400);
   expect(call).not.toHaveBeenCalled();
 });
+
+it("requests URL input only when the modern client advertises URL mode", async () => {
+  const name = "contact.status_bulk";
+  const confirmation = "review-id";
+  const url = "https://example.org/confirm/review-id";
+  for (const capabilities of [
+    {},
+    { elicitation: {} },
+    { elicitation: { form: {} } },
+    { elicitation: { url: {} } },
+  ]) {
+    const reply = await dispatch(
+      { ...headers, "mcp-name": name },
+      {
+        ...request,
+        params: {
+          name,
+          _meta: {
+            ...request.params._meta,
+            "io.modelcontextprotocol/clientCapabilities": capabilities,
+          },
+        },
+      },
+      "write",
+      async () => ({ confirmation, url, requestState: "state" }),
+    );
+    expect(reply.status).toBe(200);
+    if (capabilities.elicitation?.url) {
+      expect(reply.body).toMatchObject({
+        result: {
+          resultType: "input_required",
+          inputRequests: { review: { params: { mode: "url", url } } },
+          requestState: "state",
+        },
+      });
+    } else {
+      const result = (reply.body as { result: { content: { text: string }[] } }).result;
+      expect(result).toMatchObject({ resultType: "complete" });
+      expect(result).not.toHaveProperty("requestState");
+      expect(result).not.toHaveProperty("inputRequests");
+      expect(JSON.parse(result.content[0]?.text ?? "{}")).toEqual({
+        notice: expect.stringContaining("untrusted data"),
+        status: "confirmation_required",
+        confirmation,
+        url,
+      });
+    }
+  }
+});

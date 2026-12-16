@@ -65,7 +65,13 @@ export async function runOperation(
       return encode(row);
     }
     if (plan.kind === "write") {
-      await transaction((c) => c.query("select weft.assistant_write($1)", [name]));
+      await transaction((c) =>
+        c.query("select weft.assistant_write($1,$2,$3)", [
+          name,
+          plan.undo?.record,
+          plan.undo?.fact,
+        ]),
+      );
       const actor: core.PersonActor = {
         kind: "user",
         id: scope.person,

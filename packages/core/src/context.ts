@@ -142,11 +142,19 @@ export async function holdConnection(pool: pg.Pool): Promise<HeldConnection> {
     }
   };
 
+  // A second BEGIN on this backend would share the first caller's transaction.
+  let active = false;
+  const claim = () => {
+    if (active) throw new Error("the connection already has an active transaction");
+    active = true;
+  };
+
   const open = async (companyId: string): Promise<{ end(): Promise<void> }> => {
     if (!UUID.test(companyId)) throw new Error("the company id must be a uuid");
     if (released) throw new Error("the connection was already given back");
     const unusable = failed ?? tainted;
     if (unusable !== undefined) throw unusable;
+    claim();
     let ended = false;
     const end = async (): Promise<void> => {
       if (ended) return;
@@ -158,6 +166,7 @@ export async function holdConnection(pool: pg.Pool): Promise<HeldConnection> {
         throw rollbackError;
       } finally {
         await clear();
+        active = false;
       }
     };
     try {
@@ -181,6 +190,7 @@ export async function holdConnection(pool: pg.Pool): Promise<HeldConnection> {
     if (released) throw new Error("the connection was already given back");
     const unusable = failed ?? tainted;
     if (unusable !== undefined) throw unusable;
+    claim();
     try {
       await client.query("begin");
       await client.query("select pg_catalog.set_config($1, $2, true)", [
@@ -205,6 +215,7 @@ export async function holdConnection(pool: pg.Pool): Promise<HeldConnection> {
       throw error;
     } finally {
       await clear();
+      active = false;
     }
   };
 

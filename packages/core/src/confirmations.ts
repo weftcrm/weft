@@ -68,27 +68,6 @@ export interface Decision {
   digest: string;
 }
 
-export function requestConfirmation(
-  pool: pg.Pool,
-  companyId: string,
-  actor: PersonActor,
-  request: ReviewRequest,
-): Promise<string> {
-  return asViewer(
-    pool,
-    companyId,
-    actor,
-    async (client) =>
-      (
-        await client.query("select weft.request_confirmation($1,$2,$3) as id", [
-          request.action,
-          request.target,
-          request.input,
-        ])
-      ).rows[0].id,
-  );
-}
-
 export function reviewConfirmation(
   pool: pg.Pool,
   companyId: string,

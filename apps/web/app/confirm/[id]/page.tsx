@@ -66,6 +66,12 @@ export default async function ReviewPage({ params }: { params: Promise<{ id: str
         item.ready_key ? t(`settings.team.role.${item.ready_key}` as MessageKey) : item.name,
       )
       .join(", ") || t("confirm.none");
+  const roles =
+    view.action === "core.contact.merged"
+      ? (["confirm.keep", "confirm.absorb"] as const)
+      : view.action === "core.contact.unmerged"
+        ? (["confirm.keep", "confirm.restore"] as const)
+        : null;
   const moved = Object.entries(view.moved ?? {}).filter(([, n]) => n > 0);
   return (
     <Room
@@ -74,7 +80,7 @@ export default async function ReviewPage({ params }: { params: Promise<{ id: str
       title={t("confirm.title")}
       intro={t("confirm.intro", { label: review.label, time })}
     >
-      <h2 className="notification__text">{t(`confirm.${view.action}`)}</h2>
+      <h2 className="room__heading">{t(`confirm.${view.action}`)}</h2>
       {view.title && (
         <p>
           <strong>
@@ -132,13 +138,18 @@ export default async function ReviewPage({ params }: { params: Promise<{ id: str
         <ol className="review-contacts">
           {view.contacts.map((c, index) => (
             <li key={c.id}>
-              {index === 1 && view.action === "core.contact.unmerged" ? (
-                <bdi>{c.name}</bdi>
-              ) : (
-                <a href={`/contacts/${c.id}`}>
+              <div>
+                {roles?.[index] && (
+                  <strong className="review-contact-role">{t(roles[index])}</strong>
+                )}
+                {index === 1 && view.action === "core.contact.unmerged" ? (
                   <bdi>{c.name}</bdi>
-                </a>
-              )}
+                ) : (
+                  <a href={`/contacts/${c.id}`}>
+                    <bdi>{c.name}</bdi>
+                  </a>
+                )}
+              </div>
               <span>{statusName(t, c.status)}</span>
             </li>
           ))}
@@ -146,6 +157,8 @@ export default async function ReviewPage({ params }: { params: Promise<{ id: str
       )}
       {moved.length > 0 && (
         <p>
+          <strong>{t("confirm.visible")}</strong>
+          <br />
           {moved.map(([kind, n]) => t(`confirm.moved.${kind}` as MessageKey, { n })).join(" · ")}
         </p>
       )}

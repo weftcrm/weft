@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+
 import { randomBytes, randomUUID } from "node:crypto";
 import type pg from "pg";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { loadShippedMigrations, migrate } from "../../src/admin.ts";
 import { assistantFixture, fixtureCredential } from "../../src/assistant-demo.ts";
 import { createActionRegistry } from "../../src/audit.ts";
-import { requestConfirmation, reviewConfirmation } from "../../src/confirmations.ts";
+import { reviewConfirmation } from "../../src/confirmations.ts";
 import { proveCredential } from "../../src/credentials.ts";
 import { loadFixture } from "../../src/fixture.ts";
 import { functionClass, INTENDED_GRANTS } from "../../src/grants.ts";
@@ -58,6 +59,7 @@ import {
   useRecoveryCode,
   verifyTotpCode,
 } from "../../src/two-factor.ts";
+import { requestConfirmation } from "./confirmation-request.ts";
 
 let db: TestDatabase;
 let f: Awaited<ReturnType<typeof assistantFixture>>;
@@ -1017,11 +1019,10 @@ it("races every pair of assistant, team, sign-in and worker paths at the effect 
               await client.query("select weft.revoke_assistant($1)", [connection]);
               break;
             case "request":
-              await client.query("select weft.request_confirmation($1,$2,$3)", [
-                action,
-                f.contact,
-                input,
-              ]);
+              await client.query(
+                "select weft.assistant_request('contact.status_bulk',$1,$2,$3,gen_random_uuid()::text)",
+                [action, f.contact, input],
+              );
               break;
             case "decision":
               await client.query("select weft.review_confirmation($1,'approved',$2,$3)", [

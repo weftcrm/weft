@@ -15,9 +15,11 @@ import {
   createPriceList,
   createProduct,
   createQuote,
+  createSite,
   createVariant,
   executeConfirmation,
   installOfficialPlugin,
+  JOBS_ROLE,
   listDealStages,
   listPrices,
   publishContactFields,
@@ -27,13 +29,17 @@ import {
   removeContactFile,
   reviewConfirmation,
   selectRegime,
+  setPersonRoles,
+  setPersonSites,
   setPrice,
   VENDITE_ID,
+  withCompany,
 } from "@weft/core";
 import { createTestDatabase, openFullSession } from "@weft/core/testing";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { assistantFixture, fixtureCredential } from "../../core/src/assistant-demo.ts";
 import * as gate from "../../core/src/plugin-runner/gate.ts";
+import { session } from "../src/database.ts";
 import { modern } from "../src/protocol.ts";
 import { endpoint } from "../src/server.ts";
 
@@ -168,6 +174,26 @@ it("deduplicates across protocol retries and treats accept as a poll until a web
   const confirmation = first.result?.inputRequests?.review.params.elicitationId ?? "";
   expect(first.result?.inputRequests?.review.params.url).toBe(issuer + "/confirm/" + confirmation);
   expect(second.result).toEqual(first.result);
+  // A retry only reads the existing request, even while the team is changing.
+  await admin.query("begin");
+  try {
+    await admin.query("select weft.lock_team($1)", [f.company]);
+    const retry = await call(bulk, args, modern, {
+      _meta: {
+        "io.modelcontextprotocol/protocolVersion": modern,
+        "io.modelcontextprotocol/clientInfo": { name: "fixture", version: "1" },
+        "io.modelcontextprotocol/clientCapabilities": { elicitation: { form: {} } },
+      },
+    });
+    expect(retry.result?.resultType).toBe("complete");
+    expect(retry.data).toMatchObject({
+      status: "confirmation_required",
+      confirmation,
+      url: issuer + "/confirm/" + confirmation,
+    });
+  } finally {
+    await admin.query("rollback");
+  }
   const requestState = first.result?.requestState ?? "";
   const accept = { requestState, inputResponses: { review: { action: "accept" } } };
   for (let retry = 0; retry < 2; retry++) {
@@ -223,6 +249,23 @@ it("deduplicates across protocol retries and treats accept as a poll until a web
       actor_name: f.web.id,
     }),
   );
+  const history = (await call("history.list", { kind: "contact", record: f.contact })).data.rows;
+  const decision = (
+    await admin.query(
+      "select to_jsonb(decided_at) as stamp from weft.assistant_confirmations where id=$1",
+      [confirmation],
+    )
+  ).rows[0].stamp;
+  expect(history).toContainEqual(
+    expect.objectContaining({
+      action: "core.contact.status_changed",
+      confirmedAt: decision,
+      assistantLabel: expect.any(String),
+    }),
+  );
+  expect(
+    history.find((r: { action: string }) => r.action === "core.contact.created"),
+  ).not.toHaveProperty("confirmedAt");
   const fact = done.outcome.facts[1][0];
   expect(
     (await call("history.undo", { kind: "contact", record: f.contact, fact })).data.error,
@@ -259,7 +302,21 @@ it("reserves a fresh key once and rejects a different payload until the retry wi
     "update weft.assistant_request_keys set reusable_after=now() where confirmation=$1",
     [a.confirmation],
   );
-  expect((await ask(keyed)).confirmation).not.toBe(a.confirmation);
+  const latest = (await ask(keyed)).confirmation;
+  expect(latest).not.toBe(a.confirmation);
+  await admin.query("update weft.assistant_confirmations set state='denied' where id=$1", [
+    first.confirmation,
+  ]);
+  await admin.query(
+    "update weft.assistant_request_keys set reusable_after=now() where confirmation=$1",
+    [first.confirmation],
+  );
+  await withCompany(db.pool(JOBS_ROLE), f.company, (c) =>
+    c.query("select weft.sweep_assistants()"),
+  );
+  expect((await admin.query("select confirmation from weft.assistant_request_keys")).rows).toEqual([
+    { confirmation: latest },
+  ]);
   expect(
     (await admin.query("select jsonb_array_length(writes) n from weft.assistant_person_rates"))
       .rows[0].n,
@@ -295,15 +352,28 @@ it("executes named team changes and merge reversals only through the deciding se
     await approve(confirmation);
   }
   const contacts = { survivor: f.contact, absorbed: await contact("Related") };
+  vi.spyOn(gate, "targetBarrierStatus").mockResolvedValue("barrier_ready");
+  for (const plugin of ["com.weft.tax-it", VENDITE_ID])
+    await installOfficialPlugin(...web(), plugin);
+  await selectRegime(...web(), "it");
+  const deal = await createDeal(...web(), contacts.absorbed, "Linked");
+  await createQuote(...web(), contacts.absorbed, "Draft", deal);
   const stale = (await call("contact.merge", contacts, fallback)).data;
+  expect(await reviewConfirmation(...web(), stale.confirmation)).toMatchObject({
+    view: { moved: { deal: 1, quote: 1 } },
+  });
   await addContactNote(...web(), contacts.absorbed, "Updated");
   expect((await reviewConfirmation(...web(), stale.confirmation)).state).toBe("changed");
+  await f.admin.query(
+    "delete from weft.role_grants where operation='read' and resource in ('deal','quote')",
+  );
   for (const name of ["contact.merge", "contact.unmerge"]) {
     const { confirmation } = (await call(name, { ...contacts, request_key: "second" }, fallback))
       .data;
-    expect(await reviewConfirmation(...web(), confirmation)).toMatchObject({
-      view: { moved: { note: 1 } },
-    });
+    const preview = await reviewConfirmation(...web(), confirmation);
+    expect(preview).toMatchObject({ view: { moved: { note: 1 } } });
+    expect(preview).not.toHaveProperty("view.moved.deal");
+    expect(preview).not.toHaveProperty("view.moved.quote");
     await approve(confirmation);
   }
 });
@@ -415,10 +485,15 @@ it("shares sliding write limits across connections and never admits a read token
   expect((await call(bulk, { contacts: [contact], status }, legacy, {}, read.token)).http).toBe(
     403,
   );
+  const lastContact = await createContact(f.business, company, web, {
+    name: "Last",
+    siteId: f.siteId,
+    kind: "person",
+  });
   for (let i = 0; i < 10; i++) {
     const token = i % 2 === 0 ? f.token : second.token;
     for (const [name, args] of [
-      ["contact.status_set", set],
+      ["contact.status_set", i === 9 ? { contact: lastContact, status } : set],
       ["contact.note_add", note],
     ] as const)
       expect((await call(name, args, modern, {}, token)).data.status).toBe("done");
@@ -428,7 +503,23 @@ it("shares sliding write limits across connections and never admits a read token
     http: 429,
     error: { message: "slow_down" },
   });
-  for (let i = 0; i < 10; i++) await plain("contact.mark_customer", { contact });
+  expect((await call("contact.mark_customer", { contact })).data.error).toBe("use_bulk_tool");
+  const fact = (
+    await admin.query(
+      "select id from weft.audit_facts where action_id='core.contact.status_changed' order by occurred_at desc limit 1",
+    )
+  ).rows[0].id;
+  expect(
+    (await call("history.undo", { kind: "contact", record: lastContact, fact })).data.error,
+  ).toBe("use_bulk_tool");
+  for (let i = 0; i < 10; i++)
+    await plain("contact.activity_add", {
+      contact,
+      kind: "task",
+      title: "Task",
+      localTime: "2030-01-02T10:00",
+      assignee: web.id,
+    });
   expect(
     await call("contact.create", { name: "Extra", kind: "person", site: f.siteId }),
   ).toMatchObject({ http: 429, error: { message: "slow_down" } });
@@ -483,6 +574,10 @@ it("moves deals alone and inside an approved order with the real nested customer
       root,
       null,
     );
+    expect((await call("order.create", { quote }, fallback)).data.error).toBe("denied");
+    await f.admin.query(
+      "insert into weft_meta.assistant_reviews(tool,action_id) values ('order.create','core.order.created')",
+    );
     const { confirmation } = (await call("order.create", { quote }, fallback)).data;
     await approve(confirmation);
     const rows = await f.admin.query(
@@ -527,4 +622,55 @@ it("moves deals alone and inside an approved order with the real nested customer
   } finally {
     await rm(root, { force: true, recursive: true });
   }
+});
+
+it("keeps a delegated writer inside their assigned site", async () => {
+  const site = await createSite(...web(), "Other");
+  const role = (await readRoles(...web())).find((r) => r.readyKey === "sales");
+  if (!role) throw new Error("Missing role");
+  const person = await createPerson(
+    ...web(),
+    { name: "Writer", email: "writer@example.test" },
+    async () => "fixture",
+  );
+  await setPersonRoles(...web(), person, [role.id]);
+  await setPersonSites(...web(), person, [site]);
+  await openFullSession(db, person);
+  await f.admin.query("update weft.roles set assistants_allowed=true where id=$1", [role.id]);
+  const { token } = await fixtureCredential(f.admin, f.company, person, "write");
+  const edit = (name: string, args: object) => call(name, args, modern, {}, token);
+  expect(
+    (await edit("contact.create", { site, kind: "person", name: "In scope" })).data.status,
+  ).toBe("done");
+  expect(
+    (await edit("contact.note_add", { contact: f.contact, text: "Other site" })).data.error,
+  ).toBe("denied");
+  expect((await edit("contact.status_set", { contact: f.contact, status })).data.error).toBe(
+    "denied",
+  );
+  expect((await edit(bulk, { contacts: [f.contact], status })).data.error).toBe("denied");
+  expect((await f.admin.query("select id from weft.assistant_confirmations")).rowCount).toBe(0);
+});
+
+it("rejects nested transactions without committing the held session", async () => {
+  await session(
+    f.assistant,
+    f.company,
+    f.token,
+    AbortSignal.timeout(10000),
+    async (transaction) => {
+      await transaction(async (c) => {
+        const xid = async () => (await c.query("select pg_current_xact_id() as id")).rows[0].id;
+        const before = await xid();
+        const nested = vi.fn(async () => {});
+        await expect(withCompany(f.assistant, f.company, nested)).rejects.toThrow(
+          "active transaction",
+        );
+        await expect(transaction(nested)).rejects.toThrow("active transaction");
+        expect(nested).not.toHaveBeenCalled();
+        expect(await xid()).toBe(before);
+      });
+      await expect(transaction(async () => true)).resolves.toBe(true);
+    },
+  );
 });
