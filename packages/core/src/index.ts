@@ -614,6 +614,12 @@ export {
   type TaxRegimeRow,
 } from "./catalog.ts";
 export {
+  type Confirmation,
+  type ConfirmationView,
+  executeConfirmation,
+  reviewConfirmation,
+} from "./confirmations.ts";
+export {
   type ContactCustomSettings,
   type ContactCustomView,
   type ContactIndexField,

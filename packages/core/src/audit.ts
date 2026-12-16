@@ -486,6 +486,7 @@ export function createActionRegistry(definitions: readonly ActionDef[]): ActionR
   async function finishCall(
     client: pg.ClientBase,
     finished: Call,
+    root: boolean,
     outcome: ActionOutcome | undefined,
   ): Promise<void> {
     const content = outcome?.content;
@@ -503,6 +504,15 @@ export function createActionRegistry(definitions: readonly ActionDef[]): ActionR
       body = json;
     }
     if (finished.actor.kind === "user") {
+      if (finished.actor.credential.kind === "confirmed") {
+        await client.query(
+          root
+            ? "select weft.finish_confirmed_root($1,$2,$3::jsonb)"
+            : "select weft.finish_confirmed_step($1,$2,$3::jsonb)",
+          [finished.id, ATTEMPT_OWNER, body],
+        );
+        return;
+      }
       await client.query("select weft.finish_person_call($1, $2::jsonb)", [finished.id, body]);
       return;
     }
@@ -522,6 +532,7 @@ export function createActionRegistry(definitions: readonly ActionDef[]): ActionR
     via: Via,
     follows: readonly ActionFollow[],
     depth: number,
+    parent: string,
   ): Promise<void> {
     if (!Array.isArray(follows)) throw new Error("a follow is a list of actions");
     if (depth > FOLLOW_DEPTH) throw new Error("a follow is nested too deep");
@@ -544,16 +555,23 @@ export function createActionRegistry(definitions: readonly ActionDef[]): ActionR
       await admit(client, actor, checked.info, target);
       await deniedOnRefusal(checked.info, async () => {
         if (actor.kind === "user") {
-          await client.query("select weft.open_person_attempt($1, $2, $3, $4, $5, $6, $7, $8)", [
-            followCall.id,
-            via,
-            checked.info.id,
-            checked.info.version,
-            target.kind,
-            target.id,
-            ATTEMPT_OWNER,
-            ATTEMPT_LEASE_SECONDS,
-          ]);
+          const confirmed = actor.credential.kind === "confirmed";
+          await client.query(
+            confirmed
+              ? "select weft.open_person_attempt($1,$2,$3,$4,$5,$6,$7,$8,$9)"
+              : "select weft.open_person_attempt($1, $2, $3, $4, $5, $6, $7, $8)",
+            [
+              followCall.id,
+              via,
+              checked.info.id,
+              checked.info.version,
+              target.kind,
+              target.id,
+              ATTEMPT_OWNER,
+              ATTEMPT_LEASE_SECONDS,
+              ...(confirmed ? [parent] : []),
+            ],
+          );
           return;
         }
         await client.query(
@@ -610,9 +628,9 @@ export function createActionRegistry(definitions: readonly ActionDef[]): ActionR
         throw new Error(`${followCall.action.ref} changed the company of its transaction`);
       }
       if (outcome?.follow !== undefined) {
-        await carryFollows(client, companyId, actor, via, outcome.follow, depth + 1);
+        await carryFollows(client, companyId, actor, via, outcome.follow, depth + 1, followCall.id);
       }
-      await finishCall(client, followCall, outcome);
+      await finishCall(client, followCall, false, outcome);
     }
   }
 
@@ -638,7 +656,7 @@ export function createActionRegistry(definitions: readonly ActionDef[]): ActionR
       givenUndo === undefined
         ? undefined
         : snapshot<NonNullable<ActionRequest["undo"]>>(givenUndo, ["kind", "id", "fact"]);
-    if (undo !== undefined && actor.kind !== "user")
+    if (undo !== undefined && (actor.kind !== "user" || actor.credential.kind === "confirmed"))
       throw new ActionDeniedError(action, "database");
     const state: { call?: Call; output?: Output } = {};
 
@@ -708,14 +726,20 @@ export function createActionRegistry(definitions: readonly ActionDef[]): ActionR
           throw new Error(`${call.action.ref} was already reconciled`);
         }
         const prepared =
-          undo === undefined
-            ? input
-            : (
-                await client.query<{ input: unknown }>(
-                  "select weft.prepare_history_undo($1, $2, $3, $4) as input",
-                  [call.id, undo.kind, undo.id, undo.fact],
-                )
-              ).rows[0]?.input;
+          actor.kind === "user" && actor.credential.kind === "confirmed"
+            ? (
+                await client.query<{ input: unknown }>("select weft.confirmed_input($1) as input", [
+                  call.id,
+                ])
+              ).rows[0]?.input
+            : undo === undefined
+              ? input
+              : (
+                  await client.query<{ input: unknown }>(
+                    "select weft.prepare_history_undo($1, $2, $3, $4) as input",
+                    [call.id, undo.kind, undo.id, undo.fact],
+                  )
+                ).rows[0]?.input;
         const scope = openData(client, checked);
         let outcome: ActionOutcome | undefined;
         try {
@@ -740,9 +764,9 @@ export function createActionRegistry(definitions: readonly ActionDef[]): ActionR
         // Follows finish first, each on its own attempt, still in this
         // transaction. The call's fact is written after them (migration 0011).
         if (outcome?.follow !== undefined) {
-          await carryFollows(client, companyId, actor, via, outcome.follow, 1);
+          await carryFollows(client, companyId, actor, via, outcome.follow, 1, call.id);
         }
-        await finishCall(client, call, outcome);
+        await finishCall(client, call, true, outcome);
         const output = outcome?.output as Output;
         state.output = output;
         return output;

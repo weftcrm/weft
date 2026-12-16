@@ -214,6 +214,8 @@ describe("row-level security", () => {
     expect(tables.rows.map((row) => row.name)).toEqual([
       "action_attempts",
       "activities",
+      "assistant_confirmation_nonces",
+      "assistant_confirmation_steps",
       "assistant_confirmations",
       "assistant_connection_use",
       "assistant_connections",

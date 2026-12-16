@@ -484,6 +484,7 @@ describe("auth acceptance gate on the web", () => {
     expect(pages).toEqual([
       "/",
       "/agenda",
+      "/confirm/[id]",
       "/contacts",
       "/contacts/[id]",
       "/contacts/new",

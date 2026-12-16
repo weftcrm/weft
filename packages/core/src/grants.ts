@@ -224,6 +224,7 @@ const ASSISTANT_READ = [
   "function weft.bind_assistant(p_token text): EXECUTE",
 ];
 const ASSISTANT_WRITE = [
+  "function weft.request_confirmation(p_action text, p_target uuid, p_input jsonb): EXECUTE",
   "function weft.admit_person_action(p_action_id text, p_action_version integer, p_target_kind text, p_target_id uuid): EXECUTE",
   "function weft.contact_add_activity(p_call uuid, p_contact uuid, p_kind text, p_title text, p_local text, p_assignee uuid): EXECUTE",
   "function weft.contact_add_note(p_call uuid, p_contact uuid, p_body text): EXECUTE",
@@ -255,7 +256,16 @@ export const CREDENTIAL_GRANTS = [
 export const BULK_STATUS_GRANT =
   "function weft.contact_set_status_many(p_call uuid, p_contacts uuid[], p_status uuid): EXECUTE";
 
+export const CONFIRMATION_GRANTS = [
+  "function weft.confirmed_input(p_call uuid): EXECUTE",
+  "function weft.finish_confirmed_root(p_call uuid, p_owner text, p_body jsonb): EXECUTE",
+  "function weft.finish_confirmed_step(p_call uuid, p_owner text, p_body jsonb): EXECUTE",
+  "function weft.open_person_attempt(p_call_id uuid, p_via text, p_action_id text, p_action_version integer, p_target_kind text, p_target_id uuid, p_owner text, p_lease_seconds integer, p_parent uuid): EXECUTE",
+  "function weft.review_confirmation(p_id uuid, p_decision text, p_nonce text, p_digest text): EXECUTE",
+] as const;
+
 const WEB_CORE = [
+  ...CONFIRMATION_GRANTS,
   BULK_STATUS_GRANT,
   CREDENTIAL_GRANTS[0],
   "function weft.prove_session(p_token text): EXECUTE",

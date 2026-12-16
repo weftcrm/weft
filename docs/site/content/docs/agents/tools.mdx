@@ -76,7 +76,7 @@ The page size defaults to 25 records and has a maximum of 100. A page may contai
 | --- | --- | --- | --- |
 | `contact.merge` | survivor, absorbed contact | update contact (address, email, name, notes, phone, source, status) | Combine two contacts and move linked records. |
 | `contact.unmerge` | survivor, absorbed contact | update contact (address, email, name, notes, phone, source, status) | Reverse the latest eligible merge. |
-| `contact.status_bulk` | 1–100 distinct contacts, status | update contact (status) | Change all statuses atomically, in selection order. |
+| `contact.status_bulk` | 1–100 distinct contacts, status | update contact (status) | Change all statuses atomically, in selection order. The web form skips refused contacts. |
 | `person.roles_set` | another person, role IDs | update user (roles) | Replace all role assignments. |
 | `person.sites_set` | another person, site IDs | update user (sites) | Replace all site assignments. |
 | `quote.cancel` | draft quote | update quote (lines) | Cancel a draft and keep its number. |

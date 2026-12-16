@@ -8,6 +8,7 @@ import { CONTACT_RELATION_CHANGED_REF } from "../../src/core-actions.ts";
 import {
   BULK_STATUS_GRANT,
   CATALOG_GRANTS,
+  CONFIRMATION_GRANTS,
   DEAL_GRANTS,
   DIRECTORY_GRANT,
   QUOTE_GRANTS,
@@ -427,6 +428,7 @@ it("keeps the S16 SQL contract and undoes a populated merge after upgrading from
       BULK_STATUS_GRANT,
       DIRECTORY_GRANT,
       ...CATALOG_GRANTS,
+      ...CONFIRMATION_GRANTS,
       ...DEAL_GRANTS,
       ...QUOTE_GRANTS,
       "function weft.prove_confirmed_call(p_confirmation uuid, p_session text): EXECUTE",
