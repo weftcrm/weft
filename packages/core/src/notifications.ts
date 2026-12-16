@@ -50,12 +50,15 @@ interface BellEntry {
   /** The instant it was made, ISO 8601 in UTC. */
   readonly createdAt: string;
   readonly read: boolean;
+  readonly actorName?: string | null;
+  readonly assistantLabel?: string;
+  readonly assistantKind?: "key" | "access";
 }
 
 export type NotificationEntry = BellEntry &
   (
     | { readonly kind: "assistant_reuse" }
-    | { readonly kind: "assistant_connected"; readonly app: string; readonly origin: string }
+    | { readonly kind: "assistant_connected"; readonly app: string; readonly origin: string | null }
     | { readonly kind: "assistant_confirmation"; readonly confirmation: string }
     | {
         readonly kind: NotificationKind;
@@ -66,7 +69,6 @@ export type NotificationEntry = BellEntry &
         readonly contactName: string | null;
         /** Who made the change, or null when the person does not read that name. */
         readonly actorName: string | null;
-        readonly assistantLabel?: string;
       }
   );
 

@@ -67,6 +67,7 @@ const SHIPPED = [
   "0058_consent",
   "0059_assistant_reads",
   "0060_assistant_writes",
+  "0061_personal_keys",
 ];
 
 const databases: TestDatabase[] = [];

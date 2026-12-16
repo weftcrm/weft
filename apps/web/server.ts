@@ -128,7 +128,7 @@ createServer((request, response) => {
     }, 10000);
     response.once("close", () => clearTimeout(timeout));
   }
-  const consent = /^\/oauth\/consent\/?$/.test(pathname);
+  const consent = /^\/oauth\/(consent|keys)\/?$/.test(pathname);
   if (consent || FILE_ROUTE.test(pathname)) {
     const headers = new Headers();
     const sent = request.headers[EDGE_HEADER];

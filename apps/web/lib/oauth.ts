@@ -34,7 +34,8 @@ export async function oauthBrowser(request: Request) {
         return visitorOf(session) === "restricted" ? "restricted" : personOf(session);
       },
     });
-    if (response.status === 303) return response;
+    if (response.status === 303 || response.headers.get("content-type") === "application/json")
+      return response;
     const t = translator(locale);
     const declined = response.status === 200;
     const title = escapeHtml(t(declined ? "assist.declined" : "assist.title"));

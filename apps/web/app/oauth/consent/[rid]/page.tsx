@@ -3,6 +3,7 @@ import { reviewConsent } from "@weft/core/assistants";
 import { requestTranslator } from "../../../../i18n/request";
 import { instanceCompanyId } from "../../../../lib/company";
 import { businessPool } from "../../../../lib/database";
+import { AssistantAccess } from "../../../../ui/assistant-access";
 import { FormError, Input } from "../../../../ui/input";
 import { Room } from "../../../../ui/room";
 import { viewer } from "../../../contacts/read";
@@ -46,25 +47,11 @@ export default async function ConsentPage({
         </div>
         {review.eligible ? (
           <>
-            <fieldset className="choices">
-              <legend className="field__label">{t("assist.access")}</legend>
-              {(["write", "read"] as const).map((level) =>
-                level === "write" && review.level === "read" ? null : (
-                  <label key={level} className="choices__option">
-                    <input
-                      type="radio"
-                      name="level"
-                      value={level}
-                      defaultChecked={level === (retry === "read" ? "read" : review.level)}
-                    />
-                    <span>
-                      <strong>{t(`assist.${level}`)}</strong>
-                      <span className="assistant-detail">{t(`assist.${level}Detail`)}</span>
-                    </span>
-                  </label>
-                ),
-              )}
-            </fieldset>
+            <AssistantAccess
+              t={t}
+              level={review.level}
+              selected={retry === "read" ? "read" : review.level}
+            />
             <p className="room__text">{t("assist.duration")}</p>
             <FormError text={error === "wrong_code" ? t("assist.wrong") : undefined} />
             <Input

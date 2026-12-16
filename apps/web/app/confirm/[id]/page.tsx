@@ -2,6 +2,7 @@
 import { notificationId, reviewConfirmation } from "@weft/core";
 import { requestLocale } from "../../../i18n/request";
 import { type MessageKey, translator } from "../../../i18n/translate";
+import { actorLabel } from "../../../lib/actor-label";
 import { instanceCompanyId } from "../../../lib/company";
 import { statusName } from "../../../lib/contact-statuses";
 import { businessPool } from "../../../lib/database";
@@ -73,12 +74,24 @@ export default async function ReviewPage({ params }: { params: Promise<{ id: str
         ? (["confirm.keep", "confirm.restore"] as const)
         : null;
   const moved = Object.entries(view.moved ?? {}).filter(([, n]) => n > 0);
+  const label =
+    review.assistantKind === "key"
+      ? actorLabel(
+          t,
+          {
+            actorName: review.actorName ?? null,
+            assistantKind: "key",
+            assistantLabel: review.label,
+          },
+          "assist.key",
+        )
+      : review.label;
   return (
     <Room
       variant="notifications"
       before={back}
       title={t("confirm.title")}
-      intro={t("confirm.intro", { label: review.label, time })}
+      intro={t("confirm.intro", { label, time })}
     >
       <h2 className="room__heading">{t(`confirm.${view.action}`)}</h2>
       {view.title && (
@@ -124,10 +137,10 @@ export default async function ReviewPage({ params }: { params: Promise<{ id: str
             </strong>
           </p>
           <p>
-            {t("confirm.before")} <bdi>{assignments(view.before)}</bdi>
+            {t("confirm.before")}: <bdi>{assignments(view.before)}</bdi>
           </p>
           <p>
-            {t("confirm.after")}{" "}
+            {t("confirm.after")}:{" "}
             <strong>
               <bdi>{assignments(view.after)}</bdi>
             </strong>
@@ -157,7 +170,9 @@ export default async function ReviewPage({ params }: { params: Promise<{ id: str
       )}
       {moved.length > 0 && (
         <p>
-          <strong>{t("confirm.visible")}</strong>
+          <strong>
+            {t(view.action === "core.contact.unmerged" ? "confirm.return" : "confirm.visible")}
+          </strong>
           <br />
           {moved.map(([kind, n]) => t(`confirm.moved.${kind}` as MessageKey, { n })).join(" · ")}
         </p>

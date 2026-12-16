@@ -19,6 +19,16 @@ With no apps connected, an eligible person sees **No apps connected.** Connectin
 
 On **People**, an owner sees the same rows for a person who has a live connection, and can disconnect them there. These lists do not show prompts.
 
+## Personal keys
+
+If your assistant accepts a bearer token, go to **Settings → My connections** and choose **Create a personal key**. This option requires the same company policy, role and two-step sign-in as connecting an app. Give the key a recognizable name. History, notifications and approval requests show the name with a **personal key** label. Anyone who can see your actions in History may see this name.
+
+Choose a lifetime of 1 to 30 days and either **Read only** or **Read and edit**. Enter a fresh authenticator code and select **Create key**. If you just signed in, wait for the next code.
+
+Copy the key into your assistant’s private credential field before closing the dialog. Weft shows the value once. Never put it in a prompt, a link or a support request. If you lose the value or think someone else saw it, disconnect the key and create a replacement.
+
+The key appears in **My connections** with its expiry in UTC. An owner sees it under **People** and can disconnect it there. Neither view reveals the value.
+
 ## Connect screen
 
 The app has a page titled **Connect an assistant** at `/oauth/consent/<id>`. It shows the return address and an unverified app name. When the person may connect, they choose **Read only** or **Read and edit** (hidden when the request is read-only), enter an authenticator code, and choose **Connect app** or **Decline**. A code that is wrong or already used asks for the next code. A request that is gone says to start again from the app. The form posts to `/oauth/consent`.
@@ -27,6 +37,6 @@ See [Connect an assistant](/docs/agents/connect) for registration, discovery and
 
 ## Review a change
 
-Merging or separating contacts, changing several contact statuses at once and replacing another person’s roles or sites require your approval. Open the request from the bell, email or push notification. Check the app name, affected records and proposed change before choosing **Confirm once** or **Decline**. You have 15 minutes. Accepting a prompt in the assistant cannot approve a change in Weft.
+Merging or separating contacts, changing several contact statuses at once and replacing another person’s roles or sites require your approval. Open the request from the bell, email or push notification. Check the app or key name, affected records and proposed change before choosing **Confirm once** or **Decline**. You have 15 minutes. Accepting a prompt in the assistant cannot approve a change in Weft.
 
 See the [assistant tool catalogue](/docs/agents/tools) for ordinary changes and limits.

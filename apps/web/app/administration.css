@@ -1012,3 +1012,29 @@ input[type="file"]::file-selector-button {
   color: var(--text-secondary);
   overflow-wrap: anywhere;
 }
+
+.personal-key {
+  margin-top: var(--space-4);
+}
+.personal-key .assistant-consent {
+  max-width: 36rem;
+}
+.personal-key__details {
+  display: grid;
+  width: 100%;
+  gap: var(--space-3);
+}
+@container settings (min-width: 30rem) {
+  .personal-key__details {
+    grid-template-columns: minmax(0, 1fr) 12rem;
+  }
+}
+.personal-key .assistant-actions {
+  width: 100%;
+}
+.personal-key textarea {
+  width: 100%;
+  resize: none;
+  font-family: monospace;
+  overflow-wrap: anywhere;
+}

@@ -7,6 +7,7 @@ import { asViewer } from "./contacts.ts";
 import { withCompany } from "./context.ts";
 import {
   admission,
+  assistantName,
   bodyOf,
   clientId,
   digest,
@@ -31,6 +32,8 @@ export interface Connection {
   origin: string | null;
   level: Level;
   lastUse: string | null;
+  kind: "access" | "key";
+  expiresAt: string | null;
 }
 
 export interface AssistantSettings {
@@ -129,6 +132,91 @@ interface Browser {
   edge: string;
 }
 
+async function matchStep(
+  { runtime, secret }: Browser,
+  actor: PersonActor,
+  form: URLSearchParams,
+  lock: () => Promise<string | null>,
+  message: (tx: string, step: number) => string,
+) {
+  // Read ciphertext on the sign-in pool before taking the team lock.
+  // SQL authenticates the match against the locked, current ciphertext.
+  const row = (
+    await runtime.query<{ secret: Buffer }>(
+      "select secret from weft_auth.two_factors where user_id=$1",
+      [actor.id],
+    )
+  ).rows[0];
+  const tx = await lock();
+  if (!tx) return null;
+  if (!row) return { step: -1, check: undefined };
+  const step =
+    matchSealedTotp(twoFactorKeys(secret), actor.id, row.secret, form.get("totp"), Date.now()) ??
+    -1;
+  const check = createHash("sha256")
+    .update(row.secret)
+    .update(digest(message(tx, step)))
+    .digest();
+  return { step, check };
+}
+
+async function personalKey(
+  config: Browser,
+  actor: PersonActor,
+  form: URLSearchParams,
+  locale: string,
+  signal: AbortSignal,
+) {
+  return asViewer(config.business, config.company, actor, async (c) => {
+    signal.throwIfAborted();
+    await c.query("set local lock_timeout='2s'; set local statement_timeout='5s'");
+    if (form.get("action") === "open") {
+      return (await c.query("select weft.assistant_key_form() as form")).rows[0].form;
+    }
+    const nonce = form.get("nonce") ?? "";
+    if (form.get("action") === "cancel" && clientId.test(nonce)) {
+      await c.query("select weft.assistant_key_cancel($1)", [nonce]);
+      return { outcome: "cancelled" };
+    }
+    const name = assistantName(form.get("name"));
+    const access = form.get("level");
+    const days = form.get("days") ?? "";
+    if (
+      form.get("action") !== "issue" ||
+      !clientId.test(nonce) ||
+      (access !== "read" && access !== "write") ||
+      !/^(?:[1-9]|[12][0-9]|30)$/.test(days)
+    )
+      return { outcome: "invalid_request" };
+    if (!name) return { outcome: "invalid_name" };
+    const token = opaque("wfk_");
+    const hash = digest(token);
+    const match = await matchStep(
+      config,
+      actor,
+      form,
+      async () => (await c.query("select weft.assistant_key_lock($1) as id", [nonce])).rows[0].id,
+      (tx, step) =>
+        `key:${tx}:${nonce}:${name}:${access}:${days}:${step}:${hash.toString("hex")}:${locale}`,
+    );
+    if (!match) return { outcome: "invalid_request" };
+    signal.throwIfAborted();
+    const outcome = (
+      await c.query("select weft.assistant_key_issue($1,$2,$3,$4,$5,$6,$7,$8) as outcome", [
+        nonce,
+        name,
+        access,
+        Number(days),
+        match.step,
+        match.check,
+        hash,
+        locale,
+      ])
+    ).rows[0].outcome;
+    return outcome === "issued" ? { outcome, token } : { outcome };
+  });
+}
+
 async function issue(
   config: Browser,
   actor: PersonActor,
@@ -136,7 +224,7 @@ async function issue(
   locale: string,
   signal: AbortSignal,
 ) {
-  const { runtime, business, company, secret } = config;
+  const { business, company } = config;
   const rid = Buffer.from(form.get("rid") ?? "", "base64url");
   const nonce = form.get("nonce");
   const access = form.get("decision") === "deny" ? "deny" : form.get("level");
@@ -148,29 +236,17 @@ async function issue(
     let step = -1;
     let check: Buffer | undefined;
     if (access !== "deny") {
-      // Read ciphertext on the sign-in pool before taking the team lock.
-      // SQL authenticates the match against the locked, current ciphertext.
-      const row = (
-        await runtime.query<{ secret: Buffer }>(
-          "select secret from weft_auth.two_factors where user_id=$1",
-          [actor.id],
-        )
-      ).rows[0];
-      const tx = (await c.query("select weft.oauth_consent_lock($1,$2) as id", [rid, nonce]))
-        .rows[0].id;
-      if (!tx) return { outcome: "invalid_request" };
-      if (row) {
-        step =
-          matchSealedTotp(
-            twoFactorKeys(secret),
-            actor.id,
-            row.secret,
-            form.get("totp"),
-            Date.now(),
-          ) ?? -1;
-        const message = `consent:${tx}:${rid.toString("hex")}:${nonce}:${access}:${step}:${hash.toString("hex")}`;
-        check = createHash("sha256").update(row.secret).update(digest(message)).digest();
-      }
+      const match = await matchStep(
+        config,
+        actor,
+        form,
+        async () =>
+          (await c.query("select weft.oauth_consent_lock($1,$2) as id", [rid, nonce])).rows[0].id,
+        (tx, step) =>
+          `consent:${tx}:${rid.toString("hex")}:${nonce}:${access}:${step}:${hash.toString("hex")}`,
+      );
+      if (!match) return { outcome: "invalid_request" };
+      ({ step, check } = match);
     }
     const result = (
       await c.query("select weft.oauth_consent_issue($1,$2,$3,$4,$5,$6,$7) as answer", [
@@ -224,11 +300,12 @@ export function createOAuthBrowser(config: Browser) {
     )
       return fail(403);
     const rid = /^\/oauth\/continue\/([\w-]{16})$/.exec(url.pathname)?.[1];
+    const keyRequest = url.pathname === "/oauth/keys";
     const route = rid
       ? "continue"
       : url.pathname === "/oauth/authorize"
         ? "authorize"
-        : url.pathname === "/oauth/consent"
+        : keyRequest || url.pathname === "/oauth/consent"
           ? "consent"
           : null;
     if (
@@ -381,6 +458,12 @@ export function createOAuthBrowser(config: Browser) {
       }
       if (body === null) return fail(413);
       const form = body && parseForm(body);
+      if (keyRequest && form) {
+        release = enter(route, network);
+        if (!release) return fail(429);
+        const answer = await personalKey(config, actor, form, session.locale, signal);
+        return Response.json(answer, { headers });
+      }
       if (
         !form ||
         !requestId.test(form.get("rid") ?? "") ||

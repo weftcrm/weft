@@ -92,8 +92,8 @@ export function endpoint(pool: pg.Pool, company: string, issuer: string, edge: s
     const timeout = setTimeout(() => send(504), 10000);
     let hash: string | undefined;
     try {
-      const token = /^Bearer (wfa_[a-z\d_-]{43})$/i.exec(h.authorization ?? "")?.[1];
-      if (!token?.startsWith("wfa_") || req.headersDistinct.authorization?.length !== 1)
+      const token = /^Bearer (wf[ak]_[a-z\d_-]{43})$/i.exec(h.authorization ?? "")?.[1];
+      if (!token || !/^wf[ak]_/.test(token) || req.headersDistinct.authorization?.length !== 1)
         return challenge(h.authorization ? "invalid_token" : undefined);
       const id = digest(token).toString("hex");
       const until = negative.get(id);

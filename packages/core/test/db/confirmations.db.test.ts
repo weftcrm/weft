@@ -546,6 +546,20 @@ it("caps outstanding requests without orphaned bell entries or attempts", async 
   }
 });
 
+it("identifies a key in the review and the recipient’s bell", async () => {
+  const key = await fixtureCredential(f.admin, f.company, f.web.id, "write", "key");
+  const id = await request(batch([await contact("Key review")]), key.actor);
+  expect(await view(id)).toMatchObject({
+    label: "Demo",
+    assistantKind: "key",
+    actorName: "Demo Owner",
+  });
+  const bell = await readNotifications(f.business, f.company, f.web);
+  expect(
+    bell.rows.find((n) => n.kind === "assistant_confirmation" && n.confirmation === id),
+  ).toMatchObject({ assistantLabel: "Demo", assistantKind: "key", actorName: "Demo Owner" });
+});
+
 it("ignores the invitation clock after binding but rechecks logout before the writer", async () => {
   const id = await approved(),
     call = await bind(id);

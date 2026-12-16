@@ -6,7 +6,7 @@ description: Database upgrade, access limits and an isolated operator check for 
 # Assistant credentials
 
 Assistants start disabled. A new installation keeps `assistants_enabled` false until an owner turns it on in **Settings → Assistants**.
-Each connection needs a valid access token for this installation. The person chooses read-only or editing access when they [connect an assistant](/docs/agents/connect).
+Each connection needs a valid access token or personal key for this installation. The person chooses read-only or editing access when they [connect an assistant](/docs/agents/connect).
 The edge forwards `/mcp` and `/.well-known/oauth-protected-resource/mcp` to the MCP process, and forwards OAuth, the authorization-server document and `/confirm` to the app. Paths under `/mcp/` answer 404.
 
 ## Upgrade
@@ -36,6 +36,12 @@ Disabling access or resetting the authenticator as an administrator revokes affe
 Password changes, password resets and authenticator lockout invalidate existing credentials at commit.
 Recovery cannot reactivate them. A read already in progress may complete using its original snapshot.
 The `retain` and `work` processes remove invalid credentials and record revocations.
+
+## Personal keys
+
+Migration `0061_personal_keys` adds key creation to the signed-in app. The form expires in ten minutes and belongs to the session that opened it. Each person can have ten open forms. Cancelling a form frees its slot immediately. Key creation and sign-in use the same authenticator, lockout counter and code replay check. The person receives a connection notice on creation.
+
+The app shows the random key once and stores its SHA-256 digest. The key works only with MCP and expires after 1 to 30 periods of 24 hours, regardless of use. There is no refresh token. The usual permission checks and disconnection controls apply. History marks user-chosen names with **personal key**. An OAuth app supplies its own name. Neither name verifies the app’s identity.
 
 ## OAuth storage and exchange
 
@@ -71,7 +77,7 @@ no active connection for 30 days.
 
 ## Reviewing a delegated write
 
-A request appears in the person’s bell and can also arrive by email or push. Open it in Weft to check the app name, target and proposed changes. Declining runs nothing. Confirming authorizes one operation with the
+A request appears in the person’s bell and can also arrive by email or push. Open it in Weft to check the app or key name, target and proposed changes. Declining runs nothing. Confirming authorizes one operation with the
 displayed inputs. A changed record or line invalidates the review even if the total stays the same.
 
 An invitation lasts 15 minutes. If execution was interrupted after approval, only the same
