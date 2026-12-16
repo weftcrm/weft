@@ -56,6 +56,8 @@ export type Confirmation =
       state: "pending" | "approved";
       view: ConfirmationView;
       label: string;
+      actorName?: string | null;
+      assistantKind?: "key" | "access";
       expires: string;
       nonce: string | null;
       digest: string;

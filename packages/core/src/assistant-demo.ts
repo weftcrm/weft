@@ -29,7 +29,8 @@ export async function fixtureCredential(
     `with created as (
     insert into weft.assistant_connections(company_id,id,person,label,kind,level,credential_version,generation,expires_at)
       select $1,$2,u.id,'Demo',$4,$5,u.credential_version,f.assistant_generation,now()+case when $4='key' then interval '720 hours' else interval '2160 hours' end
-      from weft_auth.users u join weft_auth.two_factors f on f.user_id=u.id where u.id=$3 returning id
+      from weft_auth.users u join weft_auth.two_factors f on f.user_id=u.id cross join (select set_config('weft.company_id',$1::uuid::text,true)) tenant
+      where u.id=$3 returning id
     )
     insert into weft.assistant_tokens(company_id,connection,token_hash,audience,expires_at)
       select $1,id,sha256(convert_to($6,'UTF8')),'mcp',now()+interval '1 hour' from created`,

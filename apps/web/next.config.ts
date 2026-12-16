@@ -27,6 +27,13 @@ const nextConfig: NextConfig = {
           ],
         },
         {
+          source: "/settings",
+          headers: [
+            { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
+            { key: "X-Frame-Options", value: "DENY" },
+          ],
+        },
+        {
           source: "/confirm/:path*",
           headers: [
             { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },

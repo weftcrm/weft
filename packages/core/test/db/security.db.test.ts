@@ -220,6 +220,7 @@ describe("row-level security", () => {
       "assistant_connection_rates",
       "assistant_connection_use",
       "assistant_connections",
+      "assistant_key_forms",
       "assistant_person_rates",
       "assistant_request_keys",
       "assistant_tokens",

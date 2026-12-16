@@ -337,7 +337,7 @@ it("admits one continuation and one code under concurrent load", async () => {
   expect((await factor()).failed_attempts).toBe(0);
 });
 
-it("requires a fresh step in the same transaction, with no key issuer or direct grant path", async () => {
+it("requires a fresh step in the same transaction, with no direct grant path", async () => {
   const t = await page(await tab());
   const forged = await asViewer(f.business, f.company, f.web, (c) =>
     c.query("select weft.oauth_consent_issue($1,$2,'write',$3,$4,$5,'it') as result", [
@@ -349,13 +349,6 @@ it("requires a fresh step in the same transaction, with no key issuer or direct 
     ]),
   );
   expect(forged.rows[0].result.outcome).toBe("invalid_request");
-  expect(
-    (
-      await f.admin.query(
-        "select from pg_proc where proname='assistant_key_issue' and has_function_privilege('weft_business',oid,'execute')",
-      )
-    ).rowCount,
-  ).toBe(0);
   for (let i = 1; i <= 5; i++) {
     expect(location(await submit(t, "")).searchParams.get("error")).toBe("wrong_code");
     expect(await factor()).toEqual({ failed_attempts: i, locked: i === 5 });
@@ -418,6 +411,242 @@ it("revokes pending codes on role loss even if the owner turns the role back on"
   ).toBe("revoked");
 });
 
+function keyResponse(fields: Record<string, string>, actor = f.web) {
+  return browser()(
+    new Request(issuer + "/oauth/keys", {
+      method: "POST",
+      headers: { ...headers, origin: issuer },
+      body: new URLSearchParams(fields),
+    }),
+    { ...session, actor: async () => actor },
+  );
+}
+async function keyPost(fields: Record<string, string>, actor = f.web) {
+  const response = await keyResponse(fields, actor);
+  expect(response.status).toBe(200);
+  expect(response.headers.get("cache-control")).toBe("no-store");
+  return (await response.json()) as { nonce?: string; outcome?: string; token?: string };
+}
+
+async function keyForm(actor = f.web) {
+  const { nonce } = await keyPost({ action: "open" }, actor);
+  if (!nonce) throw new Error("Missing key form");
+  return nonce;
+}
+
+const keyIssue = (nonce: string, fields: Record<string, string> = {}, actor = f.web) =>
+  keyPost(
+    {
+      action: "issue",
+      name: "Notebook",
+      level: "write",
+      days: "30",
+      totp: code(),
+      nonce,
+      ...fields,
+    },
+    actor,
+  );
+
+const keyCount = async () =>
+  (await f.admin.query("select id from weft.assistant_connections where kind='key'")).rowCount;
+
+it("binds key forms to purpose, session, lifetime and a fresh code", async () => {
+  const t = await page(await tab());
+  const nonce = await keyForm();
+  const other = {
+    ...f.web,
+    credential: { kind: "web" as const, session: await openFullSession(db, f.web.id) },
+  };
+  expect((await keyIssue(t.nonce)).outcome).toBe("invalid_request");
+  expect((await submit(t, code(), { nonce })).status).toBe(400);
+  expect((await keyIssue(nonce, {}, other)).outcome).toBe("invalid_request");
+  for (const days of ["0", "31", "1.5"])
+    expect((await keyIssue(nonce, { days })).outcome).toBe("invalid_request");
+  expect((await keyIssue(nonce, { name: "Bad\u202eName" })).outcome).toBe("invalid_name");
+  const forged = await asViewer(f.business, f.company, f.web, (c) =>
+    c.query("select weft.assistant_key_issue($1,'Notebook','write',30,$2,$3,$4,'it') as answer", [
+      nonce,
+      totpStep(Date.now()),
+      randomBytes(32),
+      randomBytes(32),
+    ]),
+  );
+  expect(forged.rows[0].answer).toBe("invalid_request");
+  await f.admin.query("update weft.assistant_key_forms set expires=now()");
+  expect((await keyIssue(nonce)).outcome).toBe("invalid_request");
+  await withCompany(db.pool(JOBS_ROLE), f.company, (c) =>
+    c.query("select weft.sweep_assistants()"),
+  );
+  expect(await count("assistant_key_forms")).toBe(0);
+  expect((await factor()).failed_attempts).toBe(0);
+  expect(await keyCount()).toBe(0);
+});
+
+it("commits bad key codes and shares sign-in and consent replay protection", async () => {
+  const nonce = await keyForm();
+  const t = await page(await tab());
+  const used = code();
+  expect((await signIn(used)).ok).toBe(true);
+  const wrong = ["100001", "100002", "100003", "100004", "100005"].find(
+    (value) => ![code(-1), code(), code(1), code(2)].includes(value),
+  );
+  for (const totp of ["", used, wrong ?? "invalid"]) {
+    // Even a missing or previously used code spends the shared budget.
+    expect((await keyIssue(nonce, { totp })).outcome).toBe("wrong_code");
+  }
+  expect((await factor()).failed_attempts).toBe(3);
+  expect(await keyCount()).toBe(0);
+  expect(await count("assistant_tokens")).toBe(1);
+  const next = code(1);
+  expect((await keyIssue(nonce, { totp: next })).outcome).toBe("issued");
+  expect((await factor()).failed_attempts).toBe(0);
+  expect(location(await submit(t, next)).searchParams.get("error")).toBe("wrong_code");
+  expect((await signIn(next)).ok).toBe(false);
+});
+
+it.each(["company", "role", "lockout"])(
+  "rechecks OAuth eligibility on key issue after %s changes",
+  async (event) => {
+    const nonce = await keyForm();
+    const tabView = await page(await tab());
+    if (event === "company")
+      await changeAssistants(f.business, f.company, f.web, { role: null, enabled: false });
+    if (event === "role") await f.admin.query("update weft.roles set assistants_allowed=false");
+    if (event === "lockout")
+      await f.admin.query("update weft_auth.two_factors set locked_at=now()");
+    expect((await reviewConsent(f.business, f.company, f.web, tabView.rid))?.eligible).toBe(false);
+    expect((await keyPost({ action: "open" })).outcome).toBe("not_enrollable");
+    expect((await keyIssue(nonce)).outcome).toBe("not_enrollable");
+    expect(await keyCount()).toBe(0);
+    if (event !== "lockout") expect(await count("assistant_key_forms")).toBe(0);
+  },
+);
+
+it("releases a cancelled form only for its own session and distinguishes the quota", async () => {
+  const nonce = await keyForm();
+  const other = {
+    ...f.web,
+    credential: { kind: "web" as const, session: await openFullSession(db, f.web.id) },
+  };
+  for (let i = 1; i < 10; i++) await keyForm();
+  await keyPost({ action: "cancel", nonce }, other);
+  expect((await keyPost({ action: "open" })).outcome).toBe("limit");
+  expect((await keyPost({ action: "cancel", nonce })).outcome).toBe("cancelled");
+  expect((await keyIssue(nonce)).outcome).toBe("invalid_request");
+  await keyForm();
+  expect(await count("assistant_key_forms")).toBe(10);
+});
+
+it("refuses key and consent submissions after deactivation", async () => {
+  const nonce = await keyForm();
+  const t = await page(await tab());
+  await f.admin.query("update weft_auth.users set deactivated_at=now() where id=$1", [f.web.id]);
+  expect((await keyResponse({ action: "open" })).status).toBe(403);
+  expect(
+    (
+      await keyResponse({
+        action: "issue",
+        nonce,
+        name: "Notebook",
+        level: "read",
+        days: "1",
+        totp: code(),
+      })
+    ).status,
+  ).toBe(403);
+  expect((await submit(t)).status).toBe(403);
+  expect(await keyCount()).toBe(0);
+  expect(await count("oauth_grants")).toBe(0);
+});
+
+it("requires an enrolled authenticator even when an allowed role permits password-only sessions", async () => {
+  const { company, business, web } = f;
+  const person = await createPerson(
+    business,
+    company,
+    web,
+    { name: "Member", email: "member@example.test" },
+    async () => "fixture",
+  );
+  const role = (await assistantSettings(business, company, web)).roles.find(
+    (r) => r.readyKey === "sales",
+  );
+  if (!role) throw new Error("Missing role");
+  await changeAssistants(business, company, web, { role: role.id, enabled: true });
+  await setPersonRoles(business, company, web, person, [role.id]);
+  f.web = {
+    kind: "user",
+    id: person,
+    credential: { kind: "web", session: await openPasswordSession(db, person) },
+  };
+  const t = await page(await tab());
+  expect(t.eligible).toBe(false);
+  expect(location(await submit(t)).searchParams.get("error")).toBe("not_enrollable");
+  expect((await keyPost({ action: "open" })).outcome).toBe("not_enrollable");
+  expect(await keyCount()).toBe(0);
+});
+
+it("locks the factor after five failed key submissions and invalidates an existing key", async () => {
+  const { token } = await keyIssue(await keyForm());
+  if (!token) throw new Error("Missing key");
+  const actor = { kind: "user", id: f.web.id, credential: { kind: "assistant", token } } as const;
+  const read = () => readRecordHistory(f.assistant, f.company, actor, "contact", f.contact);
+  expect((await read())?.rows.length).toBeGreaterThan(0);
+  const nonce = await keyForm();
+  for (let i = 1; i <= 5; i++) {
+    expect((await keyIssue(nonce, { totp: "" })).outcome).toBe("wrong_code");
+    expect(await factor()).toEqual({ failed_attempts: i, locked: i === 5 });
+  }
+  expect((await keyIssue(nonce, { totp: code(1) })).outcome).toBe("not_enrollable");
+  expect(await keyCount()).toBe(1);
+  await expect(read()).rejects.toMatchObject({ code: "42501" });
+});
+
+it("issues a live key once, announces it and keeps its History name after disconnect", async () => {
+  const nonce = await keyForm();
+  const results = await Promise.all([keyIssue(nonce), keyIssue(nonce)]);
+  expect(results.map((r) => r.outcome).sort()).toEqual(["invalid_request", "issued"]);
+  expect(results.filter((r) => r.token).length).toBe(1);
+  const token = results.find((r) => r.token)?.token;
+  if (!token || !/^wfk_[\w-]{43}$/.test(token)) throw new Error("Missing personal key");
+  const view = await assistantSettings(f.business, f.company, f.web);
+  const key = view.connections.find((c) => c.kind === "key");
+  if (!key) throw new Error("Missing key in Settings");
+  expect(JSON.stringify(view).includes(token)).toBe(false);
+  expect(key).toMatchObject({
+    label: "Notebook",
+    origin: null,
+    level: "write",
+    expiresAt: expect.any(String),
+  });
+  const stored = await f.admin.query(
+    `select t.token_hash=$1 as hashed,
+      t.expires_at=c.expires_at and c.expires_at-c.consented_at=interval '720 hours' as bounded
+      from weft.assistant_tokens t join weft.assistant_connections c on t.connection=c.id where c.kind='key'`,
+    [createHash("sha256").update(token).digest()],
+  );
+  expect(stored.rows).toEqual([{ hashed: true, bounded: true }]);
+  const notices = await readNotifications(f.business, f.company, f.web);
+  expect(notices.rows.filter((n) => n.kind === "assistant_connected")).toMatchObject([
+    { app: "Notebook", origin: null, assistantKind: "key", actorName: "Demo Owner" },
+  ]);
+  expect(await count("notification_emails")).toBe(1);
+  const actor = { kind: "user", id: f.web.id, credential: { kind: "assistant", token } } as const;
+  await addContactNote(f.assistant, f.company, actor, f.contact, "Test");
+  await changeAssistants(f.business, f.company, f.web, { disconnect: key.id });
+  expect(await count("assistant_tokens")).toBe(1);
+  await expect(
+    readRecordHistory(f.assistant, f.company, actor, "contact", f.contact),
+  ).rejects.toMatchObject({ code: "42501" });
+  const history = await readRecordHistory(f.business, f.company, f.web, "contact", f.contact);
+  expect(history?.rows[0]).toMatchObject({
+    assistantLabel: "Notebook",
+    assistantKind: "key",
+    actorName: "Demo Owner",
+  });
+});
+
 it("lets only the owner see and disconnect another person's apps", async () => {
   const { company, business, web, admin } = f;
   const person = await createPerson(
@@ -438,6 +667,10 @@ it("lets only the owner see and disconnect another person's apps", async () => {
     kind: "user",
     credential: { kind: "web", session: await openFullSession(db, person) },
   } as const;
+  await admin.query("update weft_auth.two_factors set secret=$1 where user_id=$2", [
+    sealTotpSecret(keys, person, seed),
+    person,
+  ]);
   const grant = await fixtureCredential(admin, company, person);
   const view = await assistantSettings(business, company, member);
   expect(view.roles).toEqual([]);
@@ -449,6 +682,18 @@ it("lets only the owner see and disconnect another person's apps", async () => {
   await expect(
     changeAssistants(business, company, member, { role: null, enabled: false }),
   ).rejects.toMatchObject({ code: "42501" });
+  const issued = await keyIssue(await keyForm(member), { level: "read", days: "1" }, member);
+  if (!issued.token) throw new Error("Missing member key");
+  const key = (await assistantSettings(business, company, web)).connections.find(
+    (c) => c.kind === "key",
+  );
+  if (!key) throw new Error("Missing key in owner view");
+  expect(key.person).toBe(person);
+  expect(key.level).toBe("read");
+  await changeAssistants(business, company, web, { disconnect: key.id });
+  expect((await assistantSettings(business, company, member)).connections.map((c) => c.id)).toEqual(
+    [grant.connection],
+  );
   await changeAssistants(business, company, web, { disconnect: grant.connection });
   expect((await assistantSettings(business, company, member)).connections).toHaveLength(0);
   await changeAssistants(business, company, web, { role: null, enabled: false });

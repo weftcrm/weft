@@ -521,6 +521,7 @@ describe("auth acceptance gate on the web", () => {
       "/oauth/authorize",
       "/oauth/consent",
       "/oauth/continue/[rid]",
+      "/oauth/keys",
       "/settings/audit",
       "/sign-out",
       "/two-factor/enrol",
@@ -547,7 +548,7 @@ describe("auth acceptance gate on the web", () => {
       const open = PUBLIC_PATHS.includes(path);
       // OAuth route handlers apply their own session rules after admission.
       const authorize = path === "/oauth/authorize";
-      const consent = path === "/oauth/consent";
+      const consent = path === "/oauth/consent" || path === "/oauth/keys";
       const action = { "next-action": "7f00" };
       // An anonymous visitor: the public pages with their server actions, and sign-out.
       expect(await proxied("GET", path, anonymous), `anonymous GET ${path}`).toBe(
