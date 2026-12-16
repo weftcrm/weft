@@ -34,7 +34,7 @@ The script:
 1. checks the tools and the free disk;
 2. writes the settings to `/opt/weft/weft.env` (a different folder with `WEFT_HOME`), readable by root only. It generates the database passwords, `WEFT_AUTH_SECRET`, `WEFT_EDGE_SECRET` and `WEFT_COMPANY_ID` as new random values, and never prints them. When it runs again, it keeps every value already there;
 3. builds the app's image from the checkout in a dedicated Buildx builder. It prunes that builder's cache after the build and removes unused, untagged app images carrying the installer's ownership label;
-4. starts PostgreSQL, prepares the company directory and the temporary upload directory on the file volumes, runs `provision`, sets the roles' passwords, applies migrations through `0024_files`, and loads the example company with `load-fixture`. Loading it again changes nothing: it keeps the company and its installation;
+4. starts PostgreSQL, prepares the company directory and the temporary upload directory on the file volumes, runs `provision`, sets passwords for `weft_migrator`, `weft_runtime`, `weft_business`, `weft_jobs` and `weft_indexer` (not `weft_assistant`), applies migrations through `0024_files`, and loads the example company with `load-fixture`. Loading it again changes nothing: it keeps the company and its installation;
 5. starts the app, applies the remaining migrations through `0053_credentials`, starts `retain` and the edge, and checks that the app answers 403 to a request that does not come through the edge (see [Behind the edge proxy](/docs/self-hosting/install#behind-the-edge-proxy));
 6. installs a systemd timer that measures the disk every 5 minutes, and measures it once.
 
@@ -158,7 +158,7 @@ to S40 upgrade adds three functions for `weft_business`. Stop any separately
 managed app, `work` and `retain` processes before the upgrade and restart
 them with the new release afterward. Old processes refuse the new grants.
 
-Rerunning the installer for this step keeps the settings and the data, rebuilds the app, runs `provision` and then `migrate`, and creates the `weft_assistant` login. Migration `0053_credentials` rewrites the audit, attempt and team effect tables under exclusive locks. Allow downtime and free disk. See [Assistant credentials](/docs/self-hosting/security).
+Rerunning the installer for this step keeps the settings and the data, rebuilds the app, runs `provision` and then `migrate`. Provisioning creates the `weft_assistant` login and does not set its password. Migration `0053_credentials` grants that login use of the `weft` schema and rewrites the audit, attempt and team effect tables under exclusive locks. Allow downtime and free disk. See [Assistant credentials](/docs/self-hosting/security).
 
 S35 ships Sales 0.2.0. A Sales that S34 installed keeps its 0.1.0 card after
 the migration, and Settings, Plugins says it was installed from another
