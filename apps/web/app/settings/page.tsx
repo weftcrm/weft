@@ -9,6 +9,7 @@
 // whom manages them (the owner), the statuses of the contacts (statuses.tsx,
 // S15). The forms are in actions.ts; the page shows a refused form again with a
 // fixed reason, never with a value typed.
+
 import {
   contactRelationCursor,
   LOCKOUT_BOUNDS,
@@ -37,6 +38,7 @@ import {
 import { historyFor, maySearchAuditFor } from "../../lib/history";
 import { logEvent } from "../../lib/log";
 import { PASSWORD_LENGTH } from "../../lib/password";
+import { salesAcceptanceEnabled } from "../../lib/sales-acceptance";
 import { personOf, readSession } from "../../lib/visitor";
 import { Blocks } from "../../ui/blocks";
 import { FormError, Input } from "../../ui/input";
@@ -280,7 +282,7 @@ export default async function SettingsPage({
       icon: "lock",
     });
   const company: SettingsLink[] = [];
-  if (overview)
+  if (overview && salesAcceptanceEnabled())
     company.push({
       href: "/settings/acceptance",
       label: t("acceptance.title"),

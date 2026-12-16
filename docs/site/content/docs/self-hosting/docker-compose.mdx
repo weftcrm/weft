@@ -276,4 +276,6 @@ sudo docker image rm --no-prune "$pin"
 
 The S41 migration adds four business functions. Existing Sales installations keep their assignments and enabled or disabled state. Migration 50 adds the owner’s [acceptance checklist](/docs/team/acceptance) and its business function. Restart all processes with the new release after applying migration 50.
 
+`WEFT_SALES_ACCEPTANCE` (internal: test server only) is off by default. Set it to `1` on the web server to enable the owner’s Sales acceptance checklist and approval. Any other value hides the checklist and returns 404 for reads and saves. Disabling it preserves saved progress. For Compose, set `WEFT_SALES_ACCEPTANCE=1` in `weft.env` and recreate the app container.
+
 After migration 49, deal and catalog changes require a ready isolation report and enabled providers selected for `sales.deals` and `sales.products` respectively. Check the report and the assignments in **Settings** before resuming writes. A report outage also suspends dependent plugins. When Sales recovers automatically, eligible plugins suspended by that outage resume.
