@@ -88,16 +88,18 @@ Take the host, port, user and password from the mail provider's SMTP settings; f
 
 ## Disk space
 
-Weft's disk cap starts at **5 GB**. The measurement counts the images configured for the Compose project `weft`, the images used by its containers and app images carrying the installer's ownership label, including untagged ones. Each image ID counts once. Docker reports each image's full size, so layers shared by different Weft images may count more than once. The dedicated builder's pinned image, container layer, logs and state volume also count, alongside Weft's container layers, volumes and rotated logs. The builder volume includes a small amount of metadata after the cache is pruned. Other projects' resources and cache in the shared default builder affect host free space.
+The default cap is **5 GB**. Only the PostgreSQL volume (`db`) and stored files (`file_objects`) count. Temporary uploads, proxy volumes, images, container layers, build cache and container logs affect host free space. Settings shows image, cache and log sizes for diagnostics.
+
+Rerunning the installer updates the meter and applies migration `0051_disk_data`. It recalculates the last sample and clears any old block below the cap. The owner's chosen cap stays in place. No manual reset is needed.
 
 The installer reserves the `weft-app:local` image tag, the `weft-test-server` builder and its Docker container and state volume. Use separate names for other projects. The builder configuration lives under `WEFT_HOME/buildx`.
 
-The timer measures Weft's usage every 5 minutes. It skips a sample while the installer builds and prunes, so temporary build bytes cannot latch the cap. The database admits or refuses growth from the latest measurement:
+The timer measures Weft's usage every 5 minutes. It skips a sample while the installer holds the disk lock. The database admits or refuses growth from the latest measurement:
 
 - from the **alert** (the setting `WEFT_DISK_ALERT_BYTES` in `weft.env`, 4 GB unless changed), the owner sees a warning in Settings, under Disk space;
 - at the **cap**, Weft refuses new records and uploads with a clear message. Reading and signing in go on, and so do the owner's deactivation of a person and reset of their two-step sign-in;
 - beyond the cap and a **reserved margin** of 250 MB kept for signing in, Weft refuses every growth, signing in included. Reading goes on;
-- once the cap is reached, the refusal **holds** until the owner authorises a larger cap. Freeing space alone does not end it;
+- writes resume when a measurement falls below the cap or the owner raises it above current usage;
 - the install takes a **first measurement** before it starts the app and the edge, with the edge's image and the volumes already there, and a second one with the app ready before it starts the edge; a failed one stops the install; without a measurement, the database admits no new record or upload;
 - when the latest measurement is **older than 15 minutes** (the timer stopped, or the measurement fails), Weft refuses new records and uploads until a measurement succeeds again. Reading and signing in go on.
 
@@ -127,7 +129,7 @@ The install keeps the settings and the data, rebuilds the app, and applies the n
 
 The images of PostgreSQL, Caddy, Node.js and BuildKit are pinned by version and digest in `compose.yaml`, `Dockerfile` and `install.sh`. A changed BuildKit pin recreates the dedicated builder, preserves its state volume and removes the former image if this installer acquired it and no container uses it. Pre-existing images stay available to other projects. To move a pin, take the new tag's digest from Docker Hub, change it in the file, and run the install again. The images count in the disk cap: check their size (`sudo docker system df`).
 
-During a long upgrade build, the disk timer keeps measuring the running instance and carries forward the last build-cache charge. The installer stores the candidate in a temporary archive, then takes the disk lock to publish the image and prune the cache. The full measurement resumes after publication. The timer service has 90 seconds to measure. `measure --wait` and installer lock waits have a 105-second limit.
+During a long upgrade build, the disk timer keeps measuring the running instance and carries forward the last recorded cache size. The installer stores the candidate in a temporary archive, then takes the disk lock to publish the image and prune the cache. The full measurement resumes after publication. The timer service has 90 seconds to measure. `measure --wait` and installer lock waits have a 105-second limit.
 
 ## Stop, start, remove
 

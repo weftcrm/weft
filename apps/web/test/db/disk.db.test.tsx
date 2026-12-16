@@ -126,12 +126,12 @@ async function settings(cookie?: string, values: Record<string, string> = {}): P
   return renderToStaticMarkup(await SettingsPage({ searchParams: Promise.resolve(values) }));
 }
 
-/** Records a measurement of `filesGb` GB of files and 1 GB of each other part but logs, as the server does. */
+/** Records a measurement of `filesGb` GB of files and 3 GB of database data, as the server does. */
 async function measure(filesGb: number, freeGb = 20): Promise<void> {
   await admin.query("select weft.record_disk_measurement($1, $2, $3, $4, $5, $6, $7)", [
     GB,
     GB,
-    GB,
+    3 * GB,
     filesGb * GB,
     0,
     freeGb * GB,
@@ -220,7 +220,7 @@ describe("disk cap on the web", () => {
     const owner = await settings(cookies.marco);
     expectHolds(owner, '<h2 class="room__heading" id="settings-disk">Disk space</h2>');
     expectHolds(owner, "Weft uses 3.00 GB of its cap of 5.00 GB.");
-    for (const part of ["Images: 1.00 GB", "Build cache: 1.00 GB", "Database: 1.00 GB"])
+    for (const part of ["Images: 1.00 GB", "Build cache: 1.00 GB", "Database: 3.00 GB"])
       expectHolds(owner, part);
     expectHolds(owner, "Files: 0.00 GB");
     expectHolds(owner, "Logs: 0.00 GB");

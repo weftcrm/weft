@@ -8,11 +8,11 @@
 # Only the edge is reachable from outside (ports 80 and 443). The database and
 # the app sit on a network with no way out and no published port: the app
 # answers only requests that carry the edge's secret (S12). Every container
-# keeps at most 3 log files of 10 MB; the logs count in the disk cap.
+# keeps at most 3 log files of 10 MB; logs affect host free space only.
 #
 # The images are pinned by version and digest. To move a pin, take the new
 # tag's digest from the registry, change it here (or in the Dockerfile), and
-# run install.sh again: the disk cap counts the images, so check their size.
+# run install.sh again: check host free space for the new images.
 name: weft
 
 x-logging: &logging

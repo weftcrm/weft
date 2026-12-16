@@ -8,12 +8,11 @@
 #   weft-disk.sh measure
 #   weft-disk.sh measure --wait   (the installer's required measurements)
 #
-# The use counts five parts, in bytes:
+# The cap counts database and files. Three other sizes are diagnostic:
 #   images       the project's images and the containers' own layers (Docker);
 #   build cache  the state volume of Weft's dedicated Buildx builder;
 #   database     the volume of PostgreSQL;
-#   files        every other volume of the instance (the files, the edge's
-#                certificates);
+#   files        the published file objects volume;
 #   logs         the log files of the instance's containers, rotated ones too.
 # With them goes the space the disk has free, and the alert threshold, the
 # setting WEFT_DISK_ALERT_BYTES of weft.env (4000000000 when unset).
@@ -72,7 +71,7 @@ measure() {
   esac
 
   # A long build leaves the running installation measurable. Carry forward
-  # the previous cache charge while the builder prepares the image outside
+  # the previous cache size while the builder prepares the image outside
   # Docker's image store. The lock disappears if the installer dies.
   local cache_baseline="" builder_lock_status=0
   if [ -d "$WEFT_HOME/buildx" ]; then
@@ -82,7 +81,7 @@ measure() {
     if [ "$builder_lock_status" = 75 ]; then
       cache_baseline="$(compose exec -T db psql -U postgres -d weft -v ON_ERROR_STOP=1 -Atq -c \
         'select coalesce(build_cache_bytes, 0) from weft_meta.disk_budget')" ||
-        fail "could not read the previous build cache charge"
+        fail "could not read the previous build cache size"
       whole build_cache "$cache_baseline"
     elif [ "$builder_lock_status" != 0 ]; then
       fail "could not check the builder lock"
@@ -115,7 +114,9 @@ image_ids.update(i["Id"] for i in docker_images
 sizes = {i["Id"]: max(i["Size"], 0) for i in docker_images}
 images = sum(sizes[image_id] for image_id in image_ids)
 images += sum(max(c.get("SizeRw") or 0, 0) for c in containers)
-cache = database = files = 0
+cache = 0
+data = {}
+volume_label = "com.docker.compose.volume"
 for v in d["Volumes"] or []:
     usage = (v.get("UsageData") or {}).get("Size")
     if v["Name"] == builder + "_state":
@@ -126,11 +127,15 @@ for v in d["Volumes"] or []:
     labels = v.get("Labels") or {}
     if labels.get(project) != "weft":
         continue
-    size = max(usage or 0, 0)
-    if labels.get("com.docker.compose.volume") == "db":
-        database += size
-    else:
-        files += size
+    name = labels.get(volume_label)
+    if name not in ("db", "file_objects"):
+        continue
+    if name in data or usage is None or usage < 0:
+        sys.exit("Docker did not report a unique size for " + name)
+    data[name] = usage
+if len(data) != 2:
+    sys.exit("Docker did not report both Weft data volumes")
+database, files = data["db"], data["file_objects"]
 print(images, cache, database, files, *(c["Id"] for c in containers))
 ' "$configured_images")" || fail "Docker did not answer its disk usage"
   local images build_cache database files container_ids
@@ -157,12 +162,18 @@ print(images, cache, database, files, *(c["Id"] for c in containers))
     whole "$part" "${!part}"
   done
 
+  # Install steps 7 and 8 measure before the final migrations. Older
+  # databases sum all five inputs, so omit diagnostics until 0051 lands.
   local status
   status="$(compose exec -T db psql -U postgres -d weft -v ON_ERROR_STOP=1 -Atq -c \
-    "select weft.record_disk_measurement($images, $build_cache, $database, $files, $logs, $free, $alert)")" ||
+    "select weft.record_disk_measurement(
+       case when diagnostics then $images else 0 end,
+       case when diagnostics then $build_cache else 0 end,
+       $database, $files, case when diagnostics then $logs else 0 end, $free, $alert)
+     from (select exists (select from weft_meta.schema_migrations where version = 51) as diagnostics) s")" ||
     fail "the database refused the measurement"
 
-  local used=$((images + build_cache + database + files + logs))
+  local used=$((database + files))
   echo "weft-disk: $status, Weft uses $used bytes (images $images, build cache $build_cache, database $database, files $files, logs $logs); $free bytes free; alert at $alert"
   case "$status" in
     ok | unmeasured) return 0 ;;
@@ -171,7 +182,7 @@ print(images, cache, database, files, *(c["Id"] for c in containers))
       exit 10
       ;;
     full)
-      logger --priority user.err --tag weft-disk "Weft is held at its disk cap until the owner authorises a larger one: $used bytes used" || true
+      logger --priority user.err --tag weft-disk "Weft has reached its disk cap: $used bytes used" || true
       exit 11
       ;;
     beyond_reserve)
