@@ -14,6 +14,7 @@ import { loadShippedMigrations, migrate } from "../../src/admin.ts";
 import { asViewer } from "../../src/contacts.ts";
 import {
   CATALOG_GRANTS,
+  CREDENTIAL_GRANTS,
   DEAL_GRANTS,
   DIRECTORY_GRANT,
   PLUGIN_GRANTS,
@@ -83,7 +84,11 @@ const WARM = PRESETS.warm;
 const INDIGO = PRESETS.indigo;
 
 async function actor(id: string): Promise<PersonActor> {
-  return { kind: "user", id, session: await openFullSession(database, id) };
+  return {
+    kind: "user",
+    id,
+    credential: { kind: "web" as const, session: await openFullSession(database, id) },
+  };
 }
 
 async function newCompany(id: string, name: string, owner: string): Promise<PersonActor> {
@@ -230,6 +235,7 @@ describe("rollout", () => {
               !CATALOG_GRANTS.includes(grant) &&
               !DEAL_GRANTS.includes(grant) &&
               !QUOTE_GRANTS.includes(grant) &&
+              !CREDENTIAL_GRANTS.some((entry) => entry === grant) &&
               !QUOTE_JOBS_GRANTS.includes(grant) &&
               !QUOTE_UPLOAD_GRANTS.includes(grant) &&
               grant !== DIRECTORY_GRANT,

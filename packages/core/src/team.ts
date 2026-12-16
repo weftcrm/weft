@@ -34,6 +34,7 @@ import {
   ROLE_SECOND_FACTOR_SET_REF,
   SITE_CREATED_REF,
 } from "./core-actions.ts";
+import { proveCredential } from "./credentials.ts";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -95,11 +96,8 @@ export async function readAs<Row extends pg.QueryResultRow>(
   query: string,
 ): Promise<Row[]> {
   return withCompany(pool, companyId, async (client) => {
-    const proved = await client.query<{ person: string }>(
-      "select weft.prove_session($1) as person",
-      [viewer.session],
-    );
-    if (proved.rows[0]?.person !== String(viewer.id).toLowerCase()) {
+    const proved = await proveCredential(client, viewer.credential);
+    if (proved !== String(viewer.id).toLowerCase()) {
       throw new Error("the session is not the viewer's");
     }
     return (await client.query<Row>(query)).rows;

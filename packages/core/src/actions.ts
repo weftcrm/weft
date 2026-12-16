@@ -12,7 +12,9 @@
 // A definition without that declaration, or with any property the registry does
 // not know, fails registration. The inverse is checked against the state and the
 // grants of the moment it runs (S19).
+
 import type pg from "pg";
+import type { Credential } from "./credentials.ts";
 
 /** A named component of Weft that acts by itself, such as the installer. */
 export interface SystemActor {
@@ -26,17 +28,15 @@ export interface SystemActor {
  * bundles of their roles, which the database checks on every call: the action
  * names the bundle it needs (ActionInfo.allow.grant).
  *
- * The person is the one of `session`, not whoever `id` names: every transaction
- * of the call proves the session to the database (weft.prove_session(),
- * migration 0011), which refuses a call whose session is not a full one of
- * that same person. The token is a secret: it is never logged or stored.
+ * The database resolves the credential in each transaction. It rejects a
+ * different person, including on follow-up actions. Keep the token secret.
  */
 export interface PersonActor {
   readonly kind: "user";
   /** The person's id (weft_auth.users), a uuid. */
   readonly id: string;
-  /** The token of the person's session (weft_auth.sessions.token), as the browser sent it. */
-  readonly session: string;
+  /** Secret presented to the database on each transaction. */
+  readonly credential: Credential;
 }
 
 export type Actor = SystemActor | PersonActor;
@@ -68,7 +68,7 @@ export interface GrantNeed {
 }
 
 /** How the call reached Weft: the command line or the web app. */
-export const VIAS = ["cli", "web"] as const;
+export const VIAS = ["cli", "web", "mcp"] as const;
 export type Via = (typeof VIAS)[number];
 
 /** The record an action applies to. */

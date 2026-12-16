@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+
 import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, beforeAll, expect, it } from "vitest";
@@ -16,7 +17,6 @@ import {
   issueInstallCode,
   MIGRATOR_ROLE,
   mergeContacts,
-  type PersonActor,
   RUNTIME_ROLE,
   readContact,
   readContactDuplicates,
@@ -29,6 +29,7 @@ import {
   unmergeContacts,
   withCompany,
 } from "../../src/index.ts";
+import type { WebActor } from "../../src/testing.ts";
 import { createTestDatabase, openFullSession, type TestDatabase } from "../../src/testing.ts";
 
 const company = randomUUID();
@@ -37,9 +38,9 @@ let database: TestDatabase;
 let runtime: pg.Pool;
 let business: pg.Pool;
 let admin: pg.Client;
-let owner: PersonActor;
-let giulia: PersonActor;
-let luca: PersonActor;
+let owner: WebActor;
+let giulia: WebActor;
+let luca: WebActor;
 let milano: string;
 let torino: string;
 let anna: string;
@@ -48,8 +49,12 @@ let salesRole: string;
 let upgradedMerge: [string, string];
 let s16Grants: Set<string>;
 
-async function actor(id: string): Promise<PersonActor> {
-  return { kind: "user", id, session: await openFullSession(database, id) };
+async function actor(id: string): Promise<WebActor> {
+  return {
+    kind: "user",
+    id,
+    credential: { kind: "web" as const, session: await openFullSession(database, id) },
+  };
 }
 
 beforeAll(async () => {
@@ -79,7 +84,7 @@ beforeAll(async () => {
   );
   if (sales === undefined) throw new Error("the sales role is missing");
   salesRole = sales.id;
-  async function salesperson(name: string, siteId: string): Promise<PersonActor> {
+  async function salesperson(name: string, siteId: string): Promise<WebActor> {
     const id = await createPerson(
       business,
       company,
@@ -133,7 +138,7 @@ afterAll(async () => {
 });
 
 function change(
-  who: PersonActor,
+  who: WebActor,
   contact: string,
   relatedId: string,
   expectedRevision: string | null,
@@ -148,7 +153,7 @@ function change(
   });
 }
 
-function view(who: PersonActor, contact: string, search?: string, after?: string) {
+function view(who: WebActor, contact: string, search?: string, after?: string) {
   return readContactRelations(business, company, who, contact, search, after);
 }
 
@@ -162,9 +167,9 @@ async function remove(contact: string, related: string) {
   await change(owner, contact, related, await revision(contact, related), null);
 }
 
-async function asPerson<T>(who: PersonActor, run: (client: pg.PoolClient) => Promise<T>) {
+async function asPerson<T>(who: WebActor, run: (client: pg.PoolClient) => Promise<T>) {
   return withCompany(business, company, async (client) => {
-    await client.query("select weft.prove_session($1)", [who.session]);
+    await client.query("select weft.prove_session($1)", [who.credential.session]);
     return run(client);
   });
 }
@@ -417,6 +422,7 @@ it("keeps the S16 SQL contract and undoes a populated merge after upgrading from
       ...CATALOG_GRANTS,
       ...DEAL_GRANTS,
       ...QUOTE_GRANTS,
+      "function weft.prove_confirmed_call(p_confirmation uuid, p_session text): EXECUTE",
     ].sort(),
   );
   expect(oldRows.fields.map(({ name }) => name)).toEqual([
@@ -578,7 +584,7 @@ it("indexes one fact under both readable endpoints and hides it when either endp
   });
   await change(owner, first, second, null, "family");
   const id = await revision(first, second);
-  const history = (viewer: PersonActor, contact: string) =>
+  const history = (viewer: WebActor, contact: string) =>
     asPerson(viewer, (client) =>
       client.query(
         "select fact_id, target_id, related_id, body from weft.contact_relation_history_for($1)",
@@ -744,7 +750,7 @@ it("applies the registered type rule and keeps writes behind the business functi
   });
   await expect(
     withCompany(business, company, async (client) => {
-      await client.query("select weft.prove_session($1)", [giulia.session]);
+      await client.query("select weft.prove_session($1)", [giulia.credential.session]);
       await client.query("select weft.contact_relation_set($1, $2, $3, null, 'related', null)", [
         randomUUID(),
         anna,
@@ -774,7 +780,9 @@ it("denies a relation change if the session is revoked while it waits for the te
         return rows[0]?.waiting;
       })
       .toBe(true);
-    await admin.query("delete from weft_auth.sessions where token = $1", [session.session]);
+    await admin.query("delete from weft_auth.sessions where token = $1", [
+      session.credential.session,
+    ]);
   } finally {
     await blocker.query("rollback");
     await blocker.end();

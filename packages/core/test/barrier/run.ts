@@ -813,7 +813,11 @@ try {
       },
       async () => "hash-of-the-fixture-password",
     );
-    const owner = { kind: "user", id: person, session: await openFullSession(db, person) } as const;
+    const owner = {
+      kind: "user",
+      id: person,
+      credential: { kind: "web" as const, session: await openFullSession(db, person) },
+    } as const;
     const siteId = await createSite(business, company, owner, "Milano");
     async function createFact() {
       const contact = await createContact(business, company, owner, {

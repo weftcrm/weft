@@ -19,12 +19,12 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
-
 import type pg from "pg";
 import type { PersonActor } from "./actions.ts";
 import { ActionDeniedError, ActionFailedError } from "./audit.ts";
 import { withCompany } from "./context.ts";
 import { performAction } from "./core-actions.ts";
+import { proveCredential } from "./credentials.ts";
 import { assertDiskAdmits, DiskCapReachedError } from "./disk.ts";
 import {
   cleanFileName,
@@ -282,11 +282,7 @@ function fileRefusal(action: string, error: unknown): never {
 async function prove(client: pg.PoolClient, actor: PersonActor): Promise<void> {
   let person: string | undefined;
   try {
-    const proved = await client.query<{ person: string }>(
-      "select weft.prove_session($1) as person",
-      [actor.session],
-    );
-    person = proved.rows[0]?.person;
+    person = await proveCredential(client, actor.credential);
   } catch (error) {
     const { code } = sqlError(error);
     if (code === "42501") throw new ActionDeniedError(FILE_ADDED_REF, "database");

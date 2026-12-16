@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+
 // Notifications on PostgreSQL (slice S24). Marco assigns Luca a task on Paolo
 // (Torino): Luca sees it in the bell, and gets one email through the outbox
 // only when he turned email on. Giulia assigns Luca a task on Anna (Milano),
@@ -18,6 +19,7 @@ import { loadShippedMigrations, migrate } from "../../src/admin.ts";
 import { asViewer } from "../../src/contacts.ts";
 import {
   CATALOG_GRANTS,
+  CREDENTIAL_GRANTS,
   DEAL_GRANTS,
   DIRECTORY_GRANT,
   PLUGIN_GRANTS,
@@ -47,7 +49,6 @@ import {
   NotificationInputError,
   notificationsAvailable,
   openNotification,
-  type PersonActor,
   RUNTIME_ROLE,
   readNotification,
   readNotificationPreferences,
@@ -67,6 +68,7 @@ import {
   unmergeContacts,
   withCompany,
 } from "../../src/index.ts";
+import type { WebActor } from "../../src/testing.ts";
 import { createTestDatabase, openFullSession, type TestDatabase } from "../../src/testing.ts";
 
 const company = randomUUID();
@@ -76,9 +78,9 @@ let runtime: pg.Pool;
 let business: pg.Pool;
 let jobs: pg.Pool;
 let admin: pg.Client;
-let owner: PersonActor;
-let giulia: PersonActor;
-let luca: PersonActor;
+let owner: WebActor;
+let giulia: WebActor;
+let luca: WebActor;
 let milano: string;
 let torino: string;
 let anna: string;
@@ -110,8 +112,12 @@ const LATER_GRANTS: readonly string[] = [
   "function weft.company_theme_set(p_call uuid, p_expected_revision uuid, p_accent text, p_label text, p_font text, p_size text, p_radius integer): EXECUTE",
 ];
 
-async function actor(id: string): Promise<PersonActor> {
-  return { kind: "user", id, session: await openFullSession(database, id) };
+async function actor(id: string): Promise<WebActor> {
+  return {
+    kind: "user",
+    id,
+    credential: { kind: "web" as const, session: await openFullSession(database, id) },
+  };
 }
 
 async function triggers(): Promise<string[]> {
@@ -150,7 +156,7 @@ beforeAll(async () => {
     (role) => role.readyKey === "sales",
   );
   if (sales === undefined) throw new Error("the sales role is missing");
-  async function salesperson(name: string, siteId: string): Promise<PersonActor> {
+  async function salesperson(name: string, siteId: string): Promise<WebActor> {
     const id = await createPerson(
       business,
       company,
@@ -186,7 +192,7 @@ afterAll(async () => {
 
 const DAY = "2030-05-08";
 
-async function assign(by: PersonActor, contact: string, to: PersonActor, title: string) {
+async function assign(by: WebActor, contact: string, to: WebActor, title: string) {
   await addContactActivity(business, company, by, contact, {
     kind: "task",
     title,
@@ -202,7 +208,7 @@ async function assign(by: PersonActor, contact: string, to: PersonActor, title: 
   return id;
 }
 
-async function stored(person: PersonActor) {
+async function stored(person: WebActor) {
   const result = await admin.query<{
     id: string;
     subject_id: string;
@@ -219,7 +225,7 @@ async function stored(person: PersonActor) {
 }
 
 /** The emails queued for the person's notifications, oldest first. */
-async function emails(person: PersonActor) {
+async function emails(person: WebActor) {
   const result = await admin.query<{
     id: string;
     effect_key: string;
@@ -309,7 +315,7 @@ function pause() {
   };
 }
 
-const choose = (person: PersonActor, inApp: boolean, email: boolean, locale: "en" | "it" = "en") =>
+const choose = (person: WebActor, inApp: boolean, email: boolean, locale: "en" | "it" = "en") =>
   setNotificationPreferences(business, company, person, {
     kind: "task_assigned",
     inApp,
@@ -317,7 +323,7 @@ const choose = (person: PersonActor, inApp: boolean, email: boolean, locale: "en
     locale,
   });
 
-async function reset(person: PersonActor) {
+async function reset(person: WebActor) {
   await admin.query("delete from weft.notifications where recipient = $1", [person.id]);
   await admin.query("delete from weft.notification_mail_sent where recipient = $1", [person.id]);
   await admin.query("delete from weft.notification_preferences where person = $1", [person.id]);
@@ -343,6 +349,7 @@ describe("rollout", () => {
         ...CATALOG_GRANTS,
         ...DEAL_GRANTS,
         ...QUOTE_GRANTS,
+        ...CREDENTIAL_GRANTS,
         ...QUOTE_JOBS_GRANTS,
         ...QUOTE_UPLOAD_GRANTS,
       ];
@@ -907,7 +914,7 @@ describe("serialisation", () => {
       expect(await within(saving)).toBe("waiting");
       // Luca signs that session out while the save waits.
       await admin.query("update weft_auth.sessions set expires_at = now() where token = $1", [
-        again.session,
+        again.credential.session,
       ]);
       await holder.query("commit");
       expect(await saving).toMatchObject({ code: "42501" });
@@ -1216,7 +1223,7 @@ describe("open, merge and undo", () => {
       expect(await within(opening)).toBe("waiting");
       // Luca signs that session out while Open waits.
       await admin.query("update weft_auth.sessions set expires_at = now() where token = $1", [
-        again.session,
+        again.credential.session,
       ]);
       await writer.query("commit");
       expect(await opening).toMatchObject({ code: "42501" });

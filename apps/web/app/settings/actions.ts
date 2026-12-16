@@ -12,7 +12,7 @@
 // person. Every form checks on the server who sends it, whatever the page
 // offered: only the person of a full session may send one (requirePerson; a
 // restricted session or an anonymous visitor gets 403). The person then acts in
-// their own name, with their session ({ kind: "user", id, session }), through
+// their own name, with their session ({ kind: "user", id, credential }), through
 // the action registry of @weft/core, on the business pool: the database proves
 // the session, admits the call only when one single bundle of that person's
 // roles covers it on its target, and the call leaves its fact. A refused form

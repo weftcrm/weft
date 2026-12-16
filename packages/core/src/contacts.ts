@@ -30,6 +30,7 @@ import type { PersonActor } from "./actions.ts";
 import { ActionDeniedError } from "./audit.ts";
 import { withCompany } from "./context.ts";
 import { CONTACT_CREATED_REF, CONTACT_NOTE_ADDED_REF, performAction } from "./core-actions.ts";
+import { proveCredential } from "./credentials.ts";
 import type { Site } from "./team.ts";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -461,11 +462,8 @@ export async function asViewer<T>(
   work: (client: pg.PoolClient) => Promise<T>,
 ): Promise<T> {
   return withCompany(pool, companyId, async (client) => {
-    const proved = await client.query<{ person: string }>(
-      "select weft.prove_session($1) as person",
-      [viewer.session],
-    );
-    if (proved.rows[0]?.person !== String(viewer.id).toLowerCase()) {
+    const proved = await proveCredential(client, viewer.credential);
+    if (proved !== String(viewer.id).toLowerCase()) {
       throw new ViewerMismatchError();
     }
     return work(client);

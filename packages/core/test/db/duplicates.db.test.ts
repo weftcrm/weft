@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+
 // Company-wide duplicates against a real database (slice S16): the keys of a
 // name, an email address and a phone number, the same in core and in the
 // database; the duplicate check, which tells a person of a contact they cannot
@@ -38,7 +39,6 @@ import {
   MIGRATOR_ROLE,
   mergeContacts,
   normalizeContactEmail,
-  type PersonActor,
   performAction,
   RUNTIME_ROLE,
   readContact,
@@ -55,6 +55,7 @@ import {
   unmergeContacts,
   withCompany,
 } from "../../src/index.ts";
+import type { WebActor } from "../../src/testing.ts";
 import { createTestDatabase, openFullSession, type TestDatabase } from "../../src/testing.ts";
 
 let database: TestDatabase;
@@ -68,7 +69,7 @@ const COMPANY = randomUUID();
 const sites: Record<"milano" | "torino", string> = { milano: "", torino: "" };
 const roles: Record<string, string> = {};
 /** The people of the fixture, each with a full session of their own. */
-const people: Record<"marco" | "giulia" | "luca" | "sara" | "bruno" | "carla", PersonActor> =
+const people: Record<"marco" | "giulia" | "luca" | "sara" | "bruno" | "carla", WebActor> =
   {} as never;
 /** Giulia's Anna at Milano, Luca's Anna at Torino, and Giulia's Studio Rossi. */
 const contacts: Record<"anna" | "lucaAnna" | "rossi", string> = {
@@ -89,8 +90,12 @@ function causeCode(error: unknown): string | undefined {
   return errorCode((error as { cause?: unknown }).cause);
 }
 
-async function signedIn(id: string): Promise<PersonActor> {
-  return { kind: "user", id, session: await openFullSession(database, id) };
+async function signedIn(id: string): Promise<WebActor> {
+  return {
+    kind: "user",
+    id,
+    credential: { kind: "web" as const, session: await openFullSession(database, id) },
+  };
 }
 
 const fixtureHash = async () => "hash-of-a-fixture-password";
@@ -100,7 +105,7 @@ async function newPerson(
   email: string,
   readyRoles: string[],
   siteIds: string[],
-): Promise<PersonActor> {
+): Promise<WebActor> {
   const id = await createPerson(business, COMPANY, people.marco, { name, email }, fixtureHash);
   if (readyRoles.length > 0) {
     await setPersonRoles(
@@ -119,7 +124,7 @@ async function newPerson(
 async function personWithRole(
   name: string,
   bundles: { resource: string; operation: string; fields: string[]; scope: string }[],
-): Promise<PersonActor> {
+): Promise<WebActor> {
   const role = await withCompany(migrator, COMPANY, async (client) => {
     const made = await client.query<{ id: string }>(
       "insert into weft.roles (company_id, name) values ($1, $2) returning id",
@@ -156,13 +161,13 @@ async function asMigrator<Row extends pg.QueryResultRow>(sql: string, values: un
 
 /** The rows of weft.contact_duplicate_check() as `who` gets them, unchanged. */
 async function rawCheck(
-  who: PersonActor,
+  who: WebActor,
   name: string | null,
   email: string | null,
   phone: string | null,
 ): Promise<Record<string, unknown>[]> {
   return withCompany(business, COMPANY, async (client) => {
-    await client.query("select weft.prove_session($1)", [who.session]);
+    await client.query("select weft.prove_session($1)", [who.credential.session]);
     const found = await client.query("select * from weft.contact_duplicate_check($1, $2, $3)", [
       name,
       email,
@@ -173,7 +178,7 @@ async function rawCheck(
 }
 
 /** Gives `who` a whole budget of checks again. */
-async function freshBudget(who: PersonActor): Promise<void> {
+async function freshBudget(who: WebActor): Promise<void> {
   await admin.query("delete from weft.duplicate_checks where person = $1", [who.id]);
 }
 
@@ -194,7 +199,7 @@ async function factsOf(action: string, target: string): Promise<Fact[]> {
   return result.rows;
 }
 
-async function factCount(who: PersonActor): Promise<number> {
+async function factCount(who: WebActor): Promise<number> {
   const result = await admin.query<{ n: number }>(
     "select count(*)::integer as n from weft.audit_facts where actor_name = $1",
     [who.id],
@@ -727,14 +732,14 @@ describe("the budget of duplicate checks", () => {
   it("evicts every person's checks once out of the window: on anyone's check, and on the jobs pass with none", async () => {
     const ina = await newPerson("Ina", "ina@example.test", ["sales"], [sites.milano]);
     const otto = await newPerson("Otto", "otto@example.test", ["sales"], [sites.milano]);
-    const rowsOf = async (who: PersonActor) =>
+    const rowsOf = async (who: WebActor) =>
       (
         await admin.query<{ n: number }>(
           "select count(*)::integer as n from weft.duplicate_checks where person = $1",
           [who.id],
         )
       ).rows[0]?.n ?? -1;
-    const age = (who: PersonActor) =>
+    const age = (who: WebActor) =>
       admin.query(
         "update weft.duplicate_checks set checked_at = now() - make_interval(mins => $2) where person = $1",
         [who.id, DUPLICATE_CHECK_BUDGET.minutes + 1],
@@ -996,7 +1001,7 @@ describe("a merge of two contacts", () => {
         scope: "all",
       },
     ]);
-    const attempts: [PersonActor, string, string][] = [
+    const attempts: [WebActor, string, string][] = [
       [people.giulia, contacts.anna, contacts.lucaAnna],
       [people.giulia, contacts.anna, randomUUID()],
       [people.luca, contacts.lucaAnna, contacts.anna],
@@ -1109,7 +1114,7 @@ describe("a merge of two contacts", () => {
 
 describe("the budget on the page of a contact", () => {
   /** How many checks of `who` the budget holds now. */
-  async function spent(who: PersonActor): Promise<number> {
+  async function spent(who: WebActor): Promise<number> {
     const found = await admin.query<{ n: number }>(
       "select count(*)::integer as n from weft.duplicate_checks where person = $1",
       [who.id],
@@ -1200,7 +1205,7 @@ describe("the budget on the page of a contact", () => {
   it("is one for every session of a person: two sessions spend it and run out together", async () => {
     const gina = await newPerson("Gina", "gina@example.test", ["sales"], [sites.torino]);
     const other = await signedIn(gina.id);
-    expect(other.session).not.toBe(gina.session);
+    expect(other.credential.session).not.toBe(gina.credential.session);
     for (let i = 0; i < DUPLICATE_CHECK_BUDGET.checks; i++) {
       const who = i % 2 === 0 ? gina : other;
       const answer = await checkContactDuplicates(business, COMPANY, who, { name: `Prova ${i}` });
@@ -1225,7 +1230,7 @@ describe("the budget on the page of a contact", () => {
   });
 
   /** Spends the budget of `who` up to `left` checks from its end. */
-  async function spendUpTo(who: PersonActor, left: number): Promise<void> {
+  async function spendUpTo(who: WebActor, left: number): Promise<void> {
     await freshBudget(who);
     await admin.query(
       `insert into weft.duplicate_checks (company_id, person)
@@ -1235,7 +1240,7 @@ describe("the budget on the page of a contact", () => {
   }
 
   /** A person at Milano who reads `fields` of the contacts there, and may learn where any other is. */
-  async function reader(name: string, fields: string[]): Promise<PersonActor> {
+  async function reader(name: string, fields: string[]): Promise<WebActor> {
     return personWithRole(name, [
       { resource: "contact", operation: "read", fields, scope: "site" },
       {
@@ -1410,7 +1415,7 @@ describe("what a merge moves and who learns of it", () => {
 
   /** Refused straight through the registry, inside the call. */
   async function refusedInside(
-    who: PersonActor,
+    who: WebActor,
     action: string,
     survivor: string,
     absorbed: string,
@@ -1482,7 +1487,7 @@ describe("what a merge moves and who learns of it", () => {
       },
     ]);
     const raw = await withCompany(business, COMPANY, async (client) => {
-      await client.query("select weft.prove_session($1)", [people.carla.session]);
+      await client.query("select weft.prove_session($1)", [people.carla.credential.session]);
       return (await client.query("select * from weft.contact_merges_for($1)", [stays])).rows;
     });
     expect(raw).toHaveLength(1);
@@ -1716,7 +1721,7 @@ describe("what a merge moves and who learns of it", () => {
     );
     // The query of the S15 app, as it runs on a database migrated to 0017.
     const old = await withCompany(business, COMPANY, async (client) => {
-      await client.query("select weft.prove_session($1)", [people.marco.session]);
+      await client.query("select weft.prove_session($1)", [people.marco.credential.session]);
       return client.query<{ change_id: string }>(
         `select s.status_id, s.can_set, h.id as change_id, h.from_status, h.to_status,
                 h.changed_by, h.changed_by_name, h.changed_at

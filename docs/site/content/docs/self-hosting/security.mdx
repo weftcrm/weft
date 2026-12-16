@@ -1,0 +1,34 @@
+---
+title: Assistant credentials
+description: Database upgrade, access limits and an isolated operator check for assistant credentials.
+---
+
+# Assistant credentials
+
+Assistants start disabled. This release has no connection screen or public assistant API.
+The edge returns HTTP 404 for assistant requests, authorization, discovery and confirmation paths.
+
+## Upgrade
+
+Stop the app and workers before upgrading manually. Run `pnpm db:provision` before
+`pnpm db:migrate` to create the `weft_assistant` login for migration `0053_credentials`.
+Restart the upgraded app and workers. Keep this login out of the web and worker configuration.
+The installer provisions it automatically.
+
+## Access and revocation
+
+A connection requires an enabled company, a permitted role, an active person and an unlocked authenticator.
+A read-only connection can never add to the person's permissions. Write access also requires the person's
+current permission for the operation and record. History names the person and the app.
+
+Disabling access or resetting the authenticator as an administrator revokes affected connections immediately.
+Password changes, password resets and authenticator lockout invalidate existing credentials at commit.
+Recovery cannot reactivate them. A read already in progress may complete using its original snapshot.
+The `retain` and `work` processes remove invalid credentials and record revocations.
+
+## Check a disposable installation
+
+On a disposable PostgreSQL server with local trust authentication, set `DATABASE_URL` to its administrator
+connection and run `pnpm --filter @weft/core exec node src/cli.ts load-fixture --assistant-demo`.
+The command provisions the shared test roles, creates a temporary database, writes a sample contact,
+checks the history entry and drops the database. It prints only the attribution.

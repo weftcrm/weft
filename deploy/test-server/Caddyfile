@@ -39,6 +39,8 @@
 		}
 	}
 	encode zstd gzip
+	@reserved path /mcp /mcp/* /oauth /oauth/* /.well-known/oauth-* /confirm /confirm/*
+	respond @reserved 404
 	reverse_proxy app:3000 {
 		header_up X-Weft-Client-Ip {remote_host}
 		header_up X-Weft-Edge-Secret {$WEFT_EDGE_SECRET}

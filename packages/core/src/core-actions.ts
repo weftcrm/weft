@@ -1655,6 +1655,16 @@ const AUDIT_SEARCH: ActionDef<
 
 const CORE = createActionRegistry([
   INSTALLED,
+  {
+    id: "core.assistant.revoked",
+    version: 1,
+    target: "assistant_connection",
+    allow: { system: ["policy"] },
+    undo: { kind: "none", reason: "The connection has lost its credentials." },
+    async run() {
+      throw new Error("Only database policy can retire a connection");
+    },
+  },
   INSTALL_CODE_ISSUED,
   OWNER_CREATED,
   TWO_FACTOR_ENROLLED,

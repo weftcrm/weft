@@ -12,13 +12,14 @@ The framework-independent core of Weft. It does not depend on Next.js; `apps/web
 
 ## Roles
 
-| Role            | Used by                                                         | What it may do                                                                        |
-| --------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| `weft_migrator` | the migrate command                                             | owns the database and business objects; applies migrations                            |
-| `weft_runtime`  | the app, for sign-in and setup (`WEFT_DATABASE_URL`)            | only what migrations grant it, row by row through RLS                                 |
-| `weft_jobs`     | the work command (`WEFT_JOBS_DATABASE_URL`)                     | only what migrations grant it, row by row through RLS                                 |
-| `weft_business` | the app, for a person's data (`WEFT_BUSINESS_DATABASE_URL`)     | no table: only the functions that answer for the person whose session it proved (S10) |
-| `weft_indexer`  | the work command for index builds (`WEFT_INDEXER_DATABASE_URL`) | owns the disposable build table and its indexes (S22)                                 |
+| Role             | Used by                                                         | What it may do                                                                        |
+| ---------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `weft_migrator`  | the migrate command                                             | owns the database and business objects; applies migrations                            |
+| `weft_runtime`   | the app, for sign-in and setup (`WEFT_DATABASE_URL`)            | only what migrations grant it, row by row through RLS                                 |
+| `weft_jobs`      | the work command (`WEFT_JOBS_DATABASE_URL`)                     | only what migrations grant it, row by row through RLS                                 |
+| `weft_business`  | the app, for a person's data (`WEFT_BUSINESS_DATABASE_URL`)     | no table: only the functions that answer for the person whose session it proved (S10) |
+| `weft_assistant` | isolated credential demo                                        | selected functions checked against the connected person’s grants                      |
+| `weft_indexer`   | the work command for index builds (`WEFT_INDEXER_DATABASE_URL`) | owns the disposable build table and its indexes (S22)                                 |
 
 No Weft role is a superuser or has `BYPASSRLS`, `CREATEDB`, `CREATEROLE` or `REPLICATION`. Provisioning lets the migrator set the indexer role to install the disposable build table. The ordinary runtime roles own nothing and cannot create objects or temporary tables. Only the Weft roles may connect to the database. Roles are created without passwords; the install script sets them on the target (S13).
 

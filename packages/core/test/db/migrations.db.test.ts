@@ -59,6 +59,7 @@ const SHIPPED = [
   "0050_acceptance",
   "0051_disk_data",
   "0052_acceptance_version",
+  "0053_credentials",
 ];
 
 const databases: TestDatabase[] = [];

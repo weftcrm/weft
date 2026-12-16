@@ -3,7 +3,7 @@
 // migrations) are in "@weft/core/admin"; the database test harness is in
 // "@weft/core/testing".
 import pg from "pg";
-import { RUNTIME_ROLE } from "./roles.ts";
+import { ASSISTANT_ROLE, RUNTIME_ROLE } from "./roles.ts";
 import { assertRuntimeConnection } from "./session.ts";
 
 export {
@@ -179,6 +179,7 @@ export {
   TWO_FACTOR_RECOVERY_USED_REF,
   TWO_FACTOR_VERIFIED_REF,
 } from "./core-actions.ts";
+export type { Credential } from "./credentials.ts";
 export {
   assertDiskAdmits,
   authoriseDiskCap,
@@ -402,6 +403,7 @@ export {
   sweepPlugins,
 } from "./plugins.ts";
 export {
+  ASSISTANT_ROLE,
   AUTH_SCHEMA,
   BUSINESS_ROLE,
   INDEXER_ROLE,
@@ -493,7 +495,7 @@ export {
 } from "./vendite.ts";
 
 export interface PoolOptions {
-  /** The role every connection must be: weft_runtime (default), weft_jobs, weft_business or weft_indexer. */
+  /** The role every connection must be: weft_runtime (default), weft_jobs, weft_business, weft_assistant or weft_indexer. */
   role?: string;
   /** Longest wait for a connection, new or from a full pool. */
   connectionTimeoutMillis?: number;
@@ -535,7 +537,10 @@ export function createPool(connectionString: string, options: PoolOptions = {}):
     keepAlive: true,
     connectionTimeoutMillis:
       options.connectionTimeoutMillis ?? POOL_TIMEOUTS.connectionTimeoutMillis,
-    statement_timeout: options.statementTimeoutMillis ?? POOL_TIMEOUTS.statementTimeoutMillis,
+    statement_timeout:
+      role === ASSISTANT_ROLE
+        ? 5000
+        : (options.statementTimeoutMillis ?? POOL_TIMEOUTS.statementTimeoutMillis),
     query_timeout: options.queryTimeoutMillis ?? POOL_TIMEOUTS.queryTimeoutMillis,
     onConnect: (client) => assertRuntimeConnection(client, role),
   });

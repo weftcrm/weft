@@ -38,7 +38,7 @@ const COMPANY = "6f0c1b2a-3d4e-4f50-8a61-7b8c9d0e1f23";
 const GIULIA: PersonActor = {
   kind: "user",
   id: "0a1b2c3d-4e5f-4a6b-8c7d-8e9f0a1b2c3d",
-  session: "a-fixture-session",
+  credential: { kind: "web" as const, session: "a-fixture-session" },
 };
 const ANNA = "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e";
 

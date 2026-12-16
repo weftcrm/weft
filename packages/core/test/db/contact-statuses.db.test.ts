@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+
 // Contact status against a real database (slice S15): the statuses of a
 // company with their fixed type, sub-statuses, positions and colours; the
 // status of each contact and its history with the actor; who reads and who
@@ -45,7 +46,6 @@ import {
   managesContactStatuses,
   markContactCustomer,
   moveContactStatus,
-  type PersonActor,
   performAction,
   READY_CONTACT_STATUSES,
   RUNTIME_ROLE,
@@ -60,6 +60,7 @@ import {
   statusLabel,
   withCompany,
 } from "../../src/index.ts";
+import type { WebActor } from "../../src/testing.ts";
 import { createTestDatabase, openFullSession, type TestDatabase } from "../../src/testing.ts";
 
 let database: TestDatabase;
@@ -73,7 +74,7 @@ const COMPANY = randomUUID();
 const sites: Record<"milano" | "torino", string> = { milano: "", torino: "" };
 const roles: Record<string, string> = {};
 /** The people of the fixture, each with a full session of their own. */
-const people: Record<"marco" | "giulia" | "luca" | "sara" | "bruno" | "carla", PersonActor> =
+const people: Record<"marco" | "giulia" | "luca" | "sara" | "bruno" | "carla", WebActor> =
   {} as never;
 const contacts: Record<"anna" | "paolo", string> = { anna: "", paolo: "" };
 /** The ready statuses of the fixture company, by key. */
@@ -93,8 +94,12 @@ function causeCode(error: unknown): string | undefined {
   return errorCode((error as { cause?: unknown }).cause);
 }
 
-async function signedIn(id: string): Promise<PersonActor> {
-  return { kind: "user", id, session: await openFullSession(database, id) };
+async function signedIn(id: string): Promise<WebActor> {
+  return {
+    kind: "user",
+    id,
+    credential: { kind: "web" as const, session: await openFullSession(database, id) },
+  };
 }
 
 const fixtureHash = async () => "hash-of-a-fixture-password";
@@ -104,7 +109,7 @@ async function newPerson(
   email: string,
   readyRoles: string[],
   siteIds: string[],
-): Promise<PersonActor> {
+): Promise<WebActor> {
   const id = await createPerson(business, COMPANY, people.marco, { name, email }, fixtureHash);
   if (readyRoles.length > 0) {
     await setPersonRoles(
@@ -141,7 +146,7 @@ async function factsOf(action: string, target: string): Promise<Fact[]> {
   return result.rows;
 }
 
-async function factCount(who: PersonActor): Promise<number> {
+async function factCount(who: WebActor): Promise<number> {
   const result = await admin.query<{ n: number }>(
     "select count(*)::integer as n from weft.audit_facts where actor_name = $1",
     [who.id],
@@ -176,7 +181,7 @@ function statuses(): Promise<ContactStatus[]> {
 }
 
 /** `who` sets the status of `contact` straight through the registry: what the database alone decides. */
-function setThroughRegistry(who: PersonActor, contact: string, status: string): Promise<unknown> {
+function setThroughRegistry(who: WebActor, contact: string, status: string): Promise<unknown> {
   return performAction(business, {
     companyId: COMPANY,
     actor: who,
@@ -843,9 +848,9 @@ describe("the statuses of the company", () => {
 });
 
 /** Runs `sql` as `who`, with their session proved, in a transaction of the fixture company. */
-async function asViewerQuery(who: PersonActor, sql: string, values: unknown[]) {
+async function asViewerQuery(who: WebActor, sql: string, values: unknown[]) {
   return withCompany(business, COMPANY, async (client) => {
-    await client.query("select weft.prove_session($1)", [who.session]);
+    await client.query("select weft.prove_session($1)", [who.credential.session]);
     return (await client.query<Record<string, unknown>>(sql, values)).rows;
   });
 }
@@ -854,7 +859,7 @@ async function asViewerQuery(who: PersonActor, sql: string, values: unknown[]) {
 async function personWithRole(
   name: string,
   bundles: { resource: string; operation: string; fields: string[]; scope: string }[],
-): Promise<PersonActor> {
+): Promise<WebActor> {
   const role = await withCompany(migrator, COMPANY, async (client) => {
     const made = await client.query<{ id: string }>(
       "insert into weft.roles (company_id, name) values ($1, $2) returning id",
@@ -1000,7 +1005,7 @@ describe("a contact change registered without saying how it reads", () => {
        values ('test.contact.source_set', 1, 'contact', '{}', null, 'contact', 'update',
                '{source}', true)`,
     );
-    const admits = (who: PersonActor, action: string, contact: string) =>
+    const admits = (who: WebActor, action: string, contact: string) =>
       asViewerQuery(who, "select weft.admit_person_action($1, 1, 'contact', $2)", [
         action,
         contact,

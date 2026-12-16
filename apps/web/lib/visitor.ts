@@ -45,7 +45,11 @@ export function personOf(
   session: Awaited<ReturnType<typeof readSessionFrom>>,
 ): PersonActor | undefined {
   if (visitorOf(session) !== "full" || session === null || session === undefined) return undefined;
-  return { kind: "user", id: session.user.id, session: session.session.token };
+  return {
+    kind: "user",
+    id: session.user.id,
+    credential: { kind: "web", session: session.session.token },
+  };
 }
 
 /**

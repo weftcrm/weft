@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -25,7 +26,6 @@ import {
   listPlugins,
   loadOfficialPlugin,
   MIGRATOR_ROLE,
-  type PersonActor,
   type PluginContextTarget,
   pluginDeclarations,
   pluginSlot,
@@ -42,6 +42,7 @@ import {
   withCompany,
 } from "../../src/index.ts";
 import { ArtefactChanged, readArtefactFile } from "../../src/plugin-runner/artefact-store.ts";
+import type { WebActor } from "../../src/testing.ts";
 import { createTestDatabase, openFullSession, type TestDatabase } from "../../src/testing.ts";
 
 vi.mock("../../src/plugin-runner/artefact-store.ts", { spy: true });
@@ -56,12 +57,16 @@ let runtime: pg.Pool;
 let business: pg.Pool;
 let jobs: pg.Pool;
 let admin: pg.Client;
-let owner: PersonActor;
-let otherOwner: PersonActor;
-let sales: PersonActor;
+let owner: WebActor;
+let otherOwner: WebActor;
+let sales: WebActor;
 
-async function actor(personId: string): Promise<PersonActor> {
-  return { kind: "user", id: personId, session: await openFullSession(db, personId) };
+async function actor(personId: string): Promise<WebActor> {
+  return {
+    kind: "user",
+    id: personId,
+    credential: { kind: "web" as const, session: await openFullSession(db, personId) },
+  };
 }
 
 async function newCompany(companyId: string, name: string) {
@@ -291,7 +296,7 @@ it("keeps the original deadline, restores at 30 days and purges one second later
   await admin.query("begin");
   try {
     await admin.query("select set_config('weft.company_id', $1, true)", [company]);
-    await admin.query("select weft.prove_session($1)", [owner.session]);
+    await admin.query("select weft.prove_session($1)", [owner.credential.session]);
     expect(
       (await admin.query("select pg_temp.at_deadline($1, null) as answer", [original])).rows,
     ).toEqual([{ answer: "0" }]);
@@ -403,7 +408,7 @@ it("uses database time for the deadline and audit and refuses caller timestamps"
     await expect(
       asViewer(business, company, owner, (c) =>
         c.query("select weft.plugin_install($1::text, $2::uuid, $3::text, $4::timestamptz)", [
-          owner.session,
+          owner.credential.session,
           owner.id,
           card,
           date,
@@ -1008,7 +1013,12 @@ it("binds contact context to tenant, user, plugin, operation and record", async 
   expect(await read(nextSession)).toEqual(denied);
   await releasePluginContext(business, nextSession, token);
   expect(await read(target)).toEqual(nameProjection);
-  expect(await read({ ...target, actor: { ...owner, session: sales.session } })).toEqual(denied);
+  expect(
+    await read({
+      ...target,
+      actor: { ...owner, credential: { kind: "web" as const, session: sales.credential.session } },
+    }),
+  ).toEqual(denied);
   expect(await read({ ...target, pluginId: id })).toEqual(denied);
   expect(await read({ ...target, targetId: randomUUID() })).toEqual(denied);
   expect(await read(target, randomBytes(32).toString("hex"))).toEqual(denied);

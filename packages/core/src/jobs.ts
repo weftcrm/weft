@@ -320,6 +320,16 @@ export async function readLatestPing(pool: pg.Pool, companyId: string): Promise<
   });
 }
 
+/** Independent cleanup transaction, also safe during a staged upgrade. */
+export async function sweepAssistants(pool: pg.Pool, companyId: string): Promise<void> {
+  await withCompany(pool, companyId, async (client) => {
+    const ready = await client.query(
+      "select to_regprocedure('weft.sweep_assistants()') is not null as ok",
+    );
+    if (ready.rows[0]?.ok) await client.query("select weft.sweep_assistants()");
+  });
+}
+
 /** One pass: sweep, fire, dispatch, and at most one job. The claim commits first. */
 export async function runOnce(
   pool: pg.Pool,
@@ -342,6 +352,7 @@ export async function runOnce(
   );
   // Old and read notifications (S24), a bounded batch in its own transaction.
   // A no-op until migration 0028 grants it.
+  await sweepAssistants(pool, companyId);
   await sweepNotifications(pool, companyId);
   await sweepPlugins(pool, companyId);
   // File bytes past their retention window (S23). Its own transaction, and a

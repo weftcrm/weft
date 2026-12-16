@@ -51,7 +51,11 @@ let business: pg.Pool;
 let owner: PersonActor;
 
 async function actor(personId: string): Promise<PersonActor> {
-  return { kind: "user", id: personId, session: await openFullSession(db, personId) };
+  return {
+    kind: "user",
+    id: personId,
+    credential: { kind: "web" as const, session: await openFullSession(db, personId) },
+  };
 }
 
 async function setting(key: string): Promise<unknown> {

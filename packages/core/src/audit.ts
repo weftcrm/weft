@@ -53,7 +53,7 @@
 // "unknown"; the pending row is what a restart reconciles.
 //
 // A person's call (S10) proves the person's session to the database in each of
-// its transactions (weft.prove_session(), migration 0011), before the call is
+// its transactions through the credential adapter before the call is
 // admitted: the database admits it, and records its fact, only for the person
 // of that session, never for whoever the actor's id names. A person's call
 // reaches the log only through the functions of the person (migration 0011):
@@ -66,6 +66,7 @@
 //
 // The app cannot read the log: no route lists audit rows yet. readInstallation()
 // asks the database for one time only, when Weft was installed.
+
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import type pg from "pg";
@@ -91,6 +92,7 @@ import {
   decide,
 } from "./authorize.ts";
 import { COMPANY_SETTING, withCompany } from "./context.ts";
+import { type Credential, proveCredential } from "./credentials.ts";
 
 /** A call that was denied. It ran nothing and left no fact. */
 export class ActionDeniedError extends Error {
@@ -245,17 +247,17 @@ function snapshot<T>(value: unknown, keys: readonly string[]): T {
  */
 function copyActor(value: unknown): Actor {
   if (typeof value !== "object" || value === null) return value as Actor;
-  const { kind, name, id, session } = value as {
+  const { kind, name, id, credential } = value as {
     kind?: unknown;
     name?: unknown;
     id?: unknown;
-    session?: unknown;
+    credential?: Credential;
   };
   if (kind === "user") {
     return Object.freeze({
       kind,
       id: typeof id === "string" ? id.toLowerCase() : (id as string),
-      session: session as string,
+      credential: Object.freeze({ ...credential }) as Credential,
     });
   }
   return Object.freeze({ kind, name }) as Actor;
@@ -305,7 +307,8 @@ async function record(
 async function admit(client: pg.ClientBase, actor: Actor, action: ActionInfo, target: Target) {
   try {
     if (actor.kind === "user") {
-      await client.query("select weft.prove_session($1)", [actor.session]);
+      if ((await proveCredential(client, actor.credential)) !== actor.id)
+        throw new ActionDeniedError(action.ref, "database");
       await client.query("select weft.admit_person_action($1, $2, $3, $4)", [
         action.id,
         action.version,
@@ -618,16 +621,18 @@ export function createActionRegistry(definitions: readonly ActionDef[]): ActionR
     const {
       companyId,
       actor: givenActor,
-      via,
+      via: requestedVia,
       action,
       target: givenTarget,
       input,
       undo: givenUndo,
     } = request;
-    if (!(VIAS as readonly unknown[]).includes(via)) {
+    if (!(VIAS as readonly unknown[]).includes(requestedVia)) {
       throw new TypeError(`via must be one of ${VIAS.join(", ")}`);
     }
     const actor = copyActor(givenActor);
+    const via =
+      actor.kind === "user" ? (actor.credential?.kind === "web" ? "web" : "mcp") : requestedVia;
     const target = snapshot<Target>(givenTarget, ["kind", "id"]);
     const undo =
       givenUndo === undefined

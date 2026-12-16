@@ -267,6 +267,7 @@ describe("action registry", () => {
       "core.acceptance.changed@1",
       "core.account.unlocked@1",
       "core.account.unlocked@2",
+      "core.assistant.revoked@1",
       "core.audit.actor_searched@1",
       "core.catalog.numbering_changed@1",
       "core.catalog.price_list_created@1",
@@ -496,7 +497,11 @@ describe("bundles people need", () => {
 
   it("let authorize() allow a person only when the database admits the call: never without one, and never to an action that names no bundle", async () => {
     const company = { kind: "company", id: randomUUID() };
-    const person = { kind: "user", id: randomUUID(), session: "a-session-token" };
+    const person = {
+      kind: "user",
+      id: randomUUID(),
+      credential: { kind: "web" as const, session: "a-session-token" },
+    };
     const as = (actor: unknown) => ({ companyId: company.id, actor: actor as Actor });
     const open = createActionRegistry([action({ allow: { system: [], grant: need } })]);
     const closed = createActionRegistry([action()]);
@@ -510,10 +515,18 @@ describe("bundles people need", () => {
       reason: "actor",
     });
     for (const actor of [
-      { kind: "user", id: "Marco", session: person.session },
-      { kind: "user", name: person.id, session: person.session },
+      {
+        kind: "user",
+        id: "Marco",
+        credential: { kind: "web" as const, session: person.credential.session },
+      },
+      {
+        kind: "user",
+        name: person.id,
+        credential: { kind: "web" as const, session: person.credential.session },
+      },
       { kind: "user", id: person.id },
-      { kind: "user", id: person.id, session: "" },
+      { kind: "user", id: person.id, credential: { kind: "web" as const, session: "" } },
       { kind: "user" },
       INSTALLER,
     ]) {

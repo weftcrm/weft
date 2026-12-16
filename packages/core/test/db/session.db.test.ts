@@ -7,6 +7,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import {
+  ASSISTANT_ROLE,
   BUSINESS_ROLE,
   COMPANY_SETTING,
   createPool,
@@ -72,7 +73,7 @@ async function poolRefusal(url: string): Promise<unknown> {
 describe("runtime connection check", () => {
   it("finds exactly the privileges the migrations grant, for every runtime role", async () => {
     const database = await freshDatabase();
-    for (const role of [RUNTIME_ROLE, JOBS_ROLE, BUSINESS_ROLE] as const) {
+    for (const role of [RUNTIME_ROLE, JOBS_ROLE, BUSINESS_ROLE, ASSISTANT_ROLE] as const) {
       const client = await database.connect(role);
       const held = await sessionGrants(client);
       expect(

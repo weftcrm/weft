@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+
 // Lockout against a real database (slice S09): 5 failed checks of a person's
 // secret in 15 minutes lock the account for 15 minutes; the window and the
 // count live in PostgreSQL, so they hold across app processes and a restart,
@@ -42,7 +43,6 @@ import {
   type MailSettings,
   mailSetup,
   offerEnrolment,
-  type PersonActor,
   passwordResetJobs,
   RECENT_SECOND_FACTOR_MINUTES,
   RUNTIME_ROLE,
@@ -59,6 +59,7 @@ import {
   unlockAccount,
   withCompany,
 } from "../../src/index.ts";
+import type { WebActor } from "../../src/testing.ts";
 import {
   createTestDatabase,
   mailText,
@@ -80,7 +81,7 @@ let company: string;
 let owner: Person;
 let ownerToken: string;
 /** Marco in his own name, with his full session: the owner's reads and changes (S10). */
-let marco: PersonActor;
+let marco: WebActor;
 let sequence = 0;
 
 interface Person {
@@ -143,12 +144,12 @@ async function person(name = "Giulia"): Promise<Person> {
 }
 
 /** `userId` acting in their own name with the session `token` (S10). */
-function asPerson(userId: string, token: string): PersonActor {
-  return { kind: "user", id: userId, session: token };
+function asPerson(userId: string, token: string): WebActor {
+  return { kind: "user", id: userId, credential: { kind: "web" as const, session: token } };
 }
 
 /** A person enrolled in the second factor, with a full session, in their own name. */
-async function signedIn(name: string): Promise<{ who: Person; actor: PersonActor }> {
+async function signedIn(name: string): Promise<{ who: Person; actor: WebActor }> {
   const who = await person(name);
   await enrolled(who.id);
   return { who, actor: asPerson(who.id, await session(who.id, { full: true })) };
@@ -158,9 +159,9 @@ async function signedIn(name: string): Promise<{ who: Person; actor: PersonActor
  * Runs `work` as the business role in a transaction of the company that
  * proved `actor`'s session, as the app's reads and changes do.
  */
-async function provedAs<T>(actor: PersonActor, work: (client: pg.PoolClient) => Promise<T>) {
+async function provedAs<T>(actor: WebActor, work: (client: pg.PoolClient) => Promise<T>) {
   return withCompany(business, company, async (client) => {
-    await client.query("select weft.prove_session($1)", [actor.session]);
+    await client.query("select weft.prove_session($1)", [actor.credential.session]);
     return work(client);
   });
 }
@@ -170,7 +171,7 @@ async function provedAs<T>(actor: PersonActor, work: (client: pg.PoolClient) => 
  * on `target`, as the registry does before the effect; returns the call's id.
  */
 async function personCall(
-  actor: PersonActor,
+  actor: WebActor,
   action: string,
   target: { kind: string; id: string },
 ): Promise<string> {
@@ -1131,7 +1132,7 @@ describe("the writes of the lock", () => {
   async function inOneCall<T>(
     call: {
       action: string;
-      actor: string | PersonActor;
+      actor: string | WebActor;
       target: { kind: string; id: string };
     },
     work: (client: pg.PoolClient, id: string) => Promise<T>,
@@ -1150,7 +1151,7 @@ describe("the writes of the lock", () => {
           [id, call.actor, actionId, Number(version), call.target.kind, call.target.id],
         );
       } else {
-        await client.query("select weft.prove_session($1)", [person.session]);
+        await client.query("select weft.prove_session($1)", [person.credential.session]);
         await client.query(
           "select weft.open_person_attempt($1, 'web', $2, $3, $4, $5, 'lockout-test', 60)",
           [id, actionId, Number(version), call.target.kind, call.target.id],
@@ -1822,7 +1823,7 @@ describe("the owner", () => {
     // The functions of S09 took the owner's token on the runtime role; since
     // 0012 the runtime role cannot call them, not even with the owner's token.
     const codes: string[] = [];
-    for (const token of [luca.session, ownerToken]) {
+    for (const token of [luca.credential.session, ownerToken]) {
       for (const statement of [
         "select weft.unlock_account(gen_random_uuid(), $1, $2)",
         "select * from weft.change_lockout_settings(gen_random_uuid(), $1, 3, 10, 30)",

@@ -163,7 +163,11 @@ it("runDeclaredAction lists the quotes a person can read", async () => {
     { releaseRoot: store, artefactStore: store, artefacts: {} },
     { business: pool as never, jobs: pool as never },
   );
-  const actor = { kind: "user" as const, id: state.person, session: "session-token" };
+  const actor = {
+    kind: "user" as const,
+    id: state.person,
+    credential: { kind: "web" as const, session: "session-token" },
+  };
   try {
     expect(
       await runner.runDeclaredAction(

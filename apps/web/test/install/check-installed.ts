@@ -278,6 +278,21 @@ async function main(): Promise<void> {
       })) === 200,
       "the edge replaces the secret a client sends",
     );
+    for (const path of [
+      "/mcp",
+      "/mcp/",
+      "/oauth/authorize",
+      "/oauth/token",
+      "/.well-known/oauth-authorization-server",
+      "/.well-known/oauth-protected-resource/mcp",
+      "/confirm/request",
+    ]) {
+      for (const method of ["GET", "POST"])
+        check(
+          (await status(path, { method, redirect: "manual" })) === 404,
+          `Reserved path ${path} returned an unexpected response`,
+        );
+    }
     const plain = await fetch(`http://${SITE}/stato`, { redirect: "manual" });
     await plain.body?.cancel();
     check(
@@ -298,7 +313,7 @@ async function main(): Promise<void> {
     answer = await signIn(password);
     check(answer === 200, `the owner signs in through the edge (answer ${answer})`);
     const session = await openFullSession({ adminUrl: ADMIN_URL } as TestDatabase, ownerId);
-    const owner: PersonActor = { kind: "user", id: ownerId, session };
+    const owner: PersonActor = { kind: "user", id: ownerId, credential: { kind: "web", session } };
     await createSite(business, COMPANY, owner, "Milano");
     ok("the owner signs in over HTTPS and adds a site");
 
