@@ -54,16 +54,15 @@ export async function dispatch(
   call: (name: string, args: unknown) => Promise<string>,
 ): Promise<Reply> {
   const request = isJSONRPCRequest(body);
-  const id = request ? body.id : undefined;
+  const oversizedId =
+    request && typeof body.id === "string" && Buffer.byteLength(JSON.stringify(body.id)) > 512;
+  const id = request && !oversizedId ? body.id : undefined;
   const fail = (status: number, code: number, message: string, data?: unknown) => ({
     status,
     body: { jsonrpc: "2.0", id, error: { code, message, data } },
   });
   const mismatch = () => fail(400, -32020, "Header mismatch");
-  if (
-    (!request && !isJSONRPCNotification(body)) ||
-    (typeof id === "string" && Buffer.byteLength(JSON.stringify(id)) > 512)
-  )
+  if ((!request && !isJSONRPCNotification(body)) || oversizedId)
     return fail(400, Code.InvalidRequest, "Invalid request");
   const { method, params } = body;
   const version = headers["mcp-protocol-version"];

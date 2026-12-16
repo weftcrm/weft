@@ -44,6 +44,11 @@ it("runs every read as the delegated person and binds pagination to the connecti
         expect(error).toBeInstanceOf(BadInput);
       }
     }
+    const firstContact = JSON.parse(await query("contact.list", { limit: 1 }));
+    expect(firstContact.rows.map((row: { id: string }) => row.id)).toEqual([f.contact]);
+    const detail = JSON.parse(await query("contact.get", { contact: f.contact }));
+    expect(detail.contact.id).toBe(f.contact);
+    expect(detail.rows).toHaveLength(0);
     const { next } = JSON.parse(await query("role.list", { limit: 1 }));
     expect(typeof next).toBe("string");
     await expect(query("role.list", { cursor: next, limit: 1 })).resolves.toBeTypeOf("string");

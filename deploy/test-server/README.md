@@ -1,6 +1,6 @@
 # Test server: install with Docker Compose
 
-This folder installs Weft on one Linux server with Docker Compose: PostgreSQL 19, the Weft app, the Caddy edge proxy in front of it, and the `retain` and `work` commands. It is the setup of the test server (slice S13). CI runs the same install on a fresh Linux runner in every pull request (job "Test server install" in `.github/workflows/ci.yml`).
+This folder installs Weft on one Linux server with Docker Compose: PostgreSQL 19, the Weft app, the MCP service, the Caddy edge proxy, and the `retain` and `work` commands. It is the setup of the test server (slice S13). CI runs the same install on a fresh Linux runner in every pull request (job "Test server install" in `.github/workflows/ci.yml`).
 
 The public page [Install with Docker Compose](../../docs/site/content/docs/self-hosting/docker-compose.mdx) describes the same setup for any administrator.
 
@@ -45,7 +45,7 @@ The install:
 2. checks the free disk, and refuses before it starts anything when the disk has less free space than the cap: 5 GB on a new install, or the cap read from the database on a later run (the larger cap the owner authorised). An earlier run that stopped part way is taken up again: with no database yet, or a database before migration 0014, the cap is 5 GB;
 3. writes the settings to `/opt/weft/weft.env`, readable by root only, with new random database passwords, `WEFT_AUTH_SECRET`, `WEFT_EDGE_SECRET` and a new `WEFT_COMPANY_ID`. A later run keeps every value already there. No value is printed;
 4. builds the app's image with a dedicated Buildx builder and prunes that builder's cache after a successful build. It removes unused, untagged app images it can attribute to this installation;
-5. starts PostgreSQL, creates the six roles and the database (`provision`), sets passwords for `weft_migrator`, `weft_runtime`, `weft_business`, `weft_jobs` and `weft_indexer` (not `weft_assistant`), applies the migrations (`migrate`) and loads the test fixture, the example company "Bottega Esempio" (`load-fixture`). Loading it again keeps the company and its installation;
+5. starts PostgreSQL, creates the six roles and the database (`provision`), sets passwords for `weft_migrator`, `weft_runtime`, `weft_business`, `weft_jobs`, `weft_indexer` and `weft_assistant`, applies the migrations (`migrate`) and loads the example company (`load-fixture`). Loading it again keeps the company and its installation;
 6. marks the disk budget as managed, pulls the edge's image and creates the containers and volumes of the app and the edge without starting them, installs the systemd timer `weft-disk.timer`, and records a first disk measurement. If it fails, the install stops: on a new install nothing else starts; on an upgrade, the app and the edge that ran before keep running as they were;
 7. starts the app, measures again once it is ready, and only then starts the edge. A changed `Caddyfile` recreates the edge container and keeps its certificate volumes. If that measurement fails, the install stops before it starts or restarts the edge;
 8. checks that the app answers 403 to a request that bypasses the edge.
