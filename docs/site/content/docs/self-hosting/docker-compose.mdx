@@ -160,7 +160,7 @@ to S40 upgrade adds three functions for `weft_business`. Stop any separately
 managed app, `work` and `retain` processes before the upgrade and restart
 them with the new release afterward. Old processes refuse the new grants.
 
-Rerunning the installer for this step keeps the settings and the data, rebuilds the app, runs `provision` and then `migrate`. Provisioning creates the `weft_assistant` login and does not set its password. Migration `0053_credentials` grants that login use of the `weft` schema and rewrites the audit, attempt and team effect tables under exclusive locks. Allow downtime and free disk. See [Assistant credentials](/docs/self-hosting/security).
+Rerunning the installer for this step keeps the settings and the data, rebuilds the app, runs `provision` and then `migrate`. Provisioning creates the `weft_assistant` login when it is missing and does not set its password. The installer then sets that password from `WEFT_ASSISTANT_PASSWORD` when the login exists. Migration `0053_credentials` grants that login use of the `weft` schema and rewrites the audit, attempt and team effect tables under exclusive locks. Allow downtime and free disk. See [Assistant credentials](/docs/self-hosting/security).
 
 S35 ships Sales 0.2.0. A Sales that S34 installed keeps its 0.1.0 card after
 the migration, and Settings, Plugins says it was installed from another

@@ -25,7 +25,7 @@ Weft creates six PostgreSQL roles. None is a superuser, and none can bypass row-
 | `weft_runtime`  | the app, for sign-in and setup                | only what the migrations grant it, row by row                     |
 | `weft_jobs`     | the `work` and `retain` commands, and the app for official plugin verification | only what the migrations grant it, row by row                     |
 | `weft_business` | the app, for the data of the signed-in person | functions that answer for that one person |
-| `weft_assistant` | reserved for [assistant credentials](/docs/self-hosting/security) | selected functions for the connected person |
+| `weft_assistant` | the MCP process | selected functions for the connected person |
 | `weft_indexer` | the `work` command, for index builds | owns the disposable build table and its indexes |
 
 The roles are created without passwords. On a server that does not trust local connections, set their passwords yourself before you connect as them.
@@ -60,6 +60,13 @@ Weft reads its settings from the environment only. Keep the secrets out of the r
 - `WEFT_EDGE_SECRET`: the secret the edge proxy adds to every request, at least 32 characters (see [Behind the edge proxy](#behind-the-edge-proxy)). Generate it on the server as random characters that fit in a header, for example with `openssl rand -hex 32`: its length alone does not make it hard to guess. Give it only to the app and the proxy. It is a secret. It is required when `WEFT_BASE_URL` is not `localhost` or `127.0.0.1`: without it the app answers every request with 503.
 
 Without `WEFT_AUTH_SECRET` and `WEFT_BASE_URL`, nobody can sign in.
+
+**For the MCP process** (`node src/main.ts` from `packages/mcp`):
+
+- `WEFT_ASSISTANT_DATABASE_URL`: a connection as `weft_assistant`.
+- `WEFT_COMPANY_ID`: the same company.
+- `WEFT_BASE_URL`: the same public address.
+- `WEFT_EDGE_SECRET`: the same edge secret.
 
 **For the `work` command:**
 
