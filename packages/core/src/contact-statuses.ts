@@ -157,6 +157,34 @@ export interface StatusChangeInput {
   readonly statusId: string;
 }
 
+export interface BulkStatusInput {
+  readonly contacts: readonly string[];
+  readonly status: string;
+}
+
+/** One atomic selection. Preserve input order for the registry's child attempts. */
+export async function setContactStatuses(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  contactIds: readonly string[],
+  statusId: string,
+): Promise<void> {
+  const contacts = contactIds.map((id) => requireUuid(id, "contact"));
+  const first = contacts[0];
+  if (!first || contacts.length > 100 || new Set(contacts).size !== contacts.length)
+    throw new ContactStatusInputError("contact");
+  const input: BulkStatusInput = { contacts, status: requireUuid(statusId, "status") };
+  await performAction(pool, {
+    companyId,
+    actor,
+    via: "web",
+    action: "core.contact.status_changed_many@1",
+    target: { kind: "contact", id: first },
+    input,
+  });
+}
+
 /** What core.contact.status_changed@1 answers. */
 export interface StatusChangeOutput {
   /** False when the contact had that status already: nothing was recorded. */
