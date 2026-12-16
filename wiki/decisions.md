@@ -824,3 +824,21 @@ The registry targets the source quote for access and history. The creation actio
 The [binding check](../packages/core/src/sales-bindings.ts) uses the core version-one reader under the lifecycle lock. A replacement must declare the matching record type and read fields in [its manifest](../docs/site/content/docs/developers/plugins.mdx). The official package retains its built-in reader. Saved text keeps external line kinds readable. A document switch verifies saved lines, order revisions and signed object hashes before changing the assignment. Record ids, numbers, stored bytes and audit facts stay in place. The code-plugin barrier continues to apply to writes.
 
 Deal writes require `sales.deals`. Products, variants, lists and prices require `sales.products`, including for core catalog actions. Both need a ready barrier. Tax pack setup remains available before Sales installation.
+
+## S43 delegated credentials
+
+**2026-12-16.** Delegated access uses a separate login, `weft_assistant`, the sixth database role. It is not a superuser, cannot bypass row-level security, and owns nothing. The web app and the workers do not connect as it. `weft.bind_assistant` checks the token with the read-only verifier and stores the person, the credential and the connection on `weft.session_proofs` for the current transaction only. A transaction keeps one proof. Reads and changes take that person, then check the person's grants, including again at the writer. History records the person and the credential. Disabling access or an administrative authenticator reset revokes affected connections at once. A password change, a password reset or authenticator lockout invalidates existing credentials at commit. Recovery does not reactivate them. A read already in progress may finish on its original snapshot. `retain` and `work` remove invalid credentials and record the revocations. The product surface stays off: there is no connection screen and no public assistant API, and the edge answers 404 for the reserved assistant, authorization, discovery and confirmation paths before the app. See [assistant credentials](../docs/site/content/docs/self-hosting/security.mdx).
+
+**Reason:** the login that can read session tokens must not also be the login that acts for a person. A delegated credential is proved inside the transaction, then checked against the same grants as that person.
+
+The 2026-12-09 session proof still applies to a browser session on `weft_business`. It is not the only way a transaction stores a person: `weft_assistant` stores one too, and a second credential in that transaction is refused.
+
+## S44 assistant tool catalogue
+
+**2026-12-16.** Each core action version is classified once, as exposed, confirmable or excluded. [0053_credentials.sql](../packages/core/migrations/0053_credentials.sql) adds the class column, the excluded default, and the exposed and confirmable lists. [0054_tool_catalogue.sql](../packages/core/migrations/0054_tool_catalogue.sql) inserts `core.contact.status_changed_many` as confirmable and moves `core.contact.file_removed` to excluded. [catalogue.ts](../packages/core/src/tools/catalogue.ts) describes those classes. No transport or dispatcher reads that module.
+
+Follow paths live in `weft_meta.assistant_follows`. A path names a reviewed root, a parent and a child action version. Nothing in the database or the runtime reads those paths yet, so membership is not yet enforced. It grants no permission.
+
+A confirmed effect is refused. `weft.team_effect` raises `confirmation unavailable` when the attempt carries a confirmation. No confirmation can run until an executor binds and checks that exact step. An empty argument object still requires a checked step. SQL `NULL` means the writer has no argument contract.
+
+**Reason:** the catalogue can name what a later assistant may call without giving that call a way to run.
