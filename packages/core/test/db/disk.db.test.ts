@@ -4,7 +4,7 @@
 // (weft.record_disk_measurement(), which none of the app's roles may call); the parts
 // add up to the use the cap is compared with. The tests walk an instance from
 // unmeasured to its alert, to its 5 GB cap, beyond its reserved margin, below
-// the cap again with the refusal held, and back to growth once Marco, the
+// the cap again with growth restored, and checks that Marco, the
 // owner, authorises a larger cap; then to a stale measurement. Sessions are
 // opened by the admin (openFullSession), as in the other database tests, and
 // pass the same check in the database as a sign-in does. Only fictional people
@@ -88,7 +88,7 @@ function partsOf(used: number, free = 20 * GB): Parts {
     buildCache,
     database: db,
     logs,
-    files: used - images - buildCache - db - logs,
+    files: used - db,
     free,
   };
 }
@@ -217,19 +217,15 @@ describe("disk budget", () => {
     }
   });
 
-  it("counts the images, the build cache, the database, the files and the logs, and says ok below the alert and alert from it", async () => {
-    expect(await measure(partsOf(2 * GB))).toBe("ok");
+  it("counts only database and stored files even during a build and alerts at the threshold", async () => {
+    expect(await measure({ ...partsOf(2 * GB), images: 6 * GB, buildCache: 9 * GB })).toBe("ok");
     const ok = await readDiskBudget(business, COMPANY, marco);
     expect(ok.status).toBe("ok");
     expect(ok.measurement?.usedBytes).toBe(2 * GB);
     const parts = ok.measurement;
-    expect(
-      (parts?.imagesBytes ?? 0) +
-        (parts?.buildCacheBytes ?? 0) +
-        (parts?.databaseBytes ?? 0) +
-        (parts?.filesBytes ?? 0) +
-        (parts?.logsBytes ?? 0),
-    ).toBe(2 * GB);
+    expect(parts?.imagesBytes).toBe(6 * GB);
+    expect(parts?.buildCacheBytes).toBe(9 * GB);
+    expect((parts?.databaseBytes ?? 0) + (parts?.filesBytes ?? 0)).toBe(2 * GB);
     expect(parts?.freeBytes).toBe(20 * GB);
 
     expect(await measure(partsOf(4 * GB - 1))).toBe("ok");
@@ -313,19 +309,18 @@ describe("disk budget", () => {
     expect((await readDiskBudget(business, COMPANY, marco)).status).toBe("beyond_reserve");
   });
 
-  it("holds the refusal once the cap is reached: a smaller measurement does not end it", async () => {
-    // Space freed on the server: the next measurement is well below the cap.
-    expect(await measure(partsOf(3 * GB))).toBe("full");
-    expect((await readDiskBudget(business, COMPANY, marco)).status).toBe("full");
-    const denied = await caught(() => createSite(business, COMPANY, marco, "Torino"));
-    expect((denied as ActionDeniedError).reason).toBe("disk");
-    const upload = await caught(() =>
-      withCompany(business, COMPANY, (client) => assertDiskAdmits(client, "upload")),
-    );
-    expect((upload as DiskCapReachedError).status).toBe("full");
-    // Sign-in goes on, as at the cap.
-    await withCompany(runtime, COMPANY, (client) => assertDiskAdmits(client, "sign_in"));
-    await signedIn(marco.id);
+  it("resumes records and uploads after a spike without raising the cap", async () => {
+    expect(await measure(partsOf(5 * GB))).toBe("full");
+    expect(await measure(partsOf(5 * GB - 1))).toBe("alert");
+    const recovered = await readDiskBudget(business, COMPANY, marco);
+    expect(recovered.capBytes).toBe(5 * GB);
+    expect(recovered.capChangedAt).toBeUndefined();
+    expect(
+      (await admin.query("select cap_reached_at from weft_meta.disk_budget")).rows[0]
+        .cap_reached_at,
+    ).toBeNull();
+    await createSite(business, COMPANY, marco, "Roma");
+    await withCompany(business, COMPANY, (client) => assertDiskAdmits(client, "upload"));
   });
 
   it("never raises the cap by itself: no measurement, however much the disk holds, changes it", async () => {
@@ -392,6 +387,11 @@ describe("disk budget", () => {
     const budget = await readDiskBudget(business, COMPANY, marco);
     expect(budget.status).toBe("alert");
     expect(budget.capChangedAt).toBeInstanceOf(Date);
+    expect(await measure(partsOf(8 * GB))).toBe("full");
+    expect(await measure(partsOf(3 * GB))).toBe("ok");
+    const recovered = await readDiskBudget(business, COMPANY, marco);
+    expect(recovered.capBytes).toBe(8 * GB);
+    expect(recovered.capChangedAt).toEqual(budget.capChangedAt);
     const torino = await createSite(business, COMPANY, marco, "Torino");
     expect((await readSites(business, COMPANY, marco)).map((s) => s.id)).toContain(torino);
     await withCompany(business, COMPANY, (client) => assertDiskAdmits(client, "upload"));
@@ -516,8 +516,19 @@ describe("disk budget on a database installed before it", () => {
       } finally {
         await pool.end();
       }
-      await migrate(owner, shipped);
+      const upgrade = shipped.findIndex((migration) => migration.name === "0051_disk_data");
+      await migrate(owner, shipped.slice(0, upgrade));
       const observer = await before.connect("admin");
+      await observer.query(
+        "select weft.record_disk_measurement(6000000000, 0, 100, 200, 0, 9000000000, 4000000000)",
+      );
+      await observer.query(
+        "select weft.record_disk_measurement(0, 0, 100, 200, 0, 9000000000, 4000000000)",
+      );
+      const status = "select weft.disk_status(b) as status from weft_meta.disk_budget b";
+      expect((await observer.query(status)).rows[0].status).toBe("full");
+      await migrate(owner, shipped);
+      expect((await observer.query(status)).rows[0].status).toBe("ok");
       const fields = await observer.query<{ operation: string; fields: string[] }>(
         `select g.operation, g.fields from weft.role_grants g join weft.roles r on r.id = g.role_id
           where r.company_id = $1 and r.ready_key = 'owner' and g.resource = 'company'

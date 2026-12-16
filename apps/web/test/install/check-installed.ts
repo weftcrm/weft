@@ -20,7 +20,7 @@
 //    files volume, refuses new records and uploads with a clear message,
 //    while reads and sign-in go on; filled beyond its reserved margin, it
 //    refuses sign-in too and still reads; no measurement raises the cap; the
-//    logs are bounded; with the space freed again, the refusal holds; once the
+//    logs are bounded; with the space freed again, writes resume; once the
 //    owner authorises a larger cap, growth and sign-in resume. Retention then
 //    deletes a removed file that once had a link, and it runs without mail;
 // 4. no container's log holds a value of weft.env's passwords and secrets,
@@ -376,17 +376,16 @@ async function main(): Promise<void> {
     }
     ok("the logs of every container are bounded to 3 files of 10 MB");
 
-    // Space freed: the next measurement is below the cap, and the refusal holds.
+    // The timer clears a temporary overrun without owner intervention.
     for (const file of fills.splice(0)) rmSync(file, { force: true });
-    check(measure() === 11, "the measurement after the space is freed still says full");
+    check([0, 10].includes(measure()), "the next sample clears the block");
     now = await budget(admin);
-    check(now.status === "full" && now.used < now.cap, "the refusal holds below the cap");
-    const held = await refusal(() => createSite(business, COMPANY, owner, "Torino"));
     check(
-      held instanceof ActionDeniedError && held.reason === "disk",
-      "a new record is still refused once the space is freed",
+      now.used < now.cap && now.cap === DISK_DEFAULTS.capBytes,
+      "the original cap still applies",
     );
-    ok("with the space freed the refusal holds: only an authorisation ends it");
+    await createSite(business, COMPANY, owner, "Roma");
+    await assertDiskAdmits(runtime, "upload");
 
     const larger = 8_000_000_000;
     check(
