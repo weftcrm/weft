@@ -417,15 +417,18 @@ install -d -m 700 "$BUILDX_DIR" "$BUILDKIT_OWNED"
   ) 9<"$WEFT_HOME"
 ) 8<"$BUILDX_DIR"
 
-# Generate the pair once, using the same library as work. No Docker log
-# or command argument contains either value. Keep the pair across upgrades.
+# Use built-in crypto so the installer works with older app images too.
+# Neither key appears in Docker logs or command arguments. Keep the pair
+# across upgrades. The uncompressed public point starts with byte 0x04.
 if ! grep -qE '^WEFT_VAPID_(PUBLIC|PRIVATE)_KEY=' "$ENV_FILE"; then
   pair="$(docker run --rm --network none --log-driver none --workdir /srv/weft/packages/core \
     --entrypoint node "$IMAGE" --input-type=module -e '
-      import {generateVAPIDKeys} from "web-push";
-      const keys = generateVAPIDKeys();
-      console.log("WEFT_VAPID_PUBLIC_KEY=" + keys.publicKey);
-      console.log("WEFT_VAPID_PRIVATE_KEY=" + keys.privateKey);
+      import {generateKeyPairSync} from "node:crypto";
+      const {privateKey} = generateKeyPairSync("ec", {namedCurve: "prime256v1"});
+      const {x, y, d} = privateKey.export({format: "jwk"});
+      const point = Buffer.concat([Buffer.of(4), Buffer.from(x, "base64url"), Buffer.from(y, "base64url")]);
+      console.log("WEFT_VAPID_PUBLIC_KEY=" + point.toString("base64url"));
+      console.log("WEFT_VAPID_PRIVATE_KEY=" + d);
     ')"
   printf '%s\n' "$pair" >>"$ENV_FILE"
   unset pair
