@@ -344,6 +344,9 @@ it("serializes competing redemption, refresh and revocation behind the team lock
 });
 
 it("limits concurrent registration by source, rolling hour and total clients, and releases stale slots", async () => {
+  // Keep the original registration across the sweep even in a filtered run.
+  const approved = await consent();
+  const live = await exchange(approved.form);
   const enroll = (source: Buffer) =>
     withCompany(
       f.runtime,
@@ -372,6 +375,9 @@ it("limits concurrent registration by source, rolling hour and total clients, an
   expect(await enroll(randomBytes(32))).toBeNull();
   await sweep();
   expect(await enroll(randomBytes(32))).toBeTruthy();
+  expect(await proof(live.access_token)).toBe(f.web.id);
+  expect((await revoke(live.refresh_token)).status).toBe(200);
+  expect(await state(approved.id)).toBe("revoked");
 });
 
 it("keeps the OAuth routines separate from browser proofs and CRM operations", async () => {
