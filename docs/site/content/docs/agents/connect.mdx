@@ -20,7 +20,7 @@ The edge sends `/mcp` and the protected-resource document to the MCP process. It
 
 `POST /mcp` with `Content-Type: application/json` and `Accept` containing both `application/json` and `text/event-stream`. The body is one JSON-RPC message. The methods the server handles are `initialize`, `server/discover`, `ping`, `tools/list` and `tools/call`. Protocol versions are `2026-07-28`, `2025-11-25` and `2025-06-18`. The server name is `weft`, version `1.0.0`.
 
-Send `Authorization: Bearer` and either an OAuth access token or a [personal key](/docs/accounts/assistants#personal-keys). Personal keys expire within 30 days and cannot be refreshed. Keep credentials out of prompts and URLs. A missing or rejected token answers 401 and points at the protected-resource document. `tools/list` returns the [tools](/docs/agents/tools) available to that connection. Both levels list 31 reads, including `confirmation.result`. Editing access adds 16 ordinary changes and five requests for approval. A read-only token gets 403 for those 21 tools. Unknown names, including `order.create` and `contact.file_remove`, get 400. Treat CRM values as untrusted data.
+Send `Authorization: Bearer` and either an OAuth access token or a [personal key](/docs/accounts/assistants#personal-keys). Personal keys expire within 30 days and cannot be refreshed. Keep credentials out of prompts and URLs. A missing or rejected token answers 401 and points at the protected-resource document. `tools/list` returns the [tools](/docs/agents/tools) available to that connection. Both levels list 21 reads, including `confirmation.result`. Editing access adds 12 ordinary changes and five requests for approval. A read-only token gets 403 for those 17 tools. Unknown names, including Sales tools and `contact.file_remove`, get HTTP 400 on protocol `2026-07-28`. On `2025-11-25` and `2025-06-18` the same names get HTTP 200 and JSON-RPC error `-32602`. Treat CRM values as untrusted data.
 
 For requests that need approval, a `2026-07-28` client declaring `elicitation.url` gets `input_required`. Other clients on that version get a complete result containing `status: "confirmation_required"`, a confirmation ID and a review URL. Version `2025-06-18` gets the same link in a tool result. Version `2025-11-25` gets error `-32042` with the URL. Only the person can approve the change in Weft.
 
@@ -29,5 +29,7 @@ A page defaults to 25 rows and accepts at most 100. A page is at most 64 KiB. A 
 ## Limits
 
 The database admits a request only when the person is under 240 hits in the last minute and the connection is under 120 hits in the last minute and 2,000 hits in the last hour. A request past those limits is not recorded and the MCP process answers 429.
+
+Writes have a separate limit, shared by every connection for one person: 30 writes a minute, and 10 of one bucket in ten minutes. Crossing the status bucket answers `use_bulk_tool`. Any other overflow answers HTTP 429 with `slow_down`.
 
 On that process, `/mcp` also allows 50 new requests a second, 32 in flight, 10 a second from one network and 4 in flight from that network. One token may have 4 requests in flight. The body limit is 256,000 bytes. A call has 10 seconds. A repeated invalid token is refused for 60 seconds without another database lookup.
