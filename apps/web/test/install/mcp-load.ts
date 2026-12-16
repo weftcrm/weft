@@ -28,6 +28,8 @@ export async function load(
     pages.postMessage(count);
     return (await reply)[0];
   }
+  const median = (values: number[]) =>
+    values.sort((a, b) => a - b)[Math.floor(values.length / 2)] ?? Infinity;
   const rounds = salesWrite ? 5 : 1;
   const samples = [];
   try {
@@ -35,8 +37,6 @@ export async function load(
   } finally {
     await pages.terminate();
   }
-  const median = (values: number[]) =>
-    values.sort((a, b) => a - b)[Math.floor(values.length / 2)] ?? Infinity;
   let failed = false;
   for (const [i, path] of paths.entries()) {
     const baseline = median(samples.map((s) => s.baseline[i] ?? Infinity));
