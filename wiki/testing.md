@@ -334,3 +334,23 @@ PG_MAJOR=19 DATABASE_URL=postgres://postgres@localhost:5432/weft_test pnpm --fil
 ```
 
 The fixture registers through `weft_runtime`. Only its administrator connection inserts the pending grant. The file checks bindings before activation, one revocation and one `assistant_reuse` bell when a still-valid code or a spent refresh token is reused with a matching proof, and no disconnect when an expired code is replayed or the proof does not match. It keeps one immutable grant through cookie expiry and removes stale pending connections. It checks client, resource and scope on spent tokens, that refresh is not use, that a narrower read token is refused at the writer, and that unknown and other-client revocations are ignored. It checks credential version, second-factor generation and enrolment on redemption, an end after 30 idle days or 90 days, one winner behind the team lock, and registration budgets of 10 from one source in a rolling hour, 60 in that hour and 300 clients, including release of a stale slot. `weft_runtime` can execute only `oauth_redeem`, `oauth_register`, `oauth_revoke` and `oauth_rotate`. The runtime, assistant and business logins cannot read `weft.oauth_grants`.
+
+## MCP reads
+
+[`protocol.test.ts`](../packages/mcp/test/protocol.test.ts) is a unit file. `pnpm test` runs it in **Lint, typecheck, unit tests, licences**, because that job runs `pnpm test` and the root `test` script includes every workspace package except the web filter's own script, then the rest. To run that file alone:
+
+```sh
+pnpm --filter @weft/mcp test
+```
+
+It expects `tools/list` to offer exactly the twenty core read tools at both protocol levels.
+
+[`admission.db.test.ts`](../packages/mcp/test/admission.db.test.ts) and [`reads.db.test.ts`](../packages/mcp/test/reads.db.test.ts) are in the database class, so `pnpm test:db` runs them on PostgreSQL 19 and 18. To run that package's database tests alone, with the same database settings as the database section above:
+
+```sh
+PG_MAJOR=19 DATABASE_URL=postgres://postgres@localhost:5432/weft_test pnpm --filter @weft/mcp test:db
+```
+
+Admission keeps capacity for a real read while two networks present unproven uploads. The read file runs every read as the delegated person, binds pagination to the connection, keeps notes inside the JSON page, and applies site and field masks, file visibility and role revocation.
+
+The Compose install check [`mcp.ts`](../apps/web/test/install/mcp.ts) runs from the install CI jobs (**Test server install** and **Test server install, over an earlier install**). It expects `assistants_enabled` false, the protected-resource document, and a 401 challenge on `POST /mcp` before any token is issued.

@@ -5,9 +5,9 @@ description: Database upgrade, access limits and an isolated operator check for 
 
 # Assistant credentials
 
-Assistants start disabled. The owner can configure access in **Settings → Company → Assistants**.
-The public assistant API remains closed even when the owner enables access.
-The edge returns HTTP 404 for assistant requests, authorization, discovery and confirmation paths.
+Assistants start disabled. A new installation keeps `assistants_enabled` false until an owner turns it on in **Settings → Assistants**.
+Enabling access does not add write tools to the MCP service. That service runs the twenty read tools in [Connect an assistant](/docs/agents/connect).
+The edge forwards `/mcp` and `/.well-known/oauth-protected-resource/mcp` to the MCP process, and forwards OAuth, the authorization-server document and `/confirm` to the app. Paths under `/mcp/` answer 404.
 
 ## Upgrade
 
@@ -41,9 +41,7 @@ The `retain` and `work` processes remove invalid credentials and record revocati
 
 Migration `0057_oauth` gives `weft_runtime` four operations for public clients. They cover
 registration, code exchange, refresh and revocation. An older app refuses these new grants.
-Migration `0058_consent` adds the browser flow. Registration, token exchange and revocation
-remain disconnected from the web server. The following rules describe
-the implementation tested against PostgreSQL.
+Migration `0058_consent` adds the browser flow. Migration `0059_assistant_reads` records admitted MCP requests per person and per connection. The app serves registration, token exchange, revocation and the authorization-server document. The following rules describe the implementation tested against PostgreSQL.
 
 - Clients register with `token_endpoint_auth_method=none` and use S256 proof keys. Weft
   issues no client secret and does not fetch client metadata documents. App names use Latin

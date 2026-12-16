@@ -273,12 +273,12 @@ process refuses those grants on its next database connection.
 
 For each upgrade from S35 through S47, stop the app, `work` and `retain`
 before running `pnpm db:provision` and then `pnpm db:migrate`. Provisioning creates `weft_assistant` when that login is missing. `pnpm db:migrate` applies pending migrations in order,
-from `0044_quote_money` through `0058_consent`. For S39 to S40, `0048_orders`
+from `0044_quote_money` through `0059_assistant_reads`. For S39 to S40, `0048_orders`
 grants three new functions to `weft_business`. Old processes refuse those
 grants on their next connection. Start the new processes after migration.
 Migration `0053_credentials` rewrites the audit, attempt and team effect tables
 under exclusive locks. Allow downtime and free disk. See
-[Assistant credentials](/docs/self-hosting/security).
+[Assistant credentials](/docs/self-hosting/security). Migration `0059_assistant_reads` is the per-person and per-connection quota for MCP reads. A hand-run install also starts `node src/main.ts` from `packages/mcp` with `WEFT_ASSISTANT_DATABASE_URL` (the `weft_assistant` login), `WEFT_COMPANY_ID`, `WEFT_BASE_URL` and `WEFT_EDGE_SECRET`. Assistants stay disabled until an owner turns them on.
 
 S35 ships Sales 0.2.0. A Sales that S34 installed keeps its 0.1.0 card after
 the migration, and Settings, Plugins says it was installed from another
