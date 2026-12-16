@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import fs from "node:fs";
 import type pg from "pg";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadShippedMigrations, MIGRATION_LOCK, type Migration, migrate } from "../../src/admin.ts";
 import { BUSINESS_ROLE, JOBS_ROLE, MIGRATOR_ROLE, RUNTIME_ROLE } from "../../src/index.ts";
 import { createTestDatabase, type TestDatabase } from "../../src/testing.ts";
@@ -57,6 +58,7 @@ const SHIPPED = [
   "0049_sales_bindings",
   "0050_acceptance",
   "0051_disk_data",
+  "0052_acceptance_version",
 ];
 
 const databases: TestDatabase[] = [];
@@ -116,6 +118,46 @@ describe("migration runner", () => {
         where n.nspname in ('weft', 'weft_meta')`,
     );
     expect(owners.rows).toEqual([{ owner: MIGRATOR_ROLE }]);
+  });
+
+  it("migrates a fresh source archive without .git or a version", async () => {
+    const database = await emptyDatabase();
+    const migrator = await database.connect(MIGRATOR_ROLE);
+    const shipped = await loadShippedMigrations();
+    const exists = fs.existsSync;
+    const files = vi
+      .spyOn(fs, "existsSync")
+      .mockImplementation((path) => (String(path).endsWith("/.git") ? false : exists(path)));
+    vi.stubEnv("WEFT_VERSION", undefined);
+    try {
+      expect((await migrate(migrator, shipped)).applied).toEqual(SHIPPED);
+      expect(files).toHaveBeenCalledWith(expect.stringMatching(/\.git$/));
+    } finally {
+      files.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("keeps a legacy approval without inventing a missing audit fact", async () => {
+    const database = await emptyDatabase();
+    const migrator = await database.connect(MIGRATOR_ROLE);
+    const admin = await database.connect("admin");
+    const shipped = await loadShippedMigrations();
+    await migrate(migrator, shipped, 51);
+    await admin.query(
+      "insert into weft.companies (name, acceptance) values ('Example', '11111111')",
+    );
+    const version = "c".repeat(40);
+    vi.stubEnv("WEFT_VERSION", version);
+    try {
+      await migrate(migrator, shipped);
+      const result = await admin.query(
+        "select acceptance, acceptance_approval from weft.companies",
+      );
+      expect(result.rows).toEqual([{ acceptance: "11111111", acceptance_approval: { version } }]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("is idempotent: a second run applies nothing and changes nothing", async () => {

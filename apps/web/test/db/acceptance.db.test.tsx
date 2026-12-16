@@ -414,6 +414,69 @@ describe("auth acceptance gate on the web", () => {
     expectHolds(await result.text(), "core.acceptance.changed@1");
   });
 
+  it("requires a fresh approval for a different commit and keeps both audit records", async () => {
+    as(cookies.marco);
+    vi.stubEnv("WEFT_SALES_ACCEPTANCE", "1");
+    const owner = await requirePerson(fakeRequest.headers);
+    const pool = businessPool();
+    if (!pool) throw new Error("Missing business pool");
+    const page = async () =>
+      renderToStaticMarkup(await AcceptancePage({ searchParams: Promise.resolve({}) }));
+    const first = "a".repeat(40);
+    const second = "b".repeat(40);
+    vi.stubEnv("WEFT_VERSION", first);
+    await acceptanceChecklist(pool, company, owner, "11111111");
+    vi.stubEnv("WEFT_BUILD_ID", "rebuilt");
+    expectHolds(await page(), "All eight steps approved.");
+    expect(await acceptanceChecklist(pool, company, owner)).toBe("11111111");
+
+    vi.stubEnv("WEFT_VERSION", second);
+    const html = await page();
+    expectHolds(html, "To redo");
+    expectHolds(html, first.slice(0, 10));
+    expectHolds(html, "Marco");
+    expectLacks(html, "checked=");
+    expectLacks(html, first);
+    await acceptanceChecklist(pool, company, owner, "10000000");
+    expectHolds(await page(), first.slice(0, 10));
+    expect(await acceptanceChecklist(pool, company, owner)).toBe("10000000");
+    await acceptanceChecklist(pool, company, owner, "11111111");
+    expectHolds(await page(), "All eight steps approved.");
+    expectLacks(await page(), "To redo");
+    const result = await admin.query(
+      `select c.body->'previous'->>2 as version from weft.audit_content c
+       join weft.audit_facts f on f.id=c.fact_id where f.action_id='core.acceptance.changed'
+       and c.body->'previous'->>1='11111111' and c.body->'previous'->>2 in ($1,$2)
+       order by f.occurred_at`,
+      [first, second],
+    );
+    expect(result.rows).toEqual([{ version: first }, { version: second }]);
+  });
+
+  it("shows unknown legacy approval history even without a running commit", async () => {
+    as(cookies.marco);
+    vi.stubEnv("WEFT_SALES_ACCEPTANCE", "1");
+    vi.stubEnv("WEFT_VERSION", undefined);
+    vi.stubEnv("PATH", "");
+    await admin.query(
+      `update weft.companies set acceptance_version='unknown',
+         acceptance_approval=jsonb_set(acceptance_approval,'{version}','"unknown"') where id=$1`,
+      [company],
+    );
+    const props = { searchParams: Promise.resolve({}) };
+    const html = renderToStaticMarkup(await AcceptancePage(props));
+    expectHolds(html, "To redo. Last approved version: unknown.");
+    expectHolds(html, "Marco");
+    expectHolds(html, "Saving is disabled.");
+    expectLacks(html, "checked=");
+    expectLacks(html, "Save checklist");
+    vi.stubEnv("WEFT_VERSION", "c".repeat(40));
+    fakeRequest.cookies.set("weft_locale", "it");
+    const restored = renderToStaticMarkup(await AcceptancePage(props));
+    expectHolds(restored, "Da rifare. Ultima versione approvata: sconosciuta.");
+    expectHolds(restored, "Salva verifiche");
+  });
+
   it("refuses an anonymous visitor and a restricted session on every page and route handler the rules do not open, and opens them all to a full session", async () => {
     vi.stubEnv("WEFT_SALES_ACCEPTANCE", "1");
     const { pages, handlers } = appRoutes();

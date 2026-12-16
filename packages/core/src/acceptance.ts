@@ -2,19 +2,39 @@
 import type pg from "pg";
 import type { PersonActor } from "./actions.ts";
 import { asViewer } from "./contacts.ts";
+import { weftVersion } from "./version.ts";
 
-/** Omit steps to read. A null result means the viewer is not the owner. */
-export function acceptanceChecklist(
+interface AcceptanceState {
+  steps: string;
+  version: string | null;
+  approval: { version: string; actor?: string; name?: string | null; at?: string } | null;
+}
+
+/** Omit steps to read. Reject a stale form before applying its checks to another version. */
+export function acceptanceState(
+  pool: pg.Pool,
+  company: string,
+  person: PersonActor,
+  steps?: string,
+  expectedVersion?: string,
+) {
+  const version = weftVersion();
+  if (!version && steps !== undefined) return Promise.resolve(null);
+  if (expectedVersion !== undefined && expectedVersion !== version) return Promise.resolve(null);
+  return asViewer(pool, company, person, async (client) => {
+    const { rows } = await client.query<{ state: AcceptanceState | null }>(
+      "select weft.acceptance_checklist($1, $2) as state",
+      [steps ?? null, version],
+    );
+    return rows[0]?.state ?? null;
+  });
+}
+
+export async function acceptanceChecklist(
   pool: pg.Pool,
   company: string,
   person: PersonActor,
   steps?: string,
 ) {
-  return asViewer(pool, company, person, async (client) => {
-    const { rows } = await client.query<{ steps: string | null }>(
-      "select weft.acceptance_checklist($1) as steps",
-      [steps ?? null],
-    );
-    return rows[0]?.steps ?? null;
-  });
+  return (await acceptanceState(pool, company, person, steps))?.steps ?? null;
 }

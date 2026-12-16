@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { acceptanceChecklist } from "@weft/core";
+import { acceptanceState } from "@weft/core";
 import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
-import { requestTranslator } from "../../../i18n/request";
+import { requestLocale, requestTranslator } from "../../../i18n/request";
 import { isOwner } from "../../../lib/auth";
 import { instanceCompanyId } from "../../../lib/company";
 import { businessPool } from "../../../lib/database";
@@ -20,7 +20,7 @@ export async function generateMetadata() {
   return { title: `${t("acceptance.title")} · Weft` };
 }
 
-async function checklist(value?: string) {
+async function checklist(value?: string, expectedVersion?: string) {
   if (!salesAcceptanceEnabled()) notFound();
   const request = await headers();
   await refuseRestricted(request);
@@ -28,14 +28,14 @@ async function checklist(value?: string) {
   const company = instanceCompanyId();
   const pool = businessPool();
   if (!company || !pool || !(await isOwner(person))) notFound();
-  const state = await acceptanceChecklist(pool, company, person, value);
+  const state = await acceptanceState(pool, company, person, value, expectedVersion);
   if (state === null) notFound();
   return state;
 }
 
-async function save(form: FormData) {
+async function save(version: string, form: FormData) {
   "use server";
-  await checklist(steps.map((step) => (form.has(String(step)) ? "1" : "0")).join(""));
+  await checklist(steps.map((step) => (form.has(String(step)) ? "1" : "0")).join(""), version);
   redirect("/settings/acceptance?saved=1");
 }
 
@@ -46,7 +46,10 @@ export default async function AcceptancePage({
 }) {
   const t = await requestTranslator();
   const state = await checklist();
-  const complete = state === "11111111";
+  const complete = state.steps === "11111111";
+  const { approval, version } = state;
+  const redo = approval && approval.version !== version;
+  const locale = await requestLocale();
   return (
     <Room
       variant="editor"
@@ -60,15 +63,39 @@ export default async function AcceptancePage({
       }
     >
       <section className="room__section">
-        <form className="form" action={save}>
-          <fieldset className="choices acceptance" key={state}>
+        <form className="form" action={version ? save.bind(null, version) : undefined}>
+          <p>
+            {version
+              ? t("acceptance.version", { version: version.slice(0, 10) })
+              : t("acceptance.unavailable")}
+          </p>
+          {redo && (
+            <p className="form__notice" role="status">
+              {t("acceptance.redo", {
+                version:
+                  approval.version === "unknown"
+                    ? t("acceptance.unknown")
+                    : approval.version.slice(0, 10),
+              })}
+              {approval.actor && approval.at && (
+                <>
+                  {" "}
+                  {t("acceptance.by", {
+                    person: approval.name ?? approval.actor,
+                    date: new Date(approval.at).toLocaleString(locale, { timeZone: "UTC" }),
+                  })}
+                </>
+              )}
+            </p>
+          )}
+          <fieldset className="choices acceptance" disabled={!version} key={version + state.steps}>
             <legend className="field__label">{t("acceptance.company")}</legend>
             {steps.map((step) => (
               <label className="choices__option" key={step}>
                 <input
                   type="checkbox"
                   name={String(step)}
-                  defaultChecked={state[step - 1] === "1"}
+                  defaultChecked={state.steps[step - 1] === "1"}
                 />
                 {t(`acceptance.step.${step}`)}
               </label>
@@ -79,7 +106,7 @@ export default async function AcceptancePage({
               {t(complete ? "acceptance.approved" : "acceptance.saved")}
             </p>
           ) : null}
-          <Submit label={t("acceptance.save")} primary />
+          {version && <Submit label={t("acceptance.save")} primary />}
         </form>
       </section>
     </Room>

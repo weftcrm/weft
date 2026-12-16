@@ -50,7 +50,7 @@ export const QUOTE_JOBS_GRANTS: readonly string[] = [
 export const QUOTE_GRANTS: readonly string[] = [
   "function weft.sales_available(cap text): EXECUTE",
   "function weft.sales_bind(p_plugin text, cap text, p_failed boolean): EXECUTE",
-  "function weft.acceptance_checklist(p_steps text): EXECUTE",
+  "function weft.acceptance_checklist(p_steps text, p_version text): EXECUTE",
   "function weft.sales_options(): EXECUTE",
   "function weft.sales_resolve(consumer text, cap text): EXECUTE",
   "function weft.orders_for(): EXECUTE",

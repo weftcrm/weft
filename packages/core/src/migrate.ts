@@ -14,6 +14,7 @@ import { createHash } from "node:crypto";
 import type pg from "pg";
 import { OFFICIAL_RELEASE } from "./plugin-integrity/release.ts";
 import { MIGRATOR_ROLE, withAdvisoryLock } from "./roles.ts";
+import { weftVersion } from "./version.ts";
 
 export interface Migration {
   /** 1, 2, 3...: the order in which migrations run. */
@@ -103,6 +104,12 @@ export async function migrate(
     for (const migration of migrations.slice(recorded.rows.length, through)) {
       await client.query("begin");
       try {
+        if (migration.name === "0052_acceptance_version") {
+          // Source archives may have no commit metadata.
+          const version = weftVersion();
+          if (version)
+            await client.query("select set_config('weft.source_version', $1, true)", [version]);
+        }
         await client.query(migration.sql);
         await client.query(
           "insert into weft_meta.schema_migrations (version, name, checksum) values ($1, $2, $3)",

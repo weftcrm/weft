@@ -21,3 +21,11 @@ Use separate browser profiles for Marco, Giulia and Luca. Bottega Esempio and ev
 8. As Marco, disable [Sales](/docs/team/plugins). Read the quote and download its saved PDF. Open the order and print its view. Enable Sales again and check that editing is available.
 
 Tick each step you have verified and choose **Save checklist**. You can save partial progress. Saving all eight checks records approval. Clear a check and save again to reopen the review. The audit records the owner and the previous and new selections for each change. Automated tests use their own installation and cannot approve the test server.
+
+## After an update
+
+Approval applies to the running Weft source commit. Restarting, rebuilding or reinstalling the same commit keeps the checklist approved. A different commit shows **To redo** (**Da rifare**) with the last approved version, who approved it and when. Verify all eight steps again. You can save partial progress without losing the previous approval. Saving all eight checks approves the new version.
+
+The page shows the first ten characters of the commit SHA. Weft compares the full SHA and records it alongside the previous and new selections in the audit log. The installer stores the checkout’s commit in the image as `WEFT_VERSION`. When installing from an archive, pass the full source commit as `WEFT_VERSION` to the installer. In development, Weft falls back to Git HEAD.
+
+Migration `0052_acceptance_version` assigns existing approvals to the commit running when it is applied. If the commit is unavailable, the migration keeps the approval as **unknown** and the checklist shows **To redo**. The original approver and date appear when the audit record is still available. You can read the checklist while the running version is unknown, but saving requires a known commit.

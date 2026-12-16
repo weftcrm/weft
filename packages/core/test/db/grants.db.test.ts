@@ -16,12 +16,13 @@
 // Esempio" appear.
 import { createHash, randomUUID } from "node:crypto";
 import pg from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { migrate } from "../../src/admin.ts";
 import {
   ActionDeniedError,
   ActionFailedError,
   acceptanceChecklist,
+  acceptanceState,
   authorize,
   BUSINESS_ROLE,
   createOwner,
@@ -1527,3 +1528,53 @@ it("keeps the acceptance checklist owner-only and audits changed steps once", as
     Array(3).fill({ actor_name: marco.id, target_id: COMPANY, outcome: "succeeded" }),
   );
 });
+
+it.each([true, false])(
+  "retains the original approval with a known source commit: %s",
+  async (known) => {
+    const legacy = await createTestDatabase({ migrate: false });
+    try {
+      const owner = await legacy.connect(MIGRATOR_ROLE);
+      const shipped = await loadShippedMigrations();
+      await migrate(owner, shipped, 51);
+      const runtime = legacy.pool(RUNTIME_ROLE);
+      const business = legacy.pool(BUSINESS_ROLE);
+      await withCompany(runtime, COMPANY, (client) =>
+        client.query("insert into weft.companies (id, name) values ($1, 'Example')", [COMPANY]),
+      );
+      const code = await issueInstallCode(runtime, COMPANY);
+      const id = await createOwner(
+        runtime,
+        COMPANY,
+        { code, name: "Owner", email: "owner@example.test" },
+        fixtureHash,
+      );
+      const session = await openFullSession(legacy, id);
+      await withCompany(business, COMPANY, async (client) => {
+        await client.query("select weft.prove_session($1)", [session]);
+        await client.query("select weft.acceptance_checklist('11111111')");
+      });
+      const admin = await legacy.connect("admin");
+      const { rows } = await admin.query(
+        "select occurred_at from weft.audit_facts where action_id='core.acceptance.changed'",
+      );
+      const commit = "a".repeat(40);
+      vi.stubEnv("WEFT_VERSION", known ? commit : undefined);
+      if (!known) vi.stubEnv("PATH", ""); // Git unavailable even with a checkout.
+      await migrate(owner, shipped);
+      const person = { kind: "user", id, session } as const;
+      const state = await acceptanceState(business, COMPANY, person);
+      expect(state).toMatchObject({
+        steps: known ? "11111111" : "00000000",
+        approval: { version: known ? commit : "unknown", actor: id },
+      });
+      expect(new Date(state?.approval?.at ?? "")).toEqual(rows[0].occurred_at);
+      vi.stubEnv("WEFT_VERSION", "b".repeat(40));
+      expect(await acceptanceState(business, COMPANY, person, "11111111", commit)).toBeNull();
+      expect(await acceptanceChecklist(business, COMPANY, person)).toBe("00000000");
+    } finally {
+      vi.unstubAllEnvs();
+      await legacy.drop();
+    }
+  },
+);
