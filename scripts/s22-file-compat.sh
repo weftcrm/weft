@@ -163,7 +163,7 @@ const ownerId = await createOwner(runtime, company, {
 const adminUrl = new URL(process.env.WEFT_DATABASE_URL);
 adminUrl.username = "postgres";
 const ownerSession = await openFullSession({ adminUrl: adminUrl.href }, ownerId);
-const owner = { kind: "user", id: ownerId, session: ownerSession };
+const owner = { kind: "user", id: ownerId, credential: { kind: "web", session: ownerSession } };
 const siteId = await createSite(business, company, owner, "Rollout site");
 const seller = await createPerson(business, company, owner, {
   name: "Seller", email: "seller-rollout@example.test",
