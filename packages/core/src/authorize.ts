@@ -26,7 +26,9 @@
 // the same state the effect changes. The database applies the same rules to
 // its own registry of actions before the handler runs (weft.admit_action()) and
 // again before it writes a fact (weft.record_action(), migration 0004).
+
 import { type ActionInfo, type Actor, parseActionRef, type Target } from "./actions.ts";
+import { type Credential, hasCredential } from "./credentials.ts";
 
 export interface AuthorizationContext {
   /** The company of the call. */
@@ -82,13 +84,12 @@ function actorAllowed(info: ActionInfo, actor: unknown): boolean {
   const { kind, name, id } = actor as { kind?: unknown; name?: unknown; id?: unknown };
   if (kind === "system") return typeof name === "string" && info.allow.system.includes(name);
   if (kind === "user") {
-    const { session } = actor as { session?: unknown };
+    const { credential } = actor as { credential?: Credential };
     return (
       info.allow.grant !== undefined &&
       typeof id === "string" &&
       UUID.test(id) &&
-      typeof session === "string" &&
-      session !== ""
+      hasCredential(credential)
     );
   }
   return false;

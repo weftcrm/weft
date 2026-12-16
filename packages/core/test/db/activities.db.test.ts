@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+
 import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, beforeAll, expect, it } from "vitest";
@@ -17,7 +18,6 @@ import {
   JOBS_ROLE,
   MIGRATOR_ROLE,
   mergeContacts,
-  type PersonActor,
   RUNTIME_ROLE,
   readAgenda,
   readContactActivities,
@@ -30,6 +30,7 @@ import {
   unmergeContacts,
   withCompany,
 } from "../../src/index.ts";
+import type { WebActor } from "../../src/testing.ts";
 import { createTestDatabase, openFullSession, type TestDatabase } from "../../src/testing.ts";
 
 const company = randomUUID();
@@ -38,17 +39,21 @@ let database: TestDatabase;
 let runtime: pg.Pool;
 let business: pg.Pool;
 let admin: pg.Client;
-let owner: PersonActor;
-let giulia: PersonActor;
-let luca: PersonActor;
+let owner: WebActor;
+let giulia: WebActor;
+let luca: WebActor;
 let milano: string;
 let torino: string;
 let anna: string;
 let paolo: string;
 let salesRole: string;
 
-async function actor(id: string): Promise<PersonActor> {
-  return { kind: "user", id, session: await openFullSession(database, id) };
+async function actor(id: string): Promise<WebActor> {
+  return {
+    kind: "user",
+    id,
+    credential: { kind: "web" as const, session: await openFullSession(database, id) },
+  };
 }
 
 beforeAll(async () => {
@@ -78,7 +83,7 @@ beforeAll(async () => {
   );
   if (sales === undefined) throw new Error("the sales role is missing");
   salesRole = sales.id;
-  async function salesperson(name: string, siteId: string): Promise<PersonActor> {
+  async function salesperson(name: string, siteId: string): Promise<WebActor> {
     const id = await createPerson(
       business,
       company,
@@ -116,9 +121,9 @@ const DAY = "2030-05-08";
 const LOCAL = `${DAY}T10:00`;
 const call = { kind: "call", title: "Richiamare Anna", localTime: LOCAL, assignee: null } as const;
 
-const activities = (viewer: PersonActor, contact: string) =>
+const activities = (viewer: WebActor, contact: string) =>
   readContactActivities(business, company, viewer, contact);
-const agenda = (viewer: PersonActor, day = DAY) => readAgenda(business, company, viewer, day);
+const agenda = (viewer: WebActor, day = DAY) => readAgenda(business, company, viewer, day);
 
 it("hides activities and assigned tasks from a reader at the other site", async () => {
   await addContactActivity(business, company, giulia, anna, call);
@@ -194,7 +199,9 @@ it("refuses a hidden or missing contact and a missing assignee through the actio
     }),
   ).rejects.toMatchObject({ reason: "database" });
   const revoked = await actor(giulia.id);
-  await admin.query("delete from weft_auth.sessions where token = $1", [revoked.session]);
+  await admin.query("delete from weft_auth.sessions where token = $1", [
+    revoked.credential.session,
+  ]);
   await expect(addContactActivity(business, company, revoked, anna, call)).rejects.toBeInstanceOf(
     ActionDeniedError,
   );
@@ -352,7 +359,9 @@ it("denies an activity when the session is revoked while its write waits", async
         return result.rows[0]?.waiting;
       })
       .toBe(true);
-    await admin.query("delete from weft_auth.sessions where token = $1", [session.session]);
+    await admin.query("delete from weft_auth.sessions where token = $1", [
+      session.credential.session,
+    ]);
   } finally {
     await blocker.query("rollback");
     await blocker.end();
@@ -429,7 +438,7 @@ it("skips exact relation grant checks for 20000 hidden prefix matches", async ()
     await withCompany(adminPool, company, async (client) => {
       await client.query("set local track_functions = 'all'");
       await client.query("set local role weft_business");
-      await client.query("select weft.prove_session($1)", [luca.session]);
+      await client.query("select weft.prove_session($1)", [luca.credential.session]);
       const result = await client.query<{ view: unknown }>(
         "select weft.contact_relations_for($1, 'Pando', null) as view",
         [paolo],
@@ -528,7 +537,7 @@ it("bounds exact grant checks for 20000 hidden agenda and contact rows", async (
     await withCompany(pool, company, async (client) => {
       await client.query("set local track_functions = 'all'");
       await client.query("set local role weft_business");
-      await client.query("select weft.prove_session($1)", [luca.session]);
+      await client.query("select weft.prove_session($1)", [luca.credential.session]);
       const start = performance.now();
       const scheduled = await client.query<{ view: { rows: unknown[] } }>(
         "select weft.agenda_for($1, null) as view",

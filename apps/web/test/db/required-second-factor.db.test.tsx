@@ -422,7 +422,11 @@ describe("required second factor on the web", () => {
       "select token from weft_auth.sessions where user_id = $1",
       [ids.luca],
     );
-    const lucaActor = { kind: "user" as const, id: ids.luca, session: live.rows[0]?.token ?? "" };
+    const lucaActor = {
+      kind: "user" as const,
+      id: ids.luca,
+      credential: { kind: "web" as const, session: live.rows[0]?.token ?? "" },
+    };
     expect((await readTeamFor(lucaActor)) !== undefined, "the team, before").toBe(true);
     as(cookies.marco);
     await expectEnds(deactivateAction(form({ person: ids.luca })), {

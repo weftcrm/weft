@@ -19,6 +19,7 @@
   "acceptance.save": "Save checklist",
   "acceptance.saved": "Progress saved.",
   "acceptance.approved": "All eight steps approved.",
+  "actor.assistant": "Assistant of {person} (declared name: {app})",
   "history.heading": "Record history",
   "history.empty": "No history entries.",
   "history.more": "Older entries",

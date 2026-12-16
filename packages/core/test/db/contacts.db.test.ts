@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+
 // Contacts against a real database (slice S14): the tables under forced
 // row-level security and out of reach of every role of the app, the list and
 // the page of a contact as each ready role sees them on the fixture (scope
@@ -39,7 +40,6 @@ import {
   type NewContact,
   normalizeContactEmail,
   noteBody,
-  type PersonActor,
   performAction,
   RUNTIME_ROLE,
   readContact,
@@ -52,6 +52,7 @@ import {
   setPersonSites,
   withCompany,
 } from "../../src/index.ts";
+import type { WebActor } from "../../src/testing.ts";
 import { createTestDatabase, openFullSession, type TestDatabase } from "../../src/testing.ts";
 
 let database: TestDatabase;
@@ -67,7 +68,7 @@ const roles: Record<string, string> = {};
 /** The people of the fixture, each with a full session of their own. */
 const people: Record<
   "marco" | "giulia" | "luca" | "sara" | "bruno" | "carla" | "dario" | "nessuno",
-  PersonActor
+  WebActor
 > = {} as never;
 const contacts: Record<"anna" | "paolo" | "falegnameria" | "mobili", string> = {
   anna: "",
@@ -81,8 +82,12 @@ function errorCode(error: unknown): string | undefined {
 }
 
 /** Person `id` with a full session of their own. */
-async function signedIn(id: string): Promise<PersonActor> {
-  return { kind: "user", id, session: await openFullSession(database, id) };
+async function signedIn(id: string): Promise<WebActor> {
+  return {
+    kind: "user",
+    id,
+    credential: { kind: "web" as const, session: await openFullSession(database, id) },
+  };
 }
 
 /** Hashing is not under test: a fixed stand-in hash. */
@@ -94,7 +99,7 @@ async function newPerson(
   email: string,
   readyRoles: string[],
   siteIds: string[],
-): Promise<PersonActor> {
+): Promise<WebActor> {
   const id = await createPerson(business, COMPANY, people.marco, { name, email }, fixtureHash);
   if (readyRoles.length > 0) {
     await setPersonRoles(
@@ -119,12 +124,9 @@ async function asMigrator<Row extends pg.QueryResultRow>(
 }
 
 /** Runs `work` as the business role, in a transaction of the company that proved `who`. */
-async function provedAs<T>(
-  who: PersonActor,
-  work: (client: pg.PoolClient) => Promise<T>,
-): Promise<T> {
+async function provedAs<T>(who: WebActor, work: (client: pg.PoolClient) => Promise<T>): Promise<T> {
   return withCompany(business, COMPANY, async (client) => {
-    await client.query("select weft.prove_session($1)", [who.session]);
+    await client.query("select weft.prove_session($1)", [who.credential.session]);
     return work(client);
   });
 }
@@ -149,7 +151,7 @@ async function factsOf(action: string, target: string): Promise<Fact[]> {
 }
 
 /** How many facts name `who` as their actor, read by the admin. */
-async function factCount(who: PersonActor): Promise<number> {
+async function factCount(who: WebActor): Promise<number> {
   const result = await admin.query<{ n: number }>(
     "select count(*)::integer as n from weft.audit_facts where actor_name = $1",
     [who.id],
@@ -166,7 +168,7 @@ async function contactNames(): Promise<string[]> {
 }
 
 /** The names `viewer` sees in the list, in its order. */
-async function namesFor(viewer: PersonActor, filters = {}): Promise<(string | null)[]> {
+async function namesFor(viewer: WebActor, filters = {}): Promise<(string | null)[]> {
   return (await readContacts(business, COMPANY, viewer, filters)).map((row) => row.name);
 }
 
@@ -182,7 +184,7 @@ function causeCode(error: unknown): string | undefined {
  * decides.
  */
 function createThroughRegistry(
-  who: PersonActor,
+  who: WebActor,
   contact: NewContact,
   target?: string,
   seed: string = randomUUID(),

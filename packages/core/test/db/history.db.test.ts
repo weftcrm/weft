@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+
 import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, beforeAll, expect, it } from "vitest";
@@ -21,7 +22,6 @@ import {
   markContactCustomer,
   mergeContacts,
   moveContactStatus,
-  type PersonActor,
   RUNTIME_ROLE,
   readContact,
   readContactActivities,
@@ -39,6 +39,7 @@ import {
   undoHistory,
   withCompany,
 } from "../../src/index.ts";
+import type { WebActor } from "../../src/testing.ts";
 import { createTestDatabase, openFullSession, type TestDatabase } from "../../src/testing.ts";
 
 const company = randomUUID();
@@ -47,17 +48,21 @@ let database: TestDatabase;
 let runtime: pg.Pool;
 let business: pg.Pool;
 let admin: pg.Client;
-let owner: PersonActor;
-let giulia: PersonActor;
-let luca: PersonActor;
+let owner: WebActor;
+let giulia: WebActor;
+let luca: WebActor;
 let milano: string;
 let torino: string;
 let anna: string;
 let paolo: string;
 let salesRole: string;
 
-async function actor(id: string): Promise<PersonActor> {
-  return { kind: "user", id, session: await openFullSession(database, id) };
+async function actor(id: string): Promise<WebActor> {
+  return {
+    kind: "user",
+    id,
+    credential: { kind: "web" as const, session: await openFullSession(database, id) },
+  };
 }
 
 beforeAll(async () => {
@@ -87,7 +92,7 @@ beforeAll(async () => {
   );
   if (sales === undefined) throw new Error("the sales role is missing");
   salesRole = sales.id;
-  async function salesperson(name: string, siteId: string): Promise<PersonActor> {
+  async function salesperson(name: string, siteId: string): Promise<WebActor> {
     const id = await createPerson(
       business,
       company,
@@ -122,7 +127,7 @@ afterAll(async () => {
   await database?.drop();
 });
 
-const history = (viewer: PersonActor, contact: string, after?: string) =>
+const history = (viewer: WebActor, contact: string, after?: string) =>
   readRecordHistory(business, company, viewer, "contact", contact, after);
 
 async function fact(contact: string, action: string, viewer = owner, kind = "contact" as const) {
@@ -132,7 +137,7 @@ async function fact(contact: string, action: string, viewer = owner, kind = "con
   return event;
 }
 
-const undoContact = (viewer: PersonActor, contact: string, id: string) =>
+const undoContact = (viewer: WebActor, contact: string, id: string) =>
   undoHistory(business, company, viewer, "contact", contact, id);
 
 it("undoes Giulia's phone change, rejects stale input and masks the record across sites", async () => {
@@ -320,7 +325,7 @@ it("runs merge, unmerge and task inverses through record history", async () => {
 });
 
 it("audits an owner actor search with a written reason and returns fact metadata only", async () => {
-  const search = (viewer: PersonActor, reason: string) =>
+  const search = (viewer: WebActor, reason: string) =>
     searchAuditActor(business, company, viewer, giulia.id, reason);
   await expect(search(luca, "Verifica")).rejects.toBeInstanceOf(ActionDeniedError);
   await expect(search(owner, " \t\n ")).rejects.toEqual(new HistoryInputError("reason"));
@@ -534,6 +539,9 @@ it("clears expired attempts and their effect metadata while preserving live and 
       attempt: "reconciled",
       effect: {
         actor_kind: "user",
+        credential: "web",
+        connection: null,
+        confirmation: null,
         actor_name: giulia.id,
         via: "web",
         action_id: "core.contact.phone_changed",
@@ -557,6 +565,9 @@ it("clears expired attempts and their effect metadata while preserving live and 
       attempt: null,
       effect: {
         actor_kind: null,
+        credential: null,
+        connection: null,
+        confirmation: null,
         actor_name: null,
         via: null,
         action_id: null,
@@ -647,7 +658,9 @@ it("refuses an inverse when the session is revoked while the action waits for th
         return current.rows[0]?.waiting;
       })
       .toBe(true);
-    await admin.query("delete from weft_auth.sessions where token = $1", [session.session]);
+    await admin.query("delete from weft_auth.sessions where token = $1", [
+      session.credential.session,
+    ]);
   } finally {
     await blocker.query("rollback");
     await blocker.end();

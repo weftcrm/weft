@@ -46,7 +46,11 @@ let owner: PersonActor;
 let sales: PersonActor;
 
 async function actor(personId: string): Promise<PersonActor> {
-  return { kind: "user", id: personId, session: await openFullSession(db, personId) };
+  return {
+    kind: "user",
+    id: personId,
+    credential: { kind: "web" as const, session: await openFullSession(db, personId) },
+  };
 }
 
 beforeAll(async () => {

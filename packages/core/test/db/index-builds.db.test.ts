@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+
 import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterEach, beforeEach, expect, it } from "vitest";
@@ -15,7 +16,6 @@ import {
   JOBS_ROLE,
   MIGRATOR_ROLE,
   mergeContacts,
-  type PersonActor,
   publishContactFields,
   RUNTIME_ROLE,
   readContactCustomFields,
@@ -33,6 +33,7 @@ import {
 } from "../../src/index.ts";
 import { contactIndexName, copyContactIndexSnapshot } from "../../src/index-build-worker.ts";
 import { sessionGrants } from "../../src/session.ts";
+import type { WebActor } from "../../src/testing.ts";
 import { createTestDatabase, openFullSession, type TestDatabase } from "../../src/testing.ts";
 
 const company = randomUUID();
@@ -51,9 +52,9 @@ let business: pg.Pool;
 let jobs: pg.Pool;
 let indexer: pg.Pool;
 let admin: pg.Client;
-let owner: PersonActor;
-let sales: PersonActor;
-let manager: PersonActor;
+let owner: WebActor;
+let sales: WebActor;
+let manager: WebActor;
 let visible: string;
 let hidden: string;
 let west: string;
@@ -80,10 +81,10 @@ beforeEach(async () => {
   jobs = createPool(db.urlFor(JOBS_ROLE), { role: JOBS_ROLE });
   const runtime = createPool(db.urlFor(RUNTIME_ROLE), { role: RUNTIME_ROLE });
   const hash = async () => "hash-of-fixture-password";
-  const actor = async (id: string): Promise<PersonActor> => ({
+  const actor = async (id: string): Promise<WebActor> => ({
     kind: "user",
     id,
-    session: await openFullSession(db, id),
+    credential: { kind: "web" as const, session: await openFullSession(db, id) },
   });
   try {
     await withCompany(runtime, company, (c) =>
@@ -227,7 +228,7 @@ it("builds a searchable index over S21 values without changing existing role gra
   await migrateS22();
   expect(await sessionGrants(oldBusiness)).toEqual(originalGrants);
   const list = await withCompany(business, company, async (client) => {
-    await client.query("select weft.prove_session($1)", [sales.session]);
+    await client.query("select weft.prove_session($1)", [sales.credential.session]);
     return client.query(
       "select id,name from weft.contacts_for(null,null,null,null,null,null,null,null,25)",
     );

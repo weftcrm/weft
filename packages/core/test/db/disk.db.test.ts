@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+
 // The disk budget against a real database (slice S13, migration 0014). The
 // server's measurement is written as the server writes it, by the admin
 // (weft.record_disk_measurement(), which none of the app's roles may call); the parts
@@ -30,7 +31,6 @@ import {
   loadFixture,
   MIGRATOR_ROLE,
   managesDiskCap,
-  type PersonActor,
   RUNTIME_ROLE,
   readDiskBudget,
   readInstallation,
@@ -39,6 +39,7 @@ import {
   withCompany,
 } from "../../src/index.ts";
 import { loadShippedMigrations } from "../../src/migration-files.ts";
+import type { WebActor } from "../../src/testing.ts";
 import { createTestDatabase, openFullSession, type TestDatabase } from "../../src/testing.ts";
 
 let database: TestDatabase;
@@ -48,8 +49,8 @@ let jobs: pg.Pool;
 let admin: pg.Client;
 
 const COMPANY = randomUUID();
-let marco: PersonActor;
-let giulia: PersonActor;
+let marco: WebActor;
+let giulia: WebActor;
 let luca: string;
 
 const GB = 1_000_000_000;
@@ -59,8 +60,12 @@ function errorCode(error: unknown): string | undefined {
 }
 
 /** Person `id` with a full session of their own. */
-async function signedIn(id: string): Promise<PersonActor> {
-  return { kind: "user", id, session: await openFullSession(database, id) };
+async function signedIn(id: string): Promise<WebActor> {
+  return {
+    kind: "user",
+    id,
+    credential: { kind: "web" as const, session: await openFullSession(database, id) },
+  };
 }
 
 /** Hashing is not under test: a fixed stand-in hash. */
@@ -258,7 +263,7 @@ describe("disk budget", () => {
     // The database refuses it on any path: an attempt opened directly is refused too.
     const direct = await caught(() =>
       withCompany(business, COMPANY, async (client) => {
-        await client.query("select weft.prove_session($1)", [marco.session]);
+        await client.query("select weft.prove_session($1)", [marco.credential.session]);
         await client.query(
           "select weft.open_person_attempt($1, 'web', 'core.site.created', 1, 'site', $2, 'disk-test', 60)",
           [randomUUID(), randomUUID()],
@@ -468,10 +473,10 @@ describe("disk budget of a managed server", () => {
         { code, name: "Marco", email: "marco@bottega-esempio.example" },
         fixtureHash,
       );
-      const actor: PersonActor = {
+      const actor: WebActor = {
         kind: "user",
         id: owner,
-        session: await openFullSession(managed, owner),
+        credential: { kind: "web" as const, session: await openFullSession(managed, owner) },
       };
       expect((await readDiskBudget(owners, company, actor)).status).toBe("stale");
       const site = await caught(() => createSite(owners, company, actor, "Milano"));
@@ -521,10 +526,10 @@ describe("disk budget on a database installed before it", () => {
         { code, name: "Owner", email: "owner@example.test" },
         fixtureHash,
       );
-      const actor: PersonActor = {
+      const actor: WebActor = {
         kind: "user",
         id: owner,
-        session: await openFullSession(before, owner),
+        credential: { kind: "web" as const, session: await openFullSession(before, owner) },
       };
       await observer.query(
         "select weft.record_disk_measurement(0, 0, 100, 200, 0, 20000000000, 4000000000)",

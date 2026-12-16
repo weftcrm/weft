@@ -87,7 +87,11 @@ const runtimes = new Map<string, pg.Pool>();
 const shops: { pools: pg.Pool[]; database: TestDatabase; admin: pg.Client }[] = [];
 
 async function person(id: string, on: TestDatabase = database): Promise<PersonActor> {
-  return { kind: "user", id, session: await openFullSession(on, id) };
+  return {
+    kind: "user",
+    id,
+    credential: { kind: "web" as const, session: await openFullSession(on, id) },
+  };
 }
 
 async function pdf(
@@ -509,7 +513,11 @@ it("a revoked session downloads nothing, the same as a missing file", async () =
       where token = $1`,
     [second],
   );
-  const stale: PersonActor = { kind: "user", id: giulia.id, session: second };
+  const stale: PersonActor = {
+    kind: "user",
+    id: giulia.id,
+    credential: { kind: "web" as const, session: second },
+  };
   expect(
     await openContactFileDownload(business, company, stale, anna, fileId, issued.token, root),
   ).toBeUndefined();

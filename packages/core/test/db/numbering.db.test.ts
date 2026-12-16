@@ -80,7 +80,11 @@ let paolo: PersonActor;
 let barrier: MockInstance<typeof gate.targetBarrierStatus>;
 
 async function actor(id: string): Promise<PersonActor> {
-  return { kind: "user", id, session: await openFullSession(database, id) };
+  return {
+    kind: "user",
+    id,
+    credential: { kind: "web" as const, session: await openFullSession(database, id) },
+  };
 }
 
 async function member(

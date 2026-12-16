@@ -11,7 +11,11 @@ import {
 
 const target: PluginContextTarget = {
   companyId: "11111111-1111-4111-8111-111111111111",
-  actor: { kind: "user", id: "22222222-2222-4222-8222-222222222222", session: "" },
+  actor: {
+    kind: "user",
+    id: "22222222-2222-4222-8222-222222222222",
+    credential: { kind: "web" as const, session: "" },
+  },
   operation: "core.contact.read@1",
   pluginId: "com.example.saluti",
   targetId: "33333333-3333-4333-8333-333333333333",

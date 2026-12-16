@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+
 // Required second factor and deactivation against a real database (slice S11).
 //
 // Whether a session is a full one is decided by the database, from the session,
@@ -35,7 +36,6 @@ import {
   PERSON_DEACTIVATED_REF,
   PERSON_REACTIVATED_REF,
   PERSON_SECOND_FACTOR_RESET_REF,
-  type PersonActor,
   passwordResetJobs,
   ROLE_SECOND_FACTOR_SET_REF,
   RUNTIME_ROLE,
@@ -63,6 +63,7 @@ import {
   withCompany,
 } from "../../src/index.ts";
 import { loadShippedMigrations } from "../../src/migration-files.ts";
+import type { WebActor } from "../../src/testing.ts";
 import {
   createTestDatabase,
   openFullSession,
@@ -79,7 +80,7 @@ let migrator: pg.Pool;
 let admin: pg.Client;
 
 const COMPANY = randomUUID();
-let marco: PersonActor;
+let marco: WebActor;
 const roles: Record<string, string> = {};
 
 function errorCode(error: unknown): string | undefined {
@@ -118,25 +119,33 @@ function emailOf(id: string): string {
 }
 
 /** `id` with a session a password opened: full or restricted, as the database says. */
-async function withPassword(id: string): Promise<PersonActor> {
-  return { kind: "user", id, session: await openPasswordSession(database, id) };
+async function withPassword(id: string): Promise<WebActor> {
+  return {
+    kind: "user",
+    id,
+    credential: { kind: "web" as const, session: await openPasswordSession(database, id) },
+  };
 }
 
 /** `id`, enrolled, with a session that passed the second factor. */
-async function withSecondFactor(id: string): Promise<PersonActor> {
-  return { kind: "user", id, session: await openFullSession(database, id) };
+async function withSecondFactor(id: string): Promise<WebActor> {
+  return {
+    kind: "user",
+    id,
+    credential: { kind: "web" as const, session: await openFullSession(database, id) },
+  };
 }
 
 /** What `who`'s session is now, as the app asks it on every request. */
-function standing(who: PersonActor): Promise<Standing | null> {
-  return sessionStanding(runtime, COMPANY, who.session);
+function standing(who: WebActor): Promise<Standing | null> {
+  return sessionStanding(runtime, COMPANY, who.credential.session);
 }
 
 /** Whether the business role can prove `who`'s session now. */
-async function proves(who: PersonActor): Promise<boolean> {
+async function proves(who: WebActor): Promise<boolean> {
   try {
     await withCompany(business, COMPANY, (client) =>
-      client.query("select weft.prove_session($1)", [who.session]),
+      client.query("select weft.prove_session($1)", [who.credential.session]),
     );
     return true;
   } catch (error) {
@@ -302,17 +311,20 @@ describe("the second factor a role requires", () => {
 
   it("never lets a sign-in provider stand for the second factor (decision of 2026-12-07)", async () => {
     const id = await newPerson("Paolo Bianchi", ["sales"]);
-    const provider: PersonActor = {
+    const provider: WebActor = {
       kind: "user",
       id,
-      session: await openPasswordSession(database, id, "provider"),
+      credential: {
+        kind: "web" as const,
+        session: await openPasswordSession(database, id, "provider"),
+      },
     };
     expect(await standing(provider)).toBe("restricted");
     expect(await proves(provider)).toBe(false);
     // How a session was opened never changes afterwards.
     const changed = await runtime
       .query("update weft_auth.sessions set first_factor = 'password' where token = $1", [
-        provider.session,
+        provider.credential.session,
       ])
       .catch((error: unknown) => error);
     expect(errorCode(changed)).toBe("42501");
@@ -718,7 +730,7 @@ describe("the credentials a change of the owner fences off", () => {
 describe("the owner's changes against the steps of the person", () => {
   /** Proves `who`'s session, runs `between` from elsewhere, then `read`, in one transaction. */
   async function readAfter(
-    who: PersonActor,
+    who: WebActor,
     read: string,
     between: () => Promise<void>,
   ): Promise<string> {
@@ -726,7 +738,7 @@ describe("the owner's changes against the steps of the person", () => {
     try {
       await client.query("begin");
       await client.query("select pg_catalog.set_config('weft.company_id', $1, true)", [COMPANY]);
-      await client.query("select weft.prove_session($1)", [who.session]);
+      await client.query("select weft.prove_session($1)", [who.credential.session]);
       await between();
       return await client.query(`select * from ${read}`).then(
         () => "read",
@@ -746,7 +758,7 @@ describe("the owner's changes against the steps of the person", () => {
     const step = await database.connect("admin");
     await step.query("begin");
     await step.query("select id from weft_auth.sessions where token = $1 for update", [
-      giulia.session,
+      giulia.credential.session,
     ]);
     const reset = resetSecondFactor(business, COMPANY, marco, id).then(
       () => "done",
@@ -861,14 +873,28 @@ describe("the owner's changes against the steps of the person", () => {
       const id = await newPerson("Giulia", ["sales"]);
       const giulia = await withSecondFactor(id);
       const before = await versionOf(id);
-      const race = await lateSession(id, giulia.session, BUSINESS_ROLE, () => change(id));
+      const race = await lateSession(id, giulia.credential.session, BUSINESS_ROLE, () =>
+        change(id),
+      );
       expect([name, race.step, race.change]).toEqual([name, "took", "done"]);
       expect(await versionOf(id)).toBe(before + 1);
       // The session the change found is closed; the late one, which the step
       // held, is worth nothing.
-      expect(await sessionKept(giulia.session)).toBe(false);
-      expect(await standing({ kind: "user", id, session: race.late })).toBe(null);
-      expect(await proves({ kind: "user", id, session: race.late })).toBe(false);
+      expect(await sessionKept(giulia.credential.session)).toBe(false);
+      expect(
+        await standing({
+          kind: "user",
+          id,
+          credential: { kind: "web" as const, session: race.late },
+        }),
+      ).toBe(null);
+      expect(
+        await proves({
+          kind: "user",
+          id,
+          credential: { kind: "web" as const, session: race.late },
+        }),
+      ).toBe(false);
       // The person's next session removes it.
       if (name === "deactivation") await reactivatePerson(business, COMPANY, marco, id);
       await openPasswordSession(database, id);
@@ -903,16 +929,22 @@ describe("the owner's changes against the steps of the person", () => {
       const id = await newPerson("Anna", ["sales"]);
       const anna = await withSecondFactor(id);
       const before = await versionOf(id);
-      const change = await prepare(id, anna.session);
+      const change = await prepare(id, anna.credential.session);
       let outcome: unknown;
-      const race = await lateSession(id, anna.session, RUNTIME_ROLE, async () => {
+      const race = await lateSession(id, anna.credential.session, RUNTIME_ROLE, async () => {
         outcome = await change();
       });
       expect([name, race.step, race.change]).toEqual([name, "took", "done"]);
       expect([name, (outcome as { ok?: boolean }).ok]).toEqual([name, true]);
       expect(await versionOf(id)).toBe(before + 1);
-      expect(await sessionKept(anna.session)).toBe(false);
-      expect(await standing({ kind: "user", id, session: race.late })).toBe(null);
+      expect(await sessionKept(anna.credential.session)).toBe(false);
+      expect(
+        await standing({
+          kind: "user",
+          id,
+          credential: { kind: "web" as const, session: race.late },
+        }),
+      ).toBe(null);
       await openPasswordSession(database, id);
       expect([name, await sessionKept(race.late)]).toEqual([name, false]);
     }
@@ -1029,7 +1061,7 @@ describe("the owner's changes against the steps of the person", () => {
         // The reset waits for a session it found.
         await holder.query("begin");
         await holder.query("select id from weft_auth.sessions where token = $1 for update", [
-          giulia.session,
+          giulia.credential.session,
         ]);
         const reset = resetSecondFactor(business, COMPANY, marco, id).then(
           () => "done",
@@ -1086,7 +1118,7 @@ describe("the owner's changes against the steps of the person", () => {
     const id = await newPerson("Luca", ["sales"]);
     const luca = await withSecondFactor(id);
     const secret = await knownSecret(id);
-    const race = await lateSession(id, luca.session, BUSINESS_ROLE, () =>
+    const race = await lateSession(id, luca.credential.session, BUSINESS_ROLE, () =>
       deactivatePerson(business, COMPANY, marco, id),
     );
     expect([race.step, race.change]).toEqual(["took", "done"]);
@@ -1126,12 +1158,12 @@ describe("the owner's changes against the steps of the person", () => {
       // Another change of Anna's password, from her session, waits for that session.
       await holder.query("begin");
       await holder.query("select id from weft_auth.sessions where token = $1 for update", [
-        anna.session,
+        anna.credential.session,
       ]);
       const later = changePassword(
         runtime,
         COMPANY,
-        { userId: id, sessionToken: anna.session },
+        { userId: id, sessionToken: anna.credential.session },
         async () => true,
         async () => "hash-of-the-later-password",
       );
@@ -1208,7 +1240,9 @@ describe("a session a sign-in provider opened", () => {
       hashRecoveryCode(id, normalizeRecoveryCode(code) as string),
     ]);
     const provider = await openPasswordSession(database, id, "provider");
-    expect(await standing({ kind: "user", id, session: provider })).toBe("restricted");
+    expect(
+      await standing({ kind: "user", id, credential: { kind: "web" as const, session: provider } }),
+    ).toBe("restricted");
     const step = await useRecoveryCode(runtime, COMPANY, {
       userId: id,
       sessionToken: provider,
@@ -1221,7 +1255,9 @@ describe("a session a sign-in provider opened", () => {
       [token],
     );
     expect(opened.rows.map((row) => row.first_factor)).toEqual(["provider"]);
-    expect(await standing({ kind: "user", id, session: token })).toBe("full");
+    expect(
+      await standing({ kind: "user", id, credential: { kind: "web" as const, session: token } }),
+    ).toBe("full");
   });
 });
 
@@ -1326,10 +1362,10 @@ describe("the upgrade from S10", () => {
         { code, name: "Marco", email: "marco@bottega-esempio.example" },
         fixtureHash,
       );
-      const marcoS10: PersonActor = {
+      const marcoS10: WebActor = {
         kind: "user",
         id: marcoId,
-        session: await openFullSession(s10.database, marcoId),
+        credential: { kind: "web" as const, session: await openFullSession(s10.database, marcoId) },
       };
       const giuliaId = await createPerson(
         s10.business,
@@ -1348,10 +1384,10 @@ describe("the upgrade from S10", () => {
       await s10.finish();
 
       // Marco enrolled the second factor, so his full session keeps every check.
-      const marco: PersonActor = {
+      const marco: WebActor = {
         kind: "user",
         id: marcoId,
-        session: await openFullSession(s10.database, marcoId),
+        credential: { kind: "web" as const, session: await openFullSession(s10.database, marcoId) },
       };
       expect(await isCompanyOwner(s10.business, s10.company, marco)).toBe(true);
       expect(
@@ -1375,10 +1411,10 @@ describe("the upgrade from S10", () => {
         { code, name: "Marco", email: "marco@bottega-esempio.example" },
         fixtureHash,
       );
-      const marcoS10: PersonActor = {
+      const marcoS10: WebActor = {
         kind: "user",
         id: marcoId,
-        session: await openFullSession(s10.database, marcoId),
+        credential: { kind: "web" as const, session: await openFullSession(s10.database, marcoId) },
       };
       const owner = (await readRoles(s10.business, s10.company, marcoS10)).find(
         (role) => role.readyKey === "owner",
@@ -1397,24 +1433,34 @@ describe("the upgrade from S10", () => {
       await s10.finish();
 
       // After the upgrade her password session reaches only the enrolment.
-      const password: PersonActor = {
+      const password: WebActor = {
         kind: "user",
         id: giuliaId,
-        session: await openPasswordSession(s10.database, giuliaId),
+        credential: {
+          kind: "web" as const,
+          session: await openPasswordSession(s10.database, giuliaId),
+        },
       };
-      expect(await sessionStanding(s10.runtime, s10.company, password.session)).toBe("restricted");
+      expect(await sessionStanding(s10.runtime, s10.company, password.credential.session)).toBe(
+        "restricted",
+      );
       const refused = await readTeam(s10.business, s10.company, password).catch(
         (error: unknown) => error,
       );
       expect(errorCode(refused)).toBe("42501");
       // Once she has enrolled, she is a protected owner: the team opens, and
       // she can change it.
-      const giulia: PersonActor = {
+      const giulia: WebActor = {
         kind: "user",
         id: giuliaId,
-        session: await openFullSession(s10.database, giuliaId),
+        credential: {
+          kind: "web" as const,
+          session: await openFullSession(s10.database, giuliaId),
+        },
       };
-      expect(await sessionStanding(s10.runtime, s10.company, giulia.session)).toBe("full");
+      expect(await sessionStanding(s10.runtime, s10.company, giulia.credential.session)).toBe(
+        "full",
+      );
       expect((await readTeam(s10.business, s10.company, giulia)).length).toBe(2);
       const sales = (await readRoles(s10.business, s10.company, giulia)).find(
         (role) => role.readyKey === "sales",

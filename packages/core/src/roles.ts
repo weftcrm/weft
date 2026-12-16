@@ -10,10 +10,11 @@
 //   the sign-in tables: it reaches data only through functions that answer for
 //   the person whose session the transaction proved (migration 0011).
 //
+// - weft_assistant runs selected functions for a delegated person.
 // - weft_indexer owns only the disposable index build table and its indexes.
 //   The migrator can SET ROLE to transfer that ownership during installation.
 // None of the logins is a superuser or has BYPASSRLS, CREATEDB, CREATEROLE or
-// REPLICATION. The three ordinary runtime roles are members of no role and own
+// REPLICATION. The four ordinary runtime roles are members of no role and own
 // nothing, so forced row-level security binds every query they make.
 //
 // Provisioning needs a superuser connection: that is the only bootstrap Weft
@@ -31,10 +32,18 @@ import type pg from "pg";
 export const MIGRATOR_ROLE = "weft_migrator";
 export const RUNTIME_ROLE = "weft_runtime";
 export const JOBS_ROLE = "weft_jobs";
+export const ASSISTANT_ROLE = "weft_assistant";
 export const BUSINESS_ROLE = "weft_business";
 export const INDEXER_ROLE = "weft_indexer";
 
-export const ROLES = [MIGRATOR_ROLE, RUNTIME_ROLE, JOBS_ROLE, BUSINESS_ROLE, INDEXER_ROLE] as const;
+export const ROLES = [
+  MIGRATOR_ROLE,
+  RUNTIME_ROLE,
+  JOBS_ROLE,
+  BUSINESS_ROLE,
+  INDEXER_ROLE,
+  ASSISTANT_ROLE,
+] as const;
 
 /** The schema of the sign-in tables (users, accounts, sessions), outside the tenant schema weft. */
 export const AUTH_SCHEMA = "weft_auth";
@@ -49,6 +58,7 @@ export interface RoleNames {
   runtime: string;
   jobs: string;
   business: string;
+  assistant?: string;
   indexer?: string;
 }
 
@@ -57,11 +67,13 @@ export const WEFT_ROLE_NAMES: Readonly<RoleNames> = Object.freeze({
   runtime: RUNTIME_ROLE,
   jobs: JOBS_ROLE,
   business: BUSINESS_ROLE,
+  assistant: ASSISTANT_ROLE,
   indexer: INDEXER_ROLE,
 });
 
 function roleNames(names: RoleNames): string[] {
   const ordinary = [names.migrator, names.runtime, names.jobs, names.business];
+  if (names.assistant) ordinary.push(names.assistant);
   return names.indexer === undefined ? ordinary : [...ordinary, names.indexer];
 }
 
@@ -80,14 +92,14 @@ const DUPLICATE_OBJECT = "42710";
  * pg_shdepend records, for every database, which objects a role owns ('o') and on
  * which objects it holds privileges or appears in a policy (the other types).
  * $1 is the migrator, $2 through $4 the ordinary runtime roles, and $5 the
- * index owner. Shared catalogs give
+ * index owner. $6 is the assistant. Shared catalogs give
  * object counts in other databases. In the current DB check the names too.
  */
 const ROLE_PROBLEMS = `
   with weft as (
-    select oid, rolname from pg_catalog.pg_roles where rolname in ($1, $2, $3, $4, $5)
+    select oid, rolname from pg_catalog.pg_roles where rolname in ($1, $2, $3, $4, $5, $6)
   ), runtime as (
-    select oid, rolname from weft where rolname in ($2, $3, $4, $5)
+    select oid, rolname from weft where rolname in ($2, $3, $4, $5, $6)
   ), weft_databases as (
     select d.oid from pg_catalog.pg_database d
       join pg_catalog.pg_roles o on o.oid = d.datdba
@@ -161,6 +173,7 @@ async function assertRolesReusable(admin: pg.ClientBase, names: RoleNames): Prom
     names.jobs,
     names.business,
     names.indexer ?? null,
+    names.assistant ?? null,
   ]);
   if (result.rows.length > 0) {
     throw new Error(
@@ -196,6 +209,12 @@ export async function provisionRoles(
         }
       }
       await admin.query(`alter role ${name} ${ATTRIBUTES}`);
+    }
+    if (names.assistant) {
+      const role = admin.escapeIdentifier(names.assistant);
+      await admin.query(`alter role ${role} set statement_timeout = '5s'`);
+      await admin.query(`alter role ${role} set lock_timeout = '2s'`);
+      await admin.query(`alter role ${role} set idle_in_transaction_session_timeout = '10s'`);
     }
     if (names.indexer !== undefined) {
       await admin.query(

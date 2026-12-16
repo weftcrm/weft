@@ -573,17 +573,21 @@ jobs:
             WEFT_COMPOSE_EXTRA="$GITHUB_WORKSPACE/deploy/test-server/compose.ci.yaml" \
             deploy/test-server/install.sh 2>&1 | tee "$RUNNER_TEMP/install.txt"
           test "$(docker run --rm --network none --entrypoint printenv weft-app:local WEFT_VERSION)" = "$GITHUB_SHA"
+          test "$(docker inspect --format '{{index .Config.Labels "org.weftcrm.weft.caddyfile"}}' weft-edge-1)" = \
+            "$(sha256sum deploy/test-server/Caddyfile | awk '{print $1}')"
           if [ "$OVER_EARLIER" = true ]; then
             sudo kill "$watching" || true
             wait "$watching" || true
             # It upgraded the S23 install: its retain, the one process that
             # connects as weft_jobs without mail, stopped before the
             # migrations, and runs again, a new container of this image, after
-            # migration 0028, and the later grants through 0052 (versioned acceptance).
+            # migration 0028 and all later migrations.
             grep -q "stopped retain, which connects as weft_jobs, before the migrations" "$RUNNER_TEMP/install.txt"
             compose() { sudo docker compose --project-name weft --env-file "$WEFT_HOME/weft.env" -f "$WEFT_HOME/compose.yaml" "$@"; }
+            latest="$(git ls-files 'packages/core/migrations/[0-9]*.sql' | tail -n 1)"
+            version="${latest##*/}"
             test "$(compose exec -T db psql -U postgres -d weft -v ON_ERROR_STOP=1 -Atqc \
-              'select max(version) from weft_meta.schema_migrations')" = 52
+              'select max(version) from weft_meta.schema_migrations')" = "$((10#${version%%_*}))"
             now="$(compose ps --quiet --status running retain)"
             test -n "$now"
             test "$now" != "$(cat "$RUNNER_TEMP/s23-retain.txt")"

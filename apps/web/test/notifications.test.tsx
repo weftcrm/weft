@@ -172,6 +172,23 @@ describe("a row of the bell", () => {
   };
   const when = new Intl.DateTimeFormat("it", { timeZone: "Europe/Rome" });
 
+  it("identifies a delegated assignment and marks the app name as self-reported", () => {
+    for (const [locale, text] of [
+      ["it", "Assistente di Marco (nome dichiarato: Demo)"],
+      ["en", "Assistant of Marco (declared name: Demo)"],
+    ] as const) {
+      const html = renderToStaticMarkup(
+        <NotificationItem
+          entry={{ ...entry, assistantLabel: "Demo" }}
+          t={translator(locale)}
+          when={when}
+          markRead
+        />,
+      );
+      expect(html).toContain(text);
+    }
+  });
+
   it("names each action with the text, the contact and the time of its row, and opens with a POST", () => {
     const html = renderToStaticMarkup(
       <ul>

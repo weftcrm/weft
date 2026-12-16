@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+
 // Sites, roles and grants against a real database (slice S10): the five ready
 // roles, scope all, site and own resolved by the database, field masking per
 // bundle where the data leaves it, the two-role composition of design §1.4,
@@ -35,7 +36,6 @@ import {
   PERSON_CREATED_REF,
   PERSON_ROLES_SET_REF,
   PERSON_SITES_SET_REF,
-  type PersonActor,
   READY_ROLES,
   RUNTIME_ROLE,
   readBundles,
@@ -48,6 +48,7 @@ import {
   withCompany,
 } from "../../src/index.ts";
 import { loadShippedMigrations } from "../../src/migration-files.ts";
+import type { WebActor } from "../../src/testing.ts";
 import { createTestDatabase, openFullSession, type TestDatabase } from "../../src/testing.ts";
 
 let database: TestDatabase;
@@ -60,9 +61,9 @@ let migrator: pg.Pool;
 let admin: pg.Client;
 
 const COMPANY = randomUUID();
-let marco: PersonActor;
-let giulia: PersonActor;
-let luca: PersonActor;
+let marco: WebActor;
+let giulia: WebActor;
+let luca: WebActor;
 const sites: Record<"milano" | "torino", string> = { milano: "", torino: "" };
 const roles: Record<string, string> = {};
 const contacts: Record<"anna" | "paolo", string> = { anna: "", paolo: "" };
@@ -72,15 +73,19 @@ function errorCode(error: unknown): string | undefined {
 }
 
 /** Person `id` with a full session of their own. */
-async function signedIn(id: string): Promise<PersonActor> {
-  return { kind: "user", id, session: await openFullSession(database, id) };
+async function signedIn(id: string): Promise<WebActor> {
+  return {
+    kind: "user",
+    id,
+    credential: { kind: "web" as const, session: await openFullSession(database, id) },
+  };
 }
 
 /** Hashing is not under test: a fixed stand-in hash. */
 const fixtureHash = async () => "hash-of-a-fixture-password";
 
 /** A new person created by Marco, signed in. */
-async function newPerson(name: string, email: string): Promise<PersonActor> {
+async function newPerson(name: string, email: string): Promise<WebActor> {
   return signedIn(await createPerson(business, COMPANY, marco, { name, email }, fixtureHash));
 }
 
@@ -91,12 +96,12 @@ async function asMigrator<Row extends pg.QueryResultRow>(sql: string, values: un
 
 /** Runs `work` as the business role, in a transaction of `company` that proved `who`. */
 async function provedAs<T>(
-  who: PersonActor,
+  who: WebActor,
   work: (client: pg.PoolClient) => Promise<T>,
   company = COMPANY,
 ): Promise<T> {
   return withCompany(business, company, async (client) => {
-    await client.query("select weft.prove_session($1)", [who.session]);
+    await client.query("select weft.prove_session($1)", [who.credential.session]);
     return work(client);
   });
 }
@@ -109,7 +114,7 @@ const TEST_OWNER = "grants-test";
  * the registry does before the effect; returns the call's id.
  */
 async function openedCall(
-  who: PersonActor,
+  who: WebActor,
   action: string,
   kind: string,
   target: string,
@@ -166,7 +171,7 @@ interface FixtureContact {
 }
 
 /** The fixture contacts as `viewer` reads them, through the business role. */
-async function contactsFor(viewer: PersonActor): Promise<FixtureContact[]> {
+async function contactsFor(viewer: WebActor): Promise<FixtureContact[]> {
   return provedAs(viewer, async (client) => {
     const result = await client.query<FixtureContact>(
       "select id, name, phone, address from weft_fixture.contacts_for()",
@@ -176,7 +181,7 @@ async function contactsFor(viewer: PersonActor): Promise<FixtureContact[]> {
 }
 
 /** Whether one bundle of `viewer` covers reading `fields` of a fixture contact. */
-async function covers(viewer: PersonActor, contact: string, fields: string[]): Promise<boolean> {
+async function covers(viewer: WebActor, contact: string, fields: string[]): Promise<boolean> {
   const result = await asMigrator<{ covered: boolean }>(
     `select weft.grant_covers($1, 'contact', 'read', $2, c.id, array[c.site_id], c.assignee) as covered
        from weft_fixture.contacts c where c.id = $3`,
@@ -866,7 +871,11 @@ describe("the person of the session", () => {
     ).catch((caught: unknown) => caught);
     expect(errorCode(named)).toBe("42883");
     // Giulia's session with Marco's id reads nothing as Marco.
-    const asMarco: PersonActor = { kind: "user", id: marco.id, session: giulia.session };
+    const asMarco: WebActor = {
+      kind: "user",
+      id: marco.id,
+      credential: { kind: "web" as const, session: giulia.credential.session },
+    };
     await expect(readTeam(business, COMPANY, asMarco)).rejects.toThrow();
     // Giulia (sales) reads the team as herself: names only, never what Marco sees.
     const seen = new Map((await readTeam(business, COMPANY, giulia)).map((m) => [m.id, m]));
@@ -876,7 +885,11 @@ describe("the person of the session", () => {
   });
 
   it("is who acts: a session of one's own cannot run, admit or record a call as another person of the company", async () => {
-    const asMarco: PersonActor = { kind: "user", id: marco.id, session: giulia.session };
+    const asMarco: WebActor = {
+      kind: "user",
+      id: marco.id,
+      credential: { kind: "web" as const, session: giulia.credential.session },
+    };
     const denied = await createSite(business, COMPANY, asMarco, "Napoli").catch(
       (caught: unknown) => caught,
     );
@@ -919,7 +932,7 @@ describe("the person of the session", () => {
       expect(errorCode(error), sql).toBe("42501");
     }
     const twice = await provedAs(marco, (client) =>
-      client.query("select weft.prove_session($1)", [giulia.session]),
+      client.query("select weft.prove_session($1)", [giulia.credential.session]),
     ).catch((caught: unknown) => caught);
     expect(errorCode(twice)).toBe("42501");
   });
@@ -928,13 +941,13 @@ describe("the person of the session", () => {
     const second = await provedAs(marco, async (client) => {
       // Every deferred check of the transaction runs now, as SET CONSTRAINTS allows any caller.
       await client.query("set constraints all immediate");
-      return client.query("select weft.prove_session($1)", [giulia.session]);
+      return client.query("select weft.prove_session($1)", [giulia.credential.session]);
     }).catch((caught: unknown) => caught);
     expect(errorCode(second)).toBe("42501");
     const proven = await provedAs(marco, async (client) => {
       await client.query("set constraints all immediate");
       return client.query<{ person: string }>("select weft.prove_session($1) as person", [
-        marco.session,
+        marco.credential.session,
       ]);
     });
     expect(proven.rows[0]?.person).toBe(marco.id);
@@ -959,15 +972,15 @@ describe("the person of the session", () => {
     await refuse(restricted, "not past the second factor");
     await admin.query(
       "update weft_auth.sessions set expires_at = now() - interval '1 second' where token = $1",
-      [sandro.session],
+      [sandro.credential.session],
     );
-    await refuse(sandro.session, "expired");
+    await refuse(sandro.credential.session, "expired");
     const fresh = await signedIn(sandro.id);
     await admin.query(
       "update weft_auth.users set credential_version = credential_version + 1 where id = $1",
       [sandro.id],
     );
-    await refuse(fresh.session, "older credentials");
+    await refuse(fresh.credential.session, "older credentials");
   });
 
   it("belongs to the company of the transaction: none, or one that does not exist, refuses, and a proof does not follow the transaction elsewhere", async () => {
@@ -975,7 +988,7 @@ describe("the person of the session", () => {
     const client = await business.connect();
     try {
       const error = await client
-        .query("select weft.prove_session($1)", [marco.session])
+        .query("select weft.prove_session($1)", [marco.credential.session])
         .catch((caught: unknown) => caught);
       expect(errorCode(error)).toBe("42501");
     } finally {
@@ -1139,14 +1152,18 @@ describe("a person without a grant", () => {
 describe("authorize", () => {
   it("allows a person only when the database admits the call with their session, now", async () => {
     const target = { kind: "user", id: randomUUID() } as const;
-    const ask = (actor: PersonActor, pool?: pg.Pool) =>
+    const ask = (actor: WebActor, pool?: pg.Pool) =>
       authorize({ companyId: COMPANY, actor }, PERSON_CREATED_REF, target, pool);
     // Without a database to ask, a person is never allowed.
     expect(await ask(marco)).toEqual({ allowed: false, reason: "database" });
     expect(await ask(marco, business)).toMatchObject({ allowed: true });
     // A well-formed id without a bundle, or with someone else's session.
     expect(await ask(giulia, business)).toEqual({ allowed: false, reason: "database" });
-    const asMarco: PersonActor = { kind: "user", id: marco.id, session: giulia.session };
+    const asMarco: WebActor = {
+      kind: "user",
+      id: marco.id,
+      credential: { kind: "web" as const, session: giulia.credential.session },
+    };
     expect(await ask(asMarco, business)).toEqual({ allowed: false, reason: "database" });
   });
 });
@@ -1326,7 +1343,7 @@ describe("team actions", () => {
       for (const outcome of ["succeeded", "failed"]) {
         const error = await withCompany(pool, COMPANY, async (client) => {
           if (pool === business)
-            await client.query("select weft.prove_session($1)", [marco.session]);
+            await client.query("select weft.prove_session($1)", [marco.credential.session]);
           return client.query(
             `select weft.record_action($1, $2, 'user', $3, 'web', 'core.site.created', 1, 'site', $4, null)`,
             [call, outcome, marco.id, target],
@@ -1441,7 +1458,7 @@ describe("team actions at the same time", () => {
         (caught: unknown) => caught,
       );
       await waitForLockWaiters(1);
-      await admin.query(end, [session.session]);
+      await admin.query(end, [session.credential.session]);
       await holder.query("commit");
       const error = await call;
       expect(error, why).toBeInstanceOf(ActionFailedError);
@@ -1562,7 +1579,7 @@ it.each([true, false])(
       vi.stubEnv("WEFT_VERSION", known ? commit : undefined);
       if (!known) vi.stubEnv("PATH", ""); // Git unavailable even with a checkout.
       await migrate(owner, shipped);
-      const person = { kind: "user", id, session } as const;
+      const person = { kind: "user", id, credential: { kind: "web", session } } as const;
       const state = await acceptanceState(business, COMPANY, person);
       expect(state).toMatchObject({
         steps: known ? "11111111" : "00000000",

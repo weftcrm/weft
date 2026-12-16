@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+
 import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, beforeAll, expect, it } from "vitest";
@@ -13,7 +14,6 @@ import {
   JOBS_ROLE,
   listContractRecords,
   MIGRATOR_ROLE,
-  type PersonActor,
   type RecordCommand,
   RecordInputError,
   RUNTIME_ROLE,
@@ -29,6 +29,7 @@ import {
   writeRecordContract,
 } from "../../src/index.ts";
 import { recordJsonBytes } from "../../src/record-json.ts";
+import type { WebActor } from "../../src/testing.ts";
 import { createTestDatabase, openFullSession, type TestDatabase } from "../../src/testing.ts";
 
 const company = randomUUID();
@@ -43,10 +44,10 @@ const SCHEMA = {
 let db: TestDatabase;
 let pool: pg.Pool;
 let admin: pg.Client;
-let owner: PersonActor;
-let giulia: PersonActor;
-let luca: PersonActor;
-let siteManager: PersonActor;
+let owner: WebActor;
+let giulia: WebActor;
+let luca: WebActor;
+let siteManager: WebActor;
 let milano: string;
 let torino: string;
 let scopeType: string;
@@ -59,10 +60,10 @@ beforeAll(async () => {
   pool = new pg.Pool({ connectionString: db.urlFor(BUSINESS_ROLE) });
   const runtime = new pg.Pool({ connectionString: db.urlFor(RUNTIME_ROLE) });
   admin = await db.connect("admin");
-  const actor = async (id: string): Promise<PersonActor> => ({
+  const actor = async (id: string): Promise<WebActor> => ({
     kind: "user",
     id,
-    session: await openFullSession(db, id),
+    credential: { kind: "web" as const, session: await openFullSession(db, id) },
   });
   const hash = async () => "hash-of-a-fixture-password";
   try {
@@ -516,10 +517,10 @@ it("removes expired record audit data without affecting its saved values", async
 it("refuses a record write if the session is revoked while it waits for the team lock", async () => {
   const v = await latest(scopeType);
   const target = await create(v.id, { subject: "Verifica" }, giulia);
-  const session: PersonActor = {
+  const session: WebActor = {
     kind: "user",
     id: giulia.id,
-    session: await openFullSession(db, giulia.id),
+    credential: { kind: "web" as const, session: await openFullSession(db, giulia.id) },
   };
   const blocker = await db.connect("admin");
   let pending: Promise<unknown> | undefined;
@@ -544,7 +545,9 @@ it("refuses a record write if the session is revoked while it waits for the team
         return current.rows[0]?.waiting;
       })
       .toBe(true);
-    await admin.query("delete from weft_auth.sessions where token = $1", [session.session]);
+    await admin.query("delete from weft_auth.sessions where token = $1", [
+      session.credential.session,
+    ]);
   } finally {
     await blocker.query("rollback");
     await blocker.end();

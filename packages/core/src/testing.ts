@@ -195,3 +195,8 @@ export async function openPasswordSession(
   }
   return token;
 }
+
+/** Fixture actors whose browser token is used in direct database assertions. */
+export type WebActor = import("./actions.ts").PersonActor & {
+  credential: { kind: "web"; session: string };
+};

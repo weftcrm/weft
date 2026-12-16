@@ -67,7 +67,7 @@ import pg from "pg";
 import { sweepStoredFiles } from "./files.ts";
 import { loadFixture } from "./fixture.ts";
 import { createPool } from "./index.ts";
-import { deliverPendingEffects, enqueuePing, runOnce, runWorker } from "./jobs.ts";
+import { deliverPendingEffects, enqueuePing, runOnce, runWorker, sweepAssistants } from "./jobs.ts";
 import { mailFromEnvironment } from "./mail/worker.ts";
 import { migrate } from "./migrate.ts";
 import { loadShippedMigrations } from "./migration-files.ts";
@@ -151,6 +151,11 @@ async function main(command: string | undefined): Promise<void> {
       return;
     }
     case "load-fixture": {
+      if (process.argv.slice(3).includes("--assistant-demo")) {
+        const { assistantDemo } = await import("./assistant-demo.ts");
+        console.log(await assistantDemo());
+        return;
+      }
       const pool = createPool(requireEnv("WEFT_DATABASE_URL"));
       const companyId = requireEnv("WEFT_COMPANY_ID");
       try {
@@ -249,6 +254,7 @@ async function main(command: string | undefined): Promise<void> {
         // Old and read notifications (S24), with mail on or off. A no-op
         // until migration 0028 grants it.
         try {
+          await sweepAssistants(pool, companyId);
           await sweepNotifications(pool, companyId);
         } catch (error) {
           const code = (error as { code?: unknown }).code;
