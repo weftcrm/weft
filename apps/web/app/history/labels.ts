@@ -7,6 +7,7 @@ const LABELS = {
   "core.contact.created": "history.action.created",
   "core.contact.note_added": "history.action.noted",
   "core.contact.phone_changed": "history.action.phone",
+  "core.contact.status_changed_many": "history.action.status",
   "core.contact.status_changed": "history.action.status",
   "core.contact.became_customer": "history.action.customer",
   "core.contact.merged": "history.action.merged",

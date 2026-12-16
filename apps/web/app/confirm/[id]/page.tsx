@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { notificationId, reviewConfirmation } from "@weft/core";
 import { requestLocale } from "../../../i18n/request";
-import { translator } from "../../../i18n/translate";
+import { type MessageKey, translator } from "../../../i18n/translate";
 import { instanceCompanyId } from "../../../lib/company";
 import { statusName } from "../../../lib/contact-statuses";
 import { businessPool } from "../../../lib/database";
@@ -60,6 +60,19 @@ export default async function ReviewPage({ params }: { params: Promise<{ id: str
     timeZone: view.timeZone,
   }).format(new Date(review.expires));
   const doc = view.document;
+  const assignments = (items: typeof view.before) =>
+    items
+      ?.map((item) =>
+        item.ready_key ? t(`settings.team.role.${item.ready_key}` as MessageKey) : item.name,
+      )
+      .join(", ") || t("confirm.none");
+  const roles =
+    view.action === "core.contact.merged"
+      ? (["confirm.keep", "confirm.absorb"] as const)
+      : view.action === "core.contact.unmerged"
+        ? (["confirm.keep", "confirm.restore"] as const)
+        : null;
+  const moved = Object.entries(view.moved ?? {}).filter(([, n]) => n > 0);
   return (
     <Room
       variant="notifications"
@@ -67,7 +80,7 @@ export default async function ReviewPage({ params }: { params: Promise<{ id: str
       title={t("confirm.title")}
       intro={t("confirm.intro", { label: review.label, time })}
     >
-      <h2>{t(`confirm.${view.action}`)}</h2>
+      <h2 className="room__heading">{t(`confirm.${view.action}`)}</h2>
       {view.title && (
         <p>
           <strong>
@@ -103,14 +116,52 @@ export default async function ReviewPage({ params }: { params: Promise<{ id: str
       )}
       {view.dealTitle && <p>{t("confirm.stage", { deal: view.dealTitle })}</p>}
       {view.destination && <p>{t("confirm.status", { name: statusName(t, view.destination) })}</p>}
-      <ol>
-        {view.contacts.map((c) => (
-          <li key={c.id}>
-            <a href={`/contacts/${c.id}`}>{c.name}</a> · {statusName(t, c.status)}{" "}
-            <small>({c.id})</small>
-          </li>
-        ))}
-      </ol>
+      {view.member && (
+        <>
+          <p>
+            <strong>
+              <bdi>{view.member}</bdi>
+            </strong>
+          </p>
+          <p>
+            {t("confirm.before")} <bdi>{assignments(view.before)}</bdi>
+          </p>
+          <p>
+            {t("confirm.after")}{" "}
+            <strong>
+              <bdi>{assignments(view.after)}</bdi>
+            </strong>
+          </p>
+        </>
+      )}
+      {view.contacts.length > 0 && (
+        <ol className="review-contacts">
+          {view.contacts.map((c, index) => (
+            <li key={c.id}>
+              <div>
+                {roles?.[index] && (
+                  <strong className="review-contact-role">{t(roles[index])}</strong>
+                )}
+                {index === 1 && view.action === "core.contact.unmerged" ? (
+                  <bdi>{c.name}</bdi>
+                ) : (
+                  <a href={`/contacts/${c.id}`}>
+                    <bdi>{c.name}</bdi>
+                  </a>
+                )}
+              </div>
+              <span>{statusName(t, c.status)}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+      {moved.length > 0 && (
+        <p>
+          <strong>{t("confirm.visible")}</strong>
+          <br />
+          {moved.map(([kind, n]) => t(`confirm.moved.${kind}` as MessageKey, { n })).join(" · ")}
+        </p>
+      )}
       {review.state === "approved" && <p>{t("confirm.approved")}</p>}
       <form action={decideAction} className="form form--inline">
         <input type="hidden" name="id" value={id} />

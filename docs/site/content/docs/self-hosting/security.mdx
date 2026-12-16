@@ -6,7 +6,7 @@ description: Database upgrade, access limits and an isolated operator check for 
 # Assistant credentials
 
 Assistants start disabled. A new installation keeps `assistants_enabled` false until an owner turns it on in **Settings → Assistants**.
-Enabling access does not add write tools to the MCP service. That service runs the twenty read tools in [Connect an assistant](/docs/agents/connect).
+Each connection needs a valid access token for this installation. The person chooses read-only or editing access when they [connect an assistant](/docs/agents/connect).
 The edge forwards `/mcp` and `/.well-known/oauth-protected-resource/mcp` to the MCP process, and forwards OAuth, the authorization-server document and `/confirm` to the app. Paths under `/mcp/` answer 404.
 
 ## Upgrade
@@ -41,7 +41,7 @@ The `retain` and `work` processes remove invalid credentials and record revocati
 
 Migration `0057_oauth` gives `weft_runtime` four operations for public clients. They cover
 registration, code exchange, refresh and revocation. An older app refuses these new grants.
-Migration `0058_consent` adds the browser flow. Migration `0059_assistant_reads` records admitted MCP requests per person and per connection. The app serves registration, token exchange, revocation and the authorization-server document. The following rules describe the implementation tested against PostgreSQL.
+Migration `0058_consent` adds the browser flow. Migration `0059_assistant_reads` records admitted MCP requests per person and per connection. Migration `0060_assistant_writes` adds per-person write limits and tracks retries of approval requests. The app serves registration, token exchange, revocation and the authorization-server document. The following rules describe the implementation tested against PostgreSQL.
 
 - Clients register with `token_endpoint_auth_method=none` and use S256 proof keys. Weft
   issues no client secret and does not fetch client metadata documents. App names use Latin
@@ -71,8 +71,7 @@ no active connection for 30 days.
 
 ## Reviewing a delegated write
 
-A request appears in the person's bell. Open it in Weft to check the contacts, document and
-any related changes. Declining runs nothing. Confirming authorizes one operation with the
+A request appears in the person’s bell and can also arrive by email or push. Open it in Weft to check the app name, target and proposed changes. Declining runs nothing. Confirming authorizes one operation with the
 displayed inputs. A changed record or line invalidates the review even if the total stays the same.
 
 An invitation lasts 15 minutes. If execution was interrupted after approval, only the same

@@ -381,6 +381,15 @@ function read(
 }
 export const reads = [
   read(
+    "confirmation.result",
+    "Confirmation page",
+    "confirmationResult",
+    "confirmation_result",
+    "confirmation",
+    "Check a request from this connection.",
+    "same connection",
+  ),
+  read(
     "contact.list",
     "findContactsAction",
     "readContactDirectory",

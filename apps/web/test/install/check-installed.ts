@@ -540,8 +540,10 @@ async function main(): Promise<void> {
           need("WEFT_AUTH_SECRET"),
         )
       ).split(";")[0] ?? "";
-    const bearer = await checkMcp(admin, BASE, COMPANY, ownerId, sessionCookie);
-    ok("assistant discovery, stateless reads, consent scope and cancellation through the edge");
+    const bearer = await checkMcp(admin, BASE, COMPANY, ownerId, sessionCookie, contact);
+    ok(
+      "assistant discovery, stateless reads, writes, confirmations, consent scope and cancellation through the edge",
+    );
 
     // 4. The logs. Requests the client leaves before the answer is complete
     // make the edge log a warning with the request it sent to the app, which

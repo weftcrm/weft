@@ -32,7 +32,7 @@ export interface TestDatabase {
   /** Opens a connected client as `role` (or as the admin); `drop()` closes it. */
   connect(role: WeftRole | "admin"): Promise<pg.Client>;
   /** Opens a test pool whose connections drop() waits to close. */
-  pool(role: WeftRole): pg.Pool;
+  pool(role: WeftRole, max?: number): pg.Pool;
   /** Closes every test pool and client, then drops the database. */
   drop(): Promise<void>;
 }
@@ -84,8 +84,8 @@ export async function createTestDatabase(
       clients.push(client);
       return client;
     },
-    pool(role) {
-      const pool = new pg.Pool({ connectionString: database.urlFor(role) });
+    pool(role, max) {
+      const pool = new pg.Pool({ connectionString: database.urlFor(role), max });
       const connections = new Set<Promise<void>>();
       pool.on("connect", (client) => {
         const closed = new Promise<void>((resolve) => client.once("end", resolve));

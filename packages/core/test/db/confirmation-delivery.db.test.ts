@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+
 import { execFile } from "node:child_process";
 import { createECDH, randomBytes, randomUUID } from "node:crypto";
 import type { RequestOptions } from "node:https";
@@ -7,7 +8,6 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { generateVAPIDKeys } from "web-push";
 import { assistantFixture } from "../../src/assistant-demo.ts";
 import { changeAssistants } from "../../src/assistants.ts";
-import { requestConfirmation } from "../../src/confirmations.ts";
 import {
   deliverPendingEffects,
   INDEXER_ROLE,
@@ -24,6 +24,7 @@ import {
 } from "../../src/index.ts";
 import { deliverPush } from "../../src/push-worker.ts";
 import { createTestDatabase, openFullSession, type TestDatabase } from "../../src/testing.ts";
+import { requestConfirmation } from "./confirmation-request.ts";
 
 let db: TestDatabase;
 let f: Awaited<ReturnType<typeof assistantFixture>>;

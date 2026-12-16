@@ -31,6 +31,7 @@ export function HistorySection({
     timeStyle: "short",
     timeZone: history.timeZone,
   });
+  const clock = new Intl.DateTimeFormat(locale, { timeStyle: "short", timeZone: history.timeZone });
   const base = historyPath(kind, id);
   return (
     <section
@@ -72,6 +73,16 @@ export function HistorySection({
                     </>
                   )}
                   {fact.outcome === "failed" ? ` · ${t("history.failed")}` : null}
+                  {fact.actorName && fact.assistantLabel && fact.confirmedAt && (
+                    <div>
+                      <bdi>
+                        {t("history.confirmed", {
+                          person: fact.actorName,
+                          time: clock.format(new Date(fact.confirmedAt)),
+                        })}
+                      </bdi>
+                    </div>
+                  )}
                 </div>
                 {fact.canUndo ? (
                   <form action={undoHistoryAction}>

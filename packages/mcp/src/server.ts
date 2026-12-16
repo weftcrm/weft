@@ -13,7 +13,8 @@ import {
 import type pg from "pg";
 import { admit, InvalidToken, session } from "./database.ts";
 import { dispatch, type Reply } from "./protocol.ts";
-import { Oversize, readTool } from "./reads.ts";
+import { Oversize, readTool, tools } from "./reads.ts";
+import { runOperation } from "./writes.ts";
 
 function receive(req: IncomingMessage, signal: AbortSignal) {
   return new Promise<Buffer | number>((resolve) => {
@@ -42,6 +43,7 @@ export function endpoint(pool: pg.Pool, company: string, issuer: string, edge: s
   origin(issuer);
   if (edge.length < 32) throw new Error("Missing edge secret");
   const key = Buffer.from(hkdfSync("sha256", edge, company, "weft pagination", 32));
+  const stateKey = Buffer.from(hkdfSync("sha256", edge, company, "weft confirmation", 32));
   const enter = admission(
     new Map([["mcp", { rate: 50, active: 32, networkRate: 10, networkActive: 4 }]]),
   );
@@ -126,10 +128,20 @@ export function endpoint(pool: pg.Pool, company: string, issuer: string, edge: s
             body: { jsonrpc: "2.0", error: { code: -32700, message: "Parse error" } },
           };
         }
-        const reply = await dispatch(h, body, identity.level, (tool, args) =>
-          transaction((client) =>
-            readTool(client, { ...identity, company, issuer, key }, tool, args),
-          ),
+        const reply = await dispatch(h, body, identity.level, (tool, args, state) =>
+          !tools.some((t) => t.name === tool)
+            ? runOperation(
+                pool,
+                transaction,
+                { ...identity, company, issuer, key: stateKey },
+                token,
+                tool,
+                args,
+                state,
+              )
+            : transaction((client) =>
+                readTool(client, { ...identity, company, issuer, key }, tool, args),
+              ),
         );
         if (
           reply.status === 200 &&

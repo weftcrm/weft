@@ -14,7 +14,7 @@
 // people and businesses of "Bottega Esempio" appear, and email addresses use
 // example.test.
 import { randomUUID } from "node:crypto";
-import pg from "pg";
+import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadShippedMigrations, migrate } from "../../src/admin.ts";
 import {
@@ -252,10 +252,10 @@ function randomFrom(seed: number): () => number {
 
 beforeAll(async () => {
   database = await createTestDatabase();
-  runtime = new pg.Pool({ connectionString: database.urlFor(RUNTIME_ROLE), max: 2 });
-  business = new pg.Pool({ connectionString: database.urlFor(BUSINESS_ROLE), max: 4 });
-  jobs = new pg.Pool({ connectionString: database.urlFor(JOBS_ROLE), max: 1 });
-  migrator = new pg.Pool({ connectionString: database.urlFor(MIGRATOR_ROLE), max: 2 });
+  runtime = database.pool(RUNTIME_ROLE, 2);
+  business = database.pool(BUSINESS_ROLE, 4);
+  jobs = database.pool(JOBS_ROLE, 1);
+  migrator = database.pool(MIGRATOR_ROLE, 2);
   admin = await database.connect("admin");
 
   await withCompany(runtime, COMPANY, (client) =>
@@ -290,11 +290,6 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await admin?.end();
-  await runtime?.end();
-  await business?.end();
-  await jobs?.end();
-  await migrator?.end();
   await database?.drop();
 });
 

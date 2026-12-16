@@ -21,6 +21,7 @@
 // a function it may call). Anything else, and any reason the holder gives (such
 // as a session lock whose state is not known), discards it, so the server ends
 // that session and everything it held.
+import { AsyncLocalStorage } from "node:async_hooks";
 import type pg from "pg";
 
 /** Name of the transaction-local setting the policies read. */
@@ -141,11 +142,19 @@ export async function holdConnection(pool: pg.Pool): Promise<HeldConnection> {
     }
   };
 
+  // A second BEGIN on this backend would share the first caller's transaction.
+  let active = false;
+  const claim = () => {
+    if (active) throw new Error("the connection already has an active transaction");
+    active = true;
+  };
+
   const open = async (companyId: string): Promise<{ end(): Promise<void> }> => {
     if (!UUID.test(companyId)) throw new Error("the company id must be a uuid");
     if (released) throw new Error("the connection was already given back");
     const unusable = failed ?? tainted;
     if (unusable !== undefined) throw unusable;
+    claim();
     let ended = false;
     const end = async (): Promise<void> => {
       if (ended) return;
@@ -157,6 +166,7 @@ export async function holdConnection(pool: pg.Pool): Promise<HeldConnection> {
         throw rollbackError;
       } finally {
         await clear();
+        active = false;
       }
     };
     try {
@@ -180,6 +190,7 @@ export async function holdConnection(pool: pg.Pool): Promise<HeldConnection> {
     if (released) throw new Error("the connection was already given back");
     const unusable = failed ?? tainted;
     if (unusable !== undefined) throw unusable;
+    claim();
     try {
       await client.query("begin");
       await client.query("select pg_catalog.set_config($1, $2, true)", [
@@ -204,10 +215,27 @@ export async function holdConnection(pool: pg.Pool): Promise<HeldConnection> {
       throw error;
     } finally {
       await clear();
+      active = false;
     }
   };
 
   return { client, signal: controller.signal, inCompany, open, release };
+}
+
+// A transport can hold one cancellable backend across the registry's
+// sequential transactions. Each transaction still establishes its own proof.
+const scoped = new AsyncLocalStorage<{
+  pool: pg.Pool;
+  held: HeldConnection;
+  signal: AbortSignal;
+}>();
+export function onHeldConnection<T>(
+  pool: pg.Pool,
+  held: HeldConnection,
+  signal: AbortSignal,
+  work: () => Promise<T>,
+) {
+  return scoped.run({ pool, held, signal }, work);
 }
 
 /**
@@ -229,6 +257,16 @@ export async function withCompany<T>(
   work: (client: pg.PoolClient) => Promise<T>,
 ): Promise<T> {
   if (!UUID.test(companyId)) throw new Error("the company id must be a uuid");
+  const scope = scoped.getStore();
+  if (scope?.pool === pool) {
+    scope.signal.throwIfAborted();
+    return scope.held.inCompany(companyId, async (client) => {
+      scope.signal.throwIfAborted();
+      const result = await work(client);
+      scope.signal.throwIfAborted();
+      return result;
+    });
+  }
   const held = await holdConnection(pool);
   try {
     return await held.inCompany(companyId, work);

@@ -10,7 +10,16 @@ import { type QuoteDocument, quoteDocumentOf } from "./quotes.ts";
 export type ReviewRequest =
   | { action: "core.quote.cancelled"; target: string; input: Record<string, never> }
   | { action: "core.order.created"; target: string; input: { previous: null; change: null } }
-  | { action: "core.contact.merged"; target: string; input: { absorbedId: string } }
+  | {
+      action: "core.person.roles_set" | "core.person.sites_set";
+      target: string;
+      input: { ids: string[] };
+    }
+  | {
+      action: "core.contact.merged" | "core.contact.unmerged";
+      target: string;
+      input: { absorbedId: string };
+    }
   | {
       action: "core.contact.status_changed_many";
       target: string;
@@ -28,7 +37,18 @@ export interface ConfirmationView {
   document?: QuoteDocument;
   deal?: string;
   dealTitle?: string;
+  member?: string;
+  before?: Assignment[];
+  after?: Assignment[];
+  moved?: Partial<
+    Record<"note" | "channel" | "status_change" | "activity" | "deal" | "quote", number>
+  >;
   timeZone: string;
+}
+
+export interface Assignment {
+  name: string | null;
+  ready_key?: string | null;
 }
 
 export type Confirmation =
@@ -46,27 +66,6 @@ export interface Decision {
   decision: "approved" | "denied";
   nonce: string;
   digest: string;
-}
-
-export function requestConfirmation(
-  pool: pg.Pool,
-  companyId: string,
-  actor: PersonActor,
-  request: ReviewRequest,
-): Promise<string> {
-  return asViewer(
-    pool,
-    companyId,
-    actor,
-    async (client) =>
-      (
-        await client.query("select weft.request_confirmation($1,$2,$3) as id", [
-          request.action,
-          request.target,
-          request.input,
-        ])
-      ).rows[0].id,
-  );
 }
 
 export function reviewConfirmation(
@@ -112,6 +111,13 @@ export async function executeConfirmation(
     },
     via: "mcp",
     action: `${action}@1`,
-    target: { kind: action.startsWith("core.contact.") ? "contact" : "quote", id: target },
+    target: {
+      kind: action.startsWith("core.contact.")
+        ? "contact"
+        : action.startsWith("core.person.")
+          ? "user"
+          : "quote",
+      id: target,
+    },
   });
 }

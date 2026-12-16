@@ -163,6 +163,7 @@ export const PLUGIN_GRANTS: Readonly<Record<string, readonly string[]>> = {
 };
 
 const ASSISTANT_READ = [
+  "function weft.confirmation_result(p_id uuid): EXECUTE",
   "function weft.assistant_admission(): EXECUTE",
   "function weft.agenda_for(p_day date, p_after uuid): EXECUTE",
   "function weft.catalog_price_lists(): EXECUTE",
@@ -225,7 +226,8 @@ const ASSISTANT_READ = [
   "function weft.bind_assistant(p_token text): EXECUTE",
 ];
 const ASSISTANT_WRITE = [
-  "function weft.request_confirmation(p_action text, p_target uuid, p_input jsonb): EXECUTE",
+  "function weft.assistant_request(p_tool text, p_action text, p_target uuid, p_input jsonb, p_key text): EXECUTE",
+  "function weft.assistant_write(p_tool text, p_record uuid, p_fact uuid): EXECUTE",
   "function weft.admit_person_action(p_action_id text, p_action_version integer, p_target_kind text, p_target_id uuid): EXECUTE",
   "function weft.contact_add_activity(p_call uuid, p_contact uuid, p_kind text, p_title text, p_local text, p_assignee uuid): EXECUTE",
   "function weft.contact_add_note(p_call uuid, p_contact uuid, p_body text): EXECUTE",
