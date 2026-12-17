@@ -400,6 +400,30 @@ jobs:
           - name: Test server install
             over_earlier: false
             runner: ubuntu-26.04
+          - name: Compare 8b3a415 trial 1
+            over_earlier: false
+            runner: ubuntu-26.04
+            revision: 8b3a4154cabb47d0858ba9735ff6f9049759482e
+          - name: Compare d64e166 trial 1
+            over_earlier: false
+            runner: ubuntu-26.04
+            revision: d64e16693765dad481f45d62336199806d48a129
+          - name: Compare 8b3a415 trial 2
+            over_earlier: false
+            runner: ubuntu-26.04
+            revision: 8b3a4154cabb47d0858ba9735ff6f9049759482e
+          - name: Compare d64e166 trial 2
+            over_earlier: false
+            runner: ubuntu-26.04
+            revision: d64e16693765dad481f45d62336199806d48a129
+          - name: Compare 8b3a415 trial 3
+            over_earlier: false
+            runner: ubuntu-26.04
+            revision: 8b3a4154cabb47d0858ba9735ff6f9049759482e
+          - name: Compare d64e166 trial 3
+            over_earlier: false
+            runner: ubuntu-26.04
+            revision: d64e16693765dad481f45d62336199806d48a129
           - name: Test server install, over an earlier install
             over_earlier: true
             runner: ubuntu-24.04
@@ -422,6 +446,13 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Install the pinned runtime for the comparison
+        if: matrix.revision
+        env:
+          REVISION: ${{ matrix.revision }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$REVISION"
+          git checkout --detach "$REVISION"
       - name: Name the test site on this runner
         run: echo "127.0.0.1 $WEFT_SITE_ADDRESS" | sudo tee -a /etc/hosts
       - name: Record Docker versions
@@ -575,7 +606,7 @@ jobs:
           sudo WEFT_HOME="$WEFT_HOME" WEFT_SITE_ADDRESS="$WEFT_SITE_ADDRESS" WEFT_EDGE_TLS="$WEFT_EDGE_TLS" \
             WEFT_COMPOSE_EXTRA="$GITHUB_WORKSPACE/deploy/test-server/compose.ci.yaml" \
             deploy/test-server/install.sh 2>&1 | tee "$RUNNER_TEMP/install.txt"
-          test "$(docker run --rm --network none --entrypoint printenv weft-app:local WEFT_VERSION)" = "$GITHUB_SHA"
+          test "$(docker run --rm --network none --entrypoint printenv weft-app:local WEFT_VERSION)" = "$(git rev-parse HEAD)"
           test "$(docker inspect --format '{{index .Config.Labels "org.weftcrm.weft.caddyfile"}}' weft-edge-1)" = \
             "$(sha256sum deploy/test-server/Caddyfile | awk '{print $1}')"
           if [ "$OVER_EARLIER" = true ]; then
@@ -737,7 +768,7 @@ jobs:
           test -f "$slow_lock"
           sudo WEFT_HOME="$WEFT_HOME" WEFT_COMPOSE_EXTRA="$GITHUB_WORKSPACE/deploy/test-server/compose.ci.yaml" \
             deploy/test-server/install.sh | tee "$RUNNER_TEMP/reinstall.txt"
-          test "$(docker run --rm --network none --entrypoint printenv weft-app:local WEFT_VERSION)" = "$GITHUB_SHA"
+          test "$(docker run --rm --network none --entrypoint printenv weft-app:local WEFT_VERSION)" = "$(git rev-parse HEAD)"
           wait "$lock_job"
           docker run --rm --network none --entrypoint sh weft-app:local -ec '
             test -f /srv/weft/deploy/test-server/plugin-barrier.sh
@@ -833,6 +864,20 @@ jobs:
           done
           echo "the edge has no local authority"
           exit 1
+      - name: Use the same probe against both images
+        if: matrix.revision
+        run: |
+          git restore --source="$GITHUB_SHA" --worktree -- apps/web/test/install apps/web/test/browser/release-root.ts
+          python3 - <<'PYTHON'
+          from pathlib import Path
+          p = Path("apps/web/test/install/mcp-sales.ts")
+          s = p.read_text()
+          # Use only the setup common to both releases. The timed deal
+          # creation, flood and page probes remain identical.
+          p.write_text(s[:s.index('  await check("catalog.regime_select"')] +
+                       '  await core.selectRegime(...ctx, "it");\n' +
+                       s[s.index('  return async () => {'):])
+          PYTHON
       - name: Check the installed instance
         working-directory: apps/web
         env:
