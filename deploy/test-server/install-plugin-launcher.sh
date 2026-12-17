@@ -23,6 +23,8 @@ for ((depth=0; ; depth++)); do
   [ "$node_entry" != / ] || break
 done
 "$node_bin" -e 'if (+process.versions.node.split(".")[0] < 24) process.exit(1)' || fail node_24_required
+exec 8>/run/weft-plugin-launcher-install.lock
+flock --exclusive --nonblock 8 || fail launcher_install_busy
 base=/var/lib/weft-plugin-launcher
 for dir in /var/lib "$base" "$base/releases" "$base/channel" "$base/artefacts"; do
   [ ! -L "$dir" ] || fail unsafe_launcher_directory
@@ -68,7 +70,12 @@ systemctl restart weft-plugin-launcher.service
 for ((attempt=0; attempt<60; attempt++)); do
   if [ -S "$base/channel/launcher.sock" ] &&
     [ "$(stat -c '%u:%g:%a' "$base/channel/launcher.sock")" = "0:$core_gid:660" ] &&
-    systemctl is-active --quiet weft-plugin-launcher.service; then
+    systemctl is-active --quiet weft-plugin-launcher.service &&
+    "$node_bin" --input-type=module -e '
+      const root = process.argv[1];
+      const { targetLauncherReady } = await import(`${root}/packages/core/src/plugin-runner/supervisor.ts`);
+      if (!(await targetLauncherReady(root, process.argv[2], process.argv[3], AbortSignal.timeout(2500)))) process.exit(1);
+    ' "$release" "$base/artefacts" "$base/channel/launcher.sock"; then
     printf 'weft launcher: ready\n'
     exit 0
   fi
