@@ -856,20 +856,18 @@ jobs:
           set -euo pipefail
           client=()
           if [[ "$LOAD" == sales ]]; then
-            # Keep the burst generator on one logical CPU. Give the edge
-            # its sibling for TLS and proxy work. The app, MCP, workers and
-            # database still share the remaining cores in both intervals.
+            # The runner also generates all the traffic. Put that client
+            # and the services handling bursts on the first physical core,
+            # including SMT siblings. Keep page rendering on the other cores.
+            # PostgreSQL can use every CPU throughout both intervals.
             topology="$(lscpu -p=CPU,CORE | grep -v '^#')"
-            client_cpu="$(head -1 <<<"$topology" | cut -d, -f1)"
-            edge_cpus="$(awk -F, 'NR==1 {core=$2; next} $2==core {print $1}' <<<"$topology" | paste -sd,)"
-            server_cpus="$(awk -F, 'NR==1 {core=$2} $2!=core {print $1}' <<<"$topology" | paste -sd,)"
-            test -n "$server_cpus" || { echo "Two cores required"; exit 1; }
-            # Without SMT, let the edge share the server cores.
-            edge_cpus="${edge_cpus:-$server_cpus}"
-            echo "Client CPU $client_cpu, edge CPUs $edge_cpus, server CPUs $server_cpus"
-            docker update --cpuset-cpus "$server_cpus" weft-{app,mcp,db,work,retain}-1
-            docker update --cpuset-cpus "$edge_cpus" weft-edge-1
-            client=(taskset -c "$client_cpu")
+            burst_cpus="$(awk -F, 'NR==1 {core=$2} $2==core {print $1}' <<<"$topology" | paste -sd,)"
+            web_cpus="$(awk -F, 'NR==1 {core=$2} $2!=core {print $1}' <<<"$topology" | paste -sd,)"
+            test -n "$web_cpus" || { echo "Two cores required"; exit 1; }
+            echo "Client, edge and background CPUs $burst_cpus, web CPUs $web_cpus"
+            docker update --cpuset-cpus "$burst_cpus" weft-{edge,mcp,work,retain}-1
+            docker update --cpuset-cpus "$web_cpus" weft-app-1
+            client=(taskset -c "$burst_cpus")
             # Only the disposable web and MCP containers and checker use this
             # test release. Leave the image and the checkout untouched.
             web="$(node --input-type=module -e '
