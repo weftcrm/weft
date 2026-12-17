@@ -460,6 +460,14 @@ it("lists and reprojects only the installed Sales card fields under live assista
   if (!release) throw new Error("Missing Sales package");
   const checked = await integrity.copyOfficialPlugin(release);
   if (checked.answer !== "verified") throw new Error("Invalid Sales package");
+  const scoped = JSON.parse(JSON.stringify(checked.manifest));
+  scoped.actions.find(
+    ({ id }: { id: string }) => id === "sales.quotes.list",
+  ).mcp.inputSchema.properties.limit.scope = true;
+  expect(await installPlugin(...viewer, JSON.stringify(scoped))).toMatchObject({
+    answer: "manifest",
+    refusal: { ok: false },
+  });
   const { token } = await fixtureCredential(admin, company, web.id, "read", "key");
   const list = (broker: Broker) =>
     broker.call({ id: "list", token: broker.token, method: "records.list", params: {} });
