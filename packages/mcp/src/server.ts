@@ -55,11 +55,17 @@ export function endpoint(pool: pg.Pool, company: string, issuer: string, edge: s
   return createServer(async (req, res) => {
     for (const [k, v] of Object.entries(headers)) res.setHeader(k, v);
     function send(status: number, body?: unknown) {
-      if (res.destroyed || res.writableEnded) return;
-      if (status === 429) res.setHeader("retry-after", "1");
-      if (!req.complete) res.setHeader("connection", "close");
-      if (body !== undefined) res.setHeader("content-type", "application/json");
-      res.writeHead(status).end(JSON.stringify(body));
+      const write = () => {
+        if (res.destroyed || res.writableEnded) return;
+        if (status === 429) res.setHeader("retry-after", "1");
+        if (!req.complete) res.setHeader("connection", "close");
+        if (body !== undefined) res.setHeader("content-type", "application/json");
+        res.writeHead(status).end(JSON.stringify(body));
+      };
+      // The headers callback can run before Node processes the body in
+      // the same packet. Give it one turn, never wait on a slow sender.
+      if ((status === 401 || status === 429) && !req.complete) setImmediate(write);
+      else write();
     }
     function challenge(error?: "invalid_token" | "insufficient_scope") {
       const write = error === "insufficient_scope";

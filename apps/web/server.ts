@@ -3,6 +3,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { isIP } from "node:net";
 import { Readable } from "node:stream";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { sweepOfficialPluginStages } from "@weft/core";
 import {
@@ -59,26 +60,37 @@ async function oauth(request: IncomingMessage, response: ServerResponse) {
   const secret = edgeSecret();
   if (!url || !company || !issuer || !secret) return response.writeHead(503).end();
   backchannel ??= createOAuthBackchannel(oauthPool(url), company, issuer, secret);
-  const controller = new AbortController();
-  response.once("close", () => controller.abort());
   const headers = new Headers();
-  for (const [key, value] of Object.entries(request.headers)) {
+  for (const key of [EDGE_HEADER, "x-weft-client-ip", "authorization", "content-type"]) {
+    const value = request.headers[key];
     if (typeof value === "string") headers.set(key, value);
   }
   // Most traffic during a flood is refused before a body is needed.
   // Leave the native stream alone until the handler admits this request.
   let body: Request["body"];
+  let controller: AbortController | undefined;
   const answer = await backchannel({
     url: issuer + request.url,
     method: request.method ?? "GET",
     headers,
-    signal: controller.signal,
+    get signal() {
+      if (!controller) {
+        const active = new AbortController();
+        if (response.destroyed) active.abort();
+        else response.once("close", () => active.abort());
+        controller = active;
+      }
+      return controller.signal;
+    },
     get body() {
       if (request.method !== "POST") return null;
       body ??= Readable.toWeb(request) as Request["body"];
       return body;
     },
   });
+  // Let Node finish parsing an already buffered request after an early
+  // refusal. A partial upload still gets a closed connection on this turn.
+  if (!request.complete && answer.status === 429) await nextTurn();
   if (!request.complete) response.setHeader("connection", "close");
   await sendOAuth(response, answer);
 }
