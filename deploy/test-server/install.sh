@@ -66,6 +66,7 @@ BUILDX_DIR="$WEFT_HOME/buildx"
 BUILDKIT_OWNED="$WEFT_HOME/buildkit-owned"
 LEGACY_IMAGE_FILE="$WEFT_HOME/legacy-app-image"
 plugin_core_gid=""
+plugin_overlay_ready=no
 
 # The disk cap a new instance starts with: the default of migration 0014.
 readonly DISK_CAP_BYTES=5000000000
@@ -108,7 +109,7 @@ compose() {
   if [ -f "$WEFT_HOME/compose.override.yaml" ]; then
     files+=(-f "$WEFT_HOME/compose.override.yaml")
   fi
-  if [ -n "$plugin_core_gid" ] && [ -f "$WEFT_HOME/compose.plugins.yaml" ]; then
+  if [ "$plugin_overlay_ready" = yes ] && [ -n "$plugin_core_gid" ]; then
     files+=(-f "$WEFT_HOME/compose.plugins.yaml")
   fi
   WEFT_PLUGIN_CORE_GID="$plugin_core_gid" docker compose --project-name weft --env-file "$ENV_FILE" "${files[@]}" "$@"
@@ -382,6 +383,8 @@ say "settings in $ENV_FILE (root only)"
 # 4. The compose files and the measurement, next to the settings.
 install -m 600 "$here/compose.yaml" "$WEFT_HOME/compose.yaml"
 install -m 600 "$here/compose.plugins.yaml" "$WEFT_HOME/compose.plugins.yaml"
+# The disk preflight can run against a release that has no MCP service yet.
+plugin_overlay_ready=yes
 install -m 644 "$here/Caddyfile" "$WEFT_HOME/Caddyfile"
 # Compose tracks the bind mount path, not its contents. Include the digest in
 # the service configuration so step 8 replaces Caddy when its rules change.
