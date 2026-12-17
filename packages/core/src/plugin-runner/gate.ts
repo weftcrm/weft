@@ -50,6 +50,11 @@ export async function runnerFingerprint(root: string): Promise<string> {
         await add("packages/core/migrations/0065_plugin_assistant_read.sql");
       if (path === "packages/core/src/plugin-runner/mcp-tools.ts") {
         await add("packages/core/migrations/0066_plugin_mcp_tools.sql");
+        await add("deploy/test-server/compose.plugins.yaml");
+        await add("deploy/test-server/install-plugin-launcher.sh");
+        await add("deploy/test-server/weft-plugin-launcher-run.sh");
+        await add("deploy/test-server/weft-plugin-launcher.service");
+        await add("deploy/test-server/install.sh");
         await add("packages/core/src/grants.ts");
         await add("packages/mcp/src/protocol.ts");
         await add("packages/mcp/src/server.ts");

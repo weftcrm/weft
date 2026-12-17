@@ -28,6 +28,7 @@ interface Invocation {
   credential: { kind: "assistant"; token: string };
   signal: AbortSignal;
   store?: string;
+  releaseRoot?: string;
   sales?: { limit: number; card: McpCard };
 }
 
@@ -78,7 +79,7 @@ export async function runAssistantRead(
 ) {
   const { company, installation, plugin, publisher, action, version, root, input } = invocation;
   const credential = { ...invocation.credential };
-  const { sales, store } = invocation;
+  const { sales, store, releaseRoot = repositoryRoot() } = invocation;
   const contactFields = [...invocation.contactFields];
   const signal = AbortSignal.any([invocation.signal, AbortSignal.timeout(10_000)]);
   const expires = performance.now() + 10_000;
@@ -87,7 +88,7 @@ export async function runAssistantRead(
   }
   live();
   if (credential.kind !== "assistant" || !UUID.test(root)) refuse();
-  if ((await gate.targetBarrierStatus(repositoryRoot())) !== "barrier_ready") refuse();
+  if ((await gate.targetBarrierStatus(releaseRoot)) !== "barrier_ready") refuse();
   const release = await verified(plugin, publisher, store);
   const token = randomBytes(32).toString("hex");
   const target = {
@@ -237,7 +238,7 @@ export async function runAssistantRead(
     const current = await verified(context.plugin, context.publisher, store);
     if (current.digest !== context.release.digest || current.manifest !== context.release.manifest)
       refuse();
-    if ((await gate.targetBarrierStatus(repositoryRoot())) !== "barrier_ready") refuse();
+    if ((await gate.targetBarrierStatus(releaseRoot)) !== "barrier_ready") refuse();
     return await transaction(async (client) => {
       match(await check(client));
       const rows = [];

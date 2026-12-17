@@ -39,8 +39,8 @@ export interface EngineeringRunnerConfig {
   readonly limits?: Partial<Limits>;
 }
 
-export function connectLauncher(request: LaunchRequest): Socket {
-  const socket = createConnection({ path: LAUNCHER_SOCKET, allowHalfOpen: true });
+export function connectLauncher(request: LaunchRequest, path = LAUNCHER_SOCKET): Socket {
+  const socket = createConnection({ path, allowHalfOpen: true });
   socket.on("error", () => undefined);
   socket.write(encode(request));
   return socket;
@@ -56,6 +56,7 @@ export async function startTargetSupervisor(config: {
   releaseRoot: string;
   artefactStore: string;
   signal?: AbortSignal;
+  socketPath?: string;
 }) {
   config.signal?.throwIfAborted();
   if (process.platform !== "linux") throw new RunnerError("unsupported_platform");
@@ -63,10 +64,39 @@ export async function startTargetSupervisor(config: {
   const { image, limits, deadlines } = await requireTargetBarrier(config.releaseRoot);
   return openSupervisor(
     { artefactStore: config.artefactStore, image, limits, deadlines },
-    connectLauncher,
+    (request) => connectLauncher(request, config.socketPath),
     deadlines.launcherChannelMs,
     config.signal,
   );
+}
+
+// Discovery checks the live launcher without taking its singleton lease.
+export async function targetLauncherReady(
+  root: string,
+  store: string,
+  socketPath: string,
+  signal: AbortSignal,
+) {
+  try {
+    const { image, limits } = await requireTargetBarrier(root);
+    signal.throwIfAborted();
+    const socket = connectLauncher({ type: "check", image, store, limits }, socketPath);
+    const cancel = armDeadline(socket, 500);
+    const abort = () => socket.destroy(new RunnerError("stopped"));
+    signal.addEventListener("abort", abort, { once: true });
+    try {
+      const packet = (await launcherPackets(socket).next()).value;
+      return (
+        packet?.source === "launcher" && object(JSON.parse(packet.body.toString())).type === "ready"
+      );
+    } finally {
+      signal.removeEventListener("abort", abort);
+      cancel();
+      socket.destroy();
+    }
+  } catch {
+    return false;
+  }
 }
 
 function armDeadline(socket: Socket, milliseconds: number) {

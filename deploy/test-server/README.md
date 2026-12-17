@@ -244,6 +244,51 @@ Settings can read release evidence. Only the privileged launcher can compare
 live host facts and broker identities. It refuses a changed host with
 `barrier_report_mismatch`. Declarative plugins remain available.
 
+### Optional MCP plugin launcher
+
+After the final target report is approved, check out the reviewed release that
+contains it on that same host. Run the separate launcher installer as root.
+Use its full release commit and the first broker UID from the measured report.
+The host needs the measured Docker runtime image and the root-owned Node binary
+from the barrier run. Reserve all six measured numeric identities for Weft.
+
+```sh
+release=$(git rev-parse HEAD)
+sudo deploy/test-server/install-plugin-launcher.sh "$release" 61000
+```
+
+The command stages the committed release in a root-owned directory, verifies
+its signed report, and enables `weft-plugin-launcher.service`. The unit checks
+live host facts and the measured image before opening its socket. It shares the
+barrier's launcher lock and creates the measured, bounded `weftplugins.slice`.
+Running the normal installer does not install or start this privileged service.
+
+Set `WEFT_PLUGIN_BROKER_UID=61000` in the root-owned `weft.env`, substituting
+that same measured UID, and run `deploy/test-server/install.sh` again. The
+optional Compose file gives only MCP the measured supplemental group (the
+first UID plus four). MCP mounts the launcher channel directory read-only and
+its dedicated artefact store writable. It keeps its existing non-root identity
+and database role. The channel directory survives launcher restarts so the
+container connects to the replacement socket without a remount. The Docker
+socket and the signing key stay on the host. This setup expects rootful Docker
+without user namespace remapping of the measured group.
+
+Expect only `sales.quotes.list` and `sales.orders.list` once the company has
+assistants enabled and the matching official Vendite card enabled. Use the
+existing remove-and-restore flow if Settings asks for a release restore. The
+installer leaves the overlay off when the host directories are missing or
+have the wrong ownership or mode. MCP hides plugin tools if the signed report,
+launcher connection or artefact store fails its checks. The rest of MCP and
+the web app keep their own configuration.
+
+To stop exposure immediately, stop `weft-plugin-launcher.service`. To remove
+the mounts on the next install, remove `WEFT_PLUGIN_BROKER_UID` from `weft.env`
+and rerun the installer. Stop the service before another target measurement,
+then stage the newly reviewed release with the launcher installer before
+restarting MCP with the matching release. The service keeps previous committed
+snapshots under `/var/lib/weft-plugin-launcher/releases` for operator rollback.
+Only remove a snapshot after confirming that the service unit no longer uses it.
+
 ### Shared image cache after the barrier run
 
 These are approximate Linux amd64 sizes before layer sharing. The classic

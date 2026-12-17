@@ -3,7 +3,7 @@ import { constants } from "node:fs";
 import { access, readFile } from "node:fs/promises";
 import { Socket } from "node:net";
 import { checkedResponse } from "@weft/plugin-sdk";
-import { LAUNCHER_SOCKET } from "./launcher-protocol.ts";
+import { LAUNCHER_SOCKET, MCP_LAUNCHER_SOCKET } from "./launcher-protocol.ts";
 import { groupLimits, noCapabilities } from "./linux.ts";
 import {
   CALL_TIMEOUT_MS,
@@ -35,7 +35,7 @@ async function broker(): Promise<void> {
     !noCapabilities(status)
   )
     throw new RunnerError("barrier_unavailable");
-  for (const path of [LAUNCHER_SOCKET, "/var/run/docker.sock"]) {
+  for (const path of [LAUNCHER_SOCKET, MCP_LAUNCHER_SOCKET, "/var/run/docker.sock"]) {
     if (
       await access(path, constants.W_OK).then(
         () => true,

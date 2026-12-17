@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Applied by the installer only for an explicitly configured launcher.
+services:
+  mcp:
+    group_add:
+      - "${WEFT_PLUGIN_CORE_GID:?set by install.sh from the measured broker UID}"
+    environment:
+      WEFT_PLUGIN_ARTEFACT_STORE: /var/lib/weft-plugin-launcher/artefacts
+    volumes:
+      - type: bind
+        source: /var/lib/weft-plugin-launcher/channel
+        target: /var/lib/weft-plugin-launcher/channel
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /var/lib/weft-plugin-launcher/artefacts
+        target: /var/lib/weft-plugin-launcher/artefacts
+        bind:
+          create_host_path: false

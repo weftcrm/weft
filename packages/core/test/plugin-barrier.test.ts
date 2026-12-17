@@ -58,6 +58,11 @@ beforeEach(async () => {
   key = generateKeyPairSync("ed25519").privateKey;
   for (const entry of [
     "deploy/test-server/plugin-barrier.sh",
+    "deploy/test-server/compose.plugins.yaml",
+    "deploy/test-server/install-plugin-launcher.sh",
+    "deploy/test-server/weft-plugin-launcher-run.sh",
+    "deploy/test-server/weft-plugin-launcher.service",
+    "deploy/test-server/install.sh",
     "packages/core/migrations/0035_plugin_context.sql",
     "packages/core/migrations/0036_plugin_runner.sql",
     "packages/core/migrations/0037_plugin_integrity.sql",

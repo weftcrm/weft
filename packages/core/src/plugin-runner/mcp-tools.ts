@@ -8,18 +8,20 @@ import type pg from "pg";
 import { copyOfficialPlugin, officialPlugin } from "../plugin-integrity/index.ts";
 import { repositoryRoot } from "../repository-root.ts";
 import { type AssistantTransaction, runAssistantRead } from "./assistant-read.ts";
-import { targetBarrierStatus } from "./gate.ts";
-import { LAUNCHER_SOCKET } from "./launcher-protocol.ts";
+import { MCP_LAUNCHER_SOCKET } from "./launcher-protocol.ts";
 import { RunnerError } from "./protocol.ts";
-import { startTargetSupervisor } from "./supervisor.ts";
+import { startTargetSupervisor, targetLauncherReady } from "./supervisor.ts";
 
 const plugin = "com.weft.vendite";
 const publisher = "weft";
 const names = new Set(["sales.quotes.list", "sales.orders.list"]);
 export const isPluginMcpTool = (name: string) => names.has(name);
 
-export function pluginMcpTools(pool: pg.Pool, store: string | undefined) {
-  const root = repositoryRoot();
+export function pluginMcpTools(
+  pool: pg.Pool,
+  store: string | undefined,
+  { root = repositoryRoot(), socketPath = MCP_LAUNCHER_SOCKET } = {},
+) {
   const configured = process.platform === "linux" && store !== undefined && isAbsolute(store);
   return async (
     company: string,
@@ -28,15 +30,15 @@ export function pluginMcpTools(pool: pg.Pool, store: string | undefined) {
     transaction: AssistantTransaction,
   ) => {
     if (!configured || signal.aborted) return [];
-    if (!(await lstat(LAUNCHER_SOCKET).catch(() => undefined))?.isSocket()) return [];
+    if (!(await lstat(socketPath).catch(() => undefined))?.isSocket()) return [];
     if (
-      !(await access(LAUNCHER_SOCKET, constants.W_OK).then(
+      !(await access(socketPath, constants.W_OK).then(
         () => true,
         () => false,
       ))
     )
       return [];
-    if ((await targetBarrierStatus(root)) !== "barrier_ready") return [];
+    if (!(await targetLauncherReady(root, store, socketPath, signal))) return [];
     const release = officialPlugin(plugin, publisher);
     if (!release) return [];
     const checked = await copyOfficialPlugin(release, store);
@@ -90,12 +92,14 @@ export function pluginMcpTools(pool: pg.Pool, store: string | undefined) {
                   credential: { kind: "assistant", token },
                   signal,
                   store,
+                  releaseRoot: root,
                 },
                 async (broker) => {
                   const supervisor = await startTargetSupervisor({
                     releaseRoot: root,
                     artefactStore: store,
                     signal: broker.signal,
+                    socketPath,
                   });
                   try {
                     let output: unknown;
