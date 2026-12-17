@@ -545,6 +545,8 @@ async function main(): Promise<void> {
       business,
       owner,
       filesDir,
+      site: archive,
+      sessionFor: (id) => openFullSession({ adminUrl: ADMIN_URL } as TestDatabase, id),
     });
     ok(
       "assistant discovery, stateless reads, writes, confirmations, consent scope and cancellation through the edge",

@@ -70,6 +70,7 @@ import {
   readQuoteDocument,
   readRecordHistory,
   readRoles,
+  reconcileVenditeMenu,
   resolveSalesProvider,
   reviseOrder,
   reviseQuote,
@@ -1617,6 +1618,10 @@ describe("signed quote", () => {
       ).toBe(5);
       expect(await bind(replacement, "sales.quotes")).toBe("bound");
       expect(await venditeMenu(business, id, giulia)).toBe(true);
+      const reconciliationError = vi.fn();
+      expect(await reconcileVenditeMenu(business, id, giulia, reconciliationError)).toBe(true);
+      expect(await reconcileVenditeMenu(business, id, owner, reconciliationError)).toBe(true);
+      expect(reconciliationError).not.toHaveBeenCalled();
       expect(await venditeAccess(business, id, giulia)).toBe("replacement");
       expect((await readOrder(business, id, giulia, quote))?.canEdit).toBe(false);
       expect(await bind(replacement, "sales.orders")).toBe("bound");

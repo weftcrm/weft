@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type pg from "pg";
 import { expect, it, vi } from "vitest";
-import { createOAuthBackchannel, registeredRedirect } from "../src/oauth.ts";
+import { createOAuthBackchannel, createOAuthResponder, registeredRedirect } from "../src/oauth.ts";
 
 const issuer = "https://crm.example.test";
 const edge = randomBytes(32).toString("base64url");
@@ -31,6 +31,35 @@ it("refuses excess registrations without opening the incoming stream", async () 
   expect(read).toHaveBeenCalledOnce();
   expect((await handle(request)).status).toBe(429);
   expect(read).toHaveBeenCalledOnce();
+});
+
+it("keeps the native reply identical and refuses excess requests before stream setup", async () => {
+  const native = createOAuthResponder({ connect } as unknown as pg.Pool, "", issuer, edge);
+  const fetchHandler = server();
+  for (const path of [
+    "/.well-known/oauth-authorization-server",
+    "/oauth/register",
+    "/oauth/revoke",
+  ]) {
+    const make = () =>
+      path.startsWith("/oauth/") ? post(path, "{}") : new Request(issuer + path, { headers });
+    const reply = await native(make());
+    const response = await fetchHandler(make());
+    expect(reply.status).toBe(response.status);
+    expect(reply.headers).toEqual(Object.fromEntries(response.headers));
+    expect(reply.body ?? "").toBe(await response.text());
+  }
+  const next = post("/oauth/register", "{}");
+  const signal = vi.spyOn(next, "signal", "get");
+  const body = vi.spyOn(next, "body", "get");
+  expect(await native(next)).toMatchObject({
+    status: 429,
+    headers: { "content-type": "application/json", "cache-control": "no-store" },
+    body: '{"error":"slow_down"}',
+  });
+  expect(signal).not.toHaveBeenCalled();
+  expect(body).not.toHaveBeenCalled();
+  expect(connect).not.toHaveBeenCalled();
 });
 
 it("publishes one issuer, S256 and public clients without accessing a database", async () => {
