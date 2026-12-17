@@ -502,6 +502,9 @@ it("lists and reprojects only the installed Sales card fields under live assista
       });
     await expect(
       invoke(async (broker) => {
+        expect(broker.releaseDigest).toBe(release.digest);
+        expect(broker.bundleDigest).toBe(checked.digest);
+        expect(broker.bundleDigest).not.toBe(broker.releaseDigest);
         expect(await list(broker)).toEqual({ id: "list", ok: true, result: [expected] });
         await expect(
           broker.call({

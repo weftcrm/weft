@@ -140,7 +140,7 @@ try {
   );
   for (const [index, id] of [quote, order].entries()) {
     const response = await tools[index]?.call({ limit: 1 });
-    assert.ok(response?.output, "assistant_tool_result_missing");
+    assert.ok(response?.output, response?.error ?? "assistant_tool_result_missing");
     assert.equal(response.output.references?.length, 1);
     assert.equal(response.output.references[0]?.id, id);
   }

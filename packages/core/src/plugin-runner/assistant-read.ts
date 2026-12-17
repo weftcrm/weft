@@ -50,6 +50,7 @@ type Broker = {
   action: string;
   version: number;
   releaseDigest: string;
+  bundleDigest: string | undefined;
   inputDigest: string;
   token: string;
   input: string;
@@ -66,7 +67,11 @@ async function verified(plugin: string, publisher: string, store?: string) {
   if (!release) return refuse();
   const checked = await integrity.copyOfficialPlugin(release, store);
   if (checked.answer !== "verified") return refuse();
-  return { digest: release.digest, manifest: JSON.stringify(checked.manifest) };
+  return {
+    digest: release.digest,
+    bundleDigest: checked.digest,
+    manifest: JSON.stringify(checked.manifest),
+  };
 }
 
 // Internal host boundary. The runner receives a one-invocation RPC capability.
@@ -203,6 +208,7 @@ export async function runAssistantRead(
       action: context.action,
       version: context.version,
       releaseDigest: context.release.digest,
+      bundleDigest: context.release.bundleDigest,
       inputDigest: context.inputDigest,
       token,
       input,
@@ -236,7 +242,11 @@ export async function runAssistantRead(
       refuse();
     if (!Array.isArray(references) || references.length > MAX_REQUESTS) refuse();
     const current = await verified(context.plugin, context.publisher, store);
-    if (current.digest !== context.release.digest || current.manifest !== context.release.manifest)
+    if (
+      current.digest !== context.release.digest ||
+      current.bundleDigest !== context.release.bundleDigest ||
+      current.manifest !== context.release.manifest
+    )
       refuse();
     if ((await gate.targetBarrierStatus(releaseRoot)) !== "barrier_ready") refuse();
     return await transaction(async (client) => {

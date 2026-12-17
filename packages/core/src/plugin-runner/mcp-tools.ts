@@ -95,6 +95,7 @@ export function pluginMcpTools(
                   releaseRoot: root,
                 },
                 async (broker) => {
+                  if (!broker.bundleDigest) throw new RunnerError("invalid_artefact");
                   const supervisor = await startTargetSupervisor({
                     releaseRoot: root,
                     artefactStore: store,
@@ -105,7 +106,7 @@ export function pluginMcpTools(
                     let output: unknown;
                     const outcome = await supervisor.run({
                       installation: broker.installation,
-                      digest: broker.releaseDigest,
+                      digest: broker.bundleDigest,
                       token: broker.token,
                       signal: broker.signal,
                       async current(signal) {
