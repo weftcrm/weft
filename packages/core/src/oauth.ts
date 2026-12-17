@@ -106,9 +106,17 @@ export const headers = {
   "content-security-policy": "default-src 'none'; frame-ancestors 'none'",
   "x-content-type-options": "nosniff",
 };
-const json = (body: unknown, status = 200) => Response.json(body, { status, headers });
+// Keep the wire representation independent of Fetch. A rate-limited
+// burst on the web process needs no response streams or body decoding.
+const jsonHeaders = { ...headers, "content-type": "application/json" };
+const json = (body: unknown, status = 200) => ({
+  status,
+  headers: jsonHeaders,
+  body: JSON.stringify(body),
+});
 const error = (value: string, status = 400) => json({ error: value }, status);
-const revoked = () => new Response(null, { status: 200, headers });
+const slowDown = error("slow_down", 429);
+const revoked = () => ({ status: 200, headers, body: null });
 
 export async function bodyOf(
   request: Pick<Request, "body">,
@@ -277,17 +285,31 @@ export function createOAuthBackchannel(
   issuer: string,
   edgeSecret: string,
 ) {
+  const handle = createOAuthResponder(pool, company, issuer, edgeSecret);
+  return async (request: Pick<Request, "method" | "url" | "headers" | "signal" | "body">) => {
+    const { status, headers, body } = await handle(request);
+    return new Response(body, { status, headers });
+  };
+}
+
+export function createOAuthResponder(
+  pool: pg.Pool,
+  company: string,
+  issuer: string,
+  edgeSecret: string,
+) {
   if (edgeSecret.length < 32) throw new Error("Missing edge secret");
+  const expectedEdge = digest(edgeSecret);
   const resource = `${origin(issuer)}/mcp`;
   const enter = admission();
   return async (
-    request: Pick<Request, "method" | "url" | "headers" | "signal" | "body">,
-  ): Promise<Response> => {
+    request: Pick<Request, "method" | "url" | "signal" | "body"> & {
+      headers: Pick<Headers, "get" | "has">;
+    },
+  ) => {
     const url = new URL(request.url);
     const path = url.pathname;
-    if (
-      !timingSafeEqual(digest(request.headers.get("x-weft-edge-secret") ?? ""), digest(edgeSecret))
-    )
+    if (!timingSafeEqual(digest(request.headers.get("x-weft-edge-secret") ?? ""), expectedEdge))
       return error("forbidden", 403);
     const ip = request.headers.get("x-weft-client-ip") ?? "";
     if (!isIP(ip) || ip.includes("%")) return error("forbidden", 403);
@@ -300,7 +322,7 @@ export function createOAuthBackchannel(
     if (url.search || request.headers.has("authorization")) return error("invalid_request");
     const sourceIp = sourceNetwork(ip);
     const release = enter(path, sourceIp);
-    if (!release) return error("slow_down", 429);
+    if (!release) return slowDown;
     const deadline = performance.now() + 10000;
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(10000)]);
     const execute = async <T>(sql: string, args: unknown[]) =>

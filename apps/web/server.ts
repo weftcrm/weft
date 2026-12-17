@@ -3,9 +3,10 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { isIP } from "node:net";
 import { Readable } from "node:stream";
+import { setImmediate } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { sweepOfficialPluginStages } from "@weft/core";
-import { admission, createOAuthBackchannel, createPool, sourceNetwork } from "@weft/core/mcp";
+import { admission, createOAuthResponder, createPool, sourceNetwork } from "@weft/core/mcp";
 import next from "next";
 import { destinationCookie } from "./lib/destination.ts";
 import { EDGE_HEADER, edgeSecret, throughEdge } from "./lib/edge.ts";
@@ -37,33 +38,39 @@ const enter = admission(
     ["decision", { rate: 5, active: 8 }],
   ]),
 );
-let backchannel: ReturnType<typeof createOAuthBackchannel> | undefined;
+let backchannel: ReturnType<typeof createOAuthResponder> | undefined;
 async function oauth(request: IncomingMessage, response: ServerResponse) {
   const { WEFT_DATABASE_URL: url, WEFT_COMPANY_ID: company, WEFT_BASE_URL: issuer } = process.env;
   const secret = edgeSecret();
   if (!url || !company || !issuer || !secret) return response.writeHead(503).end();
-  backchannel ??= createOAuthBackchannel(createPool(url, { max: 2 }), company, issuer, secret);
-  const controller = new AbortController();
-  response.once("close", () => controller.abort());
-  const headers = new Headers();
-  for (const [key, value] of Object.entries(request.headers)) {
-    if (typeof value === "string") headers.set(key, value);
-  }
+  backchannel ??= createOAuthResponder(createPool(url, { max: 2 }), company, issuer, secret);
   // Most traffic during a flood is refused before a body is needed.
   // Leave the native stream alone until the handler admits this request.
   const answer = await backchannel({
     url: issuer + request.url,
     method: request.method ?? "GET",
-    headers,
-    signal: controller.signal,
+    headers: {
+      get(name) {
+        const value = request.headers[name];
+        return typeof value === "string" ? value : null;
+      },
+      has: (name) => request.headers[name] !== undefined,
+    },
+    get signal() {
+      const controller = new AbortController();
+      response.once("close", () => controller.abort());
+      return controller.signal;
+    },
     get body() {
       return request.method === "POST" ? (Readable.toWeb(request) as Request["body"]) : null;
     },
   });
+  // Node can dispatch a refusal before its HTTP parser has finished the
+  // current buffer. Give it one turn, never wait for more body bytes.
+  if (answer.status === 429 && !request.complete) await setImmediate();
+  if (response.destroyed) return;
   if (!request.complete) response.setHeader("connection", "close");
-  response
-    .writeHead(answer.status, Object.fromEntries(answer.headers))
-    .end(Buffer.from(await answer.arrayBuffer()));
+  response.writeHead(answer.status, answer.headers).end(answer.body);
 }
 
 createServer((request, response) => {

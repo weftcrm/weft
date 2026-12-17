@@ -90,6 +90,19 @@ export async function ensureVendite(
   companyId: string,
   actor: PersonActor,
 ): Promise<{ answer: PluginAnswer | gate.BarrierCode; menu: boolean }> {
+  const { answer, menu } = await reconcileVendite(pool, companyId, actor);
+  return { answer, menu };
+}
+
+async function reconcileVendite(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+): Promise<{
+  answer: PluginAnswer | gate.BarrierCode;
+  menu: boolean;
+  reuseReadyBarrier?: boolean;
+}> {
   const plugins = await listPlugins(pool, companyId, actor);
   if (plugins === null) return { answer: "denied", menu: false };
   const barrier = await gate.targetBarrierStatus(repositoryRoot());
@@ -190,6 +203,7 @@ export async function ensureVendite(
       return {
         answer: "unchanged" as const,
         state: row.state,
+        existingEnabled: row.state === "enabled",
       };
     });
     if (settled.answer === "needs_enable") {
@@ -245,6 +259,7 @@ export async function ensureVendite(
     return {
       answer: settled.answer,
       menu,
+      reuseReadyBarrier: menu && settled.existingEnabled === true,
     };
   } catch (error) {
     if (denied(error)) return { answer: "denied", menu: false };
@@ -271,6 +286,14 @@ export async function venditeMenu(
 ): Promise<boolean> {
   const barrier = await gate.targetBarrierStatus(repositoryRoot());
   if (barrier !== "barrier_ready") return false;
+  return readVenditeMenu(pool, companyId, actor);
+}
+
+async function readVenditeMenu(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+): Promise<boolean> {
   try {
     const rows = await pluginSlot(pool, companyId, actor, "app.menu");
     return (
@@ -281,6 +304,24 @@ export async function venditeMenu(
     if (denied(error)) return false;
     throw error;
   }
+}
+
+/** Reconcile for this render and reuse its ready barrier for an unchanged enabled plugin. */
+export async function reconcileVenditeMenu(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  onReconciliationError: (error: unknown) => void,
+): Promise<boolean> {
+  const result = await reconcileVendite(pool, companyId, actor).catch((error: unknown) => {
+    onReconciliationError(error);
+    return undefined;
+  });
+  // The slot and replacement still need a fresh read as the viewer. An
+  // install, disable, recovery or refusal keeps the independent barrier check.
+  return result?.reuseReadyBarrier
+    ? readVenditeMenu(pool, companyId, actor)
+    : venditeMenu(pool, companyId, actor);
 }
 
 /** Page state from the slot and the barrier. It does not start the runner. */

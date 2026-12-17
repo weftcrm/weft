@@ -2,6 +2,7 @@
 import { hkdfSync, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage } from "node:http";
 import { isIP } from "node:net";
+import { setImmediate } from "node:timers/promises";
 import {
   admission,
   digest,
@@ -87,7 +88,12 @@ export function endpoint(pool: pg.Pool, company: string, issuer: string, edge: s
       return send(405);
     }
     const leave = enter("mcp", sourceNetwork(ip));
-    if (!leave) return send(429);
+    if (!leave) {
+      // Let the parser finish bytes already in the current read. A slow
+      // upload still gets a refusal and a closed connection on this turn.
+      if (!req.complete) await setImmediate();
+      return send(429);
+    }
     const disconnect = new AbortController();
     const signal = AbortSignal.any([disconnect.signal, AbortSignal.timeout(10000)]);
     res.once("close", () => disconnect.abort());

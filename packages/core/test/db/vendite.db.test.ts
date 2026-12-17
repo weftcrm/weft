@@ -20,6 +20,7 @@ import {
   type PersonActor,
   RUNTIME_ROLE,
   readRoles,
+  reconcileVenditeMenu,
   setPersonRoles,
   VENDITE_ID,
   venditeAction,
@@ -238,6 +239,47 @@ async function venditeState(companyId: string, person: PersonActor) {
   const listed = await listPlugins(business, companyId, person);
   return listed?.find((plugin) => plugin.plugin_id === VENDITE_ID)?.state;
 }
+
+it("reuses a ready barrier only for an unchanged enabled plugin and still checks the menu slot", async () => {
+  const barrier = vi.spyOn(gate, "targetBarrierStatus").mockResolvedValue("barrier_ready");
+  try {
+    const { id, person } = await freshOwner("Lia", "lia@example.test", "Menu");
+    const onError = vi.fn();
+    const menu = () => reconcileVenditeMenu(business, id, person, onError);
+    expect(await menu()).toBe(true);
+
+    barrier.mockClear();
+    expect(await menu()).toBe(true);
+    expect(barrier).toHaveBeenCalledTimes(1);
+
+    // Reconciliation can fail before the slot read. A ready slot is still visible.
+    const failure = new Error("reconciliation failed");
+    barrier.mockRejectedValueOnce(failure);
+    expect(await menu()).toBe(true);
+    expect(onError).toHaveBeenCalledExactlyOnceWith(failure);
+
+    // Enabled alone is insufficient. The installed declaration must offer the slot.
+    await admin.query(
+      "update weft.plugins set manifest = jsonb_set(manifest, '{ui}', '[]') where company_id = $1 and plugin_id = $2",
+      [id, VENDITE_ID],
+    );
+    barrier.mockClear();
+    expect(await menu()).toBe(false);
+    expect(barrier).toHaveBeenCalledTimes(1);
+
+    barrier.mockResolvedValue("barrier_report_stale");
+    expect(await menu()).toBe(false);
+    expect(await venditeState(id, person)).toBe("disabled");
+
+    barrier.mockResolvedValue("barrier_ready");
+    expect(await venditeUserDisable(business, id, person)).toEqual({ answer: "unchanged" });
+    expect(await menu()).toBe(false);
+    await admin.query("delete from weft_auth.sessions where user_id = $1", [person.id]);
+    expect(await menu()).toBe(false);
+  } finally {
+    barrier.mockRestore();
+  }
+});
 
 it("changePlugin refuses to enable an official code plugin while the barrier refuses", async () => {
   vi.spyOn(gate, "targetBarrierStatus").mockResolvedValue("barrier_report_missing");

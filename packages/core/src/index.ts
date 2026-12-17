@@ -481,6 +481,7 @@ export {
 } from "./two-factor.ts";
 export {
   ensureVendite,
+  reconcileVenditeMenu,
   VENDITE_ACTIONS,
   VENDITE_ID,
   type VenditeAccess,

@@ -6,6 +6,7 @@ export { proveCredential } from "./credentials.ts";
 export {
   admission,
   createOAuthBackchannel,
+  createOAuthResponder,
   digest,
   headers,
   origin,

@@ -6,7 +6,6 @@ import { parentPort, workerData } from "node:worker_threads";
 
 const { base, cookie, paths }: { base: string; cookie: string; paths: string[] } = workerData;
 const pages = new Agent({ keepAlive: true, maxSockets: 2 });
-const p95 = (xs: number[]) => xs.sort((a, b) => a - b)[Math.ceil(xs.length * 0.95) - 1] ?? Infinity;
 
 async function sample(count: number) {
   return Promise.all(
@@ -32,7 +31,7 @@ async function sample(count: number) {
         times.push(performance.now() - start);
         await delay(30);
       }
-      return p95(times);
+      return times;
     }),
   );
 }

@@ -2,10 +2,13 @@
 // Run only with a disposable installation and no other benchmark on the host.
 import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
+import { writeFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { connect, type TLSSocket } from "node:tls";
 import { Worker } from "node:worker_threads";
 import type pg from "pg";
+import { latencyFloorMs, median, pagePaths, salesRounds, summarizeLatency } from "./mcp-latency.ts";
+import { measurePages, type SalesWrite, salesPressure } from "./mcp-pressure.ts";
 
 const invalid = () => "wfa_" + randomBytes(32).toString("base64url");
 export async function load(
@@ -15,43 +18,88 @@ export async function load(
   owner: string,
   cookie: string,
   connection: string,
-  salesWrite?: () => Promise<boolean>,
+  salesWrite?: SalesWrite,
 ) {
   // The burst client creates twenty requests in one turn. Its event loop
   // must never be responsible for recording when a page finishes.
-  const paths = ["/sign-in", "/contacts"];
   const pages = new Worker(new URL("./mcp-pages.ts", import.meta.url), {
-    workerData: { base, cookie, paths },
+    workerData: { base, cookie, paths: pagePaths },
   });
-  async function sample(count: number): Promise<number[]> {
+  async function sample(count: number): Promise<number[][]> {
     const reply = once(pages, "message");
     pages.postMessage(count);
-    return (await reply)[0];
+    const [times] = await reply;
+    if (!Array.isArray(times) || times.length !== pagePaths.length)
+      throw new Error("Incomplete page measurements");
+    return times;
   }
-  const median = (values: number[]) =>
-    values.sort((a, b) => a - b)[Math.floor(values.length / 2)] ?? Infinity;
-  const rounds = salesWrite ? 5 : 1;
+  // Alternate which interval runs first to balance warm-up and runner
+  // drift. Idle and loaded intervals use the same grouping of probes.
+  const rounds = salesWrite ? salesRounds : 1;
   const samples = [];
   try {
-    for (let i = 0; i < rounds; i++) samples.push(await measure());
+    await sample(100);
+    for (let i = 0; i < rounds; i++) {
+      const loadedFirst = i % 2 === 1;
+      const before = loadedFirst ? undefined : await measurePages(sample);
+      const loaded = await underLoad();
+      const baseline = before ?? (await measurePages(sample));
+      samples.push({ baseline, loaded });
+      console.log("Pair", i + 1, loadedFirst ? "loaded first" : "baseline first");
+      for (const [index, path] of pagePaths.entries())
+        console.log(
+          path,
+          "p95 ms, baseline and loaded",
+          baseline[index]?.toFixed(2),
+          loaded[index]?.toFixed(2),
+        );
+    }
   } finally {
     await pages.terminate();
   }
+  const affected: Record<string, number> = {};
   let failed = false;
-  for (const [i, path] of paths.entries()) {
-    const baseline = median(samples.map((s) => s.baseline[i] ?? Infinity));
-    const stressed = median(samples.map((s) => s.stressed[i] ?? Infinity));
+  for (const [i, path] of pagePaths.entries()) {
+    const result = summarizeLatency(
+      samples.map(({ baseline, loaded }) => ({
+        baseline: baseline[i] ?? NaN,
+        loaded: loaded[i] ?? NaN,
+      })),
+    );
     console.log(
       path,
-      "median p95 ms, baseline and loaded",
-      baseline.toFixed(2),
-      stressed.toFixed(2),
+      "paired median p95 change",
+      result.ms.toFixed(2),
+      "ms",
+      result.percent.toFixed(2),
+      "%",
+      result.over,
+      "of",
+      rounds,
+      "pairs over both limits",
     );
-    if (stressed > 1.2 * baseline) failed = true;
+    affected[path] = result.over;
+    if (result.failed) failed = true;
   }
-  if (failed) throw new Error("Page p95 grew by more than 20%");
+  // CI combines the three fresh installs. Standalone runs enforce the
+  // same per-page rule locally. Only latency gets a cross-runner verdict.
+  const report = process.env.WEFT_MCP_LATENCY_REPORT;
+  if (report && salesWrite) {
+    for (const [page, count] of Object.entries(affected)) {
+      if (count > rounds / 2)
+        console.log(
+          `::warning::${page} p95 crossed both limits in ${count} of ${rounds} pairs on this runner`,
+        );
+    }
+    writeFileSync(report, JSON.stringify(affected), { flag: "wx" });
+    return;
+  }
+  if (failed)
+    throw new Error(
+      `Page p95 grew by more than 20% and at least ${latencyFloorMs} ms in a majority of pairs`,
+    );
 
-  async function measure() {
+  async function underLoad() {
     const { hostname, port } = new URL(base);
     const sockets = new Set<TLSSocket>();
     const background = new Set<Promise<void>>();
@@ -104,8 +152,10 @@ export async function load(
       background.add(job);
       void job.finally(() => background.delete(job));
     }
+    const sales = salesWrite && salesPressure(salesWrite);
     const durations: number[] = [];
     const burst = () => {
+      sales?.burst();
       const start = performance.now();
       for (let i = 0; i < 4; i++) {
         flood("/mcp", '{"jsonrpc":"2.0","id":1,"method":"tools/list"}');
@@ -133,8 +183,6 @@ export async function load(
       }
       durations.push(performance.now() - start);
     };
-    await sample(40);
-    const baseline = await sample(200);
     // Expired delivery jobs exercise bounded worker cleanup without sending
     // anything to a real provider, including when a test host has Internet access.
     await admin.query(
@@ -155,27 +203,7 @@ export async function load(
     try {
       burst();
       await delay(1000);
-      // Share the edge admission budget with invalid traffic. Only count
-      // completed writes during the timed window, and respect the person cap.
-      let writes = 0;
-      let sampling = true;
-      async function salesPressure() {
-        if (!salesWrite) return;
-        for (let i = 0; sampling && i < 24 && writes < 10 / rounds; i++) {
-          if (await salesWrite()) writes++;
-          await delay(320);
-        }
-      }
-      const [stressed] = await Promise.all([
-        sample(200).finally(() => {
-          sampling = false;
-        }),
-        salesPressure(),
-      ]);
-      if (salesWrite) {
-        console.log("Completed Sales writes", writes);
-        if (!writes) throw new Error("No Sales writes under load");
-      }
+      const loaded = await measurePages(sample, sales);
       console.log("Median client time scheduling 20 requests, ms", median(durations).toFixed(2));
       const remaining = Number(
         (await admin.query("select count(*) from weft.push_queue where connected=$1", [connection]))
@@ -187,16 +215,9 @@ export async function load(
         "push jobs remaining",
         remaining,
       );
-      for (const [i, path] of paths.entries())
-        console.log(
-          path,
-          "p95 ms, baseline and loaded",
-          baseline[i]?.toFixed(2),
-          stressed[i]?.toFixed(2),
-        );
       if (remaining >= 1000 || failures.size || !counts.has("429") || !counts.has("401"))
         throw new Error("Incomplete load exercise " + [...failures].join(","));
-      return { baseline, stressed };
+      return loaded;
     } finally {
       clearInterval(timer);
       clearInterval(pressure);
