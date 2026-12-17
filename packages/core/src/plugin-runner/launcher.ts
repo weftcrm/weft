@@ -17,6 +17,8 @@ import {
   type LaunchRequest,
   launchRequest,
   MAX_LAUNCH_REQUEST,
+  MCP_ARTEFACT_STORE,
+  MCP_LAUNCHER_SOCKET,
   requireLease,
 } from "./launcher-protocol.ts";
 import { brokerPacket, launcherPacket, MAX_PACKET_BYTES } from "./launcher-transport.ts";
@@ -40,7 +42,9 @@ import {
 } from "./linux.ts";
 import { LAUNCHER_RUN_MS } from "./target-profile.ts";
 
-const [mode, store, imageOrRelease, coreGroup, firstBrokerUid, brokerGroup] = process.argv.slice(2);
+const [mode, store, imageOrRelease, coreGroup, firstBrokerUid, brokerGroup, persistent] =
+  process.argv.slice(2);
+const socketPath = persistent === "persistent" ? MCP_LAUNCHER_SOCKET : LAUNCHER_SOCKET;
 const account = (value: string | undefined): value is string =>
   typeof value === "string" && /^[1-9][0-9]{0,8}$/.test(value);
 if (mode !== "target") engineering(mode);
@@ -52,7 +56,9 @@ if (
   !account(coreGroup) ||
   !account(firstBrokerUid) ||
   !account(brokerGroup) ||
-  coreGroup === brokerGroup
+  coreGroup === brokerGroup ||
+  (persistent !== undefined &&
+    (persistent !== "persistent" || mode !== "target" || store !== MCP_ARTEFACT_STORE))
 ) {
   throw new Error("invalid_launcher_configuration");
 }
@@ -67,6 +73,7 @@ if (target) {
     brokerGroup: Number(brokerGroup),
   });
   if (typeof checked === "string") throw new RunnerError(checked);
+  await probe(checked, target.image);
 }
 const runtime = {
   store,
@@ -236,6 +243,8 @@ async function run(
       if (plugin.stdout.readableEnded && code === 0 && !signal.aborted) {
         const status = await docker(["wait", name]);
         const oom = await docker(["inspect", "--format", "{{.State.OOMKilled}}", name]);
+        // A clean exit lets the supervisor use the broker's framed outcome.
+        // Missing completion remains a refusal even when the process exits 0.
         outcome =
           oom === "true"
             ? "memory_limit"
@@ -243,7 +252,9 @@ async function run(
               ? "cpu_limit"
               : status === "137"
                 ? "plugin_killed"
-                : "plugin_exited";
+                : status === "0"
+                  ? "closed"
+                  : "plugin_exited";
       }
     } finally {
       signal.removeEventListener("abort", abort);
@@ -287,6 +298,12 @@ async function serve(socket: Socket) {
   try {
     const request = await first(socket);
     if (unhealthy) throw new RunnerError("runner_unavailable");
+    if (request.type === "check") {
+      if (!target) throw new RunnerError("barrier_unavailable");
+      configuredLimits(request, runtime);
+      frame(socket, "ready", {});
+      return;
+    }
     if (request.type === "open") {
       if (opening || lease) throw new RunnerError("runner_busy");
       opening = true;
@@ -350,13 +367,13 @@ const server = createServer({ allowHalfOpen: true }, (socket) => {
   void serve(socket);
 });
 server.maxConnections = 12;
-await rm(LAUNCHER_SOCKET, { force: true });
+await rm(socketPath, { force: true });
 await new Promise<void>((resolve, reject) => {
   server.once("error", reject);
-  server.listen(LAUNCHER_SOCKET, resolve);
+  server.listen(socketPath, resolve);
 });
-await chown(LAUNCHER_SOCKET, 0, Number(coreGroup));
-await chmod(LAUNCHER_SOCKET, 0o660);
+await chown(socketPath, 0, Number(coreGroup));
+await chmod(socketPath, 0o660);
 // Keep the service's signal handlers independent from the unprivileged core.
 process.on("SIGTERM", () => {
   server.close();

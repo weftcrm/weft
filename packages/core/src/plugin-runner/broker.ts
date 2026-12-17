@@ -3,7 +3,7 @@ import { constants } from "node:fs";
 import { access, readFile } from "node:fs/promises";
 import { Socket } from "node:net";
 import { checkedResponse } from "@weft/plugin-sdk";
-import { LAUNCHER_SOCKET } from "./launcher-protocol.ts";
+import { LAUNCHER_SOCKET, MCP_LAUNCHER_SOCKET } from "./launcher-protocol.ts";
 import { groupLimits, noCapabilities } from "./linux.ts";
 import {
   CALL_TIMEOUT_MS,
@@ -35,7 +35,7 @@ async function broker(): Promise<void> {
     !noCapabilities(status)
   )
     throw new RunnerError("barrier_unavailable");
-  for (const path of [LAUNCHER_SOCKET, "/var/run/docker.sock"]) {
+  for (const path of [LAUNCHER_SOCKET, MCP_LAUNCHER_SOCKET, "/var/run/docker.sock"]) {
     if (
       await access(path, constants.W_OK).then(
         () => true,
@@ -86,6 +86,7 @@ async function broker(): Promise<void> {
     });
   }
   let outcome = "plugin_exited";
+  let completion: { result: unknown } | undefined;
   try {
     disconnected.signal.addEventListener(
       "abort",
@@ -105,7 +106,15 @@ async function broker(): Promise<void> {
     let remaining = MAX_REQUESTS;
     for await (const value of frames(fromPlugin)) {
       const message = object(value);
-      if (message.token === token && message.type === "done" && Object.keys(message).length === 2) {
+      if (
+        message.token === token &&
+        message.type === "done" &&
+        (Object.keys(message).length === 2 ||
+          (start.result === true &&
+            Object.keys(message).length === 3 &&
+            Object.hasOwn(message, "result")))
+      ) {
+        if (Object.hasOwn(message, "result")) completion = { result: message.result };
         outcome = "complete";
         break;
       }
@@ -134,7 +143,7 @@ async function broker(): Promise<void> {
     fromPlugin.destroy();
     toPlugin.destroy();
   }
-  process.stdout.write(encode({ type: "end", outcome }));
+  process.stdout.write(encode({ type: "end", outcome, ...completion }));
 }
 
 await broker().catch((error: unknown) => {

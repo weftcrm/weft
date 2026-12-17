@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { randomUUID } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import saluti from "@weft/plugin-saluti/manifest.json" with { type: "json" };
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { assistantFixture, fixtureCredential } from "../../src/assistant-demo.ts";
@@ -314,7 +317,7 @@ it("covers policy and procedural read dependencies and checks statement triggers
 with recursive roots as (
   select coalesce(qual,'') || ' ' || coalesce(with_check,'') body from pg_policies where schemaname like 'weft%'
   union select prosrc from pg_proc where pronamespace::regnamespace::text like 'weft%' and proname ~ '(_allowed|_for)$'
-  union select prosrc from pg_proc where pronamespace::regnamespace::text like 'weft%' and proname in ('assistant_plugin_read','assistant_usable','check_assistant','plugin_context_rights','grant_covers','visible_fields','record_scope')
+  union select prosrc from pg_proc where pronamespace::regnamespace::text like 'weft%' and proname in ('assistant_plugin_read','assistant_plugin_installation','assistant_plugin_sales_rows','assistant_usable','check_assistant','plugin_context_rights','grant_covers','visible_fields','record_scope')
 ), bodies as (
  select body from roots union
  select p.prosrc from bodies b cross join lateral regexp_matches(b.body,'(weft\w*)\.(\w+)\s*\(','g') m
@@ -387,5 +390,153 @@ it("advances once per grant statement and leaves unrelated changes alone", async
     await change("update weft_auth.users set deactivated_at=now() where id=$1", [web.id]);
   } finally {
     await admin.query("rollback");
+  }
+});
+
+it("lists and reprojects only the installed Sales card fields under live assistant grants", async () => {
+  const {
+    acceptQuote,
+    addQuoteLine,
+    createOrder,
+    createPriceList,
+    createProduct,
+    createQuote,
+    createVariant,
+    installOfficialPlugin,
+    listPrices,
+    readOrder,
+    reviseOrder,
+    selectRegime,
+    setPrice,
+    VENDITE_ID,
+  } = await import("../../src/index.ts");
+  const { business, company, web, admin, contact, runtime } = f;
+  const viewer = [business, company, web] as const;
+  for (const id of ["com.weft.tax-it", VENDITE_ID]) {
+    expect(await installOfficialPlugin(...viewer, id)).toEqual({ answer: "installed" });
+  }
+  await selectRegime(...viewer, "it");
+  const product = await createProduct(...viewer, "Item");
+  const variant = await createVariant(...viewer, product, "Blue");
+  const prices = await createPriceList(...viewer, "Price list", "EUR", false);
+  await setPrice(...viewer, prices, variant, 1000n);
+  const price = (await listPrices(...viewer)).find(({ variantId }) => variantId === variant);
+  if (!price) throw new Error("Missing price");
+  const quote = await createQuote(...viewer, contact, "Visible quote");
+  const line = {
+    kind: "vendite.product",
+    priceId: price.id,
+    body: "Line",
+    quantity: 1,
+    category: "standard",
+  };
+  await addQuoteLine(...viewer, quote, line);
+  const files = await mkdtemp(join(tmpdir(), "weft-assistant-sales-"));
+  try {
+    async function* upload() {
+      yield Buffer.from(
+        '--sheet\r\nContent-Disposition: form-data; name="file"; filename="signed.pdf"\r\nContent-Type: application/pdf\r\n\r\n%PDF-1.7\nsigned sheet\r\n--sheet--\r\n',
+      );
+    }
+    await acceptQuote(
+      runtime,
+      ...viewer,
+      quote,
+      upload(),
+      "multipart/form-data; boundary=sheet",
+      files,
+      null,
+    );
+  } finally {
+    await rm(files, { recursive: true, force: true });
+  }
+  const first = await createOrder(...viewer, quote);
+  const latest = await reviseOrder(...viewer, quote, first, line);
+  const number = (await readOrder(...viewer, quote))?.number;
+  const installed = (
+    await admin.query("select id from weft.plugins where plugin_id=$1", [VENDITE_ID])
+  ).rows[0].id;
+  const release = integrity.officialPlugin(VENDITE_ID);
+  if (!release) throw new Error("Missing Sales package");
+  const checked = await integrity.copyOfficialPlugin(release);
+  if (checked.answer !== "verified") throw new Error("Invalid Sales package");
+  const scoped = JSON.parse(JSON.stringify(checked.manifest));
+  scoped.actions.find(
+    ({ id }: { id: string }) => id === "sales.quotes.list",
+  ).mcp.inputSchema.properties.limit.scope = true;
+  expect(await installPlugin(...viewer, JSON.stringify(scoped))).toMatchObject({
+    answer: "manifest",
+    refusal: { ok: false },
+  });
+  const { token } = await fixtureCredential(admin, company, web.id, "read", "key");
+  const list = (broker: Broker) =>
+    broker.call({ id: "list", token: broker.token, method: "records.list", params: {} });
+  for (const [action, expected] of [
+    [
+      "sales.quotes.list",
+      { id: quote, contact_id: contact, title: "Visible quote", status: "accepted" },
+    ],
+    [
+      "sales.orders.list",
+      {
+        id: latest,
+        quote_id: quote,
+        contact_id: contact,
+        title: "Visible quote",
+        number,
+        revision: 2,
+      },
+    ],
+  ] as const) {
+    const card = checked.manifest.actions.find(({ id }) => id === action)?.mcp;
+    if (!card) throw new Error("Missing Sales tool card");
+    const invoke = (execute: Execute) =>
+      run(execute, {
+        installation: installed,
+        plugin: VENDITE_ID,
+        publisher: "weft",
+        action,
+        sales: { limit: 1, card },
+        contactFields: [],
+        credential: { kind: "assistant", token },
+      });
+    await expect(
+      invoke(async (broker) => {
+        expect(broker.releaseDigest).toBe(release.digest);
+        expect(broker.bundleDigest).toBe(checked.digest);
+        expect(broker.bundleDigest).not.toBe(broker.releaseDigest);
+        expect(await list(broker)).toEqual({ id: "list", ok: true, result: [expected] });
+        await expect(
+          broker.call({
+            id: "write",
+            token: broker.token,
+            method: "actions.call",
+            params: { ref: `${action}@1`, input: {} },
+          }),
+        ).rejects.toMatchObject(denied);
+        return { references: [expected.id] };
+      }),
+    ).resolves.toEqual({ references: [expected] });
+    await expect(
+      invoke(async (broker) => {
+        await list(broker);
+        return { references: [randomUUID()] };
+      }),
+    ).rejects.toMatchObject(withdrawn);
+    await expect(
+      invoke(async (broker) => {
+        await list(broker);
+        return { references: [expected.id], scalar: 1 };
+      }),
+    ).rejects.toMatchObject(withdrawn);
+    await expect(
+      invoke(async (broker) => {
+        await list(broker);
+        await admin.query(
+          "update weft.role_grants set fields=fields where resource='quote' and operation='read'",
+        );
+        return { references: [expected.id] };
+      }),
+    ).rejects.toMatchObject(withdrawn);
   }
 });

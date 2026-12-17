@@ -3,13 +3,14 @@
 import { isProxy } from "node:util/types";
 import { VIEW_COMPONENT_SCHEMA, VIEW_SLOT_SCHEMA } from "@weft/plugin-ui";
 import type { ManifestIssue } from "./errors.ts";
+import type { McpCard } from "./mcp-schema.ts";
 import { MANIFEST_SCHEMA } from "./schema.ts";
 
-type Scalar = string | number | boolean;
+type Scalar = string | number | boolean | null;
 type Json = Scalar | Json[] | { [key: string]: Json };
 type Schema = {
   readonly $ref?: "#/$defs/fieldList";
-  readonly type?: "object" | "array" | "integer" | "boolean" | "string";
+  readonly type?: "object" | "array" | "integer" | "number" | "boolean" | "string" | "null";
   readonly const?: Scalar;
   readonly enum?: readonly Scalar[];
   readonly minimum?: number;
@@ -76,8 +77,16 @@ function read(value: unknown, schema: Schema, path: string): { value: Json } | M
       }
       if (schema.pattern && !matches(schema.pattern, value)) return issue("pattern", path);
       return { value };
+    case "null":
+      return value === null ? { value } : issue("type", path);
+    case "number":
     case "integer":
-      if (typeof value !== "number" || !Number.isInteger(value)) return issue("type", path);
+      if (
+        typeof value !== "number" ||
+        !Number.isFinite(value) ||
+        (schema.type === "integer" && !Number.isInteger(value))
+      )
+        return issue("type", path);
       if (value < (schema.minimum ?? 0) || value > (schema.maximum ?? 0))
         return issue("value", path);
       return { value };
@@ -195,4 +204,13 @@ export function readManifestShape(input: unknown): { value: Json } | ManifestIss
 
 export function readViewShape(input: unknown, path: string): { value: Json } | ManifestIssue {
   return read(input, MANIFEST_SCHEMA.properties.ui.items, path);
+}
+
+/** The schema is a checked card member. Validate and copy only its declared values. */
+export function readMcpValue(
+  value: unknown,
+  schema: McpCard["inputSchema"] | McpCard["outputSchema"],
+) {
+  const checked = read(value, schema, "value");
+  return isIssue(checked) ? undefined : checked.value;
 }

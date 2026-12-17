@@ -13,6 +13,7 @@ export {
   type ManifestIssue,
 } from "./errors.ts";
 export { checkManifestJson, MAX_MANIFEST_BYTES, MAX_MANIFEST_DEPTH } from "./json.ts";
+export type { McpCard } from "./mcp-schema.ts";
 export {
   CAPABILITIES,
   CAPABILITY_PATTERN,
@@ -30,6 +31,7 @@ export {
   RISKS,
   type Risk,
 } from "./names.ts";
+export { readMcpValue } from "./plain.ts";
 export { MANIFEST_FORMAT_VERSION, MANIFEST_SCHEMA } from "./schema.ts";
 export { SUMMARY_LANGS, type SummaryLang, summarize } from "./summary.ts";
 export {

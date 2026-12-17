@@ -26,6 +26,7 @@ export interface SupervisedWork {
   readonly digest: string;
   readonly token: string;
   readonly signal?: AbortSignal;
+  result?(value: unknown): void;
   current(signal: AbortSignal): Promise<boolean>;
   start(emit: (input: unknown) => void, signal: AbortSignal): Promise<void>;
   call(call: RpcRequest, signal: AbortSignal): Promise<RpcResponse>;
@@ -38,8 +39,8 @@ export interface EngineeringRunnerConfig {
   readonly limits?: Partial<Limits>;
 }
 
-export function connectLauncher(request: LaunchRequest): Socket {
-  const socket = createConnection({ path: LAUNCHER_SOCKET, allowHalfOpen: true });
+export function connectLauncher(request: LaunchRequest, path = LAUNCHER_SOCKET): Socket {
+  const socket = createConnection({ path, allowHalfOpen: true });
   socket.on("error", () => undefined);
   socket.write(encode(request));
   return socket;
@@ -54,15 +55,48 @@ export async function startEngineeringSupervisor(config: EngineeringRunnerConfig
 export async function startTargetSupervisor(config: {
   releaseRoot: string;
   artefactStore: string;
+  signal?: AbortSignal;
+  socketPath?: string;
 }) {
+  config.signal?.throwIfAborted();
   if (process.platform !== "linux") throw new RunnerError("unsupported_platform");
   if (!isAbsolute(config.artefactStore)) throw new RunnerError("invalid_artefact");
   const { image, limits, deadlines } = await requireTargetBarrier(config.releaseRoot);
   return openSupervisor(
     { artefactStore: config.artefactStore, image, limits, deadlines },
-    connectLauncher,
+    (request) => connectLauncher(request, config.socketPath),
     deadlines.launcherChannelMs,
+    config.signal,
   );
+}
+
+// Discovery checks the live launcher without taking its singleton lease.
+export async function targetLauncherReady(
+  root: string,
+  store: string,
+  socketPath: string,
+  signal: AbortSignal,
+) {
+  try {
+    const { image, limits } = await requireTargetBarrier(root);
+    signal.throwIfAborted();
+    const socket = connectLauncher({ type: "check", image, store, limits }, socketPath);
+    const cancel = armDeadline(socket, 500);
+    const abort = () => socket.destroy(new RunnerError("stopped"));
+    signal.addEventListener("abort", abort, { once: true });
+    try {
+      const packet = (await launcherPackets(socket).next()).value;
+      return (
+        packet?.source === "launcher" && object(JSON.parse(packet.body.toString())).type === "ready"
+      );
+    } finally {
+      signal.removeEventListener("abort", abort);
+      cancel();
+      socket.destroy();
+    }
+  } catch {
+    return false;
+  }
 }
 
 function armDeadline(socket: Socket, milliseconds: number) {
@@ -75,7 +109,9 @@ export async function openSupervisor(
   config: Omit<EngineeringRunnerConfig, "mode"> & { deadlines?: typeof TARGET_DEADLINES },
   connect: (request: LaunchRequest) => Socket,
   launcherTimeoutMs: number,
+  lifetime?: AbortSignal,
 ) {
+  lifetime?.throwIfAborted();
   const limits = limitsFor(config.limits);
   const control = connect({
     type: "open",
@@ -85,6 +121,8 @@ export async function openSupervisor(
   });
   const controlFrames = launcherPackets(control);
   const cancelHandshake = armDeadline(control, launcherTimeoutMs);
+  const abortControl = () => control.destroy(new RunnerError("stopped"));
+  lifetime?.addEventListener("abort", abortControl, { once: true });
   let token: string;
   try {
     const packet = (await controlFrames.next()).value;
@@ -106,6 +144,7 @@ export async function openSupervisor(
     throw error instanceof RunnerError ? error : new RunnerError("barrier_unavailable");
   } finally {
     cancelHandshake();
+    lifetime?.removeEventListener("abort", abortControl);
   }
 
   const active = new Map<string, { abort: AbortController; done: Promise<string> }>();
@@ -126,6 +165,8 @@ export async function openSupervisor(
     const cancelLauncher = armDeadline(channel, launcherTimeoutMs);
     const finish = new AbortController();
     const end = AbortSignal.any([signal, finish.signal]);
+    const abortChannel = () => channel.destroy(new RunnerError("stopped"));
+    lifetime?.addEventListener("abort", abortChannel, { once: true });
     let forced: string | undefined;
     function terminate(code: string) {
       forced ??= code;
@@ -173,7 +214,14 @@ export async function openSupervisor(
               await work.start((input) => {
                 end.throwIfAborted();
                 if (ready) throw new RunnerError("protocol");
-                channel.write(encode({ type: "start", token: work.token, input }));
+                channel.write(
+                  encode({
+                    type: "start",
+                    token: work.token,
+                    input,
+                    ...(work.result && { result: true }),
+                  }),
+                );
                 ready = true;
               }, end);
               if (!ready) throw new RunnerError("context_denied");
@@ -194,6 +242,11 @@ export async function openSupervisor(
               end.throwIfAborted();
               if (!forced) channel.write(encode(reply));
             } else if (message.type === "end" && typeof message.outcome === "string") {
+              if (Object.hasOwn(message, "result")) {
+                if (!ready || message.outcome !== "complete" || !work.result)
+                  throw new RunnerError("protocol");
+                work.result(message.result);
+              }
               outcome = message.outcome;
             } else {
               throw new RunnerError("protocol");
@@ -212,6 +265,7 @@ export async function openSupervisor(
       cancelLauncher();
       finish.abort();
       signal.removeEventListener("abort", onAbort);
+      lifetime?.removeEventListener("abort", abortChannel);
       channel.destroy();
       void revoke;
     }
@@ -239,11 +293,17 @@ export async function openSupervisor(
       const running = [...active.values()];
       for (const { abort } of running) abort.abort();
       await Promise.all(running.map(({ done }) => done));
+      if (lifetime?.aborted) {
+        control.destroy();
+        return;
+      }
+      lifetime?.addEventListener("abort", abortControl, { once: true });
       control.end();
       const cancel = armDeadline(control, launcherTimeoutMs);
       try {
         await controlFrames.next().catch(() => undefined);
       } finally {
+        lifetime?.removeEventListener("abort", abortControl);
         cancel();
         control.destroy();
       }

@@ -37,7 +37,18 @@
         }
       ]
     },
-    "grants": [],
+    "grants": [
+      {
+        "resource": "sales.quote",
+        "fields": ["id", "contact_id", "title", "status"],
+        "op": "read"
+      },
+      {
+        "resource": "sales.order",
+        "fields": ["id", "quote_id", "contact_id", "title", "number", "revision"],
+        "op": "read"
+      }
+    ],
     "export": false,
     "search": ["vendite.settings"]
   },
@@ -58,13 +69,130 @@
       "id": "sales.quotes.list",
       "version": 1,
       "risk": "read",
-      "effects": []
+      "effects": [],
+      "mcp": {
+        "description": "List visible Sales quotes.",
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 16
+            }
+          }
+        },
+        "read": [
+          {
+            "resource": "sales.quote",
+            "fields": ["id", "contact_id", "title", "status"]
+          }
+        ],
+        "outputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "references": {
+              "type": "array",
+              "maxItems": 16,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "maxLength": 120
+                  },
+                  "contact_id": {
+                    "type": "string",
+                    "maxLength": 120
+                  },
+                  "title": {
+                    "type": "string",
+                    "maxLength": 400
+                  },
+                  "status": {
+                    "type": "string",
+                    "maxLength": 120
+                  }
+                },
+                "required": ["id", "contact_id", "title", "status"]
+              }
+            }
+          },
+          "required": ["references"]
+        }
+      }
     },
     {
       "id": "sales.orders.list",
       "version": 1,
       "risk": "read",
-      "effects": []
+      "effects": [],
+      "mcp": {
+        "description": "List the latest revision of visible Sales orders.",
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 16
+            }
+          }
+        },
+        "read": [
+          {
+            "resource": "sales.order",
+            "fields": ["id", "quote_id", "contact_id", "title", "number", "revision"]
+          }
+        ],
+        "outputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "references": {
+              "type": "array",
+              "maxItems": 16,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "maxLength": 120
+                  },
+                  "quote_id": {
+                    "type": "string",
+                    "maxLength": 120
+                  },
+                  "contact_id": {
+                    "type": "string",
+                    "maxLength": 120
+                  },
+                  "title": {
+                    "type": "string",
+                    "maxLength": 400
+                  },
+                  "number": {
+                    "type": "string",
+                    "maxLength": 120
+                  },
+                  "revision": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  }
+                },
+                "required": ["id", "quote_id", "contact_id", "title", "number", "revision"]
+              }
+            }
+          },
+          "required": ["references"]
+        }
+      }
     }
   ],
   "ui": [

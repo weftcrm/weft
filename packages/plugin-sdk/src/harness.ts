@@ -27,6 +27,7 @@ function sameToken(left: string, right: string): boolean {
 
 function granted(manifest: PluginManifest, request: RpcRequest): boolean {
   const { params } = request;
+  if (request.method === "records.list") return false;
   if (request.method === "actions.call") {
     const ref = params.ref;
     return typeof ref === "string" && manifest.actions.some((action) => action.calls.includes(ref));
@@ -46,11 +47,20 @@ function granted(manifest: PluginManifest, request: RpcRequest): boolean {
 
 export function createTestHarness(options?: {
   readonly manifest?: unknown;
+  readonly assistantAction?: string;
   handle?(request: RpcRequest, signal?: AbortSignal): unknown | Promise<unknown>;
 }): TestHarness {
   const checked =
     options && Object.hasOwn(options, "manifest") ? checkManifest(options.manifest) : undefined;
   if (checked && !checked.ok) throw new PluginRpcError("manifest", checked.errors.join("\n"));
+  const action =
+    checked?.ok &&
+    checked.manifest.actions.find(
+      ({ id, version }) => `${id}@${version}` === options?.assistantAction,
+    );
+  if (options?.assistantAction !== undefined && !action?.mcp) {
+    throw new PluginRpcError("manifest", "Declare a read-only assistant action in the manifest.");
+  }
   const token = randomUUID();
   const calls: RpcRequest[] = [];
   const handle = options?.handle;
@@ -70,7 +80,10 @@ export function createTestHarness(options?: {
         };
         return denied;
       }
-      if (checked?.ok && !granted(checked.manifest, request)) {
+      const permitted = action
+        ? request.method === "records.list"
+        : request.method !== "records.list" && (!checked?.ok || granted(checked.manifest, request));
+      if (!permitted) {
         return {
           id,
           ok: false,

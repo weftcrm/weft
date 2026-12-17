@@ -87,3 +87,31 @@ it("Vendite denies an action of 120 bytes and one past that limit", async () => 
   expect(atLines.some((line) => JSON.stringify(line).includes("actions.call"))).toBe(false);
   expect(pastLines.some((line) => JSON.stringify(line).includes("actions.call"))).toBe(false);
 });
+
+it("declares two read-only MCP tools with bounded schemas and summarizes their read sets", () => {
+  const checked = checkManifestJson(manifest);
+  if (!checked.ok) throw new Error(checked.errors.join("\n"));
+  expect(checked.manifest.actions.filter((action) => action.mcp).map(({ id }) => id)).toEqual([
+    "sales.quotes.list",
+    "sales.orders.list",
+  ]);
+  expect(checked.summary.en).toContain(
+    'Offers assistants the read-only tool "sales.quotes.list@1"',
+  );
+  expect(checked.summary.it).toContain('lo strumento di sola lettura "sales.orders.list@1"');
+  for (const invalid of [
+    (action: Record<string, unknown>, _input: Record<string, unknown>) => {
+      action.risk = "internal_write";
+    },
+    (_action: Record<string, unknown>, input: Record<string, unknown>) => {
+      input.scope = true;
+    },
+    (_action: Record<string, unknown>, input: Record<string, unknown>) => {
+      input.maximum = 2147483648;
+    },
+  ]) {
+    const card = JSON.parse(manifest);
+    invalid(card.actions[2], card.actions[2].mcp.inputSchema.properties.limit);
+    expect(checkManifestJson(JSON.stringify(card)).ok).toBe(false);
+  }
+});

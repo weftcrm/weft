@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[Unit]
+Description=Weft target plugin launcher
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/flock --no-fork --nonblock /run/weft-plugin-launcher.lock @RELEASE@/deploy/test-server/weft-plugin-launcher-run.sh @NODE@ @RELEASE@ @BROKER_UID@
+KillMode=mixed
+TimeoutStopSec=25s
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target

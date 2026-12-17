@@ -229,8 +229,13 @@ async function measuredReport(first?: string, second?: string) {
   return report;
 }
 
-function canaryProcess(command: string, args: string[], input: string) {
-  const child = spawn(command, args, { env: ENV, stdio: ["pipe", "inherit", "inherit"] });
+function canaryProcess(
+  command: string,
+  args: string[],
+  input: string,
+  env: NodeJS.ProcessEnv = ENV,
+) {
+  const child = spawn(command, args, { env, stdio: ["pipe", "inherit", "inherit"] });
   const done = new Promise<number | null>((resolve) => {
     child.once("error", () => resolve(null));
     child.once("exit", resolve);
@@ -295,6 +300,10 @@ async function runTargetCanary() {
         store,
       ],
       input,
+      {
+        ...ENV,
+        DATABASE_URL: `postgres://postgres@localhost/postgres?host=${encodeURIComponent(`${stage}/db/socket`)}`,
+      },
     );
     assert.equal(await harness.done, 0, "target_canary_failed");
   } finally {
