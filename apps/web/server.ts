@@ -3,6 +3,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { isIP } from "node:net";
 import { Readable } from "node:stream";
+import { setImmediate } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { sweepOfficialPluginStages } from "@weft/core";
 import { admission, createOAuthResponder, createPool, sourceNetwork } from "@weft/core/mcp";
@@ -64,6 +65,10 @@ async function oauth(request: IncomingMessage, response: ServerResponse) {
       return request.method === "POST" ? (Readable.toWeb(request) as Request["body"]) : null;
     },
   });
+  // Node can dispatch a refusal before its HTTP parser has finished the
+  // current buffer. Give it one turn, never wait for more body bytes.
+  if (answer.status === 429 && !request.complete) await setImmediate();
+  if (response.destroyed) return;
   if (!request.complete) response.setHeader("connection", "close");
   response.writeHead(answer.status, answer.headers).end(answer.body);
 }

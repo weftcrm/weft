@@ -854,20 +854,7 @@ jobs:
           LOAD: ${{ !matrix.over_earlier && 'sales' || '' }}
         run: |
           set -euo pipefail
-          client=()
           if [[ "$LOAD" == sales ]]; then
-            # The runner also generates all the traffic. Put that client
-            # and the services handling bursts on the first physical core,
-            # including SMT siblings. Keep page rendering on the other cores.
-            # PostgreSQL can use every CPU throughout both intervals.
-            topology="$(lscpu -p=CPU,CORE | grep -v '^#')"
-            burst_cpus="$(awk -F, 'NR==1 {core=$2} $2==core {print $1}' <<<"$topology" | paste -sd,)"
-            web_cpus="$(awk -F, 'NR==1 {core=$2} $2!=core {print $1}' <<<"$topology" | paste -sd,)"
-            test -n "$web_cpus" || { echo "Two cores required"; exit 1; }
-            echo "Client, edge and background CPUs $burst_cpus, web CPUs $web_cpus"
-            docker update --cpuset-cpus "$burst_cpus" weft-{edge,mcp,work,retain}-1
-            docker update --cpuset-cpus "$web_cpus" weft-app-1
-            client=(taskset -c "$burst_cpus")
             # Only the disposable web and MCP containers and checker use this
             # test release. Leave the image and the checkout untouched.
             web="$(node --input-type=module -e '
@@ -888,7 +875,7 @@ jobs:
           sudo WEFT_HOME="$WEFT_HOME" NODE_EXTRA_CA_CERTS="$RUNNER_TEMP/weft-edge-root.crt" \
             WEFT_MCP_LATENCY_REPORT="$RUNNER_TEMP/latency.json" \
             WEFT_MCP_LOAD="$LOAD" WEFT_OFFICIAL_PLUGIN_ROOT="$GITHUB_WORKSPACE/plugins" \
-            "${client[@]}" "$(command -v node)" "$GITHUB_WORKSPACE/apps/web/test/install/check-installed.ts"
+            "$(command -v node)" "$GITHUB_WORKSPACE/apps/web/test/install/check-installed.ts"
           if [[ "$LOAD" == sales ]]; then
             report="$(cat "$RUNNER_TEMP/latency.json")"
             echo "trial_$TRIAL=$report" >> "$GITHUB_OUTPUT"
