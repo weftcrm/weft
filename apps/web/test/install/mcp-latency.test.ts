@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { expect, it } from "vitest";
-import { summarizeLatency } from "./mcp-latency.ts";
+import { checkLatencyReports, summarizeLatency } from "./mcp-latency.ts";
 
 const pair = (baseline: number, loaded: number) => ({ baseline, loaded });
 
@@ -42,4 +42,22 @@ it("fails closed on missing or invalid p95 measurements", () => {
     [pair(Infinity, 10)],
   ])
     expect(() => summarizeLatency(measurements)).toThrow();
+});
+
+function report(signIn: number, contacts: number) {
+  return JSON.stringify({ "/sign-in": signIn, "/contacts": contacts });
+}
+
+it("requires a majority of pairs on the same page on two independent runners", () => {
+  const clean = report(0, 0);
+  expect(() => checkLatencyReports([report(9, 0), report(0, 9), report(4, 4)])).not.toThrow();
+  expect(() => checkLatencyReports([report(5, 0), clean, report(5, 0)])).toThrow("/sign-in");
+  expect(() => checkLatencyReports([clean, report(0, 5), report(0, 9)])).toThrow("/contacts");
+});
+
+it("never substitutes a passing measurement for an incomplete install", () => {
+  const valid = [report(0, 0), report(0, 0)];
+  expect(() => checkLatencyReports(valid)).toThrow();
+  for (const invalid of ["", "{}", '{"/contacts":0}', report(-1, 0), report(1.5, 0), report(0, 10)])
+    expect(() => checkLatencyReports([...valid, invalid])).toThrow();
 });

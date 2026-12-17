@@ -2,11 +2,12 @@
 // Run only with a disposable installation and no other benchmark on the host.
 import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
+import { writeFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { connect, type TLSSocket } from "node:tls";
 import { Worker } from "node:worker_threads";
 import type pg from "pg";
-import { median, summarizeLatency } from "./mcp-latency.ts";
+import { median, pagePaths, salesRounds, summarizeLatency } from "./mcp-latency.ts";
 
 const invalid = () => "wfa_" + randomBytes(32).toString("base64url");
 export async function load(
@@ -20,21 +21,20 @@ export async function load(
 ) {
   // The burst client creates twenty requests in one turn. Its event loop
   // must never be responsible for recording when a page finishes.
-  const paths = ["/sign-in", "/contacts"];
   const pages = new Worker(new URL("./mcp-pages.ts", import.meta.url), {
-    workerData: { base, cookie, paths },
+    workerData: { base, cookie, paths: pagePaths },
   });
   async function sample(count: number): Promise<number[]> {
     const reply = once(pages, "message");
     pages.postMessage(count);
     const [times] = await reply;
-    if (!Array.isArray(times) || times.length !== paths.length)
+    if (!Array.isArray(times) || times.length !== pagePaths.length)
       throw new Error("Incomplete page measurements");
     return times;
   }
   // Alternate which interval runs first to balance warm-up and runner
   // drift. Use nine pairs for Sales, sharing the ten-write person limit.
-  const rounds = salesWrite ? 9 : 1;
+  const rounds = salesWrite ? salesRounds : 1;
   const count = 240;
   const samples = [];
   try {
@@ -46,7 +46,7 @@ export async function load(
       const baseline = before ?? (await sample(count));
       samples.push({ baseline, loaded });
       console.log("Pair", i + 1, loadedFirst ? "loaded first" : "baseline first");
-      for (const [index, path] of paths.entries())
+      for (const [index, path] of pagePaths.entries())
         console.log(
           path,
           "p95 ms, baseline and loaded",
@@ -57,8 +57,9 @@ export async function load(
   } finally {
     await pages.terminate();
   }
+  const affected: Record<string, number> = {};
   let failed = false;
-  for (const [i, path] of paths.entries()) {
+  for (const [i, path] of pagePaths.entries()) {
     const result = summarizeLatency(
       samples.map(({ baseline, loaded }) => ({
         baseline: baseline[i] ?? NaN,
@@ -77,7 +78,21 @@ export async function load(
       rounds,
       "pairs over both limits",
     );
+    affected[path] = result.over;
     if (result.failed) failed = true;
+  }
+  // CI combines the three fresh installs. Standalone runs enforce the
+  // same per-page rule locally. Only latency gets a cross-runner verdict.
+  const report = process.env.WEFT_MCP_LATENCY_REPORT;
+  if (report && salesWrite) {
+    for (const [page, count] of Object.entries(affected)) {
+      if (count > rounds / 2)
+        console.log(
+          `::warning::${page} p95 crossed both limits in ${count} of ${rounds} pairs on this runner`,
+        );
+    }
+    writeFileSync(report, JSON.stringify(affected), { flag: "wx" });
+    return;
   }
   if (failed)
     throw new Error("Page p95 grew by more than 20% and at least 5 ms in a majority of pairs");
