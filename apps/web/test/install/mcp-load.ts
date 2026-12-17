@@ -42,7 +42,20 @@ export async function load(
     for (let i = 0; i < rounds; i++) {
       const loadedFirst = i % 2 === 1;
       const before = loadedFirst ? undefined : await measurePages(sample);
-      const loaded = await underLoad();
+      const mode =
+        [
+          "full",
+          "without-writes",
+          "sales-only",
+          "without-authorize",
+          "without-backchannel",
+          "without-web",
+          "paced",
+          "without-writes",
+          "full",
+        ][i] ?? "full";
+      console.log("Trial traffic", mode);
+      const loaded = await underLoad(mode);
       const baseline = before ?? (await measurePages(sample));
       samples.push({ baseline, loaded });
       console.log("Pair", i + 1, loadedFirst ? "loaded first" : "baseline first");
@@ -99,7 +112,7 @@ export async function load(
       `Page p95 grew by more than 20% and at least ${latencyFloorMs} ms in a majority of pairs`,
     );
 
-  async function underLoad() {
+  async function underLoad(mode: string) {
     const { hostname, port } = new URL(base);
     const sockets = new Set<TLSSocket>();
     const background = new Set<Promise<void>>();
@@ -124,6 +137,13 @@ export async function load(
     }
     const client = randomUUID();
     function flood(path: string, data?: string) {
+      if (
+        mode === "sales-only" ||
+        (mode === "without-web" && path !== "/mcp") ||
+        (mode === "without-authorize" && path.startsWith("/oauth/authorize")) ||
+        (mode === "without-backchannel" && (path === "/oauth/register" || path === "/oauth/token"))
+      )
+        return;
       const type =
         path === "/oauth/token" ? "application/x-www-form-urlencoded" : "application/json";
       const job = fetch(base + path, {
@@ -152,12 +172,12 @@ export async function load(
       background.add(job);
       void job.finally(() => background.delete(job));
     }
-    const sales = salesWrite && salesPressure(salesWrite);
+    const sales = mode === "without-writes" ? undefined : salesWrite && salesPressure(salesWrite);
     const durations: number[] = [];
     const burst = () => {
       sales?.burst();
       const start = performance.now();
-      for (let i = 0; i < 4; i++) {
+      for (let i = 0; i < (mode === "paced" ? 1 : 4); i++) {
         flood("/mcp", '{"jsonrpc":"2.0","id":1,"method":"tools/list"}');
         flood(
           "/oauth/authorize?client_id=" +
@@ -195,8 +215,9 @@ export async function load(
    select $1,id,$3,now()-interval '16 minutes' from devices`,
       [company, owner, connection],
     );
-    const timer = setInterval(burst, 200);
+    const timer = setInterval(burst, mode === "paced" ? 50 : 200);
     const pressure = setInterval(() => {
+      if (mode === "sales-only") return;
       partial(true);
       partial(false);
     }, 500);
@@ -215,7 +236,11 @@ export async function load(
         "push jobs remaining",
         remaining,
       );
-      if (remaining >= 1000 || failures.size || !counts.has("429") || !counts.has("401"))
+      if (
+        remaining >= 1000 ||
+        failures.size ||
+        (mode !== "sales-only" && (!counts.has("429") || !counts.has("401")))
+      )
         throw new Error("Incomplete load exercise " + [...failures].join(","));
       return loaded;
     } finally {

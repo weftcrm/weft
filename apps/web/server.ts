@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Guard the streaming routes before Next.js parses their HTTP method or body.
+
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { isIP } from "node:net";
+import { monitorEventLoopDelay } from "node:perf_hooks";
 import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { sweepOfficialPluginStages } from "@weft/core";
@@ -66,7 +68,40 @@ async function oauth(request: IncomingMessage, response: ServerResponse) {
     .end(Buffer.from(await answer.arrayBuffer()));
 }
 
+const loopDelay = monitorEventLoopDelay({ resolution: 1 });
+loopDelay.enable();
+let start = performance.eventLoopUtilization();
+const intervalTimes = new Map<string, number[]>();
+let warm = true;
 createServer((request, response) => {
+  const page = request.url;
+  if (page === "/sign-in" || page === "/contacts") {
+    const at = performance.now();
+    response.once("finish", () => {
+      const values = intervalTimes.get(page) ?? [];
+      values.push(performance.now() - at);
+      intervalTimes.set(page, values);
+      if (page === "/contacts" && values.length === (warm ? 100 : 240)) {
+        const times = Array.from(intervalTimes, ([name, vs]) => [
+          name,
+          vs.length,
+          vs.sort((a, b) => a - b)[Math.ceil(0.95 * vs.length) - 1]?.toFixed(2),
+        ]);
+        console.log(
+          "Page timing",
+          JSON.stringify({
+            times,
+            loop: performance.eventLoopUtilization(start).utilization.toFixed(3),
+            delay99: (loopDelay.percentile(99) / 1e6).toFixed(2),
+          }),
+        );
+        warm = false;
+        intervalTimes.clear();
+        start = performance.eventLoopUtilization();
+        loopDelay.reset();
+      }
+    });
+  }
   const pathname = (request.url ?? "").split("?", 1)[0] ?? "";
   if (
     /^\/oauth\/(token|revoke|register)$/.test(pathname) ||
