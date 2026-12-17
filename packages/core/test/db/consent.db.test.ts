@@ -28,7 +28,6 @@ import {
   verifyTotpCode,
   withCompany,
 } from "../../src/index.ts";
-import { registeredAuthorization } from "../../src/oauth.ts";
 import { deliverPush } from "../../src/push-worker.ts";
 import {
   createTestDatabase,
@@ -940,22 +939,4 @@ it("bounds form bytes, body time and concurrent uploads by network before spendi
   expect((await Promise.all(blocked)).every((r) => r.status === 408)).toBe(true);
   expect(cancel).toHaveBeenCalledTimes(2);
   expect(location(await submit(form, code(), {}, handle)).searchParams.has("code")).toBe(true);
-});
-
-it("rejects unknown anonymous authorization pairs without writing a browser request", async () => {
-  const match = (form: URLSearchParams) =>
-    registeredAuthorization(f.runtime, f.company, "?" + form);
-  expect(await match(query())).toBe(true);
-  for (const [key, value] of [
-    ["client_id", randomUUID()],
-    ["redirect_uri", uri + "x"],
-  ] as const) {
-    const bad = query();
-    bad.set(key, value);
-    expect(await match(bad)).toBe(false);
-  }
-  const duplicate = query();
-  duplicate.append("client_id", client);
-  expect(await match(duplicate)).toBe(false);
-  expect((await f.admin.query("select count(*) from weft.oauth_requests")).rows[0].count).toBe("0");
 });

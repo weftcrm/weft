@@ -2,7 +2,6 @@
 import { hkdfSync, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage } from "node:http";
 import { isIP } from "node:net";
-import { setImmediate as nextTurn } from "node:timers/promises";
 import {
   admission,
   digest,
@@ -55,10 +54,7 @@ export function endpoint(pool: pg.Pool, company: string, issuer: string, edge: s
   const resource = issuer + "/.well-known/oauth-protected-resource/mcp";
   return createServer(async (req, res) => {
     for (const [k, v] of Object.entries(headers)) res.setHeader(k, v);
-    async function send(status: number, body?: unknown) {
-      // The headers callback can run before Node processes the body in
-      // the same packet. Give it one turn, never wait on a slow sender.
-      if ((status === 401 || status === 429) && !req.complete) await nextTurn();
+    function send(status: number, body?: unknown) {
       if (res.destroyed || res.writableEnded) return;
       if (status === 429) res.setHeader("retry-after", "1");
       if (!req.complete) res.setHeader("connection", "close");
@@ -71,7 +67,7 @@ export function endpoint(pool: pg.Pool, company: string, issuer: string, edge: s
         "www-authenticate",
         `Bearer resource_metadata="${resource}", scope="${write ? "read write" : "read"}"${error ? ', error="' + error + '"' : ""}`,
       );
-      return send(write ? 403 : 401);
+      send(write ? 403 : 401);
     }
     const h = req.headers;
     const ip = h["x-weft-client-ip"];
@@ -172,14 +168,14 @@ export function endpoint(pool: pg.Pool, company: string, issuer: string, edge: s
         return reply;
       });
       if (answer.scope) return challenge("insufficient_scope");
-      await send(answer.status, answer.body);
+      send(answer.status, answer.body);
     } catch (error) {
       if (error instanceof InvalidToken && hash) {
         if (negative.size >= 10000) negative.delete(negative.keys().next().value as string);
         negative.set(hash, Date.now() + 60000);
         return challenge("invalid_token");
       }
-      await send(signal.aborted ? 504 : error instanceof Oversize ? 413 : 503);
+      send(signal.aborted ? 504 : error instanceof Oversize ? 413 : 503);
     } finally {
       clearTimeout(timeout);
       leave();

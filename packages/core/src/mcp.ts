@@ -10,7 +10,6 @@ export {
   headers,
   origin,
   protectedResourceMetadata,
-  registeredAuthorization,
   sourceNetwork,
 } from "./oauth.ts";
 export { createPool } from "./pool.ts";

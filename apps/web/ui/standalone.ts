@@ -2,7 +2,7 @@
 // These HTML responses cannot load the shell, scripts or external styles.
 // Stay usable even before the company or the viewer can be read.
 import { color, DEFAULT_THEME, FONT_STACKS, type Mode, WORKSPACE } from "@weft/theme";
-import { MARK, WORD } from "./logo-paths.ts";
+import { MARK, WORD } from "./logo-paths";
 
 function colors(mode: Mode) {
   return [

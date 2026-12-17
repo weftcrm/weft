@@ -202,36 +202,6 @@ export function parseForm(body: string) {
   return form;
 }
 
-/** Look up a registration without opening a session or creating a consent request. */
-export async function authorizationClient(
-  runtime: pg.Pool,
-  company: string,
-  client: string,
-  uri: string,
-) {
-  if (!clientId.test(client) || !uri) return null;
-  const registration = await withCompany(runtime, company, async (c) => {
-    await c.query("set local statement_timeout='5s'");
-    return (await c.query("select weft.oauth_client($1) as app", [client])).rows[0].app as {
-      redirects: string[];
-      known: boolean;
-    } | null;
-  });
-  return registration?.redirects.some((u) => registeredRedirect(u, uri)) ? registration : null;
-}
-
-/** Negative preflight only. A match still goes through the browser handler. */
-export async function registeredAuthorization(runtime: pg.Pool, company: string, search: string) {
-  if (search.length > 8192) return false;
-  const form = parseForm(search.slice(1));
-  return !!(await authorizationClient(
-    runtime,
-    company,
-    form?.get("client_id") ?? "",
-    form?.get("redirect_uri") ?? "",
-  ));
-}
-
 export function level(scope: string | null) {
   if (scope === null || scope === "read") return scope;
   if (scope === "write" || scope === "read write" || scope === "write read") return "write";
