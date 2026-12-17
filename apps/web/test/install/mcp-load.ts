@@ -6,6 +6,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { connect, type TLSSocket } from "node:tls";
 import { Worker } from "node:worker_threads";
 import type pg from "pg";
+import { median, summarizeLatency } from "./mcp-latency.ts";
 
 const invalid = () => "wfa_" + randomBytes(32).toString("base64url");
 export async function load(
@@ -26,32 +27,62 @@ export async function load(
   async function sample(count: number): Promise<number[]> {
     const reply = once(pages, "message");
     pages.postMessage(count);
-    return (await reply)[0];
+    const [times] = await reply;
+    if (!Array.isArray(times) || times.length !== paths.length)
+      throw new Error("Incomplete page measurements");
+    return times;
   }
-  const median = (values: number[]) =>
-    values.sort((a, b) => a - b)[Math.floor(values.length / 2)] ?? Infinity;
-  const rounds = salesWrite ? 5 : 1;
+  // Alternate which interval runs first to balance warm-up and runner
+  // drift. Use nine pairs for Sales, sharing the ten-write person limit.
+  const rounds = salesWrite ? 9 : 1;
+  const count = 240;
   const samples = [];
   try {
-    for (let i = 0; i < rounds; i++) samples.push(await measure());
+    await sample(100);
+    for (let i = 0; i < rounds; i++) {
+      const loadedFirst = i % 2 === 1;
+      const before = loadedFirst ? undefined : await sample(count);
+      const loaded = await underLoad(i === 0 ? 2 : 1);
+      const baseline = before ?? (await sample(count));
+      samples.push({ baseline, loaded });
+      console.log("Pair", i + 1, loadedFirst ? "loaded first" : "baseline first");
+      for (const [index, path] of paths.entries())
+        console.log(
+          path,
+          "p95 ms, baseline and loaded",
+          baseline[index]?.toFixed(2),
+          loaded[index]?.toFixed(2),
+        );
+    }
   } finally {
     await pages.terminate();
   }
   let failed = false;
   for (const [i, path] of paths.entries()) {
-    const baseline = median(samples.map((s) => s.baseline[i] ?? Infinity));
-    const stressed = median(samples.map((s) => s.stressed[i] ?? Infinity));
+    const result = summarizeLatency(
+      samples.map(({ baseline, loaded }) => ({
+        baseline: baseline[i] ?? NaN,
+        loaded: loaded[i] ?? NaN,
+      })),
+    );
     console.log(
       path,
-      "median p95 ms, baseline and loaded",
-      baseline.toFixed(2),
-      stressed.toFixed(2),
+      "paired median p95 change",
+      result.ms.toFixed(2),
+      "ms",
+      result.percent.toFixed(2),
+      "%",
+      result.over,
+      "of",
+      rounds,
+      "pairs over both limits",
     );
-    if (stressed > 1.2 * baseline) failed = true;
+    if (result.failed) failed = true;
   }
-  if (failed) throw new Error("Page p95 grew by more than 20%");
+  if (failed)
+    throw new Error("Page p95 grew by more than 20% and at least 5 ms in a majority of pairs");
 
-  async function measure() {
+  async function underLoad(maxWrites: number) {
     const { hostname, port } = new URL(base);
     const sockets = new Set<TLSSocket>();
     const background = new Set<Promise<void>>();
@@ -133,8 +164,6 @@ export async function load(
       }
       durations.push(performance.now() - start);
     };
-    await sample(40);
-    const baseline = await sample(200);
     // Expired delivery jobs exercise bounded worker cleanup without sending
     // anything to a real provider, including when a test host has Internet access.
     await admin.query(
@@ -161,13 +190,13 @@ export async function load(
       let sampling = true;
       async function salesPressure() {
         if (!salesWrite) return;
-        for (let i = 0; sampling && i < 24 && writes < 10 / rounds; i++) {
+        for (let i = 0; sampling && i < 24 && writes < maxWrites; i++) {
           if (await salesWrite()) writes++;
           await delay(320);
         }
       }
-      const [stressed] = await Promise.all([
-        sample(200).finally(() => {
+      const [loaded] = await Promise.all([
+        sample(count).finally(() => {
           sampling = false;
         }),
         salesPressure(),
@@ -187,16 +216,9 @@ export async function load(
         "push jobs remaining",
         remaining,
       );
-      for (const [i, path] of paths.entries())
-        console.log(
-          path,
-          "p95 ms, baseline and loaded",
-          baseline[i]?.toFixed(2),
-          stressed[i]?.toFixed(2),
-        );
       if (remaining >= 1000 || failures.size || !counts.has("429") || !counts.has("401"))
         throw new Error("Incomplete load exercise " + [...failures].join(","));
-      return { baseline, stressed };
+      return loaded;
     } finally {
       clearInterval(timer);
       clearInterval(pressure);
