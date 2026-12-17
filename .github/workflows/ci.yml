@@ -854,7 +854,18 @@ jobs:
           LOAD: ${{ !matrix.over_earlier && 'sales' || '' }}
         run: |
           set -euo pipefail
+          client=()
           if [[ "$LOAD" == sales ]]; then
+            # Keep the synthetic client off the CPUs serving its own requests.
+            # Reserve one core, including its SMT siblings, for both idle and
+            # loaded probes. All six deployed services still compete together.
+            topology="$(lscpu -p=CPU,CORE | grep -v '^#')"
+            client_cpus="$(awk -F, 'NR==1 {core=$2} $2==core {print $1}' <<<"$topology" | paste -sd,)"
+            server_cpus="$(awk -F, 'NR==1 {core=$2} $2!=core {print $1}' <<<"$topology" | paste -sd,)"
+            test -n "$client_cpus" && test -n "$server_cpus" || { echo "Two cores required"; exit 1; }
+            echo "Load client CPUs $client_cpus, server CPUs $server_cpus"
+            docker update --cpuset-cpus "$server_cpus" weft-{app,mcp,db,edge,work,retain}-1
+            client=(taskset -c "$client_cpus")
             # Only the disposable web and MCP containers and checker use this
             # test release. Leave the image and the checkout untouched.
             web="$(node --input-type=module -e '
@@ -875,7 +886,7 @@ jobs:
           sudo WEFT_HOME="$WEFT_HOME" NODE_EXTRA_CA_CERTS="$RUNNER_TEMP/weft-edge-root.crt" \
             WEFT_MCP_LATENCY_REPORT="$RUNNER_TEMP/latency.json" \
             WEFT_MCP_LOAD="$LOAD" WEFT_OFFICIAL_PLUGIN_ROOT="$GITHUB_WORKSPACE/plugins" \
-            "$(command -v node)" "$GITHUB_WORKSPACE/apps/web/test/install/check-installed.ts"
+            "${client[@]}" "$(command -v node)" "$GITHUB_WORKSPACE/apps/web/test/install/check-installed.ts"
           if [[ "$LOAD" == sales ]]; then
             report="$(cat "$RUNNER_TEMP/latency.json")"
             echo "trial_$TRIAL=$report" >> "$GITHUB_OUTPUT"
