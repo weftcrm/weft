@@ -193,8 +193,8 @@ if (input.operation === "core.contact.created@1") {
     case "aggregate-memory": {
       const pages = [];
       const aggregate = input.probe === "aggregate-memory";
-      // Three 88 MiB payloads exceed 256 MiB even without counting Node overhead.
-      for (let i = 0; i < (aggregate ? 44 : 80); i++) {
+      // Four 72 MiB payloads exceed the slice by 32 MiB and leave 56 MiB per runtime.
+      for (let i = 0; i < (aggregate ? 36 : 80); i++) {
         pages.push(Buffer.alloc(2 * 1024 * 1024, 1));
       }
       if (aggregate) await sleep(3_000);

@@ -23,6 +23,7 @@ import {
   targetBarrierStatus,
 } from "../src/plugin-runner/gate.ts";
 import { checkTargetConfiguration } from "../src/plugin-runner/host.ts";
+import { groupLimits } from "../src/plugin-runner/linux.ts";
 import { digest, parseReportKeys, publicDer, TARGET_KEY } from "../src/plugin-runner/report-key.ts";
 import { REPORT_PROBES } from "../src/plugin-runner/report-probes.ts";
 import {
@@ -312,6 +313,30 @@ it("refuses each changed target fact or identity", async () => {
   }
 });
 
+it("requires the exact aggregate memory ceiling and zero swap before launch", async () => {
+  const { totalMemoryMiB, totalTasks, totalCpuPercent } = TARGET_LIMITS;
+  const group = join(root, "slice");
+  await mkdir(group);
+  const set = (file: string, value: string) => writeFile(join(group, file), `${value}\n`);
+  const bytes = (mib: number) => String(mib * 1024 * 1024);
+  const read = () => groupLimits(group, totalMemoryMiB, totalTasks, totalCpuPercent);
+  await set("cpu.max", "200000 100000");
+  await set("pids.max", String(totalTasks));
+  await set("cgroup.kill", "");
+  await set("memory.swap.max", "0");
+  await set("memory.max", bytes(256));
+  await expect(read()).resolves.toMatchObject({ memoryMiB: 256 });
+
+  // A higher ceiling can still trigger an OOM under load. Check the configured bytes directly.
+  for (const limit of ["max", bytes(255), bytes(257), bytes(320), bytes(372), bytes(512)]) {
+    await set("memory.max", limit);
+    await expect(read(), limit).rejects.toMatchObject({ code: "barrier_unavailable" });
+  }
+  await set("memory.max", bytes(256));
+  await set("memory.swap.max", bytes(1));
+  await expect(read()).rejects.toMatchObject({ code: "barrier_unavailable" });
+});
+
 function aggregateTrial(
   outcomes: string[],
   sliceOom: number,
@@ -321,7 +346,10 @@ function aggregateTrial(
 ) {
   const runs = [solo, ...outcomes];
   return checkAggregateMemory(
-    async () => runs.shift() ?? "unexpected_run",
+    async (beforeStart) => {
+      if (beforeStart) await beforeStart();
+      return runs.shift() ?? "unexpected_run";
+    },
     async (file, key) => {
       // Start from nonzero counters left by earlier probes.
       const after = runs.length === 0;
@@ -333,26 +361,62 @@ function aggregateTrial(
   );
 }
 
-it("accepts one, two or three kernel-confirmed aggregate memory victims", async () => {
+it("accepts one through four kernel-confirmed aggregate memory victims", async () => {
   const killed = "plugin_killed";
   const limit = "memory_limit";
-  await expect(aggregateTrial(["complete", limit, "complete"], 1, 1)).resolves.toBeUndefined();
-  await expect(aggregateTrial([killed, "complete", limit], 3, 2)).resolves.toBeUndefined();
-  await expect(aggregateTrial([limit, killed, limit], 5, 3)).resolves.toBeUndefined();
+  await expect(
+    aggregateTrial(["complete", limit, "complete", "complete"], 1, 1),
+  ).resolves.toBeUndefined();
+  await expect(
+    aggregateTrial([killed, "complete", limit, "complete"], 3, 2),
+  ).resolves.toBeUndefined();
+  await expect(aggregateTrial([limit, killed, limit, "complete"], 5, 3)).resolves.toBeUndefined();
+  await expect(aggregateTrial([limit, killed, limit, killed], 5, 4)).resolves.toBeUndefined();
+});
+
+it("rejects a missing aggregate limit even if a container hits its own memory ceiling", async () => {
+  await expect(
+    aggregateTrial(["complete", "complete", "complete", "complete"], 0, 0),
+  ).rejects.toThrow("no_stop");
+  await expect(
+    aggregateTrial(["complete", "memory_limit", "complete", "complete"], 0, 1),
+  ).rejects.toThrow("no_slice_oom");
+});
+
+it("releases waiting memory workers and fails if a peer never starts", async () => {
+  let launched = 0;
+  let released = 0;
+  await expect(
+    checkAggregateMemory(
+      async (beforeStart) => {
+        if (!beforeStart) return "complete";
+        if (++launched === 4) {
+          await Promise.resolve();
+          expect(released).toBe(0);
+          return "busy";
+        }
+        await beforeStart();
+        released++;
+        return "complete";
+      },
+      async () => 0,
+    ),
+  ).rejects.toThrow("start_failed");
+  expect(released).toBe(3);
 });
 
 it("requires a successful solo control and fresh slice OOM and victim evidence", async () => {
-  const all = ["memory_limit", "plugin_killed", "memory_limit"];
-  await expect(aggregateTrial(all, 1, 3, "memory_limit")).rejects.toThrow("control_failed");
-  await expect(aggregateTrial(all, 0, 3)).rejects.toThrow("no_slice_oom");
-  await expect(aggregateTrial(all, 1, 2)).rejects.toThrow("missing_kills");
-  await expect(aggregateTrial(all, 1, 3, "complete", 1)).rejects.toThrow("slice_group_kill");
-  await expect(aggregateTrial(["complete", "complete", "complete"], 1, 1)).rejects.toThrow(
-    "no_stop",
-  );
-  await expect(aggregateTrial(["complete", "plugin_killed", "timeout"], 1, 1)).rejects.toThrow(
-    "unexpected_outcome",
-  );
+  const all = ["memory_limit", "plugin_killed", "memory_limit", "memory_limit"];
+  await expect(aggregateTrial(all, 1, 4, "memory_limit")).rejects.toThrow("control_failed");
+  await expect(aggregateTrial(all, 0, 4)).rejects.toThrow("no_slice_oom");
+  await expect(aggregateTrial(all, 1, 3)).rejects.toThrow("missing_kills");
+  await expect(aggregateTrial(all, 1, 4, "complete", 1)).rejects.toThrow("slice_group_kill");
+  await expect(
+    aggregateTrial(["complete", "complete", "complete", "complete"], 1, 1),
+  ).rejects.toThrow("no_stop");
+  await expect(
+    aggregateTrial(["complete", "plugin_killed", "timeout", "complete"], 1, 1),
+  ).rejects.toThrow("unexpected_outcome");
 });
 
 it("labels every barrier probe before it can throw", async () => {

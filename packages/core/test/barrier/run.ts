@@ -233,6 +233,7 @@ try {
     options?: {
       readonly installation?: string;
       readonly digest?: string;
+      readonly beforeStart?: () => Promise<void>;
       readonly started?: () => void;
       readonly signal?: AbortSignal;
     },
@@ -246,6 +247,7 @@ try {
         return live;
       },
       async start(emit) {
+        if (options?.beforeStart) await options.beforeStart();
         emit(input);
         options?.started?.();
       },
@@ -525,7 +527,10 @@ try {
       results.memory_128_mib = "oom_kill";
     });
     await checking("aggregate_memory", async () => {
-      await checkAggregateMemory(() => run({ probe: "aggregate-memory" }), counter);
+      await checkAggregateMemory(
+        (beforeStart) => run({ probe: "aggregate-memory" }, beforeStart ? { beforeStart } : {}),
+        counter,
+      );
       results.aggregate_memory = "oom_kill";
     });
     let pids = 0;
