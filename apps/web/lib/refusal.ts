@@ -4,10 +4,10 @@
 // in), or a 503 when sign-in cannot be checked. Plain HTML, in the visitor's
 // language, with no script.
 
-import { LOCALE_COOKIE, resolveLocale } from "../i18n/locale";
-import { translator } from "../i18n/translate";
-import { STANDALONE_BRAND, STANDALONE_STYLE } from "../ui/standalone";
-import { ENROLMENT_PATH, SIGN_IN_PATH, type Visitor } from "./access";
+import { LOCALE_COOKIE, resolveLocale } from "../i18n/locale.ts";
+import { translator } from "../i18n/translate.ts";
+import { STANDALONE_BRAND, STANDALONE_STYLE } from "../ui/standalone.ts";
+import { ENROLMENT_PATH, SIGN_IN_PATH, type Visitor } from "./access.ts";
 
 function cookieValue(header: string | null, name: string): string | undefined {
   for (const part of (header ?? "").split(";")) {

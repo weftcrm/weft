@@ -4,10 +4,10 @@ import { isIP } from "node:net";
 import type pg from "pg";
 import type { PersonActor } from "./actions.ts";
 import { asViewer } from "./contacts.ts";
-import { withCompany } from "./context.ts";
 import {
   admission,
   assistantName,
+  authorizationClient,
   bodyOf,
   clientId,
   digest,
@@ -16,7 +16,6 @@ import {
   opaque,
   origin,
   parseForm,
-  registeredRedirect,
   sourceNetwork,
 } from "./oauth.ts";
 import type { Role } from "./team.ts";
@@ -337,14 +336,8 @@ export function createOAuthBrowser(config: Browser) {
           release = enter("signed-in", network);
           if (!release) return fail(429);
         }
-        const registration = await withCompany(runtime, company, async (c) => {
-          await c.query("set local statement_timeout='5s'");
-          return (await c.query("select weft.oauth_client($1) as app", [client])).rows[0].app as {
-            redirects: string[];
-            known: boolean;
-          } | null;
-        });
-        if (!registration?.redirects.some((u) => registeredRedirect(u, uri))) return fail();
+        const registration = await authorizationClient(runtime, company, client, uri);
+        if (!registration) return fail();
         const state = form.get("state");
         const reject = (error: string) =>
           registration.known ? callback(uri, issuer, state, { error }) : fail();

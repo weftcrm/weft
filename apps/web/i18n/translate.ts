@@ -4,8 +4,8 @@
 // may hold placeholders such as {total}, which the caller fills in; every
 // translation keeps the placeholders of its English source (a unit test checks).
 import type { Locale } from "./locale";
-import en from "./messages/en.json";
-import it from "./messages/it.json";
+import en from "./messages/en.json" with { type: "json" };
+import it from "./messages/it.json" with { type: "json" };
 
 export type MessageKey = keyof typeof en;
 

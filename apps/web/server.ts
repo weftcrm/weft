@@ -5,11 +5,20 @@ import { isIP } from "node:net";
 import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { sweepOfficialPluginStages } from "@weft/core";
-import { admission, createOAuthBackchannel, createPool, sourceNetwork } from "@weft/core/mcp";
+import {
+  admission,
+  createOAuthBackchannel,
+  createPool,
+  headers as oauthHeaders,
+  registeredAuthorization,
+  sourceNetwork,
+} from "@weft/core/mcp";
 import next from "next";
+import { resolveLocale } from "./i18n/locale.ts";
 import { authorizePacing } from "./lib/authorize-pacing.ts";
 import { destinationCookie } from "./lib/destination.ts";
 import { EDGE_HEADER, edgeSecret, throughEdge } from "./lib/edge.ts";
+import { oauthPage } from "./lib/oauth-page.ts";
 
 const FILE_ROUTE = /^\/(?:contacts\/[^/]+\/files|files\/c\/download)\/?$/;
 const rawPort = process.env.PORT ?? "3000";
@@ -38,12 +47,18 @@ const enter = admission(
     ["decision", { rate: 5, active: 8 }],
   ]),
 );
+let runtime: ReturnType<typeof createPool> | undefined;
+function oauthPool(url: string) {
+  runtime ??= createPool(url, { max: 2 });
+  return runtime;
+}
+
 let backchannel: ReturnType<typeof createOAuthBackchannel> | undefined;
 async function oauth(request: IncomingMessage, response: ServerResponse) {
   const { WEFT_DATABASE_URL: url, WEFT_COMPANY_ID: company, WEFT_BASE_URL: issuer } = process.env;
   const secret = edgeSecret();
   if (!url || !company || !issuer || !secret) return response.writeHead(503).end();
-  backchannel ??= createOAuthBackchannel(createPool(url, { max: 2 }), company, issuer, secret);
+  backchannel ??= createOAuthBackchannel(oauthPool(url), company, issuer, secret);
   const controller = new AbortController();
   response.once("close", () => controller.abort());
   const headers = new Headers();
@@ -65,6 +80,10 @@ async function oauth(request: IncomingMessage, response: ServerResponse) {
     },
   });
   if (!request.complete) response.setHeader("connection", "close");
+  await sendOAuth(response, answer);
+}
+
+async function sendOAuth(response: ServerResponse, answer: Response) {
   response
     .writeHead(answer.status, Object.fromEntries(answer.headers))
     .end(Buffer.from(await answer.arrayBuffer()));
@@ -177,7 +196,40 @@ createServer((request, response) => {
   // entire burst in one turn. Each waiter already holds an admission slot
   // and its deadline is running. An isolated lookup starts immediately.
   if (anonymousAuthorize && request.method === "GET") {
-    response.once("close", paceAuthorize(dispatch));
+    // Reject unregistered pairs without starting a framework render on
+    // the same event loop as sign-in. Never redirect or set cookies here.
+    // The full handler rechecks every match against the live registration.
+    const authorize = async () => {
+      const { WEFT_DATABASE_URL: url, WEFT_COMPANY_ID: company } = process.env;
+      if (
+        !request.headers.cookie &&
+        !request.headers["next-action"] &&
+        url &&
+        company &&
+        edgeSecret()
+      ) {
+        const search = new URL(request.url ?? "", "https://localhost").search;
+        const registered = await registeredAuthorization(oauthPool(url), company, search);
+        if (response.destroyed || response.writableEnded) return;
+        if (!registered) {
+          const locale = resolveLocale({ acceptLanguage: request.headers["accept-language"] });
+          return sendOAuth(
+            response,
+            oauthPage(new Response(null, { status: 400, headers: oauthHeaders }), locale),
+          );
+        }
+      }
+      dispatch();
+    };
+    response.once(
+      "close",
+      paceAuthorize(() => {
+        void authorize().catch(() => {
+          if (!response.headersSent) response.writeHead(503, oauthHeaders).end();
+          else response.destroy();
+        });
+      }),
+    );
     return;
   }
   dispatch();
