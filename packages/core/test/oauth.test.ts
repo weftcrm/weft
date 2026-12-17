@@ -23,6 +23,16 @@ const post = (path: string, body: string, custom = headers) =>
     body,
   });
 
+it("refuses excess registrations without opening the incoming stream", async () => {
+  const handle = server();
+  const request = post("/oauth/register", "{}");
+  const read = vi.spyOn(request, "body", "get");
+  expect((await handle(request)).status).toBe(400);
+  expect(read).toHaveBeenCalledOnce();
+  expect((await handle(request)).status).toBe(429);
+  expect(read).toHaveBeenCalledOnce();
+});
+
 it("publishes one issuer, S256 and public clients without accessing a database", async () => {
   const handle = server();
   const response = await handle(

@@ -7,6 +7,7 @@ import { isDeepStrictEqual } from "node:util";
 import type pg from "pg";
 import { fixtureCredential } from "../../../../packages/core/src/assistant-demo.ts";
 import { load } from "./mcp-load.ts";
+import { type SalesFixture, salesChecks } from "./mcp-sales.ts";
 
 function check(ok: boolean, label: string): asserts ok {
   if (!ok) throw new Error("Assistant install check failed at " + label);
@@ -44,6 +45,7 @@ export async function checkMcp(
   owner: string,
   cookie: string,
   contact: string,
+  fixture: SalesFixture,
 ) {
   const enabled = await admin.query("select assistants_enabled from weft.companies where id=$1", [
     company,
@@ -244,6 +246,14 @@ export async function checkMcp(
       "deal.move",
       "quote.create",
       "quote.line_add",
+      "quote.cancel",
+      "quote.line_remove",
+      "catalog.price_set",
+      "catalog.regime_select",
+      "catalog.numbering_set",
+      "catalog.quote_rule_set",
+      "order.create",
+      "order.revise",
       "quote.print_page",
       "quote.prints",
     ];
@@ -428,8 +438,12 @@ export async function checkMcp(
       await admin.query("rollback");
     }
     check((await post(read, modernHeaders)).status === 200, "pool reuse");
-    if (process.env.WEFT_MCP_LOAD === "1") {
-      await load(admin, base, company, owner, cookie, connection);
+    const salesLoad = process.env.WEFT_MCP_LOAD === "sales";
+    if (process.env.WEFT_MCP_LOAD === "1" || salesLoad) {
+      const write = salesLoad
+        ? await salesChecks(admin, base, company, contact, fixture)
+        : undefined;
+      await load(admin, base, company, owner, cookie, connection, write);
       await delay(1050);
     }
     await admin.query("update weft.companies set assistants_enabled=false");

@@ -69,6 +69,7 @@ const SHIPPED = [
   "0060_assistant_writes",
   "0061_personal_keys",
   "0062_assistant_sales",
+  "0063_sales_reviews",
 ];
 
 const databases: TestDatabase[] = [];

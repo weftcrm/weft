@@ -73,14 +73,18 @@ export async function session<T>(
   }
 }
 
-export async function salesAccess(transaction: Transaction, includeWrites: boolean) {
+export async function salesAccess(
+  transaction: Transaction,
+  includeWrites: boolean,
+  barrier = salesBarrierReady,
+) {
   const enabled = await transaction(
     async (client) =>
       (await client.query("select weft.assistant_sales_enabled() as enabled")).rows[0]?.enabled ===
       true,
   );
   if (!enabled) return "off";
-  return includeWrites && (await salesBarrierReady()) ? "write" : "read";
+  return includeWrites && (await barrier()) ? "write" : "read";
 }
 
 export async function admit(client: pg.PoolClient, person: string): Promise<Identity | null> {

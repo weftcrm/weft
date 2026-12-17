@@ -60,7 +60,51 @@ export default async function ReviewPage({ params }: { params: Promise<{ id: str
     timeStyle: "long",
     timeZone: view.timeZone,
   }).format(new Date(review.expires));
-  const doc = view.document;
+  const { document: doc, proposed, price, rule, numbering, regime, item } = view;
+  const percent = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 2 });
+  const region = (code: string | null) => {
+    if (!code) return t("confirm.none");
+    const name = /^[a-z]{2}$/.test(code)
+      ? new Intl.DisplayNames(locale, { type: "region", fallback: "none" }).of(code.toUpperCase())
+      : undefined;
+    return (
+      name ?? (
+        <>
+          {t("confirm.region")} · <bdi>{code}</bdi>
+        </>
+      )
+    );
+  };
+  const series = (value: NonNullable<typeof numbering>["old"]) => (
+    <>
+      <br />
+      {t("numbering.quote.legend")} · <bdi>{value.quotePrefix}</bdi> ·{" "}
+      <bdi>{value.quoteTemplate}</bdi>
+      <br />
+      {t("numbering.order.legend")} · <bdi>{value.orderPrefix}</bdi> ·{" "}
+      <bdi>{value.orderTemplate}</bdi>
+    </>
+  );
+  const addition = proposed && !view.removed ? proposed.lines.at(-1) : undefined;
+  const lineSummary = (line: NonNullable<typeof doc>["lines"][number]) => (
+    <>
+      {line.quantity} × <bdi>{line.text}</bdi>
+      {line.money && (
+        <>
+          {" "}
+          · {formatMinor(BigInt(line.money.grossMinor), locale)} {doc?.tax?.currency}
+          {" · "}
+          {t("confirm.tax")} {percent.format(line.money.rateBps / 10000)}
+          {line.money.discountBps > 0 && (
+            <>
+              {" "}
+              · {t("quotes.discount.label")} {percent.format(line.money.discountBps / 10000)}
+            </>
+          )}
+        </>
+      )}
+    </>
+  );
   const assignments = (items: typeof view.before) =>
     items
       ?.map((item) =>
@@ -94,6 +138,58 @@ export default async function ReviewPage({ params }: { params: Promise<{ id: str
       intro={t("confirm.intro", { label, time })}
     >
       <h2 className="room__heading">{t(`confirm.${view.action}`)}</h2>
+      {price && (
+        <>
+          <p>
+            <strong>
+              <bdi>{price.product}</bdi> · <bdi>{price.variant}</bdi>
+            </strong>
+            <br />
+            <bdi>{price.list}</bdi> ·{" "}
+            {t(
+              price.included ? "catalog.priceLists.vatIncluded" : "catalog.priceLists.vatExcluded",
+            )}
+          </p>
+          <p>
+            {t("confirm.before")} ·{" "}
+            {price.old === null
+              ? t("confirm.none")
+              : formatMinor(BigInt(price.old), locale) + " " + price.currency}
+            <br />
+            {t("confirm.after")} ·{" "}
+            <strong>
+              {formatMinor(BigInt(price.amount), locale)} {price.currency}
+            </strong>
+          </p>
+        </>
+      )}
+      {regime && (
+        <p>
+          {t("confirm.before")} · {region(regime.old)}
+          <br />
+          {t("confirm.after")} · <strong>{region(regime.next)}</strong>
+          {!regime.verified && <> · {t("catalog.tax.unverified")}</>}
+        </p>
+      )}
+      {numbering && (
+        <>
+          <p>
+            {t("confirm.before")}
+            {series(numbering.old)}
+          </p>
+          <p>
+            <strong>{t("confirm.after")}</strong>
+            {series(numbering.next)}
+          </p>
+        </>
+      )}
+      {rule && (
+        <p>
+          {t("confirm.before")} · {t(`quotes.rule.${rule.old}`)}
+          <br />
+          {t("confirm.after")} · <strong>{t(`quotes.rule.${rule.next}`)}</strong>
+        </p>
+      )}
       {view.title && (
         <p>
           <strong>
@@ -107,21 +203,40 @@ export default async function ReviewPage({ params }: { params: Promise<{ id: str
           <ul>
             {doc.lines.map((line) => (
               <li key={line.id}>
-                {line.quantity} × {line.text}
-                {line.money && (
-                  <>
-                    {" "}
-                    · {formatMinor(BigInt(line.money.grossMinor), locale)} {doc.tax?.currency}
-                  </>
-                )}
+                {line.id === view.removed && <strong>{t("confirm.removed")} · </strong>}
+                {lineSummary(line)}
               </li>
             ))}
           </ul>
+          {addition && (
+            <p>
+              <strong>{t("confirm.added")}</strong> · {lineSummary(addition)}
+              {item && (
+                <>
+                  <br />
+                  <bdi>{item.product}</bdi> · <bdi>{item.variant}</bdi> · <bdi>{item.list}</bdi>
+                </>
+              )}
+            </p>
+          )}
+          {doc.discountBps > 0 && (
+            <p>
+              {t("quotes.discount.label")} {percent.format(doc.discountBps / 10000)}
+            </p>
+          )}
           {doc.totals && (
             <p>
               <strong>
-                {t("quotes.total")} {formatMinor(doc.totals.payableMinor, locale)}{" "}
-                {doc.tax?.currency}
+                {proposed ? t("confirm.before") : t("quotes.total")}{" "}
+                {formatMinor(doc.totals.payableMinor, locale)} {doc.tax?.currency}
+              </strong>
+            </p>
+          )}
+          {proposed?.totals && (
+            <p>
+              <strong>
+                {t("confirm.after")} · {formatMinor(proposed.totals.payableMinor, locale)}{" "}
+                {proposed.tax?.currency}
               </strong>
             </p>
           )}
