@@ -86,6 +86,7 @@ async function broker(): Promise<void> {
     });
   }
   let outcome = "plugin_exited";
+  let completion: { result: unknown } | undefined;
   try {
     disconnected.signal.addEventListener(
       "abort",
@@ -105,7 +106,15 @@ async function broker(): Promise<void> {
     let remaining = MAX_REQUESTS;
     for await (const value of frames(fromPlugin)) {
       const message = object(value);
-      if (message.token === token && message.type === "done" && Object.keys(message).length === 2) {
+      if (
+        message.token === token &&
+        message.type === "done" &&
+        (Object.keys(message).length === 2 ||
+          (start.result === true &&
+            Object.keys(message).length === 3 &&
+            Object.hasOwn(message, "result")))
+      ) {
+        if (Object.hasOwn(message, "result")) completion = { result: message.result };
         outcome = "complete";
         break;
       }
@@ -134,7 +143,7 @@ async function broker(): Promise<void> {
     fromPlugin.destroy();
     toPlugin.destroy();
   }
-  process.stdout.write(encode({ type: "end", outcome }));
+  process.stdout.write(encode({ type: "end", outcome, ...completion }));
 }
 
 await broker().catch((error: unknown) => {

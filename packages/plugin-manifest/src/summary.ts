@@ -398,6 +398,21 @@ export function summarize(source: SummarySource, lang: SummaryLang): string {
         ? `Azione ${reference}. Rischio dichiarato: ${risk}.`
         : `Action ${reference}. Declared risk: ${risk}.`,
     );
+    if (action.mcp) {
+      sentences.push(
+        lang === "it"
+          ? `Offre agli assistenti lo strumento di sola lettura ${reference}.`
+          : `Offers assistants the read-only tool ${reference}.`,
+      );
+      for (const entry of action.mcp.read) {
+        const fields = joinList(fieldLabels(entry.fields, lang), lang);
+        sentences.push(
+          lang === "it"
+            ? `Lo strumento legge ${fields} ${partitive(lang, entry.resource)} tra i record visibili alla persona.`
+            : `The tool reads ${fields} ${partitive(lang, entry.resource)} from records visible to the person.`,
+        );
+      }
+    }
     for (const effect of action.effects) {
       const sentence = SIDE_EFFECT[effect]?.[lang];
       if (sentence) sentences.push(sentence);

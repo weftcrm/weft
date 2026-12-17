@@ -5,7 +5,12 @@
  * The engineering runner carries these messages across its broker. The SDK
  * supplies the protocol and accepts a transport from the caller.
  */
-export const RPC_METHODS = ["records.read", "records.write", "actions.call"] as const;
+export const RPC_METHODS = [
+  "records.list",
+  "records.read",
+  "records.write",
+  "actions.call",
+] as const;
 export type RpcMethod = (typeof RPC_METHODS)[number];
 
 export interface RpcRequest {

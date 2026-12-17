@@ -146,6 +146,9 @@ export function checkedRequest(input: unknown): RpcRequest {
   requireToken(request.token);
   const params = object(request.params);
   switch (request.method) {
+    case "records.list":
+      exactKeys(params, []);
+      break;
     case "records.read":
       exactKeys(params, ["resource", "recordId", "fields"]);
       if (

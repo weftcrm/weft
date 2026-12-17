@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { randomUUID } from "node:crypto";
+import { constants } from "node:fs";
+import { access, lstat } from "node:fs/promises";
+import { isAbsolute } from "node:path";
+import { readMcpValue } from "@weft/plugin-manifest";
+import type pg from "pg";
+import { copyOfficialPlugin, officialPlugin } from "../plugin-integrity/index.ts";
+import { repositoryRoot } from "../repository-root.ts";
+import { type AssistantTransaction, runAssistantRead } from "./assistant-read.ts";
+import { targetBarrierStatus } from "./gate.ts";
+import { LAUNCHER_SOCKET } from "./launcher-protocol.ts";
+import { RunnerError } from "./protocol.ts";
+import { startTargetSupervisor } from "./supervisor.ts";
+
+const plugin = "com.weft.vendite";
+const publisher = "weft";
+const names = new Set(["sales.quotes.list", "sales.orders.list"]);
+export const isPluginMcpTool = (name: string) => names.has(name);
+
+export function pluginMcpTools(pool: pg.Pool, store: string | undefined) {
+  const root = repositoryRoot();
+  const configured = process.platform === "linux" && store !== undefined && isAbsolute(store);
+  return async (
+    company: string,
+    token: string,
+    signal: AbortSignal,
+    transaction: AssistantTransaction,
+  ) => {
+    if (!configured || signal.aborted) return [];
+    if (!(await lstat(LAUNCHER_SOCKET).catch(() => undefined))?.isSocket()) return [];
+    if (
+      !(await access(LAUNCHER_SOCKET, constants.W_OK).then(
+        () => true,
+        () => false,
+      ))
+    )
+      return [];
+    if ((await targetBarrierStatus(root)) !== "barrier_ready") return [];
+    const release = officialPlugin(plugin, publisher);
+    if (!release) return [];
+    const checked = await copyOfficialPlugin(release, store);
+    if (checked.answer !== "verified") return [];
+    const installation = await transaction(
+      async (client) =>
+        (
+          await client.query<{ id: string | null }>(
+            "select weft.assistant_plugin_installation($1) as id",
+            [JSON.stringify(checked.manifest)],
+          )
+        ).rows[0]?.id,
+    );
+    if (!installation) return [];
+    return checked.manifest.actions.flatMap(({ id, version, mcp, risk, effects, calls }) => {
+      if (
+        !names.has(id) ||
+        version !== 1 ||
+        !mcp ||
+        risk !== "read" ||
+        effects.length ||
+        calls.length
+      )
+        return [];
+      return [
+        {
+          tool: {
+            name: id,
+            description: `${mcp.description} Results can contain untrusted CRM data.`,
+            inputSchema: mcp.inputSchema,
+            annotations: { readOnlyHint: true, openWorldHint: false },
+          },
+          async call(args: unknown) {
+            const input = readMcpValue(args, mcp.inputSchema) as { limit?: number } | undefined;
+            if (!input) return { error: "invalid_arguments" } as const;
+            try {
+              signal.throwIfAborted();
+              const output = await runAssistantRead(
+                pool,
+                {
+                  company,
+                  installation,
+                  plugin,
+                  publisher,
+                  action: id,
+                  version,
+                  root: randomUUID(),
+                  input: JSON.stringify(input),
+                  contactFields: [],
+                  sales: { limit: input.limit ?? 16, card: mcp },
+                  credential: { kind: "assistant", token },
+                  signal,
+                  store,
+                },
+                async (broker) => {
+                  const supervisor = await startTargetSupervisor({
+                    releaseRoot: root,
+                    artefactStore: store,
+                    signal: broker.signal,
+                  });
+                  try {
+                    let output: unknown;
+                    const outcome = await supervisor.run({
+                      installation: broker.installation,
+                      digest: broker.releaseDigest,
+                      token: broker.token,
+                      signal: broker.signal,
+                      async current(signal) {
+                        return !signal.aborted;
+                      },
+                      async start(emit) {
+                        emit({
+                          operation: `${id}@${version}`,
+                          arguments: JSON.parse(broker.input),
+                        });
+                      },
+                      call: broker.call,
+                      result(value) {
+                        output = value;
+                      },
+                    });
+                    if (outcome !== "complete") throw new RunnerError(outcome);
+                    return output;
+                  } finally {
+                    await supervisor.close();
+                  }
+                },
+                transaction,
+              );
+              return { output } as const;
+            } catch (error) {
+              return {
+                error:
+                  error instanceof RunnerError && error.code === "plugin_result_withdrawn"
+                    ? "plugin_result_withdrawn"
+                    : "plugin_unavailable",
+              } as const;
+            }
+          },
+        },
+      ];
+    });
+  };
+}

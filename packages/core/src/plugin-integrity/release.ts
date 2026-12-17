@@ -37,10 +37,10 @@ export const OFFICIAL_RELEASE = [
     "publisher": "weft",
     "version": "0.2.0",
     "folder": "vendite",
-    "digest": "15983e0bdb09396b3850325d21f803ceed1c2a7cdced2c42fa724440be75390f",
+    "digest": "a7fd2aede9937bec12ad9e9cbadccf253cd46aa8060d00fffaa14177d06a5b4f",
     "files": {
-      "manifest.json": "23bed0a18bc6147a4ee5133cacdd2b3556d5486289b12c325fa56cd9cd8d8ab3",
-      "plugin.mjs": "8fc220975786d186eb65db3ea55e702847baf49e8c79beb3517e986a97e8d810"
+      "manifest.json": "1e3493ec006eeb710acbdcd2025096a94dda6db0dca9c418914082dcc6b85605",
+      "plugin.mjs": "fbec157bb1e5508fe58c3fb2aba3cd2559ee3ec69f43a02373383dfb860cacb0"
     }
   }
 ] as const;

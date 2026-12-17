@@ -48,6 +48,13 @@ export async function runnerFingerprint(root: string): Promise<string> {
       // their SQL whenever the corresponding runner module is in the tree.
       if (path === "packages/core/src/plugin-runner/assistant-read.ts")
         await add("packages/core/migrations/0065_plugin_assistant_read.sql");
+      if (path === "packages/core/src/plugin-runner/mcp-tools.ts") {
+        await add("packages/core/migrations/0066_plugin_mcp_tools.sql");
+        await add("packages/core/src/grants.ts");
+        await add("packages/mcp/src/protocol.ts");
+        await add("packages/mcp/src/server.ts");
+        await add("plugins/vendite/release");
+      }
       hash.update(`${path}\0${digest(await readFile(absolute))}\n`);
       return;
     }

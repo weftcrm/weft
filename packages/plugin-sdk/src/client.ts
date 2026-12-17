@@ -12,6 +12,7 @@ export const DEFAULT_RPC_TIMEOUT_MS = 5_000;
 export const MAX_RPC_TIMEOUT_MS = 30_000;
 
 export interface PluginClient {
+  listRecords(): Promise<unknown>;
   readRecord(resource: string, recordId: string, fields: readonly string[]): Promise<unknown>;
   writeRecord(
     resource: string,
@@ -66,6 +67,9 @@ export function createPluginClient(
   }
 
   return {
+    listRecords() {
+      return send("records.list", {});
+    },
     readRecord(resource, recordId, fields) {
       return send("records.read", { resource, recordId, fields });
     },

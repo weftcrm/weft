@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: MIT
 
+import { VIEW_CONTENT_SCHEMA, VIEW_SLOT_SCHEMA } from "@weft/plugin-ui";
 /**
  * JSON Schema 2020-12 for manifest format 2.
  * The validator walks these same rules. Identity across array members (such
  * as one grant per resource and operation) is checked after the JSON shape.
  * Nothing fetches this document or follows any of the paths it admits.
  */
-import { VIEW_CONTENT_SCHEMA, VIEW_SLOT_SCHEMA } from "@weft/plugin-ui";
+import { mcpCardSchema } from "./mcp-schema.ts";
 import {
   ACTION_REF_PATTERN,
   CAPABILITIES,
@@ -200,6 +201,7 @@ export const MANIFEST_SCHEMA = freezeTree({
             uniqueItems: true,
             items: { enum: [...EFFECTS] },
           },
+          mcp: mcpCardSchema,
           calls: {
             type: "array",
             maxItems: 64,

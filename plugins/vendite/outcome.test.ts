@@ -5,7 +5,10 @@ import { expect, it } from "vitest";
 
 const plugin = new URL("./release/plugin.mjs", import.meta.url);
 
-function run(operation: unknown): Promise<{ lines: unknown[]; exit: number | null }> {
+function run(
+  operation: unknown,
+  assistant = false,
+): Promise<{ lines: unknown[]; exit: number | null }> {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [plugin.pathname], { stdio: ["pipe", "pipe", "pipe"] });
     const lines: unknown[] = [];
@@ -13,7 +16,11 @@ function run(operation: unknown): Promise<{ lines: unknown[]; exit: number | nul
     reader.on("line", (line) => {
       const message = JSON.parse(line) as { method?: string; id?: string };
       lines.push(message);
-      if (message.method === "actions.call") {
+      if (assistant && message.method === "records.list") {
+        child.stdin.end(
+          `${JSON.stringify({ id: message.id, ok: true, result: [{ id: "sample", title: "Sample" }] })}\n`,
+        );
+      } else if (message.method === "actions.call") {
         child.stdin.write(
           `${JSON.stringify({
             id: message.id,
@@ -26,9 +33,9 @@ function run(operation: unknown): Promise<{ lines: unknown[]; exit: number | nul
     child.on("error", reject);
     child.on("exit", (exit) => resolve({ lines, exit }));
     child.stdin.write(
-      `${JSON.stringify({ type: "start", token: "a".repeat(64), input: { operation } })}\n`,
+      `${JSON.stringify({ type: "start", token: "a".repeat(64), input: { operation }, ...(assistant && { result: true }) })}\n`,
     );
-    child.stdin.end();
+    if (!assistant) child.stdin.end();
   });
 }
 
@@ -53,4 +60,15 @@ it("Vendite plugin.mjs denies the four sales actions and an unknown action", asy
   const number = await run(1);
   expect(number.exit).toBe(0);
   expect(number.lines).toEqual([{ token: "a".repeat(64), type: "done" }]);
+});
+
+it("Vendite returns only references from the action-bound list RPC", async () => {
+  for (const kind of ["quotes", "orders"]) {
+    const result = await run(`sales.${kind}.list@1`, true);
+    expect(result.exit).toBe(0);
+    expect(result.lines).toEqual([
+      { token: "a".repeat(64), id: "vendite-1", method: "records.list", params: {} },
+      { token: "a".repeat(64), type: "done", result: { references: ["sample"] } },
+    ]);
+  }
 });

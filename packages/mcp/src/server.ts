@@ -12,8 +12,9 @@ import {
   sourceNetwork,
 } from "@weft/core/mcp";
 import { salesDiscoveryBarrier } from "@weft/core/mcp-writes";
+import { isPluginMcpTool, pluginMcpTools } from "@weft/core/plugin-mcp-tools";
 import type pg from "pg";
-import { admit, InvalidToken, salesAccess, session } from "./database.ts";
+import { admit, InvalidToken, salesAccess, session, type Transaction } from "./database.ts";
 import { dispatch, type Reply } from "./protocol.ts";
 import { Oversize, readTool, tools } from "./reads.ts";
 import { runOperation } from "./writes.ts";
@@ -46,6 +47,7 @@ export function endpoint(pool: pg.Pool, company: string, issuer: string, edge: s
   if (edge.length < 32) throw new Error("Missing edge secret");
   const key = Buffer.from(hkdfSync("sha256", edge, company, "weft pagination", 32));
   const discovery = salesDiscoveryBarrier();
+  const pluginTools = pluginMcpTools(pool, process.env.WEFT_PLUGIN_ARTEFACT_STORE);
   const stateKey = Buffer.from(hkdfSync("sha256", edge, company, "weft confirmation", 32));
   const enter = admission(
     new Map([["mcp", { rate: 50, active: 32, networkRate: 10, networkActive: 4 }]]),
@@ -126,16 +128,17 @@ export function endpoint(pool: pg.Pool, company: string, issuer: string, edge: s
       signal.throwIfAborted();
       const bytes = await receive(req, AbortSignal.any([signal, AbortSignal.timeout(2000)]));
       if (typeof bytes === "number") return send(bytes);
-      const answer = await session<Reply>(pool, company, token, signal, async (transaction) => {
-        let body: unknown;
-        try {
-          body = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-        } catch {
-          return {
-            status: 400,
-            body: { jsonrpc: "2.0", error: { code: -32700, message: "Parse error" } },
-          };
-        }
+      let body: unknown;
+      try {
+        body = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+      } catch {
+        return send(400, { jsonrpc: "2.0", error: { code: -32700, message: "Parse error" } });
+      }
+      const message = body as { method?: unknown; params?: { name?: unknown } } | null;
+      const name = message?.params?.name;
+      const pluginCall =
+        message?.method === "tools/call" && typeof name === "string" && isPluginMcpTool(name);
+      const respond = async (transaction: Transaction): Promise<Reply> => {
         const reply = await dispatch(
           h,
           body,
@@ -155,6 +158,7 @@ export function endpoint(pool: pg.Pool, company: string, issuer: string, edge: s
                   readTool(client, { ...identity, company, issuer, key }, tool, args),
                 ),
           (writes, listing) => salesAccess(transaction, writes, listing ? discovery : undefined),
+          () => pluginTools(company, token, signal, transaction),
         );
         if (
           reply.status === 200 &&
@@ -172,7 +176,12 @@ export function endpoint(pool: pg.Pool, company: string, issuer: string, edge: s
           );
         }
         return reply;
-      });
+      };
+      // A sandbox launch must not reserve a database connection. Each plugin
+      // transaction still uses the normal credential proof and CancelRequest.
+      const answer = pluginCall
+        ? await respond((work) => session(pool, company, token, signal, (tx) => tx(work)))
+        : await session(pool, company, token, signal, respond);
       if (answer.scope) return challenge("insufficient_scope");
       send(answer.status, answer.body);
     } catch (error) {

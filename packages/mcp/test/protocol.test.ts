@@ -165,3 +165,41 @@ it("hides Sales by default even for editors", async () => {
     ),
   ).toBe(false);
 });
+
+it("exposes a ready plugin list at both credential levels and keeps writes outside its handler", async () => {
+  const name = "sales.quotes.list";
+  const tool = {
+    name,
+    description: "List visible quotes.",
+    inputSchema: { type: "object", additionalProperties: false, properties: {} } as const,
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  };
+  const run = vi.fn(async () => ({ output: { references: [] } }));
+  const core = vi.fn(async () => "[]");
+  const sales = async () => "off" as const;
+  const pluginTools = async () => [{ tool, call: run }];
+  for (const level of ["read", "write"] as const) {
+    const list = await dispatch(
+      { "mcp-protocol-version": "2025-11-25" },
+      { jsonrpc: "2.0", method: "tools/list", id: 1 },
+      level,
+      core,
+      sales,
+      pluginTools,
+    );
+    expect(list.body).toMatchObject({ result: { tools: expect.arrayContaining([tool]) } });
+    const called = await dispatch(
+      { ...headers, "mcp-name": name },
+      { ...request, params: { ...request.params, name, arguments: { limit: 1 } } },
+      level,
+      core,
+      sales,
+      pluginTools,
+    );
+    expect(called.body).toMatchObject({
+      result: { content: [{ text: expect.stringContaining('"references":[]') }] },
+    });
+  }
+  expect(run.mock.calls).toEqual([[{ limit: 1 }], [{ limit: 1 }]]);
+  expect(core).not.toHaveBeenCalled();
+});

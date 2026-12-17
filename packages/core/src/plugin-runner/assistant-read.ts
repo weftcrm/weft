@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { randomBytes } from "node:crypto";
+import { type McpCard, readMcpValue } from "@weft/plugin-manifest";
 import { checkedResponse, type RpcResponse } from "@weft/plugin-sdk";
 import type pg from "pg";
 import { withCompany } from "../context.ts";
@@ -9,6 +10,8 @@ import { repositoryRoot } from "../repository-root.ts";
 import { sha256 } from "./artefact-store.ts";
 import * as gate from "./gate.ts";
 import { MAX_REQUESTS, object, RunnerError, request, UUID } from "./protocol.ts";
+
+export type AssistantTransaction = <T>(work: (client: pg.PoolClient) => Promise<T>) => Promise<T>;
 
 interface Invocation {
   company: string;
@@ -24,6 +27,8 @@ interface Invocation {
   contactFields: readonly ("name" | "phone")[];
   credential: { kind: "assistant"; token: string };
   signal: AbortSignal;
+  store?: string;
+  sales?: { limit: number; card: McpCard };
 }
 
 interface Binding {
@@ -55,10 +60,10 @@ function refuse(): never {
   throw new RunnerError("context_denied");
 }
 
-async function verified(plugin: string, publisher: string) {
+async function verified(plugin: string, publisher: string, store?: string) {
   const release = integrity.officialPlugin(plugin, publisher);
   if (!release) return refuse();
-  const checked = await integrity.copyOfficialPlugin(release);
+  const checked = await integrity.copyOfficialPlugin(release, store);
   if (checked.answer !== "verified") return refuse();
   return { digest: release.digest, manifest: JSON.stringify(checked.manifest) };
 }
@@ -69,9 +74,11 @@ export async function runAssistantRead(
   pool: pg.Pool,
   invocation: Invocation,
   execute: (broker: Broker) => Promise<unknown>,
+  provedTransaction?: AssistantTransaction,
 ) {
   const { company, installation, plugin, publisher, action, version, root, input } = invocation;
   const credential = { ...invocation.credential };
+  const { sales, store } = invocation;
   const contactFields = [...invocation.contactFields];
   const signal = AbortSignal.any([invocation.signal, AbortSignal.timeout(10_000)]);
   const expires = performance.now() + 10_000;
@@ -81,7 +88,7 @@ export async function runAssistantRead(
   live();
   if (credential.kind !== "assistant" || !UUID.test(root)) refuse();
   if ((await gate.targetBarrierStatus(repositoryRoot())) !== "barrier_ready") refuse();
-  const release = await verified(plugin, publisher);
+  const release = await verified(plugin, publisher, store);
   const token = randomBytes(32).toString("hex");
   const target = {
     kind: "assistant_read" as const,
@@ -114,10 +121,12 @@ export async function runAssistantRead(
   }
   async function transaction<T>(work: (client: pg.PoolClient) => Promise<T>) {
     live();
-    const value = await withCompany(pool, company, async (client) => {
-      await proveCredential(client, credential);
-      return work(client);
-    });
+    const value = provedTransaction
+      ? await provedTransaction(work)
+      : await withCompany(pool, company, async (client) => {
+          await proveCredential(client, credential);
+          return work(client);
+        });
     live();
     return value;
   }
@@ -149,13 +158,37 @@ export async function runAssistantRead(
     match(row);
     return row.projection ?? refuse();
   }
+  async function salesRows(client: pg.PoolClient, ids?: string[]) {
+    if (!sales) return refuse();
+    const { rows } = await client.query<{ id: string; projection: Record<string, unknown> }>(
+      "select * from weft.assistant_plugin_sales_rows($1,$2,$3,$4,$5,$6)",
+      [installation, release.manifest, action, version, sales.limit, ids],
+    );
+    return rows;
+  }
+  let listed: Set<string> | undefined;
+  let listing = false;
   let open = true;
   let remaining = MAX_REQUESTS;
   async function call(raw: unknown): Promise<RpcResponse> {
     if (!open || remaining-- <= 0) refuse();
     const rpc = request(raw, token);
-    if (rpc.method !== "records.read") refuse();
-    const result = await transaction((client) => project(client, rpc.params));
+    let result: unknown;
+    if (sales) {
+      if (rpc.method !== "records.list" || listing) return refuse();
+      listing = true;
+      const rows = await transaction(async (client) => {
+        match(await check(client));
+        const rows = await salesRows(client);
+        match(await check(client));
+        return rows;
+      });
+      listed = new Set(rows.map(({ id }) => id));
+      result = rows.map(({ projection }) => projection);
+    } else {
+      if (rpc.method !== "records.read") return refuse();
+      result = await transaction((client) => project(client, rpc.params));
+    }
     if (!open) refuse();
     return { id: rpc.id, ok: true, result };
   }
@@ -201,27 +234,47 @@ export async function runAssistantRead(
     )
       refuse();
     if (!Array.isArray(references) || references.length > MAX_REQUESTS) refuse();
-    const current = await verified(context.plugin, context.publisher);
+    const current = await verified(context.plugin, context.publisher, store);
     if (current.digest !== context.release.digest || current.manifest !== context.release.manifest)
       refuse();
     if ((await gate.targetBarrierStatus(repositoryRoot())) !== "barrier_ready") refuse();
     return await transaction(async (client) => {
       match(await check(client));
       const rows = [];
-      for (const reference of references) rows.push(await project(client, object(reference)));
+      if (sales && Object.hasOwn(result, "references")) {
+        if (
+          !listed ||
+          references.length > sales.limit ||
+          new Set(references).size !== references.length ||
+          !references.every((id) => typeof id === "string" && listed?.has(id))
+        )
+          return refuse();
+        const projected = new Map(
+          (await salesRows(client, references)).map(({ id, projection }) => [id, projection]),
+        );
+        for (const id of references) rows.push(projected.get(id) ?? refuse());
+      } else {
+        for (const reference of references) rows.push(await project(client, object(reference)));
+      }
       const output = {
         ...(scalar !== undefined && { scalar }),
         ...(plugin_text !== undefined && {
           plugin_text,
-          label: "testo del plugin, può contenere dati del CRM",
         }),
-        ...(references.length && { references: rows }),
+        ...((sales ? Object.hasOwn(result, "references") : references.length) && {
+          references: rows,
+        }),
       };
-      if (Buffer.byteLength(JSON.stringify(output)) > 32 * 1024) refuse();
+      if (sales && readMcpValue(output, sales.card.outputSchema) === undefined) refuse();
+      const released = {
+        ...output,
+        ...(plugin_text !== undefined && { label: "testo del plugin, può contenere dati del CRM" }),
+      };
+      if (Buffer.byteLength(JSON.stringify(released)) > 32 * 1024) refuse();
       // READ COMMITTED gives this last statement its own snapshot, even
       // if another transaction changed grants during projection.
       match(await check(client));
-      return output;
+      return released;
     });
   } catch {
     throw new RunnerError("plugin_result_withdrawn");

@@ -65,6 +65,13 @@ beforeEach(async () => {
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugins.ts",
     "packages/core/src/plugin-runner/assistant-read.ts",
+    "packages/core/src/plugin-runner/mcp-tools.ts",
+    "packages/core/migrations/0066_plugin_mcp_tools.sql",
+    "packages/core/src/grants.ts",
+    "packages/mcp/src/protocol.ts",
+    "packages/mcp/src/server.ts",
+    "plugins/vendite/release/manifest.json",
+    "plugins/vendite/release/plugin.mjs",
     "packages/core/migrations/0065_plugin_assistant_read.sql",
     runner,
     "packages/core/test/barrier/run.ts",
@@ -152,8 +159,16 @@ it("keeps coded plugins off after a runner source change", async () => {
 
 it("invalidates the barrier when the assistant projection changes", async () => {
   await writeFile(path, sealReport(report));
-  await writeFile(join(root, "packages/core/migrations/0065_plugin_assistant_read.sql"), "changed");
-  await expect(targetBarrierStatus(root)).resolves.toBe("barrier_report_stale");
+  for (const entry of [
+    "packages/core/migrations/0065_plugin_assistant_read.sql",
+    "packages/core/migrations/0066_plugin_mcp_tools.sql",
+    "packages/mcp/src/protocol.ts",
+    "plugins/vendite/release/plugin.mjs",
+  ]) {
+    await writeFile(join(root, entry), "changed");
+    await expect(targetBarrierStatus(root)).resolves.toBe("barrier_report_stale");
+    await writeFile(join(root, entry), "fixture\n");
+  }
 });
 
 it("detects a hand-edited target report", async () => {
