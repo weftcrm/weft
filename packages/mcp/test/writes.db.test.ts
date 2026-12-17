@@ -11,6 +11,7 @@ import {
   addQuoteLine,
   attachContactFile,
   BUSINESS_ROLE,
+  changeQuoteRule,
   createContact,
   createDeal,
   createPerson,
@@ -28,9 +29,11 @@ import {
   publishContactFields,
   readContactCustomFields,
   readContactStatuses,
+  readOrder,
   readRoles,
   removeContactFile,
   reviewConfirmation,
+  reviseOrder,
   selectRegime,
   setPersonRoles,
   setPersonSites,
@@ -47,24 +50,6 @@ import * as gate from "../../core/src/plugin-runner/gate.ts";
 import { session } from "../src/database.ts";
 import { modern } from "../src/protocol.ts";
 import { endpoint } from "../src/server.ts";
-
-// Only this fixture offers order.create, to exercise the confirmed follow
-// chain alongside a regular move through the production deal tool.
-vi.mock("../src/operations.ts", async (original) => {
-  const mod = await original<typeof import("../src/operations.ts")>();
-  const { uuid } = await import("../src/reads.ts");
-  return {
-    ...mod,
-    operations: [
-      ...mod.operations,
-      mod.review("order.create", "Order", { quote: uuid }, (a) => ({
-        action: "core.order.created",
-        target: a.quote,
-        input: { previous: null, change: null },
-      })),
-    ],
-  };
-});
 
 const issuer = "https://crm.example.test";
 const edge = randomBytes(32).toString("hex");
@@ -689,7 +674,20 @@ it("lists and calls Sales only while Vendite is enabled and gates writes on the 
     "quote.print_page",
     "quote.prints",
   ];
-  const writes = ["deal.create", "deal.move", "quote.create", "quote.line_add"];
+  const writes = [
+    "deal.create",
+    "deal.move",
+    "quote.create",
+    "quote.line_add",
+    "quote.cancel",
+    "quote.line_remove",
+    "catalog.price_set",
+    "catalog.numbering_set",
+    "catalog.regime_select",
+    "catalog.quote_rule_set",
+    "order.create",
+    "order.revise",
+  ];
   const all = [...reads, ...writes];
   async function listed(token: string, expected: string[]) {
     const { result } = await call(null, {}, modern, {}, token);
@@ -713,13 +711,21 @@ it("lists and calls Sales only while Vendite is enabled and gates writes on the 
   await off();
   await unknown(["catalog.products", "deal.create"], f.token);
   const barrier = await enableSales();
+  const now = performance.now();
+  const clock = vi.spyOn(performance, "now").mockReturnValue(now);
   await listed(f.token, all);
   await listed(read.token, reads);
   for (const name of writes) expect((await call(name, {}, modern, {}, read.token)).http).toBe(403);
   const args = { contact: f.contact, title: "Test" };
   const { deal } = await plain("deal.create", args);
   const { quote } = await plain("quote.create", args);
+  barrier.mockClear();
+  await listed(f.token, all);
+  await listed(f.token, all);
+  expect(barrier).toHaveBeenCalledTimes(0);
   barrier.mockResolvedValue("barrier_report_stale");
+  await unknown(["order.create"], f.token);
+  clock.mockReturnValue(now + 4000);
   await listed(f.token, reads);
   await unknown(writes, f.token);
   expect((await call("deal.list", {})).data.rows).toMatchObject([{ id: deal }]);
@@ -727,8 +733,12 @@ it("lists and calls Sales only while Vendite is enabled and gates writes on the 
     `${issuer}/vendite/quotes/${quote}#prints`,
   );
   barrier.mockResolvedValue("barrier_ready");
+  clock.mockReturnValue(now + 8000);
   await listed(f.token, all);
+  const pending = await invitation("quote.cancel", { quote });
+  expect((await reviewConfirmation(...web(), pending)).state).toBe("pending");
   expect((await venditeUserDisable(...web())).answer).toBe("disabled");
+  expect((await reviewConfirmation(...web(), pending)).state).toBe("changed");
   await off();
   await unknown(all, f.token);
 });
@@ -829,29 +839,26 @@ it("refuses inherited discounts at the SQL writer under both assistant credentia
   }
 });
 
-it("moves deals alone and inside an approved order with the real nested customer follow", async () => {
-  await enableSales();
-  const standalone = await createDeal(...web(), f.contact, "Standalone");
-  const stage = (await listDealStages(...web())).find((s) => s.type === "won")?.id;
-  await plain("deal.move", { deal: standalone, stage });
-  const buyer = await contact("Order buyer");
-  const deal = await createDeal(...web(), buyer, "Linked");
-  const quote = await createQuote(...web(), buyer, "Order", deal);
+async function* upload() {
+  yield Buffer.from(
+    '--sheet\r\nContent-Disposition: form-data; name="file"; filename="signed.pdf"\r\nContent-Type: application/pdf\r\n\r\n%PDF-1.7\nsigned sheet\r\n--sheet--\r\n',
+  );
+}
+
+async function signedOrderSource(discount = 0) {
   const priceId = await chairPrice();
-  await addQuoteLine(...web(), quote, {
+  const deal = await createDeal(...web(), f.contact, "Sale");
+  const quote = await createQuote(...web(), f.contact, "Order", deal, discount);
+  const line = {
     kind: "vendite.product",
     priceId,
     body: "Chair",
-    quantity: 2,
+    quantity: 1,
     category: "standard",
-  });
+  };
+  await addQuoteLine(...web(), quote, line);
   const root = await mkdtemp(join(tmpdir(), "order-"));
   try {
-    async function* upload() {
-      yield Buffer.from(
-        '--sheet\r\nContent-Disposition: form-data; name="file"; filename="signed.pdf"\r\nContent-Type: application/pdf\r\n\r\n%PDF-1.7\nsigned sheet\r\n--sheet--\r\n',
-      );
-    }
     await acceptQuote(
       f.runtime,
       ...web(),
@@ -861,14 +868,234 @@ it("moves deals alone and inside an approved order with the real nested customer
       root,
       null,
     );
-    expect((await call("order.create", { quote }, fallback)).data.error).toBe("denied");
-    await f.admin.query(
-      "insert into weft_meta.assistant_reviews(tool,action_id) values ('order.create','core.order.created')",
+  } finally {
+    await rm(root, { force: true, recursive: true });
+  }
+  return { quote, deal, line };
+}
+
+it.each(["before_tax", "after_tax"])(
+  "keeps the signed %s discount off new assistant lines",
+  async (rule) => {
+    await enableSales();
+    await changeQuoteRule(...web(), rule);
+    const { quote, line } = await signedOrderSource(1000);
+    await approve(await invitation("order.create", { quote }));
+    const order = await readOrder(...web(), quote);
+    if (!order) throw new Error("Missing order");
+    expect(order.document?.totals?.payableMinor).toBe(10800n);
+    const previous = order.id;
+    const change = { ...line, discountBps: 0 };
+    expect((await call("order.revise", { quote, previous, ...line })).data.error).toBe(
+      "discount_web_only",
+    );
+    const denied = { code: "42501", message: "assistant_excluded", detail: "discount_web_only" };
+    const { admin, company } = f;
+    const writer = "select weft.order_write($1,$2,$3,$4)";
+    // Plain assistants have no EXECUTE privilege. Exercise the writer itself
+    // with a transaction-local grant, independent of the transport and ACL.
+    await admin.query("begin");
+    try {
+      await admin.query(
+        "grant execute on function weft.order_write(uuid,uuid,uuid,jsonb) to weft_assistant",
+      );
+      await admin.query("select set_config('weft.company_id',$1,true)", [company]);
+      await admin.query("set local role weft_assistant");
+      await proveCredential(admin, f.actor.credential);
+      await expect(
+        admin.query(writer, [randomUUID(), quote, previous, change]),
+      ).rejects.toMatchObject(denied);
+    } finally {
+      await admin.query("rollback");
+    }
+
+    // Bind a real approved note. Substituting a priced addition must hit
+    // the discount guard before the generic argument mismatch.
+    const note = { quote, previous, kind: "vendite.note", body: "Terms", quantity: 1 };
+    const confirmation = await invitation("order.revise", note);
+    const page = await reviewConfirmation(...web(), confirmation);
+    if (page.state !== "pending" || !page.nonce) throw new Error("Missing review");
+    expect(
+      (
+        await reviewConfirmation(...web(), confirmation, {
+          decision: "approved",
+          nonce: page.nonce,
+          digest: page.digest,
+        })
+      ).state,
+    ).toBe("approved");
+    const attempt = randomUUID();
+    const credential = {
+      kind: "confirmed",
+      session: f.web.credential.session,
+      confirmation,
+    } as const;
+    await withCompany(f.business, company, async (c) => {
+      await proveCredential(c, credential);
+      await c.query(
+        "select weft.open_person_attempt($1,'mcp','core.order.revised',1,'quote',$2,'fixture',60)",
+        [attempt, quote],
+      );
+    });
+    await expect(
+      withCompany(f.business, company, async (c) => {
+        await proveCredential(c, credential);
+        await c.query("select weft.touch_person_attempt($1,60)", [attempt]);
+        await c.query(writer, [attempt, quote, previous, change]);
+      }),
+    ).rejects.toMatchObject(denied);
+    await withCompany(f.business, company, (c) =>
+      c.query("select weft.fail_person_call($1,'fixture')", [attempt]),
+    );
+    expect(
+      (await admin.query("select id from weft.order_revisions where quote_id=$1", [quote])).rows,
+    ).toEqual([{ id: previous }]);
+    await approve(await invitation("order.revise", { ...note, request_key: randomUUID() }));
+    const next = await readOrder(...web(), quote);
+    if (!next) throw new Error("Missing revision");
+    expect(next.document?.lines[0]).toEqual(order.document?.lines[0]);
+    expect(next.document?.totals?.payableMinor).toBe(10800n);
+    await approve(
+      await invitation("order.revise", {
+        quote,
+        previous: next.id,
+        remove: next.document?.lines.at(-1)?.id,
+      }),
+    );
+    const removed = await readOrder(...web(), quote);
+    if (!removed?.id) throw new Error("Missing revision");
+    expect(removed.document).toEqual(order.document);
+    await reviseOrder(...web(), quote, removed.id, line);
+    expect((await readOrder(...web(), quote))?.document?.totals?.payableMinor).toBe(21600n);
+  },
+);
+
+it.each(["order.create", "order.revise"])(
+  "rechecks %s at the tap and before execution",
+  async (name) => {
+    await enableSales();
+    const { quote, deal, line } = await signedOrderSource();
+    const revise = name === "order.revise";
+    if (revise) await approve(await invitation("order.create", { quote }));
+    const initial = await readOrder(...web(), quote);
+    async function stale(change: () => Promise<unknown>, afterTap = false) {
+      const id = await invitation(name, {
+        quote,
+        ...(revise ? { previous: initial?.id, ...line } : {}),
+        request_key: randomUUID(),
+      });
+      const page = await reviewConfirmation(...web(), id);
+      if (page.state !== "pending" || !page.nonce) throw new Error("Missing review");
+      expect(page.view.document?.totals?.payableMinor).toBe(12000n);
+      if (!afterTap) await change();
+      const result = await reviewConfirmation(...web(), id, {
+        decision: "approved",
+        nonce: page.nonce,
+        digest: page.digest,
+      });
+      if (afterTap) {
+        expect(result.state).toBe("approved");
+        await change();
+        await executeConfirmation(...web(), id);
+        expect((await reviewConfirmation(...web(), id)).state).toBe("changed");
+      } else expect(result.state).toBe("changed");
+      const current = await readOrder(...web(), quote);
+      expect(current?.id).toBe(initial?.id);
+      expect(current?.document).toEqual(initial?.document);
+    }
+    const touch = () => f.admin.query("update weft.price_lists set name=name");
+    await stale(touch);
+    await stale(touch, true);
+    await f.admin.query("alter table weft.price_lists drop constraint price_lists_currency");
+    await stale(() => f.admin.query("update weft.price_lists set currency='USD'"));
+    await f.admin.query("update weft.price_lists set currency='EUR'");
+    await stale(() =>
+      f.admin.query(`update weft.tax_regime_documents set document=jsonb_set(document,'{rates}',
+        (select jsonb_agg(r || jsonb_build_object('rate_bps',2000) order by n)
+           from jsonb_array_elements(document->'rates') with ordinality x(r,n))) where regime_id='it'`),
+    );
+    await stale(() => changeQuoteRule(...web(), "after_tax"));
+    await stale(() =>
+      f.admin.query(
+        "update weft.deals d set stage_id=(select id from weft.deal_stages where id<>d.stage_id limit 1) where id=$1",
+        [deal],
+      ),
+    );
+  },
+);
+
+it("moves deals alone and inside an approved order with the real nested customer follow", async () => {
+  await enableSales();
+  const priceId = await chairPrice();
+  const second = await createVariant(...web(), await createProduct(...web(), "Table"), "Oak");
+  const list = (await listPrices(...web()))[0]?.priceListId;
+  await setPrice(...web(), list, second, 10000n);
+  const secondPrice = (await listPrices(...web())).find((p) => p.variantId === second)?.id;
+  // Use the salesperson's own MCP connection and web session for the sale.
+  f = { ...f, ...(await salesWriter(f.siteId)) };
+  const firstBuyer = await contact("Initial buyer");
+  const standalone = await createDeal(...web(), firstBuyer, "Standalone");
+  const stage = (await listDealStages(...web())).find((s) => s.type === "won")?.id;
+  await plain("deal.move", { deal: standalone, stage });
+  const { contact: buyer } = await plain("contact.create", {
+    name: "Order buyer",
+    site: f.siteId,
+    kind: "person",
+    source: "website",
+  });
+  const { deal } = await plain("deal.create", { contact: buyer, title: "Linked" });
+  const { quote } = await plain("quote.create", { contact: buyer, title: "Order", deal });
+  await plain("quote.line_add", {
+    quote,
+    kind: "vendite.product",
+    priceId,
+    body: "Chair",
+    quantity: 2,
+    category: "standard",
+  });
+  // The salesperson adds the discounted product in Weft.
+  await addQuoteLine(...web(), quote, {
+    kind: "vendite.product",
+    priceId: secondPrice,
+    category: "standard",
+    quantity: 1,
+    body: "Table",
+    discountBps: 1000,
+  });
+  expect((await call("quote.print_page", { quote })).data.url).toBe(
+    issuer + "/vendite/quotes/" + quote + "#prints",
+  );
+  const root = await mkdtemp(join(tmpdir(), "order-"));
+  try {
+    // Printing and signed acceptance remain the person's web actions.
+    await printQuote(...web(), quote, "en", root);
+    expect((await call("quote.prints", { quote })).data.rows).toHaveLength(1);
+    await acceptQuote(
+      f.runtime,
+      ...web(),
+      quote,
+      upload(),
+      "multipart/form-data; boundary=sheet",
+      root,
+      null,
     );
     const { confirmation } = (await call("order.create", { quote }, fallback)).data;
     await approve(confirmation);
+    const order = await readOrder(...web(), quote);
+    expect(order?.document?.totals?.payableMinor).toBe(33000n);
+    expect((await call("deal.list", { contact: buyer })).data.rows).toMatchObject([
+      { id: deal, stage_id: stage },
+    ]);
+    expect(
+      (
+        await f.admin.query(
+          "select s.type from weft.contacts c join weft.contact_statuses s on s.id=c.status_id where c.id=$1",
+          [buyer],
+        )
+      ).rows[0].type,
+    ).toBe("customer");
     const rows = await f.admin.query(
-      `select a.credential,a.target_id,a.action_id,s.parent_ordinal from weft.audit_facts a
+      `select a.credential,a.target_id,a.action_id,s.ordinal,s.parent_ordinal from weft.audit_facts a
     left join weft.assistant_confirmation_steps s on s.claimed=a.id where a.connection=$1 and a.outcome='succeeded'
     and a.action_id in ('core.deal.moved','core.contact.became_customer','core.order.created')
     order by s.ordinal nulls first,a.action_id`,
@@ -877,42 +1104,73 @@ it("moves deals alone and inside an approved order with the real nested customer
     expect(rows.rows).toEqual([
       {
         credential: "assistant",
-        target_id: f.contact,
+        target_id: firstBuyer,
         action_id: "core.contact.became_customer",
+        ordinal: null,
         parent_ordinal: null,
       },
       {
         credential: "assistant",
         target_id: standalone,
         action_id: "core.deal.moved",
+        ordinal: null,
         parent_ordinal: null,
       },
       {
         credential: "assistant_confirmed",
         target_id: quote,
         action_id: "core.order.created",
+        ordinal: 0,
         parent_ordinal: null,
       },
       {
         credential: "assistant_confirmed",
         target_id: deal,
         action_id: "core.deal.moved",
+        ordinal: 1,
         parent_ordinal: 0,
       },
       {
         credential: "assistant_confirmed",
         target_id: buyer,
         action_id: "core.contact.became_customer",
+        ordinal: 2,
         parent_ordinal: 1,
       },
     ]);
+    const addition = {
+      quote,
+      previous: order?.id,
+      kind: "vendite.product",
+      priceId,
+      body: "Chair",
+      quantity: 1,
+      category: "standard",
+    };
+    for (const extra of [{ discountBps: 100 }, { remove: priceId }, { change: { discountBps: 1 } }])
+      expect((await call("order.revise", { ...addition, ...extra })).data.error).toBeTruthy();
+    const add = await invitation("order.revise", addition);
+    expect(await reviewConfirmation(...web(), add)).toMatchObject({
+      view: { proposed: { totals: { payableMinor: 45000n } } },
+    });
+    await approve(add);
+    const next = await readOrder(...web(), quote);
+    expect(next?.document?.totals?.payableMinor).toBe(45000n);
+    const remove = next?.document?.lines.at(-1)?.id;
+    await approve(await invitation("order.revise", { quote, previous: next?.id, remove }));
+    expect(await readOrder(...web(), quote)).toMatchObject({
+      revision: 3,
+      document: order?.document,
+    });
+    expect(
+      (await call("order.revise", { ...addition, request_key: "old" }, fallback)).data.error,
+    ).toBeTruthy();
   } finally {
     await rm(root, { force: true, recursive: true });
   }
 });
 
-it("keeps a delegated writer inside their assigned site", async () => {
-  const site = await createSite(...web(), "Other");
+async function salesWriter(site: string) {
   const role = (await readRoles(...web())).find((r) => r.readyKey === "sales");
   if (!role) throw new Error("Missing role");
   const person = await createPerson(
@@ -922,9 +1180,18 @@ it("keeps a delegated writer inside their assigned site", async () => {
   );
   await setPersonRoles(...web(), person, [role.id]);
   await setPersonSites(...web(), person, [site]);
-  await openFullSession(db, person);
+  const session = await openFullSession(db, person);
   await f.admin.query("update weft.roles set assistants_allowed=true where id=$1", [role.id]);
-  const { token } = await fixtureCredential(f.admin, f.company, person, "write");
+  const grant = await fixtureCredential(f.admin, f.company, person, "write");
+  return {
+    ...grant,
+    web: { kind: "user" as const, id: person, credential: { kind: "web" as const, session } },
+  };
+}
+
+it("keeps a delegated writer inside their assigned site", async () => {
+  const site = await createSite(...web(), "Other");
+  const { token } = await salesWriter(site);
   const edit = (name: string, args: object) => call(name, args, modern, {}, token);
   expect(
     (await edit("contact.create", { site, kind: "person", name: "In scope" })).data.status,
@@ -949,6 +1216,8 @@ it("keeps a delegated writer inside their assigned site", async () => {
     (await edit("quote.line_add", { quote, kind: "vendite.note", body: "Text", quantity: 1 })).data
       .error,
   ).toBe("denied");
+  expect((await edit("quote.cancel", { quote })).data.error).toBe("denied");
+  expect((await edit("catalog.quote_rule_set", { rule: "none" })).data.error).toBe("denied");
   expect((await edit("quote.print_page", { quote })).data.url).toBeUndefined();
   expect((await f.admin.query("select id from weft.assistant_confirmations")).rowCount).toBe(0);
 });
@@ -974,4 +1243,105 @@ it("rejects nested transactions without committing the held session", async () =
       await expect(transaction(async () => true)).resolves.toBe(true);
     },
   );
+});
+
+async function invitation(name: string, args: object) {
+  const answer = await call(name, args, fallback);
+  expect(answer.data, name).toMatchObject({ status: "confirmation_required" });
+  return answer.data.confirmation as string;
+}
+
+it("reviews catalogue changes with names, current values and company-scoped targets", async () => {
+  await enableSales();
+  const variant = await createVariant(...web(), await createProduct(...web(), "Chair"), "Blue");
+  const list = await createPriceList(...web(), "Retail", "EUR", true);
+  const price = await invitation("catalog.price_set", { list, variant, amountMinor: 2500 });
+  expect(await reviewConfirmation(...web(), price)).toMatchObject({
+    view: {
+      price: {
+        product: "Chair",
+        variant: "Blue",
+        list: "Retail",
+        old: null,
+        amount: "2500",
+        currency: "EUR",
+      },
+    },
+  });
+  expect(await listPrices(...web())).toEqual([]);
+  await approve(price);
+  expect(await listPrices(...web())).toMatchObject([{ amountMinor: 2500n }]);
+  const template = "{prefix}-{year}/{seq:4}";
+  const numbering = await invitation("catalog.numbering_set", {
+    quotePrefix: "\u2002Q ",
+    orderPrefix: " O\u2002",
+    quoteTemplate: template,
+    orderTemplate: template,
+  });
+  expect(await reviewConfirmation(...web(), numbering)).toMatchObject({
+    view: { numbering: { next: { quotePrefix: "Q", orderPrefix: "O" } } },
+  });
+  await approve(numbering);
+  await approve(await invitation("catalog.quote_rule_set", { rule: "after_tax" }));
+  await approve(await invitation("catalog.regime_select", { regime: "it" }));
+  const { quote } = await plain("quote.create", { contact: f.contact, title: "New" });
+  expect(
+    (await f.admin.query("select number,tax_snapshot from weft.quotes where id=$1", [quote]))
+      .rows[0],
+  ).toMatchObject({
+    number: expect.stringMatching(/^Q-/),
+    tax_snapshot: { rule: "after_tax", regimeId: "it" },
+  });
+});
+
+it("rejects a stale review at equal totals, including changed currency, tax and price list revisions", async () => {
+  await enableSales();
+  const priceId = await chairPrice();
+  const { quote } = await plain("quote.create", { contact: f.contact, title: "Review" });
+  const { line } = await plain("quote.line_add", {
+    quote,
+    body: "Chair",
+    kind: "vendite.product",
+    priceId,
+    category: "standard",
+    quantity: 1,
+  });
+  const remove = () => invitation("quote.line_remove", { quote, line, request_key: randomUUID() });
+  async function stale(change: () => Promise<unknown>) {
+    const id = await remove();
+    const page = await reviewConfirmation(...web(), id);
+    if (page.state !== "pending" || !page.nonce) throw new Error("Missing review");
+    expect(page.view.document?.totals?.payableMinor).toBe(12000n);
+    expect(page.view.proposed?.totals?.payableMinor).toBe(0n);
+    await change();
+    expect(
+      await reviewConfirmation(...web(), id, {
+        decision: "approved",
+        nonce: page.nonce,
+        digest: page.digest,
+      }),
+    ).toEqual({ state: "changed" });
+  }
+  await stale(() =>
+    plain("quote.line_add", { quote, kind: "vendite.note", body: "Changed terms", quantity: 1 }),
+  );
+  await stale(() => f.admin.query("update weft.price_lists set name=name"));
+  // Simulate a future currency pack in the disposable database.
+  await f.admin.query("alter table weft.price_lists drop constraint price_lists_currency");
+  await stale(() => f.admin.query("update weft.price_lists set currency='USD'"));
+  await f.admin.query("update weft.price_lists set currency='EUR'");
+  await stale(() =>
+    f.admin.query(`update weft.tax_regime_documents set document=jsonb_set(document,'{rates}',
+        (select jsonb_agg(r || jsonb_build_object('rate_bps',2000) order by n)
+           from jsonb_array_elements(document->'rates') with ordinality x(r,n))) where regime_id='it'`),
+  );
+  await stale(() => f.admin.query("update weft.companies set quote_discount_rule='after_tax'"));
+  await approve(await remove());
+  expect((await f.admin.query("select from weft.quote_lines where id=$1", [line])).rowCount).toBe(
+    0,
+  );
+  await approve(await invitation("quote.cancel", { quote }));
+  expect(
+    (await f.admin.query("select status from weft.quotes where id=$1", [quote])).rows[0].status,
+  ).toBe("cancelled");
 });

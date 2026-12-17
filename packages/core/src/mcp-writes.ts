@@ -10,7 +10,7 @@ export {
   taskChangeInput,
 } from "./activities.ts";
 export { ActionDeniedError, ActionFailedError } from "./audit.ts";
-export type { ReviewRequest } from "./confirmations.ts";
+export type { OrderChange, ReviewRequest } from "./confirmations.ts";
 export { setContactCustomValue } from "./contact-custom.ts";
 export { contactRelationChange, setContactRelation } from "./contact-relations.ts";
 export {
@@ -30,7 +30,7 @@ export { createDeal, DealDeniedError, DealInputError, moveDeal } from "./deals.t
 export { FileInputError } from "./file-limits.ts";
 export { restoreContactFile } from "./files.ts";
 export { changeContactPhone, HistoryInputError, undoHistory } from "./history.ts";
-export { QuoteSalesOffError, salesBarrierReady } from "./quote-gate.ts";
+export { QuoteSalesOffError, salesBarrierReady, salesDiscoveryBarrier } from "./quote-gate.ts";
 export {
   addQuoteLine,
   createQuote,

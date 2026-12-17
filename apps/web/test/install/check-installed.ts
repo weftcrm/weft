@@ -540,7 +540,12 @@ async function main(): Promise<void> {
           need("WEFT_AUTH_SECRET"),
         )
       ).split(";")[0] ?? "";
-    const bearer = await checkMcp(admin, BASE, COMPANY, ownerId, sessionCookie, contact);
+    const bearer = await checkMcp(admin, BASE, COMPANY, ownerId, sessionCookie, contact, {
+      runtime,
+      business,
+      owner,
+      filesDir,
+    });
     ok(
       "assistant discovery, stateless reads, writes, confirmations, consent scope and cancellation through the edge",
     );

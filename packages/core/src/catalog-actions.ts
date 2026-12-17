@@ -134,6 +134,8 @@ const REGIME_SELECTED_ACTION: ActionDef<{ regimeId: string }> = {
     select_regime: "select weft.catalog_regime_select($1, $2) as previous",
   },
   async run(data, call) {
+    if (call.actor.kind === "user" && call.actor.credential.kind === "confirmed")
+      await requireSalesBarrier();
     const selected = await data.run<{ previous: string[] | null }>("select_regime", [
       call.callId,
       call.input.regimeId,

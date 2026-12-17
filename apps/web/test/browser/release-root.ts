@@ -5,7 +5,7 @@
 // reads its barrier from here, so the test never depends on the repository's
 // signed report. The private key stays in this process's memory.
 import { createPublicKey, generateKeyPairSync, sign } from "node:crypto";
-import { appendFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { appendFile, cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
@@ -52,11 +52,13 @@ export interface ReleaseRoot {
   remove(): Promise<void>;
 }
 
-export async function releaseRoot(): Promise<ReleaseRoot> {
+export async function releaseRoot(source?: string): Promise<ReleaseRoot> {
   const root = await mkdtemp(join(tmpdir(), "weft-release-"));
   for (const path of FINGERPRINTED) {
     await mkdir(dirname(join(root, path)), { recursive: true });
-    await writeFile(join(root, path), "fixture\n");
+    // The disposable installation has the actual runner in its image.
+    if (source) await cp(join(source, path), join(root, path), { recursive: true });
+    else await writeFile(join(root, path), "fixture\n");
   }
   const web = join(root, "apps/web");
   await mkdir(web, { recursive: true });

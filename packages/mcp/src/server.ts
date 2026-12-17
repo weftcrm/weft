@@ -10,6 +10,7 @@ import {
   protectedResourceMetadata,
   sourceNetwork,
 } from "@weft/core/mcp";
+import { salesDiscoveryBarrier } from "@weft/core/mcp-writes";
 import type pg from "pg";
 import { admit, InvalidToken, salesAccess, session } from "./database.ts";
 import { dispatch, type Reply } from "./protocol.ts";
@@ -43,6 +44,7 @@ export function endpoint(pool: pg.Pool, company: string, issuer: string, edge: s
   origin(issuer);
   if (edge.length < 32) throw new Error("Missing edge secret");
   const key = Buffer.from(hkdfSync("sha256", edge, company, "weft pagination", 32));
+  const discovery = salesDiscoveryBarrier();
   const stateKey = Buffer.from(hkdfSync("sha256", edge, company, "weft confirmation", 32));
   const enter = admission(
     new Map([["mcp", { rate: 50, active: 32, networkRate: 10, networkActive: 4 }]]),
@@ -146,7 +148,7 @@ export function endpoint(pool: pg.Pool, company: string, issuer: string, edge: s
               : transaction((client) =>
                   readTool(client, { ...identity, company, issuer, key }, tool, args),
                 ),
-          (writes) => salesAccess(transaction, writes),
+          (writes, listing) => salesAccess(transaction, writes, listing ? discovery : undefined),
         );
         if (
           reply.status === 200 &&

@@ -20,11 +20,7 @@ const request = {
   },
 };
 it("offers exactly the core read catalogue at both levels", async () => {
-  const core = catalogue.filter(
-    (t) =>
-      !/^(catalog|quote|order)\./.test(t.name) ||
-      (t.risk !== "confirm" && !["quote.list", "quote.get", "order.get"].includes(t.name)),
-  );
+  const core = catalogue.filter((t) => !["quote.list", "quote.get", "order.get"].includes(t.name));
   const call = vi.fn(async () => "[]");
   for (const level of ["read", "write"] as const) {
     const list = await dispatch(
@@ -52,16 +48,12 @@ it("offers exactly the core read catalogue at both levels", async () => {
       "contact.file_remove",
       "person.create",
       "site.create",
-      "quote.cancel",
-      "order.create",
       "catalog.price_list_create",
       "quote.list",
       "quote.get",
       "quote.revise",
       "quote.accept",
       "quote.print",
-      "quote.line_remove",
-      "order.revise",
       "sales.quotes.list",
       "sales.orders.list",
       "contact.task_delete",
@@ -155,4 +147,18 @@ it("requests URL input only when the modern client advertises URL mode", async (
       });
     }
   }
+});
+
+it("hides Sales by default even for editors", async () => {
+  const result = await dispatch(
+    { "mcp-protocol-version": "2025-11-25" },
+    { jsonrpc: "2.0", method: "tools/list", id: 1 },
+    "write",
+    vi.fn(),
+  );
+  expect(
+    (result.body as { result: { tools: typeof tools } }).result.tools.some((t) =>
+      /^(catalog|deal|quote|order)\./.test(t.name),
+    ),
+  ).toBe(false);
 });

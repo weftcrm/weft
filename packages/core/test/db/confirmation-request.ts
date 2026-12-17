@@ -10,6 +10,12 @@ const tools = {
   "core.contact.unmerged": "contact.unmerge",
   "core.person.roles_set": "person.roles_set",
   "core.person.sites_set": "person.sites_set",
+  "core.order.revised": "order.revise",
+  "core.quote_line.removed": "quote.line_remove",
+  "core.catalog.regime_selected": "catalog.regime_select",
+  "core.catalog.numbering_changed": "catalog.numbering_set",
+  "core.catalog.quote_rule_changed": "catalog.quote_rule_set",
+  "core.catalog.price_set": "catalog.price_set",
   "core.order.created": "order.create",
   "core.quote.cancelled": "quote.cancel",
 };
