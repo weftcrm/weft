@@ -7,7 +7,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { connect, type TLSSocket } from "node:tls";
 import { Worker } from "node:worker_threads";
 import type pg from "pg";
-import { median, pagePaths, salesRounds, summarizeLatency } from "./mcp-latency.ts";
+import { latencyFloorMs, median, pagePaths, salesRounds, summarizeLatency } from "./mcp-latency.ts";
+import { measurePages, type SalesWrite, salesPressure } from "./mcp-pressure.ts";
 
 const invalid = () => "wfa_" + randomBytes(32).toString("base64url");
 export async function load(
@@ -17,14 +18,14 @@ export async function load(
   owner: string,
   cookie: string,
   connection: string,
-  salesWrite?: () => Promise<boolean>,
+  salesWrite?: SalesWrite,
 ) {
   // The burst client creates twenty requests in one turn. Its event loop
   // must never be responsible for recording when a page finishes.
   const pages = new Worker(new URL("./mcp-pages.ts", import.meta.url), {
     workerData: { base, cookie, paths: pagePaths },
   });
-  async function sample(count: number): Promise<number[]> {
+  async function sample(count: number): Promise<number[][]> {
     const reply = once(pages, "message");
     pages.postMessage(count);
     const [times] = await reply;
@@ -33,17 +34,16 @@ export async function load(
     return times;
   }
   // Alternate which interval runs first to balance warm-up and runner
-  // drift. Use nine pairs for Sales, sharing the ten-write person limit.
+  // drift. Idle and loaded intervals use the same grouping of probes.
   const rounds = salesWrite ? salesRounds : 1;
-  const count = 240;
   const samples = [];
   try {
     await sample(100);
     for (let i = 0; i < rounds; i++) {
       const loadedFirst = i % 2 === 1;
-      const before = loadedFirst ? undefined : await sample(count);
-      const loaded = await underLoad(i === 0 ? 2 : 1);
-      const baseline = before ?? (await sample(count));
+      const before = loadedFirst ? undefined : await measurePages(sample);
+      const loaded = await underLoad();
+      const baseline = before ?? (await measurePages(sample));
       samples.push({ baseline, loaded });
       console.log("Pair", i + 1, loadedFirst ? "loaded first" : "baseline first");
       for (const [index, path] of pagePaths.entries())
@@ -95,9 +95,11 @@ export async function load(
     return;
   }
   if (failed)
-    throw new Error("Page p95 grew by more than 20% and at least 5 ms in a majority of pairs");
+    throw new Error(
+      `Page p95 grew by more than 20% and at least ${latencyFloorMs} ms in a majority of pairs`,
+    );
 
-  async function underLoad(maxWrites: number) {
+  async function underLoad() {
     const { hostname, port } = new URL(base);
     const sockets = new Set<TLSSocket>();
     const background = new Set<Promise<void>>();
@@ -150,8 +152,10 @@ export async function load(
       background.add(job);
       void job.finally(() => background.delete(job));
     }
+    const sales = salesWrite && salesPressure(salesWrite);
     const durations: number[] = [];
     const burst = () => {
+      sales?.burst();
       const start = performance.now();
       for (let i = 0; i < 4; i++) {
         flood("/mcp", '{"jsonrpc":"2.0","id":1,"method":"tools/list"}');
@@ -199,27 +203,7 @@ export async function load(
     try {
       burst();
       await delay(1000);
-      // Share the edge admission budget with invalid traffic. Only count
-      // completed writes during the timed window, and respect the person cap.
-      let writes = 0;
-      let sampling = true;
-      async function salesPressure() {
-        if (!salesWrite) return;
-        for (let i = 0; sampling && i < 24 && writes < maxWrites; i++) {
-          if (await salesWrite()) writes++;
-          await delay(320);
-        }
-      }
-      const [loaded] = await Promise.all([
-        sample(count).finally(() => {
-          sampling = false;
-        }),
-        salesPressure(),
-      ]);
-      if (salesWrite) {
-        console.log("Completed Sales writes", writes);
-        if (!writes) throw new Error("No Sales writes under load");
-      }
+      const loaded = await measurePages(sample, sales);
       console.log("Median client time scheduling 20 requests, ms", median(durations).toFixed(2));
       const remaining = Number(
         (await admin.query("select count(*) from weft.push_queue where connected=$1", [connection]))

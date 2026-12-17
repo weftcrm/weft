@@ -48,11 +48,13 @@ function report(signIn: number, contacts: number) {
   return JSON.stringify({ "/sign-in": signIn, "/contacts": contacts });
 }
 
-it("requires a majority of pairs on the same page on two independent runners", () => {
-  const clean = report(0, 0);
-  expect(() => checkLatencyReports([report(9, 0), report(0, 9), report(4, 4)])).not.toThrow();
-  expect(() => checkLatencyReports([report(5, 0), clean, report(5, 0)])).toThrow("/sign-in");
-  expect(() => checkLatencyReports([clean, report(0, 5), report(0, 9)])).toThrow("/contacts");
+it("pools the 27 pairs per page and fails at 14 even with only one warning", () => {
+  // Both pages have 13 pairs over budget, including two hosts with five or more.
+  expect(() => checkLatencyReports([report(8, 0), report(5, 6), report(0, 7)])).not.toThrow();
+  expect(() => checkLatencyReports([report(9, 0), report(4, 0), report(1, 0)])).toThrow("/sign-in");
+  expect(() => checkLatencyReports([report(0, 5), report(0, 5), report(0, 4)])).toThrow(
+    "/contacts",
+  );
 });
 
 it("never substitutes a passing measurement for an incomplete install", () => {
