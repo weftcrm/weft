@@ -113,6 +113,16 @@ const harness = createTestHarness({
 const result = await harness.run(readName);
 ```
 
+## Read-only tools for assistants
+
+An action can declare `mcp` only when `risk` is `read`, `effects` is empty and `calls` is empty. The card has `description`, `inputSchema`, `outputSchema` and `read`. `read` lists at least one resource. Every field in `read` is already granted by a `data.grants` entry with `op` `read` for that resource. Input property names cannot be `scope`, `constructor` or `prototype`. The output object may contain only `scalar`, `plugin_text` and `references`. `plugin_text` is a string of at most 2,048 bytes. A released result larger than 32 KiB is refused. `references` holds at most 16 rows.
+
+`weft plugin check` explains the card in English and Italian. The summary names each read-only assistant tool. The SDK test harness selects one such action with `assistantAction` (`id@version`). `listRecords()` is the client call for the list the broker returns. It is not a write.
+
+The official Sales card uses this shape for `sales.quotes.list` and `sales.orders.list`, both version 1. Each input is `{ "limit": <integer 1..16> }` and nothing else. Quotes return `id`, `contact_id`, `title` and `status`. Orders return the latest visible revision with `id`, `quote_id`, `contact_id`, `title`, `number` and `revision`. No other Sales action declares `mcp`. Plugin writes and single-record plugin tools are not part of this contract.
+
+MCP exposes the two names only through the target launcher, after the signed barrier report checks and the enabled official card matches. A company `grant_generation` change, or a change of installation, credential, release or barrier, fails the read closed before the result is released. The web runner's older `sales.quotes.list@1` and `sales.orders.list@1` actions are unchanged: the HTTP response of those web calls is still only the result code.
+
 ## Lifecycle
 
 The owner uploads a manifest in [Settings → Plugins](/docs/team/plugins). The

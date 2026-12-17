@@ -75,6 +75,10 @@ up to 60 registrations overall and ten per IPv4 address or IPv6 /64. Cleanup rem
 without approval after one hour. After approval, cleanup removes clients that have had
 no active connection for 30 days.
 
+## Plugin reads for assistants
+
+Migration `0065_plugin_assistant_read` stores `grant_generation` on the company and increments it when grants change. Migration `0066_plugin_mcp_tools` allows the assistant login to resolve an enabled official Sales installation. The broker is read-only. The two list tools fail closed when the target launcher is absent, the signed barrier report does not check, or the grant generation captured for the read no longer matches. Core MCP reads and writes do not depend on that launcher.
+
 ## Reviewing a delegated write
 
 A request appears in the person’s bell and can also arrive by email or push. Open it in Weft to check the app or key name, target and proposed changes. Declining runs nothing. Confirming authorizes one operation with the

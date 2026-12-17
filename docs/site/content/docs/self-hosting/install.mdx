@@ -280,7 +280,7 @@ process refuses those grants on its next database connection.
 
 For each upgrade from S35 through S47, stop the app, `work` and `retain`
 before running `pnpm db:provision` and then `pnpm db:migrate`. Provisioning creates `weft_assistant` when that login is missing. `pnpm db:migrate` applies pending migrations in order,
-from `0044_quote_money` through `0061_personal_keys`. For S39 to S40, `0048_orders`
+from `0044_quote_money` through `0066_plugin_mcp_tools`. For S39 to S40, `0048_orders`
 grants three new functions to `weft_business`. Old processes refuse those
 grants on their next connection. Start the new processes after migration.
 Migration `0053_credentials` rewrites the audit, attempt and team effect tables

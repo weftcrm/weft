@@ -164,6 +164,7 @@ Never print this file, and never copy a value out of it. It has one format, whic
 | `WEFT_DISK_ALERT_BYTES`                                                                           | the disk alert, in bytes; below the cap         | the install (4000000000)      |
 | `WEFT_SALES_ACCEPTANCE`                                                                           | Sales checklist (internal: test server only)    | the owner, set to `1`         |
 | `WEFT_SMTP_*`, `WEFT_MAIL_ALLOWLIST`                                                              | mail                                            | the owner                     |
+| `WEFT_PLUGIN_BROKER_UID`                                                                          | optional. First measured broker UID. When set, and the overlay directories are ready, `install.sh` also loads `compose.plugins.yaml` so MCP can reach the launcher. Absent, the plugin list tools stay hidden. | the operator, from the measured report |
 
 ## Measure the code-plugin barrier on the target
 

@@ -35,12 +35,14 @@ The script:
 2. writes the settings to `/opt/weft/weft.env` (a different folder with `WEFT_HOME`), readable by root only. It generates the database passwords, `WEFT_AUTH_SECRET`, `WEFT_EDGE_SECRET` and `WEFT_COMPANY_ID` as new random values, and never prints them. When it runs again, it keeps every value already there;
 3. builds the app's image from the checkout in a dedicated Buildx builder. It prunes that builder's cache after the build and removes unused, untagged app images carrying the installer's ownership label;
 4. starts PostgreSQL, prepares the company directory and the temporary upload directory on the file volumes, runs `provision`, sets passwords for `weft_migrator`, `weft_runtime`, `weft_business`, `weft_jobs` and `weft_indexer`, and sets the `weft_assistant` password when that login exists, applies migrations through `0024_files`, and loads the example company with `load-fixture`. Loading it again changes nothing: it keeps the company and its installation;
-5. starts the app, applies the remaining migrations through `0061_personal_keys`, starts `work`, `retain`, the MCP process and the edge, and checks that the app answers 403 to a request that does not come through the edge (see [Behind the edge proxy](/docs/self-hosting/install#behind-the-edge-proxy));
+5. starts the app, applies the remaining migrations through `0066_plugin_mcp_tools`, starts `work`, `retain`, the MCP process and the edge, and checks that the app answers 403 to a request that does not come through the edge (see [Behind the edge proxy](/docs/self-hosting/install#behind-the-edge-proxy));
 6. installs a systemd timer that measures the disk every 5 minutes, and measures it once.
 
 Only the edge has open ports. The database and the app are on a network of their own, with no published port and no way out.
 
 The MCP service uses the app image, runs `node src/main.ts` from `packages/mcp`, and connects as `weft_assistant` with `WEFT_ASSISTANT_DATABASE_URL`. It is not published on a host port. The edge sends `/mcp` and `/.well-known/oauth-protected-resource/mcp` to that process, and sends `/oauth`, other `/.well-known/oauth-*` paths and `/confirm` to the app. Paths under `/mcp/` answer 404. Assistants stay disabled until an owner turns them on. The edge drops request URIs and headers from its logs for every path. Compose tracks the Caddyfile path, not its contents. The installer puts the file's sha256 in the edge service label `org.weftcrm.weft.caddyfile`. A changed Caddyfile therefore recreates the edge container and keeps its certificate volumes.
+
+Migration `0065_plugin_assistant_read` adds `grant_generation` on the company. A grant change increments it. Migration `0066_plugin_mcp_tools` lets the assistant login resolve an enabled official Sales card. The two read-only plugin tools stay hidden until the optional launcher below is installed and the signed barrier report checks pass.
 
 ## The first owner
 
@@ -155,7 +157,7 @@ To upgrade from S34 to S35, rerun the installer so it applies
 An old process refuses those grants on its next database connection.
 
 For upgrades from S35 through S47, rerun the installer. It applies the pending
-migrations in order, from `0044_quote_money` through `0061_personal_keys`. The S39
+migrations in order, from `0044_quote_money` through `0066_plugin_mcp_tools`. The S39
 to S40 upgrade adds three functions for `weft_business`. Stop any separately
 managed app, `work` and `retain` processes before the upgrade and restart
 them with the new release afterward. Old processes refuse the new grants.
@@ -241,6 +243,25 @@ codes keep coded plugins off:
 Settings can read release evidence. Only the privileged launcher can compare
 live host facts and broker identities. It refuses a changed host with
 `barrier_report_mismatch`. Declarative plugins remain available.
+
+### Optional MCP plugin launcher
+
+After the final target report is approved, check out the reviewed release that contains it on that same host. Run the separate launcher installer as root. Use its full release commit and the first broker UID from the measured report. The host needs the measured Docker runtime image and the root-owned Node binary from the barrier run. Reserve all six measured numeric identities for Weft.
+
+```sh
+release=$(git rev-parse HEAD)
+sudo deploy/test-server/install-plugin-launcher.sh "$release" 61000
+```
+
+The command stages the committed release in a root-owned directory, verifies its signed report, and enables `weft-plugin-launcher.service`. The unit checks live host facts and the measured image before opening its socket. It shares the barrier's launcher lock and creates the measured, bounded `weftplugins.slice`. Running the normal installer does not install or start this privileged service.
+
+Set `WEFT_PLUGIN_BROKER_UID=61000` in the root-owned `weft.env`, substituting that same measured UID, and run `deploy/test-server/install.sh` again. When that value is set and the overlay directories are ready, the installer also loads `compose.plugins.yaml`. That file gives only MCP the measured supplemental group (the first UID plus four). MCP mounts the launcher channel directory read-only and its dedicated artefact store writable. It keeps its existing non-root identity and database role. The channel directory survives launcher restarts so the container connects to the replacement socket without a remount. The Docker socket and the signing key stay on the host. This setup expects rootful Docker without user namespace remapping of the measured group.
+
+Expect only `sales.quotes.list` and `sales.orders.list` once the company has assistants enabled and the matching official Sales card enabled. Use the existing remove-and-restore flow if Settings asks for a release restore. The installer leaves the overlay off when the host directories are missing or have the wrong ownership or mode. MCP hides plugin tools if the signed report, launcher connection or artefact store fails its checks. The rest of MCP and the web app keep their own configuration.
+
+To stop exposure immediately, stop `weft-plugin-launcher.service`. To remove the mounts on the next install, remove `WEFT_PLUGIN_BROKER_UID` from `weft.env` and rerun the installer. Stop the service before another target measurement, then stage the newly reviewed release with the launcher installer before restarting MCP with the matching release. The service keeps previous committed snapshots under `/var/lib/weft-plugin-launcher/releases` for operator rollback. Only remove a snapshot after confirming that the service unit no longer uses it.
+
+`61000` above is the example UID from the installer text. Use the UID in the measured report for that host.
 
 ### Shared image cache after the barrier run
 
