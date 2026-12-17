@@ -321,3 +321,26 @@ it("times out a missing launcher close and releases the installation slot", asyn
     await fake.close();
   }
 });
+
+it("relays a bounded broker result only to work that accepts results", async () => {
+  const result = { references: [] };
+  const complete = (socket: Socket) => {
+    socket.write(brokerPacket(wire({ type: "ready" })));
+    socket.write(brokerPacket(wire({ type: "end", outcome: "complete", result })));
+    closed(socket);
+  };
+  const fake = await fakeLauncher([leased, complete, complete, closed]);
+  try {
+    const supervisor = await openSupervisor(config, fake.connect, 1_000);
+    try {
+      const receive = vi.fn();
+      await expect(supervisor.run({ ...work, result: receive })).resolves.toBe("complete");
+      expect(receive.mock.calls).toEqual([[result]]);
+      await expect(supervisor.run(work)).resolves.toBe("protocol");
+    } finally {
+      await supervisor.close();
+    }
+  } finally {
+    await fake.close();
+  }
+});

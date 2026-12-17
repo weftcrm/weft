@@ -434,3 +434,51 @@ describe("RPC boundary regressions", () => {
     }
   });
 });
+
+it("limits an assistant harness to the action-bound read list", async () => {
+  const manifest = {
+    format: 2,
+    id: "com.example.assistant",
+    version: "1.0.0",
+    publisher: "example",
+    engines: { weft: "^1" },
+    providesCapabilities: {},
+    requiresCapabilities: {},
+    data: {
+      grants: [{ resource: "core.contact", op: "read", fields: ["name"] }],
+      export: false,
+      search: [],
+    },
+    actions: [
+      {
+        id: "example.contacts.list",
+        version: 1,
+        risk: "read",
+        effects: [],
+        mcp: {
+          description: "List visible contacts.",
+          inputSchema: { type: "object", additionalProperties: false, properties: {} },
+          outputSchema: { type: "object", additionalProperties: false, properties: {} },
+          read: [{ resource: "core.contact", fields: ["name"] }],
+        },
+      },
+    ],
+  };
+  const harness = createTestHarness({
+    manifest,
+    assistantAction: "example.contacts.list@1",
+    handle: () => [{ name: "Contact" }],
+  });
+  await harness.run(async (client) => {
+    await expect(client.listRecords()).resolves.toEqual([{ name: "Contact" }]);
+    await expect(client.readRecord("core.contact", "example", ["name"])).rejects.toMatchObject({
+      code: "grant",
+    });
+    await expect(client.callAction("example.contacts.list@1", {})).rejects.toMatchObject({
+      code: "grant",
+    });
+    await expect(
+      client.writeRecord("core.contact", "create", { name: "Example" }),
+    ).rejects.toMatchObject({ code: "grant" });
+  });
+});

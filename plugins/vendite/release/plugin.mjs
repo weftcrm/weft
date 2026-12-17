@@ -9,7 +9,7 @@ const ACTIONS = new Set([
   "sales.quotes.list@1",
   "sales.orders.list@1",
 ]);
-const MAX_LINE = 8192;
+const MAX_LINE = 64 * 1024;
 
 function deny(operation) {
   if (typeof operation !== "string") return "invalid";
@@ -67,7 +67,16 @@ if (line !== null) {
   if (start && start.type === "start" && token.length > 0 && token.length <= 200) {
     const operation = start.input?.operation;
     const code = deny(operation);
-    if (code === "vendite_not_ready") {
+    if (
+      start.result === true &&
+      (operation === "sales.quotes.list@1" || operation === "sales.orders.list@1")
+    ) {
+      write({ id: "vendite-1", token, method: "records.list", params: {} });
+      const reply = JSON.parse((await readLine()) ?? "null");
+      if (reply?.id === "vendite-1" && reply.ok === true && Array.isArray(reply.result)) {
+        write({ token, type: "done", result: { references: reply.result.map(({ id }) => id) } });
+      }
+    } else if (code === "vendite_not_ready") {
       const request = {
         id: "vendite-1",
         token,
@@ -77,7 +86,7 @@ if (line !== null) {
       write(request);
       await readLine();
     }
-    write({ token, type: "done" });
+    if (start.result !== true) write({ token, type: "done" });
   }
 }
 stdin.pause();

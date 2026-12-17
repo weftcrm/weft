@@ -573,6 +573,16 @@ jobs:
           for file in apps/web/.env.local packages/core/.env.production; do
             echo "WEFT_CHECKOUT_SENTINEL=$(cat "$RUNNER_TEMP/sentinel.txt")" >"$file"
           done
+      - name: Prepare the launcher mount fixture for the upgrade
+        if: ${{ matrix.over_earlier }}
+        run: |
+          set -euo pipefail
+          # The launcher socket stays absent. Native barrier CI separately
+          # tests a live launcher and signed inputs in its disposable harness.
+          sudo install -d -m 755 /var/lib/weft-plugin-launcher
+          sudo install -d -m 750 -g 61004 /var/lib/weft-plugin-launcher/channel
+          sudo install -d -m 770 -g 61004 /var/lib/weft-plugin-launcher/artefacts
+          printf '%s\n' WEFT_PLUGIN_BROKER_UID=61000 | sudo tee -a "$WEFT_HOME/weft.env" >/dev/null
       - name: Install from the script
         env:
           OVER_EARLIER: ${{ matrix.over_earlier }}
@@ -880,6 +890,26 @@ jobs:
             report="$(cat "$RUNNER_TEMP/latency.json")"
             echo "trial_$TRIAL=$report" >> "$GITHUB_OUTPUT"
           fi
+      - name: Restrict the launcher mounts to MCP on the upgraded instance
+        if: ${{ matrix.over_earlier }}
+        run: |
+          set -euo pipefail
+          root=/var/lib/weft-plugin-launcher
+          sudo docker inspect weft-mcp-1 | jq -e --arg root "$root" '
+            .[0] | .HostConfig.GroupAdd == ["61004"] and (.HostConfig.Privileged | not) and
+            (.Mounts | sort_by(.Destination) | map([.Source, .Destination, .RW])) ==
+              [[$root + "/artefacts", $root + "/artefacts", true],
+               [$root + "/channel", $root + "/channel", false]]' >/dev/null
+          sudo docker exec weft-mcp-1 sh -ec '
+            test "$(id -u)" -ne 0
+            test ! -e /var/run/docker.sock
+            test ! -e /var/lib/weft-plugin-launcher/channel/launcher.sock
+            test -w "$WEFT_PLUGIN_ARTEFACT_STORE"'
+          for service in app db edge retain work; do
+            sudo docker inspect "weft-$service-1" | jq -e --arg root "$root" '
+              .[0] | (.Mounts | all(.Source | startswith($root) | not)) and
+              ((.HostConfig.GroupAdd // []) | index("61004") | not)' >/dev/null
+          done
       # The logs of the app, the edge and the disk measurement are printed only when they were read
       # whole, the values of weft.env's passwords and secrets were read, and a
       # search for those values ran and found none. Any other outcome fails

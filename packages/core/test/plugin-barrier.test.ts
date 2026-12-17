@@ -58,6 +58,11 @@ beforeEach(async () => {
   key = generateKeyPairSync("ed25519").privateKey;
   for (const entry of [
     "deploy/test-server/plugin-barrier.sh",
+    "deploy/test-server/compose.plugins.yaml",
+    "deploy/test-server/install-plugin-launcher.sh",
+    "deploy/test-server/weft-plugin-launcher-run.sh",
+    "deploy/test-server/weft-plugin-launcher.service",
+    "deploy/test-server/install.sh",
     "packages/core/migrations/0035_plugin_context.sql",
     "packages/core/migrations/0036_plugin_runner.sql",
     "packages/core/migrations/0037_plugin_integrity.sql",
@@ -65,6 +70,13 @@ beforeEach(async () => {
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugins.ts",
     "packages/core/src/plugin-runner/assistant-read.ts",
+    "packages/core/src/plugin-runner/mcp-tools.ts",
+    "packages/core/migrations/0066_plugin_mcp_tools.sql",
+    "packages/core/src/grants.ts",
+    "packages/mcp/src/protocol.ts",
+    "packages/mcp/src/server.ts",
+    "plugins/vendite/release/manifest.json",
+    "plugins/vendite/release/plugin.mjs",
     "packages/core/migrations/0065_plugin_assistant_read.sql",
     runner,
     "packages/core/test/barrier/run.ts",
@@ -152,8 +164,16 @@ it("keeps coded plugins off after a runner source change", async () => {
 
 it("invalidates the barrier when the assistant projection changes", async () => {
   await writeFile(path, sealReport(report));
-  await writeFile(join(root, "packages/core/migrations/0065_plugin_assistant_read.sql"), "changed");
-  await expect(targetBarrierStatus(root)).resolves.toBe("barrier_report_stale");
+  for (const entry of [
+    "packages/core/migrations/0065_plugin_assistant_read.sql",
+    "packages/core/migrations/0066_plugin_mcp_tools.sql",
+    "packages/mcp/src/protocol.ts",
+    "plugins/vendite/release/plugin.mjs",
+  ]) {
+    await writeFile(join(root, entry), "changed");
+    await expect(targetBarrierStatus(root)).resolves.toBe("barrier_report_stale");
+    await writeFile(join(root, entry), "fixture\n");
+  }
 });
 
 it("detects a hand-edited target report", async () => {

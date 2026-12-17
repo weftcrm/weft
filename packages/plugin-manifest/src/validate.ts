@@ -9,6 +9,7 @@
  */
 import { parseBlock, type ViewContent } from "@weft/plugin-ui";
 import { formatManifestIssue, type ManifestIssue } from "./errors.ts";
+import { type McpCard, validMcpCard } from "./mcp-schema.ts";
 import {
   EFFECT_RISK,
   type EffectName,
@@ -49,6 +50,7 @@ export interface ManifestAction {
   readonly version: number;
   readonly risk: Risk;
   readonly effects: readonly EffectName[];
+  readonly mcp?: McpCard;
   readonly calls: readonly string[];
 }
 
@@ -251,6 +253,25 @@ function checkLinks(manifest: PluginManifest): ManifestIssue | undefined {
 
 function checkRules(manifest: PluginManifest): ManifestIssue | undefined {
   for (const [index, action] of manifest.actions.entries()) {
+    if (action.mcp) {
+      const path = `manifest.actions[${index}].mcp`;
+      if (action.risk !== "read" || action.effects.length || action.calls.length) {
+        return { code: "risk", path };
+      }
+      if (!validMcpCard(action.mcp)) return { code: "value", path };
+      if (
+        !action.mcp.read.every(({ resource, fields }) =>
+          manifest.data.grants.some(
+            (grant) =>
+              grant.op === "read" &&
+              grant.resource === resource &&
+              "fields" in grant &&
+              fields.every((field) => grant.fields.includes(field)),
+          ),
+        )
+      )
+        return { code: "reference", path };
+    }
     if (
       action.effects.some(
         (effect) => RISKS.indexOf(EFFECT_RISK[effect]) > RISKS.indexOf(action.risk),

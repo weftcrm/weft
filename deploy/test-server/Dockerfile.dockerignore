@@ -10,6 +10,12 @@
 **/.env*
 **/*.env
 deploy/**
+# The app and the host launcher must calculate the same signed fingerprint.
+!deploy/test-server/compose.plugins.yaml
+!deploy/test-server/install-plugin-launcher.sh
+!deploy/test-server/weft-plugin-launcher-run.sh
+!deploy/test-server/weft-plugin-launcher.service
+!deploy/test-server/install.sh
 !deploy/test-server/plugin-barrier.sh
 docs
 wiki

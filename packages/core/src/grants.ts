@@ -163,6 +163,8 @@ export const PLUGIN_GRANTS: Readonly<Record<string, readonly string[]>> = {
 };
 
 const ASSISTANT_READ = [
+  "function weft.assistant_plugin_installation(p_manifest jsonb): EXECUTE",
+  "function weft.assistant_plugin_sales_rows(p_installation uuid, p_manifest jsonb, p_action text, p_version integer, p_limit integer, p_ids uuid[]): EXECUTE",
   "function weft.assistant_plugin_read(p_installation uuid, p_manifest jsonb, p_action text, p_version integer, p_contact uuid, p_fields text[]): EXECUTE",
   "function weft.confirmation_result(p_id uuid): EXECUTE",
   "function weft.assistant_admission(): EXECUTE",

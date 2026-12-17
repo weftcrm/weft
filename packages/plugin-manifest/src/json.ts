@@ -14,13 +14,18 @@ export function checkManifestJson(text: string): CheckResult {
   }
 
   // This scan only counts containers and object keys. JSON.parse checks the grammar.
-  const stack: (Set<string> | null)[] = [];
+  const stack: ({ keys: Set<string>; key?: string } | null)[] = [];
   try {
     for (let index = 0; index < text.length; index++) {
       const token = text[index];
       if (token === "{" || token === "[") {
-        if (stack.length === MAX_MANIFEST_DEPTH) return refused({ code: "depth", path });
-        stack.push(token === "{" ? new Set() : null);
+        // An action's bounded MCP output schema has two extra containers.
+        const limit =
+          stack[0]?.key === "actions" && stack[1] === null && stack[2]?.key === "mcp"
+            ? 10
+            : MAX_MANIFEST_DEPTH;
+        if (stack.length >= limit) return refused({ code: "depth", path });
+        stack.push(token === "{" ? { keys: new Set() } : null);
       } else if (token === "}" || token === "]") {
         stack.pop();
       } else if (token === '"') {
@@ -29,14 +34,15 @@ export function checkManifestJson(text: string): CheckResult {
           index += text[index] === "\\" ? 2 : 1;
         }
         if (index >= text.length) return refused({ code: "json", path });
-        const keys = stack.at(-1);
-        if (!keys) continue;
+        const frame = stack.at(-1);
+        if (!frame) continue;
         let next = index + 1;
         while (/[ \t\r\n]/.test(text.charAt(next))) next++;
         if (text[next] !== ":") continue;
         const key: string = JSON.parse(text.slice(start, index + 1));
-        if (keys.has(key)) return refused({ code: "duplicate_key", path });
-        keys.add(key);
+        if (frame.keys.has(key)) return refused({ code: "duplicate_key", path });
+        frame.keys.add(key);
+        frame.key = key;
       }
     }
     return checkManifest(JSON.parse(text));

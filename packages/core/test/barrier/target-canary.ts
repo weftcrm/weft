@@ -1,10 +1,32 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { join } from "node:path";
 import pg from "pg";
+import { assistantFixture, fixtureCredential } from "../../src/assistant-demo.ts";
+import { withCompany } from "../../src/context.ts";
+import { proveCredential } from "../../src/credentials.ts";
+import {
+  acceptQuote,
+  addQuoteLine,
+  createOrder,
+  createPriceList,
+  createProduct,
+  createQuote,
+  createVariant,
+  installOfficialPlugin,
+  listPrices,
+  selectRegime,
+  setPrice,
+  VENDITE_ID,
+} from "../../src/index.ts";
 import { startTargetPluginRunner } from "../../src/plugin-runner/index.ts";
+import { LAUNCHER_SOCKET } from "../../src/plugin-runner/launcher-protocol.ts";
+import { pluginMcpTools } from "../../src/plugin-runner/mcp-tools.ts";
 import { startTargetSupervisor } from "../../src/plugin-runner/supervisor.ts";
+
+import { createTestDatabase } from "../../src/testing.ts";
 
 const [releaseRoot, artefactStore] = process.argv.slice(2);
 assert.ok(releaseRoot && artefactStore);
@@ -43,4 +65,87 @@ try {
 } finally {
   await Promise.all([business.end(), jobs.end()]);
 }
-console.log("target launcher and core verified");
+const db = await createTestDatabase();
+const files = await mkdtemp(join(artefactStore, ".assistant-fixture-"));
+try {
+  const f = await assistantFixture(db);
+  const viewer = [f.business, f.company, f.web] as const;
+  for (const id of ["com.weft.tax-it", VENDITE_ID]) {
+    assert.equal((await installOfficialPlugin(...viewer, id)).answer, "installed");
+  }
+  await selectRegime(...viewer, "it");
+  const product = await createProduct(...viewer, "Item");
+  const variant = await createVariant(...viewer, product, "Blue");
+  const prices = await createPriceList(...viewer, "Price list", "EUR", false);
+  await setPrice(...viewer, prices, variant, 1000n);
+  const price = (await listPrices(...viewer)).find(({ variantId }) => variantId === variant);
+  assert.ok(price);
+  const quote = await createQuote(...viewer, f.contact, "Visible quote");
+  await addQuoteLine(...viewer, quote, {
+    kind: "vendite.product",
+    priceId: price.id,
+    body: "Line",
+    quantity: 1,
+    category: "standard",
+  });
+  async function* upload() {
+    yield Buffer.from(
+      '--sheet\r\nContent-Disposition: form-data; name="file"; filename="signed.pdf"\r\nContent-Type: application/pdf\r\n\r\n%PDF-1.7\nsigned sheet\r\n--sheet--\r\n',
+    );
+  }
+  await acceptQuote(
+    f.runtime,
+    ...viewer,
+    quote,
+    upload(),
+    "multipart/form-data; boundary=sheet",
+    files,
+    null,
+  );
+  const order = await createOrder(...viewer, quote);
+  const { token } = await fixtureCredential(f.admin, f.company, f.web.id, "read", "key");
+  const config = { root: releaseRoot, socketPath: LAUNCHER_SOCKET };
+  const refused = async () => {
+    throw new Error("unexpected_database_access");
+  };
+  for (const [store, options] of [
+    [undefined, config],
+    [files, config],
+    [artefactStore, { ...config, socketPath: join(files, "missing.sock") }],
+    [artefactStore, { ...config, root: files }],
+  ] as const) {
+    assert.deepEqual(
+      await pluginMcpTools(f.assistant, store, options)(
+        f.company,
+        token,
+        AbortSignal.timeout(3000),
+        refused,
+      ),
+      [],
+    );
+  }
+  const tools = await pluginMcpTools(f.assistant, artefactStore, config)(
+    f.company,
+    token,
+    AbortSignal.timeout(25_000),
+    (work) =>
+      withCompany(f.assistant, f.company, async (client) => {
+        await proveCredential(client, { kind: "assistant", token });
+        return work(client);
+      }),
+  );
+  assert.deepEqual(
+    tools.map(({ tool }) => tool.name),
+    ["sales.quotes.list", "sales.orders.list"],
+  );
+  for (const [index, id] of [quote, order].entries()) {
+    const response = await tools[index]?.call({ limit: 1 });
+    assert.ok(response?.output, response?.error ?? "assistant_tool_result_missing");
+    assert.equal(response.output.references?.length, 1);
+    assert.equal(response.output.references[0]?.id, id);
+  }
+} finally {
+  await rm(files, { recursive: true, force: true });
+  await db.drop();
+}
+console.log("target launcher and both assistant Sales lists verified");
