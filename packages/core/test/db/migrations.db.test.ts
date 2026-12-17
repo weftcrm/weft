@@ -70,6 +70,7 @@ const SHIPPED = [
   "0061_personal_keys",
   "0062_assistant_sales",
   "0063_sales_reviews",
+  "0064_plugin_assistant_read",
 ];
 
 const databases: TestDatabase[] = [];

@@ -62,6 +62,8 @@ beforeEach(async () => {
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugins.ts",
+    "packages/core/src/plugin-runner/assistant-read.ts",
+    "packages/core/migrations/0064_plugin_assistant_read.sql",
     runner,
     "packages/core/test/barrier/run.ts",
     "packages/plugin-manifest/src/index.ts",
@@ -143,6 +145,12 @@ it("keeps coded plugins off with a failing target report", async () => {
 it("keeps coded plugins off after a runner source change", async () => {
   await writeFile(path, sealReport(report));
   await writeFile(join(root, runner), "changed runner\n");
+  await expect(targetBarrierStatus(root)).resolves.toBe("barrier_report_stale");
+});
+
+it("invalidates the barrier when the assistant projection changes", async () => {
+  await writeFile(path, sealReport(report));
+  await writeFile(join(root, "packages/core/migrations/0064_plugin_assistant_read.sql"), "changed");
   await expect(targetBarrierStatus(root)).resolves.toBe("barrier_report_stale");
 });
 

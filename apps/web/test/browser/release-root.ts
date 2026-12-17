@@ -34,6 +34,7 @@ const FINGERPRINTED = [
   "packages/core/migrations/0035_plugin_context.sql",
   "packages/core/migrations/0036_plugin_runner.sql",
   "packages/core/migrations/0037_plugin_integrity.sql",
+  "packages/core/migrations/0064_plugin_assistant_read.sql",
   "packages/core/src/plugin-context.ts",
   "packages/core/src/plugin-integrity",
   "packages/core/src/plugins.ts",
