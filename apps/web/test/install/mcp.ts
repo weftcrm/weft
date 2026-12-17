@@ -451,6 +451,8 @@ export async function checkMcp(
     return token;
   } finally {
     await admin.query("update weft.companies set assistants_enabled=false");
-    await admin.query("update weft.roles set assistants_allowed=false where ready_key='owner'");
+    await admin.query(
+      "update weft.roles set assistants_allowed=false where ready_key in ('owner','sales')",
+    );
   }
 }
