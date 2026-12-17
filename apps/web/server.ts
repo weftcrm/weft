@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { sweepOfficialPluginStages } from "@weft/core";
 import { admission, createOAuthResponder, createPool, sourceNetwork } from "@weft/core/mcp";
 import next from "next";
+import { authorizePacing } from "./lib/authorize-pacing.ts";
 import { destinationCookie } from "./lib/destination.ts";
 import { EDGE_HEADER, edgeSecret, throughEdge } from "./lib/edge.ts";
 
@@ -30,7 +31,7 @@ await app.prepare();
 const handle = app.getRequestHandler();
 
 const authorizeRate = 16;
-let nextAuthorize = 0;
+const paceAuthorize = authorizePacing(authorizeRate);
 const enter = admission(
   new Map([
     ["authorize", { rate: authorizeRate, active: 12, networkRate: 4, networkActive: 4 }],
@@ -46,6 +47,7 @@ async function oauth(request: IncomingMessage, response: ServerResponse) {
   backchannel ??= createOAuthResponder(createPool(url, { max: 2 }), company, issuer, secret);
   // Most traffic during a flood is refused before a body is needed.
   // Leave the native stream alone until the handler admits this request.
+  let body: Request["body"];
   const answer = await backchannel({
     url: issuer + request.url,
     method: request.method ?? "GET",
@@ -62,7 +64,9 @@ async function oauth(request: IncomingMessage, response: ServerResponse) {
       return controller.signal;
     },
     get body() {
-      return request.method === "POST" ? (Readable.toWeb(request) as Request["body"]) : null;
+      if (request.method !== "POST") return null;
+      body ??= Readable.toWeb(request) as Request["body"];
+      return body;
     },
   });
   // Node can dispatch a refusal before its HTTP parser has finished the
@@ -180,14 +184,8 @@ createServer((request, response) => {
   // entire burst in one turn. Each waiter already holds an admission slot
   // and its deadline is running. An isolated lookup starts immediately.
   if (anonymousAuthorize && request.method === "GET") {
-    const now = performance.now();
-    const start = Math.max(now, nextAuthorize);
-    nextAuthorize = start + 1000 / authorizeRate;
-    if (start > now) {
-      const timer = setTimeout(dispatch, start - now);
-      response.once("close", () => clearTimeout(timer));
-      return;
-    }
+    response.once("close", paceAuthorize(dispatch));
+    return;
   }
   dispatch();
 }).listen(port, hostname);

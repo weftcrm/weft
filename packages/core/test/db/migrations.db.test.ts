@@ -71,6 +71,7 @@ const SHIPPED = [
   "0062_assistant_sales",
   "0063_sales_reviews",
   "0064_contact_directory_reads",
+  "0065_plugin_assistant_read",
 ];
 
 const databases: TestDatabase[] = [];

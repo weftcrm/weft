@@ -37,6 +37,8 @@ it("offers exactly the core read catalogue at both levels", async () => {
         .map((t) => t.name)
         .sort(),
     );
+    expect(offered.map((entry) => entry.name)).not.toContain("saluti.greeting.preview");
+    expect(offered.some((entry) => /^(plugin|sales)\./.test(entry.name))).toBe(false);
     for (const entry of offered) {
       expect(entry.annotations).toEqual(core.find((t) => t.name === entry.name)?.annotations);
       expect(entry.description).toContain("untrusted data");
@@ -60,6 +62,7 @@ it("offers exactly the core read catalogue at both levels", async () => {
       "contact.custom_clear",
       "contact.relation_remove",
       "plugin.install",
+      "saluti.greeting.preview",
       "preferences.set",
     ]) {
       const reply = await dispatch(
