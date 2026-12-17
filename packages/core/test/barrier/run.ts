@@ -34,6 +34,7 @@ import { startEngineeringSupervisor } from "../../src/plugin-runner/supervisor.t
 import { TARGET_LIMITS } from "../../src/plugin-runner/target-profile.ts";
 import { createTestDatabase, openFullSession } from "../../src/testing.ts";
 
+import { checkAggregateMemory, memoryStop } from "./aggregate-memory.ts";
 import {
   bridgeClient,
   containerAddress,
@@ -516,27 +517,15 @@ try {
       });
     }
 
-    const memoryStops = new Set(["memory_limit", "plugin_killed"]);
     await checking("memory_128_mib", async () => {
       const oom = await counter("memory.events", "oom_kill");
       const outcome = await run({ probe: "memory" });
-      if (!memoryStops.has(outcome)) throw new Error("memory_128_mib");
+      if (!memoryStop(outcome)) throw new Error("memory_128_mib");
       if (!((await counter("memory.events", "oom_kill")) > oom)) throw new Error("memory_128_mib");
       results.memory_128_mib = "oom_kill";
     });
     await checking("aggregate_memory", async () => {
-      const aggregateOom = await counter("memory.events.local", "oom");
-      const memory = await Promise.all(
-        Array.from({ length: 3 }, () => run({ probe: "aggregate-memory" })),
-      );
-      if (!memory.some((result) => memoryStops.has(result))) throw new Error("aggregate_memory");
-      if (!memory.includes("complete")) throw new Error("aggregate_memory");
-      if (!memory.every((result) => result === "complete" || memoryStops.has(result))) {
-        throw new Error("aggregate_memory");
-      }
-      if (!((await counter("memory.events.local", "oom")) > aggregateOom)) {
-        throw new Error("aggregate_memory");
-      }
+      await checkAggregateMemory(() => run({ probe: "aggregate-memory" }), counter);
       results.aggregate_memory = "oom_kill";
     });
     let pids = 0;

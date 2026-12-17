@@ -30,6 +30,7 @@ import {
   TARGET_DEADLINES,
   TARGET_LIMITS,
 } from "../src/plugin-runner/target-profile.ts";
+import { checkAggregateMemory } from "./barrier/aggregate-memory.ts";
 import { canaryEvidence } from "./barrier/canary-evidence.ts";
 import { barrierLabelProblems } from "./barrier/failure-label.ts";
 import {
@@ -309,6 +310,49 @@ it("refuses each changed target fact or identity", async () => {
       ).toBe("barrier_report_mismatch");
     }
   }
+});
+
+function aggregateTrial(
+  outcomes: string[],
+  sliceOom: number,
+  kills: number,
+  solo = "complete",
+  groupKills = 0,
+) {
+  const runs = [solo, ...outcomes];
+  return checkAggregateMemory(
+    async () => runs.shift() ?? "unexpected_run",
+    async (file, key) => {
+      // Start from nonzero counters left by earlier probes.
+      const after = runs.length === 0;
+      if (file === "memory.events.local" && key === "oom") return 7 + (after ? sliceOom : 0);
+      if (file === "memory.events.local" && key === "oom_group_kill") return after ? groupKills : 0;
+      if (file === "memory.events" && key === "oom_kill") return 3 + (after ? kills : 0);
+      throw new Error("unexpected_counter");
+    },
+  );
+}
+
+it("accepts one, two or three kernel-confirmed aggregate memory victims", async () => {
+  const killed = "plugin_killed";
+  const limit = "memory_limit";
+  await expect(aggregateTrial(["complete", limit, "complete"], 1, 1)).resolves.toBeUndefined();
+  await expect(aggregateTrial([killed, "complete", limit], 3, 2)).resolves.toBeUndefined();
+  await expect(aggregateTrial([limit, killed, limit], 5, 3)).resolves.toBeUndefined();
+});
+
+it("requires a successful solo control and fresh slice OOM and victim evidence", async () => {
+  const all = ["memory_limit", "plugin_killed", "memory_limit"];
+  await expect(aggregateTrial(all, 1, 3, "memory_limit")).rejects.toThrow("control_failed");
+  await expect(aggregateTrial(all, 0, 3)).rejects.toThrow("no_slice_oom");
+  await expect(aggregateTrial(all, 1, 2)).rejects.toThrow("missing_kills");
+  await expect(aggregateTrial(all, 1, 3, "complete", 1)).rejects.toThrow("slice_group_kill");
+  await expect(aggregateTrial(["complete", "complete", "complete"], 1, 1)).rejects.toThrow(
+    "no_stop",
+  );
+  await expect(aggregateTrial(["complete", "plugin_killed", "timeout"], 1, 1)).rejects.toThrow(
+    "unexpected_outcome",
+  );
 });
 
 it("labels every barrier probe before it can throw", async () => {
