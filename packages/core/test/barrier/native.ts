@@ -259,21 +259,27 @@ async function runTargetCanary() {
   const input = JSON.stringify(evidence);
   const uid = String(report.brokerUid + 4);
   const preload = "packages/core/test/barrier/canary-input.ts";
-  const launcher = canaryProcess(
-    process.execPath,
-    [
-      "--import",
-      `./${preload}`,
-      "packages/core/src/plugin-runner/launcher.ts",
-      "target",
-      store,
-      root,
-      uid,
-      String(report.brokerUid),
-      String(report.brokerUid + 5),
-    ],
-    input,
-  );
+  const previousUmask = process.umask(0o077);
+  let launcher: ReturnType<typeof canaryProcess>;
+  try {
+    launcher = canaryProcess(
+      process.execPath,
+      [
+        "--import",
+        `./${preload}`,
+        "packages/core/src/plugin-runner/launcher.ts",
+        "target",
+        store,
+        root,
+        uid,
+        String(report.brokerUid),
+        String(report.brokerUid + 5),
+      ],
+      input,
+    );
+  } finally {
+    process.umask(previousUmask);
+  }
   try {
     for (let attempt = 0; ; attempt++) {
       const socket = await stat(LAUNCHER_SOCKET).catch(() => undefined);

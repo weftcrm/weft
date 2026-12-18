@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
@@ -57,12 +57,14 @@ it("requires a supported engineering platform and never increases proof limits",
 it("pins the verified bytes and rejects an oversize source and a symlink", async () => {
   const source = await mkdtemp(join(tmpdir(), "weft-source-"));
   const destination = await mkdtemp(join(tmpdir(), "weft-copy-"));
+  const previousUmask = process.umask(0o077);
   try {
     const bytes = Buffer.alloc(1024 * 1024, 97);
     const digest = createHash("sha256").update(bytes).digest("hex");
     const path = join(source, `${digest}.mjs`);
     await writeFile(path, bytes);
     const copy = await copyArtefact(source, digest, destination);
+    expect((await stat(copy)).mode & 0o777).toBe(0o444);
     await writeFile(path, Buffer.concat([bytes, Buffer.from("x")]));
     expect((await readFile(copy)).equals(bytes)).toBe(true);
     await expect(copyArtefact(source, digest, destination)).rejects.toMatchObject({
@@ -74,6 +76,7 @@ it("pins the verified bytes and rejects an oversize source and a symlink", async
       code: "invalid_artefact",
     });
   } finally {
+    process.umask(previousUmask);
     await rm(source, { recursive: true, force: true });
     await rm(destination, { recursive: true, force: true });
   }

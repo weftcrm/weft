@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { execFile } from "node:child_process";
 import { constants } from "node:fs";
-import { access, open, readdir, readFile, rmdir, stat, statfs, writeFile } from "node:fs/promises";
+import { access, open, readdir, readFile, rm, rmdir, stat, statfs } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { artefactPath, readArtefactFile, sha256 } from "./artefact-store.ts";
@@ -126,15 +126,29 @@ export async function probe(limits: Limits, image: string): Promise<void> {
 
 export async function copyArtefact(store: string, digest: string, directory: string) {
   if (!DIGEST.test(digest)) throw new RunnerError("invalid_artefact");
+  const path = artefactPath(directory, digest);
+  let created = false;
   try {
     const bytes = await readArtefactFile(artefactPath(store, digest));
-    const path = artefactPath(directory, digest);
-    await writeFile(path, bytes, { mode: 0o444, flag: "wx" });
-    if (bytes.length === 0 || sha256(await readArtefactFile(path)) !== digest) {
-      throw new RunnerError("invalid_artefact");
+    if (bytes.length === 0 || sha256(bytes) !== digest) throw new RunnerError("invalid_artefact");
+    const fd = await open(
+      path,
+      constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
+      0o400,
+    );
+    created = true;
+    try {
+      await fd.writeFile(bytes);
+      if (sha256(await readArtefactFile(path)) !== digest) {
+        throw new RunnerError("invalid_artefact");
+      }
+      await fd.chmod(0o444);
+    } finally {
+      await fd.close();
     }
     return path;
   } catch {
+    if (created) await rm(path, { force: true }).catch(() => undefined);
     throw new RunnerError("invalid_artefact");
   }
 }
