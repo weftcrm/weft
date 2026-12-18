@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-/// <reference path="./fontkit.d.ts" />
 // The quote print (S38). A quote revision prints as an A4 PDF from the CC0
 // template of Vendite (plugins/vendite/content/print/quote.json), which holds
 // the page, the type sizes, the colours and every printed label. The layout
@@ -663,9 +662,16 @@ export function layoutQuote(
 /** The characters of a text the print fonts have no glyph for, each once. */
 export type PrintCoverage = (value: string) => string[];
 
+/** Each bundled print face is a single font, not a font collection. */
+export function openPrintFace(bytes: Buffer): fontkit.Font {
+  const face = fontkit.create(bytes);
+  if ("fonts" in face) throw new Error("Expected a single print font");
+  return face;
+}
+
 /** What the bundled faces can print: a character both faces draw. */
 export function printCoverage(fonts: PrintFonts): PrintCoverage {
-  const faces = [fontkit.create(fonts.regular), fontkit.create(fonts.bold)];
+  const faces = [openPrintFace(fonts.regular), openPrintFace(fonts.bold)];
   return (value) => {
     const missing = new Set<string>();
     for (const char of value) {
