@@ -124,15 +124,15 @@ try {
       [],
     );
   }
+  const transaction = <T>(work: (client: pg.PoolClient, person: string) => Promise<T>) =>
+    withCompany(f.assistant, f.company, async (client) =>
+      work(client, await proveCredential(client, { kind: "assistant", token })),
+    );
   const tools = await pluginMcpTools(f.assistant, artefactStore, config)(
     f.company,
     token,
     AbortSignal.timeout(25_000),
-    (work) =>
-      withCompany(f.assistant, f.company, async (client) => {
-        await proveCredential(client, { kind: "assistant", token });
-        return work(client);
-      }),
+    transaction,
   );
   assert.deepEqual(
     tools.map(({ tool }) => tool.name),

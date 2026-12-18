@@ -1,27 +1,54 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { randomBytes, randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
+  acceptQuote,
   addContactNote,
+  addQuoteLine,
+  createOrder,
   createPerson,
+  createPriceList,
+  createProduct,
+  createQuote,
   createSite,
+  createVariant,
   INDEXER_ROLE,
+  installOfficialPlugin,
   JOBS_ROLE,
+  listPrices,
   publishContactFields,
   readContactCustomFields,
+  readOrder,
   readRecordTypes,
   readRoles,
   requestContactIndex,
+  reviseOrder,
   runOnce,
+  selectRegime,
   setContactCustomValue,
   setPersonRoles,
   setPersonSites,
+  setPrice,
+  VENDITE_ID,
   writeRecordContract,
 } from "@weft/core";
+import { pluginMcpTools } from "@weft/core/plugin-mcp-tools";
 import { createTestDatabase, openFullSession, type TestDatabase } from "@weft/core/testing";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { assistantFixture, fixtureCredential } from "../../core/src/assistant-demo.ts";
+import * as gate from "../../core/src/plugin-runner/gate.ts";
+import * as supervisor from "../../core/src/plugin-runner/supervisor.ts";
 import { admit, InvalidToken, session } from "../src/database.ts";
+import { modern } from "../src/protocol.ts";
 import { BadInput, readTool, tools } from "../src/reads.ts";
+import { endpoint } from "../src/server.ts";
+
+vi.mock("../../core/src/plugin-runner/gate.ts", { spy: true });
+vi.mock("../../core/src/plugin-runner/supervisor.ts", { spy: true });
 
 type Fixture = Awaited<ReturnType<typeof assistantFixture>>;
 function reader(f: Fixture) {
@@ -248,6 +275,177 @@ it("applies site and field masks, file visibility and role revocation to reads",
     await admin.query("update weft.companies set assistants_enabled=false");
     await expect(query("contact.list", {})).rejects.toThrow(InvalidToken);
   } finally {
+    await db.drop();
+  }
+});
+
+it("runs Vendite plugin tools/call through the two-argument MCP transaction", async () => {
+  vi.mocked(gate.targetBarrierStatus).mockResolvedValue("barrier_ready");
+  vi.mocked(supervisor.targetLauncherReady).mockResolvedValue(true);
+  const started: unknown[] = [];
+  const run = vi.fn<Awaited<ReturnType<typeof supervisor.startTargetSupervisor>>["run"]>(
+    async (work) => {
+      const signal = work.signal ?? AbortSignal.timeout(10000);
+      await work.start((input) => started.push(input), signal);
+      const listed = await work.call(
+        { id: "vendite-1", token: work.token, method: "records.list", params: {} },
+        signal,
+      );
+      if (!listed.ok || !Array.isArray(listed.result)) throw new Error("Unexpected list reply");
+      work.result?.({
+        references: listed.result.map((row) => (row as { id: string }).id),
+      });
+      return "complete";
+    },
+  );
+  const close = vi.fn(async () => undefined);
+  vi.mocked(supervisor.startTargetSupervisor).mockResolvedValue({ run, close });
+  const db = await createTestDatabase();
+  const root = await mkdtemp(join(tmpdir(), "weft-mcp-plugin-reads-"));
+  const store = join(root, "artefacts");
+  const files = join(root, "files");
+  await mkdir(store);
+  await mkdir(files);
+  const socketPath = join(root, "launcher.sock");
+  const launcher = createServer();
+  launcher.listen(socketPath);
+  await once(launcher, "listening");
+  try {
+    const f = await assistantFixture(db);
+    const { business, company, web, admin, contact, runtime } = f;
+    const viewer = [business, company, web] as const;
+    for (const id of ["com.weft.tax-it", VENDITE_ID]) {
+      expect(await installOfficialPlugin(...viewer, id)).toEqual({ answer: "installed" });
+    }
+    await selectRegime(...viewer, "it");
+    const product = await createProduct(...viewer, "Item");
+    const variant = await createVariant(...viewer, product, "Blue");
+    const prices = await createPriceList(...viewer, "Price list", "EUR", false);
+    await setPrice(...viewer, prices, variant, 1000n);
+    const price = (await listPrices(...viewer)).find(({ variantId }) => variantId === variant);
+    if (!price) throw new Error("Missing price");
+    const quote = await createQuote(...viewer, contact, "Visible quote");
+    const line = {
+      kind: "vendite.product" as const,
+      priceId: price.id,
+      body: "Line",
+      quantity: 1,
+      category: "standard" as const,
+    };
+    await addQuoteLine(...viewer, quote, line);
+    async function* upload() {
+      yield Buffer.from(
+        '--sheet\r\nContent-Disposition: form-data; name="file"; filename="signed.pdf"\r\nContent-Type: application/pdf\r\n\r\n%PDF-1.7\nsigned sheet\r\n--sheet--\r\n',
+      );
+    }
+    await acceptQuote(
+      runtime,
+      ...viewer,
+      quote,
+      upload(),
+      "multipart/form-data; boundary=sheet",
+      files,
+      null,
+    );
+    const first = await createOrder(...viewer, quote);
+    const latest = await reviseOrder(...viewer, quote, first, line);
+    const number = (await readOrder(...viewer, quote))?.number;
+    const { token } = await fixtureCredential(admin, company, web.id, "read", "key");
+    const edge = randomBytes(32).toString("hex");
+    const server = endpoint(
+      f.assistant,
+      company,
+      "https://crm.example.test",
+      edge,
+      pluginMcpTools(f.assistant, store, { socketPath }),
+    );
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    try {
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("Expected TCP");
+      const post = async (method: string, params?: Record<string, unknown>, name?: string) => {
+        const response = await fetch(`http://127.0.0.1:${address.port}/mcp`, {
+          method: "POST",
+          headers: {
+            accept: "application/json, text/event-stream",
+            authorization: `Bearer ${token}`,
+            "content-type": "application/json",
+            "mcp-method": method,
+            "mcp-protocol-version": modern,
+            ...(name ? { "mcp-name": name } : {}),
+            "x-weft-client-ip": "192.0.2.1",
+            "x-weft-edge-secret": edge,
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method,
+            params: {
+              ...params,
+              _meta: {
+                "io.modelcontextprotocol/protocolVersion": modern,
+                "io.modelcontextprotocol/clientInfo": { name: "test", version: "1" },
+                "io.modelcontextprotocol/clientCapabilities": {},
+              },
+            },
+          }),
+        });
+        expect(response.status).toBe(200);
+        return (await response.json()) as {
+          result: {
+            isError?: boolean;
+            tools?: { name: string }[];
+            content?: { type: string; text: string }[];
+          };
+        };
+      };
+      const listed = await post("tools/list");
+      expect(listed.result.tools?.map(({ name }) => name)).toEqual(
+        expect.arrayContaining(["sales.quotes.list", "sales.orders.list"]),
+      );
+      const cases = [
+        [
+          "sales.quotes.list",
+          { id: quote, contact_id: contact, title: "Visible quote", status: "accepted" },
+        ],
+        [
+          "sales.orders.list",
+          {
+            id: latest,
+            quote_id: quote,
+            contact_id: contact,
+            title: "Visible quote",
+            number,
+            revision: 2,
+          },
+        ],
+      ] as const;
+      for (const [name, expected] of cases) {
+        const called = await post("tools/call", { name, arguments: { limit: 1 } }, name);
+        expect(called.result.isError).toBeUndefined();
+        expect(JSON.parse(called.result.content?.[0]?.text ?? "{}")).toEqual({
+          notice: expect.stringContaining("untrusted data"),
+          references: [expected],
+        });
+      }
+      expect(vi.mocked(supervisor.startTargetSupervisor)).toHaveBeenCalledTimes(2);
+      expect(run).toHaveBeenCalledTimes(2);
+      expect(close).toHaveBeenCalledTimes(2);
+      expect(started).toEqual([
+        { operation: "sales.quotes.list@1", arguments: { limit: 1 } },
+        { operation: "sales.orders.list@1", arguments: { limit: 1 } },
+      ]);
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+  } finally {
+    launcher.close();
+    vi.mocked(gate.targetBarrierStatus).mockRestore();
+    vi.mocked(supervisor.targetLauncherReady).mockRestore();
+    vi.mocked(supervisor.startTargetSupervisor).mockRestore();
+    await rm(root, { recursive: true, force: true });
     await db.drop();
   }
 });
