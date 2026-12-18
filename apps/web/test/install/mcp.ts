@@ -29,13 +29,13 @@ const baseHeaders = {
 const modernHeaders = {
   "mcp-protocol-version": current,
   "mcp-method": "tools/call",
-  "mcp-name": "site.list",
+  "mcp-name": "site_list",
 };
 const rpc = { jsonrpc: "2.0", id: 1 };
 const read = {
   ...rpc,
   method: "tools/call",
-  params: { _meta: meta, name: "site.list", arguments: {} },
+  params: { _meta: meta, name: "site_list", arguments: {} },
 };
 
 export async function checkMcp(
@@ -138,7 +138,7 @@ export async function checkMcp(
         },
       },
     );
-    await golden(read, { ...modernHeaders, "mcp-name": "role.list" }, 400, {
+    await golden(read, { ...modernHeaders, "mcp-name": "role_list" }, 400, {
       ...rpc,
       error: { code: -32020, message: "Header mismatch" },
     });
@@ -174,30 +174,30 @@ export async function checkMcp(
         body.result.tools.length === 38 &&
           !body.result.tools.some((t) => /^(catalog|deal|quote|order)\./.test(t.name)) &&
           body.result.tools.filter((t) => t.annotations.readOnlyHint).length === 21 &&
-          body.result.tools.some((t) => t.name === "confirmation.result") &&
+          body.result.tools.some((t) => t.name === "confirmation_result") &&
           isDeepStrictEqual(
             body.result.tools
               .filter((t) => !t.annotations.readOnlyHint)
               .map((t) => t.name)
               .sort(),
             [
-              "contact.activity_add",
-              "contact.create",
-              "contact.custom_set",
-              "contact.file_restore",
-              "contact.mark_customer",
-              "contact.merge",
-              "contact.note_add",
-              "contact.phone_change",
-              "contact.private_custom_set",
-              "contact.relation_set",
-              "contact.status_bulk",
-              "contact.status_set",
-              "contact.task_change",
-              "contact.unmerge",
-              "history.undo",
-              "person.roles_set",
-              "person.sites_set",
+              "contact_activity_add",
+              "contact_create",
+              "contact_custom_set",
+              "contact_file_restore",
+              "contact_mark_customer",
+              "contact_merge",
+              "contact_note_add",
+              "contact_phone_change",
+              "contact_private_custom_set",
+              "contact_relation_set",
+              "contact_status_bulk",
+              "contact_status_set",
+              "contact_task_change",
+              "contact_unmerge",
+              "history_undo",
+              "person_roles_set",
+              "person_sites_set",
             ],
           ) &&
           (!modern || body.result.cacheScope === "private"),
@@ -206,7 +206,7 @@ export async function checkMcp(
       const result = await post(
         modern
           ? read
-          : { ...rpc, method: "tools/call", params: { name: "site.list", arguments: {} } },
+          : { ...rpc, method: "tools/call", params: { name: "site_list", arguments: {} } },
         modern ? modernHeaders : headers,
       );
       const answer = (await result.json()) as { result: { content: { text: string }[] } };
@@ -234,28 +234,28 @@ export async function checkMcp(
     // A fresh company has no enabled Sales plugin. Hidden tools use the
     // same wire error as unknown names, even with missing arguments.
     const sales = [
-      "catalog.products",
-      "catalog.variants",
-      "catalog.price_lists",
-      "catalog.prices",
-      "catalog.regimes",
-      "catalog.tax_line",
-      "deal.stages",
-      "deal.list",
-      "deal.create",
-      "deal.move",
-      "quote.create",
-      "quote.line_add",
-      "quote.cancel",
-      "quote.line_remove",
-      "catalog.price_set",
-      "catalog.regime_select",
-      "catalog.numbering_set",
-      "catalog.quote_rule_set",
-      "order.create",
-      "order.revise",
-      "quote.print_page",
-      "quote.prints",
+      "catalog_products",
+      "catalog_variants",
+      "catalog_price_lists",
+      "catalog_prices",
+      "catalog_regimes",
+      "catalog_tax_line",
+      "deal_stages",
+      "deal_list",
+      "deal_create",
+      "deal_move",
+      "quote_create",
+      "quote_line_add",
+      "quote_cancel",
+      "quote_line_remove",
+      "catalog_price_set",
+      "catalog_regime_select",
+      "catalog_numbering_set",
+      "catalog_quote_rule_set",
+      "order_create",
+      "order_revise",
+      "quote_print_page",
+      "quote_prints",
     ];
     for (const version of versions) {
       for (const [index, name] of sales.entries()) {
@@ -272,7 +272,7 @@ export async function checkMcp(
       }
     }
     await delay(1050);
-    const note = "contact.note_add";
+    const note = "contact_note_add";
     await golden(
       invoke(note, { contact, text: "Installation check" }),
       modernCall(note),
@@ -285,7 +285,7 @@ export async function checkMcp(
         [company],
       )
     ).rows[0].id;
-    const set = "contact.status_set";
+    const set = "contact_status_set";
     await golden(
       invoke(set, { contact, status }),
       modernCall(set),
@@ -299,12 +299,12 @@ export async function checkMcp(
       )
     ).rows[0].id;
     await golden(
-      invoke("history.undo", { record: contact, kind: "contact", fact }),
-      modernCall("history.undo"),
+      invoke("history_undo", { record: contact, kind: "contact", fact }),
+      modernCall("history_undo"),
       200,
       complete({ status: "done" }),
     );
-    const batch = "contact.status_bulk";
+    const batch = "contact_status_bulk";
     const args = { contacts: [contact], status };
     const reviewMeta = {
       ...meta,
@@ -359,8 +359,8 @@ export async function checkMcp(
       pending,
     );
     await golden(
-      invoke("confirmation.result", { confirmation }),
-      modernCall("confirmation.result"),
+      invoke("confirmation_result", { confirmation }),
+      modernCall("confirmation_result"),
       200,
       pending,
     );
@@ -393,8 +393,8 @@ export async function checkMcp(
       connection,
     ]);
     const write = await post(
-      { ...read, params: { ...read.params, name: "contact.create" } },
-      { ...modernHeaders, "mcp-name": "contact.create" },
+      { ...read, params: { ...read.params, name: "contact_create" } },
+      { ...modernHeaders, "mcp-name": "contact_create" },
     );
     check(
       write.status === 403 &&

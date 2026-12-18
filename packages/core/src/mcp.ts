@@ -16,3 +16,4 @@ export {
 export { createPool } from "./pool.ts";
 export { ASSISTANT_ROLE } from "./roles.ts";
 export { PAGE_BOUNDS, pageSize, readCursor, signCursor } from "./tools/cursor.ts";
+export { MCP_TOOL_NAME, mcpToolName, mcpToolNames } from "./tools/mcp-name.ts";

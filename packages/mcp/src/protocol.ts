@@ -11,6 +11,7 @@ import {
   SERVER_INFO_META_KEY,
   specTypeSchemas,
 } from "@modelcontextprotocol/server";
+import { mcpToolName, mcpToolNames } from "@weft/core/mcp";
 import { isPluginMcpTool, type pluginMcpTools } from "@weft/core/plugin-mcp-tools";
 import { operations } from "./operations.ts";
 import { BadInput, notice, tools } from "./reads.ts";
@@ -27,6 +28,9 @@ const reads = [
   ...operations.filter((o) => o.tool.annotations.readOnlyHint).map((o) => o.tool),
 ];
 const writes = operations.filter((o) => !o.tool.annotations.readOnlyHint).map((o) => o.tool);
+// Clients see `quote_create`. Dispatch, permissions and the database keep `quote.create`.
+const exposed = mcpToolNames([...reads, ...writes].map((t) => t.name));
+const expose = <T extends { name: string }>(tool: T) => ({ ...tool, name: mcpToolName(tool.name) });
 
 const salesTool = (name: string) => /^(catalog|deal|quote|order)\./.test(name);
 
@@ -146,7 +150,8 @@ export async function dispatch(
   if (current && method === "server/discover")
     return success({ supportedVersions: supported, capabilities, ...cache });
   if (method === "ping") return success({});
-  const name = params?.name;
+  const requested = params?.name;
+  const name = typeof requested === "string" ? exposed.get(requested) : undefined;
   const listing = method === "tools/list" && !params?.cursor;
   const callingSales = method === "tools/call" && typeof name === "string" && salesTool(name);
   const sales =
@@ -161,23 +166,24 @@ export async function dispatch(
     sales === "write" ||
     (sales === "read" && tool.annotations.readOnlyHint);
   const plugins =
-    listing || (method === "tools/call" && typeof name === "string" && isPluginMcpTool(name))
+    listing ||
+    (method === "tools/call" && typeof requested === "string" && isPluginMcpTool(requested))
       ? await pluginTools()
       : [];
   if (listing)
     return success({
       tools: [
-        ...(level === "write" ? [...reads, ...writes] : reads).filter(available),
+        ...(level === "write" ? [...reads, ...writes] : reads).filter(available).map(expose),
         ...plugins.map(({ tool }) => tool),
       ],
       ...(current ? cache : {}),
     });
   if (method !== "tools/call" && method !== "tools/list")
     return fail(current ? 404 : 200, Code.MethodNotFound, "Method not found");
-  if (typeof name === "string" && method === "tools/call") {
+  if (typeof requested === "string" && method === "tools/call") {
     const write = writes.some((t) => t.name === name && available(t));
     if (level === "read" && write) return { status: 403, scope: true };
-    const plugin = plugins.find(({ tool }) => tool.name === name);
+    const plugin = plugins.find(({ tool }) => tool.name === requested);
     if (write || plugin || reads.some((t) => t.name === name && available(t))) {
       const content = (data: object) => [
         { type: "text", text: JSON.stringify({ notice, ...data }) },
@@ -196,6 +202,7 @@ export async function dispatch(
             return success({ isError: true, content: content({ error: result.error }) });
           return success({ content: content(result.output) });
         }
+        if (name === undefined) throw new BadInput();
         const answer = await call(
           name,
           params?.arguments === undefined ? {} : params.arguments,

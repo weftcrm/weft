@@ -138,22 +138,22 @@ export async function salesChecks(
   }
   for (const plugin of ["com.weft.tax-it", core.VENDITE_ID])
     await core.installOfficialPlugin(...ctx, plugin);
-  await check("catalog.regime_select", { regime: "it" });
+  await check("catalog_regime_select", { regime: "it" });
   const template = "{prefix}-{year}/{seq:4}";
-  await check("catalog.numbering_set", {
+  await check("catalog_numbering_set", {
     quotePrefix: "Q",
     quoteTemplate: template,
     orderPrefix: "O",
     orderTemplate: template,
   });
-  await check("catalog.quote_rule_set", { rule: "before_tax" });
+  await check("catalog_quote_rule_set", { rule: "before_tax" });
   const list = await core.createPriceList(...ctx, "Retail", "EUR", true);
   const variant = await core.createVariant(
     ...ctx,
     await core.createProduct(...ctx, "Desk"),
     "Small",
   );
-  await check("catalog.price_set", { list, variant, amountMinor: 25000 });
+  await check("catalog_price_set", { list, variant, amountMinor: 25000 });
   const priceId = (await core.listPrices(...ctx)).find((p) => p.variantId === variant)?.id;
   const draft = await core.createQuote(...ctx, contact, "Draft");
   const line = await core.addQuoteLine(...ctx, draft, {
@@ -162,8 +162,8 @@ export async function salesChecks(
     body: "Terms",
     quantity: 1,
   });
-  await check("quote.line_remove", { quote: draft, line });
-  await check("quote.cancel", { quote: draft });
+  await check("quote_line_remove", { quote: draft, line });
+  await check("quote_cancel", { quote: draft });
   const quote = await core.createQuote(
     ...ctx,
     contact,
@@ -190,9 +190,9 @@ export async function salesChecks(
     "multipart/form-data; boundary=sheet",
     filesDir,
   );
-  await check("order.create", { quote });
+  await check("order_create", { quote });
   const previous = (await core.readOrder(...ctx, quote))?.id;
-  await check("order.revise", {
+  await check("order_revise", {
     quote,
     previous,
     kind: "vendite.note",
@@ -229,7 +229,7 @@ export async function salesChecks(
   return async (group: number) => {
     const writer = writers[Math.floor(group / 2)];
     if (!writer) throw new Error("Missing Sales writer");
-    const name = group % 2 === 0 ? "deal.create" : "quote.create";
+    const name = group % 2 === 0 ? "deal_create" : "quote_create";
     const response = await invoke(
       name,
       { contact: writer.contact, title: "Load sample" },

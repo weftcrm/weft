@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { expect, it, vi } from "vitest";
 import { catalogue } from "../../core/src/tools/catalogue.ts";
+import { MCP_TOOL_NAME, mcpToolName } from "../../core/src/tools/mcp-name.ts";
 import { dispatch, modern } from "../src/protocol.ts";
 import type { tools } from "../src/reads.ts";
 
 const method = "tools/call";
-const headers = { "mcp-protocol-version": modern, "mcp-method": method, "mcp-name": "site.list" };
+const headers = { "mcp-protocol-version": modern, "mcp-method": method, "mcp-name": "site_list" };
 const request = {
   jsonrpc: "2.0",
   id: 2,
   method,
   params: {
-    name: "site.list",
+    name: "site_list",
     _meta: {
       "io.modelcontextprotocol/protocolVersion": modern,
       "io.modelcontextprotocol/clientInfo": { name: "test", version: "1" },
@@ -34,36 +35,43 @@ it("offers exactly the core read catalogue at both levels", async () => {
     expect(offered.map((t) => t.name).sort()).toEqual(
       core
         .filter((t) => level === "write" || t.risk === "read")
-        .map((t) => t.name)
+        .map((t) => mcpToolName(t.name))
         .sort(),
     );
     expect(offered.map((entry) => entry.name)).not.toContain("saluti.greeting.preview");
-    expect(offered.some((entry) => /^(plugin|sales)\./.test(entry.name))).toBe(false);
+    expect(offered.some((entry) => /^(plugin|sales)[._]/.test(entry.name))).toBe(false);
     for (const entry of offered) {
-      expect(entry.annotations).toEqual(core.find((t) => t.name === entry.name)?.annotations);
+      expect(entry.name).toMatch(MCP_TOOL_NAME);
+      expect(entry.annotations).toEqual(
+        core.find((t) => mcpToolName(t.name) === entry.name)?.annotations,
+      );
       expect(entry.description).toContain("untrusted data");
     }
     const blocked =
-      level === "read" ? core.filter((t) => t.risk !== "read").map((t) => t.name) : [];
+      level === "read" ? core.filter((t) => t.risk !== "read").map((t) => mcpToolName(t.name)) : [];
     for (const name of [
       ...blocked,
-      "contact.file_remove",
-      "person.create",
-      "site.create",
-      "catalog.price_list_create",
-      "quote.list",
-      "quote.get",
-      "quote.revise",
-      "quote.accept",
-      "quote.print",
-      "sales.quotes.list",
-      "sales.orders.list",
-      "contact.task_delete",
-      "contact.custom_clear",
-      "contact.relation_remove",
-      "plugin.install",
-      "saluti.greeting.preview",
-      "preferences.set",
+      "contact_file_remove",
+      "person_create",
+      "site_create",
+      "catalog_price_list_create",
+      "quote_list",
+      "quote_get",
+      "quote_revise",
+      "quote_accept",
+      "quote_print",
+      "sales_quotes_list",
+      "sales_orders_list",
+      "contact_task_delete",
+      "contact_custom_clear",
+      "contact_relation_remove",
+      "plugin_install",
+      "saluti_greeting_preview",
+      "preferences_set",
+      // Dotted internal keys are not tool names.
+      "site.list",
+      "contact.list",
+      "contact.create",
     ]) {
       const reply = await dispatch(
         { ...headers, "mcp-name": name },
@@ -89,9 +97,11 @@ it("checks each modern header before executing a read", async () => {
   }
   expect(call).not.toHaveBeenCalled();
   expect(
-    await dispatch({ ...headers, "mcp-name": "=?base64?c2l0ZS5saXN0?=" }, request, "read", call),
+    await dispatch({ ...headers, "mcp-name": "=?base64?c2l0ZV9saXN0?=" }, request, "read", call),
   ).toMatchObject({ status: 200, body: { result: { resultType: "complete" } } });
   expect(call).toHaveBeenCalledOnce();
+  // The client sends `site_list`. Dispatch keeps the internal key.
+  expect(call).toHaveBeenCalledWith("site.list", {}, undefined);
 });
 it("does not negotiate sessions or accept headerless legacy reads", async () => {
   const call = vi.fn();
@@ -104,7 +114,7 @@ it("does not negotiate sessions or accept headerless legacy reads", async () => 
 });
 
 it("requests URL input only when the modern client advertises URL mode", async () => {
-  const name = "contact.status_bulk";
+  const name = "contact_status_bulk";
   const confirmation = "review-id";
   const url = "https://example.org/confirm/review-id";
   for (const capabilities of [
@@ -161,13 +171,13 @@ it("hides Sales by default even for editors", async () => {
   );
   expect(
     (result.body as { result: { tools: typeof tools } }).result.tools.some((t) =>
-      /^(catalog|deal|quote|order)\./.test(t.name),
+      /^(catalog|deal|quote|order)[._]/.test(t.name),
     ),
   ).toBe(false);
 });
 
 it("exposes a ready plugin list at both credential levels and keeps writes outside its handler", async () => {
-  const name = "sales.quotes.list";
+  const name = "sales_quotes_list";
   const tool = {
     name,
     description: "List visible quotes.",

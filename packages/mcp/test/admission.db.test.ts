@@ -58,7 +58,7 @@ it("keeps capacity for a real read while two networks present unproven uploads",
           jsonrpc: "2.0",
           id: 1,
           method: "tools/call",
-          params: { name: "site.list", arguments: {} },
+          params: { name: "site_list", arguments: {} },
         }),
       });
       const statuses = await Promise.all(uploads);

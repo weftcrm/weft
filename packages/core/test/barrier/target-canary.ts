@@ -136,7 +136,7 @@ try {
   );
   assert.deepEqual(
     tools.map(({ tool }) => tool.name),
-    ["sales.quotes.list", "sales.orders.list"],
+    ["sales_quotes_list", "sales_orders_list"],
   );
   for (const [index, id] of [quote, order].entries()) {
     const response = await tools[index]?.call({ limit: 1 });
