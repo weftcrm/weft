@@ -42,12 +42,17 @@ function receive(req: IncomingMessage, signal: AbortSignal) {
   });
 }
 
-export function endpoint(pool: pg.Pool, company: string, issuer: string, edge: string) {
+export function endpoint(
+  pool: pg.Pool,
+  company: string,
+  issuer: string,
+  edge: string,
+  pluginTools = pluginMcpTools(pool, process.env.WEFT_PLUGIN_ARTEFACT_STORE),
+) {
   origin(issuer);
   if (edge.length < 32) throw new Error("Missing edge secret");
   const key = Buffer.from(hkdfSync("sha256", edge, company, "weft pagination", 32));
   const discovery = salesDiscoveryBarrier();
-  const pluginTools = pluginMcpTools(pool, process.env.WEFT_PLUGIN_ARTEFACT_STORE);
   const stateKey = Buffer.from(hkdfSync("sha256", edge, company, "weft confirmation", 32));
   const enter = admission(
     new Map([["mcp", { rate: 50, active: 32, networkRate: 10, networkActive: 4 }]]),
