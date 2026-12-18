@@ -107,23 +107,12 @@ The page size defaults to 25 records and has a maximum of 100. A page may contai
 | `order.create` | accepted quote | update quote (lines) | Create an order, mark any linked deal won and make the contact a customer. |
 | `order.revise` | quote, previous, remove or new line fields | update quote (lines) | Add a line without a new discount or remove a line in a new revision. |
 
-## Read-only Sales plugin tools
-
-MCP lists two more tools only when all of these are true: the process is on Linux, the artefact store is an absolute path, the launcher socket exists and is writable, the target launcher is ready, and the official Sales plugin is verified, enabled and installed for the company. Otherwise the list is unchanged.
-
-| Tool | Input | Result |
-| --- | --- | --- |
-| `sales.quotes.list` | optional integer `limit`, from 1 to 16 | Visible quotes: `id`, `contact_id`, `title`, `status`. At most `limit` rows, or 16 when `limit` is omitted. |
-| `sales.orders.list` | the same `limit` | The latest revision of each visible order: `id`, `quote_id`, `contact_id`, `title`, `number`, `revision`. At most `limit` rows, or 16 when `limit` is omitted. |
-
-A missing or invalid argument is rejected. The description says results can contain untrusted CRM data. Both tools are read-only. A change of grant, credential, installation, release or barrier withdraws the result.
-
 ## Outside the catalogue
 
 - Installation, sign-in, passwords, recovery and account protection stay in Weft.
 - Create people and sites, change account state, reset verification and manage role policies in Settings. Changes to your own roles or sites require the web app.
 - Administration, appearance, disk limits, assistant policy, audit searches, language, notifications and preferences stay in Weft.
-- Manage plugins and their bindings in Settings. Plugin writes and individual record requests are outside this catalogue. The two Sales list tools above are the only plugin tools in it, and only while the launcher and a verified enabled Sales release are present.
+- Manage plugins and their bindings in Settings. Plugin writes and individual record requests are outside this catalogue.
 - Use the contact form for duplicate checks on unsaved details. Configure statuses, fields and indexes in Weft.
 - Use Weft to delete tasks, clear custom values, remove relationships or undo changes that require confirmation.
 - Upload, download, remove or share files and revoke links in Weft.
