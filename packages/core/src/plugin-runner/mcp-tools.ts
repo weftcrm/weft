@@ -16,6 +16,7 @@ import { startTargetSupervisor, targetLauncherReady } from "./supervisor.ts";
 const plugin = "com.weft.vendite";
 const publisher = "weft";
 const names = new Set(["sales.quotes.list", "sales.orders.list"]);
+export const PLUGIN_MCP_TOOL_KEYS: readonly string[] = [...names];
 // Clients see `sales_quotes_list`. The manifest action keeps its dotted ID.
 const exposed = mcpToolNames(names);
 export const isPluginMcpTool = (name: string) => exposed.has(name);

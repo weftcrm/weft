@@ -11,8 +11,12 @@ import {
   SERVER_INFO_META_KEY,
   specTypeSchemas,
 } from "@modelcontextprotocol/server";
-import { mcpToolName, mcpToolNames } from "@weft/core/mcp";
-import { isPluginMcpTool, type pluginMcpTools } from "@weft/core/plugin-mcp-tools";
+import { mcpToolName, mcpToolNames, pluginMcpToolNames } from "@weft/core/mcp";
+import {
+  isPluginMcpTool,
+  PLUGIN_MCP_TOOL_KEYS,
+  type pluginMcpTools,
+} from "@weft/core/plugin-mcp-tools";
 import { operations } from "./operations.ts";
 import { BadInput, notice, tools } from "./reads.ts";
 import { type Prompt, Refused } from "./writes.ts";
@@ -30,6 +34,8 @@ const reads = [
 const writes = operations.filter((o) => !o.tool.annotations.readOnlyHint).map((o) => o.tool);
 // Clients see `quote_create`. Dispatch, permissions and the database keep `quote.create`.
 const exposed = mcpToolNames([...reads, ...writes].map((t) => t.name));
+// The server does not start when a plugin tool would take a core tool name.
+pluginMcpToolNames(exposed.values(), PLUGIN_MCP_TOOL_KEYS);
 const expose = <T extends { name: string }>(tool: T) => ({ ...tool, name: mcpToolName(tool.name) });
 
 const salesTool = (name: string) => /^(catalog|deal|quote|order)\./.test(name);
@@ -165,11 +171,20 @@ export async function dispatch(
     !salesTool(tool.name) ||
     sales === "write" ||
     (sales === "read" && tool.annotations.readOnlyHint);
-  const plugins =
+  // A core tool always wins. A plugin tool with a core name is dropped and logged.
+  const plugins = (
     listing ||
-    (method === "tools/call" && typeof requested === "string" && isPluginMcpTool(requested))
+    (method === "tools/call" &&
+      name === undefined &&
+      typeof requested === "string" &&
+      isPluginMcpTool(requested))
       ? await pluginTools()
-      : [];
+      : []
+  ).filter(({ tool }) => {
+    if (!exposed.has(tool.name)) return true;
+    console.error(`Plugin tool ${tool.name} dropped: the name belongs to a core tool`);
+    return false;
+  });
   if (listing)
     return success({
       tools: [

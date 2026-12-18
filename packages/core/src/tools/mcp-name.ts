@@ -22,3 +22,12 @@ export function mcpToolNames(keys: Iterable<string>) {
   }
   return names;
 }
+
+// A plugin tool never takes the name of a core tool. Throw when one would.
+export function pluginMcpToolNames(core: Iterable<string>, plugin: Iterable<string>) {
+  const taken = new Set([...core].map(mcpToolName));
+  const names = mcpToolNames(plugin);
+  for (const [name, key] of names)
+    if (taken.has(name)) throw new Error(`Plugin tool ${key} takes the core tool name ${name}`);
+  return names;
+}
