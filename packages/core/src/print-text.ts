@@ -4,9 +4,7 @@
 // map pdfkit writes for each embedded font. It reads the PDFs this core
 // writes (uncompressed, one font per face), not PDFs in general: the tests
 // use it to check what a print shows and where, from the bytes themselves.
-/// <reference path="./fontkit.d.ts" />
-import * as fontkit from "fontkit";
-import type { PrintFonts } from "./print.ts";
+import { openPrintFace, type PrintFonts } from "./print.ts";
 
 /** One run of text on a page, in points from the top left of the page. */
 export interface PrintedRun {
@@ -95,7 +93,7 @@ function cmapOf(cmap: string): Map<number, string> {
 export function readPrintedText(bytes: Uint8Array, fonts: PrintFonts): PrintedDocument {
   const source = Buffer.from(bytes).toString("latin1");
   const objects = objectsOf(source);
-  const faces = { regular: fontkit.create(fonts.regular), bold: fontkit.create(fonts.bold) };
+  const faces = { regular: openPrintFace(fonts.regular), bold: openPrintFace(fonts.bold) };
   const pagesBody = [...objects.values()].find((body) => /\/Type \/Pages\b/.test(body)) ?? "";
   const kids = [...(/\/Kids \[([^\]]*)\]/.exec(pagesBody)?.[1] ?? "").matchAll(/(\d+) 0 R/g)].map(
     (match) => Number(match[1]),
