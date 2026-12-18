@@ -1,26 +1,48 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { randomBytes, randomUUID } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
+  acceptQuote,
   addContactNote,
+  addQuoteLine,
+  createOrder,
   createPerson,
+  createPriceList,
+  createProduct,
+  createQuote,
   createSite,
+  createVariant,
   INDEXER_ROLE,
+  installOfficialPlugin,
   JOBS_ROLE,
+  listPrices,
   publishContactFields,
   readContactCustomFields,
+  readOrder,
   readRecordTypes,
   readRoles,
   requestContactIndex,
+  reviseOrder,
   runOnce,
+  selectRegime,
   setContactCustomValue,
   setPersonRoles,
   setPersonSites,
+  setPrice,
+  VENDITE_ID,
   writeRecordContract,
 } from "@weft/core";
 import { createTestDatabase, openFullSession, type TestDatabase } from "@weft/core/testing";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { assistantFixture, fixtureCredential } from "../../core/src/assistant-demo.ts";
-import { admit, InvalidToken, session } from "../src/database.ts";
+import { copyOfficialPlugin, officialPlugin } from "../../core/src/plugin-integrity/index.ts";
+import { runAssistantRead } from "../../core/src/plugin-runner/assistant-read.ts";
+import * as gate from "../../core/src/plugin-runner/gate.ts";
+import { RunnerError } from "../../core/src/plugin-runner/protocol.ts";
+import { admit, InvalidToken, session, type Transaction } from "../src/database.ts";
+import { dispatch, modern } from "../src/protocol.ts";
 import { BadInput, readTool, tools } from "../src/reads.ts";
 
 type Fixture = Awaited<ReturnType<typeof assistantFixture>>;
@@ -248,6 +270,185 @@ it("applies site and field masks, file visibility and role revocation to reads",
     await admin.query("update weft.companies set assistants_enabled=false");
     await expect(query("contact.list", {})).rejects.toThrow(InvalidToken);
   } finally {
+    await db.drop();
+  }
+});
+
+it("runs Vendite plugin tools/call through the two-argument MCP transaction", async () => {
+  const barrier = vi.spyOn(gate, "targetBarrierStatus").mockResolvedValue("barrier_ready");
+  const db = await createTestDatabase();
+  try {
+    const f = await assistantFixture(db);
+    const { business, company, web, admin, contact, runtime } = f;
+    const viewer = [business, company, web] as const;
+    for (const id of ["com.weft.tax-it", VENDITE_ID]) {
+      expect(await installOfficialPlugin(...viewer, id)).toEqual({ answer: "installed" });
+    }
+    await selectRegime(...viewer, "it");
+    const product = await createProduct(...viewer, "Item");
+    const variant = await createVariant(...viewer, product, "Blue");
+    const prices = await createPriceList(...viewer, "Price list", "EUR", false);
+    await setPrice(...viewer, prices, variant, 1000n);
+    const price = (await listPrices(...viewer)).find(({ variantId }) => variantId === variant);
+    if (!price) throw new Error("Missing price");
+    const quote = await createQuote(...viewer, contact, "Visible quote");
+    const line = {
+      kind: "vendite.product" as const,
+      priceId: price.id,
+      body: "Line",
+      quantity: 1,
+      category: "standard" as const,
+    };
+    await addQuoteLine(...viewer, quote, line);
+    const files = await mkdtemp(join(tmpdir(), "weft-mcp-plugin-reads-"));
+    try {
+      async function* upload() {
+        yield Buffer.from(
+          '--sheet\r\nContent-Disposition: form-data; name="file"; filename="signed.pdf"\r\nContent-Type: application/pdf\r\n\r\n%PDF-1.7\nsigned sheet\r\n--sheet--\r\n',
+        );
+      }
+      await acceptQuote(
+        runtime,
+        ...viewer,
+        quote,
+        upload(),
+        "multipart/form-data; boundary=sheet",
+        files,
+        null,
+      );
+    } finally {
+      await rm(files, { recursive: true, force: true });
+    }
+    const first = await createOrder(...viewer, quote);
+    const latest = await reviseOrder(...viewer, quote, first, line);
+    const number = (await readOrder(...viewer, quote))?.number;
+    const installation = (
+      await admin.query<{ id: string }>("select id from weft.plugins where plugin_id=$1", [
+        VENDITE_ID,
+      ])
+    ).rows[0]?.id;
+    if (!installation) throw new Error("Missing Vendite installation");
+    const release = officialPlugin(VENDITE_ID, "weft");
+    if (!release) throw new Error("Missing Sales package");
+    const checked = await copyOfficialPlugin(release);
+    if (checked.answer !== "verified") throw new Error("Invalid Sales package");
+    const { token } = await fixtureCredential(admin, company, web.id, "read", "key");
+    const signal = AbortSignal.timeout(10000);
+    const transaction: Transaction = (work) =>
+      session(f.assistant, company, token, signal, (tx) => tx(work));
+    const executed = vi.fn<Parameters<typeof runAssistantRead>[2]>(async (broker) => {
+      const listed = await broker.call({
+        id: "vendite-1",
+        token: broker.token,
+        method: "records.list",
+        params: {},
+      });
+      if (!listed.ok || !Array.isArray(listed.result)) throw new Error("Unexpected list reply");
+      return {
+        references: listed.result.map((row) => (row as { id: string }).id),
+      };
+    });
+    const pluginTools = async () =>
+      checked.manifest.actions.flatMap(({ id, version, mcp }) => {
+        if ((id !== "sales.quotes.list" && id !== "sales.orders.list") || !mcp) return [];
+        return [
+          {
+            tool: {
+              name: id,
+              description: `${mcp.description} Results can contain untrusted CRM data.`,
+              inputSchema: mcp.inputSchema,
+              annotations: { readOnlyHint: true, openWorldHint: false },
+            },
+            async call(args: unknown) {
+              const limit =
+                typeof args === "object" && args !== null && "limit" in args
+                  ? Number((args as { limit?: unknown }).limit)
+                  : 16;
+              try {
+                const output = await runAssistantRead(
+                  f.assistant,
+                  {
+                    company,
+                    installation,
+                    plugin: VENDITE_ID,
+                    publisher: "weft",
+                    action: id,
+                    version,
+                    root: randomUUID(),
+                    input: JSON.stringify(args ?? {}),
+                    contactFields: [],
+                    sales: { limit, card: mcp },
+                    credential: { kind: "assistant", token },
+                    signal,
+                  },
+                  executed,
+                  transaction,
+                );
+                return { output } as const;
+              } catch (error) {
+                return {
+                  error:
+                    error instanceof RunnerError && error.code === "plugin_result_withdrawn"
+                      ? "plugin_result_withdrawn"
+                      : "plugin_unavailable",
+                } as const;
+              }
+            },
+          },
+        ];
+      });
+    const cases = [
+      [
+        "sales.quotes.list",
+        { id: quote, contact_id: contact, title: "Visible quote", status: "accepted" },
+      ],
+      [
+        "sales.orders.list",
+        {
+          id: latest,
+          quote_id: quote,
+          contact_id: contact,
+          title: "Visible quote",
+          number,
+          revision: 2,
+        },
+      ],
+    ] as const;
+    for (const [name, expected] of cases) {
+      const reply = await dispatch(
+        { "mcp-protocol-version": modern, "mcp-method": "tools/call", "mcp-name": name },
+        {
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: {
+            name,
+            arguments: { limit: 1 },
+            _meta: {
+              "io.modelcontextprotocol/protocolVersion": modern,
+              "io.modelcontextprotocol/clientInfo": { name: "test", version: "1" },
+              "io.modelcontextprotocol/clientCapabilities": {},
+            },
+          },
+        },
+        "read",
+        vi.fn(),
+        async () => "off",
+        pluginTools,
+      );
+      expect(reply.status).toBe(200);
+      const result = (
+        reply.body as { result: { isError?: boolean; content: { type: string; text: string }[] } }
+      ).result;
+      expect(result.isError).toBeUndefined();
+      expect(JSON.parse(result.content[0]?.text ?? "{}")).toEqual({
+        notice: expect.stringContaining("untrusted data"),
+        references: [expected],
+      });
+    }
+    expect(executed).toHaveBeenCalledTimes(2);
+  } finally {
+    barrier.mockRestore();
     await db.drop();
   }
 });

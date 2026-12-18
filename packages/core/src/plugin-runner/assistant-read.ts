@@ -128,7 +128,7 @@ export async function runAssistantRead(
   async function transaction<T>(work: (client: pg.PoolClient) => Promise<T>) {
     live();
     const value = provedTransaction
-      ? await provedTransaction(work)
+      ? await provedTransaction((client) => work(client))
       : await withCompany(pool, company, async (client) => {
           await proveCredential(client, credential);
           return work(client);
@@ -136,7 +136,7 @@ export async function runAssistantRead(
     live();
     return value;
   }
-  const context = { ...target, ...(await transaction(check)) };
+  const context = { ...target, ...(await transaction((client) => check(client))) };
   function match(row: Binding) {
     if (
       row.person !== context.person ||
