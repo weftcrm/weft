@@ -915,7 +915,7 @@ The SQL writer also refuses a discount that the line would inherit. In [`0062_as
 
 Without a ready plugin list, [`protocol.test.ts`](../packages/mcp/test/protocol.test.ts) offers the core read names and rejects `plugin.install`, `saluti.greeting.preview`, `sales.quotes.list` and `sales.orders.list`. Assistants stay disabled by default. S55 lists the two Vendite tools when the launcher and a verified release are present.
 
-[`runnerFingerprint`](../packages/core/src/plugin-runner/gate.ts) hashes `packages/core/src/plugin-runner`. When `assistant-read.ts` is in that tree, it also hashes `0065_plugin_assistant_read.sql`. When `mcp-tools.ts` is in that tree, it also hashes `0066_plugin_mcp_tools.sql`, the plugin Compose overlay, the launcher installer and unit, `install.sh`, the assistant grants, the MCP protocol and server, and the Vendite release. A sealed report from before that change is `barrier_report_stale`. The enrolled target report for commit `3489a284b6ef4b42922a050d0657dd7c62dd3810` passed.
+[`runnerFingerprint`](../packages/core/src/plugin-runner/gate.ts) hashes `packages/core/src/plugin-runner`. When `assistant-read.ts` is in that tree, it also hashes `0065_plugin_assistant_read.sql`. When `mcp-tools.ts` is in that tree, it also hashes `0066_plugin_mcp_tools.sql`, the plugin Compose overlay, the launcher installer, run script and unit, `install.sh`, the assistant grants, the MCP protocol and server, and the Vendite release. A sealed report from before that change is `barrier_report_stale`. The enrolled target report for commit `fbce0e0bef2315349f748aefdb6cc1349e334c7d` passed.
 
 ## S55 Vendite plugin reads over MCP
 

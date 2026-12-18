@@ -76,6 +76,7 @@ Each lesson comes from a gap that review or testing found. The fixes are on `mai
 ## MCP reads
 
 - **Count the request in the database and in the process.** [`0059_assistant_reads.sql`](../packages/core/migrations/0059_assistant_reads.sql) refuses a person over 240 hits a minute or a connection over 120 a minute or 2,000 an hour, and does not store that hit. [`server.ts`](../packages/mcp/src/server.ts) also refuses before the database when the process is already at 50 new `/mcp` requests a second or 32 in flight. Either check alone is not the limit.
+- **Do not pass a function with optional parameters directly as a transaction callback.** In [`database.ts`](../packages/mcp/src/database.ts), the MCP `Transaction` wrapper calls `work(client, person)`. Passing `check(client, record?, fields?)` directly to `provedTransaction` supplied the `person` UUID as `record`, causing `weft.assistant_plugin_read` to deny context before the runner started. [`runAssistantRead`](../packages/core/src/plugin-runner/assistant-read.ts) now wraps `provedTransaction` calls as `(client) => work(client)` and passes `(client) => check(client)` for the initial context check.
 
 ## MCP writes
 
