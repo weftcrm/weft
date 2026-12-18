@@ -402,15 +402,15 @@ it("runs Vendite plugin tools/call through the two-argument MCP transaction", as
       };
       const listed = await post("tools/list");
       expect(listed.result.tools?.map(({ name }) => name)).toEqual(
-        expect.arrayContaining(["sales.quotes.list", "sales.orders.list"]),
+        expect.arrayContaining(["sales_quotes_list", "sales_orders_list"]),
       );
       const cases = [
         [
-          "sales.quotes.list",
+          "sales_quotes_list",
           { id: quote, contact_id: contact, title: "Visible quote", status: "accepted" },
         ],
         [
-          "sales.orders.list",
+          "sales_orders_list",
           {
             id: latest,
             quote_id: quote,

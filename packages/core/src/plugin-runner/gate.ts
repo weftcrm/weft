@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createHash, verify } from "node:crypto";
 import { constants } from "node:fs";
-import { open, readdir, readFile } from "node:fs/promises";
+import { lstat, open, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { RunnerError } from "./errors.ts";
 import { type Limits, limitsFor } from "./limits.ts";
@@ -56,6 +56,13 @@ export async function runnerFingerprint(root: string): Promise<string> {
         await add("deploy/test-server/weft-plugin-launcher.service");
         await add("deploy/test-server/install.sh");
         await add("packages/core/src/grants.ts");
+        // Trees before the MCP name rule have no mcp-name.ts.
+        const names = "packages/core/src/tools/mcp-name.ts";
+        const present = await lstat(join(root, names)).then(
+          () => true,
+          (error) => (error.code === "ENOENT" ? false : Promise.reject(error)),
+        );
+        if (present) await add(names);
         await add("packages/mcp/src/protocol.ts");
         await add("packages/mcp/src/server.ts");
         await add("plugins/vendite/release");

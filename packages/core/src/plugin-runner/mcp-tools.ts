@@ -7,6 +7,7 @@ import { readMcpValue } from "@weft/plugin-manifest";
 import type pg from "pg";
 import { copyOfficialPlugin, officialPlugin } from "../plugin-integrity/index.ts";
 import { repositoryRoot } from "../repository-root.ts";
+import { mcpToolName, mcpToolNames } from "../tools/mcp-name.ts";
 import { type AssistantTransaction, runAssistantRead } from "./assistant-read.ts";
 import { MCP_LAUNCHER_SOCKET } from "./launcher-protocol.ts";
 import { RunnerError } from "./protocol.ts";
@@ -15,7 +16,10 @@ import { startTargetSupervisor, targetLauncherReady } from "./supervisor.ts";
 const plugin = "com.weft.vendite";
 const publisher = "weft";
 const names = new Set(["sales.quotes.list", "sales.orders.list"]);
-export const isPluginMcpTool = (name: string) => names.has(name);
+export const PLUGIN_MCP_TOOL_KEYS: readonly string[] = [...names];
+// Clients see `sales_quotes_list`. The manifest action keeps its dotted ID.
+const exposed = mcpToolNames(names);
+export const isPluginMcpTool = (name: string) => exposed.has(name);
 
 export function pluginMcpTools(
   pool: pg.Pool,
@@ -66,7 +70,7 @@ export function pluginMcpTools(
       return [
         {
           tool: {
-            name: id,
+            name: mcpToolName(id),
             description: `${mcp.description} Results can contain untrusted CRM data.`,
             inputSchema: mcp.inputSchema,
             annotations: { readOnlyHint: true, openWorldHint: false },
