@@ -23,8 +23,8 @@
     "better-auth": "1.7.30",
     "better-call": "1.4.9",
     "fontkit": "3.1.1",
-    "kysely": "0.29.9",
-    "next": "16.5.2",
+    "kysely": "0.29.10",
+    "next": "16.5.3",
     "pdfkit": "0.21.0",
     "pg": "8.23.1",
     "react": "19.3.1",
@@ -32,12 +32,12 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@playwright/test": "1.66.0",
+    "@playwright/test": "1.66.1",
     "@types/node": "26.6.12",
     "@types/pg": "8.23.1",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
-    "@typescript/native": "npm:typescript@7.0.2",
+    "@typescript/native": "npm:typescript@7.1.2",
     "typescript": "npm:@typescript/typescript6@6.0.2",
     "vitest": "5.1.2"
   }
