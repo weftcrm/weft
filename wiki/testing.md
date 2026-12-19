@@ -12,7 +12,7 @@ pnpm typecheck
 pnpm test            # unit tests, after the test-script guard
 ```
 
-The test-script guard ([`scripts/check-test-scripts.mjs`](../scripts/check-test-scripts.mjs)) and the [`tooling/test-guards`](../tooling/test-guards/README.md) suite spawn `pnpm` from `PATH` with `--ignore-pnpmfile` and require pnpm 12.x (`packageManager` in [`package.json`](../package.json) is `pnpm@12.29.0`). A global pnpm 10.x on `PATH` fails on `--ignore-pnpmfile`. To use the pinned version, enable Corepack (`corepack enable` and `corepack prepare pnpm@12.29.0 --activate`, or run commands through `corepack pnpm ...`), or place pnpm 12.x ahead of pnpm 10.x in `PATH`.
+The test-script guard ([`scripts/check-test-scripts.mjs`](../scripts/check-test-scripts.mjs)) and the [`tooling/test-guards`](../tooling/test-guards/README.md) suite spawn `pnpm` from `PATH` with `--ignore-pnpmfile` and require pnpm 12.x (`packageManager` in [`package.json`](../package.json) is `pnpm@12.30.1`). A global pnpm 10.x on `PATH` fails on `--ignore-pnpmfile`. To use the pinned version, enable Corepack (`corepack enable` and `corepack prepare pnpm@12.30.1 --activate`, or run commands through `corepack pnpm ...`), or place pnpm 12.x ahead of pnpm 10.x in `PATH`.
 
 ## Database tests
 
