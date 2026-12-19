@@ -10,7 +10,7 @@
     "test": "node ../../scripts/run-tests.mjs --class unit --require \"test/protocol.test.ts::offers exactly the core read catalogue at both levels\" --require \"test/protocol.test.ts::exposes a ready plugin list at both credential levels and keeps writes outside its handler\""
   },
   "dependencies": {
-    "@modelcontextprotocol/server": "2.5.0",
+    "@modelcontextprotocol/server": "2.6.0",
     "@weft/core": "workspace:*",
     "pg": "8.23.1",
     "pg-protocol": "1.16.1"
@@ -18,7 +18,7 @@
   "devDependencies": {
     "@types/node": "26.6.12",
     "@types/pg": "8.23.1",
-    "typescript": "7.0.2",
+    "typescript": "7.1.2",
     "vitest": "5.1.2"
   }
 }

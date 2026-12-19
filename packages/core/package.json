@@ -43,7 +43,7 @@
     "@types/pg": "8.23.1",
     "@types/web-push": "3.6.4",
     "@weft/plugin-saluti": "workspace:*",
-    "typescript": "7.0.2",
+    "typescript": "7.1.2",
     "vitest": "5.1.2"
   }
 }
