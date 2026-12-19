@@ -207,9 +207,9 @@ The runtime pool checks every new connection. It refuses an unexpected or switch
 
 ## TypeScript 6.0.3 in the MIT plugin packages
 
-**2026-12-13.** `@weft/plugin-manifest`, `@weft/plugin-sdk` and `@weft/plugin-ui` pin `typescript` at 6.0.3. That pin stays on the 6.x line on purpose, and 6.0.3 is the newest 6.x release. The root workspace and `@weft/core` declare TypeScript 7.0.2. The web app and the licence check install TypeScript 7.0.2 as `@typescript/native`, and install `@typescript/typescript6` 6.0.2 under the package name `typescript`.
+**2026-12-13.** `@weft/plugin-manifest`, `@weft/plugin-sdk` and `@weft/plugin-ui` pin `typescript` at 6.0.3. That pin stays on the 6.x line on purpose, and 6.0.3 is the newest 6.x release. The root workspace, `@weft/core`, `@weft/mcp`, `@weft/theme` and `@weft/test-guards` declare TypeScript 7.1.2. The web app and the licence check install TypeScript 7.1.2 as `@typescript/native`, and install `@typescript/typescript6` 6.0.2 under the package name `typescript`.
 
-**Reason:** the MIT plugin packages stay on the 6.x line. 6.0.3 is the newest release of that line. The core declares TypeScript 7.0.2.
+**Reason:** the MIT plugin packages stay on the 6.x line. 6.0.3 is the newest release of that line. The core declares TypeScript 7.1.2.
 
 ## Only the trusted edge is answered, and anonymous visitors get the public pages only
 
