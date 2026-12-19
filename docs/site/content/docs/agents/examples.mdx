@@ -9,27 +9,27 @@ These calls show the arguments. They are not a result from ChatGPT, Grok or Clau
 
 ## List visible quotes
 
-Call this only when `tools/list` includes `sales.quotes.list`.
+Call this only when `tools/list` includes `sales_quotes_list`.
 
 ```json
 {
   "jsonrpc": "2.0",
   "id": 1,
   "method": "tools/call",
-  "params": { "name": "sales.quotes.list", "arguments": { "limit": 16 } }
+  "params": { "name": "sales_quotes_list", "arguments": { "limit": 16 } }
 }
 ```
 
-`sales.orders.list` uses the same `limit`. Neither name reads one quote or one order by id. `quote.get`, `quote.list` and `order.get` stay unknown.
+`sales_orders_list` uses the same `limit`. Neither name reads one quote or one order by id. `quote_get`, `quote_list` and `order_get` stay unknown.
 
 ## Ordinary write
 
-`contact.note_add` runs immediately when the token can edit and the person can update notes on that contact. If the outcome is unknown, check History before sending the call again.
+`contact_note_add` runs immediately when the token can edit and the person can update notes on that contact. If the outcome is unknown, check History before sending the call again.
 
 ## Confirmation
 
-`contact.merge` with `request_key` set to `merge-01` returns a review link. Open the link in Weft. Poll `confirmation.result` with the returned confirmation ID on the same connection. A second call with the same key and the same arguments retries that request. It does not approve it.
+`contact_merge` with `request_key` set to `merge-01` returns a review link. Open the link in Weft. Poll `confirmation_result` with the returned confirmation ID on the same connection. A second call with the same key and the same arguments retries that request. It does not approve it.
 
 ## Print handoff
 
-`quote.print_page` returns the quote page. Open that URL in a browser. Signed out, Weft asks for sign-in and returns to the quote. The GET does not create a print. Choose Print on the page. That POST stores the PDF. `quote.prints` then lists it, without the PDF bytes.
+`quote_print_page` returns the quote page. Open that URL in a browser. Signed out, Weft asks for sign-in and returns to the quote. The GET does not create a print. Choose Print on the page. That POST stores the PDF. `quote_prints` then lists it, without the PDF bytes.

@@ -53,7 +53,7 @@ import { endpoint } from "../src/server.ts";
 
 const issuer = "https://crm.example.test";
 const edge = randomBytes(32).toString("hex");
-const bulk = "contact.status_bulk";
+const bulk = "contact_status_bulk";
 const legacy = "2025-11-25";
 const fallback = "2025-06-18";
 let db: Awaited<ReturnType<typeof createTestDatabase>>;
@@ -145,7 +145,7 @@ async function approve(confirmation: string) {
       .state,
   ).toBe("approved");
   await executeConfirmation(...web(), confirmation);
-  const answer = await call("confirmation.result", { confirmation });
+  const answer = await call("confirmation_result", { confirmation });
   expect(answer.data).toMatchObject({ status: "done", confirmation });
   return answer.data;
 }
@@ -210,7 +210,7 @@ it("deduplicates across protocol retries and treats accept as a poll until a web
   ).toBeTruthy();
   const other = await fixtureCredential(admin, f.company, f.web.id);
   expect(
-    (await call("confirmation.result", { confirmation }, modern, {}, other.token)).data.error,
+    (await call("confirmation_result", { confirmation }, modern, {}, other.token)).data.error,
   ).toBe("denied");
   expect((await call(bulk, args, modern, accept, other.token)).data.error).toBe("denied");
   expect((await admin.query("select id from weft.assistant_confirmations")).rowCount).toBe(1);
@@ -241,7 +241,7 @@ it("deduplicates across protocol retries and treats accept as a poll until a web
       actor_name: f.web.id,
     }),
   );
-  const history = (await call("history.list", { kind: "contact", record: f.contact })).data.rows;
+  const history = (await call("history_list", { kind: "contact", record: f.contact })).data.rows;
   const decision = (
     await admin.query(
       "select to_jsonb(decided_at) as stamp from weft.assistant_confirmations where id=$1",
@@ -260,7 +260,7 @@ it("deduplicates across protocol retries and treats accept as a poll until a web
   ).not.toHaveProperty("confirmedAt");
   const fact = done.outcome.facts[1][0];
   expect(
-    (await call("history.undo", { kind: "contact", record: f.contact, fact })).data.error,
+    (await call("history_undo", { kind: "contact", record: f.contact, fact })).data.error,
   ).toBeTruthy();
 });
 
@@ -323,8 +323,8 @@ it("executes named team changes and merge reversals only through the deciding se
   );
   const role = (await readRoles(...web())).find((r) => r.readyKey === "sales")?.id;
   for (const [name, selection] of [
-    ["person.roles_set", { roles: [role] }],
-    ["person.sites_set", { sites: [f.siteId] }],
+    ["person_roles_set", { roles: [role] }],
+    ["person_sites_set", { sites: [f.siteId] }],
   ] as const) {
     expect((await call(name, { person: f.web.id, ...selection })).data.error).toBe(
       "self_change_web_only",
@@ -350,7 +350,7 @@ it("executes named team changes and merge reversals only through the deciding se
   await selectRegime(...web(), "it");
   const deal = await createDeal(...web(), contacts.absorbed, "Linked");
   await createQuote(...web(), contacts.absorbed, "Draft", deal);
-  const stale = (await call("contact.merge", contacts, fallback)).data;
+  const stale = (await call("contact_merge", contacts, fallback)).data;
   expect(await reviewConfirmation(...web(), stale.confirmation)).toMatchObject({
     view: { moved: { deal: 1, quote: 1 } },
   });
@@ -359,7 +359,7 @@ it("executes named team changes and merge reversals only through the deciding se
   await f.admin.query(
     "delete from weft.role_grants where operation='read' and resource in ('deal','quote')",
   );
-  for (const name of ["contact.merge", "contact.unmerge"]) {
+  for (const name of ["contact_merge", "contact_unmerge"]) {
     const { confirmation } = (await call(name, { ...contacts, request_key: "second" }, fallback))
       .data;
     const preview = await reviewConfirmation(...web(), confirmation);
@@ -372,7 +372,7 @@ it("executes named team changes and merge reversals only through the deciding se
 
 it("attributes every ordinary contact edit and only undoes eligible changes", async () => {
   const { contact, admin, siteId, connection } = f;
-  const { contact: related } = await plain("contact.create", {
+  const { contact: related } = await plain("contact_create", {
     name: "Sample",
     site: siteId,
     kind: "person",
@@ -381,9 +381,9 @@ it("attributes every ordinary contact edit and only undoes eligible changes", as
   const channel = (
     await admin.query("select id from weft.contact_channels where contact_id=$1", [related])
   ).rows[0].id;
-  await plain("contact.phone_change", { contact: related, channel, phone: "+12025550124" });
-  await plain("contact.note_add", { contact, text: "Review next week" });
-  await plain("contact.activity_add", {
+  await plain("contact_phone_change", { contact: related, channel, phone: "+12025550124" });
+  await plain("contact_note_add", { contact, text: "Review next week" });
+  await plain("contact_activity_add", {
     contact,
     kind: "task",
     title: "Review",
@@ -393,11 +393,11 @@ it("attributes every ordinary contact edit and only undoes eligible changes", as
   const task = (await admin.query("select id from weft.activities where contact_id=$1", [contact]))
     .rows[0].id;
   expect(
-    (await call("contact.task_change", { contact, task, revision: task, operation: "delete" })).data
+    (await call("contact_task_change", { contact, task, revision: task, operation: "delete" })).data
       .error,
   ).toBeTruthy();
-  await plain("contact.task_change", { contact, task, revision: task, operation: "complete" });
-  await plain("contact.relation_set", { contact, related, type: "family" });
+  await plain("contact_task_change", { contact, task, revision: task, operation: "complete" });
+  await plain("contact_relation_set", { contact, related, type: "family" });
   for (const access of ["team", "owner"] as const) {
     await publishContactFields(
       ...web(),
@@ -415,7 +415,7 @@ it("attributes every ordinary contact edit and only undoes eligible changes", as
     const field = (await readContactCustomFields(...web(), contact))?.fields.find(
       (x) => x.access === access,
     )?.id;
-    const name = access === "team" ? "contact.custom_set" : "contact.private_custom_set";
+    const name = access === "team" ? "contact_custom_set" : "contact_private_custom_set";
     await plain(name, { contact, field, value: JSON.stringify("Sample") });
     expect((await call(name, { contact, field, value: null })).data.error).toBeTruthy();
   }
@@ -438,21 +438,21 @@ it("attributes every ordinary contact edit and only undoes eligible changes", as
       root,
     );
     await removeContactFile(...web(), contact, file);
-    await plain("contact.file_restore", { contact, file });
+    await plain("contact_file_restore", { contact, file });
   } finally {
     await rm(root, { force: true, recursive: true });
   }
-  await plain("contact.status_set", { contact, status });
+  await plain("contact_status_set", { contact, status });
   const last = await admin.query(
     "select id from weft.audit_facts where action_id='core.contact.status_changed' and target_id=$1",
     [contact],
   );
-  await plain("history.undo", { kind: "contact", record: contact, fact: last.rows[0].id });
+  await plain("history_undo", { kind: "contact", record: contact, fact: last.rows[0].id });
   expect(
     (await admin.query("select status_id from weft.contacts where id=$1", [contact])).rows[0]
       .status_id,
   ).not.toBe(status);
-  await plain("contact.mark_customer", { contact });
+  await plain("contact_mark_customer", { contact });
   const facts = await admin.query(
     "select credential,via,actor_name,confirmation from weft.audit_facts where connection=$1 and outcome='succeeded'",
     [connection],
@@ -473,22 +473,22 @@ it("shares sliding write limits across connections and never admits a read token
   const read = await fixtureCredential(admin, company, web.id, "read");
   const personal = await fixtureCredential(admin, company, web.id, "read", "key");
   expect(
-    (await call("history.list", { kind: "contact", record: contact }, modern, {}, personal.token))
+    (await call("history_list", { kind: "contact", record: contact }, modern, {}, personal.token))
       .data.rows,
   ).toBeInstanceOf(Array);
   expect(
-    (await call("contact.status_set", { contact, status }, modern, {}, personal.token)).http,
+    (await call("contact_status_set", { contact, status }, modern, {}, personal.token)).http,
   ).toBe(403);
   await admin.query("update weft.assistant_connections set expires_at=now() where id=$1", [
     personal.connection,
   ]);
   expect(
-    (await call("history.list", { kind: "contact", record: contact }, modern, {}, personal.token))
+    (await call("history_list", { kind: "contact", record: contact }, modern, {}, personal.token))
       .http,
   ).toBe(401);
   const set = { contact, status };
   const note = { contact, text: "Sample" };
-  expect((await call("contact.status_set", set, modern, {}, read.token)).http).toBe(403);
+  expect((await call("contact_status_set", set, modern, {}, read.token)).http).toBe(403);
   expect((await call(bulk, { contacts: [contact], status }, legacy, {}, read.token)).http).toBe(
     403,
   );
@@ -500,27 +500,27 @@ it("shares sliding write limits across connections and never admits a read token
   for (let i = 0; i < 10; i++) {
     const token = i % 2 === 0 ? f.token : second.token;
     for (const [name, args] of [
-      ["contact.status_set", i === 9 ? { contact: lastContact, status } : set],
-      ["contact.note_add", note],
+      ["contact_status_set", i === 9 ? { contact: lastContact, status } : set],
+      ["contact_note_add", note],
     ] as const)
       expect((await call(name, args, modern, {}, token)).data.status).toBe("done");
   }
-  expect((await call("contact.status_set", set)).data.error).toBe("use_bulk_tool");
-  expect(await call("contact.note_add", note)).toMatchObject({
+  expect((await call("contact_status_set", set)).data.error).toBe("use_bulk_tool");
+  expect(await call("contact_note_add", note)).toMatchObject({
     http: 429,
     error: { message: "slow_down" },
   });
-  expect((await call("contact.mark_customer", { contact })).data.error).toBe("use_bulk_tool");
+  expect((await call("contact_mark_customer", { contact })).data.error).toBe("use_bulk_tool");
   const fact = (
     await admin.query(
       "select id from weft.audit_facts where action_id='core.contact.status_changed' order by occurred_at desc limit 1",
     )
   ).rows[0].id;
   expect(
-    (await call("history.undo", { kind: "contact", record: lastContact, fact })).data.error,
+    (await call("history_undo", { kind: "contact", record: lastContact, fact })).data.error,
   ).toBe("use_bulk_tool");
   for (let i = 0; i < 10; i++)
-    await plain("contact.activity_add", {
+    await plain("contact_activity_add", {
       contact,
       kind: "task",
       title: "Task",
@@ -528,17 +528,17 @@ it("shares sliding write limits across connections and never admits a read token
       assignee: web.id,
     });
   expect(
-    await call("contact.create", { name: "Extra", kind: "person", site: f.siteId }),
+    await call("contact_create", { name: "Extra", kind: "person", site: f.siteId }),
   ).toMatchObject({ http: 429, error: { message: "slow_down" } });
   await admin.query(
     "update weft.assistant_person_rates set writes=(select jsonb_agg(jsonb_build_array(now()-interval '2 minutes',v->>1)) from jsonb_array_elements(writes) v)",
   );
-  expect((await call("contact.status_set", set)).data.error).toBe("use_bulk_tool");
-  await plain("contact.create", { name: "Next", kind: "person", site: f.siteId });
+  expect((await call("contact_status_set", set)).data.error).toBe("use_bulk_tool");
+  await plain("contact_create", { name: "Next", kind: "person", site: f.siteId });
   await admin.query(
     "update weft.assistant_person_rates set writes=(select jsonb_agg(jsonb_build_array(now()-interval '11 minutes',v->>1)) from jsonb_array_elements(writes) v)",
   );
-  await plain("contact.status_set", set);
+  await plain("contact_status_set", set);
 });
 
 async function enableSales() {
@@ -558,23 +558,23 @@ it("reads the catalogue and drafts without discounts under the connected person"
   const { token } = await fixtureCredential(f.admin, f.company, f.web.id, "read", "key");
   const read = async (name: string, args: object = {}) =>
     (await call(name, args, modern, {}, token)).data;
-  expect((await read("catalog.products")).rows).toEqual([{ id: product, name: "Chair" }]);
-  expect((await read("catalog.variants")).rows).toMatchObject([
+  expect((await read("catalog_products")).rows).toEqual([{ id: product, name: "Chair" }]);
+  expect((await read("catalog_variants")).rows).toMatchObject([
     { id: variant, product_id: product },
   ]);
-  expect((await read("catalog.price_lists")).rows).toMatchObject([
+  expect((await read("catalog_price_lists")).rows).toMatchObject([
     { id: list, vat_included: true },
   ]);
-  const prices = await read("catalog.prices");
+  const prices = await read("catalog_prices");
   expect(prices.rows).toMatchObject([
     { price_list_id: list, variant_id: variant, amount_minor: "12200" },
   ]);
-  expect((await read("catalog.regimes")).rows).toContainEqual(
+  expect((await read("catalog_regimes")).rows).toContainEqual(
     expect.objectContaining({ regime_id: "it", selected: true }),
   );
   expect(
     (
-      await read("catalog.tax_line", {
+      await read("catalog_tax_line", {
         amountMinor: 12200,
         vatIncluded: true,
         category: "standard",
@@ -582,9 +582,9 @@ it("reads the catalogue and drafts without discounts under the connected person"
     ).rows,
   ).toEqual([{ code: "ready", net_minor: "10000", vat_minor: "2200", gross_minor: "12200" }]);
   const draft = { contact: f.contact, title: "Draft" };
-  const { deal } = await plain("deal.create", draft);
-  expect((await read("deal.list", { contact: f.contact })).rows).toMatchObject([{ id: deal }]);
-  const { quote } = await plain("quote.create", { ...draft, deal });
+  const { deal } = await plain("deal_create", draft);
+  expect((await read("deal_list", { contact: f.contact })).rows).toMatchObject([{ id: deal }]);
+  const { quote } = await plain("quote_create", { ...draft, deal });
   const priced = {
     quote,
     kind: "vendite.product",
@@ -594,19 +594,19 @@ it("reads the catalogue and drafts without discounts under the connected person"
     category: "standard",
   };
   for (const discount of [{ discountBps: 100 }, { discount: 1 }, { discount_bps: 0 }]) {
-    expect((await call("quote.create", { ...draft, ...discount })).data.error).toMatch(
+    expect((await call("quote_create", { ...draft, ...discount })).data.error).toMatch(
       /Invalid arguments/,
     );
-    expect((await call("quote.line_add", { ...priced, ...discount })).data.error).toMatch(
+    expect((await call("quote_line_add", { ...priced, ...discount })).data.error).toMatch(
       /Invalid arguments/,
     );
   }
   for (const quantity of [0, 1.5, 10000, "1"])
-    expect((await call("quote.line_add", { ...priced, quantity })).data.error).toMatch(
+    expect((await call("quote_line_add", { ...priced, quantity })).data.error).toMatch(
       /Invalid arguments/,
     );
-  const { line } = await plain("quote.line_add", priced);
-  await plain("quote.line_add", { quote, kind: "vendite.note", body: "Delivery", quantity: 1 });
+  const { line } = await plain("quote_line_add", priced);
+  await plain("quote_line_add", { quote, kind: "vendite.note", body: "Delivery", quantity: 1 });
   expect((await f.admin.query("select id,deal_id,discount_bps from weft.quotes")).rows).toEqual([
     { id: quote, deal_id: deal, discount_bps: 0 },
   ]);
@@ -618,7 +618,7 @@ it("reads the catalogue and drafts without discounts under the connected person"
     ).rows,
   ).toEqual([{ id: line, discount_bps: 0, gross_minor: "24400" }]);
   const discounted = await createQuote(...web(), f.contact, "Web", null, 1000);
-  expect((await call("quote.line_add", { ...priced, quote: discounted })).data.error).toBe(
+  expect((await call("quote_line_add", { ...priced, quote: discounted })).data.error).toBe(
     "discount_web_only",
   );
   expect(
@@ -633,14 +633,14 @@ it("reads the catalogue and drafts without discounts under the connected person"
     ).rows,
   ).toEqual([{ gross_minor: "21960" }]);
 
-  expect((await read("quote.print_page", { quote })).url).toBe(
+  expect((await read("quote_print_page", { quote })).url).toBe(
     `${issuer}/vendite/quotes/${quote}#prints`,
   );
-  expect((await read("quote.prints", { quote })).rows).toEqual([]);
+  expect((await read("quote_prints", { quote })).rows).toEqual([]);
   const root = await mkdtemp(join(tmpdir(), "print-"));
   try {
     const print = await printQuote(...web(), quote, "en", root);
-    expect((await read("quote.prints", { quote })).rows).toEqual([
+    expect((await read("quote_prints", { quote })).rows).toEqual([
       {
         id: print.id,
         language: "en",
@@ -652,9 +652,9 @@ it("reads the catalogue and drafts without discounts under the connected person"
     await f.admin.query(
       "delete from weft.role_grants where operation='read' and resource in ('quote','catalog')",
     );
-    expect((await read("quote.print_page", { quote })).url).toBeUndefined();
-    expect((await read("quote.prints", { quote })).rows).toEqual([]);
-    expect((await read("catalog.prices")).rows).toEqual([]);
+    expect((await read("quote_print_page", { quote })).url).toBeUndefined();
+    expect((await read("quote_prints", { quote })).rows).toEqual([]);
+    expect((await read("catalog_prices")).rows).toEqual([]);
   } finally {
     await rm(root, { force: true, recursive: true });
   }
@@ -663,37 +663,37 @@ it("reads the catalogue and drafts without discounts under the connected person"
 it("lists and calls Sales only while Vendite is enabled and gates writes on the barrier", async () => {
   const read = await fixtureCredential(f.admin, f.company, f.web.id, "read");
   const reads = [
-    "catalog.products",
-    "catalog.variants",
-    "catalog.price_lists",
-    "catalog.prices",
-    "catalog.regimes",
-    "catalog.tax_line",
-    "deal.stages",
-    "deal.list",
-    "quote.print_page",
-    "quote.prints",
+    "catalog_products",
+    "catalog_variants",
+    "catalog_price_lists",
+    "catalog_prices",
+    "catalog_regimes",
+    "catalog_tax_line",
+    "deal_stages",
+    "deal_list",
+    "quote_print_page",
+    "quote_prints",
   ];
   const writes = [
-    "deal.create",
-    "deal.move",
-    "quote.create",
-    "quote.line_add",
-    "quote.cancel",
-    "quote.line_remove",
-    "catalog.price_set",
-    "catalog.numbering_set",
-    "catalog.regime_select",
-    "catalog.quote_rule_set",
-    "order.create",
-    "order.revise",
+    "deal_create",
+    "deal_move",
+    "quote_create",
+    "quote_line_add",
+    "quote_cancel",
+    "quote_line_remove",
+    "catalog_price_set",
+    "catalog_numbering_set",
+    "catalog_regime_select",
+    "catalog_quote_rule_set",
+    "order_create",
+    "order_revise",
   ];
   const all = [...reads, ...writes];
   async function listed(token: string, expected: string[]) {
     const { result } = await call(null, {}, modern, {}, token);
     expect(result?.cacheScope).toBe("private");
     const names = result?.tools?.map((t) => t.name);
-    expect(names).toContain("site.list");
+    expect(names).toContain("site_list");
     expect(names?.filter((name) => all.includes(name)).sort()).toEqual([...expected].sort());
   }
   async function unknown(names: string[], token: string) {
@@ -709,7 +709,7 @@ it("lists and calls Sales only while Vendite is enabled and gates writes on the 
     await unknown(writes, read.token);
   }
   await off();
-  await unknown(["catalog.products", "deal.create"], f.token);
+  await unknown(["catalog_products", "deal_create"], f.token);
   const barrier = await enableSales();
   const now = performance.now();
   const clock = vi.spyOn(performance, "now").mockReturnValue(now);
@@ -717,25 +717,25 @@ it("lists and calls Sales only while Vendite is enabled and gates writes on the 
   await listed(read.token, reads);
   for (const name of writes) expect((await call(name, {}, modern, {}, read.token)).http).toBe(403);
   const args = { contact: f.contact, title: "Test" };
-  const { deal } = await plain("deal.create", args);
-  const { quote } = await plain("quote.create", args);
+  const { deal } = await plain("deal_create", args);
+  const { quote } = await plain("quote_create", args);
   barrier.mockClear();
   await listed(f.token, all);
   await listed(f.token, all);
   expect(barrier).toHaveBeenCalledTimes(0);
   barrier.mockResolvedValue("barrier_report_stale");
-  await unknown(["order.create"], f.token);
+  await unknown(["order_create"], f.token);
   clock.mockReturnValue(now + 4000);
   await listed(f.token, reads);
   await unknown(writes, f.token);
-  expect((await call("deal.list", {})).data.rows).toMatchObject([{ id: deal }]);
-  expect((await call("quote.print_page", { quote })).data.url).toBe(
+  expect((await call("deal_list", {})).data.rows).toMatchObject([{ id: deal }]);
+  expect((await call("quote_print_page", { quote })).data.url).toBe(
     `${issuer}/vendite/quotes/${quote}#prints`,
   );
   barrier.mockResolvedValue("barrier_ready");
   clock.mockReturnValue(now + 8000);
   await listed(f.token, all);
-  const pending = await invitation("quote.cancel", { quote });
+  const pending = await invitation("quote_cancel", { quote });
   expect((await reviewConfirmation(...web(), pending)).state).toBe("pending");
   expect((await venditeUserDisable(...web())).answer).toBe("disabled");
   expect((await reviewConfirmation(...web(), pending)).state).toBe("changed");
@@ -880,13 +880,13 @@ it.each(["before_tax", "after_tax"])(
     await enableSales();
     await changeQuoteRule(...web(), rule);
     const { quote, line } = await signedOrderSource(1000);
-    await approve(await invitation("order.create", { quote }));
+    await approve(await invitation("order_create", { quote }));
     const order = await readOrder(...web(), quote);
     if (!order) throw new Error("Missing order");
     expect(order.document?.totals?.payableMinor).toBe(10800n);
     const previous = order.id;
     const change = { ...line, discountBps: 0 };
-    expect((await call("order.revise", { quote, previous, ...line })).data.error).toBe(
+    expect((await call("order_revise", { quote, previous, ...line })).data.error).toBe(
       "discount_web_only",
     );
     const denied = { code: "42501", message: "assistant_excluded", detail: "discount_web_only" };
@@ -912,7 +912,7 @@ it.each(["before_tax", "after_tax"])(
     // Bind a real approved note. Substituting a priced addition must hit
     // the discount guard before the generic argument mismatch.
     const note = { quote, previous, kind: "vendite.note", body: "Terms", quantity: 1 };
-    const confirmation = await invitation("order.revise", note);
+    const confirmation = await invitation("order_revise", note);
     const page = await reviewConfirmation(...web(), confirmation);
     if (page.state !== "pending" || !page.nonce) throw new Error("Missing review");
     expect(
@@ -950,13 +950,13 @@ it.each(["before_tax", "after_tax"])(
     expect(
       (await admin.query("select id from weft.order_revisions where quote_id=$1", [quote])).rows,
     ).toEqual([{ id: previous }]);
-    await approve(await invitation("order.revise", { ...note, request_key: randomUUID() }));
+    await approve(await invitation("order_revise", { ...note, request_key: randomUUID() }));
     const next = await readOrder(...web(), quote);
     if (!next) throw new Error("Missing revision");
     expect(next.document?.lines[0]).toEqual(order.document?.lines[0]);
     expect(next.document?.totals?.payableMinor).toBe(10800n);
     await approve(
-      await invitation("order.revise", {
+      await invitation("order_revise", {
         quote,
         previous: next.id,
         remove: next.document?.lines.at(-1)?.id,
@@ -970,13 +970,13 @@ it.each(["before_tax", "after_tax"])(
   },
 );
 
-it.each(["order.create", "order.revise"])(
+it.each(["order_create", "order_revise"])(
   "rechecks %s at the tap and before execution",
   async (name) => {
     await enableSales();
     const { quote, deal, line } = await signedOrderSource();
-    const revise = name === "order.revise";
-    if (revise) await approve(await invitation("order.create", { quote }));
+    const revise = name === "order_revise";
+    if (revise) await approve(await invitation("order_create", { quote }));
     const initial = await readOrder(...web(), quote);
     async function stale(change: () => Promise<unknown>, afterTap = false) {
       const id = await invitation(name, {
@@ -1036,16 +1036,16 @@ it("moves deals alone and inside an approved order with the real nested customer
   const firstBuyer = await contact("Initial buyer");
   const standalone = await createDeal(...web(), firstBuyer, "Standalone");
   const stage = (await listDealStages(...web())).find((s) => s.type === "won")?.id;
-  await plain("deal.move", { deal: standalone, stage });
-  const { contact: buyer } = await plain("contact.create", {
+  await plain("deal_move", { deal: standalone, stage });
+  const { contact: buyer } = await plain("contact_create", {
     name: "Order buyer",
     site: f.siteId,
     kind: "person",
     source: "website",
   });
-  const { deal } = await plain("deal.create", { contact: buyer, title: "Linked" });
-  const { quote } = await plain("quote.create", { contact: buyer, title: "Order", deal });
-  await plain("quote.line_add", {
+  const { deal } = await plain("deal_create", { contact: buyer, title: "Linked" });
+  const { quote } = await plain("quote_create", { contact: buyer, title: "Order", deal });
+  await plain("quote_line_add", {
     quote,
     kind: "vendite.product",
     priceId,
@@ -1062,14 +1062,14 @@ it("moves deals alone and inside an approved order with the real nested customer
     body: "Table",
     discountBps: 1000,
   });
-  expect((await call("quote.print_page", { quote })).data.url).toBe(
+  expect((await call("quote_print_page", { quote })).data.url).toBe(
     issuer + "/vendite/quotes/" + quote + "#prints",
   );
   const root = await mkdtemp(join(tmpdir(), "order-"));
   try {
     // Printing and signed acceptance remain the person's web actions.
     await printQuote(...web(), quote, "en", root);
-    expect((await call("quote.prints", { quote })).data.rows).toHaveLength(1);
+    expect((await call("quote_prints", { quote })).data.rows).toHaveLength(1);
     await acceptQuote(
       f.runtime,
       ...web(),
@@ -1079,11 +1079,11 @@ it("moves deals alone and inside an approved order with the real nested customer
       root,
       null,
     );
-    const { confirmation } = (await call("order.create", { quote }, fallback)).data;
+    const { confirmation } = (await call("order_create", { quote }, fallback)).data;
     await approve(confirmation);
     const order = await readOrder(...web(), quote);
     expect(order?.document?.totals?.payableMinor).toBe(33000n);
-    expect((await call("deal.list", { contact: buyer })).data.rows).toMatchObject([
+    expect((await call("deal_list", { contact: buyer })).data.rows).toMatchObject([
       { id: deal, stage_id: stage },
     ]);
     expect(
@@ -1148,8 +1148,8 @@ it("moves deals alone and inside an approved order with the real nested customer
       category: "standard",
     };
     for (const extra of [{ discountBps: 100 }, { remove: priceId }, { change: { discountBps: 1 } }])
-      expect((await call("order.revise", { ...addition, ...extra })).data.error).toBeTruthy();
-    const add = await invitation("order.revise", addition);
+      expect((await call("order_revise", { ...addition, ...extra })).data.error).toBeTruthy();
+    const add = await invitation("order_revise", addition);
     expect(await reviewConfirmation(...web(), add)).toMatchObject({
       view: { proposed: { totals: { payableMinor: 45000n } } },
     });
@@ -1157,13 +1157,13 @@ it("moves deals alone and inside an approved order with the real nested customer
     const next = await readOrder(...web(), quote);
     expect(next?.document?.totals?.payableMinor).toBe(45000n);
     const remove = next?.document?.lines.at(-1)?.id;
-    await approve(await invitation("order.revise", { quote, previous: next?.id, remove }));
+    await approve(await invitation("order_revise", { quote, previous: next?.id, remove }));
     expect(await readOrder(...web(), quote)).toMatchObject({
       revision: 3,
       document: order?.document,
     });
     expect(
-      (await call("order.revise", { ...addition, request_key: "old" }, fallback)).data.error,
+      (await call("order_revise", { ...addition, request_key: "old" }, fallback)).data.error,
     ).toBeTruthy();
   } finally {
     await rm(root, { force: true, recursive: true });
@@ -1194,31 +1194,31 @@ it("keeps a delegated writer inside their assigned site", async () => {
   const { token } = await salesWriter(site);
   const edit = (name: string, args: object) => call(name, args, modern, {}, token);
   expect(
-    (await edit("contact.create", { site, kind: "person", name: "In scope" })).data.status,
+    (await edit("contact_create", { site, kind: "person", name: "In scope" })).data.status,
   ).toBe("done");
   expect(
-    (await edit("contact.note_add", { contact: f.contact, text: "Other site" })).data.error,
+    (await edit("contact_note_add", { contact: f.contact, text: "Other site" })).data.error,
   ).toBe("denied");
-  expect((await edit("contact.status_set", { contact: f.contact, status })).data.error).toBe(
+  expect((await edit("contact_status_set", { contact: f.contact, status })).data.error).toBe(
     "denied",
   );
   expect((await edit(bulk, { contacts: [f.contact], status })).data.error).toBe("denied");
   await enableSales();
   const args = { contact: f.contact, title: "Other site" };
-  const { deal } = await plain("deal.create", args);
-  const { quote } = await plain("quote.create", args);
+  const { deal } = await plain("deal_create", args);
+  const { quote } = await plain("quote_create", args);
   const stage = (await listDealStages(...web())).find((s) => s.type === "won")?.id;
-  expect((await edit("deal.list", {})).data.rows).toEqual([]);
-  expect((await edit("deal.create", args)).data.error).toBe("denied");
-  expect((await edit("deal.move", { deal, stage })).data.error).toBe("denied");
-  expect((await edit("quote.create", args)).data.error).toBe("denied");
+  expect((await edit("deal_list", {})).data.rows).toEqual([]);
+  expect((await edit("deal_create", args)).data.error).toBe("denied");
+  expect((await edit("deal_move", { deal, stage })).data.error).toBe("denied");
+  expect((await edit("quote_create", args)).data.error).toBe("denied");
   expect(
-    (await edit("quote.line_add", { quote, kind: "vendite.note", body: "Text", quantity: 1 })).data
+    (await edit("quote_line_add", { quote, kind: "vendite.note", body: "Text", quantity: 1 })).data
       .error,
   ).toBe("denied");
-  expect((await edit("quote.cancel", { quote })).data.error).toBe("denied");
-  expect((await edit("catalog.quote_rule_set", { rule: "none" })).data.error).toBe("denied");
-  expect((await edit("quote.print_page", { quote })).data.url).toBeUndefined();
+  expect((await edit("quote_cancel", { quote })).data.error).toBe("denied");
+  expect((await edit("catalog_quote_rule_set", { rule: "none" })).data.error).toBe("denied");
+  expect((await edit("quote_print_page", { quote })).data.url).toBeUndefined();
   expect((await f.admin.query("select id from weft.assistant_confirmations")).rowCount).toBe(0);
 });
 
@@ -1255,7 +1255,7 @@ it("reviews catalogue changes with names, current values and company-scoped targ
   await enableSales();
   const variant = await createVariant(...web(), await createProduct(...web(), "Chair"), "Blue");
   const list = await createPriceList(...web(), "Retail", "EUR", true);
-  const price = await invitation("catalog.price_set", { list, variant, amountMinor: 2500 });
+  const price = await invitation("catalog_price_set", { list, variant, amountMinor: 2500 });
   expect(await reviewConfirmation(...web(), price)).toMatchObject({
     view: {
       price: {
@@ -1272,7 +1272,7 @@ it("reviews catalogue changes with names, current values and company-scoped targ
   await approve(price);
   expect(await listPrices(...web())).toMatchObject([{ amountMinor: 2500n }]);
   const template = "{prefix}-{year}/{seq:4}";
-  const numbering = await invitation("catalog.numbering_set", {
+  const numbering = await invitation("catalog_numbering_set", {
     quotePrefix: "\u2002Q ",
     orderPrefix: " O\u2002",
     quoteTemplate: template,
@@ -1282,9 +1282,9 @@ it("reviews catalogue changes with names, current values and company-scoped targ
     view: { numbering: { next: { quotePrefix: "Q", orderPrefix: "O" } } },
   });
   await approve(numbering);
-  await approve(await invitation("catalog.quote_rule_set", { rule: "after_tax" }));
-  await approve(await invitation("catalog.regime_select", { regime: "it" }));
-  const { quote } = await plain("quote.create", { contact: f.contact, title: "New" });
+  await approve(await invitation("catalog_quote_rule_set", { rule: "after_tax" }));
+  await approve(await invitation("catalog_regime_select", { regime: "it" }));
+  const { quote } = await plain("quote_create", { contact: f.contact, title: "New" });
   expect(
     (await f.admin.query("select number,tax_snapshot from weft.quotes where id=$1", [quote]))
       .rows[0],
@@ -1297,8 +1297,8 @@ it("reviews catalogue changes with names, current values and company-scoped targ
 it("rejects a stale review at equal totals, including changed currency, tax and price list revisions", async () => {
   await enableSales();
   const priceId = await chairPrice();
-  const { quote } = await plain("quote.create", { contact: f.contact, title: "Review" });
-  const { line } = await plain("quote.line_add", {
+  const { quote } = await plain("quote_create", { contact: f.contact, title: "Review" });
+  const { line } = await plain("quote_line_add", {
     quote,
     body: "Chair",
     kind: "vendite.product",
@@ -1306,7 +1306,7 @@ it("rejects a stale review at equal totals, including changed currency, tax and 
     category: "standard",
     quantity: 1,
   });
-  const remove = () => invitation("quote.line_remove", { quote, line, request_key: randomUUID() });
+  const remove = () => invitation("quote_line_remove", { quote, line, request_key: randomUUID() });
   async function stale(change: () => Promise<unknown>) {
     const id = await remove();
     const page = await reviewConfirmation(...web(), id);
@@ -1323,7 +1323,7 @@ it("rejects a stale review at equal totals, including changed currency, tax and 
     ).toEqual({ state: "changed" });
   }
   await stale(() =>
-    plain("quote.line_add", { quote, kind: "vendite.note", body: "Changed terms", quantity: 1 }),
+    plain("quote_line_add", { quote, kind: "vendite.note", body: "Changed terms", quantity: 1 }),
   );
   await stale(() => f.admin.query("update weft.price_lists set name=name"));
   // Simulate a future currency pack in the disposable database.
@@ -1340,7 +1340,7 @@ it("rejects a stale review at equal totals, including changed currency, tax and 
   expect((await f.admin.query("select from weft.quote_lines where id=$1", [line])).rowCount).toBe(
     0,
   );
-  await approve(await invitation("quote.cancel", { quote }));
+  await approve(await invitation("quote_cancel", { quote }));
   expect(
     (await f.admin.query("select status from weft.quotes where id=$1", [quote])).rows[0].status,
   ).toBe("cancelled");

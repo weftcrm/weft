@@ -274,7 +274,7 @@ container connects to the replacement socket without a remount. The Docker
 socket and the signing key stay on the host. This setup expects rootful Docker
 without user namespace remapping of the measured group.
 
-Expect only `sales.quotes.list` and `sales.orders.list` once the company has
+Expect only `sales_quotes_list` and `sales_orders_list` once the company has
 assistants enabled and the matching official Vendite card enabled. Use the
 existing remove-and-restore flow if Settings asks for a release restore. The
 installer leaves the overlay off when the host directories are missing or

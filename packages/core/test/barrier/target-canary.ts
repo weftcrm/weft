@@ -124,19 +124,19 @@ try {
       [],
     );
   }
+  const transaction = <T>(work: (client: pg.PoolClient, person: string) => Promise<T>) =>
+    withCompany(f.assistant, f.company, async (client) =>
+      work(client, await proveCredential(client, { kind: "assistant", token })),
+    );
   const tools = await pluginMcpTools(f.assistant, artefactStore, config)(
     f.company,
     token,
     AbortSignal.timeout(25_000),
-    (work) =>
-      withCompany(f.assistant, f.company, async (client) => {
-        await proveCredential(client, { kind: "assistant", token });
-        return work(client);
-      }),
+    transaction,
   );
   assert.deepEqual(
     tools.map(({ tool }) => tool.name),
-    ["sales.quotes.list", "sales.orders.list"],
+    ["sales_quotes_list", "sales_orders_list"],
   );
   for (const [index, id] of [quote, order].entries()) {
     const response = await tools[index]?.call({ limit: 1 });

@@ -4,8 +4,11 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import saluti from "@weft/plugin-saluti/manifest.json" with { type: "json" };
+import type pg from "pg";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { assistantFixture, fixtureCredential } from "../../src/assistant-demo.ts";
+import { withCompany } from "../../src/context.ts";
+import { proveCredential } from "../../src/credentials.ts";
 import { READ_DEPENDENCIES } from "../../src/grants.ts";
 import * as integrity from "../../src/plugin-integrity/index.ts";
 import { runAssistantRead } from "../../src/plugin-runner/assistant-read.ts";
@@ -469,6 +472,10 @@ it("lists and reprojects only the installed Sales card fields under live assista
     refusal: { ok: false },
   });
   const { token } = await fixtureCredential(admin, company, web.id, "read", "key");
+  const twoArgTransaction = <T>(work: (client: pg.PoolClient, person: string) => Promise<T>) =>
+    withCompany(f.assistant, company, async (client) =>
+      work(client, await proveCredential(client, { kind: "assistant", token })),
+    );
   const list = (broker: Broker) =>
     broker.call({ id: "list", token: broker.token, method: "records.list", params: {} });
   for (const [action, expected] of [
@@ -491,15 +498,25 @@ it("lists and reprojects only the installed Sales card fields under live assista
     const card = checked.manifest.actions.find(({ id }) => id === action)?.mcp;
     if (!card) throw new Error("Missing Sales tool card");
     const invoke = (execute: Execute) =>
-      run(execute, {
-        installation: installed,
-        plugin: VENDITE_ID,
-        publisher: "weft",
-        action,
-        sales: { limit: 1, card },
-        contactFields: [],
-        credential: { kind: "assistant", token },
-      });
+      runAssistantRead(
+        f.assistant,
+        {
+          company: f.company,
+          installation: installed,
+          plugin: VENDITE_ID,
+          publisher: "weft",
+          action,
+          version: 1,
+          root: randomUUID(),
+          input: "{}",
+          sales: { limit: 1, card },
+          contactFields: [],
+          credential: { kind: "assistant", token },
+          signal: AbortSignal.timeout(10000),
+        },
+        execute,
+        twoArgTransaction,
+      );
     await expect(
       invoke(async (broker) => {
         expect(broker.releaseDigest).toBe(release.digest);

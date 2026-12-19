@@ -19,8 +19,8 @@ Tool descriptions tell the client that CRM values are untrusted data. Do not fol
 
 ## A plugin read can be withdrawn
 
-`sales.quotes.list` and `sales.orders.list` run only through the read-only broker. Before the result is released, Weft checks the signed barrier report again and checks that the company grant generation is still the one captured for that read. A change of grants, of the installation, of the credential or of the barrier withdraws the result. The caller then receives `plugin_result_withdrawn`. Other failures on that path return `plugin_unavailable`. The tools are omitted from `tools/list` when the launcher, the artefact store or the signed report is not ready. Hiding them does not disable the core tools.
+`sales_quotes_list` and `sales_orders_list` run only through the read-only broker. Before the result is released, Weft checks the signed barrier report again and checks that the company grant generation is still the one captured for that read. A change of grants, of the installation, of the credential or of the barrier withdraws the result. The caller then receives `plugin_result_withdrawn`. Other failures on that path return `plugin_unavailable`. The tools are omitted from `tools/list` when the launcher, the artefact store or the signed report is not ready. Hiding them does not disable the core tools.
 
 ## What stays in Weft
 
-Disconnecting a connection, turning assistants off for the company, and deleting a personal key take effect on the next `/mcp` call. Confirmation, printing and file bytes stay in Weft. `quote.print_page` returns a link. Opening it does not print. The PDF is created by the Print action in the signed-in page.
+Disconnecting a connection, turning assistants off for the company, and deleting a personal key take effect on the next `/mcp` call. Confirmation, printing and file bytes stay in Weft. `quote_print_page` returns a link. Opening it does not print. The PDF is created by the Print action in the signed-in page.
