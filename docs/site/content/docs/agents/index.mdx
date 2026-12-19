@@ -1,0 +1,16 @@
+---
+title: Assistants
+description: How an external app connects to Weft and which tools it can call.
+---
+
+# Assistants
+
+Assistants stay off until an owner turns them on for the company and chooses the roles that may connect. These pages describe the MCP endpoint. They do not record a live client pass. ChatGPT and Grok have no result in the table on [Connect an assistant](/docs/agents/connect). Claude is pending and is not verified.
+
+- [Connect an assistant](/docs/agents/connect) covers discovery, public-client registration, `POST /mcp`, personal keys and the traffic limits.
+- [Assistant tool catalogue](/docs/agents/tools) lists the reads, the ordinary changes and the changes that need approval.
+- [Confirmations](/docs/agents/confirmations) covers `request_key`, polling `confirmation_result` and the 15-minute review.
+- [Assistant security](/docs/agents/security) covers the public-client limit, untrusted CRM data and a plugin read that is withdrawn when access changes.
+- [Examples](/docs/agents/examples) shows the calls. It does not claim that an external client has run them.
+
+People use **Settings → Assistants** and **Settings → My connections**. Credential storage and revocation are in [Assistant credentials](/docs/self-hosting/security).

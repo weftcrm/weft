@@ -1,0 +1,22 @@
+---
+title: Confirmations
+description: How an assistant asks for a change that only a person can approve in Weft.
+---
+
+# Confirmations
+
+Some tools do not run when the assistant calls them. The call returns a confirmation ID and a review URL. The person has 15 minutes to open that page in Weft, from the bell, from email, from a push notification or from the link, and to choose Confirm or Decline. Accepting a prompt in the assistant does not approve the change. A confirmation tool in the catalogue is one of `contact_merge`, `contact_unmerge`, `contact_status_bulk`, `person_roles_set`, `person_sites_set`, and the eight Sales confirmation tools listed in [the catalogue](/docs/agents/tools#changes-that-require-confirmation).
+
+## What the client receives
+
+On protocol `2026-07-28`, a client that declares `elicitation.url` gets `input_required`. Other clients on that version get a complete result with `status: "confirmation_required"`, the confirmation ID and the review URL. Version `2025-06-18` returns the same link in the tool result. Version `2025-11-25` returns error `-32042` with the URL.
+
+## `request_key`
+
+Send a key of at most 64 characters when the call should stay distinct. The same arguments and the same key retry the same request. Changing the arguments requires a new key. A new key such as `merge-02` starts a new request on purpose. Without a key, identical arguments share one request until ten minutes after it ends.
+
+## Polling
+
+Call `confirmation_result` with the returned `confirmation` ID on the same connection. The result reports the decision after the person acts in Weft. Polling does not approve the change. The review page posts the decision. Decline leaves the CRM record unchanged. If the record changed after the request was made, or the 15 minutes have passed, Weft refuses the confirmation and does not apply the change.
+
+The push notification, when a device is enrolled, uses a generic title and does not include the record. This page does not record a phone or a browser result.
