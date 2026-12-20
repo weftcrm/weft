@@ -494,3 +494,20 @@ export async function unmergeContacts(
     throw error;
   }
 }
+
+/** Automatic intake uses the operator's ordinary budget and field grants.
+ * Hand only the minimal warning to the internal review queue. Never return
+ * the existence of a match, a contact id or a name to the submitting visitor.
+ */
+export async function checkIncomingDuplicates(
+  pool: pg.Pool,
+  companyId: string,
+  operator: PersonActor,
+  probe: DuplicateProbe,
+  warn: (warning: { elsewhere: HiddenDuplicate | null }) => Promise<void>,
+): Promise<void> {
+  const result = await checkContactDuplicates(pool, companyId, operator, probe);
+  if (result.state === "checked" && (result.elsewhere || result.seen.length > 0)) {
+    await warn({ elsewhere: result.elsewhere });
+  }
+}

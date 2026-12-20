@@ -21,6 +21,12 @@ export interface ListRecordsOptions {
 }
 
 export interface WriteRecordOptions {
+  /** Creation only. The host verifies the current contact and all additional subjects. */
+  readonly policy?: {
+    readonly subjects: readonly string[];
+    readonly origin?: string;
+    readonly label?: string;
+  };
   readonly expectedVersion?: number;
   readonly idempotencyKey?: string;
 }
@@ -118,6 +124,7 @@ export function createPluginClient(
         op,
         fields,
         ...(recordId === undefined ? {} : { recordId }),
+        ...(writeOptions?.policy === undefined ? {} : { policy: writeOptions.policy }),
         ...(writeOptions?.expectedVersion === undefined
           ? {}
           : { expectedVersion: writeOptions.expectedVersion }),

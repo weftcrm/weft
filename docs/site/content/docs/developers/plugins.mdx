@@ -419,3 +419,23 @@ Declare the matching record type in `data.adds.recordTypes` and a `read` grant i
 | `sales.orders` | `sales.order` | `number`, `lines` |
 
 The official Sales package uses its built-in reader. For both readers, each line needs a saved kind and printable text. That text keeps lines readable even when the replacement does not own their kind. The host checks stored documents without passing their bytes to the plugin.
+
+## Subject policies
+
+For a contact-scoped `records.write` create, pass `policy` in the write options. Its `subjects` array holds 1 to 64 distinct contact UUIDs including the current contact. This metadata sits outside the record value. Updates and undo keep it intact. The same policy works when creating a contract record, adding a note or scheduling an activity through the core.
+
+```ts
+await client.writeRecord("bottega.shelf", "create", {
+  record_key: "shared", label: "Shelf", value: "Sample",
+}, undefined, {
+  policy: { subjects: [contactId, otherId], origin: "plugin", label: "restricted" },
+});
+```
+
+Only `ordinary` paired with a recognized operational origin clears the assignment requirement at creation. Use `note`, `activity`, `chat`, `email`, `whatsapp`, `transcript`, `memory`, `record` or `plugin`. Use `health` for sensitive sources. Missing and unknown classifications stay restricted. Classification is local. No external model receives the text.
+
+The database checks all subjects before returning a row, cursor or edit result. Plugin and contract records use the contact notes grant. A protected activity uses the activities grant. A web user assigned to every subject with read and update rights can call the core service `reviewRecord` with a reason. The private review log retains the reviewer, time and reason. Each field check remains in force.
+
+For historical notes and contact-scoped plugin rows, open an import session with adapter kind `subject_records` and call `importSubjectRecord` with the source table and key, original author and timestamp, contact and policy. The adapter checks the enabled plugin and declared create fields. It writes the row, subjects and receipt together. Equal retries return `skipped`. Changed input returns `conflict` without replacing the original. Import authority alone gives no access to the text. Neither import nor review is an assistant tool.
+
+Use `checkIncomingDuplicates` on the operator side of intake. Pass the operator and a private warning handler. The result to the caller is empty. The handler gets at most the site and assignee allowed by the existing duplicate-check budget and grants. Keep the public response independent of the warning.

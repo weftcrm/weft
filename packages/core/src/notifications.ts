@@ -62,11 +62,6 @@ export type NotificationEntry = BellEntry &
     | { readonly kind: "assistant_confirmation"; readonly confirmation: string }
     | {
         readonly kind: NotificationKind;
-        /** The title of the task. */
-        readonly title: string;
-        readonly contactId: string;
-        /** The contact's name, or null when the person does not read it. */
-        readonly contactName: string | null;
         /** Who made the change, or null when the person does not read that name. */
         readonly actorName: string | null;
       }
@@ -172,6 +167,31 @@ export async function notificationsAvailable(pool: pg.Pool, companyId: string): 
   }).catch(() => false);
 }
 
+interface LegacyTaskEntry extends BellEntry {
+  readonly kind: NotificationKind;
+  readonly actorName: string | null;
+  /** The title of the task. */
+  readonly title: string;
+  readonly contactId: string;
+  /** The contact's name, or null when the person does not read it. */
+  readonly contactName: string | null;
+}
+
+/** Also redact responses from a server still on the previous migration. */
+export function bellEntry(entry: NotificationEntry | LegacyTaskEntry): NotificationEntry {
+  if (entry.kind !== "task_assigned") return entry;
+  const { kind, id, createdAt, read, actorName, assistantKind, assistantLabel } = entry;
+  return {
+    kind,
+    id,
+    createdAt,
+    read,
+    actorName,
+    ...(assistantKind ? { assistantKind } : {}),
+    ...(assistantLabel ? { assistantLabel } : {}),
+  };
+}
+
 /** A page of the person's bell, newest first. */
 export async function readNotifications(
   pool: pg.Pool,
@@ -186,7 +206,7 @@ export async function readNotifications(
     );
     const page = result.rows[0]?.page;
     if (page === undefined) throw new Error("the notifications query returned no result");
-    return page;
+    return { ...page, rows: page.rows.map(bellEntry) };
   });
 }
 
@@ -223,7 +243,8 @@ export async function readNotification(
       "select weft.notification_entry($1) as entry",
       [notification],
     );
-    return result.rows[0]?.entry ?? null;
+    const entry = result.rows[0]?.entry;
+    return entry ? bellEntry(entry) : null;
   });
 }
 

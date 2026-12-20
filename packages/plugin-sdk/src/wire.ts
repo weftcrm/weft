@@ -239,7 +239,30 @@ export function checkedRequest(input: unknown): RpcRequest {
     case "records.write": {
       const op = params.op;
       if (op === "create") {
-        allowedKeys(params, ["resource", "op", "fields"], ["idempotencyKey"]);
+        allowedKeys(params, ["resource", "op", "fields"], ["idempotencyKey", "policy"]);
+        if (Object.hasOwn(params, "policy")) {
+          if (typeof params.resource !== "string" || params.resource.startsWith("core."))
+            protocol();
+          const policy = object(params.policy);
+          allowedKeys(policy, ["subjects"], ["origin", "label"]);
+          const ids = policy.subjects;
+          if (
+            !Array.isArray(ids) ||
+            ids.length === 0 ||
+            ids.length > 64 ||
+            !ids.every(isUuid) ||
+            new Set(ids.map((id) => id.toLowerCase())).size !== ids.length
+          )
+            protocol();
+          for (const key of ["origin", "label"]) {
+            const word = policy[key];
+            if (
+              word !== undefined &&
+              (typeof word !== "string" || !/^[a-z][a-z0-9_.-]{0,63}$/.test(word))
+            )
+              protocol();
+          }
+        }
       } else if (op === "update") {
         allowedKeys(
           params,

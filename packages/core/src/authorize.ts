@@ -123,3 +123,52 @@ export function decide(
   if (!actorAllowed(info, ctx.actor)) return deny("actor");
   return Object.freeze({ allowed: true, action: info });
 }
+
+/** A missing or unfamiliar origin/label is never evidence of ordinary text. */
+export interface RecordPolicy {
+  readonly subjects: readonly string[];
+  readonly origin?: string;
+  readonly label?: string;
+}
+
+const ordinaryOrigins = new Set([
+  "note",
+  "activity",
+  "chat",
+  "email",
+  "whatsapp",
+  "transcript",
+  "memory",
+  "record",
+  "plugin",
+]);
+
+export function restrictedText(policy: RecordPolicy): boolean {
+  return policy.label !== "ordinary" || !ordinaryOrigins.has(policy.origin ?? "");
+}
+
+/** Validate before serialization. SQL independently verifies the same set and live grants. */
+export function recordPolicy(input: RecordPolicy, anchor?: string): RecordPolicy {
+  if (
+    !input ||
+    !Array.isArray(input.subjects) ||
+    input.subjects.length < 1 ||
+    input.subjects.length > 64
+  )
+    throw new TypeError("Invalid record subjects");
+  const subjects = Array.from(input.subjects, (id: unknown) => {
+    if (typeof id !== "string" || !UUID.test(id)) throw new TypeError("Invalid record subject");
+    return id.toLowerCase();
+  });
+  if (
+    new Set(subjects).size !== subjects.length ||
+    (anchor !== undefined && !subjects.includes(anchor.toLowerCase()))
+  )
+    throw new TypeError("Invalid record subjects");
+  const { origin = "unknown", label = "unknown" } = input;
+  for (const word of [origin, label]) {
+    if (typeof word !== "string" || !/^[a-z][a-z0-9_.-]{0,63}$/.test(word))
+      throw new TypeError("Invalid classification");
+  }
+  return { subjects: subjects.sort(), origin, label };
+}

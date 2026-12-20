@@ -9,6 +9,7 @@ import {
   acceptQuote,
   addContactNote,
   addQuoteLine,
+  createContact,
   createOrder,
   createPerson,
   createPriceList,
@@ -446,6 +447,49 @@ it("runs Vendite plugin tools/call through the two-argument MCP transaction", as
     vi.mocked(supervisor.targetLauncherReady).mockRestore();
     vi.mocked(supervisor.startTargetSupervisor).mockRestore();
     await rm(root, { recursive: true, force: true });
+    await db.drop();
+  }
+});
+
+it("rechecks every subject for both delegated clients without exposing import or review tools", async () => {
+  const db = await createTestDatabase();
+  try {
+    const f = await assistantFixture(db);
+    const query = reader(f);
+    const other = await createContact(f.business, f.company, f.web, {
+      name: "Second subject",
+      kind: "person",
+      siteId: f.siteId,
+    });
+    await addContactNote(f.business, f.company, f.web, f.contact, "Joint note", {
+      subjects: [f.contact, other],
+      origin: "transcript",
+    });
+    const clients = [
+      f.token,
+      (await fixtureCredential(f.admin, f.company, f.web.id, "read", "key")).token,
+    ];
+    for (const token of clients) {
+      expect(await query("contact.get", { contact: f.contact }, token)).toContain("Joint note");
+      expect(await query("contact.list", {}, token)).not.toContain("Joint note");
+    }
+    expect(
+      tools.map((t) => t.name).filter((name) => /review_record|import|subject_records/.test(name)),
+    ).toEqual([]);
+    const colleague = await createPerson(
+      f.business,
+      f.company,
+      f.web,
+      { name: "Colleague", email: "colleague@example.test" },
+      async () => "fixture",
+    );
+    await f.admin.query("update weft.contacts set assignee=$1 where id=$2", [colleague, other]);
+    for (const token of clients) {
+      const answer = JSON.parse(await query("contact.get", { contact: f.contact }, token));
+      expect(answer.contact.id).toBe(f.contact);
+      expect(answer.rows).toEqual([]);
+    }
+  } finally {
     await db.drop();
   }
 });

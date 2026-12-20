@@ -1184,6 +1184,7 @@ test.describe("contacts in a real browser", () => {
     await expect(bar.getByText("core.contact.note_added@1")).toBeVisible();
     await bar.getByRole("option", { name: "Nuova nota" }).click();
     await expect(page.getByLabel("Nuova nota")).toBeFocused();
+    await page.getByRole("checkbox", { name: "Solo l’assegnatario" }).check();
     await page.getByLabel("Nuova nota").fill("Ha chiesto un preventivo.\nRichiamare lunedì.");
     await page.keyboard.press("ControlOrMeta+k");
     await bar.getByRole("combobox").fill("Aggiungi la nota");
@@ -1212,6 +1213,7 @@ test.describe("contacts in a real browser", () => {
     await expect(page.getByRole("link", { name: "Anna", exact: true })).toBeFocused();
     await page.keyboard.press("Space");
     const preview = page.getByRole("dialog", { name: "Anna", exact: true });
+    await expect(preview).not.toContainText("Richiamare lunedì");
     await expect(preview.getByRole("link", { name: "Apri la scheda" })).toBeFocused();
     await expect(preview.getByRole("link", { name: "anna@example.test" })).toHaveAttribute(
       "href",
@@ -1229,9 +1231,9 @@ test.describe("contacts in a real browser", () => {
     await page.keyboard.press("/");
     const filters = page.locator("form.contacts__filters");
     await expect(filters.getByLabel("Cerca")).toBeFocused();
-    await filters.getByLabel("Cerca").fill("nessuno");
+    await filters.getByLabel("Cerca").fill("Richiamare");
     await filters.getByRole("button", { name: "Filtra" }).click();
-    await expectAt(page, /\/contacts\?q=nessuno/);
+    await expectAt(page, /\/contacts\?q=Richiamare/);
     await expect(page.getByText("Nessun contatto corrisponde a questi filtri.")).toBeVisible();
     await page.locator(".empty").getByRole("link", { name: "Togli i filtri" }).click();
     await expectAt(page, /\/contacts$/);
@@ -1622,6 +1624,7 @@ test.describe("contacts in a real browser", () => {
       );
       await expect(warning.getByRole("link")).toHaveCount(0);
       await expect(warning).not.toContainText("anna@example.test");
+      await expect(warning).not.toContainText("Richiamare lunedì");
       await expectAt(page, /\/contacts\/new$/);
 
       // He adds her anyway.
@@ -1658,6 +1661,9 @@ test.describe("contacts in a real browser", () => {
       await duplicates.getByRole("link", { name: "Anna (Milano, assegnato a Giulia)" }).click();
       await expectAt(page, new RegExp(`${CONTACT_PAGE.source}$`));
       const giuliaAnna = new URL(page.url()).pathname;
+      await expect(page.locator("body")).not.toContainText("Richiamare lunedì");
+      await page.reload();
+      await expect(page.locator("body")).not.toContainText("Richiamare lunedì");
       const offered = page.locator("#duplicates li", {
         has: page.locator(`a[href="${lucaAnna}"]`),
       });
@@ -2492,13 +2498,14 @@ test.describe("contacts in a real browser", () => {
       await bell.click();
       await expectAt(lucaPage, /\/notifications$/);
       await expect(list.locator("li")).toHaveCount(1);
-      await expect(list).toContainText("Marco ti ha assegnato un compito: Portare il listino");
-      await expect(list).toContainText("Contatto: Paolo Bianchi");
+      await expect(list).toContainText("Marco ti ha assegnato un compito.");
+      await expect(list).not.toContainText("Paolo Bianchi");
+      await expect(list).not.toContainText("Portare il listino");
       // Each action of a row is named with its text, its contact and its time,
       // for a screen reader.
       await expect(
         list.getByRole("button", {
-          name: /^Segna come letta – Marco ti ha assegnato un compito: Portare il listino – Contatto: Paolo Bianchi – \S/,
+          name: /^Segna come letta – Marco ti ha assegnato un compito. – \S/,
         }),
       ).toBeVisible();
       expect(await mailTextsFromWorker(LUCA), "no email while email is off").toEqual([]);
@@ -2539,7 +2546,7 @@ test.describe("contacts in a real browser", () => {
         // The same Open form, posted from another origin with Luca's cookies:
         // refused, and the notification stays unread.
         const openForm = awayPage
-          .getByRole("button", { name: /^Apri – Marco ti ha assegnato un compito: Chiamare/ })
+          .getByRole("button", { name: /^Apri – Marco ti ha assegnato un compito./ })
           .locator("xpath=ancestor::form");
         const fields = await openForm.evaluate((form) =>
           Object.fromEntries(
@@ -2563,7 +2570,7 @@ test.describe("contacts in a real browser", () => {
         ).toBeVisible();
         await awayPage
           .getByRole("button", {
-            name: /^Apri – Marco ti ha assegnato un compito: Chiamare il fornitore – Contatto: Paolo Bianchi – \S/,
+            name: /^Apri – Marco ti ha assegnato un compito. – \S/,
           })
           .click();
         await expectAt(awayPage, CONTACT_PAGE);
@@ -2592,7 +2599,7 @@ test.describe("contacts in a real browser", () => {
       expect(await mailTextsFromWorker(LUCA), "no email once email is off").toEqual([]);
       await lucaPage.goto("/notifications");
       await expect(list.locator("li")).toHaveCount(3);
-      await expect(list.locator("li").first()).toContainText("Rivedere il preventivo");
+      await expect(list.locator("li").first()).not.toContainText("Rivedere il preventivo");
       await expect(
         lucaPage.getByRole("link", { name: "Notifiche, 2 da leggere", exact: true }),
       ).toBeVisible();

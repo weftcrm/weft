@@ -165,9 +165,6 @@ describe("a row of the bell", () => {
     kind: "task_assigned",
     createdAt: "2030-05-08T08:00:00.000Z",
     read: false,
-    title: "Telefonare al fornitore",
-    contactId: "1a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
-    contactName: "Paolo Bianchi",
     actorName: "Marco",
   };
   const when = new Intl.DateTimeFormat("it", { timeZone: "Europe/Rome" });
@@ -222,7 +219,7 @@ describe("a row of the bell", () => {
         <NotificationItem entry={entry} t={translator("it")} when={when} markRead />
       </ul>,
     );
-    const name = ` – Marco ti ha assegnato un compito: Telefonare al fornitore – Contatto: Paolo Bianchi – ${when.format(new Date(entry.createdAt))}`;
+    const name = ` – Marco ti ha assegnato un compito. – ${when.format(new Date(entry.createdAt))}`;
     expect(html).toContain(`Apri<span class="shell__hidden">${name}</span>`);
     expect(html).toContain(`Segna come letta<span class="shell__hidden">${name}</span>`);
     // No link that opens on a GET.
@@ -234,8 +231,6 @@ describe("a row of the bell", () => {
     const other: NotificationEntry = {
       ...entry,
       id: "2a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
-      contactId: "3a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
-      contactName: "Anna Bianchi",
       createdAt: "2030-05-09T08:00:00.000Z",
     };
     const html = renderToStaticMarkup(
@@ -249,20 +244,9 @@ describe("a row of the bell", () => {
     );
     expect(names).toHaveLength(2);
     expect(new Set(names).size).toBe(2);
-    expect(names[0]).toContain("Paolo Bianchi");
-    expect(names[1]).toContain("Anna Bianchi");
     // A hidden contact is named as hidden, not left out.
-    const hidden = renderToStaticMarkup(
-      <ul>
-        <NotificationItem
-          entry={{ ...other, contactName: null }}
-          t={translator("it")}
-          when={when}
-          markRead={false}
-        />
-      </ul>,
-    );
-    expect(hidden).toContain("Contatto: nome non visibile");
+    // S66 supersedes that rule for notices. Omit even the contact placeholder.
+    expect(html).not.toContain("Contatto:");
   });
 
   it("numbers the rows of the list that share every word: two tasks of one title, contact and minute", () => {

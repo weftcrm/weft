@@ -423,9 +423,6 @@ describe("an assignment", () => {
           kind: "task_assigned",
           createdAt: page.rows[0]?.createdAt,
           read: false,
-          title: "Preparare il preventivo",
-          contactId: paolo,
-          contactName: "Paolo Bianchi",
           actorName: "Marco",
         },
       ],
@@ -501,8 +498,6 @@ describe("an assignment", () => {
     // The link of the email shows it without marking it read; opening marks it.
     expect(await readNotification(business, company, luca, row?.id)).toMatchObject({
       id: row?.id,
-      title: "Solo per email",
-      contactId: paolo,
       read: false,
     });
     expect((await stored(luca))[0]?.read).toBe(false);
@@ -635,7 +630,7 @@ describe("the bell", () => {
     // Back in Torino, Luca finds it as it was: unread.
     expect(await readUnreadNotificationCount(business, company, luca)).toBe(1);
     expect((await readNotifications(business, company, luca)).rows).toMatchObject([
-      { id: row?.id, read: false, title: "Controllare il contratto" },
+      { id: row?.id, read: false, kind: "task_assigned" },
     ]);
   });
 

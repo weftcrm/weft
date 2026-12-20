@@ -6,7 +6,10 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { loadShippedMigrations, migrate } from "../../src/admin.ts";
 import {
   ActionDeniedError,
+  addContactActivity,
+  addContactNote,
   BUSINESS_ROLE,
+  createContact,
   createOwner,
   createPerson,
   createSite,
@@ -14,17 +17,23 @@ import {
   JOBS_ROLE,
   listContractRecords,
   MIGRATOR_ROLE,
+  mergeContacts,
   type RecordCommand,
   RecordInputError,
   RUNTIME_ROLE,
+  readAgenda,
+  readContact,
+  readContactActivities,
   readContractRecord,
   readRecordHistory,
   readRecordTypes,
   readRoles,
+  reviewRecord,
   runOnce,
   setPersonRoles,
   setPersonSites,
   undoHistory,
+  unmergeContacts,
   withCompany,
   writeRecordContract,
 } from "../../src/index.ts";
@@ -556,4 +565,83 @@ it("refuses a record write if the session is revoked while it waits for the team
   expect(await pending).toBeInstanceOf(ActionDeniedError);
   expect(await pending).toMatchObject({ reason: "database" });
   expect((await read(target))?.data).toEqual('{"subject": "Verifica"}');
+});
+
+it("keeps all original subjects across merge, revocation and undo, including for the owner", async () => {
+  await setPersonSites(pool, company, owner, giulia.id, [milano, torino]);
+  const add = (name: string, siteId: string, who = giulia) =>
+    createContact(pool, company, who, { kind: "person", name, siteId });
+  const a = await add("Shared A", milano);
+  const b = await add("Shared B", torino);
+  const survivor = await add("Shared A", milano);
+  const other = await add("Shared C", milano, owner);
+  const policy = { subjects: [a, b], origin: "health", label: "ordinary" };
+  const versionId = (await latest(scopeType)).id;
+  const record = await write(
+    {
+      operation: "create",
+      siteId: milano,
+      versionId,
+      data: JSON.stringify({ subject: "Private" }),
+      policy,
+    },
+    giulia,
+  );
+  await addContactNote(pool, company, giulia, a, "Restricted note", policy);
+  await addContactActivity(pool, company, giulia, a, {
+    kind: "task",
+    title: "Restricted task",
+    localTime: "2030-07-14T09:00",
+    assignee: giulia.id,
+    policy,
+  });
+  await expect(
+    addContactNote(pool, company, giulia, a, "Invalid note", { subjects: [a, other] }),
+  ).rejects.toThrow();
+  const notes = async (id: string, who = giulia) =>
+    (await readContact(pool, company, who, id))?.notes;
+  const tasks = async (id: string, who = giulia) =>
+    (await readContactActivities(pool, company, who, id))?.rows;
+  expect(await notes(a, owner)).toEqual([]);
+  expect(await tasks(a, owner)).toEqual([]);
+  expect(await read(record)).toBeNull();
+  expect((await list(versionId))?.ids).not.toContain(record);
+  expect((await list(versionId, giulia))?.ids).toContain(record);
+  expect((await readAgenda(pool, company, giulia, "2030-07-14")).rows).toEqual([]);
+  expect(await tasks(a)).toMatchObject([{ title: "Restricted task" }]);
+  const note = (await notes(a))?.[0];
+  if (!note) throw new Error("Missing assigned note");
+  await mergeContacts(pool, company, owner, survivor, a);
+  expect(await notes(survivor)).toEqual([note]);
+  expect(await tasks(survivor)).toMatchObject([{ title: "Restricted task" }]);
+  expect(await notes(survivor, owner)).toEqual([]);
+  await setPersonSites(pool, company, owner, giulia.id, [milano]);
+  expect(await notes(survivor)).toEqual([]);
+  expect(await tasks(survivor)).toEqual([]);
+  expect(await read(record, giulia)).toBeNull();
+  await expect(
+    write({ operation: "change", target: record, data: JSON.stringify({ subject: "X" }) }, giulia),
+  ).rejects.toThrow();
+  await unmergeContacts(pool, company, owner, survivor, a);
+  expect(await notes(a)).toEqual([]);
+  expect(await tasks(a)).toEqual([]);
+  expect(await read(record, giulia)).toBeNull();
+  await expect(reviewRecord(pool, company, owner, "note", note.id, "Inspection")).rejects.toThrow();
+  await expect(
+    reviewRecord(pool, company, giulia, "note", note.id, "Inspection"),
+  ).rejects.toThrow();
+  await setPersonSites(pool, company, owner, giulia.id, [milano, torino]);
+  expect(await notes(a)).toEqual([note]);
+  await expect(reviewRecord(pool, company, giulia, "note", note.id, " ")).rejects.toThrow();
+  await reviewRecord(pool, company, giulia, "note", note.id, "Verified operational text");
+  expect(await notes(a, owner)).toEqual([note]);
+  expect(await notes(a, siteManager)).toEqual([]);
+  expect(
+    (
+      await admin.query("select reviewer,reason from weft.record_reviews where record_id=$1", [
+        note.id,
+      ])
+    ).rows,
+  ).toEqual([{ reviewer: giulia.id, reason: "Verified operational text" }]);
+  await setPersonSites(pool, company, owner, giulia.id, [milano]);
 });
