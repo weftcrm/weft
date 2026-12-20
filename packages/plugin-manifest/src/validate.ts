@@ -7,10 +7,11 @@
  * whole card. A parent field does not imply its children: `address` and
  * `address.city` stay two paths, and only the paths that are written are kept.
  */
-import { parseBlock, type ViewContent } from "@weft/plugin-ui";
+import { parseBlock, type ViewContent, type ViewSlot } from "@weft/plugin-ui";
 import { formatManifestIssue, type ManifestIssue } from "./errors.ts";
 import { type McpCard, validMcpCard } from "./mcp-schema.ts";
 import {
+  type CapabilityName,
   EFFECT_RISK,
   type EffectName,
   type HttpMethod,
@@ -26,7 +27,7 @@ export interface LineKind {
   readonly key: string;
   readonly schema: string;
   readonly printable?: boolean;
-  readonly capability?: string;
+  readonly capability?: CapabilityName;
   readonly version?: string;
   readonly itemRef?: "price" | "text";
 }
@@ -61,7 +62,7 @@ export interface ManifestEvent {
 }
 
 export interface ManifestView {
-  readonly slot: string;
+  readonly slot: ViewSlot;
   readonly kind: "declarative";
   readonly view: string;
   readonly lineKind?: string;
@@ -90,8 +91,8 @@ export interface PluginManifest {
   readonly version: string;
   readonly publisher: string;
   readonly engines: { readonly weft: string };
-  readonly requiresCapabilities: Readonly<Record<string, string>>;
-  readonly providesCapabilities: Readonly<Record<string, string>>;
+  readonly requiresCapabilities: Readonly<Partial<Record<CapabilityName, string>>>;
+  readonly providesCapabilities: Readonly<Partial<Record<CapabilityName, string>>>;
   readonly data: {
     readonly adds: {
       readonly recordTypes: readonly string[];
@@ -298,10 +299,14 @@ function checkRules(manifest: PluginManifest): ManifestIssue | undefined {
   return checkLinks(manifest);
 }
 
-/** Checks `input` and, when it is a manifest, explains it in Italian and English. */
-export function checkManifest(input: unknown): CheckResult {
+/** Recheck a parsed card (for example from JSONB) without generating a summary. */
+export function checkStoredManifest(
+  input: unknown,
+):
+  | { readonly ok: true; readonly manifest: PluginManifest }
+  | { readonly ok: false; readonly issue: ManifestIssue } {
   const shape = readManifestShape(input);
-  if ("code" in shape) return refused(shape);
+  if ("code" in shape) return { ok: false, issue: shape };
 
   // The schema walk has copied the data. Normalize optional sections for SDK and core callers.
   const raw = shape.value as unknown as WireManifest;
@@ -338,7 +343,14 @@ export function checkManifest(input: unknown): CheckResult {
     repeated(manifest.connectors, (connector) => connector.id, "manifest.connectors") ??
     repeated(manifest.jobs, (job) => job.id, "manifest.jobs");
   const issue = duplicate ?? checkRules(manifest);
-  if (issue) return refused(issue);
-  freezeTree(manifest);
-  return { ok: true, manifest, summary: renderCheckedSummary(manifest) };
+  if (issue) return { ok: false, issue };
+  return { ok: true, manifest: freezeTree(manifest) };
+}
+
+/** Checks `input` and, when it is a manifest, explains it in Italian and English. */
+export function checkManifest(input: unknown): CheckResult {
+  const checked = checkStoredManifest(input);
+  return checked.ok
+    ? { ...checked, summary: renderCheckedSummary(checked.manifest) }
+    : refused(checked.issue);
 }

@@ -1461,6 +1461,23 @@ it("reads only live validated tabs on a contact the viewer may see", async () =>
   } finally {
     await replacePublisher(saluti.publisher);
   }
+  // The view itself is valid; a reload must still refuse an unknown key elsewhere in the card.
+  await admin.query(
+    "update weft.plugins set manifest = manifest || '{\"unknown\":true}'::jsonb where plugin_id = $1",
+    [saluti.id],
+  );
+  try {
+    const refused = await lookup(full.giulia);
+    expect(refused.status).toBe(200);
+    expect(await refused.json()).toEqual([]);
+  } finally {
+    await admin.query(
+      "update weft.plugins set manifest = manifest - 'unknown' where plugin_id = $1",
+      [saluti.id],
+    );
+  }
+  expect(await (await lookup(full.giulia)).json()).toEqual([salutiTab]);
+
   const replaceDeclaration = (declaration: object) =>
     admin.query(
       "update weft.plugins set manifest = jsonb_set(manifest, '{ui,0}', $2::jsonb) where plugin_id = $1",

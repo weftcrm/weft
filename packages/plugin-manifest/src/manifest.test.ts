@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { checkManifestJson, MAX_ACTION_VERSION, parseActionRef, summarize } from "./index.ts";
-import { checkManifest } from "./validate.ts";
+import { checkManifest, checkStoredManifest } from "./validate.ts";
 
 const VENDITE_IT = [
   'Il plugin "com.weft.vendite" ("0.1.0") dichiara come editore "weft". Il manifesto dichiara quanto segue.',
@@ -42,6 +42,48 @@ function card(patch: Record<string, unknown> = {}): Record<string, unknown> {
     ...patch,
   };
 }
+
+it("applies the same closed format-2 contract to JSON admission and stored cards", () => {
+  const action = { id: "sample.preview", version: 1, risk: "read", effects: [] };
+  const view = { kind: "declarative", view: "./ui/preview.json" };
+  const manifest = card({
+    engines: { weft: ">=1.0.0 <2.0.0" },
+    requiresCapabilities: { "tax.regime": "^1" },
+    actions: [
+      { ...action, calls: ["core.contact.read@1"] },
+      { ...action, version: MAX_ACTION_VERSION },
+    ],
+    ui: [
+      { ...view, slot: "contact.detail.tab" },
+      { ...view, slot: "app.menu" },
+    ],
+  });
+  const admitted = checkManifestJson(JSON.stringify(manifest));
+  if (!admitted.ok) throw new Error("Expected a valid format-2 fixture");
+  expect(checkStoredManifest(JSON.parse(JSON.stringify(admitted.manifest)))).toEqual({
+    ok: true,
+    manifest: admitted.manifest,
+  });
+
+  for (const [patch, code] of [
+    [{ format: 3 }, "value"],
+    [{ engines: { weft: ">1.0.0 <1.0.1" } }, "version_range"],
+    [{ requiresCapabilities: { "sample.unknown": "^1" } }, "capability"],
+    [{ providesCapabilities: { "sample.unknown": "1" } }, "capability"],
+    [{ actions: [action, { ...action }] }, "duplicate"],
+    [{ actions: [{ ...action, extra: true }] }, "unknown_property"],
+    [{ ui: [{ ...view, slot: "app.unknown" }] }, "unknown_slot"],
+    [{ unexpected: true }, "unknown_property"],
+  ] as const) {
+    const input = { ...manifest, ...patch };
+    const reloaded = checkStoredManifest(input);
+    expect(reloaded).toMatchObject({ ok: false, issue: { code } });
+    expect(checkManifestJson(JSON.stringify(input))).toMatchObject({
+      ok: false,
+      issues: [reloaded.ok ? null : reloaded.issue],
+    });
+  }
+});
 
 describe("checkManifest", () => {
   it("explains the Vendite manifest in Italian", () => {

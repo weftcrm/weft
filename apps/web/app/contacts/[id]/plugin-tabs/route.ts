@@ -10,7 +10,6 @@ import {
   projectPluginContact,
   releasePluginContext,
 } from "@weft/core";
-import { checkManifestView, isPluginId } from "@weft/plugin-manifest";
 import { instanceCompanyId } from "../../../../lib/company";
 import { businessPool, pluginHostPool } from "../../../../lib/database";
 import { logEvent } from "../../../../lib/log";
@@ -32,20 +31,16 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
     }
 
     const [slot] = CONTACT_SLOTS;
-    // The SQL projection already matches this slot exactly.
-    const rows = await pluginSlotCards(pool, company, person, slot);
-    const tabs = rows.flatMap(({ plugin_id, publisher, declaration }) => {
-      const checked = checkManifestView(declaration);
-      if (!checked.ok) {
-        const code = checked.issue.code;
-        logEvent(
-          code === "unknown_component" ? "plugin_slot.unknown_component" : "plugin_slot.invalid",
-        );
-        return [];
-      }
-      if (!isPluginId(plugin_id) || !checked.view.content) return [];
-      return [{ publisher, tab: { pluginId: plugin_id, content: checked.view.content } }];
+    const rows = await pluginSlotCards(pool, company, person, slot, (code) => {
+      logEvent(
+        code === "unknown_component" ? "plugin_slot.unknown_component" : "plugin_slot.invalid",
+      );
     });
+    const tabs = rows.flatMap(({ plugin_id, publisher, declaration }) =>
+      declaration.content
+        ? [{ publisher, tab: { pluginId: plugin_id, content: declaration.content } }]
+        : [],
+    );
     const projected = await Promise.all(
       tabs.map(async ({ publisher, tab }) => {
         const verified = await loadOfficialPlugin(host, company, tab.pluginId, publisher);

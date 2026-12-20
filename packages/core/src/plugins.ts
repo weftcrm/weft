@@ -3,12 +3,13 @@ import { lstat, readFile } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 import {
   type CheckResult,
-  CONTACT_SLOTS,
   checkManifestJson,
+  checkStoredManifest,
   isPluginId,
-  MAX_MANIFEST_BYTES,
-  MENU_SLOTS,
+  type ManifestErrorCode,
+  type ManifestView,
   type PluginManifest,
+  VIEW_SLOTS,
 } from "@weft/plugin-manifest";
 import type pg from "pg";
 import type { PersonActor } from "./actions.ts";
@@ -30,7 +31,7 @@ import { admitPluginContentDir, providesTaxRegime, taxPackDeclaresCode } from ".
 export type PluginState = "enabled" | "disabled" | "uninstalled_retained";
 export type PluginChange = "enable" | "disable" | "uninstall";
 
-const UI_SLOTS: readonly string[] = [...CONTACT_SLOTS, ...MENU_SLOTS];
+const UI_SLOTS: readonly string[] = VIEW_SLOTS;
 
 export const PLUGIN_ANSWERS = [
   "installed",
@@ -360,31 +361,57 @@ export async function pluginDeclarations<Surface extends keyof PluginSurfaces>(
   pluginId: string,
   surface: Surface,
 ): Promise<PluginSurfaces[Surface] | null> {
+  const [card] = await reloadPluginCards(business, companyId, actor, pluginId, null);
+  if (!card) return null;
+  const surfaces: PluginSurfaces = {
+    ui: card.ui,
+    actions: card.actions,
+    jobs: card.jobs,
+    search: card.data.search,
+    events: card.events,
+  };
+  return Object.hasOwn(surfaces, surface) ? surfaces[surface] : null;
+}
+
+/** Validate the entire stored card before reading any declaration from it. */
+async function reloadPluginCards(
+  business: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  pluginId: string | null,
+  slot: string | null,
+  refused?: (code: ManifestErrorCode) => void,
+): Promise<PluginManifest[]> {
   return asViewer(business, companyId, actor, async (client) => {
-    const result = await client.query<{ declarations: PluginSurfaces[Surface] | null }>(
-      "select weft.plugin_declarations($1, $2) as declarations",
-      [pluginId, surface],
+    const result = await client.query<{ plugin_id: string; manifest: unknown }>(
+      "select * from weft.plugin_cards_for_reload($1, $2)",
+      [pluginId, slot],
     );
-    return result.rows[0]?.declarations ?? null;
+    return result.rows.flatMap(({ plugin_id, manifest }) => {
+      const checked = checkStoredManifest(manifest);
+      if (!checked.ok) {
+        refused?.(checked.issue.code);
+        return [];
+      }
+      if (checked.manifest.id !== plugin_id) {
+        refused?.("reference");
+        return [];
+      }
+      return [checked.manifest];
+    });
   });
 }
 
-/** Untrusted declarations, read afresh under the viewer's session and company. */
+/** Validated declarations, read afresh under the viewer's session and company. */
 export async function pluginSlot(
   business: pg.Pool,
   companyId: string,
   actor: PersonActor,
   slot: string,
-): Promise<readonly { plugin_id: string; declaration: unknown }[]> {
-  if (!UI_SLOTS.includes(slot)) return [];
-  return asViewer(business, companyId, actor, async (client) => {
-    const result = await client.query<{ plugin_id: string; declaration: unknown }>(
-      "select * from weft.plugin_slot($1, $2)",
-      // PostgreSQL prints JSONB with separator spaces. Allow for that expansion.
-      [slot, 2 * MAX_MANIFEST_BYTES],
-    );
-    return result.rows;
-  });
+): Promise<readonly { plugin_id: string; declaration: ManifestView }[]> {
+  return (await pluginSlotCards(business, companyId, actor, slot)).map(
+    ({ plugin_id, declaration }) => ({ plugin_id, declaration }),
+  );
 }
 
 /** A live slot with the installed publisher for host integrations. */
@@ -393,15 +420,15 @@ export async function pluginSlotCards(
   companyId: string,
   actor: PersonActor,
   slot: string,
-): Promise<readonly { plugin_id: string; publisher: string; declaration: unknown }[]> {
+  refused?: (code: ManifestErrorCode) => void,
+): Promise<readonly { plugin_id: string; publisher: string; declaration: ManifestView }[]> {
   if (!UI_SLOTS.includes(slot)) return [];
-  return asViewer(business, companyId, actor, async (client) => {
-    const result = await client.query<{
-      plugin_id: string;
-      publisher: string;
-      declaration: unknown;
-    }>("select * from weft.plugin_slot_cards($1, $2)", [slot, 2 * MAX_MANIFEST_BYTES]);
-    return result.rows;
+  const cards = await reloadPluginCards(business, companyId, actor, null, slot, refused);
+  return cards.flatMap((card) => {
+    const declaration = card.ui.find(
+      (view) => view.slot === slot && view.content && view.lineKind === undefined,
+    );
+    return declaration ? [{ plugin_id: card.id, publisher: card.publisher, declaration }] : [];
   });
 }
 

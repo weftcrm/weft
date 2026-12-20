@@ -82,6 +82,6 @@ The public install pages name upgrades through S47. Pending migrations now run t
 
 - **Read-only plugin tools** depend on [`0065_plugin_assistant_read.sql`](../packages/core/migrations/0065_plugin_assistant_read.sql) and [`0066_plugin_mcp_tools.sql`](../packages/core/migrations/0066_plugin_mcp_tools.sql). The company row stores `grant_generation`. The assistant login can resolve an enabled official Sales card. MCP lists `sales_quotes_list` and `sales_orders_list` only when the target launcher, the artefact store and the signed barrier report all check. Both tools are read-only, take `limit` from 1 to 16, and return visible rows only. `quote_get`, `quote_list` and `order_get` stay unknown. Live ChatGPT and Grok results are not recorded. Claude is not verified. Phone push results stay in [push-acceptance.md](./push-acceptance.md), which still has no verified combination.
 
-The next slice is not chosen here.
+- **Extension contracts:** Migration [0067](../packages/core/migrations/0067_plugin_card_reload.sql) adds a bounded, viewer-scoped read for installed cards. The host revalidates the full format-2 card before exposing contact tabs, menu declarations or a declaration by plugin ID. Valid cards do not need reinstalling. The closed capability registry and MCP catalogue are unchanged. The PostgreSQL 18/19 database suites cover malformed stored cards, and the sealed browser suite checks a valid card after reload.
 
 Update this page in the pull request that merges a slice. Back to the [Overview](./overview.md).

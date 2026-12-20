@@ -3748,6 +3748,13 @@ test("renders bilingual contact tabs with keyboard access and drops Saluti on ca
       "Saluti's slot contains exactly the name and phone refusal",
     ).toBe(true);
     expect((await pluginRead.text()).includes(phone)).toBe(false);
+
+    // A reload reads the installed format-2 cards again, including the static upload.
+    await page.reload();
+    await expect(tab).toBeVisible();
+    await expect(panel.getByText("Ciao da Saluti!", { exact: true })).toBeVisible();
+    await expect(page.getByRole("tab", { name: previewTitle, exact: true })).toBeVisible();
+
     async function checkContendedTab(tabPanel: Locator, message: string, refusal: string) {
       await page.route(
         `**${contact}/plugin-tabs`,

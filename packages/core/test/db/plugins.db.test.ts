@@ -694,6 +694,66 @@ it("refuses malformed declarations at the business database boundary", async () 
   expect(await pluginDeclarations(business, company, owner, plugin, "ui")).toBeNull();
 });
 
+it("rechecks stored version, action, slot and capability contracts before loading declarations", async () => {
+  const plugin = "com.example.reload-fixture";
+  const [tab] = saluti.ui;
+  if (!tab) throw new Error("Missing Saluti view");
+  const json = JSON.stringify({
+    ...saluti,
+    id: plugin,
+    ui: [tab, { ...tab, slot: "app.menu" }],
+  });
+  expect(await installPlugin(business, company, owner, json)).toEqual({ answer: "installed" });
+  const actions = () => pluginDeclarations(business, company, sales, plugin, "actions");
+  const isVisible = async (slot: string) =>
+    (await pluginSlot(business, company, sales, slot)).some(
+      ({ plugin_id }) => plugin_id === plugin,
+    );
+  const write = (value: unknown) =>
+    admin.query("update weft.plugins set manifest = $3 where company_id = $1 and plugin_id = $2", [
+      company,
+      plugin,
+      JSON.stringify(value),
+    ]);
+
+  const admitted = checkManifestJson(json);
+  if (!admitted.ok) throw new Error("Missing valid reload fixture");
+  const card = admitted.manifest;
+  try {
+    expect(await actions()).toEqual(card.actions);
+    expect(await isVisible("contact.detail.tab")).toBe(true);
+    expect(await isVisible("app.menu")).toBe(true);
+    expect(await pluginDeclarations(business, other, otherOwner, plugin, "actions")).toBeNull();
+
+    for (const patch of [
+      { unknown: true },
+      { engines: { weft: ">1.0.0 <1.0.1" } },
+      { providesCapabilities: { "sample.unknown": "1" } },
+      { actions: [{ ...card.actions[0], unknown: true }] },
+      { ui: [...card.ui, { ...tab, slot: "app.unknown" }] },
+      { ui: {} },
+    ]) {
+      await write({ ...card, ...patch });
+      expect(await actions()).toBeNull();
+      expect(await isVisible("contact.detail.tab")).toBe(false);
+      expect(await isVisible("app.menu")).toBe(false);
+    }
+
+    await write(card);
+    expect(await actions()).toEqual(card.actions);
+    expect(await changePlugin(business, company, owner, "disable", plugin)).toEqual({
+      answer: "disabled",
+    });
+    expect(await actions()).toBeNull();
+    expect(await isVisible("contact.detail.tab")).toBe(false);
+  } finally {
+    await admin.query("delete from weft.plugins where company_id = $1 and plugin_id = $2", [
+      company,
+      plugin,
+    ]);
+  }
+});
+
 it("refuses a success fact without the lifecycle team-effect receipt", async () => {
   const target = randomUUID();
   await expect(
