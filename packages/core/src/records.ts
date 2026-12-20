@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+
 import { randomUUID } from "node:crypto";
 import type pg from "pg";
 import type { PersonActor } from "./actions.ts";
 import { ActionDeniedError, ActionFailedError } from "./audit.ts";
+import { type RecordPolicy, recordPolicy } from "./authorize.ts";
 import { contactRelationCursor } from "./contact-relations.ts";
 import { asViewer } from "./contacts.ts";
 import { performAction } from "./core-actions.ts";
@@ -69,7 +71,7 @@ const ACTIONS = {
 export type RecordCommand =
   | { operation: "define"; name: string; schema: string }
   | { operation: "publish"; target: string; schema: string }
-  | { operation: "create"; versionId: string; siteId: string; data: string }
+  | { operation: "create"; policy?: RecordPolicy; versionId: string; siteId: string; data: string }
   | { operation: "change"; target: string; data: string }
   | { operation: "delete"; target: string }
   | { operation: "link" | "unlink"; target: string; otherId: string };
@@ -99,13 +101,16 @@ export function recordCommand(read: (field: string) => unknown): RecordCommand {
         target: identifier(read("target")),
         schema: text(read("schema")),
       };
-    case "create":
+    case "create": {
+      const policy = read("policy");
       return {
+        ...(policy == null ? {} : { policy: recordPolicy(policy as RecordPolicy) }),
         operation: "create",
         versionId: identifier(read("versionId")),
         siteId: identifier(read("siteId")),
         data: text(read("data")),
       };
+    }
     case "change":
       return { operation: "change", target: identifier(read("target")), data: text(read("data")) };
     case "delete":
@@ -220,4 +225,26 @@ export function readContractRecord(
   return readView<ContractRecord>(pool, company, person, "select weft.record_for($1) as view", [
     id,
   ]);
+}
+
+export type SubjectRecordKind = "note" | "activity" | "plugin" | "record";
+
+/** Release an assignment restriction once, keeping the field checks and private review log. */
+export async function reviewRecord(
+  pool: pg.Pool,
+  company: string,
+  viewer: PersonActor,
+  kind: SubjectRecordKind,
+  id: string,
+  reason: string,
+): Promise<void> {
+  if (typeof reason !== "string" || !reason.trim() || Array.from(reason).length > 1000)
+    throw new TypeError("A review reason is required");
+  await asViewer(pool, company, viewer, async (client) => {
+    await client.query("select weft.review_record($1,$2,$3)", [
+      kind,
+      identifier(id),
+      reason.trim(),
+    ]);
+  });
 }

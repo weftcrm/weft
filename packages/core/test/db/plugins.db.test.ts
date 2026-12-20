@@ -12,11 +12,14 @@ import { asViewer } from "../../src/contacts.ts";
 import {
   BUSINESS_ROLE,
   changePlugin,
+  checkIncomingDuplicates,
+  closeImportSession,
   contactIdFromSeed,
   createContact,
   createOwner,
   createPerson,
   createSite,
+  importSubjectRecord,
   installOfficialPlugin,
   installPlugin,
   issueInstallCode,
@@ -27,6 +30,7 @@ import {
   listPlugins,
   loadOfficialPlugin,
   MIGRATOR_ROLE,
+  openImportSession,
   type PluginContextTarget,
   pluginDeclarations,
   pluginSlot,
@@ -34,6 +38,7 @@ import {
   projectPluginEvent,
   projectPluginEventForDispatch,
   RUNTIME_ROLE,
+  readContact,
   readPluginRecord,
   readRoles,
   releasePluginContext,
@@ -2396,4 +2401,122 @@ it("enforces paged reads, byte caps, true concurrency, server-side undo, timeout
     previous: { version: 2 },
     version: 3,
   });
+});
+
+it("imports private history once and rechecks every subject before SDK paging, edits and undo", async () => {
+  await installPlugin(business, company, owner, json);
+  await perform("enable", id);
+  const first = await createSite(business, company, owner, "First");
+  const second = await createSite(business, company, owner, "Second");
+  await setPersonSites(business, company, owner, sales.id, [first, second]);
+  const a = await createContact(business, company, sales, {
+    kind: "person",
+    name: "North",
+    siteId: first,
+  });
+  const b = await createContact(business, company, sales, {
+    kind: "person",
+    name: "South",
+    siteId: second,
+  });
+  const session = await openImportSession(business, company, owner, {
+    source: "sample",
+    adapterKind: "subject_records",
+    batchKey: "batch",
+  });
+  const resource = "saluti.greeting";
+  const common = {
+    sourceTable: "archive",
+    contactId: a,
+    authorId: sales.id,
+    createdAt: "2019-10-10T10:00:00Z",
+    policy: { subjects: [a, b] },
+  };
+  const note = { ...common, sourceKey: "note", kind: "note" as const, body: "Historical note" };
+  const plugin = {
+    ...common,
+    sourceKey: "plugin",
+    kind: "plugin" as const,
+    pluginId: id,
+    recordKey: "archive",
+    resource,
+    label: "Private label",
+    value: "Private data",
+  };
+  const apply = (row: typeof note | typeof plugin) =>
+    importSubjectRecord(business, company, owner, session, row);
+  for (const row of [note, plugin]) {
+    const inserted = await apply(row);
+    expect(inserted.outcome).toBe("applied");
+    expect(await apply(row)).toEqual({ ...inserted, outcome: "skipped" });
+  }
+  expect(await apply({ ...note, body: "Different" })).toEqual({ outcome: "conflict" });
+  await expect(
+    apply({ ...note, sourceKey: "wrong", policy: { subjects: [a, randomUUID()] } }),
+  ).rejects.toThrow();
+  await closeImportSession(business, company, owner, session, "completed");
+  await expect(apply(note)).rejects.toThrow();
+  expect((await readContact(business, company, sales, a))?.notes).toMatchObject([
+    { body: note.body, authorId: sales.id, createdAt: new Date(note.createdAt) },
+  ]);
+  expect((await readContact(business, company, owner, a))?.notes).toEqual([]);
+  const target: PluginContextTarget = {
+    companyId: company,
+    actor: sales,
+    pluginId: id,
+    publisher: saluti.publisher,
+    operation: "core.plugin.records@1",
+    targetId: a,
+  };
+  const token = await issuePluginContext(business, target);
+  if (!token) throw new Error("Missing context");
+  const read = () =>
+    readPluginRecord(business, target, token, resource, "archive", ["label", "value"]);
+  expect(await read()).toMatchObject({ status: "ok", record: { value: plugin.value } });
+  const updated = await writePluginRecord(business, target, token, {
+    op: "update",
+    resource,
+    recordKey: "archive",
+    fields: { label: "Sensitive" },
+    expectedVersion: 1,
+  });
+  if (updated.status !== "saved") throw new Error("Missing edit");
+  expect(
+    await writePluginRecord(business, target, token, {
+      op: "create",
+      resource,
+      recordKey: "new",
+      fields: { label: "New", value: "Private" },
+      policy: common.policy,
+    }),
+  ).toMatchObject({ status: "saved" });
+  await setPersonSites(business, company, owner, sales.id, [first]);
+  expect((await readContact(business, company, sales, a))?.notes).toEqual([]);
+  expect(await read()).toEqual({ status: "missing" });
+  expect(
+    await listPluginRecords(business, target, token, { resource, fields: ["label"], limit: 1 }),
+  ).toEqual({ status: "ok", items: [], nextCursor: null });
+  expect(
+    await writePluginRecord(business, target, token, {
+      op: "update",
+      resource,
+      recordKey: "archive",
+      fields: { label: "Denied" },
+      expectedVersion: 1,
+    }),
+  ).toEqual({ status: "missing" });
+  expect(
+    await undoPluginRecord(business, target, token, {
+      resource,
+      recordKey: "archive",
+      factId: updated.factId,
+    }),
+  ).toEqual({ status: "missing" });
+  const warn = vi.fn(async () => {});
+  expect(
+    await checkIncomingDuplicates(business, company, sales, { name: "South" }, warn),
+  ).toBeUndefined();
+  expect(warn).toHaveBeenCalledWith({ elsewhere: { siteName: "Second", assigneeName: "Giulia" } });
+  await perform("disable", id);
+  expect(await read()).toEqual({ status: "denied" });
 });

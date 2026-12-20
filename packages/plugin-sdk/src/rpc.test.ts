@@ -527,6 +527,30 @@ describe("paged reads, versioned writes, and call budget", () => {
     actions: [],
   };
 
+  it("carries a bounded subject set only on create", async () => {
+    const harness = createTestHarness({ manifest: shelfManifest, handle: (req) => req.params });
+    const fields = { record_key: "shelf-1", label: "Box", value: "Sample" };
+    const a = "11111111-1111-4111-8111-111111111111";
+    const policy = { subjects: [a], origin: "memory" };
+    await harness.run(async (client) => {
+      for (const subjects of [[], [a, a], ["invalid"]]) {
+        await expect(
+          client.writeRecord("bottega.shelf", "create", fields, undefined, {
+            policy: { subjects },
+          }),
+        ).rejects.toMatchObject({ code: "protocol" });
+      }
+      await expect(
+        client.writeRecord("bottega.shelf", "update", { label: "Shelf" }, "shelf-1", {
+          policy,
+          expectedVersion: 1,
+        }),
+      ).rejects.toMatchObject({ code: "protocol" });
+      await expect(
+        client.writeRecord("bottega.shelf", "create", fields, undefined, { policy }),
+      ).resolves.toMatchObject({ fields, policy });
+    });
+  });
   it("enforces field grants, page limits, expectedVersion, and call budgets", async () => {
     const harness = createTestHarness({
       manifest: shelfManifest,

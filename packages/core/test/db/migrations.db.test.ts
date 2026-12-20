@@ -76,6 +76,7 @@ const SHIPPED = [
   "0067_plugin_card_reload",
   "0068_import_session",
   "0069_plugin_actions",
+  "0070_record_subjects",
 ];
 
 const databases: TestDatabase[] = [];

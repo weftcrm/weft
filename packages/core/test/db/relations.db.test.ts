@@ -366,6 +366,7 @@ it("keeps the S16 SQL contract and undoes a populated merge after upgrading from
       .sort(),
   ).toEqual(
     [
+      "function weft.add_subject_text(p_call uuid, p_contact uuid, p_policy jsonb, p_body text, p_kind text, p_local text, p_assignee uuid): EXECUTE",
       "function weft.agenda_for(p_day date, p_after uuid): EXECUTE",
       "function weft.appearance_for(): EXECUTE",
       "function weft.audit_search_actor(p_call uuid, p_actor uuid, p_reason text, p_after uuid): EXECUTE",
@@ -432,6 +433,7 @@ it("keeps the S16 SQL contract and undoes a populated merge after upgrading from
       "function weft.record_history_for(p_kind text, p_record uuid, p_after uuid): EXECUTE",
       "function weft.record_types_for(p_type uuid): EXECUTE",
       "function weft.records_for(p_version uuid, p_after uuid): EXECUTE",
+      "function weft.review_record(p_kind text, p_id uuid, p_reason text): EXECUTE",
       BULK_STATUS_GRANT,
       DIRECTORY_GRANT,
       ...CATALOG_GRANTS,

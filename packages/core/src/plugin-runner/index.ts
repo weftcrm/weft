@@ -4,6 +4,7 @@ import { isPluginId } from "@weft/plugin-manifest";
 import type { RpcRequest, RpcResponse } from "@weft/plugin-sdk";
 import type pg from "pg";
 import type { PersonActor } from "../actions.ts";
+import { type RecordPolicy, recordPolicy } from "../authorize.ts";
 import { asViewer, ViewerMismatchError } from "../contacts.ts";
 import { withCompany } from "../context.ts";
 import {
@@ -350,6 +351,14 @@ async function startPluginRunner(
               writeFields = rawFields;
             }
             if (typeof recordKey !== "string") return denied(call, "invalid");
+            let policy: RecordPolicy | undefined;
+            if (call.params.policy !== undefined) {
+              try {
+                policy = recordPolicy(call.params.policy as RecordPolicy, target.targetId);
+              } catch {
+                return denied(call, "invalid");
+              }
+            }
             const written = await writePluginRecord(
               pools.business,
               target,
@@ -359,6 +368,7 @@ async function startPluginRunner(
                 resource,
                 recordKey,
                 fields: writeFields,
+                ...(policy ? { policy } : {}),
                 ...(typeof expectedVersion === "number" ? { expectedVersion } : {}),
                 ...(typeof idempotencyKey === "string" ? { idempotencyKey } : {}),
               },

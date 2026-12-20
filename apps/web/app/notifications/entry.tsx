@@ -7,6 +7,7 @@
 // so a screen reader's list of controls tells two alike rows apart. Rows of a
 // list whose names are still the same (two tasks of one title, for one
 // contact, in one minute) are numbered among themselves: "1 of 2 alike".
+// S66 keeps the assignment and time but omits task and contact details even in accessible names.
 import type { NotificationEntry } from "@weft/core";
 import type { Translate } from "../../i18n/translate";
 import { actorLabel } from "../../lib/actor-label";
@@ -32,17 +33,13 @@ function partsOf(entry: NotificationEntry, t: Translate, when: Intl.DateTimeForm
     } else {
       text = t("notifications.reuse");
     }
-    return { text, time, contact: null, name: ` – ${text} – ${time}` };
+    return { text, time, name: ` – ${text} – ${time}` };
   }
   const text = t("notifications.taskAssigned", {
     actor: actorLabel(t, entry, "notifications.someone"),
-    title: entry.title,
-  });
-  const contact = t("notifications.onContact", {
-    contact: entry.contactName ?? t("notifications.hiddenName"),
   });
   const time = when.format(new Date(entry.createdAt));
-  return { text, contact, time, name: ` – ${text} – ${contact} – ${time}` };
+  return { text, time, name: ` – ${text} – ${time}` };
 }
 
 /** The place of a row among the rows of its list with the same name. */
@@ -100,7 +97,7 @@ export function NotificationItem({
   /** Its place among rows of the same name, in a list that has several. */
   alike?: Alike | undefined;
 }) {
-  const { text, contact, time, name } = partsOf(entry, t, when);
+  const { text, time, name } = partsOf(entry, t, when);
   const place = alike === undefined ? "" : ` – ${t("notifications.alike", { ...alike })}`;
   // Read by screen readers after the visible word of each action.
   const named = <span className="shell__hidden">{`${name}${place}`}</span>;
@@ -113,7 +110,6 @@ export function NotificationItem({
           <time dateTime={entry.createdAt}>{time}</time>
         </p>
         <p className="notification__text">{text}</p>
-        {contact && <p className="notification__contact">{contact}</p>}
         <div className="form form--inline">
           {entry.kind === "assistant_confirmation" ? (
             <a

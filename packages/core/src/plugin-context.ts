@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+
 import { createHash, randomBytes } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { isDottedName, isPluginId } from "@weft/plugin-manifest";
 import type pg from "pg";
 import type { PersonActor } from "./actions.ts";
+import { type RecordPolicy, recordPolicy } from "./authorize.ts";
 import { asViewer, ViewerMismatchError } from "./contacts.ts";
 import { withCompany } from "./context.ts";
 
@@ -472,6 +474,7 @@ export async function writePluginRecord(
     readonly resource: string;
     readonly recordKey: string;
     readonly fields: Readonly<Record<string, unknown>>;
+    readonly policy?: RecordPolicy;
     readonly expectedVersion?: number;
     readonly idempotencyKey?: string;
   },
@@ -525,7 +528,11 @@ export async function writePluginRecord(
           options.op,
           options.resource,
           options.recordKey,
-          JSON.stringify(options.fields),
+          JSON.stringify(
+            options.policy === undefined
+              ? options.fields
+              : { ...options.fields, policy: recordPolicy(options.policy, target.targetId) },
+          ),
           options.expectedVersion ?? null,
           options.idempotencyKey ?? null,
         ]);

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { type RecordPolicy, recordPolicy } from "./authorize.ts";
 // The contacts of a company (slice S14): the people and companies it works
 // with, their email addresses and phone numbers, and the notes people write
 // about them.
@@ -258,6 +259,7 @@ export interface ContactCreation extends ContactInput {
 
 /** The input of core.contact.note_added@1. */
 export interface NoteInput {
+  readonly policy?: RecordPolicy;
   readonly body: string;
 }
 
@@ -811,8 +813,12 @@ export async function addContactNote(
   actor: PersonActor,
   contactId: string,
   body: string,
+  policy?: RecordPolicy,
 ): Promise<void> {
-  const note: NoteInput = { body: noteBody(body) };
+  const note: NoteInput = {
+    body: noteBody(body),
+    ...(policy === undefined ? {} : { policy: recordPolicy(policy, contactId) }),
+  };
   await performAction(pool, {
     companyId,
     actor,
