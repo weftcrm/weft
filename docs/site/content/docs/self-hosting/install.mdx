@@ -13,9 +13,7 @@ Weft has no packaged release yet. This page describes what a server needs to run
 - **PostgreSQL 19 or 18.** Weft's database and browser tests run on both.
 - **A superuser connection** to that server, for each run of `pnpm db:provision`: on the first install and on every upgrade. The app never holds it.
 
-To send mail, the `work` command needs an SMTP server (see [The work command](#the-work-command)). The app, the setup of the first owner, and the `retain` command run without one. ### Retention
-
-`retain` deletes stored files whose retention ended. It publishes an upload whose saved bytes match the recorded size when the contact has fewer than 10 published files, abandons that upload when the contact already has 10 even if the bytes match, and abandons one that has waited an hour without those bytes.
+To send mail, the `work` command needs an SMTP server (see [The work command](#the-work-command)). The app, the setup of the first owner, and the `retain` command run without one. `retain` deletes stored files whose retention ended. It publishes an upload whose saved bytes match the recorded size when the contact has fewer than 10 published files, abandons that upload when the contact already has 10 even if the bytes match, and abandons one that has waited an hour without those bytes.
 
 ## Database roles
 
