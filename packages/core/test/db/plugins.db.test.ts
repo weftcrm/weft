@@ -2281,6 +2281,76 @@ it("enforces paged reads, byte caps, true concurrency, server-side undo, timeout
   await releasePluginContext(business, targetA, revokedToken);
 
   // Disabling the plugin immediately invalidates an active token.
+  // Before disabling, verify plugin_data_get and plugin_search never return
+  // contact-scoped rows (including records on contacts invisible to the caller),
+  // while still returning global (contact_id is null) rows.
+  const pluginManagerRoleId = randomUUID();
+  await admin.query(
+    `insert into weft.roles (id, company_id, name, ready_key) values ($1, $2, 'Plugin manager', null)`,
+    [pluginManagerRoleId, company],
+  );
+  await admin.query(
+    `insert into weft.role_grants (company_id, role_id, resource, operation, scope, fields)
+     values ($1, $2, 'plugin', 'update', 'all', array['lifecycle'])`,
+    [company, pluginManagerRoleId],
+  );
+  const managerSiteAId = await createPerson(
+    business,
+    company,
+    owner,
+    { name: "Manager A", email: "manager-a@example.test" },
+    hash,
+  );
+  await setPersonRoles(business, company, owner, managerSiteAId, [pluginManagerRoleId]);
+  await setPersonSites(business, company, owner, managerSiteAId, [siteA]);
+  const managerSiteA = await actor(managerSiteAId);
+  // Manager A has no contact read grant and cannot open a plugin context for contact B.
+  expect(await issuePluginContext(business, { ...targetB, actor: managerSiteA })).toBeNull();
+  // Create a contact-scoped row on contact B with no matching global key.
+  expect(
+    await writePluginRecord(business, targetB, tokenB, {
+      op: "create",
+      resource: "saluti.greeting",
+      recordKey: "site-b-secret",
+      fields: { label: "Site B secret", value: "Private to site B" },
+    }),
+  ).toMatchObject({ status: "saved", recordKey: "site-b-secret", version: 1 });
+  // Enable search on saluti.greeting for this check so plugin_search would match
+  // if contact_id is null were missing.
+  await admin.query(
+    `update weft.plugins
+        set manifest = jsonb_set(manifest, '{data,search}', '["saluti.greeting"]'::jsonb)
+      where company_id = $1 and plugin_id = $2`,
+    [company, id],
+  );
+  await asViewer(business, company, managerSiteA, async (client) => {
+    // Contact B (site B, invisible to managerSiteA) has a contact-scoped "site-b-secret" row.
+    // plugin_data_get must not return contact-scoped rows.
+    const hiddenGet = await client.query<{ v: unknown }>(
+      "select weft.plugin_data_get($1, 'saluti.greeting', 'site-b-secret') as v",
+      [id],
+    );
+    expect(hiddenGet.rows[0]?.v).toBeNull();
+    // plugin_search must not return contact-scoped rows from site B or site A.
+    const hiddenSearch = await client.query<{ record_key: string; label: string }>(
+      "select record_key, label from weft.plugin_search($1, 'Site B')",
+      [id],
+    );
+    expect(hiddenSearch.rows).toEqual([]);
+    // Global rows (contact_id is null) remain readable and searchable, never
+    // shadowed by contact-scoped rows sharing the same record_key.
+    const globalGet = await client.query<{ v: unknown }>(
+      "select weft.plugin_data_get($1, 'saluti.greeting', 'greeting') as v",
+      [id],
+    );
+    expect(globalGet.rows[0]?.v).toBe("g2");
+    const globalSearch = await client.query<{ record_key: string; label: string }>(
+      "select record_key, label from weft.plugin_search($1, 'Global')",
+      [id],
+    );
+    expect(globalSearch.rows).toEqual([{ record_key: "greeting", label: "Global v2" }]);
+  });
+
   const disableToken = await issuePluginContext(business, viewerTarget);
   expect(disableToken).not.toBeNull();
   if (!disableToken) return;

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Declarative Saluti demo record route. Scoped strictly to SALUTI and its
-// saluti.greeting resource; never exposes raw storage of arbitrary plugins.
+// Demonstration-only Saluti record route for S62. Scoped strictly to SALUTI
+// and its saluti.greeting resource so raw storage of arbitrary plugins is
+// never exposed; to be replaced by the declared plugin forms/modules of S63
+// and S65.
 import {
   issuePluginContext,
   listPluginRecords,

@@ -82,6 +82,61 @@ create or replace function weft.plugin_data_put(
 revoke all on function weft.plugin_data_put(text, text, text, text, jsonb) from public;
 grant execute on function weft.plugin_data_put(text, text, text, text, jsonb) to weft_business;
 
+-- Keep plugin_data_get and plugin_search scoped to global (contact_id is null)
+-- rows so contact-scoped records are never exposed outside contact visibility
+-- and site grants.
+create or replace function weft.plugin_data_get(p_plugin_id text, p_resource text, p_key text)
+  returns jsonb
+  language plpgsql stable security definer set search_path = ''
+  as $$
+  declare
+    result jsonb;
+  begin
+    if not weft.can_manage_plugins(weft.require_full_person()) then
+      raise exception 'plugin management right required' using errcode = '42501';
+    end if;
+    if p_key is null or p_key !~ '^[a-z0-9][a-z0-9_-]{0,62}$' then
+      return null;
+    end if;
+    select d.value into result
+      from weft.plugin_data d
+      join weft.plugins p on p.id = d.plugin and p.company_id = d.company_id
+     where p.plugin_id = p_plugin_id
+       and p.state in ('enabled', 'disabled')
+       and d.contact_id is null
+       and d.resource = p_resource
+       and d.record_key = p_key
+       and d.company_id = weft.current_company_id();
+    return result;
+  end
+  $$;
+revoke all on function weft.plugin_data_get(text, text, text) from public;
+grant execute on function weft.plugin_data_get(text, text, text) to weft_business;
+
+create or replace function weft.plugin_search(p_plugin_id text, p_prefix text)
+  returns table (resource text, record_key text, label text)
+  language plpgsql stable security definer set search_path = ''
+  as $$
+  begin
+    if not weft.can_manage_plugins(weft.require_full_person()) then
+      raise exception 'plugin management right required' using errcode = '42501';
+    end if;
+    if p_prefix is null or pg_catalog.octet_length(p_prefix) not between 1 and 256 then return; end if;
+    return query
+      select d.resource, d.record_key, d.label
+        from weft.plugins p
+        join weft.plugin_data d on d.company_id = p.company_id and d.plugin = p.id
+       where p.plugin_id = p_plugin_id and p.state = 'enabled'
+         and d.contact_id is null
+         and (p.manifest#>'{data,search}') operator(pg_catalog.?) d.resource
+         and pg_catalog.starts_with(pg_catalog.lower(d.label), pg_catalog.lower(p_prefix))
+       order by d.resource, d.record_key
+       limit 50;
+  end
+  $$;
+revoke all on function weft.plugin_search(text, text) from public;
+grant execute on function weft.plugin_search(text, text) to weft_business;
+
 -- Keep S29 event record creation targeting the partial global unique index.
 create or replace function weft.plugin_event_create_record(
   p_installation uuid, p_token bytea, p_digest text, p_key uuid,
