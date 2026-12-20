@@ -15,7 +15,7 @@ What will go here, following the approved design:
 
 Not here: quotes, orders, price lists, WhatsApp and other channel integrations, country-specific tax rules. Those belong in plugins (`plugins/`). Nothing customer-specific ever goes in this repository.
 
-Stack: Next.js 16, TypeScript, PostgreSQL (19 by default, every test also on 18). Authentication: Better Auth 1.7.30 (exact pin), email and password, on PostgreSQL only.
+Stack: Next.js 16, TypeScript, PostgreSQL (19 by default, every test also on 18). Authentication: Better Auth 1.7.31 (exact pin), email and password, on PostgreSQL only.
 
 ## Configuration
 

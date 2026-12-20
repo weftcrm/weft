@@ -27,7 +27,7 @@ Parts of Weft were written with AI coding assistants, under human direction and 
 
 Next.js 16, TypeScript, PostgreSQL 19 (every test also runs on 18), pnpm workspaces, Biome, Vitest. Desktop app: Tauri, with Electron as the fallback.
 
-Authentication: Better Auth 1.7.30 (email and password), with Weft's own two-step sign-in, lockout and password reset; see [Status](wiki/status.md).
+Authentication: Better Auth 1.7.31 (email and password), with Weft's own two-step sign-in, lockout and password reset; see [Status](wiki/status.md).
 
 ## Getting started
 

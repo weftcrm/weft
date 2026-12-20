@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Sign-in: Better Auth 1.7.30 with email and password, on PostgreSQL only (no
+// Sign-in: Better Auth 1.7.31 with email and password, on PostgreSQL only (no
 // Redis), in the weft_auth schema (migration 0005), through the app's checked
 // weft_runtime pool.
 //
