@@ -41,6 +41,9 @@ export interface RecordHistory {
     readonly confirmedAt?: string;
     readonly imported?: boolean;
     readonly importSource?: string;
+    readonly importConflict?: boolean;
+    readonly originalAuthorName?: string | null;
+    readonly originalOccurredAt?: string | null;
     readonly canUndo: boolean;
     readonly custom?: { readonly label: string; readonly value: string | null };
   })[];

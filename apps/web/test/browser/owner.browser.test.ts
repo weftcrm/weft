@@ -63,6 +63,7 @@ import {
   test,
 } from "@playwright/test";
 import {
+  BUSINESS_ROLE,
   closeImportSession,
   createPool,
   deliverPendingEffects,
@@ -74,6 +75,7 @@ import {
   loadPrintFonts,
   mailSetup,
   openImportSession,
+  type PersonActor,
   readPrintedText,
   recordInstallation,
   runOnce,
@@ -2610,49 +2612,80 @@ test.describe("contacts in a real browser", () => {
     baseURL,
   }) => {
     test.setTimeout(120_000);
-    const url = process.env.WEFT_DATABASE_URL;
+    const runtimeUrl = process.env.WEFT_DATABASE_URL;
+    const businessUrl = process.env.WEFT_BUSINESS_DATABASE_URL;
     const company = process.env.WEFT_COMPANY_ID;
-    if (!url || !company) throw new Error("WEFT_DATABASE_URL and WEFT_COMPANY_ID must be set");
+    if (!runtimeUrl || !businessUrl || !company) {
+      throw new Error(
+        "WEFT_DATABASE_URL, WEFT_BUSINESS_DATABASE_URL and WEFT_COMPANY_ID must be set",
+      );
+    }
 
     const marco = await ownerContext(browser, baseURL);
     try {
       const page = await marco.newPage();
       const errors = pageErrors(page);
       await page.goto("/contacts/new");
-      const siteId = await page.locator('select[name="site"] option').first().getAttribute("value");
-      if (!siteId) throw new Error("missing fixture site for S60");
+      const siteId = await page
+        .locator('select[name="site"] option', { hasText: "Milano" })
+        .first()
+        .getAttribute("value");
+      if (!siteId) throw new Error("missing Milano fixture site for S60");
+      const rawCookie = await sessionToken(page);
+      const token = rawCookie ? decodeURIComponent(rawCookie).split(".")[0] : undefined;
+      if (!token) throw new Error("missing Marco session token for S60");
 
-      const pool = createPool(url);
+      const runtimePool = createPool(runtimeUrl);
+      const businessPool = createPool(businessUrl, { role: BUSINESS_ROLE });
       let importedContactId = "";
       try {
-        const userId = await withCompany(pool, company, async (client) => {
-          const userRes = await client.query<{ id: string }>(
-            "select id from weft_auth.users order by created_at asc limit 1",
+        const fixture = await withCompany(runtimePool, company, async (client) => {
+          const marcoRes = await client.query<{ id: string }>(
+            "select id from weft_auth.users where email = $1 limit 1",
+            [EMAIL],
           );
-          return userRes.rows[0]?.id;
+          const giuliaRes = await client.query<{ id: string }>(
+            "select id from weft_auth.users where email = $1 limit 1",
+            [GIULIA],
+          );
+          const marcoId = marcoRes.rows[0]?.id;
+          const giuliaId = giuliaRes.rows[0]?.id;
+          if (!marcoId || !giuliaId) return undefined;
+          return { marcoId, giuliaId, siteId };
         });
-        if (!userId) throw new Error("missing fixture user for S60");
+        if (!fixture) throw new Error("missing fixture users for S60");
 
-        const session = await openImportSession(pool, company, { source: "legacy_browser" });
+        const actor: PersonActor = {
+          kind: "user",
+          id: fixture.marcoId,
+          credential: { kind: "web", session: token },
+        };
+        const session = await openImportSession(businessPool, company, actor, {
+          source: "legacy_browser",
+          adapterKind: "contacts",
+          batchKey: "batch-browser-s60",
+        });
         try {
-          const applied = await importContact(pool, company, session, {
+          const applied = await importContact(businessPool, company, actor, session, {
             sourceTable: "contacts",
             sourceKey: "s60-browser-1",
             kind: "person",
             name: "Chiara Importata",
             source: "website",
-            siteId,
-            assigneeId: userId,
-            createdById: userId,
+            siteId: fixture.siteId,
+            assigneeId: fixture.giuliaId,
+            createdById: fixture.giuliaId,
+            createdAt: "2024-03-15T10:30:00.000Z",
             email: "chiara.importata@example.test",
           });
           expect(applied.outcome).toBe("applied");
           importedContactId = applied.targetId;
         } finally {
-          await closeImportSession(pool, company, session, "completed");
+          await closeImportSession(businessPool, company, actor, session, "completed");
         }
       } finally {
-        await pool.end();
+        await businessPool.end();
+        await runtimePool.end();
       }
 
       for (const viewport of [
@@ -2669,6 +2702,8 @@ test.describe("contacts in a real browser", () => {
         await expect(importedRow).toContainText("Contatto importato");
         await expect(importedRow).toContainText("Importato");
         await expect(importedRow).toContainText("Importazione storica (legacy_browser)");
+        await expect(importedRow).toContainText("Autore originale: Giulia");
+        await expect(importedRow).toContainText("2024");
         await expect(importedRow.getByRole("button", { name: "Annulla" })).toHaveCount(0);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
           true,
@@ -2709,6 +2744,8 @@ test.describe("contacts in a real browser", () => {
         await expect(enImported).toContainText("Contact imported");
         await expect(enImported).toContainText("Imported");
         await expect(enImported).toContainText("Historical import (legacy_browser)");
+        await expect(enImported).toContainText("Original author: Giulia");
+        await expect(enImported).toContainText("2024");
         expectNoPageErrors(enErrors);
       } finally {
         await enContext.close();

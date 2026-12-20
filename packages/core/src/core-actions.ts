@@ -64,8 +64,12 @@ import { DEAL_ACTIONS } from "./deal-actions.ts";
 import type { MergedContact, MergeInput } from "./duplicates.ts";
 import { FILE_ACTIONS } from "./files-actions.ts";
 import type { ActorHistory } from "./history.ts";
-import type { ImportContactActionInput } from "./import/map.ts";
-import type { ImportSessionCloseInput, ImportSessionOpenInput } from "./import/session.ts";
+import type { ImportContactActionInput, ImportContactConflictInput } from "./import/map.ts";
+import type {
+  ImportSessionCloseInput,
+  ImportSessionOpenInput,
+  ImportSessionRevokeInput,
+} from "./import/session.ts";
 import type {
   FailureInput,
   FailureOutput,
@@ -90,8 +94,6 @@ import type {
 
 /** The installer: the system component that sets Weft up for a company. */
 export const INSTALLER = Object.freeze({ kind: "system", name: "installer" } as const);
-/** The importer: the system component that runs controlled historical imports (S60). */
-export const IMPORTER = Object.freeze({ kind: "system", name: "importer" } as const);
 
 const INSTALLED: ActionDef = {
   id: "core.system.installed",
@@ -1685,21 +1687,27 @@ const AUDIT_SEARCH: ActionDef<
 const IMPORT_SESSION_OPENED: ActionDef<ImportSessionOpenInput, string> = {
   id: "core.import.session_opened",
   version: 1,
-  target: "import_session",
-  allow: { system: [IMPORTER.name] },
+  target: "company",
+  allow: {
+    system: [],
+    grant: { resource: "company", operation: "update", fields: ["import"] },
+  },
   undo: {
     kind: "none",
-    reason: "An opened import session is closed or aborted explicitly rather than undone.",
+    reason: "An opened import session is closed, aborted or revoked explicitly rather than undone.",
   },
   statements: {
-    open: "select weft.import_session_open($1, $2, $3, $4, $5) as expires_at",
+    open: "select weft.import_session_open($1, $2, $3, $4, $5, $6, $7) as expires_at",
   },
   async run(data, call) {
-    const { source, adapterVersion, tokenHash, validMinutes } = call.input;
+    const { sessionId, source, adapterKind, adapterVersion, batchKey, tokenHash, validMinutes } =
+      call.input;
     const res = await data.run<{ expires_at: string }>("open", [
-      call.target.id,
+      sessionId,
       source,
+      adapterKind,
       adapterVersion,
+      batchKey,
       tokenHash,
       validMinutes,
     ]);
@@ -1712,8 +1720,11 @@ const IMPORT_SESSION_OPENED: ActionDef<ImportSessionOpenInput, string> = {
 const IMPORT_SESSION_CLOSED: ActionDef<ImportSessionCloseInput, string> = {
   id: "core.import.session_closed",
   version: 1,
-  target: "import_session",
-  allow: { system: [IMPORTER.name] },
+  target: "company",
+  allow: {
+    system: [],
+    grant: { resource: "company", operation: "update", fields: ["import"] },
+  },
   undo: {
     kind: "none",
     reason: "Closing an import session ends its authorization window permanently.",
@@ -1722,22 +1733,49 @@ const IMPORT_SESSION_CLOSED: ActionDef<ImportSessionCloseInput, string> = {
     close: "select weft.import_session_close($1, $2, $3) as closed_at",
   },
   async run(data, call) {
-    const { tokenHash, state } = call.input;
-    const res = await data.run<{ closed_at: string }>("close", [call.target.id, tokenHash, state]);
+    const { sessionId, tokenHash, state } = call.input;
+    const res = await data.run<{ closed_at: string }>("close", [sessionId, tokenHash, state]);
     const closedAt = res.rows[0]?.closed_at;
     if (!closedAt) throw new Error("import session did not close");
     return { output: new Date(closedAt).toISOString() };
   },
 };
 
+const IMPORT_SESSION_REVOKED: ActionDef<ImportSessionRevokeInput, string> = {
+  id: "core.import.session_revoked",
+  version: 1,
+  target: "company",
+  allow: {
+    system: [],
+    grant: { resource: "company", operation: "update", fields: ["import"] },
+  },
+  undo: {
+    kind: "none",
+    reason: "Revoking an import session permanently invalidates its authorization token.",
+  },
+  statements: {
+    revoke: "select weft.import_session_revoke($1) as revoked_at",
+  },
+  async run(data, call) {
+    const { sessionId } = call.input;
+    const res = await data.run<{ revoked_at: string }>("revoke", [sessionId]);
+    const revokedAt = res.rows[0]?.revoked_at;
+    if (!revokedAt) throw new Error("import session did not revoke");
+    return { output: new Date(revokedAt).toISOString() };
+  },
+};
+
 const CONTACT_IMPORTED: ActionDef<
   ImportContactActionInput,
-  { outcome: "applied" | "updated" | "skipped" | "conflict"; targetId: string; receiptId: string }
+  { outcome: "applied" | "updated"; targetId: string; receiptId: string }
 > = {
   id: "core.contact.imported",
   version: 1,
   target: "contact",
-  allow: { system: [IMPORTER.name] },
+  allow: {
+    system: [],
+    grant: { resource: "contact", operation: "create", fields: ["name"] },
+  },
   undo: {
     kind: "none",
     reason:
@@ -1751,7 +1789,7 @@ const CONTACT_IMPORTED: ActionDef<
     const i = call.input;
     const res = await data.run<{
       result: {
-        outcome: "applied" | "updated" | "skipped" | "conflict";
+        outcome: "applied" | "updated";
         targetId: string;
         receiptId: string;
       };
@@ -1782,11 +1820,42 @@ const CONTACT_IMPORTED: ActionDef<
   },
 };
 
+const CONTACT_IMPORT_CONFLICT: ActionDef<
+  ImportContactConflictInput,
+  { outcome: "conflict"; targetId: string; receiptId: string }
+> = {
+  id: "core.contact.import_conflict",
+  version: 1,
+  target: "contact",
+  allow: {
+    system: [],
+    grant: { resource: "contact", operation: "update", fields: ["name"] },
+  },
+  undo: {
+    kind: "none",
+    reason: "An import conflict records that explicit reconciliation is required.",
+  },
+  statements: {
+    record: "select weft.import_record_contact_conflict($1,$2,$3,$4,$5,$6) as result",
+  },
+  async run(data, call) {
+    const i = call.input;
+    const res = await data.run<{
+      result: { outcome: "conflict"; targetId: string; receiptId: string };
+    }>("record", [call.callId, i.sessionId, i.tokenHash, i.sourceTable, i.sourceKey, i.batchKey]);
+    const out = res.rows[0]?.result;
+    if (!out) throw new Error("contact import conflict returned no receipt");
+    return { output: out };
+  },
+};
+
 const CORE = createActionRegistry([
   INSTALLED,
   IMPORT_SESSION_OPENED,
   IMPORT_SESSION_CLOSED,
+  IMPORT_SESSION_REVOKED,
   CONTACT_IMPORTED,
+  CONTACT_IMPORT_CONFLICT,
   {
     id: "core.assistant.revoked",
     version: 1,
@@ -2010,8 +2079,12 @@ export const INSTALLED_REF = "core.system.installed@1";
 export const IMPORT_SESSION_OPENED_REF = "core.import.session_opened@1";
 /** Closing or aborting an historical import session (import/session.ts). */
 export const IMPORT_SESSION_CLOSED_REF = "core.import.session_closed@1";
+/** Revoking an open historical import session without token (import/session.ts). */
+export const IMPORT_SESSION_REVOKED_REF = "core.import.session_revoked@1";
 /** Importing a historical contact through a controlled import session (import/map.ts). */
 export const CONTACT_IMPORTED_REF = "core.contact.imported@1";
+/** Recording a conflict when an imported contact was edited interactively (import/map.ts). */
+export const CONTACT_IMPORT_CONFLICT_REF = "core.contact.import_conflict@1";
 
 /** What every action of the core is, without its handler. */
 export const CORE_ACTIONS: readonly ActionInfo[] = Object.freeze(

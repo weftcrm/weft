@@ -1,10 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Persistent import receipt ledger, deterministic fingerprinting, resume point
 // tracking, and the demonstrative versioned contact import adapter (slice S60).
+//
+// All database calls run on weft_business as a proven owner with completed
+// second factor. On updates to an unmodified imported contact, email and phone
+// channels are replaced (matching single-value legacy CRM semantics). Unchanged
+// replays return "skipped" with zero audit facts; conflicts record a distinct
+// core.contact.import_conflict@1 fact instead of core.contact.imported@1.
 import { createHash, randomUUID } from "node:crypto";
 import type pg from "pg";
-import { ActionFailedError } from "../audit.ts";
+import type { PersonActor } from "../actions.ts";
+import { ActionDeniedError, ActionFailedError } from "../audit.ts";
 import {
+  asViewer,
   type ContactKind,
   type ContactSource,
   isContactKind,
@@ -13,8 +21,11 @@ import {
   normalizeContactName,
   normalizeContactPhone,
 } from "../contacts.ts";
-import { withCompany } from "../context.ts";
-import { CONTACT_IMPORTED_REF, IMPORTER, performAction } from "../core-actions.ts";
+import {
+  CONTACT_IMPORT_CONFLICT_REF,
+  CONTACT_IMPORTED_REF,
+  performAction,
+} from "../core-actions.ts";
 import {
   assertImportTargetAllowed,
   hashImportToken,
@@ -79,8 +90,11 @@ export interface ImportReceipt {
   readonly outcome: ImportOutcome;
   readonly batchKey: string | null;
   readonly lastFactId: string | null;
+  readonly originalAuthor: string | null;
+  readonly originalCreatedAt: string | null;
   readonly firstImportedAt: string;
   readonly updatedAt: string;
+  readonly targetChanged?: boolean;
 }
 
 export interface ImportResumePoint {
@@ -124,7 +138,7 @@ export interface ImportContactActionInput {
   readonly sourceKey: string;
   readonly transformVersion: number;
   readonly fingerprint: Buffer;
-  readonly batchKey: string | null;
+  readonly batchKey: string;
   readonly targetId: string;
   readonly kind: ContactKind;
   readonly name: string;
@@ -136,6 +150,14 @@ export interface ImportContactActionInput {
   readonly createdAt: string | null;
   readonly email: string | null;
   readonly phone: string | null;
+}
+
+export interface ImportContactConflictInput {
+  readonly sessionId: string;
+  readonly tokenHash: Buffer;
+  readonly sourceTable: string;
+  readonly sourceKey: string;
+  readonly batchKey: string;
 }
 
 export interface ImportContactResult {
@@ -255,6 +277,9 @@ export function validateImportReceipt(input: ImportReceiptValidationInput): Vali
 }
 
 function mapImportError(error: unknown): never {
+  if (error instanceof ActionDeniedError) {
+    throw new ImportSessionError("refused");
+  }
   const cause = error instanceof ActionFailedError ? error.cause : error;
   const pgError = cause as { code?: string; message?: string } | null;
   if (pgError?.code === "42501") {
@@ -272,11 +297,12 @@ function mapImportError(error: unknown): never {
   throw error;
 }
 
-/** Looks up an existing import receipt by (sourceTable, sourceKey). */
+/** Looks up an existing import receipt by (sourceTable, sourceKey) as a proven owner. */
 export async function readImportReceipt(
   pool: pg.Pool,
   companyId: string,
-  session: ImportSessionCredentials,
+  person: PersonActor,
+  session: Pick<ImportSessionCredentials, "sessionId" | "token">,
   sourceTable: string,
   sourceKey: string,
 ): Promise<ImportReceipt | null> {
@@ -285,7 +311,7 @@ export async function readImportReceipt(
   const table = validateSourceTable(sourceTable);
   const key = validateSourceKey(sourceKey);
   try {
-    return await withCompany(pool, companyId, async (client) => {
+    return await asViewer(pool, companyId, person, async (client) => {
       const result = await client.query<{ receipt: ImportReceipt | null }>(
         "select weft.import_receipt_lookup($1, $2, $3, $4) as receipt",
         [sessionId, tokenHash, table, key],
@@ -301,14 +327,15 @@ export async function readImportReceipt(
 export async function readImportResumePoint(
   pool: pg.Pool,
   companyId: string,
-  session: ImportSessionCredentials,
+  person: PersonActor,
+  session: Pick<ImportSessionCredentials, "sessionId" | "token">,
   sourceTable?: string | null,
 ): Promise<ImportResumePoint> {
   const sessionId = validateImportUuid(session.sessionId, "sessionId");
   const tokenHash = hashImportToken(session.token);
   const table = sourceTable == null ? null : validateSourceTable(sourceTable);
   try {
-    return await withCompany(pool, companyId, async (client) => {
+    return await asViewer(pool, companyId, person, async (client) => {
       const result = await client.query<{ resume: ImportResumePoint }>(
         "select weft.import_resume_point($1, $2, $3) as resume",
         [sessionId, tokenHash, table],
@@ -326,7 +353,8 @@ export async function readImportResumePoint(
 export async function listImportReceipts(
   pool: pg.Pool,
   companyId: string,
-  session: ImportSessionCredentials,
+  person: PersonActor,
+  session: Pick<ImportSessionCredentials, "sessionId" | "token">,
   options: { sourceTable?: string | null; after?: string | null; limit?: number } = {},
 ): Promise<{ rows: readonly ImportReceipt[]; next: string | null }> {
   const sessionId = validateImportUuid(session.sessionId, "sessionId");
@@ -335,7 +363,7 @@ export async function listImportReceipts(
   const after = options.after == null ? null : validateImportUuid(options.after, "after");
   const limit = options.limit ?? 50;
   try {
-    return await withCompany(pool, companyId, async (client) => {
+    return await asViewer(pool, companyId, person, async (client) => {
       const result = await client.query<{
         page: { rows: readonly ImportReceipt[]; next: string | null };
       }>("select weft.import_receipts_list($1, $2, $3, $4, $5) as page", [
@@ -372,17 +400,19 @@ function normalizeCreatedAt(value: unknown): string | null {
 }
 
 /**
- * Demonstrative versioned contact import adapter.
+ * Demonstrative versioned contact import adapter (lives in map.ts).
  *
  * Writes a contact and its persistent import receipt in one atomic transaction
- * through core.contact.imported@1, without emitting outgoing events, plugin
- * dispatches, notifications, or jobs. Replaying the same (sourceTable,
- * sourceKey) with the same fingerprint and transformVersion performs zero
- * domain writes and returns outcome "skipped".
+ * on weft_business as a proven owner with second factor, without emitting
+ * outgoing events, plugin dispatches, notifications, emails, push queue rows,
+ * or jobs. Replaying the same (sourceTable, sourceKey) with the same
+ * fingerprint and transformVersion performs zero writes and leaves no audit
+ * fact. Conflicts record a distinct core.contact.import_conflict@1 fact.
  */
 export async function importContact(
   pool: pg.Pool,
   companyId: string,
+  person: PersonActor,
   session: ImportSessionCredentials,
   record: ImportContactRecord,
 ): Promise<ImportContactResult> {
@@ -391,7 +421,8 @@ export async function importContact(
   const sourceTable = validateSourceTable(record.sourceTable);
   const sourceKey = validateSourceKey(record.sourceKey);
   const transformVersion = validateImportVersion(record.transformVersion ?? 1);
-  const batchKey = validateBatchKey(record.batchKey);
+  const batchKey = validateBatchKey(record.batchKey ?? session.batchKey);
+  if (batchKey === null) throw new ImportInputError("batchKey", "batch key is required");
 
   if (!isContactKind(record.kind)) {
     throw new ImportInputError("kind", "must be 'person' or 'company'");
@@ -438,9 +469,47 @@ export async function importContact(
   });
   const fingerprintHex = fingerprint.toString("hex");
 
-  // Fast-path idempotency check: unchanged replay performs zero domain writes
-  // and avoids redundant audit facts.
-  const existing = await readImportReceipt(pool, companyId, session, sourceTable, sourceKey);
+  const recordConflict = async (targetId: string): Promise<ImportContactResult> => {
+    try {
+      const result = await performAction<{
+        outcome: "conflict";
+        targetId: string;
+        receiptId: string;
+      }>(pool, {
+        companyId,
+        actor: person,
+        via: "cli",
+        action: CONTACT_IMPORT_CONFLICT_REF,
+        target: { kind: "contact", id: targetId },
+        input: {
+          sessionId,
+          tokenHash,
+          sourceTable,
+          sourceKey,
+          batchKey,
+        } satisfies ImportContactConflictInput,
+      });
+      return {
+        outcome: "conflict",
+        sourceKey,
+        targetId: result.targetId,
+        receiptId: result.receiptId,
+      };
+    } catch (error) {
+      mapImportError(error);
+    }
+  };
+
+  // Preflight check: verify unchanged replay (zero audit fact) or interactive
+  // conflict (distinct core.contact.import_conflict@1 fact).
+  const existing = await readImportReceipt(
+    pool,
+    companyId,
+    person,
+    session,
+    sourceTable,
+    sourceKey,
+  );
   if (existing !== null) {
     if (transformVersion < existing.transformVersion) {
       throw new ImportVersionError(transformVersion, "transform version cannot decrease");
@@ -450,9 +519,12 @@ export async function importContact(
       existing.transformVersion === transformVersion &&
       (existing.outcome === "applied" || existing.outcome === "updated")
     ) {
-      const summary = await readImportSession(pool, companyId, session);
+      const summary = await readImportSession(pool, companyId, person, session);
       if (summary.state !== "open" || Date.parse(summary.expiresAt) <= Date.now()) {
         throw new ImportSessionError("closed");
+      }
+      if (summary.adapterKind !== "contacts" || summary.batchKey !== batchKey) {
+        throw new ImportSessionError("refused");
       }
       return {
         outcome: "skipped",
@@ -460,6 +532,9 @@ export async function importContact(
         targetId: existing.targetId,
         receiptId: existing.id,
       };
+    }
+    if (existing.targetChanged) {
+      return recordConflict(existing.targetId);
     }
   }
 
@@ -471,12 +546,12 @@ export async function importContact(
 
   try {
     const result = await performAction<{
-      outcome: "applied" | "updated" | "skipped" | "conflict";
+      outcome: "applied" | "updated";
       targetId: string;
       receiptId: string;
     }>(pool, {
       companyId,
-      actor: IMPORTER,
+      actor: person,
       via: "cli",
       action: CONTACT_IMPORTED_REF,
       target: { kind: "contact", id: targetId },
@@ -508,6 +583,29 @@ export async function importContact(
       receiptId: result.receiptId,
     };
   } catch (error) {
+    const cause = error instanceof ActionFailedError ? error.cause : error;
+    const pgError = cause as { code?: string } | null;
+    if (pgError?.code === "P0004") {
+      return recordConflict(targetId);
+    }
+    if (pgError?.code === "P0005") {
+      const latest = await readImportReceipt(
+        pool,
+        companyId,
+        person,
+        session,
+        sourceTable,
+        sourceKey,
+      );
+      if (latest) {
+        return {
+          outcome: "skipped",
+          sourceKey,
+          targetId: latest.targetId,
+          receiptId: latest.id,
+        };
+      }
+    }
     mapImportError(error);
   }
 }
@@ -516,11 +614,12 @@ export async function importContact(
 export async function importContactBatch(
   pool: pg.Pool,
   companyId: string,
+  person: PersonActor,
   session: ImportSessionCredentials,
   records: readonly ImportContactRecord[],
   options: { batchKey?: string | null; stopOnConflict?: boolean } = {},
 ): Promise<ImportBatchResult> {
-  const defaultBatchKey = validateBatchKey(options.batchKey);
+  const defaultBatchKey = validateBatchKey(options.batchKey ?? session.batchKey);
   const results: ImportContactResult[] = [];
   let applied = 0;
   let updated = 0;
@@ -528,7 +627,7 @@ export async function importContactBatch(
   let conflict = 0;
 
   for (const record of records) {
-    const item = await importContact(pool, companyId, session, {
+    const item = await importContact(pool, companyId, person, session, {
       ...record,
       batchKey: record.batchKey ?? defaultBatchKey,
     });

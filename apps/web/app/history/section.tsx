@@ -56,17 +56,47 @@ export function HistorySection({
           {history.rows.map((fact) => {
             const action = historyActionLabel(t, fact.action) ?? fact.action;
             return (
-              <li key={fact.id} data-imported={fact.imported ? "true" : undefined}>
+              <li
+                key={fact.id}
+                data-imported={fact.imported ? "true" : undefined}
+                data-import-conflict={fact.importConflict ? "true" : undefined}
+              >
                 <div>
                   <strong>{action}</strong>
                   {fact.imported ? (
                     <>
                       {" "}
-                      <span className="badge badge--gray">{t("history.importedBadge")}</span>
+                      <span
+                        className={fact.importConflict ? "badge badge--amber" : "badge badge--gray"}
+                      >
+                        {t(
+                          fact.importConflict
+                            ? "history.importConflictBadge"
+                            : "history.importedBadge",
+                        )}
+                      </span>
                     </>
                   ) : null}{" "}
                   · <bdi>{actorLabel(t, fact, "contacts.hidden")}</bdi> ·{" "}
                   <time dateTime={fact.occurredAt}>{time.format(new Date(fact.occurredAt))}</time>
+                  {fact.imported && (fact.originalAuthorName || fact.originalOccurredAt) ? (
+                    <div>
+                      <bdi>
+                        {fact.originalAuthorName && fact.originalOccurredAt
+                          ? t("history.importOriginBoth", {
+                              author: fact.originalAuthorName,
+                              date: time.format(new Date(fact.originalOccurredAt)),
+                            })
+                          : fact.originalAuthorName
+                            ? t("history.importOriginAuthor", {
+                                author: fact.originalAuthorName,
+                              })
+                            : t("history.importOriginDate", {
+                                date: time.format(new Date(fact.originalOccurredAt as string)),
+                              })}
+                      </bdi>
+                    </div>
+                  ) : null}
                   {fact.custom === undefined ? null : (
                     <>
                       {" "}

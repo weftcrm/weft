@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Controlled historical import against PostgreSQL 18 and 19 (slice S60):
-// isolated single-company sessions, idempotent batch replay, atomic rollback
-// and resume from the last receipt, conflict detection on interactive edits,
-// zero outgoing events/jobs/notifications/plugin dispatches, history
-// distinction, and role isolation (no access for assistant, business or jobs).
+// weft_business owner+2FA sessions, expiry auto-abort, tokenless owner revoke,
+// cross-company denial, user_roles/user_sites checks for assignee and author,
+// idempotent replay with zero audit facts, atomic rollback after a succeeded
+// insert, channel replacement on update, distinct conflict audit action,
+// original author and date in history, zero outgoing events/push/email/plugin
+// dispatches, and full role denial for runtime/jobs/assistant.
 import { randomUUID } from "node:crypto";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -13,6 +15,7 @@ import {
   BUSINESS_ROLE,
   closeImportSession,
   createOwner,
+  createPerson,
   createSite,
   ImportInputError,
   ImportSessionError,
@@ -29,11 +32,16 @@ import {
   readImportResumePoint,
   readImportSession,
   readRecordHistory,
+  readRoles,
+  revokeImportSession,
+  setPersonRoles,
+  setPersonSites,
   withCompany,
 } from "../../src/index.ts";
 import {
   createTestDatabase,
   openFullSession,
+  openPasswordSession,
   type TestDatabase,
   type WebActor,
 } from "../../src/testing.ts";
@@ -46,8 +54,13 @@ let assistant: pg.Pool;
 let admin: pg.Client;
 
 const COMPANY = randomUUID();
-let siteId = "";
+const OTHER_COMPANY = randomUUID();
+let milanoSiteId = "";
+let torinoSiteId = "";
 let owner: WebActor;
+let ownerNo2fa: WebActor;
+let giulia: WebActor;
+let orphanUserId = "";
 
 beforeAll(async () => {
   database = await createTestDatabase();
@@ -76,7 +89,41 @@ beforeAll(async () => {
     id: ownerId,
     credential: { kind: "web", session: await openFullSession(database, ownerId) },
   };
-  siteId = await createSite(business, COMPANY, owner, "Milano");
+  ownerNo2fa = {
+    kind: "user",
+    id: ownerId,
+    credential: { kind: "web", session: await openPasswordSession(database, ownerId) },
+  };
+
+  milanoSiteId = await createSite(business, COMPANY, owner, "Milano");
+  torinoSiteId = await createSite(business, COMPANY, owner, "Torino");
+
+  const roles = await readRoles(business, COMPANY, owner);
+  const salesRole = roles.find((r) => r.readyKey === "sales");
+  if (!salesRole) throw new Error("missing sales role");
+
+  const giuliaId = await createPerson(
+    business,
+    COMPANY,
+    owner,
+    { name: "Giulia Verdi", email: "giulia@example.test" },
+    async () => "scrypt:test-only-hash",
+  );
+  await setPersonRoles(business, COMPANY, owner, giuliaId, [salesRole.id]);
+  await setPersonSites(business, COMPANY, owner, giuliaId, [milanoSiteId]);
+  giulia = {
+    kind: "user",
+    id: giuliaId,
+    credential: { kind: "web", session: await openFullSession(database, giuliaId) },
+  };
+
+  // A user in weft_auth.users with no role or site in COMPANY (simulates another tenant).
+  orphanUserId = randomUUID();
+  await admin.query(
+    `insert into weft_auth.users (id, name, email, email_verified, created_at, updated_at)
+     values ($1, 'Outside User', 'outside@example.test', false, now(), now())`,
+    [orphanUserId],
+  );
 });
 
 afterAll(async () => {
@@ -84,60 +131,184 @@ afterAll(async () => {
 });
 
 describe("controlled historical import on PostgreSQL (S60)", () => {
-  it("enforces isolated single-company sessions with temporary token authorization", async () => {
-    const first = await openImportSession(runtime, COMPANY, {
+  it("enforces owner+2FA weft_business sessions, cross-company denial, expiry auto-abort, and tokenless owner revoke", async () => {
+    // Password-only owner session (without 2FA) is refused.
+    await expect(
+      openImportSession(business, COMPANY, ownerNo2fa, {
+        source: "legacy_demo",
+        adapterKind: "contacts",
+        batchKey: "batch-auth",
+      }),
+    ).rejects.toMatchObject({ name: "ImportSessionError", reason: "refused" });
+
+    // Non-owner (sales) is refused.
+    await expect(
+      openImportSession(business, COMPANY, giulia, {
+        source: "legacy_demo",
+        adapterKind: "contacts",
+        batchKey: "batch-auth",
+      }),
+    ).rejects.toMatchObject({ name: "ImportSessionError", reason: "refused" });
+
+    // Cross-company attempt is refused.
+    await expect(
+      openImportSession(business, OTHER_COMPANY, owner, {
+        source: "legacy_demo",
+        adapterKind: "contacts",
+        batchKey: "batch-other",
+      }),
+    ).rejects.toMatchObject({ name: "ImportSessionError", reason: "refused" });
+
+    const first = await openImportSession(business, COMPANY, owner, {
       source: "legacy_demo",
+      adapterKind: "contacts",
+      batchKey: "batch-01",
       validMinutes: 30,
     });
     expect(first.source).toBe("legacy_demo");
-    expect(first.adapterVersion).toBe(1);
+    expect(first.adapterKind).toBe("contacts");
+    expect(first.batchKey).toBe("batch-01");
 
-    // Only one open session per company at a time.
+    // Active open session blocks opening a second one.
     await expect(
-      openImportSession(runtime, COMPANY, { source: "legacy_demo" }),
+      openImportSession(business, COMPANY, owner, {
+        source: "legacy_demo",
+        adapterKind: "contacts",
+        batchKey: "batch-02",
+      }),
     ).rejects.toMatchObject({ name: "ImportSessionError", reason: "already_open" });
 
-    // Wrong token is refused.
+    // Wrong token, wrong company, and non-owner reads are refused.
     await expect(
-      readImportSession(runtime, COMPANY, {
+      readImportSession(business, COMPANY, owner, {
         sessionId: first.sessionId,
         token: "A".repeat(43),
       }),
     ).rejects.toBeInstanceOf(ImportSessionError);
+    await expect(readImportSession(business, OTHER_COMPANY, owner, first)).rejects.toBeInstanceOf(
+      ImportSessionError,
+    );
+    await expect(readImportSession(business, COMPANY, giulia, first)).rejects.toBeInstanceOf(
+      ImportSessionError,
+    );
 
-    const summary = await readImportSession(runtime, COMPANY, first);
-    expect(summary.state).toBe("open");
-    expect(summary.counts).toEqual({
-      applied: 0,
-      updated: 0,
-      skipped: 0,
-      conflict: 0,
-      excluded: 0,
-    });
-
-    await closeImportSession(runtime, COMPANY, first, "completed");
-
-    const closed = await readImportSession(runtime, COMPANY, first);
-    expect(closed.state).toBe("completed");
-    expect(closed.closedAt).not.toBeNull();
-
-    // Closed session cannot accept writes.
+    // Wrong batch key on write is refused.
     await expect(
-      importContact(runtime, COMPANY, first, {
+      importContact(
+        business,
+        COMPANY,
+        owner,
+        { ...first, batchKey: "wrong-batch" },
+        {
+          sourceTable: "contacts",
+          sourceKey: "wrong-batch-1",
+          kind: "person",
+          name: "Wrong Batch",
+          siteId: milanoSiteId,
+          assigneeId: owner.id,
+          createdById: owner.id,
+        },
+      ),
+    ).rejects.toMatchObject({ name: "ImportSessionError", reason: "refused" });
+
+    // Simulate expiry: writes are refused, and opening a new session auto-aborts the expired one.
+    await admin.query(
+      "update weft.import_sessions set expires_at = created_at + interval '1 millisecond' where id = $1",
+      [first.sessionId],
+    );
+    await expect(
+      importContact(business, COMPANY, owner, first, {
         sourceTable: "contacts",
-        sourceKey: "after-close-1",
+        sourceKey: "expired-1",
         kind: "person",
-        name: "After Close",
-        siteId,
+        name: "Expired Session",
+        siteId: milanoSiteId,
+        assigneeId: owner.id,
+        createdById: owner.id,
+      }),
+    ).rejects.toMatchObject({ name: "ImportSessionError", reason: "closed" });
+
+    const second = await openImportSession(business, COMPANY, owner, {
+      source: "legacy_demo",
+      adapterKind: "contacts",
+      batchKey: "batch-reopen",
+    });
+    const expiredSummary = await readImportSession(business, COMPANY, owner, first);
+    expect(expiredSummary.state).toBe("aborted");
+    expect(expiredSummary.closedAt).not.toBeNull();
+
+    // Non-owner cannot revoke; owner can revoke without holding the session token.
+    await expect(
+      revokeImportSession(business, COMPANY, giulia, second.sessionId),
+    ).rejects.toBeInstanceOf(ImportSessionError);
+    await expect(
+      revokeImportSession(business, OTHER_COMPANY, owner, second.sessionId),
+    ).rejects.toBeInstanceOf(ImportSessionError);
+
+    const revoked = await revokeImportSession(business, COMPANY, owner, second.sessionId);
+    expect(revoked.revokedAt).toBeTruthy();
+
+    const revokedSummary = await readImportSession(business, COMPANY, owner, second);
+    expect(revokedSummary.state).toBe("revoked");
+
+    await expect(
+      importContact(business, COMPANY, owner, second, {
+        sourceTable: "contacts",
+        sourceKey: "after-revoke-1",
+        kind: "person",
+        name: "After Revoke",
+        siteId: milanoSiteId,
         assigneeId: owner.id,
         createdById: owner.id,
       }),
     ).rejects.toMatchObject({ name: "ImportSessionError", reason: "closed" });
   });
 
-  it("replays the same batch idempotently without duplicating rows and resumes atomically after failure", async () => {
-    const session = await openImportSession(runtime, COMPANY, { source: "legacy_crm" });
+  it("replays the same batch idempotently, verifies user_roles/user_sites, and rolls back atomically after a succeeded insert", async () => {
+    const session = await openImportSession(business, COMPANY, owner, {
+      source: "legacy_crm",
+      adapterKind: "contacts",
+      batchKey: "batch-01",
+    });
     try {
+      // Assignee and historical author must belong to the same company (user_roles + user_sites).
+      await expect(
+        importContact(business, COMPANY, owner, session, {
+          sourceTable: "contacts",
+          sourceKey: "bad-assignee-outside",
+          kind: "person",
+          name: "Outside Assignee",
+          siteId: milanoSiteId,
+          assigneeId: orphanUserId,
+          createdById: owner.id,
+        }),
+      ).rejects.toBeInstanceOf(ImportInputError);
+
+      await expect(
+        importContact(business, COMPANY, owner, session, {
+          sourceTable: "contacts",
+          sourceKey: "bad-author-outside",
+          kind: "person",
+          name: "Outside Author",
+          siteId: milanoSiteId,
+          assigneeId: owner.id,
+          createdById: orphanUserId,
+        }),
+      ).rejects.toBeInstanceOf(ImportInputError);
+
+      // Giulia is assigned to Milano only, so assigning her a Torino contact is refused.
+      await expect(
+        importContact(business, COMPANY, owner, session, {
+          sourceTable: "contacts",
+          sourceKey: "bad-assignee-site",
+          kind: "person",
+          name: "Wrong Site Assignee",
+          siteId: torinoSiteId,
+          assigneeId: giulia.id,
+          createdById: giulia.id,
+        }),
+      ).rejects.toBeInstanceOf(ImportInputError);
+
       const batch = [
         {
           sourceTable: "contacts",
@@ -146,9 +317,9 @@ describe("controlled historical import on PostgreSQL (S60)", () => {
           name: "Elena Bianchi",
           source: "website" as const,
           address: "Via Roma 10, Milano",
-          siteId,
-          assigneeId: owner.id,
-          createdById: owner.id,
+          siteId: milanoSiteId,
+          assigneeId: giulia.id,
+          createdById: giulia.id,
           createdAt: "2024-03-15T10:30:00.000Z",
           email: "elena.bianchi@example.test",
           phone: "+39 02 11112222",
@@ -159,17 +330,14 @@ describe("controlled historical import on PostgreSQL (S60)", () => {
           kind: "company" as const,
           name: "Officina Esempio Srl",
           source: "referral" as const,
-          siteId,
+          siteId: milanoSiteId,
           assigneeId: owner.id,
           createdById: owner.id,
           email: "info@officina.example.test",
         },
       ];
 
-      // First run applies both rows.
-      const run1 = await importContactBatch(runtime, COMPANY, session, batch, {
-        batchKey: "batch-01",
-      });
+      const run1 = await importContactBatch(business, COMPANY, owner, session, batch);
       expect(run1.counts).toEqual({ applied: 2, updated: 0, skipped: 0, conflict: 0 });
 
       const factCountAfterRun1 = await admin.query<{ count: string }>(
@@ -178,9 +346,7 @@ describe("controlled historical import on PostgreSQL (S60)", () => {
       );
 
       // Second identical run skips both rows with zero domain writes and zero new audit facts.
-      const run2 = await importContactBatch(runtime, COMPANY, session, batch, {
-        batchKey: "batch-01",
-      });
+      const run2 = await importContactBatch(business, COMPANY, owner, session, batch);
       expect(run2.counts).toEqual({ applied: 0, updated: 0, skipped: 2, conflict: 0 });
       expect(run2.results[0]?.targetId).toBe(run1.results[0]?.targetId);
       expect(run2.results[1]?.targetId).toBe(run1.results[1]?.targetId);
@@ -197,113 +363,121 @@ describe("controlled historical import on PostgreSQL (S60)", () => {
       );
       expect(factCountAfterRun2.rows[0]?.count).toBe(factCountAfterRun1.rows[0]?.count);
 
-      // Simulate mid-batch failure on a bad site UUID: atomic rollback leaves
-      // neither the failing contact nor a receipt for it.
+      // Rollback after a succeeded insert: c-103 commits, c-bad fails and rolls back
+      // cleanly with neither contact nor receipt left behind.
       await expect(
-        importContactBatch(
-          runtime,
-          COMPANY,
-          session,
-          [
-            {
-              sourceTable: "contacts",
-              sourceKey: "c-103",
-              kind: "person",
-              name: "Giulia Verdi",
-              siteId,
-              assigneeId: owner.id,
-              createdById: owner.id,
-            },
-            {
-              sourceTable: "contacts",
-              sourceKey: "c-bad",
-              kind: "person",
-              name: "Broken Site",
-              siteId: randomUUID(),
-              assigneeId: owner.id,
-              createdById: owner.id,
-            },
-          ],
-          { batchKey: "batch-02" },
-        ),
+        importContactBatch(business, COMPANY, owner, session, [
+          {
+            sourceTable: "contacts",
+            sourceKey: "c-103",
+            kind: "person",
+            name: "Sara Monti",
+            siteId: milanoSiteId,
+            assigneeId: owner.id,
+            createdById: giulia.id,
+          },
+          {
+            sourceTable: "contacts",
+            sourceKey: "c-bad",
+            kind: "person",
+            name: "Broken Site",
+            siteId: randomUUID(),
+            assigneeId: owner.id,
+            createdById: owner.id,
+          },
+        ]),
       ).rejects.toBeInstanceOf(ImportInputError);
 
-      // c-103 committed; c-bad rolled back completely (no contact, no receipt).
       expect(
-        await readImportReceipt(runtime, COMPANY, session, "contacts", "c-103"),
+        await readImportReceipt(business, COMPANY, owner, session, "contacts", "c-103"),
       ).not.toBeNull();
-      expect(await readImportReceipt(runtime, COMPANY, session, "contacts", "c-bad")).toBeNull();
+      expect(
+        await readImportReceipt(business, COMPANY, owner, session, "contacts", "c-bad"),
+      ).toBeNull();
+      const badContact = await admin.query<{ count: string }>(
+        "select count(*)::text as count from weft.contacts where company_id = $1 and name = 'Broken Site'",
+        [COMPANY],
+      );
+      expect(Number(badContact.rows[0]?.count)).toBe(0);
 
       // Resume point reports the last committed receipt (c-103).
-      const resume = await readImportResumePoint(runtime, COMPANY, session, "contacts");
+      const resume = await readImportResumePoint(business, COMPANY, owner, session, "contacts");
       expect(resume.lastReceipt?.sourceKey).toBe("c-103");
       expect(resume.counts.applied).toBe(3);
 
       // Resuming with fixed record completes cleanly.
-      const resumed = await importContact(runtime, COMPANY, session, {
+      const resumed = await importContact(business, COMPANY, owner, session, {
         sourceTable: "contacts",
         sourceKey: "c-bad",
-        batchKey: "batch-02-retry",
         kind: "person",
         name: "Fixed Site",
-        siteId,
+        siteId: milanoSiteId,
         assigneeId: owner.id,
         createdById: owner.id,
       });
       expect(resumed.outcome).toBe("applied");
 
-      const listed = await listImportReceipts(runtime, COMPANY, session, {
+      const listed = await listImportReceipts(business, COMPANY, owner, session, {
         sourceTable: "contacts",
         limit: 10,
       });
       expect(listed.rows.length).toBe(4);
     } finally {
-      await closeImportSession(runtime, COMPANY, session, "completed");
+      await closeImportSession(business, COMPANY, owner, session, "completed");
     }
   });
 
-  it("updates unmodified imported contacts on variation, detects conflicts after interactive edits, and rejects version downgrades", async () => {
-    const session = await openImportSession(runtime, COMPANY, { source: "legacy_crm" });
+  it("replaces email/phone on update, records distinct conflict action after interactive edits, and rejects version downgrades", async () => {
+    const session = await openImportSession(business, COMPANY, owner, {
+      source: "legacy_crm",
+      adapterKind: "contacts",
+      batchKey: "batch-02",
+    });
     try {
-      const initial = await importContact(runtime, COMPANY, session, {
+      const initial = await importContact(business, COMPANY, owner, session, {
         sourceTable: "contacts",
         sourceKey: "c-201",
         transformVersion: 2,
         kind: "person",
         name: "Luca Neri",
         address: "Via Vecchia 1",
-        siteId,
+        siteId: milanoSiteId,
         assigneeId: owner.id,
-        createdById: owner.id,
+        createdById: giulia.id,
+        createdAt: "2023-11-05T09:15:00.000Z",
+        email: "old.luca@example.test",
+        phone: "+39 02 10000001",
       });
       expect(initial.outcome).toBe("applied");
 
       // Version downgrade is refused.
       await expect(
-        importContact(runtime, COMPANY, session, {
+        importContact(business, COMPANY, owner, session, {
           sourceTable: "contacts",
           sourceKey: "c-201",
           transformVersion: 1,
           kind: "person",
           name: "Luca Neri",
-          siteId,
+          siteId: milanoSiteId,
           assigneeId: owner.id,
-          createdById: owner.id,
+          createdById: giulia.id,
         }),
       ).rejects.toBeInstanceOf(ImportVersionError);
 
-      // Variation while destination is untouched updates allowed fields.
-      const updated = await importContact(runtime, COMPANY, session, {
+      // Variation while destination is untouched replaces email and phone (single-value policy).
+      const updated = await importContact(business, COMPANY, owner, session, {
         sourceTable: "contacts",
         sourceKey: "c-201",
         transformVersion: 2,
         kind: "person",
         name: "Luca Neri Updated",
         address: "Via Nuova 2",
-        siteId,
+        siteId: milanoSiteId,
         assigneeId: owner.id,
-        createdById: owner.id,
-        email: "luca.neri@example.test",
+        createdById: giulia.id,
+        createdAt: "2023-11-05T09:15:00.000Z",
+        email: "new.luca@example.test",
+        phone: null,
       });
       expect(updated.outcome).toBe("updated");
       expect(updated.targetId).toBe(initial.targetId);
@@ -311,65 +485,119 @@ describe("controlled historical import on PostgreSQL (S60)", () => {
       const loaded = await readContact(business, COMPANY, owner, initial.targetId);
       expect(loaded?.name).toBe("Luca Neri Updated");
       expect(loaded?.address).toBe("Via Nuova 2");
+      const channels = await admin.query<{ kind: string; value: string }>(
+        `select kind, value from weft.contact_channels
+          where company_id = $1 and contact_id = $2 order by kind, value`,
+        [COMPANY, initial.targetId],
+      );
+      expect(channels.rows).toEqual([{ kind: "email", value: "new.luca@example.test" }]);
 
-      // Interactive edit on the contact prevents silent overwrite on a later import variation.
+      const importedFactsBeforeConflict = await admin.query<{ count: string }>(
+        `select count(*)::text as count from weft.audit_facts
+          where company_id = $1 and target_id = $2 and action_id = 'core.contact.imported' and outcome = 'succeeded'`,
+        [COMPANY, initial.targetId],
+      );
+
+      // Interactive edit prevents silent overwrite; conflict records core.contact.import_conflict,
+      // NOT core.contact.imported as succeeded.
       await addContactNote(business, COMPANY, owner, initial.targetId, "Follow-up call completed");
 
-      const conflicted = await importContact(runtime, COMPANY, session, {
+      const conflicted = await importContact(business, COMPANY, owner, session, {
         sourceTable: "contacts",
         sourceKey: "c-201",
         transformVersion: 2,
         kind: "person",
         name: "Should Not Overwrite",
-        siteId,
+        siteId: milanoSiteId,
         assigneeId: owner.id,
-        createdById: owner.id,
+        createdById: giulia.id,
       });
       expect(conflicted.outcome).toBe("conflict");
 
       const afterConflict = await readContact(business, COMPANY, owner, initial.targetId);
       expect(afterConflict?.name).toBe("Luca Neri Updated");
+
+      const importedFactsAfterConflict = await admin.query<{ count: string }>(
+        `select count(*)::text as count from weft.audit_facts
+          where company_id = $1 and target_id = $2 and action_id = 'core.contact.imported' and outcome = 'succeeded'`,
+        [COMPANY, initial.targetId],
+      );
+      expect(importedFactsAfterConflict.rows[0]?.count).toBe(
+        importedFactsBeforeConflict.rows[0]?.count,
+      );
+
+      const history = await readRecordHistory(
+        business,
+        COMPANY,
+        owner,
+        "contact",
+        initial.targetId,
+      );
+      expect(history?.rows[0]).toMatchObject({
+        action: "core.contact.import_conflict",
+        imported: true,
+        importConflict: true,
+        importSource: "legacy_crm",
+        originalAuthorName: "Giulia Verdi",
+        canUndo: false,
+      });
     } finally {
-      await closeImportSession(runtime, COMPANY, session, "completed");
+      await closeImportSession(business, COMPANY, owner, session, "completed");
     }
   });
 
-  it("emits zero outgoing events, jobs, effects, notifications or plugin dispatches, distinguishes history, and denies assistant/business/jobs roles", async () => {
-    const outboxBefore = await admin.query<{ count: string }>(
-      "select count(*)::text as count from weft.outbox where company_id = $1",
-      [COMPANY],
-    );
-    const jobsBefore = await admin.query<{ count: string }>(
-      "select count(*)::text as count from weft.jobs where company_id = $1",
-      [COMPANY],
-    );
-    const effectsBefore = await admin.query<{ count: string }>(
-      "select count(*)::text as count from weft.external_effects where company_id = $1",
-      [COMPANY],
-    );
-    const notificationsBefore = await admin.query<{ count: string }>(
-      "select count(*)::text as count from weft.notifications where company_id = $1",
-      [COMPANY],
-    );
+  it("emits zero outgoing events/push/emails, exposes original author and date in history, and denies runtime/jobs/assistant on all import functions", async () => {
+    const countTable = async (table: string) => {
+      const res = await admin.query<{ count: string }>(
+        `select count(*)::text as count from ${table} where company_id = $1`,
+        [COMPANY],
+      );
+      return Number(res.rows[0]?.count ?? 0);
+    };
 
-    const session = await openImportSession(runtime, COMPANY, { source: "legacy_silent" });
+    const before = {
+      outbox: await countTable("weft.outbox"),
+      jobs: await countTable("weft.jobs"),
+      effects: await countTable("weft.external_effects"),
+      notifications: await countTable("weft.notifications"),
+      notificationEmails: await countTable("weft.notification_emails"),
+      pushQueue: await countTable("weft.push_queue"),
+    };
+
+    const historicalDate = "2022-07-14T14:20:00.000Z";
+    const session = await openImportSession(business, COMPANY, owner, {
+      source: "legacy_silent",
+      adapterKind: "contacts",
+      batchKey: "batch-silent",
+    });
     let importedContactId = "";
     try {
-      const applied = await importContact(runtime, COMPANY, session, {
+      // Importer is Marco (owner), original historical author is Giulia (different person).
+      const applied = await importContact(business, COMPANY, owner, session, {
         sourceTable: "contacts",
         sourceKey: "silent-1",
         kind: "person",
         name: "Sara Conti",
-        siteId,
-        assigneeId: owner.id,
-        createdById: owner.id,
+        siteId: milanoSiteId,
+        assigneeId: giulia.id,
+        createdById: giulia.id,
+        createdAt: historicalDate,
         email: "sara.conti@example.test",
       });
       expect(applied.outcome).toBe("applied");
       importedContactId = applied.targetId;
 
-      const receipt = await readImportReceipt(runtime, COMPANY, session, "contacts", "silent-1");
+      const receipt = await readImportReceipt(
+        business,
+        COMPANY,
+        owner,
+        session,
+        "contacts",
+        "silent-1",
+      );
       expect(receipt?.lastFactId).not.toBeNull();
+      expect(receipt?.originalAuthor).toBe(giulia.id);
+      expect(new Date(receipt?.originalCreatedAt ?? "").toISOString()).toBe(historicalDate);
 
       // Plugin event projection returns 0 rows for an imported contact fact.
       const projected = await withCompany(jobs, COMPANY, async (client) => {
@@ -380,54 +608,85 @@ describe("controlled historical import on PostgreSQL (S60)", () => {
       });
       expect(projected).toEqual([]);
     } finally {
-      await closeImportSession(runtime, COMPANY, session, "completed");
+      await closeImportSession(business, COMPANY, owner, session, "completed");
     }
 
-    const outboxAfter = await admin.query<{ count: string }>(
-      "select count(*)::text as count from weft.outbox where company_id = $1",
-      [COMPANY],
-    );
-    const jobsAfter = await admin.query<{ count: string }>(
-      "select count(*)::text as count from weft.jobs where company_id = $1",
-      [COMPANY],
-    );
-    const effectsAfter = await admin.query<{ count: string }>(
-      "select count(*)::text as count from weft.external_effects where company_id = $1",
-      [COMPANY],
-    );
-    const notificationsAfter = await admin.query<{ count: string }>(
-      "select count(*)::text as count from weft.notifications where company_id = $1",
-      [COMPANY],
-    );
+    const after = {
+      outbox: await countTable("weft.outbox"),
+      jobs: await countTable("weft.jobs"),
+      effects: await countTable("weft.external_effects"),
+      notifications: await countTable("weft.notifications"),
+      notificationEmails: await countTable("weft.notification_emails"),
+      pushQueue: await countTable("weft.push_queue"),
+    };
+    expect(after).toEqual(before);
 
-    expect(outboxAfter.rows[0]?.count).toBe(outboxBefore.rows[0]?.count);
-    expect(jobsAfter.rows[0]?.count).toBe(jobsBefore.rows[0]?.count);
-    expect(effectsAfter.rows[0]?.count).toBe(effectsBefore.rows[0]?.count);
-    expect(notificationsAfter.rows[0]?.count).toBe(notificationsBefore.rows[0]?.count);
-
-    // Record history distinguishes the imported entry from interactive entries.
+    // Record history exposes original historical author (Giulia) and date.
     const history = await readRecordHistory(business, COMPANY, owner, "contact", importedContactId);
     expect(history).not.toBeNull();
     expect(history?.rows[0]).toMatchObject({
       action: "core.contact.imported",
       imported: true,
+      importConflict: false,
       importSource: "legacy_silent",
+      originalAuthorName: "Giulia Verdi",
       canUndo: false,
     });
+    expect(new Date(history?.rows[0]?.originalOccurredAt ?? "").toISOString()).toBe(historicalDate);
 
-    // Assistant, business, and jobs roles hold zero privileges on import functions.
-    for (const pool of [assistant, business, jobs]) {
-      await expect(
-        withCompany(pool, COMPANY, (client) =>
-          client.query("select weft.import_session_open($1, $2, $3, $4, $5)", [
-            randomUUID(),
-            "denied_src",
-            1,
-            Buffer.alloc(32),
-            10,
-          ]),
-        ),
-      ).rejects.toMatchObject({ code: "42501" });
+    // weft_runtime, weft_jobs, and weft_assistant hold zero privileges on ALL import functions.
+    const zeroHash = Buffer.alloc(32);
+    const id = randomUUID();
+    const deniedCalls: readonly [string, readonly unknown[]][] = [
+      [
+        "select weft.import_session_open($1, $2, $3, $4, $5, $6, $7)",
+        [id, "s", "contacts", 1, "b", zeroHash, 10],
+      ],
+      ["select weft.import_session_close($1, $2, $3)", [id, zeroHash, "completed"]],
+      ["select weft.import_session_revoke($1)", [id]],
+      ["select weft.import_session_read($1, $2)", [id, zeroHash]],
+      ["select weft.import_receipt_lookup($1, $2, $3, $4)", [id, zeroHash, "contacts", "k"]],
+      ["select weft.import_resume_point($1, $2, $3)", [id, zeroHash, "contacts"]],
+      [
+        "select weft.import_receipts_list($1, $2, $3, $4, $5)",
+        [id, zeroHash, "contacts", null, 10],
+      ],
+      [
+        "select weft.import_apply_contact($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)",
+        [
+          id,
+          id,
+          zeroHash,
+          "contacts",
+          "k",
+          1,
+          zeroHash,
+          "b",
+          id,
+          "person",
+          "Denied",
+          null,
+          null,
+          milanoSiteId,
+          owner.id,
+          owner.id,
+          null,
+          null,
+          null,
+        ],
+      ],
+      [
+        "select weft.import_record_contact_conflict($1,$2,$3,$4,$5,$6)",
+        [id, id, zeroHash, "contacts", "k", "b"],
+      ],
+    ];
+
+    for (const pool of [runtime, jobs, assistant]) {
+      for (const [sql, params] of deniedCalls) {
+        await expect(
+          withCompany(pool, COMPANY, (client) => client.query(sql, [...params])),
+        ).rejects.toMatchObject({ code: "42501" });
+      }
     }
   });
 });
