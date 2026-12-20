@@ -4410,15 +4410,18 @@ test("submits interactive plugin forms and menu views with keyboard, error handl
       mimeType: "application/json",
       buffer: Buffer.from(JSON.stringify(card)),
     });
-    await plugins.getByRole("button", { name: "Installa", exact: true }).click();
+    await plugins.getByRole("button", { name: "Installa plugin" }).click();
     await expectAt(manager, /pluginAnswer=installed/);
 
     // Open a contact and submit the interactive plugin tab via keyboard in Italian.
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/contacts/new");
-    await page.getByLabel("Nome").fill("Contatto Scaffale");
-    await page.getByRole("button", { name: "Aggiungi contatto", exact: true }).click();
-    await expectAt(page, /\/contacts\/[0-9a-f-]+$/);
+    await page.getByLabel("Tipo").selectOption({ label: "Persona" });
+    await page.getByLabel("Nome", { exact: true }).fill("Contatto Scaffale");
+    await page.getByLabel("Sede").selectOption({ label: "Milano" });
+    await page.getByLabel("Provenienza").selectOption({ label: "Sito web" });
+    await page.getByRole("button", { name: "Aggiungi il contatto" }).click();
+    await expectAt(page, new RegExp(`${CONTACT_PAGE.source}\\?done=created$`));
     const contactPath = new URL(page.url()).pathname;
 
     const shelfTab = page.getByRole("tab", { name: "Scaffale", exact: true });
@@ -4492,19 +4495,21 @@ test("submits interactive plugin forms and menu views with keyboard, error handl
     expectNoPageErrors(errors);
   } finally {
     // Restore Italian locale and remove the test plugin so later tests start clean.
-    await manager.goto("/settings").catch(() => undefined);
-    const langSelect = manager.locator('select[name="locale"]');
-    if ((await langSelect.count()) > 0 && (await langSelect.inputValue()) !== "it") {
-      await langSelect.selectOption("it");
-      await langSelect.locator("xpath=ancestor::form").locator('button[type="submit"]').click();
-      await expect(manager.locator("html"))
-        .toHaveAttribute("lang", "it")
-        .catch(() => undefined);
-    }
-    const row = manager.locator("li").filter({ hasText: pluginId });
-    const remove = row.getByRole("button", { name: /Rimuovi|Remove/ });
-    if ((await remove.count()) > 0) {
-      await remove.click().catch(() => undefined);
+    try {
+      await manager.goto("/settings");
+      const langSelect = manager.locator('select[name="locale"]');
+      if ((await langSelect.count()) > 0 && (await langSelect.inputValue()) !== "it") {
+        await langSelect.selectOption("it");
+        await langSelect.locator("xpath=ancestor::form").locator('button[type="submit"]').click();
+        await expect(manager.locator("html")).toHaveAttribute("lang", "it");
+      }
+      const row = manager.locator("li").filter({ hasText: pluginId });
+      const remove = row.getByRole("button", { name: /Rimuovi|Remove/ });
+      if ((await remove.count()) > 0) {
+        await remove.click();
+      }
+    } catch {
+      // Best-effort cleanup if the test timed out.
     }
     await context.close();
   }
