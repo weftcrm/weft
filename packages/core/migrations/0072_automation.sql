@@ -21,6 +21,7 @@ create table weft.automation_rules (
   next_due timestamptz not null,
   last_result text check (last_result in ('saved','access','plugin','conflict','disk')),
   last_at timestamptz,
+  unique (company_id,id),
   foreign key (company_id,contact_id) references weft.contacts(company_id,id) on delete cascade,
   foreign key (company_id,installation) references weft.plugins(company_id,id) on delete cascade
 );

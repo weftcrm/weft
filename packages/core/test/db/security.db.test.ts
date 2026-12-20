@@ -227,6 +227,7 @@ describe("row-level security", () => {
       "audit_content",
       "audit_facts",
       "audit_retention",
+      "automation_rules",
       "companies",
       "company_themes",
       "contact_channels",
