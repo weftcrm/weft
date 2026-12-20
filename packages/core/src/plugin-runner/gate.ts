@@ -47,7 +47,7 @@ export async function runnerFingerprint(root: string): Promise<string> {
       // Historical reports cover trees that predate assistant reads. Bind
       // their SQL whenever the corresponding runner module is in the tree.
       if (path === "packages/core/src/plugin-context.ts") {
-        const actionsMigration = "packages/core/migrations/0068_plugin_actions.sql";
+        const actionsMigration = "packages/core/migrations/0069_plugin_actions.sql";
         const present = await lstat(join(root, actionsMigration)).then(
           () => true,
           (error) => (error.code === "ENOENT" ? false : Promise.reject(error)),

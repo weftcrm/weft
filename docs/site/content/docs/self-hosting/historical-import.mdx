@@ -1,0 +1,34 @@
+---
+title: Controlled historical import
+description: Isolated single-company import sessions on weft_business, persistent receipt ledger, idempotent replay and record history distinction.
+---
+
+# Controlled historical import
+
+Weft provides a controlled administrative import layer in `@weft/core` for moving historical data into a single company without bypassing row-level security, audit logging, or disk limits.
+
+## Isolation and database role
+
+- Import sessions and adapters run on the existing **`weft_business`** database role (`WEFT_BUSINESS_DATABASE_URL`) through restricted `SECURITY DEFINER` functions. No new PostgreSQL role is added, so `pnpm db:provision` followed by `pnpm db:migrate` remains unchanged. `weft_runtime` remains reserved for initial setup before the first owner exists.
+- Every transaction re-verifies a proven owner session with completed second factor (`company:update:import` grant), the target company, the session token hash, the adapter kind, the batch key, and the expiration window (1 to 1440 minutes).
+- At most one open session can exist per company at a time. An expired open session (`expires_at <= now()`) is automatically closed as `aborted` when a new session opens.
+- An owner can revoke an open session without holding the token via `revokeImportSession` (`core.import.session_revoked@1`).
+- Generic writes targeting authentication tables (`weft_auth.*`) are refused by both TypeScript validation and database constraints.
+- Assignees and historical authors are verified against `weft.user_roles` and `weft.user_sites` of the same `company_id`.
+- The `weft_runtime`, `weft_jobs`, and `weft_assistant` roles hold zero privileges on import functions. External assistants (MCP) have no access to import or migration operations.
+
+## Idempotent replay, channel replacement, and atomic resume
+
+Every imported record is written together with its persistent receipt in `weft.import_records` inside one transaction (`(company_id, source, source_table, source_key)`):
+
+- **Unchanged replay:** replaying a record with the same source key, transform version, and SHA-256 fingerprint performs zero domain writes, records no audit fact, and returns `skipped`.
+- **Variation on unmodified target:** when the fingerprint changes and the destination record has not been edited interactively since import, allowed fields are updated and the receipt records `updated`. Because legacy single-field sources hold one email and one phone per contact, **updates replace existing email and phone channels** rather than appending duplicates.
+- **Conflict:** if the destination record was edited interactively after import (or merged/removed), the import refuses silent overwrite and records a distinct `core.contact.import_conflict@1` fact (never `core.contact.imported@1` as succeeded) for explicit reconciliation.
+- **Version downgrade:** a lower `transformVersion` than the stored receipt is refused.
+- **Resume:** `readImportResumePoint` returns the last committed receipt and outcome counts so interrupted runs resume cleanly from the last committed item.
+
+## Zero outgoing events and history distinction
+
+- The demonstrative contact import adapter (`importContact`, `importContactBatch`) lives in `packages/core/src/import/map.ts` and writes through `core.contact.imported@1`.
+- It writes no rows to `weft.outbox`, `weft.jobs`, `weft.external_effects`, `weft.notifications`, `weft.notification_emails`, or `weft.push_queue`, and emits no `core.contact.created@1` plugin events.
+- Record history (`weft.record_history_for` and the History tab in the web app) marks imported entries with `imported: true`, an **Imported** (or amber **Conflict**) badge, the historical import source label, and the original historical author and date when present.

@@ -11,6 +11,7 @@ import {
   CONFIRMATION_GRANTS,
   DEAL_GRANTS,
   DIRECTORY_GRANT,
+  IMPORT_GRANTS,
   QUOTE_GRANTS,
 } from "../../src/grants.ts";
 import {
@@ -436,6 +437,7 @@ it("keeps the S16 SQL contract and undoes a populated merge after upgrading from
       ...CATALOG_GRANTS,
       ...CONFIRMATION_GRANTS,
       ...DEAL_GRANTS,
+      ...IMPORT_GRANTS,
       ...QUOTE_GRANTS,
       "function weft.prove_confirmed_call(p_confirmation uuid, p_session text): EXECUTE",
     ].sort(),
