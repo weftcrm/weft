@@ -4402,6 +4402,8 @@ test("submits interactive plugin forms and menu views with keyboard, error handl
   const manager = await context.newPage();
   const page = await context.newPage();
   const errors = pageErrors(page);
+  let bodyFailed = false;
+  let cleanupError: unknown;
   try {
     await manager.goto("/settings");
     const plugins = manager.getByRole("region", { name: "Plugin", exact: true });
@@ -4429,19 +4431,43 @@ test("submits interactive plugin forms and menu views with keyboard, error handl
     await shelfTab.click();
     const panel = page.getByRole("tabpanel", { name: "Scaffale", exact: true });
     const noteInput = panel.getByLabel("Nota scaffale");
+    const prioritySelect = panel.getByLabel("Priorità");
+    const submitButton = panel.getByRole("button", { name: "Salva scaffale", exact: true });
+
+    // Full keyboard navigation across controls and focus preservation across submit.
     await noteInput.focus();
     await noteInput.fill("Ripiano A");
-    await panel.getByLabel("Priorità").selectOption("high");
-    await noteInput.press("Enter");
+    await page.keyboard.press("Tab");
+    await expect(prioritySelect).toBeFocused();
+    await prioritySelect.selectOption("high");
+    await page.keyboard.press("Tab");
+    await expect(submitButton).toBeFocused();
+    await page.keyboard.press("Enter");
     await expect(panel.getByRole("status")).toHaveText("Salvato (simulazione).");
+    await expect(submitButton).toBeFocused();
 
-    // Server error shows localized alert and preserves entered text.
+    // Server field validation links aria-invalid + aria-describedby and moves focus to the field.
+    await noteInput.fill("   ");
+    await submitButton.focus();
+    await page.keyboard.press("Enter");
+    const invalidAlert = panel.getByRole("alert");
+    await expect(invalidAlert).toHaveText("Controlla i valori inseriti e riprova.");
+    await expect(noteInput).toHaveAttribute("aria-invalid", "true");
+    const alertId = await invalidAlert.getAttribute("id");
+    expect(alertId).toBeTruthy();
+    await expect(noteInput).toHaveAttribute("aria-describedby", String(alertId));
+    await expect(noteInput).toBeFocused();
+
+    // Restore valid text; server error shows localized alert and preserves entered text.
+    await noteInput.fill("Ripiano A");
     await page.route(`**/plugins/${pluginId}/actions`, (route) => route.fulfill({ status: 503 }), {
       times: 1,
     });
-    await panel.getByRole("button", { name: "Salva scaffale", exact: true }).click();
+    await submitButton.focus();
+    await page.keyboard.press("Enter");
     await expect(panel.getByRole("alert")).toHaveText("Impossibile completare l'azione. Riprova.");
     await expect(noteInput).toHaveValue("Ripiano A");
+    await expect(submitButton).toBeFocused();
 
     // Open the plugin's app.menu entry from the sidebar and verify a11y + simulated save.
     const menuLink = page
@@ -4497,8 +4523,12 @@ test("submits interactive plugin forms and menu views with keyboard, error handl
       "This plugin is no longer enabled.",
     );
     expectNoPageErrors(errors);
+  } catch (error) {
+    bodyFailed = true;
+    throw error;
   } finally {
     // Restore Italian locale and remove the test plugin so later tests start clean.
+    // Surface cleanup failures when the test body itself succeeded.
     try {
       await manager.goto("/settings");
       const langSelect = manager.locator('select[name="locale"]');
@@ -4511,12 +4541,15 @@ test("submits interactive plugin forms and menu views with keyboard, error handl
       const remove = row.getByRole("button", { name: /Rimuovi|Remove/ });
       if ((await remove.count()) > 0) {
         await remove.click();
+        await expectAt(manager, /pluginAnswer=uninstalled/);
       }
-    } catch {
-      // Best-effort cleanup if the test timed out.
+    } catch (error) {
+      cleanupError = error;
+    } finally {
+      await context.close();
     }
-    await context.close();
   }
+  if (!bodyFailed && cleanupError !== undefined) throw cleanupError;
 });
 
 test("shows the tax demo, the unverified mark and keyboard access at 390 px", async ({

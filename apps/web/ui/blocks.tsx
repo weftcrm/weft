@@ -2,11 +2,13 @@
 // The core's drawing of the plugin-ui building blocks. Blocks are data; the
 // look comes only from the core's stylesheet (app/globals.css).
 import type { Block, ButtonBlock, FieldBlock, ListBlock, PluginActionRef } from "@weft/plugin-ui";
-import { type FormEvent, useId } from "react";
+import { type FormEvent, type RefObject, useId } from "react";
 
 type BlockInteraction = {
   readonly disabled?: boolean | undefined;
   readonly pending?: boolean | undefined;
+  readonly invalidField?: string | undefined;
+  readonly errorId?: string | undefined;
   readonly onInvoke?: ((action: PluginActionRef) => void) | undefined;
 };
 
@@ -50,12 +52,18 @@ export function InteractiveBlocks<K extends string>({
   t,
   disabled,
   pending,
+  invalidField,
+  errorId,
+  formRef,
   onAction,
 }: {
   blocks: readonly Block<K>[];
   t: (key: K) => string;
-  disabled?: boolean;
-  pending?: boolean;
+  disabled?: boolean | undefined;
+  pending?: boolean | undefined;
+  invalidField?: string | undefined;
+  errorId?: string | undefined;
+  formRef?: RefObject<HTMLFormElement | null> | undefined;
   onAction: (action: PluginActionRef, values: Record<string, string>) => void;
 }) {
   const fieldNames = blocks.flatMap((block) => (block.component === "field" ? [block.name] : []));
@@ -80,14 +88,18 @@ export function InteractiveBlocks<K extends string>({
   }
 
   return (
-    <form className="slot__blocks" onSubmit={handleSubmit}>
+    <form ref={formRef} className="slot__blocks" onSubmit={handleSubmit}>
       <Blocks
         blocks={blocks}
         t={t}
         passive={false}
         interaction={{
-          disabled: disabled || pending,
+          // Keep controls focusable during pending submissions so keyboard users
+          // never lose their position; handleSubmit/onInvoke guard against re-entry.
+          disabled,
           pending,
+          invalidField,
+          errorId,
           onInvoke: (action) => {
             if (disabled || pending) return;
             onAction(action, {});
@@ -130,14 +142,16 @@ function ButtonView<K extends string>({
   const hasAction = block.action !== undefined;
   const isSubmit = !passive && block.submit === true && (!interactive || hasAction);
   const isDisabled = passive || (interactive && (!hasAction || interaction.disabled === true));
+  const isPending = interactive && interaction.pending === true;
   const action = block.action;
   return (
     <button
       type={isSubmit ? "submit" : "button"}
       disabled={isDisabled}
+      aria-disabled={isPending && !isDisabled ? "true" : undefined}
       className={`button button--${block.variant ?? "secondary"}`}
       data-plugin-action={interactive && action ? action : undefined}
-      aria-busy={interactive && interaction.pending ? "true" : undefined}
+      aria-busy={isPending ? "true" : undefined}
       onClick={
         interactive && !isSubmit && action
           ? () => {
@@ -178,6 +192,14 @@ function FieldView<K extends string>({ block, t, passive, interaction }: Props<F
   const id = useId();
   const hintId = `${id}hint`;
   const interactive = interaction !== undefined;
+  const isPending = interactive && interaction.pending === true;
+  const isInvalid = interactive && interaction.invalidField === block.name;
+  const describedBy = [
+    block.hint !== undefined ? hintId : undefined,
+    isInvalid ? interaction.errorId : undefined,
+  ]
+    .filter((entry): entry is string => entry !== undefined)
+    .join(" ");
   const common = {
     id,
     name: passive ? undefined : block.name,
@@ -185,7 +207,9 @@ function FieldView<K extends string>({ block, t, passive, interaction }: Props<F
     dir: passive || interactive ? ("auto" as const) : undefined,
     className: "field__input",
     required: !passive && block.required === true,
-    "aria-describedby": block.hint === undefined ? undefined : hintId,
+    "aria-describedby": describedBy || undefined,
+    "aria-invalid": isInvalid ? ("true" as const) : undefined,
+    "aria-disabled": isPending ? ("true" as const) : undefined,
     defaultValue: block.value,
   };
   return (
@@ -194,7 +218,7 @@ function FieldView<K extends string>({ block, t, passive, interaction }: Props<F
         {passive || interactive ? <bdi>{t(block.label)}</bdi> : t(block.label)}
       </label>
       {block.input === "text" ? (
-        <input {...common} type="text" />
+        <input {...common} type="text" readOnly={isPending} />
       ) : (
         <select {...common}>
           {block.options.map((option) => (

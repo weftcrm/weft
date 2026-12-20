@@ -469,7 +469,6 @@
   "plugins.action.denied": "Non puoi eseguire questa azione.",
   "plugins.action.invalid": "Controlla i valori inseriti e riprova.",
   "plugins.action.unavailable": "Impossibile completare l'azione. Riprova.",
-  "plugins.menu.unavailable": "Questa vista del plugin non è più disponibile.",
   "contacts.field.status": "Stato",
   "contacts.filter.status.any": "Tutti",
   "contacts.done.status": "Lo stato è stato cambiato.",

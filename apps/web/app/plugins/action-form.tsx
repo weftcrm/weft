@@ -2,7 +2,7 @@
 "use client";
 
 import type { PluginActionRef, ViewContent, ViewSlot } from "@weft/plugin-ui";
-import { useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { Locale } from "../../i18n/locale";
 import { translator } from "../../i18n/translate";
 import { Blocks, hasInteractiveAction, InteractiveBlocks } from "../../ui/blocks";
@@ -14,6 +14,7 @@ type ActionFeedback =
   | {
       readonly kind: "error";
       readonly reason: "disabled" | "denied" | "invalid" | "unavailable";
+      readonly field?: string | undefined;
       readonly seq: number;
     };
 
@@ -31,10 +32,27 @@ export function PluginViewBlocks({
   locale: Locale;
 }) {
   const t = translator(locale);
+  const errorId = `${useId()}-error`;
+  const formRef = useRef<HTMLFormElement | null>(null);
   const [feedback, setFeedback] = useState<ActionFeedback>({ kind: "idle" });
   const [pluginDisabled, setPluginDisabled] = useState(false);
 
   const viewText = (key: string) => content.messages[locale][key] ?? "";
+
+  useEffect(() => {
+    if (feedback.kind !== "error" || !feedback.field || !formRef.current) return;
+    const controls = formRef.current.elements;
+    for (let index = 0; index < controls.length; index++) {
+      const control = controls[index];
+      if (
+        (control instanceof HTMLInputElement || control instanceof HTMLSelectElement) &&
+        control.name === feedback.field
+      ) {
+        control.focus();
+        break;
+      }
+    }
+  }, [feedback]);
 
   if (!hasInteractiveAction(content.blocks)) {
     return <Blocks blocks={content.blocks} t={viewText} passive />;
@@ -55,8 +73,12 @@ export function PluginViewBlocks({
           values,
         }),
       });
-      const payload = (await response.json().catch(() => null)) as { status?: unknown } | null;
+      const payload = (await response.json().catch(() => null)) as {
+        status?: unknown;
+        field?: unknown;
+      } | null;
       const status = typeof payload?.status === "string" ? payload.status : undefined;
+      const field = typeof payload?.field === "string" ? payload.field : undefined;
       if (response.ok && status === "accepted") {
         setFeedback((prev) => ({
           kind: "saved",
@@ -83,6 +105,7 @@ export function PluginViewBlocks({
         setFeedback((prev) => ({
           kind: "error",
           reason: "invalid",
+          field,
           seq: "seq" in prev ? prev.seq + 1 : 1,
         }));
         return;
@@ -116,6 +139,9 @@ export function PluginViewBlocks({
         t={viewText}
         disabled={pluginDisabled}
         pending={feedback.kind === "pending"}
+        invalidField={feedback.kind === "error" ? feedback.field : undefined}
+        errorId={feedback.kind === "error" && feedback.field ? errorId : undefined}
+        formRef={formRef}
         onAction={(action, values) => {
           void handleAction(action, values);
         }}
@@ -129,7 +155,7 @@ export function PluginViewBlocks({
           {t("plugins.action.saved")}
         </p>
       ) : feedback.kind === "error" ? (
-        <p className="notice notice--error" role="alert" key={`err-${feedback.seq}`}>
+        <p id={errorId} className="notice notice--error" role="alert" key={`err-${feedback.seq}`}>
           {t(`plugins.action.${feedback.reason}`)}
         </p>
       ) : null}

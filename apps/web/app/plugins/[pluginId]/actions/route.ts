@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Interactive plugin action submission endpoint (S63).
 // Checks origin, full session, two-site contact visibility, live enabled plugin
-// declaration in PostgreSQL, declared action reference and field values.
-// Runner execution (S62) integrates here in S65; until then validated requests
-// return an explicit simulated acceptance.
+// declaration in PostgreSQL, official package integrity, declared action
+// reference and field values.
+// Runner execution (S62) and role/risk-based action authorization integrate here
+// in S65; until then validated requests return an explicit simulated acceptance.
 import { isDeepStrictEqual } from "node:util";
 import {
   loadOfficialPlugin,
@@ -17,6 +18,7 @@ import {
   isPluginActionRef,
   VIEW_LIMITS,
   VIEW_SLOTS,
+  type ViewContent,
   type ViewSlot,
 } from "@weft/plugin-ui";
 import { sameOrigin } from "../../../../lib/access";
@@ -24,6 +26,7 @@ import { AuthConfigError, authSettings } from "../../../../lib/auth";
 import { instanceCompanyId } from "../../../../lib/company";
 import { businessPool, pluginHostPool } from "../../../../lib/database";
 import { logEvent } from "../../../../lib/log";
+import { readPluginMenuView } from "../../../../lib/plugins-menu";
 import { ForbiddenError, requirePerson } from "../../../../lib/visitor";
 import { canReadContactFor } from "../../../contacts/read";
 
@@ -47,6 +50,36 @@ function codePointLength(value: string): number {
   let count = 0;
   for (const _char of value) count++;
   return count;
+}
+
+/** Stream the request body with a hard byte cap, including chunked transfers. */
+async function readBoundedText(request: Request, limit: number): Promise<string | null> {
+  const declared = request.headers.get("content-length");
+  if (declared !== null && (!/^\d+$/.test(declared) || Number(declared) > limit)) {
+    return null;
+  }
+  const reader = request.body?.getReader();
+  if (reader === undefined) return null;
+  let bytes = 0;
+  let text = "";
+  const decoder = new TextDecoder();
+  try {
+    for (;;) {
+      const chunk = await reader.read();
+      if (chunk.done) {
+        if (bytes === 0) return null;
+        return text + decoder.decode();
+      }
+      bytes += chunk.value.byteLength;
+      if (bytes > limit) {
+        await reader.cancel();
+        return null;
+      }
+      text += decoder.decode(chunk.value, { stream: true });
+    }
+  } finally {
+    reader.releaseLock();
+  }
 }
 
 function validateValues(
@@ -116,21 +149,12 @@ export async function POST(
   const { pluginId } = await params;
   if (!isPluginId(pluginId)) return json({ status: "invalid" }, 400);
 
-  const declaredLength = request.headers.get("content-length");
-  if (
-    declaredLength !== null &&
-    (!/^\d+$/.test(declaredLength) || Number(declaredLength) > MAX_BODY)
-  ) {
-    return json({ status: "invalid" }, 400);
-  }
-  const bytes = await request.arrayBuffer();
-  if (bytes.byteLength === 0 || bytes.byteLength > MAX_BODY) {
-    return json({ status: "invalid" }, 400);
-  }
+  const rawBody = await readBoundedText(request, MAX_BODY);
+  if (rawBody === null) return json({ status: "invalid" }, 400);
 
   let parsed: unknown;
   try {
-    parsed = JSON.parse(new TextDecoder().decode(bytes));
+    parsed = JSON.parse(rawBody);
   } catch {
     return json({ status: "invalid" }, 400);
   }
@@ -170,36 +194,40 @@ export async function POST(
   }
 
   try {
-    if (validSlot === "contact.detail.tab") {
+    let content: ViewContent;
+    if (validSlot === "app.menu") {
+      // Align with the sidebar menu and /plugins/[pluginId] (excludes Vendite and enforces the 8-plugin cap).
+      const menuView = await readPluginMenuView(person, pluginId);
+      if (!menuView) return json({ status: "plugin_disabled" }, 409);
+      content = menuView.content;
+    } else {
       if (!(await canReadContactFor(person, contactId as string))) {
         return json({ status: "not_found" }, 404);
       }
-    }
-
-    const cards = await pluginSlotCards(pool, companyId, person, validSlot, (refusal) => {
-      logPluginReloadRefusal(
-        refusal,
-        refusal.code === "unknown_component"
-          ? "plugin_slot.unknown_component"
-          : "plugin_slot.invalid",
-      );
-    });
-    const matched = cards.find((entry) => entry.plugin_id === pluginId);
-    if (!matched?.declaration.content) {
-      return json({ status: "plugin_disabled" }, 409);
-    }
-
-    let content = matched.declaration.content;
-    const official = await loadOfficialPlugin(host, companyId, pluginId, matched.publisher);
-    if (official && official.answer !== "verified") {
-      return json({ status: "plugin_disabled" }, 409);
-    }
-    if (official !== undefined) {
-      const view = official.manifest.ui.find(({ slot: declared }) => declared === validSlot);
-      if (!view?.content || !isDeepStrictEqual(content, view.content)) {
+      const cards = await pluginSlotCards(pool, companyId, person, validSlot, (refusal) => {
+        logPluginReloadRefusal(
+          refusal,
+          refusal.code === "unknown_component"
+            ? "plugin_slot.unknown_component"
+            : "plugin_slot.invalid",
+        );
+      });
+      const matched = cards.find((entry) => entry.plugin_id === pluginId);
+      if (!matched?.declaration.content) {
         return json({ status: "plugin_disabled" }, 409);
       }
-      content = view.content;
+      content = matched.declaration.content;
+      const official = await loadOfficialPlugin(host, companyId, pluginId, matched.publisher);
+      if (official && official.answer !== "verified") {
+        return json({ status: "plugin_disabled" }, 409);
+      }
+      if (official !== undefined) {
+        const view = official.manifest.ui.find(({ slot: declared }) => declared === validSlot);
+        if (!view?.content || !isDeepStrictEqual(content, view.content)) {
+          return json({ status: "plugin_disabled" }, 409);
+        }
+        content = view.content;
+      }
     }
 
     const button = content.blocks.find(

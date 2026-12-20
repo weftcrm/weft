@@ -1646,6 +1646,7 @@ it("logs plugin context release failure without replacing the projection result"
 it("submits interactive plugin forms on contact tabs and menu views, enforces two-site access and refuses once disabled", async () => {
   const pluginId = "com.example.bottega";
   const actionRef = "bottega.shelf.save@1";
+  const pingRef = "bottega.shelf.ping@1";
   const viewContent = {
     title: { en: "Shelf", it: "Scaffale" },
     messages: {
@@ -1655,6 +1656,7 @@ it("submits interactive plugin forms on contact tabs and menu views, enforces tw
         normal: "Normal",
         high: "High",
         save: "Save shelf",
+        ping: "Check shelf",
       },
       it: {
         note: "Nota scaffale",
@@ -1662,6 +1664,7 @@ it("submits interactive plugin forms on contact tabs and menu views, enforces tw
         normal: "Normale",
         high: "Alta",
         save: "Salva scaffale",
+        ping: "Verifica scaffale",
       },
     },
     blocks: [
@@ -1684,6 +1687,12 @@ it("submits interactive plugin forms on contact tabs and menu views, enforces tw
         submit: true,
         action: actionRef,
       },
+      {
+        component: "button",
+        label: "ping",
+        variant: "secondary",
+        action: pingRef,
+      },
     ],
   };
   const manifest = {
@@ -1702,6 +1711,7 @@ it("submits interactive plugin forms on contact tabs and menu views, enforces tw
     },
     actions: [
       { id: "bottega.shelf.save", version: 1, risk: "internal_write", effects: ["records.write"] },
+      { id: "bottega.shelf.ping", version: 1, risk: "read", effects: [] },
     ],
     ui: [
       {
@@ -1722,20 +1732,21 @@ it("submits interactive plugin forms on contact tabs and menu views, enforces tw
   const postAction = (
     cookie: string | undefined,
     body: unknown,
-    origin: string = BASE,
+    origin: string | null = BASE,
+    targetPluginId: string = pluginId,
   ): Promise<Response> => {
     as(cookie);
     return pluginAction(
-      new Request(`${BASE}/plugins/${encodeURIComponent(pluginId)}/actions`, {
+      new Request(`${BASE}/plugins/${encodeURIComponent(targetPluginId)}/actions`, {
         method: "POST",
         headers: {
           "content-type": "application/json",
-          origin,
+          ...(origin !== null ? { origin } : {}),
           ...(cookie ? { cookie } : {}),
         },
         body: JSON.stringify(body),
       }),
-      { params: Promise.resolve({ pluginId }) },
+      { params: Promise.resolve({ pluginId: targetPluginId }) },
     );
   };
 
@@ -1760,7 +1771,7 @@ it("submits interactive plugin forms on contact tabs and menu views, enforces tw
       { href: `/plugins/${pluginId}`, title: "Shelf", keys: [] },
     ]);
 
-    // Giulia (Milano) submits valid contact tab and menu actions.
+    // Giulia (Milano) submits valid contact tab, menu form and non-submit actions.
     const tabOk = await postAction(full.giulia, {
       slot: "contact.detail.tab",
       contactId: anna,
@@ -1789,7 +1800,29 @@ it("submits interactive plugin forms on contact tabs and menu views, enforces tw
       simulated: true,
     });
 
-    // Field validation, undeclared action and cross-origin refusal.
+    const pingOk = await postAction(full.giulia, {
+      slot: "app.menu",
+      action: pingRef,
+      values: {},
+    });
+    expect(pingOk.status).toBe(200);
+    expect(await pingOk.json()).toEqual({
+      status: "accepted",
+      pluginId,
+      action: pingRef,
+      simulated: true,
+    });
+
+    // Non-submit button rejects non-empty values.
+    const pingWithValues = await postAction(full.giulia, {
+      slot: "app.menu",
+      action: pingRef,
+      values: { shelf_note: "Not allowed" },
+    });
+    expect(pingWithValues.status).toBe(400);
+    expect(await pingWithValues.json()).toEqual({ status: "invalid_values" });
+
+    // Field validation: required, non-string, invalid choice, extra field.
     const missingRequired = await postAction(full.giulia, {
       slot: "app.menu",
       action: actionRef,
@@ -1797,6 +1830,17 @@ it("submits interactive plugin forms on contact tabs and menu views, enforces tw
     });
     expect(missingRequired.status).toBe(400);
     expect(await missingRequired.json()).toEqual({
+      status: "validation_error",
+      field: "shelf_note",
+    });
+
+    const nonStringField = await postAction(full.giulia, {
+      slot: "app.menu",
+      action: actionRef,
+      values: { shelf_note: 123, priority: "normal" },
+    });
+    expect(nonStringField.status).toBe(400);
+    expect(await nonStringField.json()).toEqual({
       status: "validation_error",
       field: "shelf_note",
     });
@@ -1820,12 +1864,120 @@ it("submits interactive plugin forms on contact tabs and menu views, enforces tw
     expect(extraField.status).toBe(400);
     expect(await extraField.json()).toEqual({ status: "invalid_values" });
 
+    // Undeclared action, core.* action, HTML action, unknown slot, contactId on app.menu.
+    for (const badAction of [
+      "bottega.shelf.other@1",
+      "core.contact.read@1",
+      "<script>alert(1)</script>",
+    ]) {
+      const refused = await postAction(full.giulia, {
+        slot: "app.menu",
+        action: badAction,
+        values: { shelf_note: "Ok", priority: "normal" },
+      });
+      expect(refused.status).toBe(400);
+      expect(await refused.json()).toEqual({ status: "invalid_action" });
+    }
+
+    const unknownSlot = await postAction(full.giulia, {
+      slot: "unknown.slot",
+      action: actionRef,
+      values: {},
+    });
+    expect(unknownSlot.status).toBe(400);
+    expect(await unknownSlot.json()).toEqual({ status: "invalid" });
+
+    const contactOnMenu = await postAction(full.giulia, {
+      slot: "app.menu",
+      contactId: anna,
+      action: actionRef,
+      values: { shelf_note: "Ok", priority: "normal" },
+    });
+    expect(contactOnMenu.status).toBe(400);
+    expect(await contactOnMenu.json()).toEqual({ status: "invalid" });
+
+    // CSRF and authentication checks: cross-origin, missing Origin/Sec-Fetch-Site, no session.
     const wrongOrigin = await postAction(
       full.giulia,
       { slot: "app.menu", action: actionRef, values: { shelf_note: "Ok", priority: "normal" } },
       "https://other.example",
     );
     expect(wrongOrigin.status).toBe(403);
+    expect(await wrongOrigin.json()).toEqual({ status: "forbidden" });
+
+    const missingOrigin = await postAction(
+      full.giulia,
+      { slot: "app.menu", action: actionRef, values: { shelf_note: "Ok", priority: "normal" } },
+      null,
+    );
+    expect(missingOrigin.status).toBe(403);
+    expect(await missingOrigin.json()).toEqual({ status: "forbidden" });
+
+    const noSession = await postAction(
+      undefined,
+      { slot: "app.menu", action: actionRef, values: { shelf_note: "Ok", priority: "normal" } },
+      BASE,
+    );
+    expect(noSession.status).toBe(403);
+    expect(await noSession.json()).toEqual({ status: "forbidden" });
+
+    // Oversized body over 16 KiB (with Content-Length and chunked stream without Content-Length).
+    const oversized = JSON.stringify({
+      slot: "app.menu",
+      action: actionRef,
+      values: { shelf_note: "x".repeat(20_000), priority: "normal" },
+    });
+    as(full.giulia);
+    const oversizedFixed = await pluginAction(
+      new Request(`${BASE}/plugins/${encodeURIComponent(pluginId)}/actions`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "content-length": String(Buffer.byteLength(oversized)),
+          origin: BASE,
+          ...(full.giulia ? { cookie: full.giulia } : {}),
+        },
+        body: oversized,
+      }),
+      { params: Promise.resolve({ pluginId }) },
+    );
+    expect(oversizedFixed.status).toBe(400);
+    expect(await oversizedFixed.json()).toEqual({ status: "invalid" });
+
+    const chunkedStream = new ReadableStream({
+      start(controller) {
+        const encoder = new TextEncoder();
+        controller.enqueue(encoder.encode(oversized.slice(0, 8192)));
+        controller.enqueue(encoder.encode(oversized.slice(8192)));
+        controller.close();
+      },
+    });
+    as(full.giulia);
+    const oversizedChunked = await pluginAction(
+      new Request(`${BASE}/plugins/${encodeURIComponent(pluginId)}/actions`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          origin: BASE,
+          ...(full.giulia ? { cookie: full.giulia } : {}),
+        },
+        body: chunkedStream,
+        duplex: "half",
+      } as RequestInit),
+      { params: Promise.resolve({ pluginId }) },
+    );
+    expect(oversizedChunked.status).toBe(400);
+    expect(await oversizedChunked.json()).toEqual({ status: "invalid" });
+
+    // Vendite is excluded from generic /plugins app.menu actions.
+    const venditeMenu = await postAction(
+      full.giulia,
+      { slot: "app.menu", action: "sales.quotes.list@1", values: {} },
+      BASE,
+      "com.weft.vendite",
+    );
+    expect(venditeMenu.status).toBe(409);
+    expect(await venditeMenu.json()).toEqual({ status: "plugin_disabled" });
 
     // Two-site permission boundary: Luca (Torino) cannot act on Anna (Milano).
     const otherSite = await postAction(full.luca, {

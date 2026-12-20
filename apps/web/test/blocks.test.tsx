@@ -175,5 +175,25 @@ describe("building blocks drawn by the core", () => {
     expect(html).not.toContain("<script>");
     // The button without an action stays disabled.
     expect(html).toContain('<button type="button" disabled="" class="button button--secondary">');
+
+    // Pending submissions keep focusable controls enabled via aria-disabled/readOnly,
+    // and field-level validation links aria-invalid and aria-describedby.
+    const pendingInvalidHtml = renderToStaticMarkup(
+      <InteractiveBlocks
+        blocks={interactiveBlocks}
+        t={t}
+        pending
+        invalidField="note"
+        errorId="plugin-err-1"
+        onAction={() => undefined}
+      />,
+    );
+    expect(pendingInvalidHtml).toContain('aria-invalid="true"');
+    expect(pendingInvalidHtml).toContain('aria-describedby="plugin-err-1"');
+    expect(pendingInvalidHtml).toContain('readOnly=""');
+    expect(pendingInvalidHtml).toContain('aria-disabled="true"');
+    expect(pendingInvalidHtml).toContain('aria-busy="true"');
+    // The active submit button stays focusable (no native disabled attribute).
+    expect(pendingInvalidHtml).not.toMatch(/type="submit"[^>]*disabled=""/);
   });
 });
