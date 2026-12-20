@@ -23,6 +23,7 @@
   "automation.result.plugin": "Plugin disabled or changed",
   "automation.result.conflict": "Record already exists",
   "automation.result.disk": "Storage unavailable",
+  "automation.result.error": "Rule execution failed",
   "assist.about": "An assistant is an app that can read or edit records on your behalf.",
   "assist.roles": "Allowed roles",
   "assist.declined": "Connection declined",

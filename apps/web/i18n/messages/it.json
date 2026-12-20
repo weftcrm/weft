@@ -23,6 +23,7 @@
   "automation.result.plugin": "Plugin disattivato o modificato",
   "automation.result.conflict": "Record già presente",
   "automation.result.disk": "Spazio non disponibile",
+  "automation.result.error": "Esecuzione della regola non riuscita",
   "assist.about": "Un assistente è un’app che può leggere o modificare dati per conto tuo.",
   "assist.roles": "Ruoli autorizzati",
   "assist.declined": "Collegamento rifiutato",

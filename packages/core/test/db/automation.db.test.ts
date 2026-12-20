@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { randomUUID } from "node:crypto";
 import saluti from "@weft/plugin-saluti/manifest.json" with { type: "json" };
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { runAutomation } from "../../src/automation/engine.ts";
 import {
   BUSINESS_ROLE,
@@ -28,9 +28,7 @@ import {
 } from "../../src/index.ts";
 import { createTestDatabase, openFullSession } from "../../src/testing.ts";
 
-it("runs each occurrence once and pauses on loss of the author, site, role or plugin", {
-  timeout: 30000,
-}, async () => {
+async function setup() {
   const db = await createTestDatabase();
   try {
     const runtime = db.pool(RUNTIME_ROLE),
@@ -138,6 +136,57 @@ it("runs each occurrence once and pauses on loss of the author, site, role or pl
           contactId,
         ])
       ).rows[0].n;
+    return {
+      db,
+      business,
+      company,
+      owner,
+      user,
+      admin,
+      jobs,
+      site,
+      other,
+      sales,
+      card,
+      contactId,
+      definition,
+      create,
+      read,
+      assign,
+      due,
+      count,
+      list,
+    };
+  } catch (error) {
+    await db.drop();
+    throw error;
+  }
+}
+
+it("runs each occurrence once and pauses on loss of the author, site, role or plugin", {
+  timeout: 30000,
+}, async () => {
+  const {
+    db,
+    business,
+    company,
+    owner,
+    user,
+    admin,
+    jobs,
+    site,
+    other,
+    sales,
+    card,
+    contactId,
+    definition,
+    create,
+    read,
+    assign,
+    due,
+    count,
+  } = await setup();
+  try {
     await expect(listAutomations(business, company, user)).rejects.toMatchObject({ code: "42501" });
     await expect(
       changeAutomation(business, company, user, { op: "create", definition }),
@@ -230,6 +279,124 @@ it("runs each occurrence once and pauses on loss of the author, site, role or pl
       );
       expect(answer.rows[0].slot.toISOString()).toBe(`${date}T01:30:00.000Z`);
     }
+  } finally {
+    await db.drop();
+  }
+});
+
+it("refuses values beyond either the JSON text or plugin storage limit", {
+  timeout: 30000,
+}, async () => {
+  const { db, business, company, owner, definition, list } = await setup();
+  try {
+    for (const value of [Array(2700).fill(0), "x".repeat(8191)]) {
+      expect(
+        await changeAutomation(business, company, owner, {
+          op: "create",
+          definition: { ...definition, value },
+        }),
+      ).toBeNull();
+    }
+    expect(await list()).toHaveLength(0);
+  } finally {
+    await db.drop();
+  }
+});
+
+it("pauses a failing write, runs the next rule and keeps other worker tasks alive", {
+  timeout: 30000,
+}, async () => {
+  const { db, admin, jobs, company, create, due, read, count } = await setup();
+  try {
+    const bad = await create("every5m");
+    const good = await create("01:30Z");
+    if (!bad || !good) throw new Error("Missing rules");
+    await admin.query(
+      "alter table weft.plugin_data add constraint reject_record check (false) not valid",
+    );
+    await admin.query(
+      "update weft.automation_rules set next_due='2019-01-01 00:00+00' where id=$1",
+      [bad],
+    );
+    await due(good);
+    await runOnce(jobs, company);
+    expect(await read(bad)).toMatchObject({ paused: true, result: "error" });
+    expect(await count()).toBe(0);
+    await admin.query("alter table weft.plugin_data drop constraint reject_record");
+    await runOnce(jobs, company);
+    expect(await read(good)).toMatchObject({ paused: false, result: "saved" });
+    expect(await count()).toBe(1);
+
+    // A failure outside the per-rule transaction must not prevent dispatch.
+    await admin.query("revoke execute on function weft.automation_run() from weft_jobs");
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect((await runOnce(jobs, company)).dispatched).toBeTypeOf("number");
+      expect(log).toHaveBeenCalledWith("weft worker: automation could not finish");
+    } finally {
+      log.mockRestore();
+    }
+  } finally {
+    await db.drop();
+  }
+});
+
+it("keeps a pending status event and an overdue UTC slot on active reassignment", {
+  timeout: 30000,
+}, async () => {
+  const {
+    db,
+    jobs,
+    company,
+    create,
+    due,
+    assign,
+    count,
+    user,
+    owner,
+    business,
+    contactId,
+    definition,
+  } = await setup();
+  try {
+    const event = await create(definition.trigger);
+    const daily = await create("01:30Z");
+    if (!event || !daily) throw new Error("Missing rules");
+    const [, second] = await readContactStatuses(business, company, owner);
+    if (!second) throw new Error("Missing status");
+    await setContactStatus(business, company, owner, contactId, second.id);
+    expect(await assign(event, user.id)).toBe(event);
+    await due(event);
+    expect(await runAutomation(jobs, company)).toBe("saved");
+    expect(await runAutomation(jobs, company)).toBe("idle");
+    await due(daily);
+    expect(await assign(daily, owner.id)).toBe(daily);
+    expect(await runAutomation(jobs, company)).toBe("saved");
+    expect(await runAutomation(jobs, company)).toBe("idle");
+    expect(await count()).toBe(2);
+  } finally {
+    await db.drop();
+  }
+});
+
+it("waits for the owner to resume after storage recovers", { timeout: 30000 }, async () => {
+  const { db, admin, jobs, company, create, due, read, count, assign, owner } = await setup();
+  try {
+    const rule = await create("every5m");
+    if (!rule) throw new Error("Missing rule");
+    const measure = (used: number) =>
+      admin.query("select weft.record_disk_measurement(0,0,$1,0,0,10000000000,4000000000)", [used]);
+    await due(rule);
+    await measure(5000000000);
+    expect(await runAutomation(jobs, company)).toBe("disk");
+    await measure(0);
+    expect(await runAutomation(jobs, company)).toBe("idle");
+    expect(await read(rule)).toMatchObject({ paused: true, result: "disk" });
+    expect(await count()).toBe(0);
+    expect(await assign(rule, owner.id)).toBe(rule);
+    await due(rule);
+    expect(await runAutomation(jobs, company)).toBe("saved");
+    expect(await count()).toBe(1);
   } finally {
     await db.drop();
   }

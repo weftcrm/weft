@@ -15,7 +15,7 @@ export interface AutomationDefinition {
   trigger: string;
 }
 
-export type AutomationResult = "saved" | "access" | "plugin" | "conflict" | "disk";
+export type AutomationResult = "saved" | "access" | "plugin" | "conflict" | "disk" | "error";
 export interface AutomationRule {
   id: string;
   revision: string;

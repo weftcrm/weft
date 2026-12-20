@@ -13,7 +13,9 @@ Weft has no packaged release yet. This page describes what a server needs to run
 - **PostgreSQL 19 or 18.** Weft's database and browser tests run on both.
 - **A superuser connection** to that server, for each run of `pnpm db:provision`: on the first install and on every upgrade. The app never holds it.
 
-To send mail, the `work` command needs an SMTP server (see [The work command](#the-work-command)). The app, the setup of the first owner, and the `retain` command run without one. `retain` deletes stored files whose retention ended. It publishes an upload whose saved bytes match the recorded size when the contact has fewer than 10 published files, abandons that upload when the contact already has 10 even if the bytes match, and abandons one that has waited an hour without those bytes.
+To send mail, the `work` command needs an SMTP server (see [The work command](#the-work-command)). The app, the setup of the first owner, and the `retain` command run without one. ### Retention
+
+`retain` deletes stored files whose retention ended. It publishes an upload whose saved bytes match the recorded size when the contact has fewer than 10 published files, abandons that upload when the contact already has 10 even if the bytes match, and abandons one that has waited an hour without those bytes.
 
 ## Database roles
 
@@ -180,13 +182,27 @@ node src/cli.ts work
 
 Each pass runs at most one job that is due, then sends at most 20 pending mails.
 
+- Without options, `work` repeats its pass until it is stopped (SIGINT or SIGTERM). A temporary database error does not stop it: it tries again after a pause.
+- With `--once`, it runs a single pass and exits. An error ends it.
+
+Set `WEFT_SMTP_PASSWORD` to an empty string to run without mail. With mail enabled, `work` checks the settings at startup and reports only the name of an invalid setting.
+
+For push, generate a VAPID pair once at installation. Give `WEFT_VAPID_PUBLIC_KEY` to the app and `work`, and `WEFT_VAPID_PRIVATE_KEY` only to `work`. Use the HTTPS site origin for `WEFT_BASE_URL`. The Compose installer does this automatically.
+
+When sending fails before Weft started to hand over the message itself, the mail is marked as not sent. When the answer is lost after Weft started to hand over the message, Weft cannot know whether the server accepted it: it marks that mail as unknown and never sends it again. The mail may or may not have arrived.
+
 ### Automation rules
 
-Each pass also checks one due rule. Owners can open **Settings → Automation rules** to see
-the responsible person, trigger, last result and time in UTC. **Pause rule** stops future
-writes. Select an eligible person and choose **Assign and resume** to restart. A disabled
-plugin must be enabled first. Reassignment starts from the current status history and the
-next scheduled time. Changes made while paused are skipped.
+Each worker pass checks one due rule, oldest deadline first. With the default one-second
+pause between passes, 300 rules due together take about five minutes or longer to clear.
+Schedules can run late under load.
+
+Only owners can manage rules. **Settings → Automation rules** shows the responsible person,
+trigger, last result and time in UTC. Owners can assign an eligible person without a
+separate acceptance step. Reassigning an active rule keeps pending events and deadlines.
+**Pause rule** stops future writes. To restart, enable the plugin if needed, select an
+eligible person and choose **Assign and resume**. This starts from the current status
+history and the next scheduled time, skipping changes made while paused.
 
 Use `changeAutomation` from `@weft/core` with the owner's web session to register a rule.
 There is no editor or assistant tool. For example, with a matching plugin installed:
@@ -210,7 +226,8 @@ await changeAutomation(pool, companyId, owner, {
 The plugin declares the record type and a create grant for `record_key`, `label` and
 `value`. Its versioned action must declare risk `internal_write`, the single effect
 `records.write` and the single call `core.plugin.record.created@1`. Weft creates one
-record on the chosen contact. No plugin code runs and nothing is sent externally.
+record on the chosen contact. The value must fit both limits, 8,192 bytes as PostgreSQL
+JSON text and 16,384 bytes as JSONB. No plugin code runs and nothing is sent externally.
 
 Triggers are a daily UTC time (`HH:MMZ`), `every5m` or `core.contact.status_changed@1`.
 The event requires a subscription to version 1 with `contact_id` and a read grant for
@@ -221,16 +238,14 @@ intervening ticks. Neither daylight saving transition changes the UTC schedule.
 The creator is responsible until reassignment. Each run checks the current account,
 site, assignment, read and update access to contact notes and, for events, read access
 to status. Loss of access, a changed or disabled plugin, a record conflict or a storage
-refusal pauses the rule. The audit entry identifies the rule and responsible person.
+refusal pauses the rule. After storage recovers, the owner must resume the rule manually.
+A failed write rolls back and pauses that rule. The worker continues with other work.
 
-- Without options, `work` repeats its pass until it is stopped (SIGINT or SIGTERM). A temporary database error does not stop it: it tries again after a pause.
-- With `--once`, it runs a single pass and exits. An error ends it.
+The audit log records who reassigned the rule. The worker records each successful write
+as `core.plugin.data.created` against the plugin, with the rule, contact and responsible
+person in the audit details. It does not appear in the contact history.
 
-Set `WEFT_SMTP_PASSWORD` to an empty string to run without mail. With mail enabled, `work` checks the settings at startup and reports only the name of an invalid setting.
-
-For push, generate a VAPID pair once at installation. Give `WEFT_VAPID_PUBLIC_KEY` to the app and `work`, and `WEFT_VAPID_PRIVATE_KEY` only to `work`. Use the HTTPS site origin for `WEFT_BASE_URL`. The Compose installer does this automatically.
-
-When sending fails before Weft started to hand over the message itself, the mail is marked as not sent. When the answer is lost after Weft started to hand over the message, Weft cannot know whether the server accepted it: it marks that mail as unknown and never sends it again. The mail may or may not have arrived.
+### Retention
 
 `retain` deletes stored files whose retention window has ended, and removes notifications read more than 30 days ago or made more than 90 days ago, 100 at a time, so notifications expire on an install with mail off too. An upload that is not published yet is published when its saved bytes are present and match the recorded size, and the contact has fewer than 10 published files. If the contact already has 10, that upload is abandoned even when the bytes match. One that has waited an hour without those bytes is abandoned. It does not send mail and does not run the job queue. Run it next to the app, from `packages/core`:
 
