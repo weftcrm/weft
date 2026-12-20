@@ -371,14 +371,24 @@ export {
 } from "./password-reset.ts";
 export {
   issuePluginContext,
+  listPluginRecords,
   PluginContextContendedError,
   type PluginContextParent,
   type PluginContextTarget,
   type PluginEventProjection,
+  type PluginRecordField,
+  type PluginRecordListResult,
+  type PluginRecordReadResult,
+  type PluginRecordRow,
+  type PluginRecordUndoResult,
+  type PluginRecordWriteResult,
   projectPluginContact,
   projectPluginEvent,
   projectPluginEventForDispatch,
+  readPluginRecord,
   releasePluginContext,
+  undoPluginRecord,
+  writePluginRecord,
 } from "./plugin-context.ts";
 export { sweepOfficialPluginStages } from "./plugin-integrity/stages.ts";
 export {

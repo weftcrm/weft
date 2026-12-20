@@ -56,7 +56,7 @@ afterEach(async () => {
 it("rebuilds the official manifest exactly and hashes all listed bytes in path order", async () => {
   expect(await generateRelease(root)).toBe(await readFile(compiled, "utf8"));
   expect(saluti.files).toEqual({
-    "manifest.json": "0000327a180e2807d5822c886d9dea096197c12026bd012cb1019fc25e86e5d4",
+    "manifest.json": "4ba9d5ea7f66f77d92366bf97b416a98c904d5ba870afdd3b61770fb5ef239e0",
   });
   const extra = "hello\n";
   await mkdir(join(release, "content"));

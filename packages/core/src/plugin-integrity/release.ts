@@ -7,9 +7,9 @@ export const OFFICIAL_RELEASE = [
     "publisher": "example",
     "version": "1.1.0",
     "folder": "saluti",
-    "digest": "0dc1998498c661d71aa200a76d0fd503f733ee26e9be4f30e97297ba6501059b",
+    "digest": "16bd52f22887e78056afb1e03e32cdbc99e57a036577e3fb15b5d7807f81dd8e",
     "files": {
-      "manifest.json": "0000327a180e2807d5822c886d9dea096197c12026bd012cb1019fc25e86e5d4"
+      "manifest.json": "4ba9d5ea7f66f77d92366bf97b416a98c904d5ba870afdd3b61770fb5ef239e0"
     }
   },
   {

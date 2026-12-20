@@ -10,15 +10,36 @@ import { checkedRequest, checkedResponse, requireToken } from "./wire.ts";
 
 export const DEFAULT_RPC_TIMEOUT_MS = 5_000;
 export const MAX_RPC_TIMEOUT_MS = 30_000;
+export const DEFAULT_MAX_RPC_CALLS = 16;
+export const MAX_RPC_CALLS = 16;
+
+export interface ListRecordsOptions {
+  readonly resource: string;
+  readonly fields: readonly string[];
+  readonly limit?: number;
+  readonly cursor?: string;
+}
+
+export interface WriteRecordOptions {
+  readonly expectedVersion?: number;
+  readonly idempotencyKey?: string;
+}
+
+export interface PluginClientOptions {
+  readonly timeoutMs?: number;
+  readonly maxCalls?: number;
+}
 
 export interface PluginClient {
-  listRecords(): Promise<unknown>;
+  readonly remainingCalls: number;
+  listRecords(options?: ListRecordsOptions): Promise<unknown>;
   readRecord(resource: string, recordId: string, fields: readonly string[]): Promise<unknown>;
   writeRecord(
     resource: string,
     op: "create" | "update",
     fields: Readonly<Record<string, unknown>>,
     recordId?: string,
+    options?: WriteRecordOptions,
   ): Promise<unknown>;
   callAction(ref: string, input: Readonly<Record<string, unknown>>): Promise<unknown>;
 }
@@ -26,13 +47,18 @@ export interface PluginClient {
 export function createPluginClient(
   transport: RpcTransport,
   token: string,
-  options?: { readonly timeoutMs?: number },
+  options?: PluginClientOptions,
 ): PluginClient {
   requireToken(token);
   const timeoutMs = options?.timeoutMs ?? DEFAULT_RPC_TIMEOUT_MS;
   if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > MAX_RPC_TIMEOUT_MS) {
     throw new PluginRpcError("timeout", "Invalid RPC timeout.");
   }
+  const maxCalls = options?.maxCalls ?? DEFAULT_MAX_RPC_CALLS;
+  if (!Number.isInteger(maxCalls) || maxCalls < 1 || maxCalls > MAX_RPC_CALLS) {
+    throw new PluginRpcError("budget", "Invalid RPC call budget.");
+  }
+  let remaining = maxCalls;
 
   async function send(
     method: RpcMethod,
@@ -40,6 +66,10 @@ export function createPluginClient(
   ): Promise<unknown> {
     const id = randomUUID();
     const request = checkedRequest({ id, token, method, params });
+    if (remaining <= 0) {
+      throw new PluginRpcError("budget", "The RPC call budget was exceeded.");
+    }
+    remaining -= 1;
     const abort = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<never>((_resolve, reject) => {
@@ -67,18 +97,33 @@ export function createPluginClient(
   }
 
   return {
-    listRecords() {
-      return send("records.list", {});
+    get remainingCalls() {
+      return remaining;
+    },
+    listRecords(listOptions) {
+      if (listOptions === undefined) return send("records.list", {});
+      return send("records.list", {
+        resource: listOptions.resource,
+        fields: listOptions.fields,
+        ...(listOptions.limit === undefined ? {} : { limit: listOptions.limit }),
+        ...(listOptions.cursor === undefined ? {} : { cursor: listOptions.cursor }),
+      });
     },
     readRecord(resource, recordId, fields) {
       return send("records.read", { resource, recordId, fields });
     },
-    writeRecord(resource, op, fields, recordId) {
+    writeRecord(resource, op, fields, recordId, writeOptions) {
       return send("records.write", {
         resource,
         op,
         fields,
         ...(recordId === undefined ? {} : { recordId }),
+        ...(writeOptions?.expectedVersion === undefined
+          ? {}
+          : { expectedVersion: writeOptions.expectedVersion }),
+        ...(writeOptions?.idempotencyKey === undefined
+          ? {}
+          : { idempotencyKey: writeOptions.idempotencyKey }),
       });
     },
     callAction(ref, input) {

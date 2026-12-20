@@ -4,9 +4,13 @@ import type pg from "pg";
 import { expect, it, vi } from "vitest";
 import {
   issuePluginContext,
+  listPluginRecords,
   type PluginContextTarget,
   projectPluginContact,
   projectPluginEvent,
+  readPluginRecord,
+  undoPluginRecord,
+  writePluginRecord,
 } from "../src/plugin-context.ts";
 
 const target: PluginContextTarget = {
@@ -45,5 +49,76 @@ it("validates the token and request bounds before connecting", async () => {
   expect(await projectPluginEvent(pool, target, token)).toEqual(denied);
   expect(connect).toHaveBeenCalledTimes(0);
   expect(await projectPluginContact(pool, target, token, ["name", "phone"])).toEqual(denied);
+  expect(connect).toHaveBeenCalledTimes(1);
+});
+
+it("validates plugin record list, read, write, and undo bounds before connecting", async () => {
+  const connect = vi.fn().mockRejectedValue({ code: "42501" });
+  const pool = { connect } as unknown as pg.Pool;
+  const token = randomBytes(32).toString("hex");
+  const recordTarget: PluginContextTarget = { ...target, operation: "core.plugin.records@1" };
+
+  expect(
+    await listPluginRecords(pool, target, token, {
+      resource: "saluti.greeting",
+      fields: ["label"],
+    }),
+  ).toEqual({ status: "invalid" });
+  expect(
+    await listPluginRecords(pool, recordTarget, "short", {
+      resource: "saluti.greeting",
+      fields: ["label"],
+    }),
+  ).toEqual({ status: "invalid" });
+  expect(
+    await listPluginRecords(pool, recordTarget, token, {
+      resource: "saluti.greeting",
+      fields: ["unknown"],
+    }),
+  ).toEqual({ status: "invalid" });
+  expect(
+    await listPluginRecords(pool, recordTarget, token, {
+      resource: "saluti.greeting",
+      fields: ["label"],
+      limit: 51,
+    }),
+  ).toEqual({ status: "invalid" });
+  expect(
+    await readPluginRecord(pool, recordTarget, token, "saluti.greeting", "BAD KEY", ["label"]),
+  ).toEqual({ status: "invalid" });
+  expect(
+    await writePluginRecord(pool, recordTarget, token, {
+      op: "update",
+      resource: "saluti.greeting",
+      recordKey: "greeting-1",
+      fields: { label: "Hello" },
+    }),
+  ).toEqual({ status: "invalid" });
+  expect(
+    await writePluginRecord(pool, recordTarget, token, {
+      op: "create",
+      resource: "saluti.greeting",
+      recordKey: "greeting-1",
+      fields: { secret: "nope" },
+    }),
+  ).toEqual({ status: "invalid" });
+  expect(
+    await undoPluginRecord(pool, recordTarget, token, {
+      resource: "saluti.greeting",
+      recordKey: "greeting-1",
+      expectedVersion: 0,
+      previousLabel: "Hello",
+      previousValue: "Hello",
+    }),
+  ).toEqual({ status: "invalid" });
+  expect(connect).toHaveBeenCalledTimes(0);
+
+  expect(
+    await listPluginRecords(pool, recordTarget, token, {
+      resource: "saluti.greeting",
+      fields: ["record_key", "label", "version"],
+      limit: 10,
+    }),
+  ).toEqual({ status: "denied" });
   expect(connect).toHaveBeenCalledTimes(1);
 });

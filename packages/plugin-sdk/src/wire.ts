@@ -6,6 +6,8 @@ import { PluginRpcError, type RpcRequest, type RpcResponse } from "./rpc.ts";
 
 export const MAX_RPC_BYTES = 64 * 1024;
 export const MAX_RPC_DEPTH = 16;
+export const MAX_LIST_LIMIT = 50;
+export const MAX_RECORD_VERSION = 2_147_483_647;
 
 export function requireToken(token: unknown): asserts token is string {
   if (typeof token !== "string" || token.length > 200 || !/^[^\s\p{Cc}]+$/u.test(token)) {
@@ -139,6 +141,23 @@ function requireFields(fields: readonly unknown[]): void {
   }
 }
 
+function allowedKeys(
+  value: Record<string, unknown>,
+  required: readonly string[],
+  optional: readonly string[],
+): void {
+  for (const key of required) {
+    if (!Object.hasOwn(value, key)) protocol();
+  }
+  for (const key of Object.keys(value)) {
+    if (!required.includes(key) && !optional.includes(key)) protocol();
+  }
+}
+
+function positiveInteger(value: unknown, max: number): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 1 && value <= max;
+}
+
 export function checkedRequest(input: unknown): RpcRequest {
   const request = object(copyMessage(input));
   exactKeys(request, ["id", "token", "method", "params"]);
@@ -147,7 +166,14 @@ export function checkedRequest(input: unknown): RpcRequest {
   const params = object(request.params);
   switch (request.method) {
     case "records.list":
-      exactKeys(params, []);
+      if (Object.keys(params).length === 0) break;
+      allowedKeys(params, ["resource", "fields"], ["limit", "cursor"]);
+      if (!isDottedName(params.resource) || !Array.isArray(params.fields)) protocol();
+      requireFields(params.fields);
+      if (Object.hasOwn(params, "limit") && !positiveInteger(params.limit, MAX_LIST_LIMIT)) {
+        throw new PluginRpcError("limit", `Limit must be an integer from 1 to ${MAX_LIST_LIMIT}.`);
+      }
+      if (Object.hasOwn(params, "cursor") && !identifier(params.cursor)) protocol();
       break;
     case "records.read":
       exactKeys(params, ["resource", "recordId", "fields"]);
@@ -161,11 +187,28 @@ export function checkedRequest(input: unknown): RpcRequest {
       break;
     case "records.write": {
       const op = params.op;
-      if (op === "create") exactKeys(params, ["resource", "op", "fields"]);
-      else if (op === "update") {
-        exactKeys(params, ["resource", "op", "fields", "recordId"]);
+      if (op === "create") {
+        allowedKeys(params, ["resource", "op", "fields"], ["idempotencyKey"]);
+      } else if (op === "update") {
+        allowedKeys(
+          params,
+          ["resource", "op", "fields", "recordId"],
+          ["expectedVersion", "idempotencyKey"],
+        );
         if (!identifier(params.recordId)) protocol();
+        if (
+          Object.hasOwn(params, "expectedVersion") &&
+          !positiveInteger(params.expectedVersion, MAX_RECORD_VERSION)
+        ) {
+          throw new PluginRpcError(
+            "version",
+            "Expected version must be a positive 32-bit integer.",
+          );
+        }
       } else protocol();
+      if (Object.hasOwn(params, "idempotencyKey") && !identifier(params.idempotencyKey)) {
+        throw new PluginRpcError("idempotency", "A valid idempotency key is required.");
+      }
       if (!isDottedName(params.resource)) protocol();
       requireFields(Object.keys(object(params.fields)));
       break;

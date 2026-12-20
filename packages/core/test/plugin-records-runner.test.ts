@@ -1,0 +1,276 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { randomBytes, randomUUID } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, expect, it, vi } from "vitest";
+import { startTargetPluginRunner } from "../src/plugin-runner/index.ts";
+
+const state = vi.hoisted(() => ({
+  live: true,
+  person: "00000000-0000-4000-8000-0000000000aa",
+  installation: "00000000-0000-4000-8000-0000000000bb",
+  calls: [] as { id: string; method: string; params: Record<string, unknown> }[],
+  replies: [] as unknown[],
+  writeAnswer: {
+    status: "saved",
+    record_key: "r1",
+    version: 1,
+    fact_id: "00000000-0000-4000-8000-0000000000cc",
+  } as Record<string, unknown>,
+}));
+
+vi.mock("../src/plugin-runner/supervisor.ts", () => ({
+  startEngineeringSupervisor: () => {
+    throw new Error("engineering supervisor is unused");
+  },
+  startTargetSupervisor: async () => ({
+    async run(work: {
+      token: string;
+      start: (emit: (input: unknown) => void, signal: AbortSignal) => Promise<void>;
+      call: (call: unknown, signal: AbortSignal) => Promise<unknown>;
+    }) {
+      const signal = AbortSignal.timeout(5_000);
+      await work.start(() => undefined, signal);
+      for (const next of state.calls) {
+        try {
+          const reply = await work.call({ ...next, token: work.token }, signal);
+          state.replies.push(reply);
+        } catch (error) {
+          const code =
+            typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
+          if (typeof code === "string") return code;
+          throw error;
+        }
+      }
+      return "complete";
+    },
+    async close() {
+      return undefined;
+    },
+  }),
+}));
+
+const stores: string[] = [];
+
+function client() {
+  return {
+    on() {
+      return undefined;
+    },
+    removeListener() {
+      return undefined;
+    },
+    release() {
+      return undefined;
+    },
+    async query(sql: string, args?: readonly unknown[]) {
+      if (sql.includes("current_setting")) return { rows: [{ company: "" }], command: "SELECT" };
+      if (sql === "begin" || sql === "rollback" || sql === "commit") {
+        return { rows: [], command: sql.toUpperCase() };
+      }
+      if (sql.includes("set_config")) {
+        return { rows: [{ company: args?.[1] ?? "" }], command: "SELECT" };
+      }
+      if (sql.includes("statement_timeout")) return { rows: [], command: "SET" };
+      if (sql.includes("prove_session")) {
+        return { rows: [{ person: state.person }], command: "SELECT" };
+      }
+      if (sql.includes("plugin_runner_records_person")) {
+        return {
+          rows: state.live
+            ? [{ installation: state.installation, publisher: "example", version: "1.0.0" }]
+            : [],
+          command: "SELECT",
+        };
+      }
+      if (sql.includes("plugin_record_list")) {
+        return {
+          rows: [
+            {
+              answer: {
+                status: "ok",
+                items: [{ record_key: "r1", label: "One", version: 1 }],
+                next_cursor: null,
+              },
+            },
+          ],
+          command: "SELECT",
+        };
+      }
+      if (sql.includes("plugin_record_read")) {
+        return {
+          rows: [
+            { answer: { status: "ok", record: { record_key: "r1", label: "One", version: 1 } } },
+          ],
+          command: "SELECT",
+        };
+      }
+      if (sql.includes("plugin_record_write")) {
+        return { rows: [{ answer: state.writeAnswer }], command: "SELECT" };
+      }
+      if (sql.includes("plugin_record_undo")) {
+        return {
+          rows: [
+            {
+              answer: {
+                status: "reverted",
+                record_key: "r1",
+                version: 3,
+                fact_id: "00000000-0000-4000-8000-0000000000dd",
+              },
+            },
+          ],
+          command: "SELECT",
+        };
+      }
+      throw new Error(`unexpected sql: ${sql}`);
+    },
+  };
+}
+
+const pool = { connect: async () => client() };
+
+afterEach(async () => {
+  state.live = true;
+  state.calls = [];
+  state.replies = [];
+  state.writeAnswer = {
+    status: "saved",
+    record_key: "r1",
+    version: 1,
+    fact_id: "00000000-0000-4000-8000-0000000000cc",
+  };
+  await Promise.all(stores.splice(0).map((store) => rm(store, { recursive: true, force: true })));
+});
+
+it("dispatches paged list, read, versioned write, conflict and undo through runPluginRecords", async () => {
+  const store = await mkdtemp(join(tmpdir(), "weft-records-runner-"));
+  stores.push(store);
+  const runner = await startTargetPluginRunner(
+    {
+      releaseRoot: store,
+      artefactStore: store,
+      artefacts: {
+        "com.example.bottega": {
+          publisher: "example",
+          version: "1.0.0",
+          digest: "a".repeat(64),
+        },
+      },
+    },
+    { business: pool as never, jobs: pool as never },
+  );
+
+  const token = randomBytes(32).toString("hex");
+  const target = {
+    companyId: randomUUID(),
+    actor: {
+      kind: "user" as const,
+      id: state.person,
+      credential: { kind: "web" as const, session: "session-token" },
+    },
+    pluginId: "com.example.bottega",
+    publisher: "example",
+    operation: "core.plugin.records@1" as const,
+    targetId: randomUUID(),
+  };
+
+  state.calls = [
+    {
+      id: "call-list",
+      method: "records.list",
+      params: { resource: "bottega.shelf", fields: ["record_key", "label", "version"], limit: 10 },
+    },
+    {
+      id: "call-read",
+      method: "records.read",
+      params: { resource: "bottega.shelf", recordId: "r1", fields: ["record_key", "label"] },
+    },
+    {
+      id: "call-create",
+      method: "records.write",
+      params: {
+        resource: "bottega.shelf",
+        op: "create",
+        fields: { record_key: "r1", label: "One", value: "v1" },
+      },
+    },
+    {
+      id: "call-undo",
+      method: "actions.call",
+      params: {
+        ref: "core.plugin.data.undo@1",
+        input: {
+          resource: "bottega.shelf",
+          recordKey: "r1",
+          expectedVersion: 2,
+          previousLabel: "One",
+          previousValue: "v1",
+        },
+      },
+    },
+  ];
+
+  expect(await runner.runPluginRecords(target, token)).toBe("complete");
+  expect(state.replies).toEqual([
+    {
+      id: "call-list",
+      ok: true,
+      result: { items: [{ record_key: "r1", label: "One", version: 1 }], nextCursor: null },
+    },
+    { id: "call-read", ok: true, result: { record_key: "r1", label: "One", version: 1 } },
+    {
+      id: "call-create",
+      ok: true,
+      result: {
+        status: "saved",
+        recordKey: "r1",
+        version: 1,
+        factId: "00000000-0000-4000-8000-0000000000cc",
+      },
+    },
+    {
+      id: "call-undo",
+      ok: true,
+      result: {
+        status: "reverted",
+        recordKey: "r1",
+        version: 3,
+        factId: "00000000-0000-4000-8000-0000000000dd",
+      },
+    },
+  ]);
+
+  // Stale version returns version_conflict error code.
+  state.replies = [];
+  state.writeAnswer = { status: "version_conflict", current_version: 2 };
+  state.calls = [
+    {
+      id: "call-conflict",
+      method: "records.write",
+      params: {
+        resource: "bottega.shelf",
+        op: "update",
+        recordId: "r1",
+        fields: { label: "Stale" },
+        expectedVersion: 1,
+      },
+    },
+  ];
+  expect(await runner.runPluginRecords(target, token)).toBe("complete");
+  expect(state.replies).toEqual([
+    {
+      id: "call-conflict",
+      ok: false,
+      error: { code: "version_conflict", message: "The call was refused." },
+    },
+  ]);
+
+  // Refuses invalid operation before touching the database.
+  expect(
+    await runner.runPluginRecords({ ...target, operation: "core.contact.read@1" }, token),
+  ).toBe("context_denied");
+
+  await runner.close();
+});

@@ -4,7 +4,15 @@
 import type { ContactSlot } from "@weft/core";
 import type { ViewContent } from "@weft/plugin-ui";
 import { usePathname, useSearchParams } from "next/navigation";
-import { type KeyboardEvent, useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  type FormEvent,
+  type KeyboardEvent,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import type { Locale } from "../i18n/locale";
 import { translator } from "../i18n/translate";
 import { Blocks } from "./blocks";
@@ -18,12 +26,199 @@ type PluginTab = {
 type SlotRead = "idle" | "loading" | "unavailable" | readonly PluginTab[];
 type SlotState = { read: SlotRead; updates: number };
 
+type SalutiRecord = {
+  record_key: string;
+  label: string;
+  value: unknown;
+  version: number;
+};
+
+function SalutiRecordEditor({ contactId, locale }: { contactId: string; locale: Locale }) {
+  const t = translator(locale);
+  const inputId = useId();
+  const recordKey = `greeting-${contactId.slice(0, 8).toLowerCase()}`;
+  const [label, setLabel] = useState("");
+  const [version, setVersion] = useState<number | null>(null);
+  const [previous, setPrevious] = useState<{ label: string; value: unknown } | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    const controller = new AbortController();
+    void fetch(
+      `/contacts/${encodeURIComponent(contactId)}/plugin-records?plugin=com.example.saluti&resource=saluti.greeting&limit=20`,
+      { cache: "no-store", redirect: "error", signal: controller.signal },
+    )
+      .then(async (reply) =>
+        reply.ok ? ((await reply.json()) as { status: string; items?: SalutiRecord[] }) : null,
+      )
+      .catch(() => null)
+      .then((data) => {
+        if (!active || !data || data.status !== "ok") return;
+        const found = data.items?.find((item) => item.record_key === recordKey);
+        if (found) {
+          setLabel(found.label);
+          setVersion(found.version);
+        } else {
+          setLabel("");
+          setVersion(null);
+        }
+      });
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [contactId, recordKey]);
+
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const trimmed = label.trim();
+    if (!trimmed || busy) return;
+    setBusy(true);
+    setNotice(null);
+    try {
+      const response = await fetch(`/contacts/${encodeURIComponent(contactId)}/plugin-records`, {
+        method: "POST",
+        cache: "no-store",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(
+          version === null
+            ? {
+                op: "create",
+                pluginId: "com.example.saluti",
+                publisher: "example",
+                resource: "saluti.greeting",
+                recordKey,
+                label: trimmed,
+                value: trimmed,
+              }
+            : {
+                op: "update",
+                pluginId: "com.example.saluti",
+                publisher: "example",
+                resource: "saluti.greeting",
+                recordKey,
+                label: trimmed,
+                value: trimmed,
+                expectedVersion: version,
+              },
+        ),
+      });
+      const result = (await response.json().catch(() => null)) as {
+        status?: string;
+        version?: number;
+        currentVersion?: number;
+        previous?: { label: string; value: unknown };
+      } | null;
+      if (result?.status === "saved" && typeof result.version === "number") {
+        setVersion(result.version);
+        setLabel(trimmed);
+        setPrevious(result.previous ?? null);
+        setNotice(t("contacts.slot.salutiRecordSaved", { version: String(result.version) }));
+      } else if (
+        result?.status === "version_conflict" &&
+        typeof result.currentVersion === "number"
+      ) {
+        setNotice(
+          t("contacts.slot.salutiRecordConflict", { version: String(result.currentVersion) }),
+        );
+      } else if (result?.status === "denied") {
+        setNotice(t("contacts.slot.salutiRecordDenied"));
+      } else {
+        setNotice(t("contacts.slot.salutiTryAgain"));
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onUndo() {
+    if (!previous || version === null || busy) return;
+    setBusy(true);
+    setNotice(null);
+    try {
+      const response = await fetch(`/contacts/${encodeURIComponent(contactId)}/plugin-records`, {
+        method: "POST",
+        cache: "no-store",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          op: "undo",
+          pluginId: "com.example.saluti",
+          publisher: "example",
+          resource: "saluti.greeting",
+          recordKey,
+          expectedVersion: version,
+          previousLabel: previous.label,
+          previousValue: previous.value,
+        }),
+      });
+      const result = (await response.json().catch(() => null)) as {
+        status?: string;
+        version?: number;
+        currentVersion?: number;
+      } | null;
+      if (result?.status === "reverted" && typeof result.version === "number") {
+        setVersion(result.version);
+        setLabel(previous.label);
+        setPrevious(null);
+        setNotice(t("contacts.slot.salutiRecordReverted", { version: String(result.version) }));
+      } else if (
+        result?.status === "version_conflict" &&
+        typeof result.currentVersion === "number"
+      ) {
+        setNotice(
+          t("contacts.slot.salutiRecordConflict", { version: String(result.currentVersion) }),
+        );
+      } else if (result?.status === "denied") {
+        setNotice(t("contacts.slot.salutiRecordDenied"));
+      } else {
+        setNotice(t("contacts.slot.salutiTryAgain"));
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form className="slot__record-form" onSubmit={(event) => void onSubmit(event)}>
+      <div className="field">
+        <label htmlFor={inputId}>{t("contacts.slot.salutiRecordLabel")}</label>
+        <input
+          id={inputId}
+          name="salutiGreetingLabel"
+          type="text"
+          maxLength={256}
+          value={label}
+          onChange={(event) => setLabel(event.target.value)}
+        />
+      </div>
+      {version !== null ? (
+        <p>{t("contacts.slot.salutiRecordVersion", { version: String(version) })}</p>
+      ) : null}
+      <div>
+        <button className="button" type="submit" disabled={busy || label.trim().length === 0}>
+          {t("contacts.slot.salutiRecordSave")}
+        </button>
+        {previous !== null && version !== null ? (
+          <button className="button" type="button" disabled={busy} onClick={() => void onUndo()}>
+            {t("contacts.slot.salutiRecordUndo")}
+          </button>
+        ) : null}
+      </div>
+      {notice ? <p role="status">{notice}</p> : null}
+    </form>
+  );
+}
+
 function ContactTabs({
+  contactId,
   views,
   locale,
   selectedId,
   select,
 }: {
+  contactId: string;
   views: readonly PluginTab[];
   locale: Locale;
   selectedId: string | undefined;
@@ -118,6 +313,7 @@ function ContactTabs({
                       : t("contacts.slot.salutiName", { name: saluti.name })}
                   </p>
                   {saluti.phoneDenied ? <p>{t("contacts.slot.salutiPhoneDenied")}</p> : null}
+                  <SalutiRecordEditor contactId={contactId} locale={locale} />
                 </>
               ) : null}
             </div>
@@ -230,7 +426,13 @@ export function ContactPluginTabs({
         {typeof read === "string" ? null : read.length === 0 ? (
           <p className="slot__empty">{t("contacts.slot.empty")}</p>
         ) : (
-          <ContactTabs views={read} locale={locale} selectedId={selectedId} select={select} />
+          <ContactTabs
+            contactId={contactId}
+            views={read}
+            locale={locale}
+            selectedId={selectedId}
+            select={select}
+          />
         )}
       </div>
     </Slot>

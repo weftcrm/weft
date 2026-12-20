@@ -3751,10 +3751,54 @@ test("renders bilingual contact tabs with keyboard access and drops Saluti on ca
     ).toBe(true);
     expect((await pluginRead.text()).includes(phone)).toBe(false);
 
-    // A reload reads the installed format-2 cards again, including the static upload.
+    // S62: create, update, conflict-check and undo a versioned demo plugin record.
+    const greetingInput = panel.getByLabel("Nota di saluto", { exact: true });
+    await greetingInput.fill("Benvenuto iniziale");
+    await panel.getByRole("button", { name: "Salva saluto", exact: true }).click();
+    await expect(panel.getByText("Saluto salvato (versione 1).", { exact: true })).toBeVisible();
+    await greetingInput.fill("Benvenuto aggiornato");
+    await panel.getByRole("button", { name: "Salva saluto", exact: true }).click();
+    await expect(panel.getByText("Saluto salvato (versione 2).", { exact: true })).toBeVisible();
+
+    const contactId = contact.split("/").pop() ?? "";
+    const concurrent = await context.request.post(`${contact}/plugin-records`, {
+      data: {
+        op: "update",
+        pluginId: saluti.id,
+        publisher: saluti.publisher,
+        resource: "saluti.greeting",
+        recordKey: `greeting-${contactId.slice(0, 8).toLowerCase()}`,
+        label: "Modifica concorrente",
+        value: "Modifica concorrente",
+        expectedVersion: 2,
+      },
+    });
+    expect(concurrent.status()).toBe(200);
+    await greetingInput.fill("Modifica obsoleta");
+    await panel.getByRole("button", { name: "Salva saluto", exact: true }).click();
+    await expect(
+      panel.getByText("Un'altra modifica ha salvato la versione 3. Ricarica e riprova.", {
+        exact: true,
+      }),
+    ).toBeVisible();
+
+    // A reload reads the installed format-2 cards again, including the static upload and saved version 3.
     await page.reload();
     await expect(tab).toBeVisible();
     await expect(panel.getByText("Ciao da Saluti!", { exact: true })).toBeVisible();
+    await expect(panel.getByLabel("Nota di saluto", { exact: true })).toHaveValue(
+      "Modifica concorrente",
+    );
+    await panel.getByLabel("Nota di saluto", { exact: true }).fill("Quarta versione");
+    await panel.getByRole("button", { name: "Salva saluto", exact: true }).click();
+    await expect(panel.getByText("Saluto salvato (versione 4).", { exact: true })).toBeVisible();
+    await panel.getByRole("button", { name: "Annulla ultima modifica", exact: true }).click();
+    await expect(
+      panel.getByText("Saluto ripristinato (versione 5).", { exact: true }),
+    ).toBeVisible();
+    await expect(panel.getByLabel("Nota di saluto", { exact: true })).toHaveValue(
+      "Modifica concorrente",
+    );
     const preview = page.getByRole("tab", { name: previewTitle, exact: true });
     await preview.tap();
     await expect(preview).toHaveAttribute("aria-selected", "true");
@@ -4036,6 +4080,10 @@ test("renders bilingual contact tabs with keyboard access and drops Saluti on ca
     await expectAt(manager, /pluginAnswer=disabled/);
     const afterDisable = await context.request.get(`${contact}/plugin-tabs`);
     expect(afterDisable.status()).toBe(200);
+    const recordsAfterDisable = await context.request.get(
+      `${contact}/plugin-records?plugin=${encodeURIComponent(saluti.id)}&resource=saluti.greeting`,
+    );
+    expect(recordsAfterDisable.status()).toBe(403);
     expect(
       isDeepStrictEqual(await afterDisable.json(), [
         { pluginId: extra.id, content: previewView.content },

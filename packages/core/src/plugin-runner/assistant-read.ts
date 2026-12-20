@@ -181,7 +181,9 @@ export async function runAssistantRead(
     const rpc = request(raw, token);
     let result: unknown;
     if (sales) {
-      if (rpc.method !== "records.list" || listing) return refuse();
+      if (rpc.method !== "records.list" || Object.keys(rpc.params).length !== 0 || listing) {
+        return refuse();
+      }
       listing = true;
       const rows = await transaction(async (client) => {
         match(await check(client));
