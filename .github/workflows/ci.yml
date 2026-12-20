@@ -201,6 +201,9 @@ jobs:
           # Browser consent runs with a separate issuer and owner.
           WEFT_ADMIN_DATABASE_URL=postgres://postgres@localhost:5432/postgres WEFT_DATABASE_NAME=weft_consent pnpm db:provision
           WEFT_MIGRATOR_DATABASE_URL=postgres://weft_migrator@localhost:5432/weft_consent pnpm db:migrate
+          # Signed private plugin packages run with their own trust anchor and external store.
+          WEFT_ADMIN_DATABASE_URL=postgres://postgres@localhost:5432/postgres WEFT_DATABASE_NAME=weft_private pnpm db:provision
+          WEFT_MIGRATOR_DATABASE_URL=postgres://weft_migrator@localhost:5432/weft_private pnpm db:migrate
       - name: Build the web app
         run: pnpm --filter @weft/web build
       # Everything the sealed tests are given: the app's database and address, a

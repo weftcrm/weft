@@ -173,6 +173,9 @@ const WEB_PLUGINS = [
   "function weft.plugin_integrity_candidate(p_id text): EXECUTE",
   "function weft.plugin_integrity_refuse(p_id text, p_publisher text, p_bad_package boolean): EXECUTE",
   "function weft.plugin_integrity_failures(): EXECUTE",
+  "function weft.plugin_private_install(p_card text, p_enable boolean, p_manifest_text text, p_digests jsonb, p_publisher_key text, p_package_digest text, p_code_digest text, p_review_mode text, p_approval jsonb, p_consent_digest text): EXECUTE",
+  "function weft.plugin_private_for(p_plugin_id text): EXECUTE",
+  "function weft.plugin_private_refuse(p_id text, p_publisher text, p_bad_package boolean): EXECUTE",
 ];
 
 export const PLUGIN_GRANTS: Readonly<Record<string, readonly string[]>> = {
@@ -190,6 +193,8 @@ export const PLUGIN_GRANTS: Readonly<Record<string, readonly string[]>> = {
     "function weft.plugin_event_create_record(p_installation uuid, p_token bytea, p_digest text, p_key uuid, p_resource text, p_record_key text, p_label text, p_value jsonb): EXECUTE",
     "function weft.plugin_integrity_live(p_id text, p_publisher text): EXECUTE",
     "function weft.plugin_integrity_quarantine(p_id text, p_publisher text, p_revision uuid): EXECUTE",
+    "function weft.plugin_private_live(p_id text, p_publisher text): EXECUTE",
+    "function weft.plugin_private_quarantine(p_id text, p_publisher text, p_revision uuid): EXECUTE",
   ],
   [BUSINESS_ROLE]: WEB_PLUGINS,
 };
@@ -731,6 +736,7 @@ export const READ_DEPENDENCIES = {
     "weft.order_revisions",
     "weft.person_appearance",
     "weft.plugin_contexts",
+    "weft.private_plugin_packages",
     "weft.push_devices",
     "weft.quote_line_facts",
     "weft.quote_line_kinds",

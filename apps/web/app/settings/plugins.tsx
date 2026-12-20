@@ -20,6 +20,7 @@ import { logEvent } from "../../lib/log";
 import { SALUTI } from "../../lib/saluti";
 import { FormError } from "../../ui/input";
 import { submitPluginAction } from "./plugins-actions";
+import { PrivatePluginForm } from "./private-plugin-form";
 
 export async function readPluginsFor(person: PersonActor) {
   const pool = businessPool();
@@ -132,6 +133,7 @@ export function PluginsSection({
           {t("settings.plugins.install")}
         </button>
       </form>
+      <PrivatePluginForm locale={locale} />
       {hasSaluti ? null : <SalutiButton t={t} label="install" />}
       {plugins.length === 0 ? null : (
         <ul className="room__list">
@@ -147,6 +149,14 @@ export function PluginsSection({
                     publisher: plugin.publisher,
                   })}
                 </p>
+                {plugin.privatePackage ? (
+                  <p>
+                    {t(`settings.plugins.private.badge.${plugin.privatePackage.review_mode}`, {
+                      key: plugin.privatePackage.publisher_key.slice(0, 16),
+                      digest: plugin.privatePackage.package_digest.slice(0, 16),
+                    })}
+                  </p>
+                ) : null}
                 <p>{t(`settings.plugins.state.${plugin.state}`)}</p>
                 {plugin.manifestIssue ? (
                   <FormError
