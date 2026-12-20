@@ -7,9 +7,20 @@ export function actorLabel(
     actorName,
     assistantLabel,
     assistantKind,
-  }: { actorName: string | null; assistantLabel?: string; assistantKind?: "access" | "key" },
+    imported,
+    importSource,
+  }: {
+    actorName: string | null;
+    assistantLabel?: string;
+    assistantKind?: "access" | "key";
+    imported?: boolean;
+    importSource?: string;
+  },
   hidden: MessageKey,
 ): string {
+  if (imported) {
+    return importSource ? t("actor.importerSource", { source: importSource }) : t("actor.importer");
+  }
   if (actorName === null) return t(hidden);
   return assistantLabel === undefined
     ? actorName

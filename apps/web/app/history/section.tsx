@@ -56,9 +56,16 @@ export function HistorySection({
           {history.rows.map((fact) => {
             const action = historyActionLabel(t, fact.action) ?? fact.action;
             return (
-              <li key={fact.id}>
+              <li key={fact.id} data-imported={fact.imported ? "true" : undefined}>
                 <div>
-                  <strong>{action}</strong> · <bdi>{actorLabel(t, fact, "contacts.hidden")}</bdi> ·{" "}
+                  <strong>{action}</strong>
+                  {fact.imported ? (
+                    <>
+                      {" "}
+                      <span className="badge badge--gray">{t("history.importedBadge")}</span>
+                    </>
+                  ) : null}{" "}
+                  · <bdi>{actorLabel(t, fact, "contacts.hidden")}</bdi> ·{" "}
                   <time dateTime={fact.occurredAt}>{time.format(new Date(fact.occurredAt))}</time>
                   {fact.custom === undefined ? null : (
                     <>

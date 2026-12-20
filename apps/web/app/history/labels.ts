@@ -5,6 +5,7 @@ const LABELS = {
   "core.contact.custom_value_changed": "custom.history",
   "core.contact.private_custom_value_changed": "custom.history",
   "core.contact.created": "history.action.created",
+  "core.contact.imported": "history.action.imported",
   "core.contact.note_added": "history.action.noted",
   "core.contact.phone_changed": "history.action.phone",
   "core.contact.status_changed_many": "history.action.status",

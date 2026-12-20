@@ -753,4 +753,9 @@ export const exclusions = [
     "changePrintSettingsAction printQuoteAction reviseQuoteAction vendite/quotes/print vendite/quotes/[id]/accept",
     ["quote.create.discounted", "quote.line_add.discounted", "order.revise.discounted"],
   ),
+  exclude(
+    "Controlled historical import sessions and migration adapters are administrative CLI operations and are never exposed to external assistants.",
+    "import.session_opened import.session_closed contact.imported",
+    "",
+  ),
 ];

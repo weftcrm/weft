@@ -43,6 +43,17 @@ export const QUOTE_UPLOAD_GRANTS = [
   "function weft.quote_sheet_store(p_upload uuid, p_quote uuid, p_person uuid, p_sha256 bytea, p_size bigint, p_type text): EXECUTE",
 ];
 
+/** Controlled historical import grants (0068) for weft_runtime. Earlier rollout tests exclude them. */
+export const IMPORT_GRANTS: readonly string[] = [
+  "function weft.import_session_open(p_id uuid, p_source text, p_adapter_version integer, p_token_hash bytea, p_valid_minutes integer): EXECUTE",
+  "function weft.import_session_close(p_id uuid, p_token_hash bytea, p_state text): EXECUTE",
+  "function weft.import_session_read(p_id uuid, p_token_hash bytea): EXECUTE",
+  "function weft.import_receipt_lookup(p_session uuid, p_token_hash bytea, p_source_table text, p_source_key text): EXECUTE",
+  "function weft.import_resume_point(p_session uuid, p_token_hash bytea, p_source_table text): EXECUTE",
+  "function weft.import_receipts_list(p_session uuid, p_token_hash bytea, p_source_table text, p_after uuid, p_limit integer): EXECUTE",
+  "function weft.import_apply_contact(p_call uuid, p_session uuid, p_token_hash bytea, p_source_table text, p_source_key text, p_transform_version integer, p_fingerprint bytea, p_batch_key text, p_target_id uuid, p_kind text, p_name text, p_source text, p_address text, p_site uuid, p_assignee uuid, p_created_by uuid, p_created_at timestamp with time zone, p_email text, p_phone text): EXECUTE",
+];
+
 /** The quote grant of 0046 for weft_jobs. Earlier rollout tests exclude it. */
 export const QUOTE_JOBS_GRANTS: readonly string[] = [
   "function weft.quote_print_reap(p_limit integer): EXECUTE",
@@ -494,6 +505,7 @@ export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Obje
     "function weft.file_publish(p_file uuid): EXECUTE",
     "function weft.file_publish_hold(p_file uuid): EXECUTE",
     "function weft.file_abandon(p_file uuid): EXECUTE",
+    ...IMPORT_GRANTS,
     ...(PLUGIN_GRANTS[RUNTIME_ROLE] ?? []),
   ]),
   [JOBS_ROLE]: Object.freeze([
@@ -689,6 +701,7 @@ export const READ_DEPENDENCIES = {
     "weft.duplicate_keys",
     "weft.file_capabilities",
     "weft.files",
+    "weft.import_records",
     "weft.index_builds",
     "weft.notes",
     "weft.notification_preferences",

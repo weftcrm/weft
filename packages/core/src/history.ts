@@ -39,6 +39,8 @@ export interface RecordHistory {
     readonly assistantLabel?: string;
     readonly assistantKind?: "key" | "access";
     readonly confirmedAt?: string;
+    readonly imported?: boolean;
+    readonly importSource?: string;
     readonly canUndo: boolean;
     readonly custom?: { readonly label: string; readonly value: string | null };
   })[];

@@ -63,14 +63,17 @@ import {
   test,
 } from "@playwright/test";
 import {
+  closeImportSession,
   createPool,
   deliverPendingEffects,
   INDEXER_ROLE,
+  importContact,
   isCompanySetUp,
   issueInstallCode,
   JOBS_ROLE,
   loadPrintFonts,
   mailSetup,
+  openImportSession,
   readPrintedText,
   recordInstallation,
   runOnce,
@@ -2599,6 +2602,120 @@ test.describe("contacts in a real browser", () => {
     } finally {
       await marco.close();
       await luca.close();
+    }
+  });
+
+  test("S60: record history distinguishes an imported contact from interactive edits", async ({
+    browser,
+    baseURL,
+  }) => {
+    test.setTimeout(120_000);
+    const url = process.env.WEFT_DATABASE_URL;
+    const company = process.env.WEFT_COMPANY_ID;
+    if (!url || !company) throw new Error("WEFT_DATABASE_URL and WEFT_COMPANY_ID must be set");
+
+    const marco = await ownerContext(browser, baseURL);
+    try {
+      const page = await marco.newPage();
+      const errors = pageErrors(page);
+      await page.goto("/contacts/new");
+      const siteId = await page.locator('select[name="site"] option').first().getAttribute("value");
+      if (!siteId) throw new Error("missing fixture site for S60");
+
+      const pool = createPool(url);
+      let importedContactId = "";
+      try {
+        const userId = await withCompany(pool, company, async (client) => {
+          const userRes = await client.query<{ id: string }>(
+            "select id from weft_auth.users order by created_at asc limit 1",
+          );
+          return userRes.rows[0]?.id;
+        });
+        if (!userId) throw new Error("missing fixture user for S60");
+
+        const session = await openImportSession(pool, company, { source: "legacy_browser" });
+        try {
+          const applied = await importContact(pool, company, session, {
+            sourceTable: "contacts",
+            sourceKey: "s60-browser-1",
+            kind: "person",
+            name: "Chiara Importata",
+            source: "website",
+            siteId,
+            assigneeId: userId,
+            createdById: userId,
+            email: "chiara.importata@example.test",
+          });
+          expect(applied.outcome).toBe("applied");
+          importedContactId = applied.targetId;
+        } finally {
+          await closeImportSession(pool, company, session, "completed");
+        }
+      } finally {
+        await pool.end();
+      }
+
+      for (const viewport of [
+        { width: 1440, height: 900 },
+        { width: 390, height: 844 },
+      ]) {
+        await page.setViewportSize(viewport);
+        await page.goto(`/contacts/${importedContactId}`);
+        await expect(page.getByRole("heading", { level: 1 })).toHaveText("Chiara Importata");
+        await page.getByRole("tab", { name: "Storico" }).click();
+        const history = page.getByTestId("history-entries");
+        const importedRow = history.locator('li[data-imported="true"]');
+        await expect(importedRow).toHaveCount(1);
+        await expect(importedRow).toContainText("Contatto importato");
+        await expect(importedRow).toContainText("Importato");
+        await expect(importedRow).toContainText("Importazione storica (legacy_browser)");
+        await expect(importedRow.getByRole("button", { name: "Annulla" })).toHaveCount(0);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+          true,
+        );
+      }
+
+      // Add an interactive note and confirm history shows both entries distinctly.
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.getByRole("tab", { name: "Panoramica" }).click();
+      await page.getByLabel("Nuova nota").fill("Controllo post importazione");
+      await page.getByRole("button", { name: "Aggiungi la nota" }).click();
+      await expect(page.getByText("La nota è stata aggiunta.")).toBeVisible();
+      await page.getByRole("tab", { name: "Storico" }).click();
+      const history = page.getByTestId("history-entries");
+      await expect(history.locator('li[data-imported="true"]')).toHaveCount(1);
+      const noteRow = history.locator("li:not([data-imported])").filter({
+        hasText: "Nota aggiunta",
+      });
+      await expect(noteRow).toHaveCount(1);
+      await expect(noteRow).toContainText("Marco");
+
+      // Verify English import labels in a separate English browser context.
+      const enContext = await browser.newContext({
+        ...(baseURL !== undefined ? { baseURL } : {}),
+        locale: "en-US",
+      });
+      try {
+        await enContext.addCookies(
+          (await marco.cookies()).filter((cookie) => cookie.name !== "weft_locale"),
+        );
+        const enPage = await enContext.newPage();
+        const enErrors = pageErrors(enPage);
+        await enPage.goto(`/contacts/${importedContactId}`);
+        await enPage.getByRole("tab", { name: "History" }).click();
+        const enImported = enPage
+          .getByTestId("history-entries")
+          .locator('li[data-imported="true"]');
+        await expect(enImported).toContainText("Contact imported");
+        await expect(enImported).toContainText("Imported");
+        await expect(enImported).toContainText("Historical import (legacy_browser)");
+        expectNoPageErrors(enErrors);
+      } finally {
+        await enContext.close();
+      }
+      expectNoPageErrors(errors);
+    } finally {
+      await marco.close();
     }
   });
 });
