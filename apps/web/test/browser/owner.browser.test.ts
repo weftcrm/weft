@@ -5056,7 +5056,9 @@ test("denies tax and price lists to a warehouse person and hides the settings li
     await page.goto("/settings");
     const team = page.locator("section", { has: page.getByRole("heading", { name: "Squadra" }) });
     await team.getByLabel("Nome", { exact: true }).fill("Nina");
-    await team.getByLabel("Email").fill("nina@bottega-esempio.example");
+    await team
+      .getByRole("textbox", { name: "Email", exact: true })
+      .fill("nina@bottega-esempio.example");
     await typeQuietly(team.getByLabel("Prima password"), password);
     await typeQuietly(team.getByLabel("Ripeti la password"), password);
     await team.getByRole("button", { name: "Aggiungi la persona" }).click();
@@ -6055,7 +6057,9 @@ async function createSalesTeam(
     const password = randomBytes(16).toString("hex");
     people[name] = password;
     await team.getByLabel("Nome", { exact: true }).fill(name);
-    await team.getByLabel("Email").fill(`${name.toLowerCase()}@${domain}`);
+    await team
+      .getByRole("textbox", { name: "Email", exact: true })
+      .fill(`${name.toLowerCase()}@${domain}`);
     await typeQuietly(team.getByLabel("Prima password"), password);
     await typeQuietly(team.getByLabel("Ripeti la password"), password);
     await team.getByRole("button", { name: "Aggiungi la persona" }).click();
