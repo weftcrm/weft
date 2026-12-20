@@ -42,6 +42,8 @@ const LABELS = {
   "core.company_theme.changed": "history.action.themeChanged",
   "core.plugin.disabled": "history.plugin.disabled",
   "core.acceptance.changed": "history.acceptance.changed",
+  "core.plugin.automation_changed": "automation.history",
+  "core.plugin.data.created": "automation.record",
   "core.plugin.bound": "history.plugin.bound",
   "core.plugin.suspended": "history.plugin.suspended",
   "core.plugin.enabled": "history.plugin.enabled",

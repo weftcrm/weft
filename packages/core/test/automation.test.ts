@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { randomUUID } from "node:crypto";
+import { expect, it } from "vitest";
+import { automationTrigger, validAutomationChange } from "../src/automation/engine.ts";
+import { catalogue } from "../src/tools/catalogue.ts";
+
+it("accepts only a status event, five minute ticks and explicit UTC times", () => {
+  expect(automationTrigger("core.contact.status_changed@1")).toBe("status");
+  expect(automationTrigger("every5m")).toBe("interval");
+  for (const clock of ["00:00Z", "01:30Z", "23:59Z"])
+    expect(automationTrigger(clock)).toBe("daily");
+  for (const invalid of [
+    "core.contact.imported@1",
+    "core.contact.status_changed@2",
+    "01:30",
+    "01:30+02:00",
+    "24:00Z",
+    "23:60Z",
+    "* * * * *",
+  ])
+    expect(automationTrigger(invalid)).toBeNull();
+});
+
+it("requires the current revision to pause, and a person to reactivate", () => {
+  const id = randomUUID(),
+    revision = randomUUID();
+  expect(validAutomationChange({ op: "pause", id, revision })).toBe(true);
+  expect(validAutomationChange({ op: "pause", id, revision: "" })).toBe(false);
+  expect(validAutomationChange({ op: "assign", id, revision, author: "system" })).toBe(false);
+  expect(validAutomationChange({ op: "assign", id, revision, author: randomUUID() })).toBe(true);
+  expect(catalogue.some((tool) => tool.name.includes("automation"))).toBe(false);
+});

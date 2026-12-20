@@ -558,6 +558,14 @@ export {
   type ThemeChange,
 } from "./appearance-actions.ts";
 export {
+  type AutomationChange,
+  type AutomationDefinition,
+  type AutomationRule,
+  automationTrigger,
+  changeAutomation,
+  listAutomations,
+} from "./automation/engine.ts";
+export {
   CatalogDeniedError,
   CatalogInputError,
   type CatalogPrice,

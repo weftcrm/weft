@@ -180,6 +180,49 @@ node src/cli.ts work
 
 Each pass runs at most one job that is due, then sends at most 20 pending mails.
 
+### Automation rules
+
+Each pass also checks one due rule. Owners can open **Settings → Automation rules** to see
+the responsible person, trigger, last result and time in UTC. **Pause rule** stops future
+writes. Select an eligible person and choose **Assign and resume** to restart. A disabled
+plugin must be enabled first. Reassignment starts from the current status history and the
+next scheduled time. Changes made while paused are skipped.
+
+Use `changeAutomation` from `@weft/core` with the owner's web session to register a rule.
+There is no editor or assistant tool. For example, with a matching plugin installed:
+
+```ts
+await changeAutomation(pool, companyId, owner, {
+  op: "create",
+  definition: {
+    name: "Shelf entry",
+    contactId,
+    trigger: "08:30Z",
+    plugin: "com.example.bottega",
+    action: "bottega.shelf.add@1",
+    resource: "bottega.shelf",
+    label: "Daily check",
+    value: { ready: true },
+  },
+});
+```
+
+The plugin declares the record type and a create grant for `record_key`, `label` and
+`value`. Its versioned action must declare risk `internal_write`, the single effect
+`records.write` and the single call `core.plugin.record.created@1`. Weft creates one
+record on the chosen contact. No plugin code runs and nothing is sent externally.
+
+Triggers are a daily UTC time (`HH:MMZ`), `every5m` or `core.contact.status_changed@1`.
+The event requires a subscription to version 1 with `contact_id` and a read grant for
+that field on `core.contact`. Every five minutes Weft checks for new, successful status
+changes on the contact. It drains them in order. A late clock run fires once and skips
+intervening ticks. Neither daylight saving transition changes the UTC schedule.
+
+The creator is responsible until reassignment. Each run checks the current account,
+site, assignment, read and update access to contact notes and, for events, read access
+to status. Loss of access, a changed or disabled plugin, a record conflict or a storage
+refusal pauses the rule. The audit entry identifies the rule and responsible person.
+
 - Without options, `work` repeats its pass until it is stopped (SIGINT or SIGTERM). A temporary database error does not stop it: it tries again after a pause.
 - With `--once`, it runs a single pass and exits. An error ends it.
 
@@ -280,7 +323,7 @@ process refuses those grants on its next database connection.
 
 For each upgrade from S35 through S47, stop the app, `work` and `retain`
 before running `pnpm db:provision` and then `pnpm db:migrate`. Provisioning creates `weft_assistant` when that login is missing. `pnpm db:migrate` applies pending migrations in order,
-from `0044_quote_money` through `0069_plugin_actions`. Migration `0067` lets
+from `0044_quote_money` through `0072_automation`. Migration `0067` lets
 the host validate the full installed plugin card at reload and does not
 rewrite existing cards. For S39 to S40, `0048_orders`
 grants three new functions to `weft_business`. Old processes refuse those

@@ -1996,6 +1996,7 @@ const CORE = createActionRegistry([
   // after the change. A restore records the version it installs.
   ...(
     [
+      "automation_changed",
       "bound",
       "suspended",
       "disabled",

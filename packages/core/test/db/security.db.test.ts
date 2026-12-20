@@ -407,6 +407,7 @@ describe("database roles", () => {
     expect((asJobs as UnsafeConnectionError).problems).toEqual([
       `it is connected as "${JOBS_ROLE}"`,
       "the role holds function weft.abandon_effect(p_id uuid, p_owner text, p_claim_token uuid): EXECUTE, which no migration grants",
+      "the role holds function weft.automation_run(): EXECUTE, which no migration grants",
       "the role holds function weft.claim_effect(p_owner text, p_lease_seconds integer): EXECUTE, which no migration grants",
       "the role holds function weft.claim_job(p_owner text, p_lease_seconds integer): EXECUTE, which no migration grants",
       "the role holds function weft.claim_push(): EXECUTE, which no migration grants",
