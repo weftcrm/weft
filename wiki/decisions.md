@@ -961,6 +961,14 @@ On reload, [`plugins.ts`](../packages/core/src/plugins.ts) first checks `too_lar
 
 **Reason:** a stored card from an earlier release or a tampered row must not bypass current format-2 validation when extensions reload, and refusing it must neither hide the installation from administrators nor leak card contents into logs.
 
+## S64 upgrades imported credentials at sign-in
+
+[Migration 0071](../packages/core/migrations/0071_import_credentials.sql) tracks import and upgrade state in `weft_auth.imported_credentials`. Password hashes stay out of audit and import tables. [Credential verification](../packages/core/src/import/credentials.ts) uses `bcryptjs` for pre-existing bcrypt hashes at costs `04`–`12` to bound verification work.
+
+On first valid sign-in, `weft_auth.upgrade_imported_password` locks the user and account rows `FOR UPDATE` and checks `credential_version` and `sha256(acct.password)` before writing native scrypt. This preserves a concurrent reset or completed upgrade. [Web sign-in](../apps/web/lib/auth.ts) sets `SIGN_IN_FAILURE_FLOOR_MS` to 300 ms to reduce timing differences on refusal.
+
+`weft.import_require_owner()` accepts only a `web` proof. Both contact import paths use `pg_advisory_xact_lock` on the source entry so separate connections cannot record duplicate successful conflict facts. `P0006` signals an existing conflict.
+
 ## S66 keeps subject policy outside the record value
 
 [Migration 0070_record_subjects](../packages/core/migrations/0070_record_subjects.sql) stores subject links and classification separately so a value edit cannot drop a subject. Reads check current field grants for every original contact and every merge survivor. Unknown or sensitive origins default to restricted. Restricted text also requires assignment to every subject, even for owners. A share cannot replace assignment.
