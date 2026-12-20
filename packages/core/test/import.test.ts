@@ -1,22 +1,30 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import bcrypt from "bcryptjs";
 import { describe, expect, it } from "vitest";
 import {
   assertImportTargetAllowed,
+  BCRYPT_COST_BOUNDS,
   CORE_ACTIONS,
   fingerprintImportRecord,
   generateImportToken,
   hashImportToken,
   IMPORT_ADAPTER_VERSION,
+  IMPORTED_PASSWORD_ALGORITHMS,
+  ImportedCredentialError,
   ImportInputError,
   ImportVersionError,
+  isImportedPasswordHash,
+  isNativeScryptHash,
   MAX_ACTION_VERSION,
   normalizeImportFingerprint,
   normalizeImportToken,
+  parseImportedPasswordHash,
   validateImportAdapterKind,
   validateImportReceipt,
   validateImportSource,
   validateImportVersion,
   validateSessionBatchKey,
+  verifyImportedPasswordHash,
 } from "../src/index.ts";
 import { catalogue } from "../src/tools/catalogue.ts";
 
@@ -105,11 +113,13 @@ describe("controlled historical import validation (S60)", () => {
       (a) =>
         a.id.startsWith("core.import.") ||
         a.id === "core.contact.imported" ||
-        a.id === "core.contact.import_conflict",
+        a.id === "core.contact.import_conflict" ||
+        a.id === "core.credential.imported",
     );
     expect(importActions.map((a) => a.ref)).toEqual([
       "core.contact.import_conflict@1",
       "core.contact.imported@1",
+      "core.credential.imported@1",
       "core.import.session_closed@1",
       "core.import.session_opened@1",
       "core.import.session_revoked@1",
@@ -124,5 +134,78 @@ describe("controlled historical import validation (S60)", () => {
       (tool) => tool.name.includes("import") || tool.sql.includes("import_"),
     );
     expect(mcpImportTools).toEqual([]);
+  });
+});
+
+describe("imported password credential validation (S64)", () => {
+  it("recognizes and verifies fake bcrypt hashes (2a, 2b, 2y) and refuses unrecognized formats", async () => {
+    expect(IMPORTED_PASSWORD_ALGORITHMS).toEqual(["bcrypt"]);
+    expect(BCRYPT_COST_BOUNDS).toEqual({ min: 4, max: 12 });
+
+    const password = "Synthetic-Legacy-Password-2026!";
+    const hash2b = await bcrypt.hash(password, 4);
+    expect(hash2b.startsWith("$2b$04$")).toBe(true);
+    const hash2a = `$2a$${hash2b.slice(4)}`;
+    const hash2y = `$2y$${hash2b.slice(4)}`;
+
+    for (const [variant, candidate] of [
+      ["2b", hash2b],
+      ["2a", hash2a],
+      ["2y", hash2y],
+    ] as const) {
+      expect(isImportedPasswordHash(candidate)).toBe(true);
+      expect(parseImportedPasswordHash(candidate)).toEqual({
+        algorithm: "bcrypt",
+        variant,
+        cost: 4,
+        hash: candidate,
+      });
+      expect(await verifyImportedPasswordHash(password, candidate)).toBe(true);
+      expect(await verifyImportedPasswordHash("wrong-password", candidate)).toBe(false);
+    }
+
+    // Legacy bcrypt truncates input at 72 UTF-8 bytes (both ASCII and multibyte).
+    const prefix72Ascii = "a".repeat(72);
+    const hash72Ascii = await bcrypt.hash(prefix72Ascii, 4);
+    expect(await verifyImportedPasswordHash(`${prefix72Ascii}ZZZ`, hash72Ascii)).toBe(true);
+    expect(await verifyImportedPasswordHash(`${"a".repeat(71)}b`, hash72Ascii)).toBe(false);
+
+    // 24 three-byte UTF-8 characters = 72 bytes.
+    const prefix72Utf8 = "€".repeat(24);
+    expect(Buffer.byteLength(prefix72Utf8, "utf8")).toBe(72);
+    const hash72Utf8 = await bcrypt.hash(prefix72Utf8, 4);
+    expect(await verifyImportedPasswordHash(`${prefix72Utf8}extra`, hash72Utf8)).toBe(true);
+    expect(await verifyImportedPasswordHash(`${"€".repeat(23)}x`, hash72Utf8)).toBe(false);
+
+    // Native scrypt hashes are recognized as native, never as imported bcrypt.
+    const nativeScrypt = `${"a".repeat(32)}:${"0".repeat(128)}`;
+    expect(isNativeScryptHash(nativeScrypt)).toBe(true);
+    expect(isImportedPasswordHash(nativeScrypt)).toBe(false);
+    expect(isNativeScryptHash(hash2b)).toBe(false);
+    expect(isNativeScryptHash("scrypt:test-only-hash")).toBe(false);
+
+    // Unrecognized formats, plaintext, broken variants, and out-of-range costs (>12) are refused.
+    const invalidHashes = [
+      "",
+      password,
+      "md5:5d41402abc4b2a76b9719d911017c592",
+      "$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHQ$RdescudvJCsgt3ub+b+dWRWJTmaaJObG",
+      `$2x$${hash2b.slice(4)}`,
+      `$2b$03$${hash2b.slice(7)}`,
+      `$2b$13$${hash2b.slice(7)}`,
+      `$2b$15$${hash2b.slice(7)}`,
+      `$2b$16$${hash2b.slice(7)}`,
+      `$2b$31$${hash2b.slice(7)}`,
+      `${hash2b}extra`,
+      hash2b.slice(0, 59),
+      ` ${hash2b}`,
+      nativeScrypt,
+    ];
+    for (const bad of invalidHashes) {
+      expect(isImportedPasswordHash(bad)).toBe(false);
+      expect(() => parseImportedPasswordHash(bad)).toThrow(ImportedCredentialError);
+      expect(await verifyImportedPasswordHash(password, bad)).toBe(false);
+    }
+    expect(await verifyImportedPasswordHash("", hash2b)).toBe(false);
   });
 });
