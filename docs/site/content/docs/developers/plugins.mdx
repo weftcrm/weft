@@ -432,7 +432,7 @@ await client.writeRecord("bottega.shelf", "create", {
 });
 ```
 
-Only `ordinary` paired with a recognized operational origin clears the assignment requirement at creation. Use `note`, `activity`, `chat`, `email`, `whatsapp`, `transcript`, `memory`, `record` or `plugin`. Use `health` for sensitive sources. Missing and unknown classifications stay restricted. Classification is local. No external model receives the text.
+Only `operational` paired with a recognized origin clears the assignment requirement at creation. Use `note`, `activity`, `chat`, `email`, `whatsapp`, `transcript`, `memory`, `record` or `plugin`. Use `health` for sensitive sources. Missing and unknown classifications stay restricted. Classification is local. No external model receives the text.
 
 The database checks all subjects before returning a row, cursor or edit result. Plugin and contract records use the contact notes grant. A protected activity uses the activities grant. A web user assigned to every subject with read and update rights can call the core service `reviewRecord` with a reason. The private review log retains the reviewer, time and reason. Each field check remains in force.
 

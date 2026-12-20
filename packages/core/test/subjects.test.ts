@@ -36,12 +36,12 @@ it("requires both a known source and a positive ordinary label", () => {
     "record",
     "plugin",
   ]) {
-    expect(restrictedText({ subjects, origin, label: "ordinary" })).toBe(false);
+    expect(restrictedText({ subjects, origin, label: "operational" })).toBe(false);
     expect(restrictedText({ subjects, origin })).toBe(true);
     expect(restrictedText({ subjects, origin, label: "restricted" })).toBe(true);
   }
   for (const origin of ["health", "unknown", "unverified"]) {
-    expect(restrictedText({ subjects, origin, label: "ordinary" })).toBe(true);
+    expect(restrictedText({ subjects, origin, label: "operational" })).toBe(true);
   }
 });
 

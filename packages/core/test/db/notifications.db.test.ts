@@ -605,8 +605,13 @@ describe("an assignment", () => {
 describe("the bell", () => {
   it("shows nothing of a record the person no longer reads, and does not count it", async () => {
     await reset(luca);
+    await choose(luca, true, true);
     await assign(owner, paolo, luca, "Controllare il contratto");
     const [row] = await stored(luca);
+    const { state, sent } = await deliverNext();
+    expect(state).toBe("sent");
+    expect(sent[0]?.text).toContain(`${APP}/notifications/${row?.id}`);
+    expect(sent[0]?.text).not.toContain("Controllare il contratto");
     await setPersonSites(business, company, owner, luca.id, [milano]);
     try {
       // No row, no time, no id: the same page as with no notification at all.

@@ -575,7 +575,7 @@ it("keeps all original subjects across merge, revocation and undo, including for
   const b = await add("Shared B", torino);
   const survivor = await add("Shared A", milano);
   const other = await add("Shared C", milano, owner);
-  const policy = { subjects: [a, b], origin: "health", label: "ordinary" };
+  const policy = { subjects: [a, b], origin: "health", label: "operational" };
   const versionId = (await latest(scopeType)).id;
   const record = await write(
     {

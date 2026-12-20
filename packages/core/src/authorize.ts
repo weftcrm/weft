@@ -144,7 +144,7 @@ const ordinaryOrigins = new Set([
 ]);
 
 export function restrictedText(policy: RecordPolicy): boolean {
-  return policy.label !== "ordinary" || !ordinaryOrigins.has(policy.origin ?? "");
+  return policy.label !== "operational" || !ordinaryOrigins.has(policy.origin ?? "");
 }
 
 /** Validate before serialization. SQL independently verifies the same set and live grants. */

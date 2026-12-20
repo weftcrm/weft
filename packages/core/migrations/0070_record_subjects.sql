@@ -98,7 +98,7 @@ begin
       where c.company_id = tenant and c.id = any(subjects) and c.merged_into is null) then
     raise exception 'subject denied' using errcode = '42501';
   end if;
-  private_text := classification <> 'ordinary' or source_name not in
+  private_text := classification <> 'operational' or source_name not in
     ('note','activity','chat','email','whatsapp','transcript','memory','record','plugin');
   insert into weft.record_subjects(company_id,kind,record_id,subject_id,origin,label,restricted)
     select tenant,item_kind,item,s,source_name,classification,private_text from unnest(subjects) s;
