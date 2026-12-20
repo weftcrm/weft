@@ -86,3 +86,5 @@ Weft uses permissions in two ways.
 **To show a record.** What a person reads of a record is every field of the read permissions whose scope reaches that record, together. For example, at Bottega Esempio, Giulia has the roles **Sales** and **Warehouse**, and works in the Milano site. Giulia reads the address of every contact of Milano, through **Warehouse**, but the phone only of the contacts assigned to or shared with Giulia, through **Sales**.
 
 A person with no role has no permission: they see no company data and can change none.
+
+**Records about several contacts.** To read a field, you need access to it for every contact the record concerns. After a merge, Weft checks both the original contacts and the surviving contact. To read [restricted text](/docs/crm/contacts#restricted-text), you must also be assigned to each of them. This applies to owners too. A share alone does not count.
