@@ -57,15 +57,14 @@ export async function load(
   } finally {
     await pages.terminate();
   }
-  const affected: Record<string, number> = {};
+  const measurements: Record<string, { baseline: number; loaded: number }[]> = {};
   let failed = false;
   for (const [i, path] of pagePaths.entries()) {
-    const result = summarizeLatency(
-      samples.map(({ baseline, loaded }) => ({
-        baseline: baseline[i] ?? NaN,
-        loaded: loaded[i] ?? NaN,
-      })),
-    );
+    const pairs = samples.map(({ baseline, loaded }) => ({
+      baseline: baseline[i] ?? NaN,
+      loaded: loaded[i] ?? NaN,
+    }));
+    const result = summarizeLatency(pairs);
     console.log(
       path,
       "paired median p95 change",
@@ -78,20 +77,14 @@ export async function load(
       rounds,
       "pairs over both limits",
     );
-    affected[path] = result.over;
+    measurements[path] = pairs;
     if (result.failed) failed = true;
   }
   // CI combines the three fresh installs. Standalone runs enforce the
   // same per-page rule locally. Only latency gets a cross-runner verdict.
   const report = process.env.WEFT_MCP_LATENCY_REPORT;
   if (report && salesWrite) {
-    for (const [page, count] of Object.entries(affected)) {
-      if (count > rounds / 2)
-        console.log(
-          `::warning::${page} p95 crossed both limits in ${count} of ${rounds} pairs on this runner`,
-        );
-    }
-    writeFileSync(report, JSON.stringify(affected), { flag: "wx" });
+    writeFileSync(report, JSON.stringify(measurements), { flag: "wx" });
     return;
   }
   if (failed)

@@ -394,9 +394,9 @@ jobs:
   install:
     name: ${{ matrix.name }}
     outputs:
-      trial_1: ${{ steps.instance.outputs.trial_1 }}
-      trial_2: ${{ steps.instance.outputs.trial_2 }}
-      trial_3: ${{ steps.instance.outputs.trial_3 }}
+      trial_1: ${{ steps.reports.outputs.trial_1 }}
+      trial_2: ${{ steps.reports.outputs.trial_2 }}
+      trial_3: ${{ steps.reports.outputs.trial_3 }}
     strategy:
       fail-fast: false
       matrix:
@@ -417,7 +417,7 @@ jobs:
             over_earlier: true
             runner: ubuntu-24.04
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    timeout-minutes: 75
     env:
       WEFT_SITE_ADDRESS: example.test
       WEFT_EDGE_TLS: internal
@@ -429,6 +429,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ !matrix.over_earlier && github.event.pull_request.head.sha || github.sha }}
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -565,6 +567,20 @@ jobs:
             "$(docker image inspect --format '{{.Id}}' other-project:local)"
           sudo test ! -e "$WEFT_HOME"
           docker image rm --no-prune weft-app:local
+      - name: Resolve the comparison commit
+        if: ${{ !matrix.over_earlier }}
+        env:
+          TARGET: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HOST: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$HOST" = github-hosted
+          base="$(git merge-base "$TARGET" HEAD)"
+          echo "Comparing $base with $(git rev-parse HEAD)"
+          echo "LATENCY_BASE=$base" >> "$GITHUB_ENV"
+      - name: Measure base before head
+        if: ${{ !matrix.over_earlier && matrix.trial != 2 }}
+        run: bash apps/web/test/install/measure-base.sh first
       # A checkout may hold settings files that git ignores: none may reach
       # the image. Two of them, with a value made for this run, go in first.
       - name: Put settings files with a sentinel into the checkout
@@ -598,7 +614,7 @@ jobs:
           sudo WEFT_HOME="$WEFT_HOME" WEFT_SITE_ADDRESS="$WEFT_SITE_ADDRESS" WEFT_EDGE_TLS="$WEFT_EDGE_TLS" \
             WEFT_COMPOSE_EXTRA="$GITHUB_WORKSPACE/deploy/test-server/compose.ci.yaml" \
             deploy/test-server/install.sh 2>&1 | tee "$RUNNER_TEMP/install.txt"
-          test "$(docker run --rm --network none --entrypoint printenv weft-app:local WEFT_VERSION)" = "$GITHUB_SHA"
+          test "$(docker run --rm --network none --entrypoint printenv weft-app:local WEFT_VERSION)" = "$(git rev-parse HEAD)"
           test "$(docker inspect --format '{{index .Config.Labels "org.weftcrm.weft.caddyfile"}}' weft-edge-1)" = \
             "$(sha256sum deploy/test-server/Caddyfile | awk '{print $1}')"
           if [ "$OVER_EARLIER" = true ]; then
@@ -760,7 +776,7 @@ jobs:
           test -f "$slow_lock"
           sudo WEFT_HOME="$WEFT_HOME" WEFT_COMPOSE_EXTRA="$GITHUB_WORKSPACE/deploy/test-server/compose.ci.yaml" \
             deploy/test-server/install.sh | tee "$RUNNER_TEMP/reinstall.txt"
-          test "$(docker run --rm --network none --entrypoint printenv weft-app:local WEFT_VERSION)" = "$GITHUB_SHA"
+          test "$(docker run --rm --network none --entrypoint printenv weft-app:local WEFT_VERSION)" = "$(git rev-parse HEAD)"
           wait "$lock_job"
           docker run --rm --network none --entrypoint sh weft-app:local -ec '
             test -f /srv/weft/deploy/test-server/plugin-barrier.sh
@@ -844,52 +860,10 @@ jobs:
             -rqF "$(cat "$RUNNER_TEMP/sentinel.txt")" /srv/weft || code=$?
           test "$code" -eq 1 || { echo "the image holds the sentinel, or the search failed ($code)"; exit 1; }
           rm -f apps/web/.env.local packages/core/.env.production "$RUNNER_TEMP/sentinel.txt"
-      # Caddy's local authority signs the edge's certificate in CI; the check
-      # trusts it, so every request it sends verifies the certificate.
-      - name: Trust the edge's local authority
-        run: |
-          for attempt in $(seq 1 30); do
-            if sudo docker cp weft-edge-1:/data/caddy/pki/authorities/local/root.crt "$RUNNER_TEMP/weft-edge-root.crt" 2>/dev/null; then
-              exit 0
-            fi
-            sleep 2
-          done
-          echo "the edge has no local authority"
-          exit 1
       - name: Check the installed instance
-        id: instance
-        working-directory: apps/web
         env:
-          TRIAL: ${{ matrix.trial }}
           LOAD: ${{ !matrix.over_earlier && 'sales' || '' }}
-        run: |
-          set -euo pipefail
-          if [[ "$LOAD" == sales ]]; then
-            # Only the disposable web and MCP containers and checker use this
-            # test release. Leave the image and the checkout untouched.
-            web="$(node --input-type=module -e '
-              import { releaseRoot } from "./test/browser/release-root.ts";
-              console.log((await releaseRoot("../..")).web);
-            ')"
-            barrier() {
-              for service in app mcp; do
-                for name in target-key.json target.json; do
-                  docker cp "$1/packages/core/barrier/$name" "weft-$service-1:/srv/weft/packages/core/barrier/$name"
-                done
-              done
-            }
-            trap 'barrier "$GITHUB_WORKSPACE"' EXIT
-            barrier "$web/../.."
-            cd "$web"
-          fi
-          sudo WEFT_HOME="$WEFT_HOME" NODE_EXTRA_CA_CERTS="$RUNNER_TEMP/weft-edge-root.crt" \
-            WEFT_MCP_LATENCY_REPORT="$RUNNER_TEMP/latency.json" \
-            WEFT_MCP_LOAD="$LOAD" WEFT_OFFICIAL_PLUGIN_ROOT="$GITHUB_WORKSPACE/plugins" \
-            "$(command -v node)" "$GITHUB_WORKSPACE/apps/web/test/install/check-installed.ts"
-          if [[ "$LOAD" == sales ]]; then
-            report="$(cat "$RUNNER_TEMP/latency.json")"
-            echo "trial_$TRIAL=$report" >> "$GITHUB_OUTPUT"
-          fi
+        run: bash apps/web/test/install/check-instance.sh head
       - name: Restrict the launcher mounts to MCP on the upgraded instance
         if: ${{ matrix.over_earlier }}
         run: |
@@ -949,6 +923,20 @@ jobs:
           fi
           cat "$logs"
 
+      - name: Measure base after head
+        if: ${{ !matrix.over_earlier && matrix.trial == 2 }}
+        run: bash apps/web/test/install/measure-base.sh last
+      - name: Pair base and head measurements on this runner
+        id: reports
+        if: ${{ !matrix.over_earlier }}
+        env:
+          TRIAL: ${{ matrix.trial }}
+        run: |
+          set -euo pipefail
+          report="$(jq -c -n --slurpfile base "$RUNNER_TEMP/base.json" --slurpfile head "$RUNNER_TEMP/head.json" \
+            '{base: $base[0], head: $head[0]}')"
+          echo "trial_$TRIAL=$report" >> "$GITHUB_OUTPUT"
+
   install-latency:
     name: Test server install
     needs: install
@@ -963,7 +951,7 @@ jobs:
         with:
           node-version-file: .node-version
           package-manager-cache: false
-      - name: Check all installs and compare page latency
+      - name: Check all installs and compare base and head load costs
         env:
           INSTALL: ${{ needs.install.result }}
           TRIAL_1: ${{ needs.install.outputs.trial_1 }}
