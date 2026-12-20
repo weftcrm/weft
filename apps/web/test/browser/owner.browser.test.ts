@@ -4453,14 +4453,16 @@ test("submits interactive plugin forms and menu views with keyboard, error handl
     await expectAccessible(page, "interactive plugin menu page in Italian");
     await page.getByLabel("Nota scaffale").fill("Voce menu");
     await page.getByRole("button", { name: "Salva scaffale", exact: true }).click();
-    await expect(page.getByRole("status")).toHaveText("Salvato (simulazione).");
+    await expect(page.locator("main").getByRole("status")).toHaveText("Salvato (simulazione).");
 
     // Disable the plugin while the page is open, then submit: refuses cleanly.
     const pluginRow = plugins.locator("li").filter({ hasText: pluginId });
     await pluginRow.getByRole("button", { name: "Disattiva", exact: true }).click();
     await expectAt(manager, /pluginAnswer=disabled/);
     await page.getByRole("button", { name: "Salva scaffale", exact: true }).click();
-    await expect(page.getByRole("alert")).toHaveText("Questo plugin non è più attivo.");
+    await expect(page.locator("main").getByRole("alert")).toHaveText(
+      "Questo plugin non è più attivo.",
+    );
     await expect(page.getByLabel("Nota scaffale")).toBeDisabled();
 
     // Navigating back to the contact drops the disabled plugin tab and menu entry.
@@ -4484,14 +4486,16 @@ test("submits interactive plugin forms and menu views with keyboard, error handl
     await expectAccessible(page, "interactive plugin menu page in English at 390 px");
     await page.getByLabel("Shelf note").fill("Phone entry");
     await page.getByRole("button", { name: "Save shelf", exact: true }).click();
-    await expect(page.getByRole("status")).toHaveText("Saved (simulated).");
+    await expect(page.locator("main").getByRole("status")).toHaveText("Saved (simulated).");
 
     const englishPlugins = manager.getByRole("region", { name: "Plugins", exact: true });
     const englishRow = englishPlugins.locator("li").filter({ hasText: pluginId });
     await englishRow.getByRole("button", { name: "Disable", exact: true }).click();
     await expectAt(manager, /pluginAnswer=disabled/);
     await page.getByRole("button", { name: "Save shelf", exact: true }).click();
-    await expect(page.getByRole("alert")).toHaveText("This plugin is no longer enabled.");
+    await expect(page.locator("main").getByRole("alert")).toHaveText(
+      "This plugin is no longer enabled.",
+    );
     expectNoPageErrors(errors);
   } finally {
     // Restore Italian locale and remove the test plugin so later tests start clean.
