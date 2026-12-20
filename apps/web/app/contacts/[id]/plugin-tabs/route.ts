@@ -4,6 +4,7 @@ import {
   CONTACT_SLOTS,
   issuePluginContext,
   loadOfficialPlugin,
+  logPluginReloadRefusal,
   PluginContextContendedError,
   type PluginContextTarget,
   pluginSlotCards,
@@ -31,9 +32,12 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
     }
 
     const [slot] = CONTACT_SLOTS;
-    const rows = await pluginSlotCards(pool, company, person, slot, (code) => {
-      logEvent(
-        code === "unknown_component" ? "plugin_slot.unknown_component" : "plugin_slot.invalid",
+    const rows = await pluginSlotCards(pool, company, person, slot, (refusal) => {
+      logPluginReloadRefusal(
+        refusal,
+        refusal.code === "unknown_component"
+          ? "plugin_slot.unknown_component"
+          : "plugin_slot.invalid",
       );
     });
     const tabs = rows.flatMap(({ plugin_id, publisher, declaration }) =>

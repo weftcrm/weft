@@ -1136,6 +1136,7 @@
   "settings.plugins.remove": "Remove",
   "settings.plugins.deadline": "Restore by {date} UTC.",
   "settings.plugins.state.enabled": "Enabled",
+  "settings.plugins.manifest_invalid": "The installed manifest is invalid. Weft cannot load its declarations. {issue}",
   "settings.plugins.state.disabled": "Disabled",
   "settings.plugins.state.uninstalled_retained": "Removed. Data is retained.",
   "settings.plugins.saluti.install": "Install Saluti",
