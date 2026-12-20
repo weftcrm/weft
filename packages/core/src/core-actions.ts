@@ -64,6 +64,7 @@ import { DEAL_ACTIONS } from "./deal-actions.ts";
 import type { MergedContact, MergeInput } from "./duplicates.ts";
 import { FILE_ACTIONS } from "./files-actions.ts";
 import type { ActorHistory } from "./history.ts";
+import type { ImportCredentialActionInput } from "./import/credentials.ts";
 import type { ImportContactActionInput, ImportContactConflictInput } from "./import/map.ts";
 import type {
   ImportSessionCloseInput,
@@ -1875,6 +1876,46 @@ const CONTACT_IMPORT_CONFLICT: ActionDef<
   },
 };
 
+const CREDENTIAL_IMPORTED: ActionDef<
+  ImportCredentialActionInput,
+  { outcome: "applied" | "updated"; targetId: string; receiptId: string }
+> = {
+  id: "core.credential.imported",
+  version: 1,
+  target: "company",
+  allow: {
+    system: [],
+    grant: { resource: "company", operation: "update", fields: ["import"] },
+  },
+  undo: {
+    kind: "none",
+    reason:
+      "An imported password hash is replaced on first valid sign-in, password reset, or password change.",
+  },
+  statements: {
+    apply: "select weft.import_set_password_hash($1,$2,$3,$4,$5,$6,$7,$8,$9) as result",
+  },
+  async run(data, call) {
+    const i = call.input;
+    const res = await data.run<{
+      result: { outcome: "applied" | "updated"; targetId: string; receiptId: string };
+    }>("apply", [
+      call.callId,
+      i.sessionId,
+      i.tokenHash,
+      i.sourceTable,
+      i.sourceKey,
+      i.transformVersion,
+      i.batchKey,
+      i.userId,
+      i.passwordHash,
+    ]);
+    const out = res.rows[0]?.result;
+    if (!out) throw new Error("credential import returned no receipt");
+    return { output: out };
+  },
+};
+
 const CORE = createActionRegistry([
   INSTALLED,
   IMPORT_SESSION_OPENED,
@@ -1882,6 +1923,7 @@ const CORE = createActionRegistry([
   IMPORT_SESSION_REVOKED,
   CONTACT_IMPORTED,
   CONTACT_IMPORT_CONFLICT,
+  CREDENTIAL_IMPORTED,
   {
     id: "core.assistant.revoked",
     version: 1,
@@ -2147,6 +2189,8 @@ export const IMPORT_SESSION_REVOKED_REF = "core.import.session_revoked@1";
 export const CONTACT_IMPORTED_REF = "core.contact.imported@1";
 /** Recording a conflict when an imported contact was edited interactively (import/map.ts). */
 export const CONTACT_IMPORT_CONFLICT_REF = "core.contact.import_conflict@1";
+/** Pre-existing recognized password hash imported for a user (S64). */
+export const CREDENTIAL_IMPORTED_REF = "core.credential.imported@1";
 
 /** What every action of the core is, without its handler. */
 export const CORE_ACTIONS: readonly ActionInfo[] = Object.freeze(

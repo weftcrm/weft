@@ -399,6 +399,33 @@ function normalizeCreatedAt(value: unknown): string | null {
   return new Date(parsed).toISOString();
 }
 
+const contactImportQueues = new Map<string, Promise<unknown>>();
+
+/**
+ * Serializes in-process concurrent calls targeting the same
+ * (companyId, sourceTable, sourceKey) so a racing replay or conflict hits the
+ * preflight check cleanly instead of recording a failed core.contact.imported
+ * fact or duplicate core.contact.import_conflict facts.
+ */
+async function serializeContactImport<T>(key: string, work: () => Promise<T>): Promise<T> {
+  const previous = contactImportQueues.get(key) ?? Promise.resolve();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const tail = previous.then(() => gate);
+  contactImportQueues.set(key, tail);
+  await previous;
+  try {
+    return await work();
+  } finally {
+    release();
+    if (contactImportQueues.get(key) === tail) {
+      contactImportQueues.delete(key);
+    }
+  }
+}
+
 /**
  * Demonstrative versioned contact import adapter (lives in map.ts).
  *
@@ -407,7 +434,7 @@ function normalizeCreatedAt(value: unknown): string | null {
  * outgoing events, plugin dispatches, notifications, emails, push queue rows,
  * or jobs. Replaying the same (sourceTable, sourceKey) with the same
  * fingerprint and transformVersion performs zero writes and leaves no audit
- * fact. Conflicts record a distinct core.contact.import_conflict@1 fact.
+ * fact. Conflicts record a distinct core.contact.import_conflict@1 fact once.
  */
 export async function importContact(
   pool: pg.Pool,
@@ -469,6 +496,16 @@ export async function importContact(
   });
   const fingerprintHex = fingerprint.toString("hex");
 
+  const verifyOpenSession = async (): Promise<void> => {
+    const summary = await readImportSession(pool, companyId, person, session);
+    if (summary.state !== "open" || Date.parse(summary.expiresAt) <= Date.now()) {
+      throw new ImportSessionError("closed");
+    }
+    if (summary.adapterKind !== "contacts" || summary.batchKey !== batchKey) {
+      throw new ImportSessionError("refused");
+    }
+  };
+
   const recordConflict = async (targetId: string): Promise<ImportContactResult> => {
     try {
       const result = await performAction<{
@@ -496,118 +533,178 @@ export async function importContact(
         receiptId: result.receiptId,
       };
     } catch (error) {
+      const cause = error instanceof ActionFailedError ? error.cause : error;
+      const pgError = cause as { code?: string } | null;
+      if (pgError?.code === "P0006") {
+        const latest = await readImportReceipt(
+          pool,
+          companyId,
+          person,
+          session,
+          sourceTable,
+          sourceKey,
+        );
+        if (latest) {
+          return {
+            outcome: "conflict",
+            sourceKey,
+            targetId: latest.targetId,
+            receiptId: latest.id,
+          };
+        }
+      }
       mapImportError(error);
     }
   };
 
-  // Preflight check: verify unchanged replay (zero audit fact) or interactive
-  // conflict (distinct core.contact.import_conflict@1 fact).
-  const existing = await readImportReceipt(
-    pool,
-    companyId,
-    person,
-    session,
-    sourceTable,
-    sourceKey,
-  );
-  if (existing !== null) {
-    if (transformVersion < existing.transformVersion) {
-      throw new ImportVersionError(transformVersion, "transform version cannot decrease");
-    }
-    if (
-      existing.fingerprintHex === fingerprintHex &&
-      existing.transformVersion === transformVersion &&
-      (existing.outcome === "applied" || existing.outcome === "updated")
-    ) {
-      const summary = await readImportSession(pool, companyId, person, session);
-      if (summary.state !== "open" || Date.parse(summary.expiresAt) <= Date.now()) {
-        throw new ImportSessionError("closed");
-      }
-      if (summary.adapterKind !== "contacts" || summary.batchKey !== batchKey) {
-        throw new ImportSessionError("refused");
-      }
-      return {
-        outcome: "skipped",
-        sourceKey,
-        targetId: existing.targetId,
-        receiptId: existing.id,
-      };
-    }
-    if (existing.targetChanged) {
-      return recordConflict(existing.targetId);
-    }
-  }
-
-  const targetId =
-    existing?.targetId ??
-    (record.targetId !== undefined
-      ? validateImportUuid(record.targetId, "targetId")
-      : randomUUID());
-
-  try {
-    const result = await performAction<{
-      outcome: "applied" | "updated";
-      targetId: string;
-      receiptId: string;
-    }>(pool, {
+  return serializeContactImport(`${companyId}:${sourceTable}:${sourceKey}`, async () => {
+    // Preflight check: verify unchanged replay (zero audit fact), already-recorded
+    // conflict (no duplicate conflict fact), or interactive conflict (distinct
+    // core.contact.import_conflict@1 fact).
+    const existing = await readImportReceipt(
+      pool,
       companyId,
-      actor: person,
-      via: "cli",
-      action: CONTACT_IMPORTED_REF,
-      target: { kind: "contact", id: targetId },
-      input: {
-        sessionId,
-        tokenHash,
-        sourceTable,
-        sourceKey,
-        transformVersion,
-        fingerprint,
-        batchKey,
-        targetId,
-        kind: record.kind,
-        name,
-        source,
-        address,
-        siteId,
-        assigneeId,
-        createdById,
-        createdAt,
-        email,
-        phone,
-      } satisfies ImportContactActionInput,
-    });
-    return {
-      outcome: result.outcome,
+      person,
+      session,
+      sourceTable,
       sourceKey,
-      targetId: result.targetId,
-      receiptId: result.receiptId,
-    };
-  } catch (error) {
-    const cause = error instanceof ActionFailedError ? error.cause : error;
-    const pgError = cause as { code?: string } | null;
-    if (pgError?.code === "P0004") {
-      return recordConflict(targetId);
-    }
-    if (pgError?.code === "P0005") {
-      const latest = await readImportReceipt(
-        pool,
-        companyId,
-        person,
-        session,
-        sourceTable,
-        sourceKey,
-      );
-      if (latest) {
+    );
+    if (existing !== null) {
+      if (transformVersion < existing.transformVersion) {
+        throw new ImportVersionError(transformVersion, "transform version cannot decrease");
+      }
+      if (
+        existing.fingerprintHex === fingerprintHex &&
+        existing.transformVersion === transformVersion &&
+        (existing.outcome === "applied" || existing.outcome === "updated")
+      ) {
+        await verifyOpenSession();
         return {
           outcome: "skipped",
           sourceKey,
-          targetId: latest.targetId,
-          receiptId: latest.id,
+          targetId: existing.targetId,
+          receiptId: existing.id,
         };
       }
+      if (existing.targetChanged) {
+        if (existing.outcome === "conflict") {
+          await verifyOpenSession();
+          return {
+            outcome: "conflict",
+            sourceKey,
+            targetId: existing.targetId,
+            receiptId: existing.id,
+          };
+        }
+        return recordConflict(existing.targetId);
+      }
     }
-    mapImportError(error);
-  }
+
+    const targetId =
+      existing?.targetId ??
+      (record.targetId !== undefined
+        ? validateImportUuid(record.targetId, "targetId")
+        : randomUUID());
+
+    try {
+      const result = await performAction<{
+        outcome: "applied" | "updated";
+        targetId: string;
+        receiptId: string;
+      }>(pool, {
+        companyId,
+        actor: person,
+        via: "cli",
+        action: CONTACT_IMPORTED_REF,
+        target: { kind: "contact", id: targetId },
+        input: {
+          sessionId,
+          tokenHash,
+          sourceTable,
+          sourceKey,
+          transformVersion,
+          fingerprint,
+          batchKey,
+          targetId,
+          kind: record.kind,
+          name,
+          source,
+          address,
+          siteId,
+          assigneeId,
+          createdById,
+          createdAt,
+          email,
+          phone,
+        } satisfies ImportContactActionInput,
+      });
+      return {
+        outcome: result.outcome,
+        sourceKey,
+        targetId: result.targetId,
+        receiptId: result.receiptId,
+      };
+    } catch (error) {
+      const cause = error instanceof ActionFailedError ? error.cause : error;
+      const pgError = cause as { code?: string } | null;
+      if (pgError?.code === "P0004") {
+        const latest = await readImportReceipt(
+          pool,
+          companyId,
+          person,
+          session,
+          sourceTable,
+          sourceKey,
+        );
+        if (latest?.outcome === "conflict") {
+          return {
+            outcome: "conflict",
+            sourceKey,
+            targetId: latest.targetId,
+            receiptId: latest.id,
+          };
+        }
+        return recordConflict(latest?.targetId ?? targetId);
+      }
+      if (pgError?.code === "P0006") {
+        const latest = await readImportReceipt(
+          pool,
+          companyId,
+          person,
+          session,
+          sourceTable,
+          sourceKey,
+        );
+        if (latest) {
+          return {
+            outcome: "conflict",
+            sourceKey,
+            targetId: latest.targetId,
+            receiptId: latest.id,
+          };
+        }
+      }
+      if (pgError?.code === "P0005") {
+        const latest = await readImportReceipt(
+          pool,
+          companyId,
+          person,
+          session,
+          sourceTable,
+          sourceKey,
+        );
+        if (latest) {
+          return {
+            outcome: "skipped",
+            sourceKey,
+            targetId: latest.targetId,
+            receiptId: latest.id,
+          };
+        }
+      }
+      mapImportError(error);
+    }
+  });
 }
 
 /** Imports a batch of contacts sequentially, preserving per-record atomicity. */
