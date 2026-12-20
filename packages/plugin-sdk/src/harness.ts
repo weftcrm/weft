@@ -6,7 +6,12 @@
  */
 import { randomUUID, timingSafeEqual } from "node:crypto";
 import { checkManifest, type PluginManifest } from "@weft/plugin-manifest";
-import { createPluginClient, type PluginClient } from "./client.ts";
+import {
+  createPluginClient,
+  DEFAULT_MAX_RPC_CALLS,
+  MAX_RPC_CALLS,
+  type PluginClient,
+} from "./client.ts";
 import { PluginRpcError, type RpcRequest, type RpcResponse, type RpcTransport } from "./rpc.ts";
 import { checkedRequest, checkedResponse } from "./wire.ts";
 
@@ -14,6 +19,7 @@ export interface TestHarness {
   readonly token: string;
   readonly transport: RpcTransport;
   readonly calls: readonly RpcRequest[];
+  readonly remainingCalls: number;
   readonly manifest?: PluginManifest;
   run<T>(handler: (client: PluginClient) => T | Promise<T>): Promise<T>;
 }
@@ -27,10 +33,34 @@ function sameToken(left: string, right: string): boolean {
 
 function granted(manifest: PluginManifest, request: RpcRequest): boolean {
   const { params } = request;
-  if (request.method === "records.list") return false;
+  if (request.method === "records.list") {
+    if (Object.keys(params).length === 0) return false;
+    const resource = params.resource;
+    if (
+      typeof resource !== "string" ||
+      (!resource.startsWith("core.") && !manifest.data.adds.recordTypes.includes(resource))
+    ) {
+      return false;
+    }
+    const fields = Array.isArray(params.fields) ? params.fields : [];
+    return manifest.data.grants.some(
+      (grant) =>
+        grant.resource === resource &&
+        grant.op === "read" &&
+        "fields" in grant &&
+        fields.every((field) => grant.fields.includes(field)),
+    );
+  }
   if (request.method === "actions.call") {
     const ref = params.ref;
     return typeof ref === "string" && manifest.actions.some((action) => action.calls.includes(ref));
+  }
+  const resource = params.resource;
+  if (
+    typeof resource !== "string" ||
+    (!resource.startsWith("core.") && !manifest.data.adds.recordTypes.includes(resource))
+  ) {
+    return false;
   }
   const op = request.method === "records.read" ? "read" : params.op;
   const fields = Array.isArray(params.fields)
@@ -38,7 +68,7 @@ function granted(manifest: PluginManifest, request: RpcRequest): boolean {
     : Object.keys(params.fields as object);
   return manifest.data.grants.some(
     (grant) =>
-      grant.resource === params.resource &&
+      grant.resource === resource &&
       grant.op === op &&
       "fields" in grant &&
       fields.every((field) => grant.fields.includes(field)),
@@ -48,6 +78,7 @@ function granted(manifest: PluginManifest, request: RpcRequest): boolean {
 export function createTestHarness(options?: {
   readonly manifest?: unknown;
   readonly assistantAction?: string;
+  readonly maxCalls?: number;
   handle?(request: RpcRequest, signal?: AbortSignal): unknown | Promise<unknown>;
 }): TestHarness {
   const checked =
@@ -61,6 +92,10 @@ export function createTestHarness(options?: {
   if (options?.assistantAction !== undefined && !action?.mcp) {
     throw new PluginRpcError("manifest", "Declare a read-only assistant action in the manifest.");
   }
+  const maxCalls = options?.maxCalls ?? DEFAULT_MAX_RPC_CALLS;
+  if (!Number.isInteger(maxCalls) || maxCalls < 1 || maxCalls > MAX_RPC_CALLS) {
+    throw new PluginRpcError("budget", "Invalid RPC call budget.");
+  }
   const token = randomUUID();
   const calls: RpcRequest[] = [];
   const handle = options?.handle;
@@ -68,6 +103,13 @@ export function createTestHarness(options?: {
     async send(raw, signal) {
       const request = checkedRequest(raw);
       const { id } = request;
+      if (calls.length >= maxCalls) {
+        return {
+          id,
+          ok: false,
+          error: { code: "budget", message: "The RPC call budget was exceeded." },
+        };
+      }
       calls.push(request);
       if (!sameToken(request.token, token)) {
         const denied: RpcResponse = {
@@ -80,9 +122,11 @@ export function createTestHarness(options?: {
         };
         return denied;
       }
+      const emptyList =
+        request.method === "records.list" && Object.keys(request.params).length === 0;
       const permitted = action
-        ? request.method === "records.list"
-        : request.method !== "records.list" && (!checked?.ok || granted(checked.manifest, request));
+        ? emptyList
+        : !emptyList && (!checked?.ok || granted(checked.manifest, request));
       if (!permitted) {
         return {
           id,
@@ -125,9 +169,12 @@ export function createTestHarness(options?: {
     token,
     transport,
     calls,
+    get remainingCalls() {
+      return Math.max(0, maxCalls - calls.length);
+    },
     ...(checked?.ok ? { manifest: checked.manifest } : {}),
     async run(handler) {
-      return handler(createPluginClient(transport, token));
+      return handler(createPluginClient(transport, token, { maxCalls }));
     },
   };
 }

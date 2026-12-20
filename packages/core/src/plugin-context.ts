@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createHash, randomBytes } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
-import { isPluginId } from "@weft/plugin-manifest";
+import { isDottedName, isPluginId } from "@weft/plugin-manifest";
 import type pg from "pg";
 import type { PersonActor } from "./actions.ts";
 import { asViewer, ViewerMismatchError } from "./contacts.ts";
@@ -9,16 +9,23 @@ import { withCompany } from "./context.ts";
 
 const CONTACT_READ = "core.contact.read@1";
 const CONTACT_CREATED = "core.contact.created@1";
+const PLUGIN_RECORDS = "core.plugin.records@1";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const TOKEN = /^[0-9a-f]{64}$/;
+const RECORD_KEY = /^[a-z0-9][a-z0-9_-]{0,62}$/;
+const RECORD_READ_FIELDS = ["record_key", "label", "value", "version"] as const;
+const MAX_RECORD_PAGE_LIMIT = 50;
+const MAX_RECORD_VERSION = 2_147_483_647;
+
+export type PluginRecordField = (typeof RECORD_READ_FIELDS)[number];
 
 export interface PluginContextTarget {
   readonly companyId: string;
   readonly actor: PersonActor;
   readonly pluginId: string;
   readonly publisher?: string;
-  readonly operation: typeof CONTACT_READ | typeof CONTACT_CREATED;
-  /** Contact ID for a read, S04 fact ID for a contact-created event. */
+  readonly operation: typeof CONTACT_READ | typeof CONTACT_CREATED | typeof PLUGIN_RECORDS;
+  /** Contact ID for contact/record scopes, S04 fact ID for a contact-created event. */
   readonly targetId: string;
 }
 
@@ -61,7 +68,9 @@ function validTarget(target: PluginContextTarget): boolean {
       (typeof target.publisher === "string" &&
         target.publisher.length <= 63 &&
         /^[a-z][a-z0-9-]*$/.test(target.publisher))) &&
-    (target.operation === CONTACT_READ || target.operation === CONTACT_CREATED)
+    (target.operation === CONTACT_READ ||
+      target.operation === CONTACT_CREATED ||
+      target.operation === PLUGIN_RECORDS)
   );
 }
 
@@ -70,14 +79,47 @@ function tokenDigest(token: unknown): Buffer | undefined {
   return createHash("sha256").update(token, "ascii").digest();
 }
 
+export interface PluginCallBounds {
+  readonly signal?: AbortSignal;
+  readonly statementTimeoutMs?: number;
+}
+
+class PluginStatementTimeoutError extends Error {
+  constructor() {
+    super("plugin statement timed out");
+    this.name = "PluginStatementTimeoutError";
+  }
+}
+
 async function asPluginViewer<T>(
   pool: pg.Pool,
   target: PluginContextTarget,
   work: (client: pg.PoolClient) => Promise<T>,
+  bounds?: PluginCallBounds,
 ): Promise<T | null> {
+  const timeoutMs = bounds?.statementTimeoutMs;
+  if (
+    timeoutMs !== undefined &&
+    (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 10_000)
+  ) {
+    throw new Error("Invalid plugin statement timeout");
+  }
   try {
-    return await asViewer(pool, target.companyId, target.actor, work);
+    bounds?.signal?.throwIfAborted();
+    return await asViewer(pool, target.companyId, target.actor, async (client) => {
+      bounds?.signal?.throwIfAborted();
+      if (timeoutMs !== undefined) {
+        await client.query(`set local statement_timeout = '${timeoutMs}ms'`);
+        bounds?.signal?.throwIfAborted();
+      }
+      const value = await work(client);
+      bounds?.signal?.throwIfAborted();
+      return value;
+    });
   } catch (error) {
+    if (timeoutMs !== undefined && (error as { code?: string } | null)?.code === "57014") {
+      throw new PluginStatementTimeoutError();
+    }
     if (
       error instanceof ViewerMismatchError ||
       (error as { code?: string } | null)?.code === "42501"
@@ -210,4 +252,404 @@ export async function projectPluginEventForDispatch(
     );
     return result.rows;
   });
+}
+
+export interface PluginRecordRow {
+  readonly record_key?: string;
+  readonly label?: string;
+  readonly value?: unknown;
+  readonly version?: number;
+}
+
+export type PluginRecordListResult =
+  | {
+      readonly status: "ok";
+      readonly items: readonly PluginRecordRow[];
+      readonly nextCursor: string | null;
+    }
+  | { readonly status: "denied" | "invalid" | "budget_exceeded" | "timeout" };
+
+export type PluginRecordReadResult =
+  | { readonly status: "ok"; readonly record: PluginRecordRow }
+  | { readonly status: "missing" | "denied" | "invalid" | "budget_exceeded" | "timeout" };
+
+export type PluginRecordWriteResult =
+  | {
+      readonly status: "saved";
+      readonly recordKey: string;
+      readonly version: number;
+      readonly factId: string;
+    }
+  | { readonly status: "replayed"; readonly recordKey: string; readonly version: number | null }
+  | { readonly status: "version_conflict"; readonly currentVersion: number }
+  | {
+      readonly status:
+        | "denied"
+        | "invalid"
+        | "missing"
+        | "record_exists"
+        | "budget_exceeded"
+        | "idempotency_conflict"
+        | "receipt_limit"
+        | "timeout";
+    };
+
+export type PluginRecordUndoResult =
+  | {
+      readonly status: "reverted";
+      readonly recordKey: string;
+      readonly label: string;
+      readonly value: unknown;
+      readonly version: number;
+      readonly factId: string;
+    }
+  | { readonly status: "version_conflict"; readonly currentVersion: number }
+  | { readonly status: "denied" | "invalid" | "missing" | "budget_exceeded" | "timeout" };
+
+function parseRecordFields(fields: readonly string[]): PluginRecordField[] | null {
+  if (!Array.isArray(fields) || fields.length < 1 || fields.length > RECORD_READ_FIELDS.length) {
+    return null;
+  }
+  const seen: PluginRecordField[] = [];
+  for (const field of fields) {
+    if (
+      !RECORD_READ_FIELDS.includes(field as PluginRecordField) ||
+      seen.includes(field as PluginRecordField)
+    ) {
+      return null;
+    }
+    seen.push(field as PluginRecordField);
+  }
+  return seen;
+}
+
+function isRecordKey(value: unknown): value is string {
+  return typeof value === "string" && RECORD_KEY.test(value);
+}
+
+function isPositiveVersion(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isSafeInteger(value) &&
+    value >= 1 &&
+    value <= MAX_RECORD_VERSION
+  );
+}
+
+/** Paged read of plugin records scoped to the context target contact. */
+export async function listPluginRecords(
+  pool: pg.Pool,
+  target: PluginContextTarget,
+  token: string,
+  options: {
+    readonly resource: string;
+    readonly fields: readonly string[];
+    readonly limit?: number;
+    readonly cursor?: string;
+  },
+  bounds?: PluginCallBounds,
+): Promise<PluginRecordListResult> {
+  const hash = tokenDigest(token);
+  const fields = parseRecordFields(options.fields);
+  const limit = options.limit ?? 20;
+  if (
+    !hash ||
+    !validTarget(target) ||
+    target.operation !== PLUGIN_RECORDS ||
+    !isDottedName(options.resource) ||
+    !fields ||
+    !Number.isSafeInteger(limit) ||
+    limit < 1 ||
+    limit > MAX_RECORD_PAGE_LIMIT ||
+    (options.cursor !== undefined && !isRecordKey(options.cursor))
+  ) {
+    return { status: "invalid" };
+  }
+  let raw: {
+    status: string;
+    items?: readonly PluginRecordRow[];
+    next_cursor?: string | null;
+  } | null;
+  try {
+    raw = await asPluginViewer(
+      pool,
+      target,
+      async (client) => {
+        const result = await client.query<{
+          answer: {
+            status: string;
+            items?: readonly PluginRecordRow[];
+            next_cursor?: string | null;
+          };
+        }>("select weft.plugin_record_list($1, $2, $3, $4, $5, $6, $7) as answer", [
+          hash,
+          target.pluginId,
+          target.targetId,
+          options.resource,
+          fields,
+          limit,
+          options.cursor ?? null,
+        ]);
+        return result.rows[0]?.answer ?? null;
+      },
+      bounds,
+    );
+  } catch (error) {
+    if (error instanceof PluginStatementTimeoutError) return { status: "timeout" };
+    throw error;
+  }
+  if (!raw) return { status: "denied" };
+  if (raw.status === "ok" && Array.isArray(raw.items)) {
+    return { status: "ok", items: raw.items, nextCursor: raw.next_cursor ?? null };
+  }
+  if (raw.status === "budget_exceeded" || raw.status === "invalid") {
+    return { status: raw.status };
+  }
+  return { status: "denied" };
+}
+
+/** Read one plugin record scoped to the context target contact. */
+export async function readPluginRecord(
+  pool: pg.Pool,
+  target: PluginContextTarget,
+  token: string,
+  resource: string,
+  recordKey: string,
+  fields: readonly string[],
+  bounds?: PluginCallBounds,
+): Promise<PluginRecordReadResult> {
+  const hash = tokenDigest(token);
+  const parsedFields = parseRecordFields(fields);
+  if (
+    !hash ||
+    !validTarget(target) ||
+    target.operation !== PLUGIN_RECORDS ||
+    !isDottedName(resource) ||
+    !isRecordKey(recordKey) ||
+    !parsedFields
+  ) {
+    return { status: "invalid" };
+  }
+  let raw: { status: string; record?: PluginRecordRow } | null;
+  try {
+    raw = await asPluginViewer(
+      pool,
+      target,
+      async (client) => {
+        const result = await client.query<{
+          answer: { status: string; record?: PluginRecordRow };
+        }>("select weft.plugin_record_read($1, $2, $3, $4, $5, $6) as answer", [
+          hash,
+          target.pluginId,
+          target.targetId,
+          resource,
+          recordKey,
+          parsedFields,
+        ]);
+        return result.rows[0]?.answer ?? null;
+      },
+      bounds,
+    );
+  } catch (error) {
+    if (error instanceof PluginStatementTimeoutError) return { status: "timeout" };
+    throw error;
+  }
+  if (!raw) return { status: "denied" };
+  if (raw.status === "ok" && raw.record) return { status: "ok", record: raw.record };
+  if (raw.status === "missing" || raw.status === "budget_exceeded" || raw.status === "invalid") {
+    return { status: raw.status };
+  }
+  return { status: "denied" };
+}
+
+/** Create or update a versioned plugin record scoped to the context target contact. */
+export async function writePluginRecord(
+  pool: pg.Pool,
+  target: PluginContextTarget,
+  token: string,
+  options: {
+    readonly op: "create" | "update";
+    readonly resource: string;
+    readonly recordKey: string;
+    readonly fields: Readonly<Record<string, unknown>>;
+    readonly expectedVersion?: number;
+    readonly idempotencyKey?: string;
+  },
+  bounds?: PluginCallBounds,
+): Promise<PluginRecordWriteResult> {
+  const hash = tokenDigest(token);
+  if (
+    !hash ||
+    !validTarget(target) ||
+    target.operation !== PLUGIN_RECORDS ||
+    (options.op !== "create" && options.op !== "update") ||
+    !isDottedName(options.resource) ||
+    !isRecordKey(options.recordKey) ||
+    options.fields === null ||
+    typeof options.fields !== "object" ||
+    Array.isArray(options.fields) ||
+    (options.op === "create" && options.expectedVersion !== undefined) ||
+    (options.op === "update" && !isPositiveVersion(options.expectedVersion)) ||
+    (options.idempotencyKey !== undefined && !isUuid(options.idempotencyKey))
+  ) {
+    return { status: "invalid" };
+  }
+  const keys = Object.keys(options.fields);
+  if (keys.length < 1 || keys.some((key) => key !== "label" && key !== "value")) {
+    return { status: "invalid" };
+  }
+  let raw: {
+    status: string;
+    record_key?: string;
+    version?: number | null;
+    current_version?: number;
+    fact_id?: string;
+  } | null;
+  try {
+    raw = await asPluginViewer(
+      pool,
+      target,
+      async (client) => {
+        const result = await client.query<{
+          answer: {
+            status: string;
+            record_key?: string;
+            version?: number | null;
+            current_version?: number;
+            fact_id?: string;
+          };
+        }>("select weft.plugin_record_write($1, $2, $3, $4, $5, $6, $7, $8, $9) as answer", [
+          hash,
+          target.pluginId,
+          target.targetId,
+          options.op,
+          options.resource,
+          options.recordKey,
+          JSON.stringify(options.fields),
+          options.expectedVersion ?? null,
+          options.idempotencyKey ?? null,
+        ]);
+        return result.rows[0]?.answer ?? null;
+      },
+      bounds,
+    );
+  } catch (error) {
+    if (error instanceof PluginStatementTimeoutError) return { status: "timeout" };
+    throw error;
+  }
+  if (!raw) return { status: "denied" };
+  if (raw.status === "saved" && raw.record_key && typeof raw.version === "number" && raw.fact_id) {
+    return {
+      status: "saved",
+      recordKey: raw.record_key,
+      version: raw.version,
+      factId: raw.fact_id,
+    };
+  }
+  if (raw.status === "replayed" && raw.record_key) {
+    return { status: "replayed", recordKey: raw.record_key, version: raw.version ?? null };
+  }
+  if (raw.status === "version_conflict" && typeof raw.current_version === "number") {
+    return { status: "version_conflict", currentVersion: raw.current_version };
+  }
+  switch (raw.status) {
+    case "invalid":
+    case "missing":
+    case "record_exists":
+    case "budget_exceeded":
+    case "idempotency_conflict":
+    case "receipt_limit":
+      return { status: raw.status };
+    default:
+      return { status: "denied" };
+  }
+}
+
+/** Revert a versioned plugin record using its server-stored audit fact. */
+export async function undoPluginRecord(
+  pool: pg.Pool,
+  target: PluginContextTarget,
+  token: string,
+  options: {
+    readonly resource: string;
+    readonly recordKey: string;
+    readonly factId: string;
+  },
+  bounds?: PluginCallBounds,
+): Promise<PluginRecordUndoResult> {
+  const hash = tokenDigest(token);
+  if (
+    !hash ||
+    !validTarget(target) ||
+    target.operation !== PLUGIN_RECORDS ||
+    !isDottedName(options.resource) ||
+    !isRecordKey(options.recordKey) ||
+    !isUuid(options.factId)
+  ) {
+    return { status: "invalid" };
+  }
+  let raw: {
+    status: string;
+    record_key?: string;
+    label?: string;
+    value?: unknown;
+    version?: number;
+    current_version?: number;
+    fact_id?: string;
+  } | null;
+  try {
+    raw = await asPluginViewer(
+      pool,
+      target,
+      async (client) => {
+        const result = await client.query<{
+          answer: {
+            status: string;
+            record_key?: string;
+            label?: string;
+            value?: unknown;
+            version?: number;
+            current_version?: number;
+            fact_id?: string;
+          };
+        }>("select weft.plugin_record_undo($1, $2, $3, $4, $5, $6) as answer", [
+          hash,
+          target.pluginId,
+          target.targetId,
+          options.resource,
+          options.recordKey,
+          options.factId,
+        ]);
+        return result.rows[0]?.answer ?? null;
+      },
+      bounds,
+    );
+  } catch (error) {
+    if (error instanceof PluginStatementTimeoutError) return { status: "timeout" };
+    throw error;
+  }
+  if (!raw) return { status: "denied" };
+  if (
+    raw.status === "reverted" &&
+    raw.record_key &&
+    typeof raw.label === "string" &&
+    typeof raw.version === "number" &&
+    raw.fact_id
+  ) {
+    return {
+      status: "reverted",
+      recordKey: raw.record_key,
+      label: raw.label,
+      value: raw.value,
+      version: raw.version,
+      factId: raw.fact_id,
+    };
+  }
+  if (raw.status === "version_conflict" && typeof raw.current_version === "number") {
+    return { status: "version_conflict", currentVersion: raw.current_version };
+  }
+  if (raw.status === "invalid" || raw.status === "missing" || raw.status === "budget_exceeded") {
+    return { status: raw.status };
+  }
+  return { status: "denied" };
 }

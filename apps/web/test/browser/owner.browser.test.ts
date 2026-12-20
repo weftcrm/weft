@@ -3905,10 +3905,76 @@ test("renders bilingual contact tabs with keyboard access and drops Saluti on ca
     ).toBe(true);
     expect((await pluginRead.text()).includes(phone)).toBe(false);
 
-    // A reload reads the installed format-2 cards again, including the static upload.
+    // Foreign pluginId, foreign resource, or nested object value are refused on the demo route.
+    const foreignGet = await context.request.get(
+      `${contact}/plugin-records?plugin=com.example.other&resource=other.secret`,
+    );
+    expect(foreignGet.status()).toBe(403);
+    const foreignPost = await context.request.post(`${contact}/plugin-records`, {
+      data: {
+        op: "create",
+        pluginId: "com.example.other",
+        resource: "other.secret",
+        recordKey: "greeting",
+        label: "Bad",
+        value: "Bad",
+      },
+    });
+    expect(foreignPost.status()).toBe(403);
+    const nestedPost = await context.request.post(`${contact}/plugin-records`, {
+      data: {
+        op: "create",
+        recordKey: "greeting",
+        label: "Nested",
+        value: { nested: true },
+      },
+    });
+    expect(nestedPost.status()).toBe(400);
+
+    // S62: create, update, conflict-check and undo a versioned demo plugin record.
+    const greetingInput = panel.getByLabel("Nota di saluto", { exact: true });
+    await greetingInput.fill("Benvenuto iniziale");
+    await panel.getByRole("button", { name: "Salva saluto", exact: true }).click();
+    await expect(panel.getByText("Saluto salvato (versione 1).", { exact: true })).toBeVisible();
+    await greetingInput.fill("Benvenuto aggiornato");
+    await panel.getByRole("button", { name: "Salva saluto", exact: true }).click();
+    await expect(panel.getByText("Saluto salvato (versione 2).", { exact: true })).toBeVisible();
+
+    const concurrent = await context.request.post(`${contact}/plugin-records`, {
+      data: {
+        op: "update",
+        recordKey: "greeting",
+        label: "Modifica concorrente",
+        value: "Modifica concorrente",
+        expectedVersion: 2,
+      },
+    });
+    expect(concurrent.status()).toBe(200);
+    await greetingInput.fill("Modifica obsoleta");
+    await panel.getByRole("button", { name: "Salva saluto", exact: true }).click();
+    await expect(
+      panel.getByText("Un'altra modifica ha salvato la versione 3. Ricarica e riprova.", {
+        exact: true,
+      }),
+    ).toBeVisible();
+
+    // A reload reads the installed format-2 cards again, including the static upload and saved version 3.
     await page.reload();
     await expect(tab).toBeVisible();
     await expect(panel.getByText("Ciao da Saluti!", { exact: true })).toBeVisible();
+    await expect(panel.getByLabel("Nota di saluto", { exact: true })).toHaveValue(
+      "Modifica concorrente",
+    );
+    await panel.getByLabel("Nota di saluto", { exact: true }).fill("Quarta versione");
+    await panel.getByRole("button", { name: "Salva saluto", exact: true }).click();
+    await expect(panel.getByText("Saluto salvato (versione 4).", { exact: true })).toBeVisible();
+    await panel.getByRole("button", { name: "Annulla ultima modifica", exact: true }).click();
+    await expect(
+      panel.getByText("Saluto ripristinato (versione 5).", { exact: true }),
+    ).toBeVisible();
+    await expect(panel.getByLabel("Nota di saluto", { exact: true })).toHaveValue(
+      "Modifica concorrente",
+    );
     const preview = page.getByRole("tab", { name: previewTitle, exact: true });
     await preview.tap();
     await expect(preview).toHaveAttribute("aria-selected", "true");
@@ -4190,6 +4256,10 @@ test("renders bilingual contact tabs with keyboard access and drops Saluti on ca
     await expectAt(manager, /pluginAnswer=disabled/);
     const afterDisable = await context.request.get(`${contact}/plugin-tabs`);
     expect(afterDisable.status()).toBe(200);
+    const recordsAfterDisable = await context.request.get(
+      `${contact}/plugin-records?plugin=${encodeURIComponent(saluti.id)}&resource=saluti.greeting`,
+    );
+    expect(recordsAfterDisable.status()).toBe(403);
     expect(
       isDeepStrictEqual(await afterDisable.json(), [
         { pluginId: extra.id, content: previewView.content },
@@ -4322,6 +4392,234 @@ test("renders bilingual contact tabs with keyboard access and drops Saluti on ca
   } finally {
     await context.close();
   }
+});
+
+test("submits interactive plugin forms and menu views with keyboard, error handling, bilingual labels and disable checks", async ({
+  browser,
+  baseURL,
+}) => {
+  test.setTimeout(120_000);
+  const pluginId = "com.example.bottega";
+  const viewContent = {
+    title: { en: "Shelf", it: "Scaffale" },
+    messages: {
+      en: {
+        note: "Shelf note",
+        priority: "Priority",
+        normal: "Normal",
+        high: "High",
+        save: "Save shelf",
+      },
+      it: {
+        note: "Nota scaffale",
+        priority: "Priorità",
+        normal: "Normale",
+        high: "Alta",
+        save: "Salva scaffale",
+      },
+    },
+    blocks: [
+      { component: "field", input: "text", name: "shelf_note", label: "note", required: true },
+      {
+        component: "field",
+        input: "choice",
+        name: "priority",
+        label: "priority",
+        options: [
+          { value: "normal", label: "normal" },
+          { value: "high", label: "high" },
+        ],
+        value: "normal",
+      },
+      {
+        component: "button",
+        label: "save",
+        variant: "primary",
+        submit: true,
+        action: "bottega.shelf.save@1",
+      },
+    ],
+  };
+  const card = {
+    format: 2,
+    id: pluginId,
+    version: "1.0.0",
+    publisher: "example",
+    engines: { weft: ">=0.1.0 <2.0.0" },
+    requiresCapabilities: {},
+    providesCapabilities: {},
+    data: { adds: { recordTypes: [], lineKinds: [] }, grants: [], export: false, search: [] },
+    actions: [
+      { id: "bottega.shelf.save", version: 1, risk: "internal_write", effects: ["records.write"] },
+    ],
+    ui: [
+      {
+        slot: "contact.detail.tab",
+        kind: "declarative",
+        view: "./views/tab.json",
+        content: viewContent,
+      },
+      {
+        slot: "app.menu",
+        kind: "declarative",
+        view: "./views/menu.json",
+        content: viewContent,
+      },
+    ],
+  };
+
+  const context = await ownerContext(browser, baseURL);
+  const manager = await context.newPage();
+  const page = await context.newPage();
+  const errors = pageErrors(page);
+  let bodyFailed = false;
+  let cleanupError: unknown;
+  try {
+    await manager.goto("/settings");
+    const plugins = manager.getByRole("region", { name: "Plugin", exact: true });
+    await plugins.locator('input[type="file"][name="manifest"]').setInputFiles({
+      name: "manifest.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(card)),
+    });
+    await plugins.getByRole("button", { name: "Installa plugin" }).click();
+    await expectAt(manager, /pluginAnswer=installed/);
+
+    // Open a contact and submit the interactive plugin tab via keyboard in Italian.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/contacts/new");
+    await page.getByLabel("Tipo").selectOption({ label: "Persona" });
+    await page.getByLabel("Nome", { exact: true }).fill("Contatto Scaffale");
+    await page.getByLabel("Sede").selectOption({ label: "Milano" });
+    await page.getByLabel("Provenienza").selectOption({ label: "Sito web" });
+    await page.getByRole("button", { name: "Aggiungi il contatto" }).click();
+    await expectAt(page, new RegExp(`${CONTACT_PAGE.source}\\?done=created$`));
+    const contactPath = new URL(page.url()).pathname;
+
+    const shelfTab = page.getByRole("tab", { name: "Scaffale", exact: true });
+    await expect(shelfTab).toBeVisible();
+    await shelfTab.click();
+    const panel = page.getByRole("tabpanel", { name: "Scaffale", exact: true });
+    const noteInput = panel.getByLabel("Nota scaffale");
+    const prioritySelect = panel.getByLabel("Priorità");
+    const submitButton = panel.getByRole("button", { name: "Salva scaffale", exact: true });
+
+    // Full keyboard navigation across controls and focus preservation across submit.
+    await noteInput.focus();
+    await noteInput.fill("Ripiano A");
+    await page.keyboard.press("Tab");
+    await expect(prioritySelect).toBeFocused();
+    await prioritySelect.selectOption("high");
+    await page.keyboard.press("Tab");
+    await expect(submitButton).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(panel.getByRole("status")).toHaveText("Salvato (simulazione).");
+    await expect(submitButton).toBeFocused();
+
+    // Server field validation links aria-invalid + aria-describedby and moves focus to the field.
+    await noteInput.fill("   ");
+    await submitButton.focus();
+    await page.keyboard.press("Enter");
+    const invalidAlert = panel.getByRole("alert");
+    await expect(invalidAlert).toHaveText("Controlla i valori inseriti e riprova.");
+    await expect(noteInput).toHaveAttribute("aria-invalid", "true");
+    const alertId = await invalidAlert.getAttribute("id");
+    expect(alertId).toBeTruthy();
+    await expect(noteInput).toHaveAttribute("aria-describedby", String(alertId));
+    await expect(noteInput).toBeFocused();
+
+    // Restore valid text; server error shows localized alert and preserves entered text.
+    await noteInput.fill("Ripiano A");
+    await page.route(`**/plugins/${pluginId}/actions`, (route) => route.fulfill({ status: 503 }), {
+      times: 1,
+    });
+    await submitButton.focus();
+    await page.keyboard.press("Enter");
+    await expect(panel.getByRole("alert")).toHaveText("Impossibile completare l'azione. Riprova.");
+    await expect(noteInput).toHaveValue("Ripiano A");
+    await expect(submitButton).toBeFocused();
+
+    // Open the plugin's app.menu entry from the sidebar and verify a11y + simulated save.
+    const menuLink = page
+      .locator(".shell__menu")
+      .getByRole("link", { name: "Scaffale", exact: true });
+    await expect(menuLink).toBeVisible();
+    await menuLink.click();
+    await expectAt(page, new RegExp(`/plugins/${pluginId.replaceAll(".", "\\.")}$`));
+    await expectAccessible(page, "interactive plugin menu page in Italian");
+    await page.getByLabel("Nota scaffale").fill("Voce menu");
+    await page.getByRole("button", { name: "Salva scaffale", exact: true }).click();
+    await expect(page.locator("main").getByRole("status")).toHaveText("Salvato (simulazione).");
+
+    // Disable the plugin while the page is open, then submit: refuses cleanly.
+    const pluginRow = plugins.locator("li").filter({ hasText: pluginId });
+    await pluginRow.getByRole("button", { name: "Disattiva", exact: true }).click();
+    await expectAt(manager, /pluginAnswer=disabled/);
+    await page.getByRole("button", { name: "Salva scaffale", exact: true }).click();
+    await expect(page.locator("main").getByRole("alert")).toHaveText(
+      "Questo plugin non è più attivo.",
+    );
+    await expect(page.getByLabel("Nota scaffale")).toBeDisabled();
+
+    // Navigating back to the contact drops the disabled plugin tab and menu entry.
+    await page.goto(contactPath);
+    await expect(page.getByRole("tab", { name: "Scaffale", exact: true })).toHaveCount(0);
+    await expect(
+      page.locator(".shell__menu").getByRole("link", { name: "Scaffale", exact: true }),
+    ).toHaveCount(0);
+
+    // Re-enable and verify English labels at phone width (390 px).
+    await pluginRow.getByRole("button", { name: "Attiva", exact: true }).click();
+    await expectAt(manager, /pluginAnswer=enabled/);
+    const language = manager.getByRole("region", { name: "Lingua", exact: true });
+    await language.getByLabel("Lingua dell'interfaccia").selectOption("en");
+    await language.getByRole("button", { name: "Salva", exact: true }).click();
+    await expect(manager.locator("html")).toHaveAttribute("lang", "en");
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`/plugins/${pluginId}`);
+    await expect(page.getByRole("heading", { name: "Shelf", exact: true })).toBeVisible();
+    await expectAccessible(page, "interactive plugin menu page in English at 390 px");
+    await page.getByLabel("Shelf note").fill("Phone entry");
+    await page.getByRole("button", { name: "Save shelf", exact: true }).click();
+    await expect(page.locator("main").getByRole("status")).toHaveText("Saved (simulated).");
+
+    const englishPlugins = manager.getByRole("region", { name: "Plugins", exact: true });
+    const englishRow = englishPlugins.locator("li").filter({ hasText: pluginId });
+    await englishRow.getByRole("button", { name: "Disable", exact: true }).click();
+    await expectAt(manager, /pluginAnswer=disabled/);
+    await page.getByRole("button", { name: "Save shelf", exact: true }).click();
+    await expect(page.locator("main").getByRole("alert")).toHaveText(
+      "This plugin is no longer enabled.",
+    );
+    expectNoPageErrors(errors);
+  } catch (error) {
+    bodyFailed = true;
+    throw error;
+  } finally {
+    // Restore Italian locale and remove the test plugin so later tests start clean.
+    // Surface cleanup failures when the test body itself succeeded.
+    try {
+      await manager.goto("/settings");
+      const langSelect = manager.locator('select[name="locale"]');
+      if ((await langSelect.count()) > 0 && (await langSelect.inputValue()) !== "it") {
+        await langSelect.selectOption("it");
+        await langSelect.locator("xpath=ancestor::form").locator('button[type="submit"]').click();
+        await expect(manager.locator("html")).toHaveAttribute("lang", "it");
+      }
+      const row = manager.locator("li").filter({ hasText: pluginId });
+      const remove = row.getByRole("button", { name: /Rimuovi|Remove/ });
+      if ((await remove.count()) > 0) {
+        await remove.click();
+        await expectAt(manager, /pluginAnswer=uninstalled/);
+      }
+    } catch (error) {
+      cleanupError = error;
+    } finally {
+      await context.close();
+    }
+  }
+  if (!bodyFailed && cleanupError !== undefined) throw cleanupError;
 });
 
 test("shows the tax demo, the unverified mark and keyboard access at 390 px", async ({

@@ -713,8 +713,8 @@ export const exclusions = [
   ),
   exclude(
     "Manage plugins and their bindings in Settings. Plugin writes and individual record requests are outside this catalogue.",
-    "plugin.bound plugin.data.created plugin.disabled plugin.enabled plugin.installed plugin.integrity_mismatch plugin.purged plugin.restored plugin.suspended plugin.uninstalled",
-    "installRegimeAction submitPluginAction tryVendite vendite/action",
+    "plugin.bound plugin.data.created plugin.disabled plugin.enabled plugin.installed plugin.integrity_mismatch plugin.purged plugin.record.created plugin.record.reverted plugin.record.updated plugin.restored plugin.suspended plugin.uninstalled",
+    "contacts/[id]/plugin-records installRegimeAction plugins/[pluginId]/actions submitPluginAction tryVendite vendite/action",
   ),
   exclude(
     "Use the contact form for duplicate checks on unsaved details. Configure statuses, fields and indexes in Weft.",

@@ -1983,6 +1983,42 @@ const CORE = createActionRegistry([
       throw new Error("use the plugin runner entry point");
     },
   },
+  {
+    id: "core.plugin.record.created",
+    version: 1,
+    target: "contact",
+    allow: { system: [], grant: { resource: "contact", operation: "update", fields: ["notes"] } },
+    content: { keepDays: 365 },
+    undo: { kind: "none", reason: "Plugin record creation is managed by its installation." },
+    async run() {
+      throw new Error("use the plugin context record write entry point");
+    },
+  },
+  {
+    id: "core.plugin.record.updated",
+    version: 1,
+    target: "contact",
+    allow: { system: [], grant: { resource: "contact", operation: "update", fields: ["notes"] } },
+    content: { keepDays: 365 },
+    undo: { kind: "inverse", action: "core.plugin.record.reverted@1" },
+    async run() {
+      throw new Error("use the plugin context record write entry point");
+    },
+  },
+  {
+    id: "core.plugin.record.reverted",
+    version: 1,
+    target: "contact",
+    allow: { system: [], grant: { resource: "contact", operation: "update", fields: ["notes"] } },
+    content: { keepDays: 365 },
+    undo: {
+      kind: "none",
+      reason: "Reverting a plugin record is audited as its own versioned update.",
+    },
+    async run() {
+      throw new Error("use the plugin context record undo entry point");
+    },
+  },
   ...APPEARANCE_ACTIONS,
   ...CATALOG_ACTIONS,
   ...DEAL_ACTIONS,

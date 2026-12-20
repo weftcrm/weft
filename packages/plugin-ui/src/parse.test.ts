@@ -288,4 +288,58 @@ describe("parseBlock", () => {
     const wrong: Block<Key> = { ...typed, label: missing };
     expect(parseBlock(typed).ok && parseBlock(wrong).ok).toBe(true);
   });
+
+  it("associates typed plugin actions with buttons and refuses HTML or core actions", () => {
+    type Key = "shelf.save" | "shelf.ping";
+    type Action = "bottega.shelf.save@1" | "bottega.shelf.ping@2";
+    const saveButton: Block<Key, Action> = {
+      component: "button",
+      label: "shelf.save",
+      variant: "primary",
+      submit: true,
+      action: "bottega.shelf.save@1",
+    };
+    const pingButton: Block<Key, Action> = {
+      component: "button",
+      label: "shelf.ping",
+      action: "bottega.shelf.ping@2",
+    };
+    // @ts-expect-error "bottega.shelf.other@1" is not an Action.
+    const wrongAction: Block<Key, Action> = { ...saveButton, action: "bottega.shelf.other@1" };
+    expect(parseBlock(saveButton)).toEqual({ ok: true, block: saveButton });
+    expect(parseBlock(pingButton)).toEqual({ ok: true, block: pingButton });
+    expect(parseBlock(wrongAction).ok).toBe(true);
+
+    for (const badAction of [
+      "",
+      "bottega.shelf.save",
+      "bottega.shelf.save@0",
+      "core.contact.read@1",
+      "<script>alert(1)</script>",
+      "javascript:alert(1)",
+      42,
+    ]) {
+      expect(errorsOf({ ...button, action: badAction })).toEqual([
+        'block.action: must be a plugin action reference such as "plugin.record.save@1"',
+      ]);
+    }
+
+    for (const htmlComponent of ["html", "script", "iframe"]) {
+      expect(errorsOf({ component: htmlComponent, label: "shelf.save" })).toEqual([
+        "block.component: must be one of button, list, field",
+      ]);
+    }
+    expect(
+      errorsOf({
+        ...saveButton,
+        html: "<b>save</b>",
+        dangerouslySetInnerHTML: { __html: "<img src=x>" },
+        onSubmit: "alert(1)",
+      }),
+    ).toEqual([
+      "block.html: unknown property",
+      "block.dangerouslySetInnerHTML: unknown property",
+      "block.onSubmit: unknown property",
+    ]);
+  });
 });

@@ -248,6 +248,17 @@ stable error code without record data.
 - A person-bound invocation accepts `records.read` for the supplied
   `core.contact` record. Its current session, row and field grants still
   apply.
+- A person-bound `core.plugin.records@1` invocation accepts paged
+  `records.list` (up to 50 rows and 48 KiB JSON per page with a keyset
+  `cursor`), `records.read`, `records.write` (`create` and `update` with
+  required `expectedVersion` and optional UUID `idempotencyKey`), and
+  manifest-declared `actions.call` for `core.plugin.record.reverted@1`
+  (undo by server-stored `factId`). PostgreSQL enforces a 500 ms statement
+  timeout, the active context, 16-call budget, contact site/role grants
+  (writes currently require contact `update` on `notes`), optimistic
+  version, contact-scoped key uniqueness, and plugin manifest grants on
+  every call, recording user-attributed audit facts. Merged contacts keep
+  their plugin records on the absorbed contact row.
 - An event invocation has `input.operation` set to
   `core.contact.created@1`, with `input.fact` and `input.fields.contact_id`.
   The token expires within 30 seconds. Only the addressed installation
@@ -336,14 +347,31 @@ for an accepted slot stays valid and displays no tab. A declaration with
 inline declaration, remove it and restore it from the updated card.
 
 - Use the core `button`, `list` and `field` blocks from `@weft/plugin-ui`.
-  Buttons and fields are disabled in slots. List rows accept literal `title`
-  and optional `detail` text. Every label, hint, option label and empty-state
+  Buttons without an `action` stay disabled. A button with `action` names a
+  declared non-core plugin action (`id@version`) in `manifest.actions`. When
+  a view in `contact.detail.tab` or `app.menu` includes at least one button
+  with `action`, the core renders an interactive form using its own controls
+  and stylesheet; fields have unique names within the view and buttons with
+  `submit: true` send the declared field values to
+  `POST /plugins/<pluginId>/actions`. Enabled plugins with an inline
+  `app.menu` view (other than `com.weft.vendite`) appear in the sidebar menu
+  and open at `/plugins/<pluginId>`. List rows accept literal `title` and
+  optional `detail` text. Every label, hint, option label and empty-state
   key needs a message in both `en` and `it`.
 - Each view has 1–8 blocks with up to 8 rows or options per block, a fixed
   shape with no child blocks, and up to 64 messages per language. Text is
   limited to 256 Unicode code points per value. The manifest's 64 KiB and
   eight-container limits still apply. The slot shows up to eight plugins,
   ordered by plugin ID.
+- Submitting a plugin form checks same-origin headers, the full session,
+  two-site contact visibility (for `contact.detail.tab`), the live enabled
+  plugin declaration in PostgreSQL, official package integrity, the declared
+  action reference and field values. If the plugin is disabled between
+  opening the view and submitting, the endpoint answers `409` with
+  `plugin_disabled` and the form shows a localised alert. Until SDK runner
+  execution integrates in a later stage, validated submissions return a
+  simulated `accepted` response. The MCP tool catalogue does not expose
+  plugin form submissions.
 - Weft escapes plugin text. URLs and markup appear as text. Properties that
   supply HTML, links, scripts, styles or handlers are refused. Text must
   contain a letter, number, punctuation mark or symbol. The validator

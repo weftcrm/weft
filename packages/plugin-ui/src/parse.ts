@@ -5,8 +5,10 @@ import {
   type ButtonBlock,
   type ChoiceOption,
   type FieldBlock,
+  isPluginActionRef,
   type ListBlock,
   type ListItem,
+  type PluginActionRef,
 } from "./blocks.ts";
 
 /**
@@ -54,19 +56,35 @@ function readBlock(input: unknown, path: string, errors: string[]): Block | unde
 }
 
 function readButton(props: Props, path: string, errors: string[]): ButtonBlock {
-  allowOnly(props, ["component", "label", "variant", "submit"], path, errors);
+  allowOnly(props, ["component", "label", "variant", "submit", "action"], path, errors);
   const label = readKey(props, "label", path, errors);
   const variant = own(props, "variant");
   if (variant !== undefined && variant !== "primary" && variant !== "secondary") {
     errors.push(`${path}.variant: must be "primary" or "secondary"`);
   }
   const submit = readOptional(props, "submit", "boolean", path, errors);
+  const action = readOptionalAction(props, path, errors);
   return {
     component: "button",
     label,
     ...(variant === "primary" || variant === "secondary" ? { variant } : {}),
     ...(submit !== undefined ? { submit } : {}),
+    ...(action !== undefined ? { action } : {}),
   };
+}
+
+function readOptionalAction(
+  props: Props,
+  path: string,
+  errors: string[],
+): PluginActionRef | undefined {
+  const value = own(props, "action");
+  if (value === undefined) return undefined;
+  if (!isPluginActionRef(value)) {
+    errors.push(`${path}.action: must be a plugin action reference such as "plugin.record.save@1"`);
+    return undefined;
+  }
+  return value;
 }
 
 function readList(props: Props, path: string, errors: string[]): ListBlock {

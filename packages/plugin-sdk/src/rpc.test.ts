@@ -151,8 +151,13 @@ describe("bounded RPC", () => {
       client.writeRecord("core.contact", "create", { name: "Example" }),
     ).resolves.toEqual({});
     await expect(
-      client.writeRecord("core.contact", "update", { name: "Example" }, "contact-1"),
+      client.writeRecord("core.contact", "update", { name: "Example" }, "contact-1", {
+        expectedVersion: 1,
+      }),
     ).resolves.toEqual({});
+    await expect(
+      client.writeRecord("core.contact", "update", { name: "Example" }, "contact-1"),
+    ).rejects.toMatchObject({ code: "protocol" });
     await expect(
       client.writeRecord("core.contact", "create", { name: "Example" }, "contact-1"),
     ).rejects.toMatchObject({ code: "protocol" });
@@ -314,7 +319,9 @@ describe("harness grant checks", () => {
       client.readRecord("core.contact", "contact-1", ["name", "address"]),
     ).resolves.toEqual({ done: true });
     await expect(
-      client.writeRecord("core.contact", "update", { name: "Example" }, "contact-1"),
+      client.writeRecord("core.contact", "update", { name: "Example" }, "contact-1", {
+        expectedVersion: 1,
+      }),
     ).resolves.toEqual({ done: true });
     await expect(client.callAction("core.contact.read@1", {})).resolves.toEqual({ done: true });
     for (const call of [
@@ -322,7 +329,10 @@ describe("harness grant checks", () => {
       () => client.readRecord("core.contact", "contact-1", ["address.city"]),
       () => client.readRecord("core.user", "user-1", ["name"]),
       () => client.writeRecord("core.contact", "create", { name: "Example" }),
-      () => client.writeRecord("core.contact", "update", { address: "Example" }, "contact-1"),
+      () =>
+        client.writeRecord("core.contact", "update", { address: "Example" }, "contact-1", {
+          expectedVersion: 1,
+        }),
       () => client.callAction("core.contact.read@2", {}),
       () => client.callAction("core.contact.deleted@1", {}),
     ])
@@ -480,5 +490,158 @@ it("limits an assistant harness to the action-bound read list", async () => {
     await expect(
       client.writeRecord("core.contact", "create", { name: "Example" }),
     ).rejects.toMatchObject({ code: "grant" });
+  });
+});
+
+describe("paged reads, versioned writes, and call budget", () => {
+  const shelfManifest = {
+    format: 2,
+    id: "com.example.bottega",
+    version: "1.0.0",
+    publisher: "example",
+    engines: { weft: ">=0.1.0 <1.0.0" },
+    providesCapabilities: {},
+    requiresCapabilities: {},
+    data: {
+      adds: { recordTypes: ["bottega.shelf"] },
+      grants: [
+        {
+          resource: "bottega.shelf",
+          op: "read",
+          fields: ["record_key", "label", "value", "version"],
+        },
+        {
+          resource: "bottega.shelf",
+          op: "create",
+          fields: ["record_key", "label", "value"],
+        },
+        {
+          resource: "bottega.shelf",
+          op: "update",
+          fields: ["label", "value"],
+        },
+      ],
+      export: false,
+      search: ["bottega.shelf"],
+    },
+    actions: [],
+  };
+
+  it("enforces field grants, page limits, expectedVersion, and call budgets", async () => {
+    const harness = createTestHarness({
+      manifest: shelfManifest,
+      maxCalls: 3,
+      handle: (req) => ({ method: req.method, params: req.params }),
+    });
+    expect(harness.remainingCalls).toBe(3);
+
+    await harness.run(async (client) => {
+      expect(client.remainingCalls).toBe(3);
+
+      // Invalid bounds are rejected client-side without consuming budget.
+      await expect(
+        client.listRecords({ resource: "bottega.shelf", fields: ["*"], limit: 10 }),
+      ).rejects.toMatchObject({ code: "fields" });
+      await expect(
+        client.listRecords({ resource: "bottega.shelf", fields: ["label"], limit: 51 }),
+      ).rejects.toMatchObject({ code: "limit" });
+      await expect(
+        client.writeRecord("bottega.shelf", "update", { label: "Top" }, "shelf-1", {
+          expectedVersion: 0,
+        }),
+      ).rejects.toMatchObject({ code: "version" });
+      await expect(
+        client.listRecords({ resource: "bottega.shelf", fields: ["label"], cursor: "Bad.Cursor" }),
+      ).rejects.toMatchObject({ code: "protocol" });
+      await expect(client.readRecord("bottega.shelf", "Bad.Key", ["label"])).rejects.toMatchObject({
+        code: "protocol",
+      });
+      await expect(
+        client.writeRecord("bottega.shelf", "create", { label: "Missing key", value: "v" }),
+      ).rejects.toMatchObject({ code: "fields" });
+      await expect(
+        client.writeRecord("bottega.shelf", "create", {
+          record_key: "shelf-1",
+          label: "Too big",
+          value: "x".repeat(16 * 1024),
+        }),
+      ).rejects.toMatchObject({ code: "size" });
+      await expect(
+        client.writeRecord("bottega.shelf", "update", { label: "Top" }, "shelf-1", {
+          expectedVersion: 1,
+          idempotencyKey: "not-a-uuid",
+        }),
+      ).rejects.toMatchObject({ code: "idempotency" });
+      expect(client.remainingCalls).toBe(3);
+
+      // Call 1: paged list with cursor and limit.
+      await expect(
+        client.listRecords({
+          resource: "bottega.shelf",
+          fields: ["record_key", "label", "version"],
+          limit: 10,
+          cursor: "shelf-0",
+        }),
+      ).resolves.toEqual({
+        method: "records.list",
+        params: {
+          resource: "bottega.shelf",
+          fields: ["record_key", "label", "version"],
+          limit: 10,
+          cursor: "shelf-0",
+        },
+      });
+      expect(client.remainingCalls).toBe(2);
+
+      // Call 2: versioned update with expectedVersion and idempotencyKey.
+      await expect(
+        client.writeRecord("bottega.shelf", "update", { label: "Updated shelf" }, "shelf-1", {
+          expectedVersion: 2,
+          idempotencyKey: "11111111-1111-4111-8111-111111111111",
+        }),
+      ).resolves.toEqual({
+        method: "records.write",
+        params: {
+          resource: "bottega.shelf",
+          op: "update",
+          recordId: "shelf-1",
+          fields: { label: "Updated shelf" },
+          expectedVersion: 2,
+          idempotencyKey: "11111111-1111-4111-8111-111111111111",
+        },
+      });
+      expect(client.remainingCalls).toBe(1);
+
+      // Call 3: undeclared field is refused by manifest grant check (still consumes budget).
+      await expect(
+        client.listRecords({ resource: "bottega.shelf", fields: ["secret"] }),
+      ).rejects.toMatchObject({ code: "grant" });
+      expect(client.remainingCalls).toBe(0);
+      expect(harness.remainingCalls).toBe(0);
+
+      // Call 4: client budget exhausted before transport is called.
+      await expect(
+        client.listRecords({ resource: "bottega.shelf", fields: ["label"] }),
+      ).rejects.toMatchObject({ code: "budget" });
+    });
+
+    // Harness also rejects raw transport calls once its budget is spent.
+    await expect(
+      harness.transport.send({
+        id: "over-budget",
+        token: harness.token,
+        method: "records.list",
+        params: { resource: "bottega.shelf", fields: ["label"] },
+      }),
+    ).resolves.toMatchObject({ ok: false, error: { code: "budget" } });
+    expect(harness.calls).toHaveLength(3);
+
+    expect(() => createPluginClient(harness.transport, harness.token, { maxCalls: 0 })).toThrow(
+      PluginRpcError,
+    );
+    expect(() => createPluginClient(harness.transport, harness.token, { maxCalls: 17 })).toThrow(
+      PluginRpcError,
+    );
+    expect(() => createTestHarness({ maxCalls: 0 })).toThrow(PluginRpcError);
   });
 });

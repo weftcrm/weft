@@ -830,13 +830,6 @@ try {
     const plugin = {
       ...saluti,
       id: "com.example.barrier-test",
-      data: {
-        ...saluti.data,
-        grants: [
-          ...saluti.data.grants,
-          { resource: "saluti.greeting", op: "create", fields: ["record_key", "label", "value"] },
-        ],
-      },
     };
     await checking("runner_admission", async () => {
       if (
