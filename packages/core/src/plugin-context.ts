@@ -117,7 +117,7 @@ async function asPluginViewer<T>(
       return value;
     });
   } catch (error) {
-    if ((error as { code?: string } | null)?.code === "57014") {
+    if (timeoutMs !== undefined && (error as { code?: string } | null)?.code === "57014") {
       throw new PluginStatementTimeoutError();
     }
     if (
