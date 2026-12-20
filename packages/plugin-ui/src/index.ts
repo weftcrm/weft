@@ -11,8 +11,11 @@ export {
   type ChoiceField,
   type ChoiceOption,
   type FieldBlock,
+  isPluginActionRef,
   type ListBlock,
   type ListItem,
+  PLUGIN_ACTION_REF_PATTERN,
+  type PluginActionRef,
   type TextField,
 } from "./blocks.ts";
 export { type ParseResult, parseBlock } from "./parse.ts";

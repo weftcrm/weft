@@ -17,6 +17,7 @@ import type { ReactNode } from "react";
 import { requestLocale } from "../i18n/request";
 import { translator } from "../i18n/translate";
 import { MODE_SCRIPT, rootAttributes } from "../lib/appearance";
+import { pluginMenuShell } from "../lib/plugins-menu";
 import { recordCatalogVisible } from "../lib/records-nav";
 import { venditeShell } from "../lib/vendite";
 import { RootAppearance } from "../ui/root-appearance";
@@ -32,13 +33,15 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function RootLayout({ children }: { children: ReactNode }) {
   const locale = await requestLocale();
   // The bell of the person's notifications (S24), or none.
-  const [bell, read, appearance, extra, records] = await Promise.all([
+  const [bell, read, appearance, venditeExtra, pluginExtra, records] = await Promise.all([
     readBell(),
     readAppearanceState(),
     readRequestAppearance(),
     venditeShell(),
+    pluginMenuShell(locale),
     recordCatalogVisible(),
   ]);
+  const extra = [...venditeExtra, ...pluginExtra];
   // The person's mode and the company theme (S24b) are on the root before the
   // first paint: the server writes them, and MODE_SCRIPT resolves "system" in
   // the head. The script may change data-mode before React hydrates.

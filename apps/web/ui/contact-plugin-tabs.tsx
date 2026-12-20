@@ -5,9 +5,9 @@ import type { ContactSlot } from "@weft/core";
 import type { ViewContent } from "@weft/plugin-ui";
 import { usePathname, useSearchParams } from "next/navigation";
 import { type KeyboardEvent, useId, useLayoutEffect, useRef, useState } from "react";
+import { PluginViewBlocks } from "../app/plugins/action-form";
 import type { Locale } from "../i18n/locale";
 import { translator } from "../i18n/translate";
-import { Blocks } from "./blocks";
 import { Slot } from "./slot";
 
 type PluginTab = {
@@ -19,11 +19,15 @@ type SlotRead = "idle" | "loading" | "unavailable" | readonly PluginTab[];
 type SlotState = { read: SlotRead; updates: number };
 
 function ContactTabs({
+  contactId,
+  slot,
   views,
   locale,
   selectedId,
   select,
 }: {
+  contactId: string;
+  slot: ContactSlot;
   views: readonly PluginTab[];
   locale: Locale;
   selectedId: string | undefined;
@@ -103,10 +107,12 @@ function ContactTabs({
           <p className="slot__empty">{t("contacts.slot.attribution", { plugin: pluginId })}</p>
           {selected === index ? (
             <div className="slot__blocks">
-              <Blocks
-                blocks={content.blocks}
-                t={(key) => content.messages[locale][key] ?? ""}
-                passive
+              <PluginViewBlocks
+                pluginId={pluginId}
+                slot={slot}
+                contactId={contactId}
+                content={content}
+                locale={locale}
               />
               {saluti && "status" in saluti ? (
                 <p>{t("contacts.slot.salutiTryAgain")}</p>
@@ -230,7 +236,14 @@ export function ContactPluginTabs({
         {typeof read === "string" ? null : read.length === 0 ? (
           <p className="slot__empty">{t("contacts.slot.empty")}</p>
         ) : (
-          <ContactTabs views={read} locale={locale} selectedId={selectedId} select={select} />
+          <ContactTabs
+            contactId={contactId}
+            slot={slot}
+            views={read}
+            locale={locale}
+            selectedId={selectedId}
+            select={select}
+          />
         )}
       </div>
     </Slot>

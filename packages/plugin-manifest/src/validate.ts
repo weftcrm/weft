@@ -184,12 +184,15 @@ function checkViewContent(view: ManifestView, path: string): ManifestIssue | und
   const content = view.content;
   if (content === undefined) return undefined;
   if (view.lineKind !== undefined) return { code: "value", path: `${path}.lineKind` };
+  const fieldNames = new Set<string>();
   for (const [index, block] of content.blocks.entries()) {
     const blockPath = `${path}.content.blocks[${index}]`;
     if (!parseBlock(block).ok) return { code: "value", path: blockPath };
     const keys = [block.label];
     if (block.component === "list") keys.push(block.empty);
     if (block.component === "field") {
+      if (fieldNames.has(block.name)) return { code: "duplicate", path: `${blockPath}.name` };
+      fieldNames.add(block.name);
       if (block.hint !== undefined) keys.push(block.hint);
       if (block.input === "choice") keys.push(...block.options.map((option) => option.label));
     }
@@ -216,11 +219,28 @@ export function checkManifestView(
 
 function checkLinks(manifest: PluginManifest): ManifestIssue | undefined {
   const lineKinds = new Set(manifest.data.adds.lineKinds.map((entry) => entry.key));
+  const declaredActions = new Set(
+    manifest.actions.map((action) => `${action.id}@${action.version}`),
+  );
   for (const [index, view] of manifest.ui.entries()) {
     const issue = checkViewContent(view, `manifest.ui[${index}]`);
     if (issue !== undefined) return issue;
     if (view.lineKind && !lineKinds.has(view.lineKind)) {
       return { code: "reference", path: `manifest.ui[${index}].lineKind` };
+    }
+    if (view.content) {
+      for (const [blockIndex, block] of view.content.blocks.entries()) {
+        if (
+          block.component === "button" &&
+          block.action !== undefined &&
+          !declaredActions.has(block.action)
+        ) {
+          return {
+            code: "reference",
+            path: `manifest.ui[${index}].content.blocks[${blockIndex}].action`,
+          };
+        }
+      }
     }
   }
 

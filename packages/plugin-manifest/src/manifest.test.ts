@@ -688,3 +688,82 @@ it("keeps all effects alongside each action's declared risk", () => {
     'Azione "test.remove@1". Rischio dichiarato: cancellazione. Può mandare messaggi ai clienti. Azione "test.reprice@1". Rischio dichiarato: modifica dei prezzi. Può mandare messaggi ai clienti. Può cancellare record. Può cambiare i prezzi.',
   );
 });
+
+it("links view button actions to declared plugin actions and rejects duplicate field names", () => {
+  const interactiveView = (action: string, extraFields: object[] = []) => ({
+    slot: "contact.detail.tab",
+    kind: "declarative",
+    view: "./views/form.json",
+    content: {
+      title: { en: "Shelf", it: "Scaffale" },
+      messages: {
+        en: { note: "Note", save: "Save" },
+        it: { note: "Nota", save: "Salva" },
+      },
+      blocks: [
+        { component: "field", input: "text", name: "note", label: "note", required: true },
+        ...extraFields,
+        { component: "button", label: "save", variant: "primary", submit: true, action },
+      ],
+    },
+  });
+
+  const accepted = checkManifest(
+    card({
+      actions: [
+        {
+          id: "bottega.shelf.save",
+          version: 1,
+          risk: "internal_write",
+          effects: ["records.write"],
+        },
+      ],
+      ui: [interactiveView("bottega.shelf.save@1")],
+    }),
+  );
+  expect(accepted.ok).toBe(true);
+
+  const missingAction = checkManifest(
+    card({
+      actions: [
+        {
+          id: "bottega.shelf.save",
+          version: 1,
+          risk: "internal_write",
+          effects: ["records.write"],
+        },
+      ],
+      ui: [interactiveView("bottega.shelf.save@2")],
+    }),
+  );
+  expect(missingAction.ok).toBe(false);
+  if (!missingAction.ok) {
+    expect(missingAction.issues).toEqual([
+      { code: "reference", path: "manifest.ui[0].content.blocks[1].action" },
+    ]);
+  }
+
+  const duplicateField = checkManifest(
+    card({
+      actions: [
+        {
+          id: "bottega.shelf.save",
+          version: 1,
+          risk: "internal_write",
+          effects: ["records.write"],
+        },
+      ],
+      ui: [
+        interactiveView("bottega.shelf.save@1", [
+          { component: "field", input: "text", name: "note", label: "note" },
+        ]),
+      ],
+    }),
+  );
+  expect(duplicateField.ok).toBe(false);
+  if (!duplicateField.ok) {
+    expect(duplicateField.issues).toEqual([
+      { code: "duplicate", path: "manifest.ui[0].content.blocks[1].name" },
+    ]);
+  }
+});

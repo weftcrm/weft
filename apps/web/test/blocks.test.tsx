@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // How the core draws each plugin-ui building block.
-import type { Block } from "@weft/plugin-ui";
+import type { Block, PluginActionRef } from "@weft/plugin-ui";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { type MessageKey, translator } from "../i18n/translate";
-import { Blocks, BlockView } from "../ui/blocks";
+import { Blocks, BlockView, hasInteractiveAction, InteractiveBlocks } from "../ui/blocks";
 
 const t = translator("it");
 const draw = (block: Block<MessageKey>) => renderToStaticMarkup(<BlockView block={block} t={t} />);
@@ -133,5 +133,67 @@ describe("building blocks drawn by the core", () => {
   it("refuses a block it does not know", () => {
     const unknown = { component: "iframe", label: "nav.contacts" } as unknown as Block<MessageKey>;
     expect(() => draw(unknown)).toThrow('unknown building block: {"component":"iframe"');
+  });
+
+  it("renders interactive forms with typed actions, disables inert buttons and escapes HTML", () => {
+    const saveAction: PluginActionRef = "bottega.shelf.save@1";
+    const staticBlocks: readonly Block<MessageKey>[] = [
+      { component: "button", label: "settings.language.save" },
+    ];
+    expect(hasInteractiveAction(staticBlocks)).toBe(false);
+
+    const interactiveBlocks: readonly Block<MessageKey>[] = [
+      {
+        component: "field",
+        input: "text",
+        name: "note",
+        label: "settings.language.label",
+        required: true,
+        value: "<script>alert(1)</script>",
+      },
+      {
+        component: "button",
+        label: "settings.language.save",
+        variant: "primary",
+        submit: true,
+        action: saveAction,
+      },
+      {
+        component: "button",
+        label: "nav.contacts",
+      },
+    ];
+    expect(hasInteractiveAction(interactiveBlocks)).toBe(true);
+
+    const html = renderToStaticMarkup(
+      <InteractiveBlocks blocks={interactiveBlocks} t={t} onAction={() => undefined} />,
+    );
+    expect(html).toContain("<form");
+    expect(html).toContain(`data-plugin-action="${saveAction}"`);
+    expect(html).toContain('type="submit"');
+    expect(html).toContain('value="&lt;script&gt;alert(1)&lt;/script&gt;"');
+    expect(html).not.toContain("<script>");
+    // The button without an action stays disabled.
+    expect(html).toContain('<button type="button" disabled="" class="button button--secondary">');
+
+    // Pending submissions keep focusable controls enabled via aria-disabled/readOnly,
+    // and field-level validation links aria-invalid and aria-describedby.
+    const pendingInvalidHtml = renderToStaticMarkup(
+      <InteractiveBlocks
+        blocks={interactiveBlocks}
+        t={t}
+        pending
+        invalidField="note"
+        errorId="plugin-err-1"
+        onAction={() => undefined}
+      />,
+    );
+    expect(pendingInvalidHtml).toContain('aria-invalid="true"');
+    expect(pendingInvalidHtml).toContain('aria-describedby="plugin-err-1"');
+    expect(pendingInvalidHtml).toContain('readOnly=""');
+    expect(pendingInvalidHtml).toContain('aria-disabled="true"');
+    expect(pendingInvalidHtml).toContain('aria-busy="true"');
+    // The active submit button stays focusable (no native disabled attribute).
+    expect(pendingInvalidHtml).not.toMatch(/type="submit"[^>]*disabled=""/);
   });
 });
