@@ -387,6 +387,10 @@ The sealed flow in [`owner.browser.test.ts`](../apps/web/test/browser/owner.brow
 
 The S60 scenario in [`owner.browser.test.ts`](../apps/web/test/browser/owner.browser.test.ts) imports a contact, then opens its History tab in Italian at 1440×900 and 390×844, expecting the imported entry with its badge, the import source, the original author and year, no undo button and no horizontal overflow. Still in Italian, it adds a note and expects it as a separate, non-imported entry. A fresh English context then checks the English action, badge, source, author and year once.
 
+## Plugin records
+
+[`plugin-records-runner.test.ts`](../packages/core/test/plugin-records-runner.test.ts) runs paged list, read, versioned write, version conflict, manifest-gated revert and timeouts through `runPluginRecords`. In [`rpc.test.ts`](../packages/plugin-sdk/src/rpc.test.ts), the harness enforces field grants, page limits, `expectedVersion` and call budgets. [`plugins.db.test.ts`](../packages/core/test/db/plugins.db.test.ts) runs on PostgreSQL 19 and 18. It covers paged reads and byte caps, concurrent writes, server-side undo, timeouts, the 16-call budget, two-site and tenant isolation, and role revocation. [`migrations.db.test.ts`](../packages/core/test/db/migrations.db.test.ts) lists `0069_plugin_actions`. [`owner.browser.test.ts`](../apps/web/test/browser/owner.browser.test.ts) drives the Saluti greeting editor: create, update, a stale-version conflict, persistence after reload, undo, and a 403 on the records route after Saluti is disabled.
+
 ## Not covered here
 
 ChatGPT, Grok and Claude are not part of this file's automated commands. Claude is not verified. Device results belong in [push-acceptance.md](./push-acceptance.md) and stay blank until a phone is tested.
