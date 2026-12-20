@@ -10,13 +10,16 @@ import { randomUUID } from "node:crypto";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
+  ActionFailedError,
   ASSISTANT_ROLE,
   addContactNote,
   BUSINESS_ROLE,
+  CONTACT_IMPORT_CONFLICT_REF,
   closeImportSession,
   createOwner,
   createPerson,
   createSite,
+  hashImportToken,
   ImportInputError,
   ImportSessionError,
   ImportVersionError,
@@ -26,6 +29,7 @@ import {
   JOBS_ROLE,
   listImportReceipts,
   openImportSession,
+  performAction,
   RUNTIME_ROLE,
   readContact,
   readImportReceipt,
@@ -363,30 +367,60 @@ describe("controlled historical import on PostgreSQL (S60)", () => {
       );
       expect(factCountAfterRun2.rows[0]?.count).toBe(factCountAfterRun1.rows[0]?.count);
 
-      // Rollback after a succeeded insert: c-103 commits, c-bad fails and rolls back
-      // cleanly with neither contact nor receipt left behind.
-      await expect(
-        importContactBatch(business, COMPANY, owner, session, [
-          {
-            sourceTable: "contacts",
-            sourceKey: "c-103",
-            kind: "person",
-            name: "Sara Monti",
-            siteId: milanoSiteId,
-            assigneeId: owner.id,
-            createdById: giulia.id,
-          },
-          {
-            sourceTable: "contacts",
-            sourceKey: "c-bad",
-            kind: "person",
-            name: "Broken Site",
-            siteId: randomUUID(),
-            assigneeId: owner.id,
-            createdById: owner.id,
-          },
-        ]),
-      ).rejects.toBeInstanceOf(ImportInputError);
+      // True mid-transaction rollback after a succeeded contact + channel insert:
+      // c-103 commits; c-bad inserts into weft.contacts and weft.contact_channels,
+      // then fails when writing weft.import_records; the whole record rolls back
+      // cleanly leaving zero orphan contact, channel, or receipt.
+      const existingC103Target = randomUUID();
+      await admin.query(`
+        create or replace function weft.test_fail_receipt_once() returns trigger
+          language plpgsql as $$
+          begin
+            if new.source_key = 'c-bad' then
+              raise exception 'simulated_receipt_failure' using errcode = 'P0001';
+            end if;
+            return new;
+          end $$;
+        create trigger test_fail_receipt_trigger
+          before insert on weft.import_records
+          for each row execute function weft.test_fail_receipt_once();
+      `);
+      try {
+        await expect(
+          importContactBatch(business, COMPANY, owner, session, [
+            {
+              sourceTable: "contacts",
+              sourceKey: "c-103",
+              targetId: existingC103Target,
+              kind: "person",
+              name: "Sara Monti",
+              siteId: milanoSiteId,
+              assigneeId: owner.id,
+              createdById: giulia.id,
+            },
+            {
+              sourceTable: "contacts",
+              sourceKey: "c-bad",
+              kind: "person",
+              name: "Mid Tx Fail",
+              siteId: milanoSiteId,
+              assigneeId: owner.id,
+              createdById: owner.id,
+              email: "mid.tx.fail@example.test",
+            },
+          ]),
+        ).rejects.toSatisfy(
+          (err: unknown) =>
+            err instanceof ActionFailedError &&
+            (err.cause as { message?: string } | undefined)?.message ===
+              "simulated_receipt_failure",
+        );
+      } finally {
+        await admin.query(`
+          drop trigger if exists test_fail_receipt_trigger on weft.import_records;
+          drop function if exists weft.test_fail_receipt_once();
+        `);
+      }
 
       expect(
         await readImportReceipt(business, COMPANY, owner, session, "contacts", "c-103"),
@@ -395,10 +429,51 @@ describe("controlled historical import on PostgreSQL (S60)", () => {
         await readImportReceipt(business, COMPANY, owner, session, "contacts", "c-bad"),
       ).toBeNull();
       const badContact = await admin.query<{ count: string }>(
-        "select count(*)::text as count from weft.contacts where company_id = $1 and name = 'Broken Site'",
+        "select count(*)::text as count from weft.contacts where company_id = $1 and name = 'Mid Tx Fail'",
         [COMPANY],
       );
       expect(Number(badContact.rows[0]?.count)).toBe(0);
+      const badChannel = await admin.query<{ count: string }>(
+        "select count(*)::text as count from weft.contact_channels where company_id = $1 and value = 'mid.tx.fail@example.test'",
+        [COMPANY],
+      );
+      expect(Number(badChannel.rows[0]?.count)).toBe(0);
+
+      // Concurrent duplicate replay on c-103 leaves zero failed core.contact.imported facts.
+      const failedBeforeRace = await admin.query<{ count: string }>(
+        `select count(*)::text as count from weft.audit_facts
+          where company_id = $1 and action_id = 'core.contact.imported' and outcome = 'failed'`,
+        [COMPANY],
+      );
+      const raceResults = await Promise.all([
+        importContact(business, COMPANY, owner, session, {
+          sourceTable: "contacts",
+          sourceKey: "c-103",
+          targetId: existingC103Target,
+          kind: "person",
+          name: "Sara Monti",
+          siteId: milanoSiteId,
+          assigneeId: owner.id,
+          createdById: giulia.id,
+        }),
+        importContact(business, COMPANY, owner, session, {
+          sourceTable: "contacts",
+          sourceKey: "c-103",
+          targetId: existingC103Target,
+          kind: "person",
+          name: "Sara Monti",
+          siteId: milanoSiteId,
+          assigneeId: owner.id,
+          createdById: giulia.id,
+        }),
+      ]);
+      expect(raceResults.every((r) => r.outcome === "skipped")).toBe(true);
+      const failedAfterRace = await admin.query<{ count: string }>(
+        `select count(*)::text as count from weft.audit_facts
+          where company_id = $1 and action_id = 'core.contact.imported' and outcome = 'failed'`,
+        [COMPANY],
+      );
+      expect(failedAfterRace.rows[0]?.count).toBe(failedBeforeRace.rows[0]?.count);
 
       // Resume point reports the last committed receipt (c-103).
       const resume = await readImportResumePoint(business, COMPANY, owner, session, "contacts");
@@ -502,7 +577,57 @@ describe("controlled historical import on PostgreSQL (S60)", () => {
       // NOT core.contact.imported as succeeded.
       await addContactNote(business, COMPANY, owner, initial.targetId, "Follow-up call completed");
 
-      const conflicted = await importContact(business, COMPANY, owner, session, {
+      // Cross-process / two-pool race on the FIRST conflict (bypassing the
+      // in-process JS queue): two separate business pools call
+      // core.contact.import_conflict@1 concurrently. Database advisory lock +
+      // P0006 ensure exactly ONE succeeded conflict fact is recorded.
+      const secondPool = database.pool(BUSINESS_ROLE);
+      const conflictInput = {
+        sessionId: session.sessionId,
+        tokenHash: hashImportToken(session.token),
+        sourceTable: "contacts",
+        sourceKey: "c-201",
+        batchKey: session.batchKey,
+      };
+      const [firstRace, secondRace] = await Promise.allSettled([
+        performAction(business, {
+          companyId: COMPANY,
+          actor: owner,
+          via: "cli",
+          action: CONTACT_IMPORT_CONFLICT_REF,
+          target: { kind: "contact", id: initial.targetId },
+          input: conflictInput,
+        }),
+        performAction(secondPool, {
+          companyId: COMPANY,
+          actor: owner,
+          via: "cli",
+          action: CONTACT_IMPORT_CONFLICT_REF,
+          target: { kind: "contact", id: initial.targetId },
+          input: conflictInput,
+        }),
+      ]);
+      const fulfilled = [firstRace, secondRace].filter((r) => r.status === "fulfilled");
+      const rejected = [firstRace, secondRace].filter((r) => r.status === "rejected");
+      expect(fulfilled.length).toBe(1);
+      expect(rejected.length).toBe(1);
+      const rejectedReason = (rejected[0] as PromiseRejectedResult).reason;
+      expect(rejectedReason).toBeInstanceOf(ActionFailedError);
+      expect(
+        ((rejectedReason as ActionFailedError).cause as { code?: string } | undefined)?.code,
+      ).toBe("P0006");
+
+      const succeededConflicts = await admin.query<{ count: string }>(
+        `select count(*)::text as count from weft.audit_facts
+          where company_id = $1 and target_id = $2
+            and action_id = 'core.contact.import_conflict'
+            and outcome = 'succeeded'`,
+        [COMPANY, initial.targetId],
+      );
+      expect(Number(succeededConflicts.rows[0]?.count)).toBe(1);
+
+      // Subsequent importContact calls also return "conflict" without adding facts.
+      const repeated = await importContact(business, COMPANY, owner, session, {
         sourceTable: "contacts",
         sourceKey: "c-201",
         transformVersion: 2,
@@ -512,7 +637,15 @@ describe("controlled historical import on PostgreSQL (S60)", () => {
         assigneeId: owner.id,
         createdById: giulia.id,
       });
-      expect(conflicted.outcome).toBe("conflict");
+      expect(repeated.outcome).toBe("conflict");
+      const afterRepeated = await admin.query<{ count: string }>(
+        `select count(*)::text as count from weft.audit_facts
+          where company_id = $1 and target_id = $2
+            and action_id = 'core.contact.import_conflict'
+            and outcome = 'succeeded'`,
+        [COMPANY, initial.targetId],
+      );
+      expect(Number(afterRepeated.rows[0]?.count)).toBe(1);
 
       const afterConflict = await readContact(business, COMPANY, owner, initial.targetId);
       expect(afterConflict?.name).toBe("Luca Neri Updated");

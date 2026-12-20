@@ -304,6 +304,7 @@ describe("action registry", () => {
       "core.contact_status.changed@1",
       "core.contact_status.created@1",
       "core.contact_status.moved@1",
+      "core.credential.imported@1",
       "core.deal.created@1",
       "core.deal.moved@1",
       "core.deal_stage.changed@1",

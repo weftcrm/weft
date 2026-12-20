@@ -150,6 +150,7 @@ export {
   CONTACT_UNMERGED_REF,
   CORE_ACTIONS,
   type CountedCheck,
+  CREDENTIAL_IMPORTED_REF,
   DISK_CAP_AUTHORISED_REF,
   type DiskCapInput,
   IMPORT_SESSION_CLOSED_REF,
@@ -635,6 +636,25 @@ export {
   securityReason,
   undoHistory,
 } from "./history.ts";
+export {
+  BCRYPT_COST_BOUNDS,
+  createOwnerWithImportedPasswordHash,
+  IMPORTED_PASSWORD_ALGORITHMS,
+  type ImportCredentialActionInput,
+  type ImportCredentialRecord,
+  type ImportCredentialResult,
+  ImportedCredentialError,
+  type ImportedPasswordAlgorithm,
+  importUserPasswordHash,
+  isImportedPasswordHash,
+  isNativeScryptHash,
+  type ParsedImportedPasswordHash,
+  type PasswordUpgradeOutcome,
+  parseImportedPasswordHash,
+  type UpgradeImportedPasswordInput,
+  upgradeImportedPassword,
+  verifyImportedPasswordHash,
+} from "./import/credentials.ts";
 export {
   fingerprintImportRecord,
   IMPORT_OUTCOMES,

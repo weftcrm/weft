@@ -75,6 +75,8 @@ import {
   type EnrolmentResult,
   enrolTwoFactor,
   isCompanyOwner,
+  isImportedPasswordHash,
+  isNativeScryptHash,
   LOCKED_SQLSTATE,
   type LockedAccount,
   type LockoutSettings,
@@ -92,12 +94,15 @@ import {
   type TwoFactorState,
   twoFactorKeys,
   unlockAccount,
+  upgradeImportedPassword,
   useRecoveryCode,
+  verifyImportedPasswordHash,
   verifyTotpCode,
 } from "@weft/core";
 import { BASE_ERROR_CODES, type BetterAuthPlugin, betterAuth } from "better-auth";
 import { APIError, createAuthEndpoint, createAuthMiddleware, isAPIError } from "better-auth/api";
 import { setSessionCookie } from "better-auth/cookies";
+import { hashPassword, verifyPassword } from "better-auth/crypto";
 import { nextCookies } from "better-auth/next-js";
 import { parseCookies } from "better-call";
 import { PostgresDialect } from "kysely";
@@ -291,6 +296,13 @@ const WRONG_PASSWORD = BASE_ERROR_CODES.INVALID_EMAIL_OR_PASSWORD.code;
 const MAX_EMAIL_LENGTH = 320;
 
 /**
+ * Constant minimum duration (ms) for refused password sign-ins so an imported
+ * bcrypt hash (cost 04..12) cannot be distinguished from an unknown address or
+ * a native scrypt account by response timing (S64).
+ */
+export const SIGN_IN_FAILURE_FLOOR_MS = 300;
+
+/**
  * What the hook before each sign-in call read, by the call's own context
  * object: Better Auth makes one for every endpoint call and hands the same
  * object to the hooks before and after the call and to the database hooks
@@ -302,7 +314,12 @@ const MAX_EMAIL_LENGTH = 320;
  */
 const signInCalls = new WeakMap<
   object,
-  { email: string | undefined; holder: CredentialHolder | undefined }
+  {
+    email: string | undefined;
+    password: string | undefined;
+    holder: CredentialHolder | undefined;
+    startedAt: number;
+  }
 >();
 
 /** The answer of a wrong address or password, which a locked account gets too. */
@@ -414,6 +431,18 @@ export function createAuth(
       autoSignIn: false,
       minPasswordLength: PASSWORD_LENGTH.min,
       maxPasswordLength: PASSWORD_LENGTH.max,
+      password: {
+        hash: hashPassword,
+        verify: async ({ hash, password }) => {
+          if (isImportedPasswordHash(hash)) {
+            return verifyImportedPasswordHash(password, hash);
+          }
+          if (!isNativeScryptHash(hash)) {
+            return false;
+          }
+          return verifyPassword({ hash, password });
+        },
+      },
     },
     user: {
       modelName: "users",
@@ -498,11 +527,33 @@ export function createAuth(
           // A session opens only inside a sign-in that read the version of the
           // same person first; anything else opens none.
           async before(session, call) {
-            const holder = call === null ? undefined : signInCalls.get(call.context)?.holder;
+            const callState = call === null ? undefined : signInCalls.get(call.context);
+            const holder = callState?.holder;
             if (holder === undefined || holder.userId !== session.userId) return false;
             // A locked account (S09), as the hook before the call read it: the
             // answer of a wrong password, with no further query.
             if (holder.locked) throw wrongPassword();
+            // S64: Atomically upgrade a recognized imported bcrypt hash to
+            // native Better Auth scrypt on first valid sign-in. Concurrent
+            // sign-ins serialize under FOR UPDATE; a racing password reset
+            // bumps credential_version so upgrade returns "stale" and reset
+            // prevails.
+            if (
+              holder.hasImportedPassword &&
+              typeof holder.importedHashSha256 === "string" &&
+              typeof callState?.password === "string"
+            ) {
+              const newHash = await hashPassword(callState.password);
+              const outcome = await upgradeImportedPassword(pool, {
+                userId: holder.userId,
+                expectedVersion: holder.credentialVersion,
+                expectedHashSha256: holder.importedHashSha256,
+                newHash,
+              });
+              if (outcome !== "upgraded" && outcome !== "already_upgraded") {
+                throw wrongPassword();
+              }
+            }
             return { data: { credentialVersion: holder.credentialVersion } };
           },
         },
@@ -532,12 +583,17 @@ export function createAuth(
         if (path === "/sign-in/email") {
           // The credential version and the lock, before the password is checked
           // (S08, S09): one query for every address.
-          const typed: unknown = (ctx.body as { email?: unknown } | undefined)?.email;
+          const startedAt = performance.now();
+          const body = ctx.body as { email?: unknown; password?: unknown } | undefined;
+          const typed: unknown = body?.email;
           const email =
             typeof typed === "string" && typed.length <= MAX_EMAIL_LENGTH ? typed : undefined;
+          const password = typeof body?.password === "string" ? body.password : undefined;
           signInCalls.set(ctx.context, {
             email,
+            password,
             holder: email === undefined ? undefined : await credentialVersionOf(pool, email),
+            startedAt,
           });
         }
       }),
@@ -552,12 +608,20 @@ export function createAuth(
       after: createAuthMiddleware(async (ctx) => {
         if (ctx.path !== "/sign-in/email") return;
         const read = signInCalls.get(ctx.context);
+        if (read !== undefined) read.password = undefined;
         const returned: unknown = ctx.context.returned;
         if (read?.email === undefined || !isAPIError(returned)) return;
         if ((returned.body as { code?: unknown } | undefined)?.code !== WRONG_PASSWORD) return;
         // A deactivated person's refusal counts for nobody (S11): never locked or mailed.
         const holder = read.holder?.deactivated === true ? undefined : read.holder;
         await recordSignInFailure(pool, companyOf(), read.email, holder);
+        // Pad refused sign-ins to a constant floor so imported bcrypt hashes
+        // (cost 04..12) cannot be distinguished from unknown addresses or
+        // native scrypt accounts by response timing (S64).
+        const remaining = SIGN_IN_FAILURE_FLOOR_MS - (performance.now() - read.startedAt);
+        if (remaining > 0) {
+          await new Promise((resolve) => setTimeout(resolve, Math.ceil(remaining)));
+        }
       }),
     },
     plugins: [

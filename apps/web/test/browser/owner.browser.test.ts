@@ -65,27 +65,35 @@ import {
 import {
   BUSINESS_ROLE,
   closeImportSession,
+  createPerson,
   createPool,
   deliverPendingEffects,
   INDEXER_ROLE,
   importContact,
+  importUserPasswordHash,
   isCompanySetUp,
+  isNativeScryptHash,
   issueInstallCode,
   JOBS_ROLE,
   loadPrintFonts,
   mailSetup,
   openImportSession,
   type PersonActor,
+  passwordResetJobs,
   readPrintedText,
+  readRoles,
   recordInstallation,
+  resetLinkKey,
   runOnce,
+  setPersonRoles,
+  setPersonSites,
   totpCode,
   totpStep,
   withCompany,
 } from "@weft/core";
 import { createOAuthBackchannel } from "@weft/core/assistants";
 import { targetBarrierStatus } from "@weft/core/plugin-barrier";
-import { mailText, startSmtpStub } from "@weft/core/testing";
+import { hashBcryptForTest, mailText, startSmtpStub } from "@weft/core/testing";
 import saluti from "@weft/plugin-saluti/manifest.json" with { type: "json" };
 import { PRESETS, themeVariables } from "@weft/theme";
 import { accessibilityFindings, expectAccessible, expectVisibleFocus } from "./a11y";
@@ -2759,6 +2767,214 @@ test.describe("contacts in a real browser", () => {
       }
       expectNoPageErrors(errors);
     } finally {
+      await marco.close();
+    }
+  });
+
+  test("S64: imported bcrypt credential signs in, enrols TOTP, locks out, and resets password", async ({
+    browser,
+    baseURL,
+  }) => {
+    test.setTimeout(120_000);
+    const runtimeUrl = process.env.WEFT_DATABASE_URL;
+    const businessUrl = process.env.WEFT_BUSINESS_DATABASE_URL;
+    const company = process.env.WEFT_COMPANY_ID;
+    const authSecret = process.env.WEFT_AUTH_SECRET;
+    if (!runtimeUrl || !businessUrl || !company || !authSecret) {
+      throw new Error(
+        "WEFT_DATABASE_URL, WEFT_BUSINESS_DATABASE_URL, WEFT_COMPANY_ID and WEFT_AUTH_SECRET must be set",
+      );
+    }
+
+    const legacyEmail = "elena.s64@example.test";
+    const legacyPassword = `LegacyS64-${randomBytes(8).toString("hex")}`;
+    const resetNewPassword = `ResetS64-${randomBytes(8).toString("hex")}`;
+
+    const marco = await ownerContext(browser, baseURL);
+    const elenaContext = await browser.newContext({
+      ...(baseURL !== undefined ? { baseURL } : {}),
+      locale: "it-IT",
+    });
+    const stub = await startSmtpStub();
+    try {
+      const ownerPage = await marco.newPage();
+      const ownerErrors = pageErrors(ownerPage);
+      await ownerPage.goto("/contacts/new");
+      const siteId = await ownerPage
+        .locator('select[name="site"] option', { hasText: "Milano" })
+        .first()
+        .getAttribute("value");
+      if (!siteId) throw new Error("missing Milano fixture site for S64");
+      const rawCookie = await sessionToken(ownerPage);
+      const token = rawCookie ? decodeURIComponent(rawCookie).split(".")[0] : undefined;
+      if (!token) throw new Error("missing Marco session token for S64");
+
+      const runtimePool = createPool(runtimeUrl);
+      const businessPool = createPool(businessUrl, { role: BUSINESS_ROLE });
+      const jobsUrlObj = new URL(runtimeUrl);
+      jobsUrlObj.username = JOBS_ROLE;
+      jobsUrlObj.password = "";
+      const jobsPool = createPool(jobsUrlObj.href, { role: JOBS_ROLE });
+
+      let elenaId = "";
+      try {
+        const marcoRes = await runtimePool.query<{ id: string }>(
+          "select id from weft_auth.users where email = $1 limit 1",
+          [EMAIL],
+        );
+        const marcoId = marcoRes.rows[0]?.id;
+        if (!marcoId) throw new Error("missing Marco fixture user for S64");
+        const actor: PersonActor = {
+          kind: "user",
+          id: marcoId,
+          credential: { kind: "web", session: token },
+        };
+        const roles = await readRoles(businessPool, company, actor);
+        const siteManagerRole = roles.find((r) => r.readyKey === "site_manager");
+        if (!siteManagerRole) throw new Error("missing site_manager role for S64");
+
+        elenaId = await createPerson(
+          businessPool,
+          company,
+          actor,
+          { name: "Elena S64", email: legacyEmail },
+          async () => "placeholder-pending-import",
+        );
+        await setPersonRoles(businessPool, company, actor, elenaId, [siteManagerRole.id]);
+        await setPersonSites(businessPool, company, actor, elenaId, [siteId]);
+
+        const bcryptHash = await hashBcryptForTest(legacyPassword);
+        const session = await openImportSession(businessPool, company, actor, {
+          source: "legacy_browser_s64",
+          adapterKind: "credentials",
+          batchKey: "batch-browser-s64",
+        });
+        try {
+          const imported = await importUserPasswordHash(businessPool, company, actor, session, {
+            sourceTable: "users",
+            sourceKey: "s64-elena",
+            userId: elenaId,
+            passwordHash: bcryptHash,
+          });
+          expect(imported.outcome).toBe("applied");
+        } finally {
+          await closeImportSession(businessPool, company, actor, session, "completed");
+        }
+
+        // 1. Sign in with the imported bcrypt password -> upgrades atomically to scrypt & lands on TOTP enrolment.
+        const page = await elenaContext.newPage();
+        const errors = pageErrors(page);
+        const masked = nothingMasked();
+        await maskSecrets(page, masked);
+
+        await signInAs(page, legacyEmail, legacyPassword);
+        await expectAt(page, /\/two-factor$/);
+        await expect(page.getByRole("heading", { level: 2, name: /Aggiungi Weft/ })).toBeVisible();
+        expect(masked.keys.length, "keys masked").toBe(1);
+        expect(await secretsInBrowser(page, masked), "secrets in browser").toBe(0);
+
+        const upgradedRow = await runtimePool.query<{ password: string }>(
+          "select password from weft_auth.accounts where user_id = $1 and provider_id = 'credential'",
+          [elenaId],
+        );
+        expect(isNativeScryptHash(upgradedRow.rows[0]?.password)).toBe(true);
+
+        // 2. Enrol TOTP code and reach the home page.
+        const totpSecret = secretOfKey(masked.keys[0] ?? "");
+        let step = totpStep(Date.now());
+        await typeQuietly(page.getByLabel("Codice dell'app"), totpCode(totpSecret, step));
+        await page.getByRole("button", { name: "Attiva l'accesso in due passaggi" }).click();
+        await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+          "I tuoi codici di riserva",
+        );
+        expect(masked.codes.length, "recovery codes masked").toBe(10);
+        await page.getByRole("link", { name: "Li ho conservati: continua su Weft" }).click();
+        await expectAt(page, /\/$/);
+
+        // 3. Lockout: 5 wrong passwords lock Elena; even the right password is refused until Marco unlocks her.
+        await elenaContext.clearCookies();
+        for (let i = 0; i < 5; i++) {
+          await signInAs(page, legacyEmail, `wrong-password-${i}`);
+          await expectAt(page, /\/sign-in\?error=credentials$/);
+        }
+        await signInAs(page, legacyEmail, legacyPassword);
+        await expectAt(page, /\/sign-in\?error=credentials$/);
+
+        // Marco unlocks Elena from Settings.
+        await ownerPage.goto("/settings");
+        const unlockRow = ownerPage.locator("li").filter({ hasText: legacyEmail });
+        await unlockRow.getByRole("button", { name: "Sblocca" }).click();
+        await expectAt(ownerPage, /\/settings\?lockout=unlocked(#lockout)?$/);
+
+        // 4. Password reset via /forgot-password -> worker + local SMTP stub -> /reset-password -> sign in + TOTP.
+        await page.goto("/forgot-password");
+        await page.getByLabel("Email").fill(legacyEmail);
+        await page.getByRole("button", { name: "Manda il link" }).click();
+        await expect(page.getByRole("status")).toContainText("il link sta arrivando");
+
+        const worker = mailSetup(
+          {
+            host: stub.host,
+            port: stub.port,
+            user: stub.user,
+            password: stub.password,
+            from: "noreply@example.test",
+            allowList: [legacyEmail],
+            security: "local",
+          },
+          authSecret,
+        );
+        for (;;) {
+          const pass = await runOnce(jobsPool, company, {
+            handlers: worker.handlers,
+            owner: "browser-s64-worker",
+          });
+          if (pass.claimed === null) break;
+        }
+        await deliverPendingEffects(jobsPool, company, worker.deliver);
+        const resetBody = stub.received
+          .map((m) => mailText(m))
+          .find((text) => text.includes("#token=wpr_"));
+        const linkMatch = /https?:\/\/[^\s]+#token=wpr_[A-Za-z0-9_-]{43}/.exec(resetBody ?? "");
+        expect(linkMatch !== null).toBe(true);
+        const resetUrl = linkMatch?.[0] as string;
+
+        await page.evaluate((url) => {
+          window.location.href = url;
+        }, resetUrl);
+        await page.waitForFunction(
+          () => window.location.pathname === "/reset-password" && window.location.hash === "",
+        );
+        await typeQuietly(page.getByLabel("Nuova password", { exact: true }), resetNewPassword);
+        await typeQuietly(page.getByLabel("Ripeti la nuova password"), resetNewPassword);
+        await page.getByRole("button", { name: "Cambia la password" }).click();
+        await expectAt(page, /\/sign-in\?reset=done$/);
+
+        // Old password is refused; new password + TOTP succeeds.
+        await signInAs(page, legacyEmail, legacyPassword);
+        await expectAt(page, /\/sign-in\?error=credentials$/);
+
+        await signInAs(page, legacyEmail, resetNewPassword);
+        await expectAt(page, /\/two-factor$/);
+        step += 1;
+        while (totpStep(Date.now()) + 1 < step) await page.waitForTimeout(1_000);
+        await typeQuietly(page.getByLabel("Codice dell'app"), totpCode(totpSecret, step));
+        await page.getByRole("button", { name: "Continua" }).click();
+        await expectAt(page, /\/$/);
+
+        expectNoPageErrors(errors);
+        expectNoPageErrors(ownerErrors);
+      } finally {
+        await jobsPool.end();
+        await businessPool.end();
+        await runtimePool.end();
+      }
+    } finally {
+      await stub.stop();
+      for (const p of elenaContext.pages()) {
+        await p.unrouteAll({ behavior: "ignoreErrors" });
+      }
+      await elenaContext.close();
       await marco.close();
     }
   });

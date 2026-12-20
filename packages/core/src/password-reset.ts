@@ -184,6 +184,16 @@ export interface CredentialHolder {
    * counted for nobody: a deactivated person is not locked, nor mailed.
    */
   readonly deactivated: boolean;
+  /**
+   * Whether the person currently holds a pre-existing imported password hash
+   * awaiting atomic upgrade to native scrypt on first valid sign-in (S64).
+   */
+  readonly hasImportedPassword?: boolean;
+  /**
+   * SHA-256 hex digest of the pending imported password hash, when present,
+   * used to pin the exact verified hash during atomic upgrade (S64).
+   */
+  readonly importedHashSha256?: string | null;
 }
 
 /**
@@ -204,12 +214,21 @@ export async function credentialVersionOf(
     credential_version: number;
     locked: boolean;
     deactivated: boolean;
+    imported_hash_sha256: string | null;
   }>(
     `select u.id, u.credential_version,
             exists (select from weft_auth.account_locks l
                      where l.user_id = u.id
                        and l.locked_until > pg_catalog.clock_timestamp()) as locked,
-            u.deactivated_at is not null as deactivated
+            u.deactivated_at is not null as deactivated,
+            (select pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(a.password, 'UTF8')), 'hex')
+               from weft_auth.accounts a
+               join weft_auth.imported_credentials ic on ic.user_id = a.user_id
+              where a.user_id = u.id
+                and a.provider_id = 'credential'
+                and a.password is not null
+                and ic.upgraded_at is null
+              limit 1) as imported_hash_sha256
        from weft_auth.users u
       where u.email = $1
         and exists (select from weft_auth.accounts a
@@ -224,6 +243,8 @@ export async function credentialVersionOf(
         credentialVersion: row.credential_version,
         locked: row.locked === true || row.deactivated === true,
         deactivated: row.deactivated === true,
+        hasImportedPassword: row.imported_hash_sha256 !== null,
+        importedHashSha256: row.imported_hash_sha256,
       });
 }
 

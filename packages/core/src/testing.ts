@@ -9,6 +9,7 @@
 // each role is DATABASE_URL with that user, no password and the new database, so
 // the server must trust local connections for those roles, as the CI server does.
 import { randomBytes } from "node:crypto";
+import bcrypt from "bcryptjs";
 import pg from "pg";
 import { migrate } from "./migrate.ts";
 import { loadShippedMigrations } from "./migration-files.ts";
@@ -200,3 +201,8 @@ export async function openPasswordSession(
 export type WebActor = import("./actions.ts").PersonActor & {
   credential: { kind: "web"; session: string };
 };
+
+/** Generates a synthetic bcrypt hash for S64 credential import tests (low cost by default). */
+export function hashBcryptForTest(password: string, cost = 4): Promise<string> {
+  return bcrypt.hash(password, cost);
+}
