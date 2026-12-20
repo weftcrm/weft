@@ -63,6 +63,14 @@ If Settings says the card is from another release, remove the plugin and
 restore it from the current Weft release within 30 days. For Saluti, select
 **Restore Saluti**. This keeps the plugin's data and installs the current card.
 
+Each time Weft reloads extensions, it rechecks the full installed format-2
+manifest. If a stored card is invalid or oversized, Weft does not load its
+declarations (such as contact tabs or menu entries) and does not rewrite the
+stored card. Settings keeps the installation visible in the list and shows a
+localized invalid-manifest warning with the reason. Valid cards keep working
+without reinstallation; a slot still selects up to eight visible candidates
+before full validation.
+
 ## Change a Sales provider
 
 Open **Settings**, then **Plugins**. Before disabling or removing a provider, check the warning on its row. It lists every enabled plugin that will stop with it. Weft cancels their queued jobs. After a manual shutdown, any plugin manager can enable those plugins again once all their requirements are available. If an isolation report stops Sales automatically, automatic recovery also enables the plugins that outage suspended, provided they still meet their requirements. Previously disabled plugins stay off. Manually disabling a suspended plugin cancels its pending recovery. Manually enabling Sales or restoring it after removal clears pending recovery for its dependants. Enable each one you still need. Recovery appears in the audit and leaves cancelled jobs cancelled.
