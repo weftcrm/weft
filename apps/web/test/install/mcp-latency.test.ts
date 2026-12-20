@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { checkLatencyReports, summarizeLatency } from "./mcp-latency.ts";
 
 const pair = (baseline: number, loaded: number) => ({ baseline, loaded });
@@ -44,22 +44,68 @@ it("fails closed on missing or invalid p95 measurements", () => {
     expect(() => summarizeLatency(measurements)).toThrow();
 });
 
-function report(signIn: number, contacts: number) {
-  return JSON.stringify({ "/sign-in": signIn, "/contacts": contacts });
+function report(signIn: number, contacts: number, reference = 25, candidate = 31) {
+  function series(over: number) {
+    return Array.from({ length: 9 }, (_, i) => pair(80, 80 + (i < over ? candidate : reference)));
+  }
+  return JSON.stringify({
+    base: { "/sign-in": series(0), "/contacts": series(0) },
+    head: { "/sign-in": series(signIn), "/contacts": series(contacts) },
+  });
 }
 
-it("pools the 27 pairs per page and fails at 14 even with only one warning", () => {
-  // Both pages have 13 pairs over budget, including two hosts with five or more.
+it("warns about capacity on both revisions without failing an identical build", () => {
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  try {
+    checkLatencyReports(Array(3).fill(report(0, 0)));
+    for (const revision of ["base", "head"])
+      expect(log).toHaveBeenCalledWith(
+        `::warning::/contacts ${revision} capacity budget exceeded in 27 of 27 pairs`,
+      );
+  } finally {
+    log.mockRestore();
+  }
+});
+
+it("requires both limits on the added cost, including at a zero reference", () => {
+  for (const [base, head] of [
+    [25, 30],
+    [10, 14],
+    [-10, 4],
+  ] as const)
+    expect(() => checkLatencyReports(Array(3).fill(report(9, 9, base, head)))).not.toThrow();
+  for (const base of [0, 10])
+    expect(() => checkLatencyReports(Array(3).fill(report(9, 0, base, base + 5)))).toThrow(
+      "/sign-in",
+    );
+});
+
+it("matches round and runner before pooling 27 comparisons, failing at 14", () => {
   expect(() => checkLatencyReports([report(8, 0), report(5, 6), report(0, 7)])).not.toThrow();
   expect(() => checkLatencyReports([report(9, 0), report(4, 0), report(1, 0)])).toThrow("/sign-in");
   expect(() => checkLatencyReports([report(0, 5), report(0, 5), report(0, 4)])).toThrow(
     "/contacts",
   );
+  const mixed = JSON.parse(report(0, 0));
+  mixed.base["/contacts"] = Array.from({ length: 9 }, (_, i) => pair(50, 50 + 10 * i));
+  mixed.head["/contacts"] = Array.from({ length: 9 }, (_, i) => pair(80, 80 + 10 * ((i + 3) % 9)));
+  expect(() => checkLatencyReports(Array(3).fill(JSON.stringify(mixed)))).toThrow("/contacts");
 });
 
 it("never substitutes a passing measurement for an incomplete install", () => {
   const valid = [report(0, 0), report(0, 0)];
   expect(() => checkLatencyReports(valid)).toThrow();
-  for (const invalid of ["", "{}", '{"/contacts":0}', report(-1, 0), report(1.5, 0), report(0, 10)])
-    expect(() => checkLatencyReports([...valid, invalid])).toThrow();
+  for (const revision of ["base", "head"]) {
+    for (const invalid of [
+      undefined,
+      0,
+      [],
+      Array(8).fill(pair(1, 2)),
+      Array(9).fill(pair(0, 2)),
+    ]) {
+      const bad = JSON.parse(report(0, 0));
+      bad[revision]["/contacts"] = invalid;
+      expect(() => checkLatencyReports([...valid, JSON.stringify(bad)])).toThrow();
+    }
+  }
 });
