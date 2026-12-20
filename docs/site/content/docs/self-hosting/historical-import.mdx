@@ -15,7 +15,7 @@ Weft provides a controlled administrative import layer in `@weft/core` for movin
 - An owner can revoke an open session without holding the token via `revokeImportSession` (`core.import.session_revoked@1`).
 - Generic writes targeting authentication tables (`weft_auth.*`) are refused by both TypeScript validation and database constraints.
 - Assignees and historical authors are verified against `weft.user_roles` and `weft.user_sites` of the same `company_id`.
-- The `weft_runtime`, `weft_jobs`, and `weft_assistant` roles hold zero privileges on import functions. External assistants (MCP) have no access to import or migration operations.
+- The `weft_runtime`, `weft_jobs`, `weft_indexer`, and `weft_assistant` roles hold zero privileges on import functions: migration `0068_import_session` revokes every import function from `PUBLIC` and grants execute only to `weft_business`. External assistants (MCP) have no access to import or migration operations.
 
 ## Idempotent replay, channel replacement, and atomic resume
 

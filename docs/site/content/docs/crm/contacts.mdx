@@ -216,6 +216,8 @@ On the contact, open **Manage task** to mark it complete, change its title or du
 
 Open the **History** tab on a contact to see its recorded changes. An entry shows the action, its outcome, the actor's visible name and the time in the company time zone. **Older entries** opens the next page. In Settings, each status has its own **Record history** link.
 
+A contact brought in by a [controlled historical import](/docs/self-hosting/historical-import) shows **Contact imported** with an **Imported** badge. When the import found the contact edited after an earlier import, the entry reads **Import conflict (reconciliation required)** with a **Conflict** badge, and nothing is overwritten. The actor reads **Historical import**, followed by the import source in brackets when one is recorded. When the source provided them, the entry also shows the original author and the original date. Imported entries offer no **Undo**.
+
 To try undo, open a contact with a phone number. Choose **Edit** in **Details**, change the number and save. In **History**, find **Phone number changed** and choose **Undo**. The previous number returns. The new history entry can reverse that undo. An undo requires current read and write access and matching saved contents. Changes that no longer match receive the same refusal as a missing change. Restoring those contents can make the original undo available again.
 
 After undoing a merge, changing either contact's current status prevents reapplying that merge from history. Restoring the status makes that undo available again if the other saved contents still match.
