@@ -14,21 +14,42 @@
  * Data shown as is (a contact's name in a list) is plain text, not a key.
  */
 
+/**
+ * A versioned plugin action reference (`<id>@<version>`), such as
+ * `bottega.shelf.save@1`. Core-reserved `core.*` names are excluded so a
+ * declarative view invokes only actions declared by its own plugin.
+ */
+export type PluginActionRef = `${string}@${number}`;
+
+const ACTION_VERSION =
+  "(?:[1-9][0-9]{0,8}|1[0-9]{9}|20[0-9]{8}|21[0-3][0-9]{7}|214[0-6][0-9]{6}|2147[0-3][0-9]{5}|21474[0-7][0-9]{4}|214748[0-2][0-9]{3}|2147483[0-5][0-9]{2}|21474836[0-3][0-9]|214748364[0-7])";
+
+/** Pattern shared by `parseBlock` and `VIEW_CONTENT_SCHEMA` for button actions. */
+export const PLUGIN_ACTION_REF_PATTERN = `^(?!core\\.)(?=.{1,120}@)[a-z][a-z0-9_]*(?:\\.[a-z][a-z0-9_]*)+@${ACTION_VERSION}(?![\\s\\S])`;
+
+const PLUGIN_ACTION_REF = new RegExp(PLUGIN_ACTION_REF_PATTERN);
+
+export function isPluginActionRef(value: unknown): value is PluginActionRef {
+  return typeof value === "string" && value.length <= 131 && PLUGIN_ACTION_REF.test(value);
+}
+
 /** The components a view may use. Anything else is refused. */
 export const BLOCK_COMPONENTS = ["button", "list", "field"] as const;
 
 export type BlockComponent = (typeof BLOCK_COMPONENTS)[number];
 
 /**
- * A button. On its own it does nothing; with `submit` it sends the form it
- * sits in.
+ * A button. Without `action` it stays passive; with `action` it invokes a
+ * declared plugin action, and with `submit` it sends the form's fields with it.
  */
-export interface ButtonBlock<K extends string = string> {
+export interface ButtonBlock<K extends string = string, A extends string = PluginActionRef> {
   readonly component: "button";
   readonly label: K;
   /** "primary" for the main action of a view; "secondary" (the default) otherwise. */
   readonly variant?: "primary" | "secondary";
   readonly submit?: boolean;
+  /** Declared plugin action (`id@version`) invoked when activated or submitted. */
+  readonly action?: A;
 }
 
 /** One row of a list. `title` and `detail` are data, shown as they are. */
@@ -83,4 +104,5 @@ export interface ChoiceField<K extends string = string> extends FieldBase<K> {
 
 export type FieldBlock<K extends string = string> = TextField<K> | ChoiceField<K>;
 
-export type Block<K extends string = string> = ButtonBlock<K> | ListBlock<K> | FieldBlock<K>;
+export type Block<K extends string = string, A extends string = PluginActionRef> =
+  ButtonBlock<K, A> | ListBlock<K> | FieldBlock<K>;

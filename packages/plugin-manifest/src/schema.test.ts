@@ -218,6 +218,10 @@ it("keeps the manifest block schema and the standalone parser aligned on shared 
   const withBlock = (block: object) => ({ ...view, content: { ...view.content, blocks: [block] } });
   for (const [block, accepted] of [
     [button, true],
+    [{ ...button, action: "sales.quote.draft@1" }, true],
+    [{ ...button, action: "core.contact.read@1" }, false],
+    [{ ...button, action: "<script>alert(1)</script>" }, false],
+    [{ ...button, action: "sales.quote.draft" }, false],
     [list, true],
     [field, true],
     [choice, true],

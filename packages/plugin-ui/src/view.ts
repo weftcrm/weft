@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { BLOCK_COMPONENTS, type Block } from "./blocks.ts";
+import { BLOCK_COMPONENTS, type Block, PLUGIN_ACTION_REF_PATTERN } from "./blocks.ts";
 import { MARK, SPACE, VISIBLE } from "./view-characters.ts";
 
 /** Slot names are assigned by the core and shared with its manifest validator. */
@@ -42,12 +42,19 @@ function object<const Props extends object>(properties: Props, required: readonl
 
 const item = object({ id: text, title: text, detail: text }, ["id", "title"]);
 const option = object({ label: key, value: text }, ["label", "value"]);
+const actionRef = {
+  type: "string",
+  minLength: 5,
+  maxLength: 131,
+  pattern: PLUGIN_ACTION_REF_PATTERN,
+} as const;
 const button = object(
   {
     component: { const: "button" },
     label: key,
     variant: { enum: ["primary", "secondary"] },
     submit: boolean,
+    action: actionRef,
   },
   ["component", "label"],
 );

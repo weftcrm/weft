@@ -1,35 +1,118 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The core's drawing of the plugin-ui building blocks. Blocks are data; the
 // look comes only from the core's stylesheet (app/globals.css).
-import type { Block, ButtonBlock, FieldBlock, ListBlock } from "@weft/plugin-ui";
-import { useId } from "react";
+import type { Block, ButtonBlock, FieldBlock, ListBlock, PluginActionRef } from "@weft/plugin-ui";
+import { type FormEvent, useId } from "react";
 
-type Props<B, K extends string> = { block: B; t: (key: K) => string; passive?: boolean };
+type BlockInteraction = {
+  readonly disabled?: boolean | undefined;
+  readonly pending?: boolean | undefined;
+  readonly onInvoke?: ((action: PluginActionRef) => void) | undefined;
+};
+
+type Props<B, K extends string> = {
+  block: B;
+  t: (key: K) => string;
+  passive?: boolean | undefined;
+  interaction?: BlockInteraction | undefined;
+};
+
+export function hasInteractiveAction(blocks: readonly Block[]): boolean {
+  return blocks.some((block) => block.component === "button" && block.action !== undefined);
+}
 
 export function Blocks<K extends string>({
   blocks,
   t,
   passive,
+  interaction,
 }: {
   blocks: readonly Block<K>[];
   t: (key: K) => string;
-  passive?: boolean;
+  passive?: boolean | undefined;
+  interaction?: BlockInteraction | undefined;
 }) {
   return blocks.map((block, index) => (
-    // Blocks are a fixed sequence for one render, so the position is a stable key.
-    // biome-ignore lint/suspicious/noArrayIndexKey: see above.
-    <BlockView key={index} block={block} t={t} passive={passive ?? false} />
+    <BlockView
+      // Blocks are a fixed sequence for one render, so the position is a stable key.
+      // biome-ignore lint/suspicious/noArrayIndexKey: see above.
+      key={index}
+      block={block}
+      t={t}
+      passive={passive ?? false}
+      interaction={interaction}
+    />
   ));
 }
 
-export function BlockView<K extends string>({ block, t, passive }: Props<Block<K>, K>) {
+export function InteractiveBlocks<K extends string>({
+  blocks,
+  t,
+  disabled,
+  pending,
+  onAction,
+}: {
+  blocks: readonly Block<K>[];
+  t: (key: K) => string;
+  disabled?: boolean;
+  pending?: boolean;
+  onAction: (action: PluginActionRef, values: Record<string, string>) => void;
+}) {
+  const fieldNames = blocks.flatMap((block) => (block.component === "field" ? [block.name] : []));
+  const firstSubmitAction = blocks.find(
+    (block): block is ButtonBlock<K> & { readonly action: PluginActionRef } =>
+      block.component === "button" && block.submit === true && block.action !== undefined,
+  )?.action;
+
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (disabled || pending) return;
+    const submitter = (event.nativeEvent as SubmitEvent).submitter;
+    const chosen = submitter?.getAttribute("data-plugin-action") ?? firstSubmitAction;
+    if (!chosen) return;
+    const formData = new FormData(event.currentTarget);
+    const values: Record<string, string> = {};
+    for (const name of fieldNames) {
+      const entry = formData.get(name);
+      values[name] = typeof entry === "string" ? entry : "";
+    }
+    onAction(chosen as PluginActionRef, values);
+  }
+
+  return (
+    <form className="slot__blocks" onSubmit={handleSubmit}>
+      <Blocks
+        blocks={blocks}
+        t={t}
+        passive={false}
+        interaction={{
+          disabled: disabled || pending,
+          pending,
+          onInvoke: (action) => {
+            if (disabled || pending) return;
+            onAction(action, {});
+          },
+        }}
+      />
+    </form>
+  );
+}
+
+export function BlockView<K extends string>({
+  block,
+  t,
+  passive,
+  interaction,
+}: Props<Block<K>, K>) {
   switch (block.component) {
     case "button":
-      return <ButtonView block={block} t={t} passive={passive ?? false} />;
+      return (
+        <ButtonView block={block} t={t} passive={passive ?? false} interaction={interaction} />
+      );
     case "list":
       return <ListView block={block} t={t} passive={passive ?? false} />;
     case "field":
-      return <FieldView block={block} t={t} passive={passive ?? false} />;
+      return <FieldView block={block} t={t} passive={passive ?? false} interaction={interaction} />;
     default: {
       const unknownBlock: never = block;
       throw new Error(`unknown building block: ${JSON.stringify(unknownBlock)}`);
@@ -37,14 +120,33 @@ export function BlockView<K extends string>({ block, t, passive }: Props<Block<K
   }
 }
 
-function ButtonView<K extends string>({ block, t, passive }: Props<ButtonBlock<K>, K>) {
+function ButtonView<K extends string>({
+  block,
+  t,
+  passive,
+  interaction,
+}: Props<ButtonBlock<K>, K>) {
+  const interactive = interaction !== undefined;
+  const hasAction = block.action !== undefined;
+  const isSubmit = !passive && block.submit === true && (!interactive || hasAction);
+  const isDisabled = passive || (interactive && (!hasAction || interaction.disabled === true));
+  const action = block.action;
   return (
     <button
-      type={!passive && block.submit ? "submit" : "button"}
-      disabled={passive}
+      type={isSubmit ? "submit" : "button"}
+      disabled={isDisabled}
       className={`button button--${block.variant ?? "secondary"}`}
+      data-plugin-action={interactive && action ? action : undefined}
+      aria-busy={interactive && interaction.pending ? "true" : undefined}
+      onClick={
+        interactive && !isSubmit && action
+          ? () => {
+              interaction.onInvoke?.(action);
+            }
+          : undefined
+      }
     >
-      {passive ? <bdi>{t(block.label)}</bdi> : t(block.label)}
+      {passive || interactive ? <bdi>{t(block.label)}</bdi> : t(block.label)}
     </button>
   );
 }
@@ -70,16 +172,17 @@ function ListView<K extends string>({ block, t, passive }: Props<ListBlock<K>, K
   );
 }
 
-function FieldView<K extends string>({ block, t, passive }: Props<FieldBlock<K>, K>) {
+function FieldView<K extends string>({ block, t, passive, interaction }: Props<FieldBlock<K>, K>) {
   // A form name may repeat across forms on one page, so the element ids come
   // from React and are unique per rendered field.
   const id = useId();
   const hintId = `${id}hint`;
+  const interactive = interaction !== undefined;
   const common = {
     id,
     name: passive ? undefined : block.name,
-    disabled: passive,
-    dir: passive ? ("auto" as const) : undefined,
+    disabled: passive || (interactive && interaction.disabled === true),
+    dir: passive || interactive ? ("auto" as const) : undefined,
     className: "field__input",
     required: !passive && block.required === true,
     "aria-describedby": block.hint === undefined ? undefined : hintId,
@@ -88,7 +191,7 @@ function FieldView<K extends string>({ block, t, passive }: Props<FieldBlock<K>,
   return (
     <div className="field">
       <label className="field__label" htmlFor={id}>
-        {passive ? <bdi>{t(block.label)}</bdi> : t(block.label)}
+        {passive || interactive ? <bdi>{t(block.label)}</bdi> : t(block.label)}
       </label>
       {block.input === "text" ? (
         <input {...common} type="text" />
@@ -102,7 +205,7 @@ function FieldView<K extends string>({ block, t, passive }: Props<FieldBlock<K>,
         </select>
       )}
       {block.hint === undefined ? null : (
-        <p className="field__hint" id={hintId} dir={passive ? "auto" : undefined}>
+        <p className="field__hint" id={hintId} dir={passive || interactive ? "auto" : undefined}>
           {t(block.hint)}
         </p>
       )}

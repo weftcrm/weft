@@ -56,6 +56,7 @@ import {
   unmergeAction,
 } from "../../app/contacts/actions";
 import NewContactPage from "../../app/contacts/new/page";
+import { POST as pluginAction } from "../../app/plugins/[pluginId]/actions/route";
 import {
   addPerson,
   addSite,
@@ -71,6 +72,7 @@ import { submitPluginAction } from "../../app/settings/plugins-actions";
 import { POST as enrolForm } from "../../app/two-factor/enrol/route";
 import TwoFactorPage from "../../app/two-factor/page";
 import { closeBusinessPool, closePluginHostPool, closeRuntimePool } from "../../lib/database";
+import { pluginMenuShell } from "../../lib/plugins-menu";
 import { ForbiddenError } from "../../lib/visitor";
 import { fakeRequest, resetFakeRequest } from "../fake-request";
 import { expectEnds, expectHolds, expectLacks } from "../secret-matchers";
@@ -1638,5 +1640,232 @@ it("logs plugin context release failure without replacing the projection result"
     ]);
   } finally {
     log.mockRestore();
+  }
+});
+
+it("submits interactive plugin forms on contact tabs and menu views, enforces two-site access and refuses once disabled", async () => {
+  const pluginId = "com.example.bottega";
+  const actionRef = "bottega.shelf.save@1";
+  const viewContent = {
+    title: { en: "Shelf", it: "Scaffale" },
+    messages: {
+      en: {
+        note: "Shelf note",
+        priority: "Priority",
+        normal: "Normal",
+        high: "High",
+        save: "Save shelf",
+      },
+      it: {
+        note: "Nota scaffale",
+        priority: "Priorità",
+        normal: "Normale",
+        high: "Alta",
+        save: "Salva scaffale",
+      },
+    },
+    blocks: [
+      { component: "field", input: "text", name: "shelf_note", label: "note", required: true },
+      {
+        component: "field",
+        input: "choice",
+        name: "priority",
+        label: "priority",
+        options: [
+          { value: "normal", label: "normal" },
+          { value: "high", label: "high" },
+        ],
+        value: "normal",
+      },
+      {
+        component: "button",
+        label: "save",
+        variant: "primary",
+        submit: true,
+        action: actionRef,
+      },
+    ],
+  };
+  const manifest = {
+    format: 2,
+    id: pluginId,
+    version: "1.0.0",
+    publisher: "example",
+    engines: { weft: ">=0.1.0 <2.0.0" },
+    requiresCapabilities: {},
+    providesCapabilities: {},
+    data: {
+      adds: { recordTypes: [], lineKinds: [] },
+      grants: [],
+      export: false,
+      search: [],
+    },
+    actions: [
+      { id: "bottega.shelf.save", version: 1, risk: "internal_write", effects: ["records.write"] },
+    ],
+    ui: [
+      {
+        slot: "contact.detail.tab",
+        kind: "declarative",
+        view: "./views/tab.json",
+        content: viewContent,
+      },
+      {
+        slot: "app.menu",
+        kind: "declarative",
+        view: "./views/menu.json",
+        content: viewContent,
+      },
+    ],
+  };
+
+  const postAction = (
+    cookie: string | undefined,
+    body: unknown,
+    origin: string = BASE,
+  ): Promise<Response> => {
+    as(cookie);
+    return pluginAction(
+      new Request(`${BASE}/plugins/${encodeURIComponent(pluginId)}/actions`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          origin,
+          ...(cookie ? { cookie } : {}),
+        },
+        body: JSON.stringify(body),
+      }),
+      { params: Promise.resolve({ pluginId }) },
+    );
+  };
+
+  as(full.marco);
+  const installForm = new FormData();
+  installForm.set("operation", "install");
+  installForm.set(
+    "manifest",
+    new File([JSON.stringify(manifest)], "manifest.json", { type: "application/json" }),
+  );
+  await expectEnds(submitPluginAction(installForm), {
+    redirect: "/settings?pluginAnswer=installed#settings-plugins",
+  });
+
+  try {
+    // Menu entry is exposed in both languages while enabled.
+    as(full.giulia);
+    expect(await pluginMenuShell("it")).toEqual([
+      { href: `/plugins/${pluginId}`, title: "Scaffale", keys: [] },
+    ]);
+    expect(await pluginMenuShell("en")).toEqual([
+      { href: `/plugins/${pluginId}`, title: "Shelf", keys: [] },
+    ]);
+
+    // Giulia (Milano) submits valid contact tab and menu actions.
+    const tabOk = await postAction(full.giulia, {
+      slot: "contact.detail.tab",
+      contactId: anna,
+      action: actionRef,
+      values: { shelf_note: "Top row", priority: "high" },
+    });
+    expect(tabOk.status).toBe(200);
+    expect(tabOk.headers.get("cache-control")).toBe("private, no-store");
+    expect(await tabOk.json()).toEqual({
+      status: "accepted",
+      pluginId,
+      action: actionRef,
+      simulated: true,
+    });
+
+    const menuOk = await postAction(full.giulia, {
+      slot: "app.menu",
+      action: actionRef,
+      values: { shelf_note: "Menu entry", priority: "normal" },
+    });
+    expect(menuOk.status).toBe(200);
+    expect(await menuOk.json()).toEqual({
+      status: "accepted",
+      pluginId,
+      action: actionRef,
+      simulated: true,
+    });
+
+    // Field validation, undeclared action and cross-origin refusal.
+    const missingRequired = await postAction(full.giulia, {
+      slot: "app.menu",
+      action: actionRef,
+      values: { shelf_note: "   ", priority: "normal" },
+    });
+    expect(missingRequired.status).toBe(400);
+    expect(await missingRequired.json()).toEqual({
+      status: "validation_error",
+      field: "shelf_note",
+    });
+
+    const badChoice = await postAction(full.giulia, {
+      slot: "app.menu",
+      action: actionRef,
+      values: { shelf_note: "Ok", priority: "urgent" },
+    });
+    expect(badChoice.status).toBe(400);
+    expect(await badChoice.json()).toEqual({
+      status: "validation_error",
+      field: "priority",
+    });
+
+    const extraField = await postAction(full.giulia, {
+      slot: "app.menu",
+      action: actionRef,
+      values: { shelf_note: "Ok", priority: "normal", extra: "bad" },
+    });
+    expect(extraField.status).toBe(400);
+    expect(await extraField.json()).toEqual({ status: "invalid_values" });
+
+    const wrongOrigin = await postAction(
+      full.giulia,
+      { slot: "app.menu", action: actionRef, values: { shelf_note: "Ok", priority: "normal" } },
+      "https://other.example",
+    );
+    expect(wrongOrigin.status).toBe(403);
+
+    // Two-site permission boundary: Luca (Torino) cannot act on Anna (Milano).
+    const otherSite = await postAction(full.luca, {
+      slot: "contact.detail.tab",
+      contactId: anna,
+      action: actionRef,
+      values: { shelf_note: "Denied", priority: "normal" },
+    });
+    expect(otherSite.status).toBe(404);
+    expect(await otherSite.json()).toEqual({ status: "not_found" });
+
+    // Plugin disabled between open and submit: both slots refuse with 409 plugin_disabled.
+    as(full.marco);
+    await expectEnds(submitPluginAction(form({ operation: "disable", plugin: pluginId })), {
+      redirect: "/settings?pluginAnswer=disabled#settings-plugins",
+    });
+
+    const tabAfterDisable = await postAction(full.giulia, {
+      slot: "contact.detail.tab",
+      contactId: anna,
+      action: actionRef,
+      values: { shelf_note: "After disable", priority: "normal" },
+    });
+    expect(tabAfterDisable.status).toBe(409);
+    expect(await tabAfterDisable.json()).toEqual({ status: "plugin_disabled" });
+
+    const menuAfterDisable = await postAction(full.giulia, {
+      slot: "app.menu",
+      action: actionRef,
+      values: { shelf_note: "After disable", priority: "normal" },
+    });
+    expect(menuAfterDisable.status).toBe(409);
+    expect(await menuAfterDisable.json()).toEqual({ status: "plugin_disabled" });
+
+    as(full.giulia);
+    expect(await pluginMenuShell("it")).toEqual([]);
+  } finally {
+    as(full.marco);
+    await expectEnds(submitPluginAction(form({ operation: "uninstall", plugin: pluginId })), {
+      redirect: "/settings?pluginAnswer=uninstalled#settings-plugins",
+    });
   }
 });

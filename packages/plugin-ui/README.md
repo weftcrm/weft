@@ -6,11 +6,11 @@ A view is data, never code. A plugin describes what it wants to show with buildi
 
 ## Building blocks
 
-| Block    | What it shows                                                                         |
-| -------- | ------------------------------------------------------------------------------------- |
-| `button` | a button; `variant` `primary` or `secondary`; with `submit` it sends its form         |
-| `list`   | rows of data (`id`, `title`, optional `detail`), and a text shown when there are none |
-| `field`  | a labelled form field: `input` `text`, or `choice` with a fixed list of options       |
+| Block    | What it shows                                                                                                             |
+| -------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `button` | a button; `variant` `primary` or `secondary`; optional typed `action` (`id@version`), and with `submit` it sends its form |
+| `list`   | rows of data (`id`, `title`, optional `detail`), and a text shown when there are none                                     |
+| `field`  | a labelled form field: `input` `text`, or `choice` with a fixed list of options                                           |
 
 Texts are translation keys (`contacts.empty`), not words: the core looks each key up in the catalog of the viewer's language. The types take the key type as a parameter, so `Block<MessageKey>` with a typed catalog turns a missing key into a compile error. Data shown as it is, such as a contact's name in a list row, is plain text.
 
@@ -30,11 +30,12 @@ if (!result.ok) console.error(result.errors); // e.g. "block.style: unknown prop
 
 `parseBlock` checks that a value is exactly one building block and returns a copy. It is fail-closed: an unknown component, an unknown property, an accessor instead of a plain value (on an object or an array entry, never called), an array with empty slots or extra properties, or a value of the wrong type refuses the whole block.
 
-The manifest validator applies `VIEW_CONTENT_SCHEMA` to the static view in
-`ui[].content` and checks each block and its localized references.
-`VIEW_SLOTS` lists `contact.detail.tab` and `app.menu`; the core decides
-where and how to use each declaration. In a contact tab, the core displays
-buttons and fields in a disabled state. See the [developer
+The manifest validator applies `VIEW_CONTENT_SCHEMA` to the declarative view in
+`ui[].content` and checks each block, typed `button.action` references against
+`manifest.actions`, unique field names and localized message keys.
+`VIEW_SLOTS` lists `contact.detail.tab` and `app.menu`; the core renders
+views without button actions in a passive state and turns views with typed
+button actions into core-styled interactive forms. See the [developer
 guide](../../docs/site/content/docs/developers/plugins.mdx) for a complete entry.
 
 There are no stylesheets here: the licence gate rejects every stylesheet file in MIT paths, and the look of the blocks belongs to the core.

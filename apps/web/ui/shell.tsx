@@ -22,11 +22,21 @@ export const SECTIONS = [
 ] as const satisfies readonly { href: string; label: MessageKey; keys: readonly string[] }[];
 
 /** The commands of the command bar: the sections, then the actions. */
-export type ShellSection = {
-  href: string;
-  label: MessageKey;
-  keys: readonly string[];
-};
+export type ShellSection =
+  | {
+      href: string;
+      label: MessageKey;
+      keys: readonly string[];
+    }
+  | {
+      href: string;
+      title: string;
+      keys: readonly string[];
+    };
+
+function sectionText(section: ShellSection, t: Translate): string {
+  return "title" in section ? section.title : t(section.label);
+}
 
 function commands(
   t: Translate,
@@ -40,7 +50,7 @@ function commands(
   const act = t("shell.command.actions");
   const list: Command[] = [...SECTIONS, ...extra].map((section) => ({
     id: section.href.slice(1),
-    label: t(section.label),
+    label: sectionText(section, t),
     group: go,
     href: section.href,
     keys: section.keys,
@@ -189,12 +199,16 @@ export function AppShell({
             {sections.map((section) => (
               <li key={section.href} data-path={section.href}>
                 <Icon name={routeIcon(section.href)} />
-                <NavLink href={section.href}>{t(section.label)}</NavLink>
-                <span className="keys" aria-hidden="true">
-                  {section.keys.map((key) => (
-                    <kbd key={key}>{key}</kbd>
-                  ))}
-                </span>
+                <NavLink href={section.href}>
+                  {"title" in section ? <bdi>{section.title}</bdi> : t(section.label)}
+                </NavLink>
+                {section.keys.length > 0 ? (
+                  <span className="keys" aria-hidden="true">
+                    {section.keys.map((key) => (
+                      <kbd key={key}>{key}</kbd>
+                    ))}
+                  </span>
+                ) : null}
               </li>
             ))}
             {bell === undefined ? null : (
