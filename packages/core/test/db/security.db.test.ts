@@ -252,6 +252,8 @@ describe("row-level security", () => {
       "file_capabilities",
       "file_uploads",
       "files",
+      "import_records",
+      "import_sessions",
       "index_builds",
       "install_codes",
       "jobs",

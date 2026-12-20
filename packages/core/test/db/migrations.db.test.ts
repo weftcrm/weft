@@ -74,6 +74,7 @@ const SHIPPED = [
   "0065_plugin_assistant_read",
   "0066_plugin_mcp_tools",
   "0067_plugin_card_reload",
+  "0068_import_session",
 ];
 
 const databases: TestDatabase[] = [];
