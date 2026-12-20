@@ -46,6 +46,14 @@ export async function runnerFingerprint(root: string): Promise<string> {
     if (!entries) {
       // Historical reports cover trees that predate assistant reads. Bind
       // their SQL whenever the corresponding runner module is in the tree.
+      if (path === "packages/core/src/plugin-context.ts") {
+        const actionsMigration = "packages/core/migrations/0069_plugin_actions.sql";
+        const present = await lstat(join(root, actionsMigration)).then(
+          () => true,
+          (error) => (error.code === "ENOENT" ? false : Promise.reject(error)),
+        );
+        if (present) await add(actionsMigration);
+      }
       if (path === "packages/core/src/plugin-runner/assistant-read.ts")
         await add("packages/core/migrations/0065_plugin_assistant_read.sql");
       if (path === "packages/core/src/plugin-runner/mcp-tools.ts") {

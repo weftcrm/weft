@@ -5,11 +5,11 @@ export const OFFICIAL_RELEASE = [
   {
     "id": "com.example.saluti",
     "publisher": "example",
-    "version": "1.1.0",
+    "version": "1.2.0",
     "folder": "saluti",
-    "digest": "0dc1998498c661d71aa200a76d0fd503f733ee26e9be4f30e97297ba6501059b",
+    "digest": "b75a629de53a47db80cd5c8d9af7f382cc84259473389aa9b12d932faace05d7",
     "files": {
-      "manifest.json": "0000327a180e2807d5822c886d9dea096197c12026bd012cb1019fc25e86e5d4"
+      "manifest.json": "2f12cc7934c79e425ad452aae8cfee86253da7b2ed44a31f1c98439ec36db91b"
     }
   },
   {

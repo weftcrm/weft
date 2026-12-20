@@ -9,9 +9,14 @@ export const SDK_NAME = "@weft/plugin-sdk" as const;
 
 export {
   createPluginClient,
+  DEFAULT_MAX_RPC_CALLS,
   DEFAULT_RPC_TIMEOUT_MS,
+  type ListRecordsOptions,
+  MAX_RPC_CALLS,
   MAX_RPC_TIMEOUT_MS,
   type PluginClient,
+  type PluginClientOptions,
+  type WriteRecordOptions,
 } from "./client.ts";
 export {
   PluginRpcError,
@@ -22,4 +27,12 @@ export {
   type RpcResponse,
   type RpcTransport,
 } from "./rpc.ts";
-export { checkedRequest, checkedResponse, MAX_RPC_BYTES, MAX_RPC_DEPTH } from "./wire.ts";
+export {
+  checkedRequest,
+  checkedResponse,
+  MAX_LIST_LIMIT,
+  MAX_RECORD_VALUE_BYTES,
+  MAX_RECORD_VERSION,
+  MAX_RPC_BYTES,
+  MAX_RPC_DEPTH,
+} from "./wire.ts";

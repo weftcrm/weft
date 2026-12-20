@@ -62,7 +62,11 @@ if (input.operation === "core.contact.created@1") {
   const missing = await create("no-key", { idempotencyKey: null });
   const write = await rpc("undeclared-write", {
     method: "records.write",
-    params: { resource: "saluti.greeting", op: "create", fields: { value: "Fictional record" } },
+    params: {
+      resource: "saluti.greeting",
+      op: "create",
+      fields: { record_key: "fictional", label: "Fictional", value: "Fictional record" },
+    },
   });
   const crm = await rpc("another-contact", {
     method: "records.read",

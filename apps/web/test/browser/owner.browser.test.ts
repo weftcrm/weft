@@ -3905,10 +3905,76 @@ test("renders bilingual contact tabs with keyboard access and drops Saluti on ca
     ).toBe(true);
     expect((await pluginRead.text()).includes(phone)).toBe(false);
 
-    // A reload reads the installed format-2 cards again, including the static upload.
+    // Foreign pluginId, foreign resource, or nested object value are refused on the demo route.
+    const foreignGet = await context.request.get(
+      `${contact}/plugin-records?plugin=com.example.other&resource=other.secret`,
+    );
+    expect(foreignGet.status()).toBe(403);
+    const foreignPost = await context.request.post(`${contact}/plugin-records`, {
+      data: {
+        op: "create",
+        pluginId: "com.example.other",
+        resource: "other.secret",
+        recordKey: "greeting",
+        label: "Bad",
+        value: "Bad",
+      },
+    });
+    expect(foreignPost.status()).toBe(403);
+    const nestedPost = await context.request.post(`${contact}/plugin-records`, {
+      data: {
+        op: "create",
+        recordKey: "greeting",
+        label: "Nested",
+        value: { nested: true },
+      },
+    });
+    expect(nestedPost.status()).toBe(400);
+
+    // S62: create, update, conflict-check and undo a versioned demo plugin record.
+    const greetingInput = panel.getByLabel("Nota di saluto", { exact: true });
+    await greetingInput.fill("Benvenuto iniziale");
+    await panel.getByRole("button", { name: "Salva saluto", exact: true }).click();
+    await expect(panel.getByText("Saluto salvato (versione 1).", { exact: true })).toBeVisible();
+    await greetingInput.fill("Benvenuto aggiornato");
+    await panel.getByRole("button", { name: "Salva saluto", exact: true }).click();
+    await expect(panel.getByText("Saluto salvato (versione 2).", { exact: true })).toBeVisible();
+
+    const concurrent = await context.request.post(`${contact}/plugin-records`, {
+      data: {
+        op: "update",
+        recordKey: "greeting",
+        label: "Modifica concorrente",
+        value: "Modifica concorrente",
+        expectedVersion: 2,
+      },
+    });
+    expect(concurrent.status()).toBe(200);
+    await greetingInput.fill("Modifica obsoleta");
+    await panel.getByRole("button", { name: "Salva saluto", exact: true }).click();
+    await expect(
+      panel.getByText("Un'altra modifica ha salvato la versione 3. Ricarica e riprova.", {
+        exact: true,
+      }),
+    ).toBeVisible();
+
+    // A reload reads the installed format-2 cards again, including the static upload and saved version 3.
     await page.reload();
     await expect(tab).toBeVisible();
     await expect(panel.getByText("Ciao da Saluti!", { exact: true })).toBeVisible();
+    await expect(panel.getByLabel("Nota di saluto", { exact: true })).toHaveValue(
+      "Modifica concorrente",
+    );
+    await panel.getByLabel("Nota di saluto", { exact: true }).fill("Quarta versione");
+    await panel.getByRole("button", { name: "Salva saluto", exact: true }).click();
+    await expect(panel.getByText("Saluto salvato (versione 4).", { exact: true })).toBeVisible();
+    await panel.getByRole("button", { name: "Annulla ultima modifica", exact: true }).click();
+    await expect(
+      panel.getByText("Saluto ripristinato (versione 5).", { exact: true }),
+    ).toBeVisible();
+    await expect(panel.getByLabel("Nota di saluto", { exact: true })).toHaveValue(
+      "Modifica concorrente",
+    );
     const preview = page.getByRole("tab", { name: previewTitle, exact: true });
     await preview.tap();
     await expect(preview).toHaveAttribute("aria-selected", "true");
@@ -4190,6 +4256,10 @@ test("renders bilingual contact tabs with keyboard access and drops Saluti on ca
     await expectAt(manager, /pluginAnswer=disabled/);
     const afterDisable = await context.request.get(`${contact}/plugin-tabs`);
     expect(afterDisable.status()).toBe(200);
+    const recordsAfterDisable = await context.request.get(
+      `${contact}/plugin-records?plugin=${encodeURIComponent(saluti.id)}&resource=saluti.greeting`,
+    );
+    expect(recordsAfterDisable.status()).toBe(403);
     expect(
       isDeepStrictEqual(await afterDisable.json(), [
         { pluginId: extra.id, content: previewView.content },

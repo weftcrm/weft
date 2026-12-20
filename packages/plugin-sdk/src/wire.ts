@@ -6,6 +6,11 @@ import { PluginRpcError, type RpcRequest, type RpcResponse } from "./rpc.ts";
 
 export const MAX_RPC_BYTES = 64 * 1024;
 export const MAX_RPC_DEPTH = 16;
+export const MAX_LIST_LIMIT = 50;
+export const MAX_RECORD_VERSION = 2_147_483_647;
+export const MAX_RECORD_VALUE_BYTES = 16 * 1024;
+const RECORD_KEY = /^[a-z0-9][a-z0-9_-]{0,62}$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function requireToken(token: unknown): asserts token is string {
   if (typeof token !== "string" || token.length > 200 || !/^[^\s\p{Cc}]+$/u.test(token)) {
@@ -139,6 +144,69 @@ function requireFields(fields: readonly unknown[]): void {
   }
 }
 
+function allowedKeys(
+  value: Record<string, unknown>,
+  required: readonly string[],
+  optional: readonly string[],
+): void {
+  for (const key of required) {
+    if (!Object.hasOwn(value, key)) protocol();
+  }
+  for (const key of Object.keys(value)) {
+    if (!required.includes(key) && !optional.includes(key)) protocol();
+  }
+}
+
+function positiveInteger(value: unknown, max: number): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 1 && value <= max;
+}
+
+function isRecordKey(value: unknown): value is string {
+  return typeof value === "string" && RECORD_KEY.test(value);
+}
+
+function isUuid(value: unknown): value is string {
+  return typeof value === "string" && UUID.test(value);
+}
+
+function checkPluginRecordFields(op: "create" | "update", fields: Record<string, unknown>): void {
+  const keys = Object.keys(fields);
+  if (op === "create") {
+    if (
+      keys.some((key) => key !== "record_key" && key !== "label" && key !== "value") ||
+      !Object.hasOwn(fields, "record_key") ||
+      !Object.hasOwn(fields, "label") ||
+      !Object.hasOwn(fields, "value")
+    ) {
+      throw new PluginRpcError(
+        "fields",
+        "Plugin record creation requires record_key, label and value.",
+      );
+    }
+    if (!isRecordKey(fields.record_key)) {
+      throw new PluginRpcError("fields", "A valid plugin record_key is required.");
+    }
+  } else if (keys.some((key) => key !== "label" && key !== "value")) {
+    throw new PluginRpcError("fields", "Plugin record updates allow only label and value.");
+  }
+  if (Object.hasOwn(fields, "label")) {
+    const label = fields.label;
+    const bytes = typeof label === "string" ? Buffer.byteLength(label, "utf8") : 0;
+    if (typeof label !== "string" || bytes < 1 || bytes > 256) {
+      throw new PluginRpcError("fields", "Label must be 1 to 256 UTF-8 bytes.");
+    }
+  }
+  if (Object.hasOwn(fields, "value")) {
+    const serialized = JSON.stringify(fields.value);
+    if (
+      serialized === undefined ||
+      Buffer.byteLength(serialized, "utf8") > MAX_RECORD_VALUE_BYTES
+    ) {
+      throw new PluginRpcError("size", "Plugin record value exceeds 16 KiB.");
+    }
+  }
+}
+
 export function checkedRequest(input: unknown): RpcRequest {
   const request = object(copyMessage(input));
   exactKeys(request, ["id", "token", "method", "params"]);
@@ -147,13 +215,22 @@ export function checkedRequest(input: unknown): RpcRequest {
   const params = object(request.params);
   switch (request.method) {
     case "records.list":
-      exactKeys(params, []);
+      if (Object.keys(params).length === 0) break;
+      allowedKeys(params, ["resource", "fields"], ["limit", "cursor"]);
+      if (!isDottedName(params.resource) || !Array.isArray(params.fields)) protocol();
+      requireFields(params.fields);
+      if (Object.hasOwn(params, "limit") && !positiveInteger(params.limit, MAX_LIST_LIMIT)) {
+        throw new PluginRpcError("limit", `Limit must be an integer from 1 to ${MAX_LIST_LIMIT}.`);
+      }
+      if (Object.hasOwn(params, "cursor") && !isRecordKey(params.cursor)) protocol();
       break;
     case "records.read":
       exactKeys(params, ["resource", "recordId", "fields"]);
       if (
         !isDottedName(params.resource) ||
-        !identifier(params.recordId) ||
+        !(params.resource.startsWith("core.")
+          ? identifier(params.recordId)
+          : isRecordKey(params.recordId)) ||
         !Array.isArray(params.fields)
       )
         protocol();
@@ -161,13 +238,32 @@ export function checkedRequest(input: unknown): RpcRequest {
       break;
     case "records.write": {
       const op = params.op;
-      if (op === "create") exactKeys(params, ["resource", "op", "fields"]);
-      else if (op === "update") {
-        exactKeys(params, ["resource", "op", "fields", "recordId"]);
+      if (op === "create") {
+        allowedKeys(params, ["resource", "op", "fields"], ["idempotencyKey"]);
+      } else if (op === "update") {
+        allowedKeys(
+          params,
+          ["resource", "op", "fields", "recordId", "expectedVersion"],
+          ["idempotencyKey"],
+        );
         if (!identifier(params.recordId)) protocol();
+        if (!positiveInteger(params.expectedVersion, MAX_RECORD_VERSION)) {
+          throw new PluginRpcError(
+            "version",
+            "Expected version must be a positive 32-bit integer.",
+          );
+        }
       } else protocol();
+      if (Object.hasOwn(params, "idempotencyKey") && !isUuid(params.idempotencyKey)) {
+        throw new PluginRpcError("idempotency", "A valid UUID idempotency key is required.");
+      }
       if (!isDottedName(params.resource)) protocol();
-      requireFields(Object.keys(object(params.fields)));
+      const fields = object(params.fields);
+      requireFields(Object.keys(fields));
+      if (!params.resource.startsWith("core.")) {
+        if (op === "update" && !isRecordKey(params.recordId)) protocol();
+        checkPluginRecordFields(op, fields);
+      }
       break;
     }
     case "actions.call":
