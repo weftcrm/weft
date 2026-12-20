@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+
 import type pg from "pg";
 import type { PersonActor } from "./actions.ts";
 import { ActionDeniedError, ActionFailedError } from "./audit.ts";
+import { type RecordPolicy, recordPolicy } from "./authorize.ts";
 import { contactRelationCursor, contactRelationSearch } from "./contact-relations.ts";
 import { asViewer } from "./contacts.ts";
 import {
@@ -15,6 +17,7 @@ export const ACTIVITY_KINDS = ["call", "meeting", "task"] as const;
 export type ActivityKind = (typeof ACTIVITY_KINDS)[number];
 
 export interface ActivityInput {
+  readonly policy?: RecordPolicy;
   readonly kind: ActivityKind;
   readonly title: string;
   readonly localTime: string;
@@ -132,7 +135,10 @@ export async function addContactActivity(
 ): Promise<void> {
   const contact = contactRelationCursor(contactId);
   if (contact === null) throw new ActionDeniedError(CONTACT_ACTIVITY_ADDED_REF, "database");
-  const input = activityInput(values);
+  const input = {
+    ...activityInput(values),
+    ...(values.policy === undefined ? {} : { policy: recordPolicy(values.policy, contact) }),
+  };
   try {
     await performAction(pool, {
       companyId,

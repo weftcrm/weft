@@ -178,7 +178,16 @@ export async function addNoteAction(form: FormData): Promise<void> {
   if (!read.ok) return backToContact(contact, { error: read.error }, "notes", form);
   let error: ContactError | undefined;
   try {
-    await addContactNote(who.pool, who.companyId, who.actor, contact, read.value.body);
+    await addContactNote(
+      who.pool,
+      who.companyId,
+      who.actor,
+      contact,
+      read.value.body,
+      form.has("restricted")
+        ? { subjects: [contact], origin: "note", label: "restricted" }
+        : undefined,
+    );
   } catch (caught) {
     error = refusal(caught);
   }

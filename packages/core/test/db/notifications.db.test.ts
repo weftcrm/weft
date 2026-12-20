@@ -423,9 +423,6 @@ describe("an assignment", () => {
           kind: "task_assigned",
           createdAt: page.rows[0]?.createdAt,
           read: false,
-          title: "Preparare il preventivo",
-          contactId: paolo,
-          contactName: "Paolo Bianchi",
           actorName: "Marco",
         },
       ],
@@ -501,8 +498,6 @@ describe("an assignment", () => {
     // The link of the email shows it without marking it read; opening marks it.
     expect(await readNotification(business, company, luca, row?.id)).toMatchObject({
       id: row?.id,
-      title: "Solo per email",
-      contactId: paolo,
       read: false,
     });
     expect((await stored(luca))[0]?.read).toBe(false);
@@ -610,8 +605,13 @@ describe("an assignment", () => {
 describe("the bell", () => {
   it("shows nothing of a record the person no longer reads, and does not count it", async () => {
     await reset(luca);
+    await choose(luca, true, true);
     await assign(owner, paolo, luca, "Controllare il contratto");
     const [row] = await stored(luca);
+    const { state, sent } = await deliverNext();
+    expect(state).toBe("sent");
+    expect(sent[0]?.text).toContain(`${APP}/notifications/${row?.id}`);
+    expect(sent[0]?.text).not.toContain("Controllare il contratto");
     await setPersonSites(business, company, owner, luca.id, [milano]);
     try {
       // No row, no time, no id: the same page as with no notification at all.
@@ -635,7 +635,7 @@ describe("the bell", () => {
     // Back in Torino, Luca finds it as it was: unread.
     expect(await readUnreadNotificationCount(business, company, luca)).toBe(1);
     expect((await readNotifications(business, company, luca)).rows).toMatchObject([
-      { id: row?.id, read: false, title: "Controllare il contratto" },
+      { id: row?.id, read: false, kind: "task_assigned" },
     ]);
   });
 

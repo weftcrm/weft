@@ -49,6 +49,9 @@ export function Composer({
       <span className="visually-hidden" id={hint}>
         {t("contacts.notes.body.hint", { note: limit - logPrefix(label).length })}
       </span>
+      <label>
+        <input type="checkbox" name="restricted" /> {t("contacts.notes.restricted")}
+      </label>
       <div className="note-composer__tools">
         <fieldset aria-label={t("contacts.quick.group")}>
           {(["note", "call", "email"] as const).map((value) => (

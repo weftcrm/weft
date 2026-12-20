@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+export { type RecordPolicy, recordPolicy, restrictedText } from "./authorize.ts";
+export { importSubjectRecord, type SubjectImport } from "./import/subjects.ts";
+
 // @weft/core: what the app uses at run time. Admin operations (provisioning and
 // migrations) are in "@weft/core/admin"; the database test harness is in
 // "@weft/core/testing".
@@ -202,6 +205,7 @@ export {
   type ContactDuplicates,
   type ContactMerge,
   checkContactDuplicates,
+  checkIncomingDuplicates,
   DUPLICATE_CHECK_BUDGET,
   DUPLICATE_PHONE_DIGITS,
   type DuplicateCheck,
@@ -818,6 +822,8 @@ export {
   readContractRecord,
   readRecordTypes,
   recordCommand,
+  reviewRecord,
+  type SubjectRecordKind,
   writeRecordContract,
 } from "./records.ts";
 export { bindSalesProvider, resolveSalesProvider, salesOptions } from "./sales-bindings.ts";

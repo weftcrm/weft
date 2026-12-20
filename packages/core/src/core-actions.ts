@@ -1264,9 +1264,22 @@ const CONTACT_NOTE_ADDED: ActionDef<NoteInput> = {
       "A note says what someone wrote at that moment and stays with the contact; a later note corrects it.",
   },
   statements: {
+    protected_text: "select weft.add_subject_text($1,$2,$3,$4,$5,$6,$7)",
     add_note: "select weft.contact_add_note($1, $2, $3)",
   },
   async run(data, call) {
+    if (call.input.policy !== undefined) {
+      await data.run("protected_text", [
+        call.callId,
+        call.target.id,
+        call.input.policy,
+        call.input.body,
+        null,
+        null,
+        null,
+      ]);
+      return {};
+    }
     await data.run("add_note", [call.callId, call.target.id, call.input.body]);
     return {};
   },
@@ -1283,10 +1296,23 @@ const CONTACT_ACTIVITY_ADDED: ActionDef<ActivityInput> = {
   },
   undo: { kind: "none", reason: "The scheduling fact stays with the contact." },
   statements: {
+    protected_text: "select weft.add_subject_text($1,$2,$3,$4,$5,$6,$7)",
     add_activity: "select weft.contact_add_activity($1, $2, $3, $4, $5, $6)",
   },
   async run(data, call) {
     const { kind, title, localTime, assignee } = call.input;
+    if (call.input.policy !== undefined) {
+      await data.run("protected_text", [
+        call.callId,
+        call.target.id,
+        call.input.policy,
+        title,
+        kind,
+        localTime,
+        assignee,
+      ]);
+      return {};
+    }
     await data.run("add_activity", [call.callId, call.target.id, kind, title, localTime, assignee]);
     return {};
   },

@@ -45,6 +45,7 @@ export const QUOTE_UPLOAD_GRANTS = [
 
 /** Controlled historical import grants (0068) for weft_business. Earlier rollout tests exclude them. */
 export const IMPORT_GRANTS: readonly string[] = [
+  "function weft.import_subject_record(p_session uuid, p_token_hash bytea, p_batch_key text, p_source_table text, p_source_key text, p_version integer, p_row jsonb): EXECUTE",
   "function weft.import_session_open(p_id uuid, p_source text, p_adapter_kind text, p_adapter_version integer, p_batch_key text, p_token_hash bytea, p_valid_minutes integer): EXECUTE",
   "function weft.import_session_close(p_id uuid, p_token_hash bytea, p_state text): EXECUTE",
   "function weft.import_session_revoke(p_id uuid): EXECUTE",
@@ -151,6 +152,8 @@ const WEB_PLUGINS = [
   "function weft.plugin_context_release(p_hash bytea): EXECUTE",
   "function weft.plugin_runner_person(p_token bytea, p_plugin text, p_target uuid, p_digest text, p_publisher text, p_version text): EXECUTE",
   "function weft.plugin_runner_records_person(p_token bytea, p_plugin text, p_target uuid, p_digest text, p_publisher text, p_version text): EXECUTE",
+  "function weft.review_record(p_kind text, p_id uuid, p_reason text): EXECUTE",
+  "function weft.add_subject_text(p_call uuid, p_contact uuid, p_policy jsonb, p_body text, p_kind text, p_local text, p_assignee uuid): EXECUTE",
   "function weft.plugin_record_list(p_token bytea, p_plugin text, p_target uuid, p_resource text, p_fields text[], p_limit integer, p_after text): EXECUTE",
   "function weft.plugin_record_read(p_token bytea, p_plugin text, p_target uuid, p_resource text, p_record_key text, p_fields text[]): EXECUTE",
   "function weft.plugin_record_write(p_token bytea, p_plugin text, p_target uuid, p_op text, p_resource text, p_record_key text, p_fields jsonb, p_expected_version integer, p_idempotency_key uuid): EXECUTE",
@@ -670,6 +673,7 @@ export const READ_DEPENDENCIES = {
     "weft.user_roles",
     "weft.user_sites",
     "weft.record_shares",
+    "weft.record_subjects",
     "weft.plugins",
     "weft_auth.users",
     "weft_meta.resources",
