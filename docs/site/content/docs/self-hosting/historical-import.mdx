@@ -9,8 +9,8 @@ Weft provides a controlled administrative import layer in `@weft/core` for movin
 
 ## Isolation and database role
 
-- Import sessions and adapters run on the existing **`weft_business`** database role (`WEFT_BUSINESS_DATABASE_URL`) through restricted `SECURITY DEFINER` functions. No new PostgreSQL role is added, so `pnpm db:provision` followed by `pnpm db:migrate` remains unchanged. `weft_runtime` remains reserved for initial setup before the first owner exists.
-- Every transaction re-verifies a proven owner session with completed second factor (`company:update:import` grant), the target company, the session token hash, the adapter kind, the batch key, and the expiration window (1 to 1440 minutes).
+- Import sessions and adapters run on the existing **`weft_business`** database role (`WEFT_BUSINESS_DATABASE_URL`) through restricted `SECURITY DEFINER` functions. No new PostgreSQL role is added, so `pnpm db:provision` followed by `pnpm db:migrate` remains unchanged. `weft_runtime` stays the sign-in and setup connection (Better Auth, the install code, the first owner and the second factor) and holds no import privilege.
+- Every import function checks a proven owner session with completed second factor (`company:update:import` grant) in the current company. Contact writes (`weft.import_apply_contact` and `weft.import_record_contact_conflict`) also recheck, in every transaction, the session token hash, that the session is open and not expired, the adapter kind, and the batch key. Opening a session checks the validity window (1 to 1440 minutes). Closing checks the token and that the session is still open. Revoking checks only that the session is open, without the token. Reads (session, receipt lookup, resume point, receipt list) check the token.
 - At most one open session can exist per company at a time. An expired open session (`expires_at <= now()`) is automatically closed as `aborted` when a new session opens.
 - An owner can revoke an open session without holding the token via `revokeImportSession` (`core.import.session_revoked@1`).
 - Generic writes targeting authentication tables (`weft_auth.*`) are refused by both TypeScript validation and database constraints.
@@ -23,9 +23,9 @@ Every imported record is written together with its persistent receipt in `weft.i
 
 - **Unchanged replay:** replaying a record with the same source key, transform version, and SHA-256 fingerprint performs zero domain writes, records no audit fact, and returns `skipped`.
 - **Variation on unmodified target:** when the fingerprint changes and the destination record has not been edited interactively since import, allowed fields are updated and the receipt records `updated`. Because legacy single-field sources hold one email and one phone per contact, **updates replace existing email and phone channels** rather than appending duplicates.
-- **Conflict:** if the destination record was edited interactively after import (or merged/removed), the import refuses silent overwrite and records a distinct `core.contact.import_conflict@1` fact (never `core.contact.imported@1` as succeeded) for explicit reconciliation.
+- **Conflict:** if the fingerprint or transform version changed and the destination record was edited interactively after import (or merged/removed), the import refuses silent overwrite and records a distinct `core.contact.import_conflict@1` fact (never `core.contact.imported@1` as succeeded) for explicit reconciliation.
 - **Version downgrade:** a lower `transformVersion` than the stored receipt is refused.
-- **Resume:** `readImportResumePoint` returns the last committed receipt and outcome counts so interrupted runs resume cleanly from the last committed item.
+- **Resume:** `readImportResumePoint` returns the last committed receipt and outcome counts so the caller can resume an interrupted run after the last committed item; the import does not resume by itself.
 
 ## Zero outgoing events and history distinction
 
