@@ -131,6 +131,7 @@ export function readSignInForm(form: FormData): { email: string; password: strin
 
 /** What a form of the team settings says when it worked. */
 export const TEAM_DONE = [
+  "role",
   "site",
   "person",
   "roles",

@@ -10,15 +10,18 @@ import bcrypt from "bcryptjs";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
+  ActionDeniedError,
   ASSISTANT_ROLE,
   BUSINESS_ROLE,
   closeImportSession,
   completePasswordReset,
+  createCustomRole,
   createOwnerWithImportedPasswordHash,
   createPerson,
   createSite,
   credentialVersionOf,
   ImportedCredentialError,
+  importTeamRecord,
   importUserPasswordHash,
   isImportedPasswordHash,
   isNativeScryptHash,
@@ -26,9 +29,14 @@ import {
   JOBS_ROLE,
   openImportSession,
   passwordResetJobs,
+  READY_ROLES,
   RUNTIME_ROLE,
   readImportReceipt,
+  readRoleRequirements,
   readRoles,
+  readRoleTemplates,
+  readTeam,
+  readTeamAccess,
   recordSignInFailure,
   requestPasswordReset,
   resetLinkKey,
@@ -36,6 +44,7 @@ import {
   runOnce,
   setPersonRoles,
   setPersonSites,
+  setRoleSecondFactor,
   upgradeImportedPassword,
   verifyImportedPasswordHash,
   withCompany,
@@ -503,4 +512,91 @@ describe("pre-existing imported credentials on PostgreSQL (S64)", () => {
       ).rejects.toMatchObject({ code: "42501" });
     }
   });
+});
+
+it("imports a team with scoped custom grants and protects owner controls", async () => {
+  const roles = await readRoles(business, COMPANY, owner);
+  expect(roles.map((r) => r.readyKey)).toEqual([...READY_ROLES]);
+  const requirements = await readRoleRequirements(business, COMPANY, owner);
+  expect(
+    roles
+      .filter((r) => requirements.some((x) => x.id === r.id && x.required))
+      .map((r) => r.readyKey),
+  ).toEqual(["owner", "site_manager"]);
+  const templates = await readRoleTemplates(business, COMPANY, owner);
+  expect(templates.some((g) => g.resource === "contact")).toBe(true);
+  const role = {
+    name: "Dispatch",
+    required: false,
+    bundles: [{ resource: "contact", operation: "read", fields: ["name"], scope: "site" }],
+  } as const;
+  await createCustomRole(business, COMPANY, owner, { ...role, name: "Dispatch desk" });
+  const session = await openImportSession(business, COMPANY, owner, {
+    source: "workshop",
+    adapterKind: "team",
+    batchKey: "batch-a",
+  });
+  const args = [business, COMPANY, owner, session] as const;
+  const source = { sourceTable: "roles", sourceKey: "r1", kind: "role", ...role } as const;
+  for (const [resource, field] of [
+    ["user", "roles"],
+    ["role", "second_factor"],
+  ] as const) {
+    const denied = {
+      ...source,
+      bundles: [{ resource, operation: "update", fields: [field], scope: "all" }],
+    } as const;
+    await expect(importTeamRecord(...args, denied)).rejects.toThrow("single non-owner ready grant");
+    await expect(createCustomRole(business, COMPANY, owner, denied)).rejects.toThrow();
+  }
+  const custom = await importTeamRecord(...args, source);
+  expect(custom.outcome).toBe("applied");
+  const site = await importTeamRecord(...args, {
+    kind: "site",
+    name: "North",
+    sourceTable: "sites",
+    sourceKey: "s1",
+  });
+  const person = {
+    kind: "person",
+    name: "Avery",
+    email: "avery@example.test",
+    active: true,
+    sourceTable: "people",
+    sourceKey: "p1",
+    roleIds: [custom.targetId],
+    siteIds: [milanoSiteId, site.targetId],
+  } as const;
+  const member = await importTeamRecord(...args, person);
+  expect(await importTeamRecord(...args, person)).toEqual({ ...member, outcome: "skipped" });
+  expect(
+    (await readTeam(business, COMPANY, owner))
+      .find((r) => r.id === member.targetId)
+      ?.siteIds?.slice()
+      .sort(),
+  ).toEqual([...person.siteIds].sort());
+  const actor: WebActor = {
+    kind: "user",
+    id: member.targetId,
+    credential: { kind: "web", session: await openFullSession(database, member.targetId) },
+  };
+  const adminRole = roles.find((r) => r.readyKey === "owner");
+  if (!adminRole) throw new Error("Missing owner");
+  await expect(
+    setPersonRoles(business, COMPANY, actor, member.targetId, [adminRole.id]),
+  ).rejects.toBeInstanceOf(ActionDeniedError);
+  await expect(
+    setRoleSecondFactor(business, COMPANY, actor, custom.targetId, true),
+  ).rejects.toBeInstanceOf(ActionDeniedError);
+  await expect(
+    setPersonRoles(business, COMPANY, owner, ownerId, [custom.targetId]),
+  ).rejects.toThrow();
+  expect((await importTeamRecord(...args, { ...person, active: false })).outcome).toBe("updated");
+  expect(
+    (await readTeamAccess(business, COMPANY, owner)).find((r) => r.id === member.targetId)?.active,
+  ).toBe(false);
+  await setPersonSites(business, COMPANY, owner, member.targetId, []);
+  expect((await importTeamRecord(...args, person)).outcome).toBe("conflict");
+  await closeImportSession(...args, "completed");
+  await expect(importTeamRecord(...args, person)).rejects.toThrow();
 });

@@ -21,6 +21,7 @@ import {
   normalizeContactName,
   normalizeContactPhone,
 } from "../contacts.ts";
+import { holdConnection, onHeldConnection } from "../context.ts";
 import {
   CONTACT_IMPORT_CONFLICT_REF,
   CONTACT_IMPORTED_REF,
@@ -399,30 +400,26 @@ function normalizeCreatedAt(value: unknown): string | null {
   return new Date(parsed).toISOString();
 }
 
-const contactImportQueues = new Map<string, Promise<unknown>>();
-
 /**
- * Serializes in-process concurrent calls targeting the same
- * (companyId, sourceTable, sourceKey) so a racing replay or conflict hits the
- * preflight check cleanly instead of recording a failed core.contact.imported
- * fact or duplicate core.contact.import_conflict facts.
+ * Hold the key from the receipt lookup through the audited write, including
+ * across processes. Keep the same backend across separate proof transactions.
+ * A failed unlock makes holdConnection discard the connection.
  */
-async function serializeContactImport<T>(key: string, work: () => Promise<T>): Promise<T> {
-  const previous = contactImportQueues.get(key) ?? Promise.resolve();
-  let release!: () => void;
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const tail = previous.then(() => gate);
-  contactImportQueues.set(key, tail);
-  await previous;
+export async function serializeImport<T>(
+  pool: pg.Pool,
+  key: string,
+  work: () => Promise<T>,
+): Promise<T> {
+  const held = await holdConnection(pool);
   try {
-    return await work();
-  } finally {
-    release();
-    if (contactImportQueues.get(key) === tail) {
-      contactImportQueues.delete(key);
+    await held.client.query("select pg_advisory_lock(hashtextextended($1,0))", [key]);
+    try {
+      return await onHeldConnection(pool, held, held.signal, work);
+    } finally {
+      await held.client.query("select pg_advisory_unlock(hashtextextended($1,0))", [key]);
     }
+  } finally {
+    await held.release();
   }
 }
 
@@ -557,7 +554,8 @@ export async function importContact(
     }
   };
 
-  return serializeContactImport(`${companyId}:${sourceTable}:${sourceKey}`, async () => {
+  const lockKey = `weft.import:${companyId.toLowerCase()}:${sourceTable}:${sourceKey}`;
+  return serializeImport(pool, lockKey, async () => {
     // Preflight check: verify unchanged replay (zero audit fact), already-recorded
     // conflict (no duplicate conflict fact), or interactive conflict (distinct
     // core.contact.import_conflict@1 fact).

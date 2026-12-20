@@ -67,6 +67,7 @@ import {
   changeAutomation,
   changePlugin,
   closeImportSession,
+  createOwnerWithImportedPasswordHash,
   createPerson,
   createPool,
   createPrivatePluginPackage,
@@ -6514,13 +6515,17 @@ test("connects an assistant across sign-in and exchanges the code without browse
     );
     const masked = nothingMasked();
     await maskSecrets(page, masked);
-    await page.goto("/setup");
-    await typeQuietly(page.locator("input[name=code]"), code);
-    await page.getByLabel("Your name").fill("Owner");
+    await createOwnerWithImportedPasswordHash(
+      pool,
+      company,
+      { code, name: "Owner", email },
+      await hashBcryptForTest(PASSWORD),
+    );
+    expect((await page.goto("/setup"))?.status()).toBe(404);
+    await page.goto("/sign-in");
     await page.getByLabel("Email").fill(email);
-    for (const field of ["password", "confirm"])
-      await typeQuietly(page.locator(`input[name=${field}]`), PASSWORD);
-    await page.getByRole("button", { name: "Create the owner" }).click();
+    await typeQuietly(page.getByLabel("Password", { exact: true }), PASSWORD);
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
     await expectAt(page, /\/two-factor$/);
     await expect(page.locator("input[name=code]")).toBeVisible();
     const seed = secretOfKey(masked.keys[0] ?? "");
@@ -6531,6 +6536,19 @@ test("connects an assistant across sign-in and exchanges the code without browse
     await expect.poll(() => masked.codePages).toBe(1);
     await page.unrouteAll({ behavior: "wait" });
     await page.goto("/settings");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByText("Create role", { exact: true }).first().click();
+    await page.getByLabel("Role name", { exact: true }).fill("Dispatch");
+    await page
+      .locator("fieldset")
+      .filter({ hasText: "contact · read" })
+      .first()
+      .locator('input[value="name"]')
+      .check();
+    await page.getByRole("button", { name: "Create role", exact: true }).click();
+    await expect(page.getByText("Role created.")).toBeVisible();
+    await expect(page.getByText("Dispatch", { exact: true }).first()).toBeVisible();
+    await page.setViewportSize({ width: 1440, height: 900 });
     for (const name of ["Allow assistants for this company", "Owner"]) {
       const toggle = page.getByRole("switch", { name, exact: true });
       await expect(toggle).toHaveAttribute("aria-checked", "false");
