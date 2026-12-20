@@ -9,7 +9,7 @@ it("Saluti ships a valid declarative manifest", () => {
     manifest: {
       id: "com.example.saluti",
       publisher: "example",
-      version: "1.1.0",
+      version: "1.2.0",
       data: {
         grants: [
           { resource: "core.contact", op: "read", fields: ["name", "contact_id"] },

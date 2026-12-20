@@ -249,12 +249,16 @@ stable error code without record data.
   `core.contact` record. Its current session, row and field grants still
   apply.
 - A person-bound `core.plugin.records@1` invocation accepts paged
-  `records.list` (up to 50 rows per page with a keyset `cursor`),
-  `records.read`, `records.write` (`create` and `update` with
-  `expectedVersion` and optional `idempotencyKey`), and `actions.call`
-  for `core.plugin.data.undo@1`. PostgreSQL checks the active context,
-  16-call budget, contact site/role grants, optimistic version, and
-  plugin manifest grants on every call and audits each mutation.
+  `records.list` (up to 50 rows and 48 KiB JSON per page with a keyset
+  `cursor`), `records.read`, `records.write` (`create` and `update` with
+  required `expectedVersion` and optional UUID `idempotencyKey`), and
+  manifest-declared `actions.call` for `core.plugin.record.reverted@1`
+  (undo by server-stored `factId`). PostgreSQL enforces a 500 ms statement
+  timeout, the active context, 16-call budget, contact site/role grants
+  (writes currently require contact `update` on `notes`), optimistic
+  version, contact-scoped key uniqueness, and plugin manifest grants on
+  every call, recording user-attributed audit facts. Merged contacts keep
+  their plugin records on the absorbed contact row.
 - An event invocation has `input.operation` set to
   `core.contact.created@1`, with `input.fact` and `input.fields.contact_id`.
   The token expires within 30 seconds. Only the addressed installation

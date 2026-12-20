@@ -106,9 +106,7 @@ it("validates plugin record list, read, write, and undo bounds before connecting
     await undoPluginRecord(pool, recordTarget, token, {
       resource: "saluti.greeting",
       recordKey: "greeting-1",
-      expectedVersion: 0,
-      previousLabel: "Hello",
-      previousValue: "Hello",
+      factId: "not-a-uuid",
     }),
   ).toEqual({ status: "invalid" });
   expect(connect).toHaveBeenCalledTimes(0);

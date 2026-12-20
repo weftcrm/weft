@@ -1790,7 +1790,7 @@ it("restores a previous official card through retention without reporting tamper
   expect(await install()).toEqual({ answer: "restored" });
   expect(await loadOfficialPlugin(jobs, tenant, id, saluti.publisher)).toMatchObject({
     answer: "verified",
-    manifest: { version: "1.1.0" },
+    manifest: { version: "1.2.0" },
   });
   expect(
     (await admin.query("select label from weft.plugin_data where plugin = $1", [target])).rows,
@@ -1917,7 +1917,7 @@ it("lets only the verifying role quarantine a compiled official identity", async
   });
 });
 
-it("enforces paged reads, version conflicts, undo, budgets, two-site access and role revocation for plugin records", async () => {
+it("enforces paged reads, byte caps, true concurrency, server-side undo, timeouts, budgets, two-site and tenant isolation, and role revocation for plugin records", async () => {
   await installPlugin(business, company, owner, json);
   await perform("enable", id);
 
@@ -1939,6 +1939,17 @@ it("enforces paged reads, version conflicts, undo, budgets, two-site access and 
   await setPersonSites(business, company, owner, salesAId, [siteA]);
   const salesA = await actor(salesAId);
 
+  const salesBId = await createPerson(
+    business,
+    company,
+    owner,
+    { name: "Dario", email: "dario-s62@example.test" },
+    hash,
+  );
+  await setPersonRoles(business, company, owner, salesBId, [salesRole.id]);
+  await setPersonSites(business, company, owner, salesBId, [siteB]);
+  const salesB = await actor(salesBId);
+
   const viewerId = await createPerson(
     business,
     company,
@@ -1955,7 +1966,7 @@ it("enforces paged reads, version conflicts, undo, budgets, two-site access and 
     name: "Anna Site A",
     siteId: siteA,
   });
-  const contactB = await createContact(business, company, owner, {
+  const contactB = await createContact(business, company, salesB, {
     kind: "person",
     name: "Paolo Site B",
     siteId: siteB,
@@ -1969,140 +1980,238 @@ it("enforces paged reads, version conflicts, undo, budgets, two-site access and 
     operation: "core.plugin.records@1",
     targetId: contactA,
   };
-  const targetB: PluginContextTarget = { ...targetA, targetId: contactB };
+  const targetBAsA: PluginContextTarget = { ...targetA, targetId: contactB };
+  const targetB: PluginContextTarget = { ...targetA, actor: salesB, targetId: contactB };
 
-  // Two-site isolation: salesA cannot open a context for a contact at site B.
-  expect(await issuePluginContext(business, targetB)).toBeNull();
+  // Two-site isolation: salesA cannot open a context for contact B at site B.
+  expect(await issuePluginContext(business, targetBAsA)).toBeNull();
+
+  // Cross-company isolation: otherOwner in another tenant cannot open a context for contact A.
+  expect(
+    await issuePluginContext(business, { ...targetA, companyId: other, actor: otherOwner }),
+  ).toBeNull();
 
   const tokenA = await issuePluginContext(business, targetA);
+  const tokenB = await issuePluginContext(business, targetB);
   expect(tokenA).not.toBeNull();
-  if (!tokenA) return;
+  expect(tokenB).not.toBeNull();
+  if (!tokenA || !tokenB) return;
 
-  // Create three records with idempotency key check on the first.
+  // Cross-site shared key: both contacts can create the exact same record_key
+  // without colliding or leaking record_exists across sites.
   const idemKey = randomUUID();
-  const created1 = await writePluginRecord(business, targetA, tokenA, {
+  const createdA = await writePluginRecord(business, targetA, tokenA, {
     op: "create",
     resource: "saluti.greeting",
-    recordKey: "s62-a",
-    fields: { label: "First greeting", value: "Hello A" },
+    recordKey: "greeting",
+    fields: { label: "Site A greeting", value: "Hello A" },
     idempotencyKey: idemKey,
   });
-  expect(created1).toMatchObject({ status: "saved", recordKey: "s62-a", version: 1 });
+  expect(createdA).toMatchObject({ status: "saved", recordKey: "greeting", version: 1 });
+  const createdB = await writePluginRecord(business, targetB, tokenB, {
+    op: "create",
+    resource: "saluti.greeting",
+    recordKey: "greeting",
+    fields: { label: "Site B greeting", value: "Hello B" },
+  });
+  expect(createdB).toMatchObject({ status: "saved", recordKey: "greeting", version: 1 });
+
+  // Idempotency replay and conflict.
   expect(
     await writePluginRecord(business, targetA, tokenA, {
       op: "create",
       resource: "saluti.greeting",
-      recordKey: "s62-a",
-      fields: { label: "First greeting", value: "Hello A" },
+      recordKey: "greeting",
+      fields: { label: "Site A greeting", value: "Hello A" },
       idempotencyKey: idemKey,
     }),
-  ).toEqual({ status: "replayed", recordKey: "s62-a", version: 1 });
+  ).toEqual({ status: "replayed", recordKey: "greeting", version: 1 });
   expect(
     await writePluginRecord(business, targetA, tokenA, {
       op: "create",
       resource: "saluti.greeting",
-      recordKey: "s62-a",
+      recordKey: "greeting",
       fields: { label: "Different", value: "Hello A" },
       idempotencyKey: idemKey,
     }),
   ).toEqual({ status: "idempotency_conflict" });
 
+  // Undeclared plugin, resource, or field are denied.
   expect(
-    await writePluginRecord(business, targetA, tokenA, {
-      op: "create",
+    await listPluginRecords(business, { ...targetA, pluginId: "com.example.other" }, tokenA, {
       resource: "saluti.greeting",
-      recordKey: "s62-b",
-      fields: { label: "Second greeting", value: "Hello B" },
+      fields: ["label"],
     }),
-  ).toMatchObject({ status: "saved", recordKey: "s62-b", version: 1 });
+  ).toEqual({ status: "denied" });
   expect(
-    await writePluginRecord(business, targetA, tokenA, {
-      op: "create",
+    await listPluginRecords(business, targetA, tokenA, {
+      resource: "saluti.undeclared",
+      fields: ["label"],
+    }),
+  ).toEqual({ status: "denied" });
+  expect(
+    await listPluginRecords(business, targetA, tokenA, {
       resource: "saluti.greeting",
-      recordKey: "s62-c",
-      fields: { label: "Third greeting", value: "Hello C" },
+      fields: ["secret"],
     }),
-  ).toMatchObject({ status: "saved", recordKey: "s62-c", version: 1 });
+  ).toEqual({ status: "invalid" });
 
-  // Paged reads with exact field projection.
-  const page1 = await listPluginRecords(business, targetA, tokenA, {
-    resource: "saluti.greeting",
-    fields: ["record_key", "label", "version"],
-    limit: 2,
-  });
-  expect(page1).toEqual({
-    status: "ok",
-    items: [
-      { record_key: "s62-a", label: "First greeting", version: 1 },
-      { record_key: "s62-b", label: "Second greeting", version: 1 },
-    ],
-    nextCursor: "s62-b",
-  });
-  if (page1.status !== "ok" || !page1.nextCursor) return;
-  const page2 = await listPluginRecords(business, targetA, tokenA, {
-    resource: "saluti.greeting",
-    fields: ["record_key", "value"],
-    limit: 2,
-    cursor: page1.nextCursor,
-  });
-  expect(page2).toEqual({
-    status: "ok",
-    items: [{ record_key: "s62-c", value: "Hello C" }],
-    nextCursor: null,
-  });
-
-  // Concurrent version check: valid update succeeds, stale update is rejected.
-  const updated = await writePluginRecord(business, targetA, tokenA, {
-    op: "update",
-    resource: "saluti.greeting",
-    recordKey: "s62-a",
-    fields: { label: "Updated greeting", value: "Hello A v2" },
-    expectedVersion: 1,
-  });
-  expect(updated).toMatchObject({
-    status: "saved",
-    recordKey: "s62-a",
-    version: 2,
-    previous: { label: "First greeting", value: "Hello A", version: 1 },
-  });
-  expect(
-    await writePluginRecord(business, targetA, tokenA, {
+  // True concurrency: two simultaneous updates at version 1 -> one saved (v2), one version_conflict.
+  const tokenA2 = await issuePluginContext(business, targetA);
+  expect(tokenA2).not.toBeNull();
+  if (!tokenA2) return;
+  const [race1, race2] = await Promise.all([
+    writePluginRecord(business, targetA, tokenA, {
       op: "update",
       resource: "saluti.greeting",
-      recordKey: "s62-a",
-      fields: { label: "Stale edit" },
+      recordKey: "greeting",
+      fields: { label: "Race winner 1", value: "v2-a" },
       expectedVersion: 1,
     }),
-  ).toEqual({ status: "version_conflict", currentVersion: 2 });
+    writePluginRecord(business, targetA, tokenA2, {
+      op: "update",
+      resource: "saluti.greeting",
+      recordKey: "greeting",
+      fields: { label: "Race winner 2", value: "v2-b" },
+      expectedVersion: 1,
+    }),
+  ]);
+  const savedRace = [race1, race2].find((r) => r.status === "saved");
+  const conflictRace = [race1, race2].find((r) => r.status === "version_conflict");
+  expect(savedRace).toMatchObject({ status: "saved", recordKey: "greeting", version: 2 });
+  expect(conflictRace).toEqual({ status: "version_conflict", currentVersion: 2 });
+  if (!savedRace || savedRace.status !== "saved") return;
 
-  // Undo rejects stale version and restores when expectedVersion matches.
+  // Undo rejects fabricated factId, and real undo by factId restores server-stored previous values.
   expect(
     await undoPluginRecord(business, targetA, tokenA, {
       resource: "saluti.greeting",
-      recordKey: "s62-a",
-      expectedVersion: 1,
-      previousLabel: "First greeting",
-      previousValue: "Hello A",
+      recordKey: "greeting",
+      factId: randomUUID(),
     }),
-  ).toEqual({ status: "version_conflict", currentVersion: 2 });
+  ).toEqual({ status: "denied" });
   const reverted = await undoPluginRecord(business, targetA, tokenA, {
     resource: "saluti.greeting",
-    recordKey: "s62-a",
-    expectedVersion: 2,
-    previousLabel: "First greeting",
-    previousValue: "Hello A",
+    recordKey: "greeting",
+    factId: savedRace.factId,
   });
-  expect(reverted).toMatchObject({ status: "reverted", recordKey: "s62-a", version: 3 });
+  expect(reverted).toMatchObject({
+    status: "reverted",
+    recordKey: "greeting",
+    label: "Site A greeting",
+    value: "Hello A",
+    version: 3,
+  });
+  // Replaying the same factId after version advanced is rejected with version_conflict.
   expect(
-    await readPluginRecord(business, targetA, tokenA, "saluti.greeting", "s62-a", [
+    await undoPluginRecord(business, targetA, tokenA, {
+      resource: "saluti.greeting",
+      recordKey: "greeting",
+      factId: savedRace.factId,
+    }),
+  ).toEqual({ status: "version_conflict", currentVersion: 3 });
+
+  // Timeout rollback: holding lock_team causes statementTimeoutMs to cancel with zero ghost commit.
+  const blocker = await db.connect("admin");
+  try {
+    await blocker.query("begin");
+    await blocker.query("select weft.lock_team($1)", [company]);
+    const timedOut = await writePluginRecord(
+      business,
+      targetA,
+      tokenA,
+      {
+        op: "update",
+        resource: "saluti.greeting",
+        recordKey: "greeting",
+        fields: { label: "Ghost write", value: "never" },
+        expectedVersion: 3,
+      },
+      { statementTimeoutMs: 50 },
+    );
+    expect(timedOut).toEqual({ status: "timeout" });
+  } finally {
+    await blocker.query("rollback");
+    await blocker.end();
+  }
+  expect(
+    await readPluginRecord(business, targetA, tokenA2, "saluti.greeting", "greeting", [
       "label",
-      "value",
       "version",
     ]),
-  ).toEqual({
-    status: "ok",
-    record: { label: "First greeting", value: "Hello A", version: 3 },
+  ).toEqual({ status: "ok", record: { label: "Site A greeting", version: 3 } });
+
+  // plugin_data_put bumps version on global rows and never touches contact-scoped rows.
+  await asViewer(business, company, owner, async (client) => {
+    expect(
+      (
+        await client.query(
+          "select weft.plugin_data_put($1, 'saluti.greeting', 'greeting', 'Global v1', '\"g1\"') as answer",
+          [id],
+        )
+      ).rows[0]?.answer,
+    ).toBe("saved");
+    expect(
+      (
+        await client.query(
+          "select weft.plugin_data_put($1, 'saluti.greeting', 'greeting', 'Global v2', '\"g2\"') as answer",
+          [id],
+        )
+      ).rows[0]?.answer,
+    ).toBe("saved");
   });
+  const globalRow = await admin.query<{ version: number; label: string }>(
+    `select d.version, d.label from weft.plugin_data d
+      join weft.plugins p on p.id = d.plugin
+     where d.company_id = $1 and p.plugin_id = $2 and d.record_key = 'greeting' and d.contact_id is null`,
+    [company, id],
+  );
+  expect(globalRow.rows).toEqual([{ version: 2, label: "Global v2" }]);
+  expect(
+    await readPluginRecord(business, targetA, tokenA2, "saluti.greeting", "greeting", [
+      "label",
+      "version",
+    ]),
+  ).toEqual({ status: "ok", record: { label: "Site A greeting", version: 3 } });
+
+  // Byte-bounded pagination (>64 KiB total across 5 rows of 14 KiB each):
+  // every returned page stays under 64 KiB and cursor retrieves all rows.
+  const pageToken = await issuePluginContext(business, targetA);
+  expect(pageToken).not.toBeNull();
+  if (!pageToken) return;
+  const bigValue = "x".repeat(14_000);
+  for (let i = 1; i <= 5; i++) {
+    expect(
+      await writePluginRecord(business, targetA, pageToken, {
+        op: "create",
+        resource: "saluti.greeting",
+        recordKey: `big-${i}`,
+        fields: { label: `Big ${i}`, value: bigValue },
+      }),
+    ).toMatchObject({ status: "saved", version: 1 });
+  }
+  const collected: string[] = [];
+  let cursor: string | undefined;
+  let pages = 0;
+  do {
+    const page = await listPluginRecords(business, targetA, pageToken, {
+      resource: "saluti.greeting",
+      fields: ["record_key", "label", "value", "version"],
+      limit: 50,
+      ...(cursor ? { cursor } : {}),
+    });
+    expect(page.status).toBe("ok");
+    if (page.status !== "ok") return;
+    expect(Buffer.byteLength(JSON.stringify(page), "utf8")).toBeLessThan(65_536);
+    for (const item of page.items) {
+      if (item.record_key) collected.push(item.record_key);
+    }
+    cursor = page.nextCursor ?? undefined;
+    pages += 1;
+  } while (cursor !== undefined);
+  expect(pages).toBeGreaterThanOrEqual(2);
+  expect(collected).toEqual(["big-1", "big-2", "big-3", "big-4", "big-5", "greeting"]);
+  await releasePluginContext(business, targetA, pageToken);
 
   // Read-only viewer can read but cannot write.
   const viewerTarget: PluginContextTarget = { ...targetA, actor: readOnly };
@@ -2110,32 +2219,42 @@ it("enforces paged reads, version conflicts, undo, budgets, two-site access and 
   expect(viewerToken).not.toBeNull();
   if (!viewerToken) return;
   expect(
-    await readPluginRecord(business, viewerTarget, viewerToken, "saluti.greeting", "s62-a", [
+    await readPluginRecord(business, viewerTarget, viewerToken, "saluti.greeting", "greeting", [
       "label",
     ]),
-  ).toEqual({ status: "ok", record: { label: "First greeting" } });
+  ).toEqual({ status: "ok", record: { label: "Site A greeting" } });
   expect(
     await writePluginRecord(business, viewerTarget, viewerToken, {
       op: "update",
       resource: "saluti.greeting",
-      recordKey: "s62-a",
+      recordKey: "greeting",
       fields: { label: "Viewer edit" },
       expectedVersion: 3,
     }),
   ).toEqual({ status: "denied" });
   await releasePluginContext(business, viewerTarget, viewerToken);
 
-  // Per-context call budget (16 calls max).
+  // Per-context call budget (16 admitted calls max; manifest/resource denials do not consume budget).
   const budgetToken = await issuePluginContext(business, targetA);
   expect(budgetToken).not.toBeNull();
   if (!budgetToken) return;
+  expect(
+    await listPluginRecords(business, targetA, budgetToken, {
+      resource: "saluti.undeclared",
+      fields: ["label"],
+    }),
+  ).toEqual({ status: "denied" });
   for (let i = 0; i < 16; i++) {
     expect(
-      await readPluginRecord(business, targetA, budgetToken, "saluti.greeting", "s62-a", ["label"]),
+      await readPluginRecord(business, targetA, budgetToken, "saluti.greeting", "greeting", [
+        "label",
+      ]),
     ).toMatchObject({ status: "ok" });
   }
   expect(
-    await readPluginRecord(business, targetA, budgetToken, "saluti.greeting", "s62-a", ["label"]),
+    await readPluginRecord(business, targetA, budgetToken, "saluti.greeting", "greeting", [
+      "label",
+    ]),
   ).toEqual({ status: "budget_exceeded" });
   await releasePluginContext(business, targetA, budgetToken);
 
@@ -2148,14 +2267,16 @@ it("enforces paged reads, version conflicts, undo, budgets, two-site access and 
     await writePluginRecord(business, targetA, revokedToken, {
       op: "update",
       resource: "saluti.greeting",
-      recordKey: "s62-a",
+      recordKey: "greeting",
       fields: { label: "After downgrade" },
       expectedVersion: 3,
     }),
   ).toEqual({ status: "denied" });
   await setPersonSites(business, company, owner, salesAId, [siteB]);
   expect(
-    await readPluginRecord(business, targetA, revokedToken, "saluti.greeting", "s62-a", ["label"]),
+    await readPluginRecord(business, targetA, revokedToken, "saluti.greeting", "greeting", [
+      "label",
+    ]),
   ).toEqual({ status: "denied" });
   await releasePluginContext(business, targetA, revokedToken);
 
@@ -2172,21 +2293,37 @@ it("enforces paged reads, version conflicts, undo, budgets, two-site access and 
   ).toEqual({ status: "denied" });
   await releasePluginContext(business, viewerTarget, disableToken);
   await releasePluginContext(business, targetA, tokenA);
+  await releasePluginContext(business, targetA, tokenA2);
+  await releasePluginContext(business, targetB, tokenB);
 
-  // Verify audit facts were recorded for create, update, and revert.
-  const facts = await admin.query<{ action_id: string }>(
-    `select action_id from weft.audit_facts
-      where company_id = $1 and action_id in (
-        'core.plugin.data.created', 'core.plugin.data.updated', 'core.plugin.data.reverted'
+  // Verify user-attributed audit facts (actor_kind = 'user') and previous snapshot on reverted fact.
+  const facts = await admin.query<{
+    action_id: string;
+    actor_kind: string;
+    actor_name: string;
+    body: Record<string, unknown>;
+  }>(
+    `select f.action_id, f.actor_kind, f.actor_name, ac.body
+       from weft.audit_facts f
+       join weft.audit_content ac on ac.company_id = f.company_id and ac.fact_id = f.id
+      where f.company_id = $1 and f.action_id in (
+        'core.plugin.record.created', 'core.plugin.record.updated', 'core.plugin.record.reverted'
       )
-      order by occurred_at, id`,
+      order by f.occurred_at, f.id`,
     [company],
   );
+  expect(facts.rows.every((r) => r.actor_kind === "user")).toBe(true);
   expect(facts.rows.map((r) => r.action_id)).toEqual(
     expect.arrayContaining([
-      "core.plugin.data.created",
-      "core.plugin.data.updated",
-      "core.plugin.data.reverted",
+      "core.plugin.record.created",
+      "core.plugin.record.updated",
+      "core.plugin.record.reverted",
     ]),
   );
+  const revertedFact = facts.rows.find((r) => r.action_id === "core.plugin.record.reverted");
+  expect(revertedFact?.body).toMatchObject({
+    reverted_fact_id: savedRace.factId,
+    previous: { version: 2 },
+    version: 3,
+  });
 });

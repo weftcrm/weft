@@ -35,10 +35,17 @@ function granted(manifest: PluginManifest, request: RpcRequest): boolean {
   const { params } = request;
   if (request.method === "records.list") {
     if (Object.keys(params).length === 0) return false;
+    const resource = params.resource;
+    if (
+      typeof resource !== "string" ||
+      (!resource.startsWith("core.") && !manifest.data.adds.recordTypes.includes(resource))
+    ) {
+      return false;
+    }
     const fields = Array.isArray(params.fields) ? params.fields : [];
     return manifest.data.grants.some(
       (grant) =>
-        grant.resource === params.resource &&
+        grant.resource === resource &&
         grant.op === "read" &&
         "fields" in grant &&
         fields.every((field) => grant.fields.includes(field)),
@@ -48,13 +55,20 @@ function granted(manifest: PluginManifest, request: RpcRequest): boolean {
     const ref = params.ref;
     return typeof ref === "string" && manifest.actions.some((action) => action.calls.includes(ref));
   }
+  const resource = params.resource;
+  if (
+    typeof resource !== "string" ||
+    (!resource.startsWith("core.") && !manifest.data.adds.recordTypes.includes(resource))
+  ) {
+    return false;
+  }
   const op = request.method === "records.read" ? "read" : params.op;
   const fields = Array.isArray(params.fields)
     ? params.fields
     : Object.keys(params.fields as object);
   return manifest.data.grants.some(
     (grant) =>
-      grant.resource === params.resource &&
+      grant.resource === resource &&
       grant.op === op &&
       "fields" in grant &&
       fields.every((field) => grant.fields.includes(field)),

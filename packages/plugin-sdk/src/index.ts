@@ -31,6 +31,7 @@ export {
   checkedRequest,
   checkedResponse,
   MAX_LIST_LIMIT,
+  MAX_RECORD_VALUE_BYTES,
   MAX_RECORD_VERSION,
   MAX_RPC_BYTES,
   MAX_RPC_DEPTH,

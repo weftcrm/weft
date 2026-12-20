@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+// Declarative Saluti demo record route. Scoped strictly to SALUTI and its
+// saluti.greeting resource; never exposes raw storage of arbitrary plugins.
 import {
   issuePluginContext,
   listPluginRecords,
@@ -17,11 +19,27 @@ import { canReadContactFor, viewer } from "../../read";
 
 export const dynamic = "force-dynamic";
 const cacheHeaders = { "Cache-Control": "private, no-store" };
+const DEMO_RESOURCE = "saluti.greeting";
+const DEMO_RECORD_KEY = "greeting";
+const DEMO_TEXT_MAX_BYTES = 256;
 
 function parseLimit(raw: string | null): number | undefined {
   if (raw === null || raw === "") return undefined;
   const parsed = Number(raw);
   return Number.isSafeInteger(parsed) ? parsed : -1;
+}
+
+function validDemoTarget(pluginId: unknown, publisher: unknown, resource: unknown): boolean {
+  if (pluginId !== undefined && pluginId !== null && pluginId !== SALUTI.id) return false;
+  if (publisher !== undefined && publisher !== null && publisher !== SALUTI.publisher) return false;
+  if (resource !== undefined && resource !== null && resource !== DEMO_RESOURCE) return false;
+  return true;
+}
+
+function validDemoText(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  const bytes = Buffer.byteLength(value, "utf8");
+  return bytes >= 1 && bytes <= DEMO_TEXT_MAX_BYTES;
 }
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -35,16 +53,22 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
       return Response.json({ status: "denied" }, { status: 404, headers: cacheHeaders });
     }
     const url = new URL(request.url);
-    const pluginId = url.searchParams.get("plugin") ?? SALUTI.id;
-    const publisher = url.searchParams.get("publisher") ?? SALUTI.publisher;
-    const resource = url.searchParams.get("resource") ?? "saluti.greeting";
+    if (
+      !validDemoTarget(
+        url.searchParams.get("plugin"),
+        url.searchParams.get("publisher"),
+        url.searchParams.get("resource"),
+      )
+    ) {
+      return Response.json({ status: "denied" }, { status: 403, headers: cacheHeaders });
+    }
     const limit = parseLimit(url.searchParams.get("limit"));
     const cursor = url.searchParams.get("cursor") ?? undefined;
     if (limit !== undefined && (limit < 1 || limit > 50)) {
       return Response.json({ status: "invalid" }, { status: 400, headers: cacheHeaders });
     }
 
-    const verified = await loadOfficialPlugin(host, company, pluginId, publisher);
+    const verified = await loadOfficialPlugin(host, company, SALUTI.id, SALUTI.publisher);
     if (verified && verified.answer !== "verified") {
       return Response.json({ status: "denied" }, { status: 403, headers: cacheHeaders });
     }
@@ -52,8 +76,8 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     const target: PluginContextTarget = {
       companyId: company,
       actor: person,
-      pluginId,
-      publisher,
+      pluginId: SALUTI.id,
+      publisher: SALUTI.publisher,
       operation: "core.plugin.records@1",
       targetId: id,
     };
@@ -69,7 +93,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     }
     try {
       const listed = await listPluginRecords(pool, target, token, {
-        resource,
+        resource: DEMO_RESOURCE,
         fields: ["record_key", "label", "value", "version"],
         ...(limit === undefined ? {} : { limit }),
         ...(cursor === undefined ? {} : { cursor }),
@@ -117,16 +141,16 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       return Response.json({ status: "invalid" }, { status: 400, headers: cacheHeaders });
     }
 
+    if (!validDemoTarget(body.pluginId, body.publisher, body.resource)) {
+      return Response.json({ status: "denied" }, { status: 403, headers: cacheHeaders });
+    }
     const op = body.op;
-    const pluginId = typeof body.pluginId === "string" ? body.pluginId : SALUTI.id;
-    const publisher = typeof body.publisher === "string" ? body.publisher : SALUTI.publisher;
-    const resource = typeof body.resource === "string" ? body.resource : "saluti.greeting";
-    const recordKey = typeof body.recordKey === "string" ? body.recordKey : "";
-    if (op !== "create" && op !== "update" && op !== "undo") {
+    const recordKey = body.recordKey === undefined ? DEMO_RECORD_KEY : body.recordKey;
+    if ((op !== "create" && op !== "update" && op !== "undo") || recordKey !== DEMO_RECORD_KEY) {
       return Response.json({ status: "invalid" }, { status: 400, headers: cacheHeaders });
     }
 
-    const verified = await loadOfficialPlugin(host, company, pluginId, publisher);
+    const verified = await loadOfficialPlugin(host, company, SALUTI.id, SALUTI.publisher);
     if (verified && verified.answer !== "verified") {
       return Response.json({ status: "denied" }, { status: 403, headers: cacheHeaders });
     }
@@ -134,8 +158,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     const target: PluginContextTarget = {
       companyId: company,
       actor: person,
-      pluginId,
-      publisher,
+      pluginId: SALUTI.id,
+      publisher: SALUTI.publisher,
       operation: "core.plugin.records@1",
       targetId: id,
     };
@@ -152,11 +176,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     try {
       if (op === "undo") {
         const result = await undoPluginRecord(pool, target, token, {
-          resource,
-          recordKey,
-          expectedVersion: typeof body.expectedVersion === "number" ? body.expectedVersion : -1,
-          previousLabel: typeof body.previousLabel === "string" ? body.previousLabel : "",
-          previousValue: body.previousValue,
+          resource: DEMO_RESOURCE,
+          recordKey: DEMO_RECORD_KEY,
+          factId: typeof body.factId === "string" ? body.factId : "",
         });
         const status =
           result.status === "reverted"
@@ -173,14 +195,18 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
         return Response.json(result, { status, headers: cacheHeaders });
       }
 
-      const fields: Record<string, unknown> = {};
-      if (typeof body.label === "string") fields.label = body.label;
-      if (Object.hasOwn(body, "value")) fields.value = body.value;
+      if (!validDemoText(body.label)) {
+        return Response.json({ status: "invalid" }, { status: 400, headers: cacheHeaders });
+      }
+      const value = Object.hasOwn(body, "value") ? body.value : body.label;
+      if (!validDemoText(value)) {
+        return Response.json({ status: "invalid" }, { status: 400, headers: cacheHeaders });
+      }
       const result = await writePluginRecord(pool, target, token, {
         op,
-        resource,
-        recordKey,
-        fields,
+        resource: DEMO_RESOURCE,
+        recordKey: DEMO_RECORD_KEY,
+        fields: { label: body.label, value },
         ...(typeof body.expectedVersion === "number"
           ? { expectedVersion: body.expectedVersion }
           : {}),

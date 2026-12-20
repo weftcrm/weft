@@ -141,7 +141,7 @@ const WEB_PLUGINS = [
   "function weft.plugin_record_list(p_token bytea, p_plugin text, p_target uuid, p_resource text, p_fields text[], p_limit integer, p_after text): EXECUTE",
   "function weft.plugin_record_read(p_token bytea, p_plugin text, p_target uuid, p_resource text, p_record_key text, p_fields text[]): EXECUTE",
   "function weft.plugin_record_write(p_token bytea, p_plugin text, p_target uuid, p_op text, p_resource text, p_record_key text, p_fields jsonb, p_expected_version integer, p_idempotency_key uuid): EXECUTE",
-  "function weft.plugin_record_undo(p_token bytea, p_plugin text, p_target uuid, p_resource text, p_record_key text, p_expected_version integer, p_previous_label text, p_previous_value jsonb): EXECUTE",
+  "function weft.plugin_record_undo(p_token bytea, p_plugin text, p_target uuid, p_resource text, p_record_key text, p_fact_id uuid): EXECUTE",
   "function weft.plugin_data_get(p_plugin_id text, p_resource text, p_key text): EXECUTE",
   "function weft.plugin_data_put(p_plugin_id text, p_resource text, p_key text, p_label text, p_value jsonb): EXECUTE",
   "function weft.plugin_search(p_plugin_id text, p_prefix text): EXECUTE",

@@ -713,7 +713,7 @@ export const exclusions = [
   ),
   exclude(
     "Manage plugins and their bindings in Settings. Plugin writes and individual record requests are outside this catalogue.",
-    "plugin.bound plugin.data.created plugin.data.reverted plugin.data.updated plugin.disabled plugin.enabled plugin.installed plugin.integrity_mismatch plugin.purged plugin.restored plugin.suspended plugin.uninstalled",
+    "plugin.bound plugin.data.created plugin.disabled plugin.enabled plugin.installed plugin.integrity_mismatch plugin.purged plugin.record.created plugin.record.reverted plugin.record.updated plugin.restored plugin.suspended plugin.uninstalled",
     "contacts/[id]/plugin-records installRegimeAction submitPluginAction tryVendite vendite/action",
   ),
   exclude(

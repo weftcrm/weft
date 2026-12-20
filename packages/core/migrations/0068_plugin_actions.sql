@@ -1,12 +1,32 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- S62: versioned plugin records, paged reads, optimistic concurrency,
--- per-context call budgets, and audited writes/reverts through the SDK.
+-- S62: versioned plugin records, byte-bounded paged reads, optimistic concurrency,
+-- per-context call budgets, contact-scoped unique keys, and user-attributed
+-- audited writes/reverts through the SDK.
+--
+-- Note: contact-scoped plugin record writes currently require the contact
+-- `update` grant on `notes` (until dedicated record-subject grants land).
+-- Merged contacts retain their plugin records on the absorbed contact row
+-- (hidden while merged, visible again if unmerged).
 
 alter table weft.plugin_data
   add column version integer not null default 1 check (version >= 1),
   add column contact_id uuid,
   add constraint plugin_data_contact_fkey
     foreign key (company_id, contact_id) references weft.contacts (company_id, id) on delete cascade;
+
+-- Replace the tenant-wide unique constraint with separate partial unique
+-- indexes so contact-scoped records cannot collide or leak existence across
+-- sites, while global (contact_id is null) records keep their S26/S29 uniqueness.
+alter table weft.plugin_data
+  drop constraint plugin_data_company_id_plugin_resource_record_key_key;
+
+create unique index plugin_data_global_key
+  on weft.plugin_data (company_id, plugin, resource, record_key)
+  where contact_id is null;
+
+create unique index plugin_data_contact_key
+  on weft.plugin_data (company_id, plugin, contact_id, resource, record_key)
+  where contact_id is not null;
 
 create index plugin_data_contact_page
   on weft.plugin_data (company_id, plugin, contact_id, resource, record_key)
@@ -18,10 +38,106 @@ alter table weft.plugin_contexts
     check (operation in ('core.contact.read@1', 'core.contact.created@1', 'core.plugin.records@1')),
   add column calls_used integer not null default 0 check (calls_used between 0 and 16);
 
-insert into weft_meta.actions (action_id, action_version, target_kind, allow_system, keep_days)
+-- User-attributed contact-scoped plugin record actions.
+insert into weft_meta.actions (
+  action_id, action_version, target_kind, allow_system, keep_days,
+  grant_resource, grant_operation, grant_fields
+)
 values
-  ('core.plugin.data.updated', 1, 'plugin', array['plugin_runner'], 365),
-  ('core.plugin.data.reverted', 1, 'plugin', array['plugin_runner'], 365);
+  ('core.plugin.record.created', 1, 'contact', '{}', 365, 'contact', 'update', array['notes']),
+  ('core.plugin.record.updated', 1, 'contact', '{}', 365, 'contact', 'update', array['notes']),
+  ('core.plugin.record.reverted', 1, 'contact', '{}', 365, 'contact', 'update', array['notes']);
+
+-- Keep plugin_data_put scoped to global (contact_id is null) rows and bump
+-- version on overwrite so optimistic concurrency is never bypassed.
+create or replace function weft.plugin_data_put(
+  p_plugin_id text, p_resource text, p_key text, p_label text, p_value jsonb
+) returns text
+  language plpgsql volatile security definer set search_path = ''
+  as $$
+  declare
+    person uuid := weft.plugin_manager();
+    installation uuid;
+    company uuid := weft.require_company();
+  begin
+    if p_key is null or p_key !~ '^[a-z0-9][a-z0-9_-]{0,62}$'
+       or p_label is null or pg_catalog.octet_length(p_label) not between 1 and 256
+       or p_value is null or pg_catalog.pg_column_size(p_value) > 16384 then
+      return 'invalid';
+    end if;
+    select p.id into installation from weft.plugins p
+     where p.plugin_id = p_plugin_id and p.state = 'enabled'
+       and (p.manifest#>'{data,adds,recordTypes}') operator(pg_catalog.?) p_resource
+     for update;
+    if installation is null then return 'missing'; end if;
+    insert into weft.plugin_data (company_id, plugin, resource, record_key, label, value)
+      values (company, installation, p_resource, p_key, p_label, p_value)
+      on conflict (company_id, plugin, resource, record_key) where contact_id is null do update
+        set label = excluded.label,
+            value = excluded.value,
+            version = weft.plugin_data.version + 1;
+    return 'saved';
+  end
+  $$;
+revoke all on function weft.plugin_data_put(text, text, text, text, jsonb) from public;
+grant execute on function weft.plugin_data_put(text, text, text, text, jsonb) to weft_business;
+
+-- Keep S29 event record creation targeting the partial global unique index.
+create or replace function weft.plugin_event_create_record(
+  p_installation uuid, p_token bytea, p_digest text, p_key uuid,
+  p_resource text, p_record_key text, p_label text, p_value jsonb
+) returns text
+  language plpgsql volatile security definer set search_path = ''
+  as $$
+  declare
+    company uuid := weft.require_company();
+    ctx weft.plugin_event_contexts%rowtype;
+    hash bytea;
+    previous bytea;
+    call_id uuid := pg_catalog.gen_random_uuid();
+  begin
+    if p_key is null or p_resource is null or pg_catalog.octet_length(p_resource) > 120
+       or p_record_key is null or p_record_key !~ '^[a-z0-9][a-z0-9_-]{0,62}$'
+       or p_label is null or pg_catalog.octet_length(p_label) not between 1 and 256
+       or p_value is null or pg_catalog.jsonb_typeof(p_value) in ('object', 'array')
+       or pg_catalog.pg_column_size(p_value) > 16384 then return 'invalid'; end if;
+    perform weft.lock_team(company);
+    ctx := weft.plugin_event_context_live(p_installation, p_token, p_digest, true);
+    if ctx.id is null then return 'context_denied'; end if;
+    if not exists (
+      select from weft.plugins p
+      cross join lateral pg_catalog.jsonb_array_elements(p.manifest#>'{data,grants}') g
+      where p.id = ctx.installation and (p.manifest#>'{data,adds,recordTypes}') ? p_resource
+        and g->>'resource' = p_resource and g->>'op' = 'create'
+        and (g->'fields') ?& array['record_key', 'label', 'value']
+    ) then return 'denied'; end if;
+    hash := pg_catalog.sha256(pg_catalog.convert_to(
+      pg_catalog.jsonb_build_array(ctx.fact, p_resource, p_record_key, p_label, p_value)::text, 'UTF8'));
+    select receipt.input_hash into previous from weft.plugin_write_receipts receipt
+      where receipt.installation = ctx.installation and receipt.idempotency_key = p_key;
+    if found then
+      return case when previous = hash then 'replayed' else 'idempotency_conflict' end;
+    end if;
+    if (select count(*) from weft.plugin_write_receipts r where r.installation = ctx.installation)
+       >= 2048 then return 'receipt_limit'; end if;
+    insert into weft.plugin_data (company_id, plugin, resource, record_key, label, value)
+    values (company, ctx.installation, p_resource, p_record_key, p_label, p_value)
+    on conflict (company_id, plugin, resource, record_key) where contact_id is null do nothing;
+    if not found then return 'record_exists'; end if;
+    insert into weft.plugin_write_receipts (company_id, installation, idempotency_key, input_hash)
+    values (company, ctx.installation, p_key, hash);
+    perform weft.open_action_attempt(call_id, 'system', 'plugin_runner', 'cli',
+      'core.plugin.data.created', 1, 'plugin', ctx.installation, 'plugin_runner', 30);
+    perform weft.write_action_fact(call_id, 'succeeded', 'system', 'plugin_runner', 'cli',
+      'core.plugin.data.created', 1, 'plugin', ctx.installation,
+      pg_catalog.jsonb_build_object('installation', ctx.installation, 'acting_for_user', null,
+        'fact', ctx.fact, 'resource', p_resource, 'record_key', p_record_key));
+    perform weft.close_attempt_row(call_id);
+    return 'saved';
+  end
+  $$;
+revoke all on function weft.plugin_event_create_record(uuid, bytea, text, uuid, text, text, text, jsonb) from public;
+grant execute on function weft.plugin_event_create_record(uuid, bytea, text, uuid, text, text, text, jsonb) to weft_jobs;
 
 create function weft.plugin_record_declared(
   p_card jsonb, p_resource text, p_op text, p_fields text[]
@@ -51,6 +167,17 @@ create function weft.plugin_records_declared(p_card jsonb) returns boolean
   $$;
 revoke all on function weft.plugin_records_declared(jsonb) from public;
 
+create function weft.plugin_action_calls_declared(p_card jsonb, p_ref text) returns boolean
+  language sql stable set search_path = ''
+  as $$
+    select exists (
+      select from pg_catalog.jsonb_array_elements(p_card->'actions') a
+       where pg_catalog.jsonb_typeof(a->'calls') = 'array'
+         and (a->'calls') ? p_ref
+    )
+  $$;
+revoke all on function weft.plugin_action_calls_declared(jsonb, text) from public;
+
 create or replace function weft.plugin_context_rights(
   p_person uuid, p_chain text[], p_operation text, p_target uuid
 ) returns table (fields text[], revisions uuid[])
@@ -76,6 +203,7 @@ create or replace function weft.plugin_context_rights(
     fields := weft.visible_fields(p_person, 'contact', contact, array[site], assignee);
     if pg_catalog.cardinality(fields) = 0 then return; end if;
     if p_operation = 'core.contact.created@1' then
+      -- S14 exposes a contact's identity to a person who can read that row.
       fields := array['contact_id'];
     elsif p_operation = 'core.plugin.records@1' then
       fields := array['records'];
@@ -132,6 +260,8 @@ create or replace function weft.plugin_context_issue(
        or pg_catalog.octet_length(p_caller) > 120 or pg_catalog.octet_length(p_publisher) > 63 then
       return false;
     end if;
+    -- Count only live rows for this person. Contending calls fail closed
+    -- without waiting or entering the team lock.
     if not pg_catalog.pg_try_advisory_xact_lock(
       pg_catalog.hashtextextended('weft.plugin-person:' || company::text || ':' || actor_id::text, 0)
     ) then
@@ -151,6 +281,8 @@ create or replace function weft.plugin_context_issue(
       deadline := least(deadline, parent.expires_at);
     end if;
 
+    -- Order issuance with uninstall's row cleanup, without waiting behind
+    -- lifecycle changes. Projection still checks all revisions on every use.
     perform p.id from weft.plugins p where p.plugin_id = any (chain)
       order by p.plugin_id collate "C" for share nowait;
     if p_publisher is not null and not exists (
@@ -163,6 +295,8 @@ create or replace function weft.plugin_context_issue(
     end if;
     if pg_catalog.cardinality(rights.fields) = 0 then return false; end if;
 
+    -- Unique bounded slots provide an exact tenant cap. Skip contended
+    -- slots so issuance for one person does not lock the entire tenant.
     for candidate in
       select n as slot, c.id from pg_catalog.generate_series(1, 2048) n
         left join weft.plugin_contexts c on c.company_id = company and c.slot = n
@@ -205,7 +339,7 @@ grant execute on function weft.plugin_context_issue(bytea, text, text, uuid, byt
 
 create function weft.plugin_runner_records_person(
   p_token bytea, p_plugin text, p_target uuid, p_digest text, p_publisher text, p_version text
-) returns table (installation uuid, publisher text, version text)
+) returns table (installation uuid, publisher text, version text, manifest jsonb)
   language plpgsql volatile security definer set search_path = ''
   as $$
   declare
@@ -229,7 +363,7 @@ create function weft.plugin_runner_records_person(
     elsif ctx.runner_digest <> p_digest then
       return;
     end if;
-    return query select card.id, p_publisher, p_version;
+    return query select card.id, p_publisher, p_version, card.manifest;
   end
   $$;
 revoke all on function weft.plugin_runner_records_person(bytea, text, uuid, text, text, text) from public;
@@ -258,6 +392,8 @@ create function weft.plugin_record_project(p_row weft.plugin_data, p_fields text
   $$;
 revoke all on function weft.plugin_record_project(weft.plugin_data, text[]) from public;
 
+-- Paged read bounded both by item limit (1..50) and by 48 KiB JSON byte budget
+-- so the encoded RPC response always fits within the 64 KiB broker frame.
 create function weft.plugin_record_list(
   p_token bytea, p_plugin text, p_target uuid, p_resource text, p_fields text[],
   p_limit integer, p_after text
@@ -270,6 +406,10 @@ create function weft.plugin_record_list(
     ctx weft.plugin_contexts%rowtype;
     card weft.plugins%rowtype;
     row_rec weft.plugin_data%rowtype;
+    row_json jsonb;
+    row_bytes integer;
+    total_bytes integer := 128;
+    max_page_bytes constant integer := 49152;
     items jsonb := '[]';
     next_cursor text := null;
     last_key text := null;
@@ -319,7 +459,14 @@ create function weft.plugin_record_list(
         next_cursor := last_key;
         exit;
       end if;
-      items := items || pg_catalog.jsonb_build_array(weft.plugin_record_project(row_rec, p_fields));
+      row_json := weft.plugin_record_project(row_rec, p_fields);
+      row_bytes := pg_catalog.octet_length(row_json::text) + 2;
+      if seen > 0 and total_bytes + row_bytes > max_page_bytes then
+        next_cursor := last_key;
+        exit;
+      end if;
+      items := items || pg_catalog.jsonb_build_array(row_json);
+      total_bytes := total_bytes + row_bytes;
       last_key := row_rec.record_key;
       seen := seen + 1;
     end loop;
@@ -507,7 +654,8 @@ create function weft.plugin_record_write(
       insert into weft.plugin_data
         (company_id, plugin, contact_id, resource, record_key, label, value, version)
       values (company, card.id, p_target, p_resource, p_record_key, next_label, next_value, 1)
-      on conflict (company_id, plugin, resource, record_key) do nothing;
+      on conflict (company_id, plugin, contact_id, resource, record_key)
+        where contact_id is not null do nothing;
       if not found then
         return pg_catalog.jsonb_build_object('status', 'record_exists');
       end if;
@@ -515,13 +663,13 @@ create function weft.plugin_record_write(
         insert into weft.plugin_write_receipts (company_id, installation, idempotency_key, input_hash)
         values (company, card.id, p_idempotency_key, hash);
       end if;
-      perform weft.open_action_attempt(call_id, 'system', 'plugin_runner', 'web',
-        'core.plugin.data.created', 1, 'plugin', card.id, 'plugin_runner', 30);
-      perform weft.write_action_fact(call_id, 'succeeded', 'system', 'plugin_runner', 'web',
-        'core.plugin.data.created', 1, 'plugin', card.id,
+      perform weft.open_action_attempt(call_id, 'user', person::text, 'web',
+        'core.plugin.record.created', 1, 'contact', p_target, 'plugin_actions', 30);
+      perform weft.write_action_fact(call_id, 'succeeded', 'user', person::text, 'web',
+        'core.plugin.record.created', 1, 'contact', p_target,
         pg_catalog.jsonb_build_object(
           'installation', card.id,
-          'acting_for_user', person,
+          'plugin_id', p_plugin,
           'contact_id', p_target,
           'resource', p_resource,
           'record_key', p_record_key,
@@ -561,13 +709,13 @@ create function weft.plugin_record_write(
       insert into weft.plugin_write_receipts (company_id, installation, idempotency_key, input_hash)
       values (company, card.id, p_idempotency_key, hash);
     end if;
-    perform weft.open_action_attempt(call_id, 'system', 'plugin_runner', 'web',
-      'core.plugin.data.updated', 1, 'plugin', card.id, 'plugin_runner', 30);
-    perform weft.write_action_fact(call_id, 'succeeded', 'system', 'plugin_runner', 'web',
-      'core.plugin.data.updated', 1, 'plugin', card.id,
+    perform weft.open_action_attempt(call_id, 'user', person::text, 'web',
+      'core.plugin.record.updated', 1, 'contact', p_target, 'plugin_actions', 30);
+    perform weft.write_action_fact(call_id, 'succeeded', 'user', person::text, 'web',
+      'core.plugin.record.updated', 1, 'contact', p_target,
       pg_catalog.jsonb_build_object(
         'installation', card.id,
-        'acting_for_user', person,
+        'plugin_id', p_plugin,
         'contact_id', p_target,
         'resource', p_resource,
         'record_key', p_record_key,
@@ -583,11 +731,6 @@ create function weft.plugin_record_write(
       'status', 'saved',
       'record_key', p_record_key,
       'version', existing.version + 1,
-      'previous', pg_catalog.jsonb_build_object(
-        'label', existing.label,
-        'value', existing.value,
-        'version', existing.version
-      ),
       'fact_id', call_id
     );
   end
@@ -595,9 +738,11 @@ create function weft.plugin_record_write(
 revoke all on function weft.plugin_record_write(bytea, text, uuid, text, text, text, jsonb, integer, uuid) from public;
 grant execute on function weft.plugin_record_write(bytea, text, uuid, text, text, text, jsonb, integer, uuid) to weft_business;
 
+-- Undo strictly by server-stored audit fact_id. Never accepts caller-supplied
+-- previous values; rejects unless the fact is the latest version on the record.
 create function weft.plugin_record_undo(
   p_token bytea, p_plugin text, p_target uuid, p_resource text, p_record_key text,
-  p_expected_version integer, p_previous_label text, p_previous_value jsonb
+  p_fact_id uuid
 ) returns jsonb
   language plpgsql volatile security definer set search_path = ''
   as $$
@@ -609,14 +754,16 @@ create function weft.plugin_record_undo(
     site uuid;
     assignee uuid;
     existing weft.plugin_data%rowtype;
+    fact_body jsonb;
+    fact_version integer;
+    prev_label text;
+    prev_value jsonb;
     call_id uuid := pg_catalog.gen_random_uuid();
   begin
     if p_plugin is null or pg_catalog.octet_length(p_plugin) > 120
        or p_resource is null or pg_catalog.octet_length(p_resource) > 120
        or p_record_key is null or p_record_key !~ '^[a-z0-9][a-z0-9_-]{0,62}$'
-       or p_expected_version is null or p_expected_version < 1
-       or p_previous_label is null or pg_catalog.octet_length(p_previous_label) not between 1 and 256
-       or p_previous_value is null or pg_catalog.pg_column_size(p_previous_value) > 16384 then
+       or p_fact_id is null then
       return pg_catalog.jsonb_build_object('status', 'invalid');
     end if;
     perform weft.lock_team(company);
@@ -657,37 +804,73 @@ create function weft.plugin_record_undo(
     if not found then
       return pg_catalog.jsonb_build_object('status', 'missing');
     end if;
-    if existing.version <> p_expected_version then
+    select ac.body into fact_body
+      from weft.audit_facts f
+      join weft.audit_content ac
+        on ac.company_id = f.company_id and ac.fact_id = f.id
+     where f.company_id = company
+       and f.id = p_fact_id
+       and f.action_id = 'core.plugin.record.updated'
+       and f.action_version = 1
+       and f.outcome = 'succeeded'
+       and f.target_kind = 'contact'
+       and f.target_id = p_target;
+    if not found
+       or fact_body->>'installation' is distinct from card.id::text
+       or fact_body->>'resource' is distinct from p_resource
+       or fact_body->>'record_key' is distinct from p_record_key
+       or fact_body->'previous' is null
+       or pg_catalog.jsonb_typeof(fact_body->'previous') <> 'object'
+       or not (fact_body->'previous' ? 'label')
+       or not (fact_body->'previous' ? 'value') then
+      return pg_catalog.jsonb_build_object('status', 'denied');
+    end if;
+    fact_version := (fact_body->>'version')::integer;
+    if existing.version <> fact_version then
       return pg_catalog.jsonb_build_object(
         'status', 'version_conflict',
         'current_version', existing.version
       );
     end if;
+    prev_label := fact_body#>>'{previous,label}';
+    prev_value := fact_body#>'{previous,value}';
+    if prev_label is null or pg_catalog.octet_length(prev_label) not between 1 and 256
+       or prev_value is null or pg_catalog.pg_column_size(prev_value) > 16384 then
+      return pg_catalog.jsonb_build_object('status', 'denied');
+    end if;
     update weft.plugin_data d
-       set label = p_previous_label,
-           value = p_previous_value,
+       set label = prev_label,
+           value = prev_value,
            version = d.version + 1
      where d.id = existing.id;
-    perform weft.open_action_attempt(call_id, 'system', 'plugin_runner', 'web',
-      'core.plugin.data.reverted', 1, 'plugin', card.id, 'plugin_runner', 30);
-    perform weft.write_action_fact(call_id, 'succeeded', 'system', 'plugin_runner', 'web',
-      'core.plugin.data.reverted', 1, 'plugin', card.id,
+    perform weft.open_action_attempt(call_id, 'user', person::text, 'web',
+      'core.plugin.record.reverted', 1, 'contact', p_target, 'plugin_actions', 30);
+    perform weft.write_action_fact(call_id, 'succeeded', 'user', person::text, 'web',
+      'core.plugin.record.reverted', 1, 'contact', p_target,
       pg_catalog.jsonb_build_object(
         'installation', card.id,
-        'acting_for_user', person,
+        'plugin_id', p_plugin,
         'contact_id', p_target,
         'resource', p_resource,
         'record_key', p_record_key,
+        'reverted_fact_id', p_fact_id,
+        'previous', pg_catalog.jsonb_build_object(
+          'label', existing.label,
+          'value', existing.value,
+          'version', existing.version
+        ),
         'version', existing.version + 1
       ));
     perform weft.close_attempt_row(call_id);
     return pg_catalog.jsonb_build_object(
       'status', 'reverted',
       'record_key', p_record_key,
+      'label', prev_label,
+      'value', prev_value,
       'version', existing.version + 1,
       'fact_id', call_id
     );
   end
   $$;
-revoke all on function weft.plugin_record_undo(bytea, text, uuid, text, text, integer, text, jsonb) from public;
-grant execute on function weft.plugin_record_undo(bytea, text, uuid, text, text, integer, text, jsonb) to weft_business;
+revoke all on function weft.plugin_record_undo(bytea, text, uuid, text, text, uuid) from public;
+grant execute on function weft.plugin_record_undo(bytea, text, uuid, text, text, uuid) to weft_business;

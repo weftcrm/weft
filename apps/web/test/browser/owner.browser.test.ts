@@ -3751,6 +3751,32 @@ test("renders bilingual contact tabs with keyboard access and drops Saluti on ca
     ).toBe(true);
     expect((await pluginRead.text()).includes(phone)).toBe(false);
 
+    // Foreign pluginId, foreign resource, or nested object value are refused on the demo route.
+    const foreignGet = await context.request.get(
+      `${contact}/plugin-records?plugin=com.example.other&resource=other.secret`,
+    );
+    expect(foreignGet.status()).toBe(403);
+    const foreignPost = await context.request.post(`${contact}/plugin-records`, {
+      data: {
+        op: "create",
+        pluginId: "com.example.other",
+        resource: "other.secret",
+        recordKey: "greeting",
+        label: "Bad",
+        value: "Bad",
+      },
+    });
+    expect(foreignPost.status()).toBe(403);
+    const nestedPost = await context.request.post(`${contact}/plugin-records`, {
+      data: {
+        op: "create",
+        recordKey: "greeting",
+        label: "Nested",
+        value: { nested: true },
+      },
+    });
+    expect(nestedPost.status()).toBe(400);
+
     // S62: create, update, conflict-check and undo a versioned demo plugin record.
     const greetingInput = panel.getByLabel("Nota di saluto", { exact: true });
     await greetingInput.fill("Benvenuto iniziale");
@@ -3760,14 +3786,10 @@ test("renders bilingual contact tabs with keyboard access and drops Saluti on ca
     await panel.getByRole("button", { name: "Salva saluto", exact: true }).click();
     await expect(panel.getByText("Saluto salvato (versione 2).", { exact: true })).toBeVisible();
 
-    const contactId = contact.split("/").pop() ?? "";
     const concurrent = await context.request.post(`${contact}/plugin-records`, {
       data: {
         op: "update",
-        pluginId: saluti.id,
-        publisher: saluti.publisher,
-        resource: "saluti.greeting",
-        recordKey: `greeting-${contactId.slice(0, 8).toLowerCase()}`,
+        recordKey: "greeting",
         label: "Modifica concorrente",
         value: "Modifica concorrente",
         expectedVersion: 2,

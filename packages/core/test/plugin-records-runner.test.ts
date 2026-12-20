@@ -10,8 +10,13 @@ const state = vi.hoisted(() => ({
   live: true,
   person: "00000000-0000-4000-8000-0000000000aa",
   installation: "00000000-0000-4000-8000-0000000000bb",
+  manifest: {
+    actions: [{ id: "bottega.shelf.undo", version: 1, calls: ["core.plugin.record.reverted@1"] }],
+  } as { actions?: { id: string; version: number; calls?: string[] }[] },
   calls: [] as { id: string; method: string; params: Record<string, unknown> }[],
   replies: [] as unknown[],
+  timeouts: [] as string[],
+  simulateTimeout: false,
   writeAnswer: {
     status: "saved",
     record_key: "r1",
@@ -72,17 +77,34 @@ function client() {
       if (sql.includes("set_config")) {
         return { rows: [{ company: args?.[1] ?? "" }], command: "SELECT" };
       }
-      if (sql.includes("statement_timeout")) return { rows: [], command: "SET" };
+      if (sql.includes("statement_timeout")) {
+        state.timeouts.push(sql);
+        return { rows: [], command: "SET" };
+      }
       if (sql.includes("prove_session")) {
         return { rows: [{ person: state.person }], command: "SELECT" };
       }
       if (sql.includes("plugin_runner_records_person")) {
         return {
           rows: state.live
-            ? [{ installation: state.installation, publisher: "example", version: "1.0.0" }]
+            ? [
+                {
+                  installation: state.installation,
+                  publisher: "example",
+                  version: "1.0.0",
+                  manifest: state.manifest,
+                },
+              ]
             : [],
           command: "SELECT",
         };
+      }
+      if (state.simulateTimeout) {
+        const err = new Error("canceling statement due to statement timeout") as Error & {
+          code: string;
+        };
+        err.code = "57014";
+        throw err;
       }
       if (sql.includes("plugin_record_list")) {
         return {
@@ -116,6 +138,8 @@ function client() {
               answer: {
                 status: "reverted",
                 record_key: "r1",
+                label: "One",
+                value: "v1",
                 version: 3,
                 fact_id: "00000000-0000-4000-8000-0000000000dd",
               },
@@ -133,8 +157,13 @@ const pool = { connect: async () => client() };
 
 afterEach(async () => {
   state.live = true;
+  state.manifest = {
+    actions: [{ id: "bottega.shelf.undo", version: 1, calls: ["core.plugin.record.reverted@1"] }],
+  };
   state.calls = [];
   state.replies = [];
+  state.timeouts = [];
+  state.simulateTimeout = false;
   state.writeAnswer = {
     status: "saved",
     record_key: "r1",
@@ -144,7 +173,7 @@ afterEach(async () => {
   await Promise.all(stores.splice(0).map((store) => rm(store, { recursive: true, force: true })));
 });
 
-it("dispatches paged list, read, versioned write, conflict and undo through runPluginRecords", async () => {
+it("dispatches paged list, read, versioned write, conflict, manifest-gated revert and timeouts through runPluginRecords", async () => {
   const store = await mkdtemp(join(tmpdir(), "weft-records-runner-"));
   stores.push(store);
   const runner = await startTargetPluginRunner(
@@ -163,6 +192,7 @@ it("dispatches paged list, read, versioned write, conflict and undo through runP
   );
 
   const token = randomBytes(32).toString("hex");
+  const factId = "00000000-0000-4000-8000-0000000000cc";
   const target = {
     companyId: randomUUID(),
     actor: {
@@ -197,22 +227,18 @@ it("dispatches paged list, read, versioned write, conflict and undo through runP
       },
     },
     {
-      id: "call-undo",
+      id: "call-revert",
       method: "actions.call",
       params: {
-        ref: "core.plugin.data.undo@1",
-        input: {
-          resource: "bottega.shelf",
-          recordKey: "r1",
-          expectedVersion: 2,
-          previousLabel: "One",
-          previousValue: "v1",
-        },
+        ref: "core.plugin.record.reverted@1",
+        input: { resource: "bottega.shelf", recordKey: "r1", factId },
       },
     },
   ];
 
   expect(await runner.runPluginRecords(target, token)).toBe("complete");
+  expect(state.timeouts.every((sql) => sql.includes("500ms"))).toBe(true);
+  expect(state.timeouts.length).toBeGreaterThanOrEqual(4);
   expect(state.replies).toEqual([
     {
       id: "call-list",
@@ -227,18 +253,42 @@ it("dispatches paged list, read, versioned write, conflict and undo through runP
         status: "saved",
         recordKey: "r1",
         version: 1,
-        factId: "00000000-0000-4000-8000-0000000000cc",
+        factId,
       },
     },
     {
-      id: "call-undo",
+      id: "call-revert",
       ok: true,
       result: {
         status: "reverted",
         recordKey: "r1",
+        label: "One",
+        value: "v1",
         version: 3,
         factId: "00000000-0000-4000-8000-0000000000dd",
       },
+    },
+  ]);
+
+  // Refuses revert when manifest does not declare core.plugin.record.reverted@1 in actions[].calls.
+  state.replies = [];
+  state.manifest = { actions: [] };
+  state.calls = [
+    {
+      id: "call-undeclared-revert",
+      method: "actions.call",
+      params: {
+        ref: "core.plugin.record.reverted@1",
+        input: { resource: "bottega.shelf", recordKey: "r1", factId },
+      },
+    },
+  ];
+  expect(await runner.runPluginRecords(target, token)).toBe("complete");
+  expect(state.replies).toEqual([
+    {
+      id: "call-undeclared-revert",
+      ok: false,
+      error: { code: "denied", message: "The call was refused." },
     },
   ]);
 
@@ -267,7 +317,20 @@ it("dispatches paged list, read, versioned write, conflict and undo through runP
     },
   ]);
 
+  // Statement timeout terminates the work with "timeout".
+  state.replies = [];
+  state.simulateTimeout = true;
+  state.calls = [
+    {
+      id: "call-timeout",
+      method: "records.list",
+      params: { resource: "bottega.shelf", fields: ["label"], limit: 10 },
+    },
+  ];
+  expect(await runner.runPluginRecords(target, token)).toBe("timeout");
+
   // Refuses invalid operation before touching the database.
+  state.simulateTimeout = false;
   expect(
     await runner.runPluginRecords({ ...target, operation: "core.contact.read@1" }, token),
   ).toBe("context_denied");

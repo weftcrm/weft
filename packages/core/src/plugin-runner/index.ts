@@ -38,7 +38,8 @@ export interface EngineeringArtefact {
 }
 
 const CREATE_RECORD = "core.plugin.data.create@1";
-const UNDO_RECORD = "core.plugin.data.undo@1";
+const REVERT_RECORD = "core.plugin.record.reverted@1";
+const RUNNER_STATEMENT_TIMEOUT_MS = 500;
 
 function hash(token: string): Buffer {
   return createHash("sha256").update(token, "ascii").digest();
@@ -138,6 +139,7 @@ async function startPluginRunner(
           installation: string;
           publisher: string;
           version: string;
+          manifest?: { actions?: readonly { calls?: readonly string[] }[] };
         }>(`select * from weft.${fn}($1, $2, $3, $4, $5, $6)`, [
           bearerHash,
           target.pluginId,
@@ -242,6 +244,7 @@ async function startPluginRunner(
         "plugin_runner_records_person",
       );
       if (!installed || !sameCard(card, installed)) return "context_denied";
+      let liveManifest = installed.manifest;
       const current = async (signal: AbortSignal): Promise<boolean> => {
         const live = await personCard(
           target,
@@ -250,9 +253,15 @@ async function startPluginRunner(
           signal,
           "plugin_runner_records_person",
         );
-        return (
-          live !== undefined && live.installation === installed.installation && sameCard(card, live)
-        );
+        if (
+          live === undefined ||
+          live.installation !== installed.installation ||
+          !sameCard(card, live)
+        ) {
+          return false;
+        }
+        liveManifest = live.manifest;
+        return true;
       };
       return runVerified(target.companyId, target.pluginId, card.publisher, {
         installation: installed.installation,
@@ -266,18 +275,26 @@ async function startPluginRunner(
         async call(raw, signal) {
           const call = request(raw, token);
           if (!(await current(signal))) throw new RunnerError("context_denied");
+          const bounds = { signal, statementTimeoutMs: RUNNER_STATEMENT_TIMEOUT_MS };
           if (call.method === "records.list") {
             const { resource, fields, limit, cursor } = call.params;
             if (typeof resource !== "string" || !Array.isArray(fields)) {
               return denied(call, "invalid");
             }
-            const listed = await listPluginRecords(pools.business, target, token, {
-              resource,
-              fields: fields as readonly string[],
-              ...(typeof limit === "number" ? { limit } : {}),
-              ...(typeof cursor === "string" ? { cursor } : {}),
-            });
+            const listed = await listPluginRecords(
+              pools.business,
+              target,
+              token,
+              {
+                resource,
+                fields: fields as readonly string[],
+                ...(typeof limit === "number" ? { limit } : {}),
+                ...(typeof cursor === "string" ? { cursor } : {}),
+              },
+              bounds,
+            );
             signal.throwIfAborted();
+            if (listed.status === "timeout") throw new RunnerError("timeout");
             return listed.status === "ok"
               ? {
                   id: call.id,
@@ -302,8 +319,10 @@ async function startPluginRunner(
               resource,
               recordId,
               fields as readonly string[],
+              bounds,
             );
             signal.throwIfAborted();
+            if (found.status === "timeout") throw new RunnerError("timeout");
             return found.status === "ok"
               ? { id: call.id, ok: true, result: found.record }
               : denied(call, found.status);
@@ -331,40 +350,52 @@ async function startPluginRunner(
               writeFields = rawFields;
             }
             if (typeof recordKey !== "string") return denied(call, "invalid");
-            const written = await writePluginRecord(pools.business, target, token, {
-              op,
-              resource,
-              recordKey,
-              fields: writeFields,
-              ...(typeof expectedVersion === "number" ? { expectedVersion } : {}),
-              ...(typeof idempotencyKey === "string" ? { idempotencyKey } : {}),
-            });
+            const written = await writePluginRecord(
+              pools.business,
+              target,
+              token,
+              {
+                op,
+                resource,
+                recordKey,
+                fields: writeFields,
+                ...(typeof expectedVersion === "number" ? { expectedVersion } : {}),
+                ...(typeof idempotencyKey === "string" ? { idempotencyKey } : {}),
+              },
+              bounds,
+            );
             signal.throwIfAborted();
+            if (written.status === "timeout") throw new RunnerError("timeout");
             if (written.status === "saved" || written.status === "replayed") {
               return { id: call.id, ok: true, result: written };
             }
             return denied(call, written.status);
           }
-          if (call.method === "actions.call" && call.params.ref === UNDO_RECORD) {
+          if (call.method === "actions.call" && call.params.ref === REVERT_RECORD) {
+            const declared =
+              liveManifest?.actions?.some(
+                (action) => Array.isArray(action.calls) && action.calls.includes(REVERT_RECORD),
+              ) === true;
+            if (!declared) return denied(call, "denied");
             const input = object(call.params.input);
-            const { resource, recordKey, expectedVersion, previousLabel, previousValue } = input;
+            const { resource, recordKey, factId } = input;
             if (
+              Object.keys(input).length !== 3 ||
               typeof resource !== "string" ||
               typeof recordKey !== "string" ||
-              typeof expectedVersion !== "number" ||
-              typeof previousLabel !== "string" ||
-              !Object.hasOwn(input, "previousValue")
+              typeof factId !== "string"
             ) {
               return denied(call, "invalid");
             }
-            const undone = await undoPluginRecord(pools.business, target, token, {
-              resource,
-              recordKey,
-              expectedVersion,
-              previousLabel,
-              previousValue,
-            });
+            const undone = await undoPluginRecord(
+              pools.business,
+              target,
+              token,
+              { resource, recordKey, factId },
+              bounds,
+            );
             signal.throwIfAborted();
+            if (undone.status === "timeout") throw new RunnerError("timeout");
             return undone.status === "reverted"
               ? { id: call.id, ok: true, result: undone }
               : denied(call, undone.status);

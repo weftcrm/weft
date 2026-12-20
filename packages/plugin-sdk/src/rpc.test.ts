@@ -151,8 +151,13 @@ describe("bounded RPC", () => {
       client.writeRecord("core.contact", "create", { name: "Example" }),
     ).resolves.toEqual({});
     await expect(
-      client.writeRecord("core.contact", "update", { name: "Example" }, "contact-1"),
+      client.writeRecord("core.contact", "update", { name: "Example" }, "contact-1", {
+        expectedVersion: 1,
+      }),
     ).resolves.toEqual({});
+    await expect(
+      client.writeRecord("core.contact", "update", { name: "Example" }, "contact-1"),
+    ).rejects.toMatchObject({ code: "protocol" });
     await expect(
       client.writeRecord("core.contact", "create", { name: "Example" }, "contact-1"),
     ).rejects.toMatchObject({ code: "protocol" });
@@ -314,7 +319,9 @@ describe("harness grant checks", () => {
       client.readRecord("core.contact", "contact-1", ["name", "address"]),
     ).resolves.toEqual({ done: true });
     await expect(
-      client.writeRecord("core.contact", "update", { name: "Example" }, "contact-1"),
+      client.writeRecord("core.contact", "update", { name: "Example" }, "contact-1", {
+        expectedVersion: 1,
+      }),
     ).resolves.toEqual({ done: true });
     await expect(client.callAction("core.contact.read@1", {})).resolves.toEqual({ done: true });
     for (const call of [
@@ -322,7 +329,10 @@ describe("harness grant checks", () => {
       () => client.readRecord("core.contact", "contact-1", ["address.city"]),
       () => client.readRecord("core.user", "user-1", ["name"]),
       () => client.writeRecord("core.contact", "create", { name: "Example" }),
-      () => client.writeRecord("core.contact", "update", { address: "Example" }, "contact-1"),
+      () =>
+        client.writeRecord("core.contact", "update", { address: "Example" }, "contact-1", {
+          expectedVersion: 1,
+        }),
       () => client.callAction("core.contact.read@2", {}),
       () => client.callAction("core.contact.deleted@1", {}),
     ])
@@ -540,6 +550,28 @@ describe("paged reads, versioned writes, and call budget", () => {
           expectedVersion: 0,
         }),
       ).rejects.toMatchObject({ code: "version" });
+      await expect(
+        client.listRecords({ resource: "bottega.shelf", fields: ["label"], cursor: "Bad.Cursor" }),
+      ).rejects.toMatchObject({ code: "protocol" });
+      await expect(client.readRecord("bottega.shelf", "Bad.Key", ["label"])).rejects.toMatchObject({
+        code: "protocol",
+      });
+      await expect(
+        client.writeRecord("bottega.shelf", "create", { label: "Missing key", value: "v" }),
+      ).rejects.toMatchObject({ code: "fields" });
+      await expect(
+        client.writeRecord("bottega.shelf", "create", {
+          record_key: "shelf-1",
+          label: "Too big",
+          value: "x".repeat(16 * 1024),
+        }),
+      ).rejects.toMatchObject({ code: "size" });
+      await expect(
+        client.writeRecord("bottega.shelf", "update", { label: "Top" }, "shelf-1", {
+          expectedVersion: 1,
+          idempotencyKey: "not-a-uuid",
+        }),
+      ).rejects.toMatchObject({ code: "idempotency" });
       expect(client.remainingCalls).toBe(3);
 
       // Call 1: paged list with cursor and limit.

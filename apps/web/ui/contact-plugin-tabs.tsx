@@ -36,10 +36,10 @@ type SalutiRecord = {
 function SalutiRecordEditor({ contactId, locale }: { contactId: string; locale: Locale }) {
   const t = translator(locale);
   const inputId = useId();
-  const recordKey = `greeting-${contactId.slice(0, 8).toLowerCase()}`;
+  const recordKey = "greeting";
   const [label, setLabel] = useState("");
   const [version, setVersion] = useState<number | null>(null);
-  const [previous, setPrevious] = useState<{ label: string; value: unknown } | null>(null);
+  const [lastUpdateFactId, setLastUpdateFactId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -69,7 +69,7 @@ function SalutiRecordEditor({ contactId, locale }: { contactId: string; locale: 
       active = false;
       controller.abort();
     };
-  }, [contactId, recordKey]);
+  }, [contactId]);
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -77,31 +77,26 @@ function SalutiRecordEditor({ contactId, locale }: { contactId: string; locale: 
     if (!trimmed || busy) return;
     setBusy(true);
     setNotice(null);
+    const isUpdate = version !== null;
     try {
       const response = await fetch(`/contacts/${encodeURIComponent(contactId)}/plugin-records`, {
         method: "POST",
         cache: "no-store",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(
-          version === null
+          isUpdate
             ? {
-                op: "create",
-                pluginId: "com.example.saluti",
-                publisher: "example",
-                resource: "saluti.greeting",
-                recordKey,
-                label: trimmed,
-                value: trimmed,
-              }
-            : {
                 op: "update",
-                pluginId: "com.example.saluti",
-                publisher: "example",
-                resource: "saluti.greeting",
                 recordKey,
                 label: trimmed,
                 value: trimmed,
                 expectedVersion: version,
+              }
+            : {
+                op: "create",
+                recordKey,
+                label: trimmed,
+                value: trimmed,
               },
         ),
       });
@@ -109,12 +104,12 @@ function SalutiRecordEditor({ contactId, locale }: { contactId: string; locale: 
         status?: string;
         version?: number;
         currentVersion?: number;
-        previous?: { label: string; value: unknown };
+        factId?: string;
       } | null;
       if (result?.status === "saved" && typeof result.version === "number") {
         setVersion(result.version);
         setLabel(trimmed);
-        setPrevious(result.previous ?? null);
+        setLastUpdateFactId(isUpdate && typeof result.factId === "string" ? result.factId : null);
         setNotice(t("contacts.slot.salutiRecordSaved", { version: String(result.version) }));
       } else if (
         result?.status === "version_conflict" &&
@@ -134,7 +129,7 @@ function SalutiRecordEditor({ contactId, locale }: { contactId: string; locale: 
   }
 
   async function onUndo() {
-    if (!previous || version === null || busy) return;
+    if (!lastUpdateFactId || busy) return;
     setBusy(true);
     setNotice(null);
     try {
@@ -144,24 +139,24 @@ function SalutiRecordEditor({ contactId, locale }: { contactId: string; locale: 
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           op: "undo",
-          pluginId: "com.example.saluti",
-          publisher: "example",
-          resource: "saluti.greeting",
           recordKey,
-          expectedVersion: version,
-          previousLabel: previous.label,
-          previousValue: previous.value,
+          factId: lastUpdateFactId,
         }),
       });
       const result = (await response.json().catch(() => null)) as {
         status?: string;
+        label?: string;
         version?: number;
         currentVersion?: number;
       } | null;
-      if (result?.status === "reverted" && typeof result.version === "number") {
+      if (
+        result?.status === "reverted" &&
+        typeof result.version === "number" &&
+        typeof result.label === "string"
+      ) {
         setVersion(result.version);
-        setLabel(previous.label);
-        setPrevious(null);
+        setLabel(result.label);
+        setLastUpdateFactId(null);
         setNotice(t("contacts.slot.salutiRecordReverted", { version: String(result.version) }));
       } else if (
         result?.status === "version_conflict" &&
@@ -200,7 +195,7 @@ function SalutiRecordEditor({ contactId, locale }: { contactId: string; locale: 
         <button className="button" type="submit" disabled={busy || label.trim().length === 0}>
           {t("contacts.slot.salutiRecordSave")}
         </button>
-        {previous !== null && version !== null ? (
+        {lastUpdateFactId !== null ? (
           <button className="button" type="button" disabled={busy} onClick={() => void onUndo()}>
             {t("contacts.slot.salutiRecordUndo")}
           </button>
