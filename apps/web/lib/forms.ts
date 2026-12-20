@@ -83,7 +83,7 @@ const text = (form: FormData, name: string) => {
 
 /**
  * An address Better Auth accepts at sign-in: the same rule, from the same
- * library and version (zod's z.email(), which better-auth 1.7.30 applies in
+ * library and version (zod's z.email(), which better-auth 1.7.31 applies in
  * signInEmail), plus the 254-character limit of an address. The setup page
  * checks it before spending the install code, so it never creates an owner who
  * could not sign in.
