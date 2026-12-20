@@ -302,8 +302,12 @@ an earlier installation. Check any format-2 card from S25 or S26 before
 re-uploading it. Replace an unsupported slot with an accepted declaration
 or remove the entry. A viewer who can open the contact sees the tab under **From plugins**
 with the plugin ID. The browser requests the enabled declarations again when
-it opens or restores the contact page. The tab inherits the company theme and
-the viewer's colour mode.
+it opens or restores the contact page. The host checks the entire installed
+format-2 card again before loading its declarations. If any key, version
+selector, action or slot is invalid, the card's declarations are not loaded;
+other valid cards are unaffected. This does not rewrite the installed card.
+Existing valid cards stay readable without reinstallation. The tab inherits
+the company theme and the viewer's colour mode.
 
 **Plugins** is an entry in the contact page's **More actions** menu (shortcut **P**) and jumps to the slot. The core supplies the tab strip, source label, keyboard handling and layout for your blocks. Give every control an English and an Italian label. Check both at phone width, with large text and in dark mode. A plugin supplies no CSS, scripts or command shortcuts through a block. Keep customisations in the manifest and views so that updating Weft does not replace them.
 

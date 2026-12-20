@@ -1136,6 +1136,7 @@
   "settings.plugins.remove": "Rimuovi",
   "settings.plugins.deadline": "Ripristinabile fino al {date} UTC.",
   "settings.plugins.state.enabled": "Attivo",
+  "settings.plugins.manifest_invalid": "Il manifesto installato non è valido. Weft non può caricarne le dichiarazioni. {issue}",
   "settings.plugins.state.disabled": "Disattivato",
   "settings.plugins.state.uninstalled_retained": "Rimosso. I dati sono conservati.",
   "settings.plugins.saluti.install": "Installa Saluti",

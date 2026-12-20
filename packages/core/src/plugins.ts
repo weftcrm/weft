@@ -3,12 +3,13 @@ import { lstat, readFile } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 import {
   type CheckResult,
-  CONTACT_SLOTS,
   checkManifestJson,
+  checkStoredManifest,
   isPluginId,
-  MAX_MANIFEST_BYTES,
-  MENU_SLOTS,
+  type ManifestIssue,
+  type ManifestView,
   type PluginManifest,
+  VIEW_SLOTS,
 } from "@weft/plugin-manifest";
 import type pg from "pg";
 import type { PersonActor } from "./actions.ts";
@@ -30,7 +31,7 @@ import { admitPluginContentDir, providesTaxRegime, taxPackDeclaresCode } from ".
 export type PluginState = "enabled" | "disabled" | "uninstalled_retained";
 export type PluginChange = "enable" | "disable" | "uninstall";
 
-const UI_SLOTS: readonly string[] = [...CONTACT_SLOTS, ...MENU_SLOTS];
+const UI_SLOTS: readonly string[] = VIEW_SLOTS;
 
 export const PLUGIN_ANSWERS = [
   "installed",
@@ -63,6 +64,7 @@ export interface PluginInstallation {
   readonly publisher: string;
   readonly state: PluginState;
   readonly retain_until: Date | null;
+  readonly manifestIssue?: ManifestIssue;
 }
 
 export function pluginNeedsReleaseRestore(plugin: PluginInstallation): boolean {
@@ -319,11 +321,24 @@ export async function listPlugins(
   business: pg.Pool,
   companyId: string,
   actor: PersonActor,
+  { checkManifests = false }: { checkManifests?: boolean } = {},
 ): Promise<readonly PluginInstallation[] | null> {
   try {
     return await asViewer(business, companyId, actor, async (client) => {
-      const result = await client.query<PluginInstallation>("select * from weft.plugins_for()");
-      return result.rows;
+      if (!checkManifests) {
+        const result = await client.query<PluginInstallation>("select * from weft.plugins_for()");
+        return result.rows;
+      }
+      const result = await client.query<PluginInstallation & StoredCard>(
+        `select p.*, card.manifest, card.too_large
+           from weft.plugins_for() p
+           join weft.plugin_cards_for_reload(null, null, null) card using (plugin_id)
+          order by p.plugin_id`,
+      );
+      return result.rows.map(({ manifest, too_large, ...plugin }) => {
+        const checked = checkReloadedCard({ plugin_id: plugin.plugin_id, manifest, too_large });
+        return checked.ok ? plugin : { ...plugin, manifestIssue: checked.issue };
+      });
     });
   } catch (error) {
     if (code(error) === "42501") return null;
@@ -344,6 +359,43 @@ export async function listPluginIntegrityFailures(
   });
 }
 
+export interface PluginReloadRefusal extends ManifestIssue {
+  readonly plugin_id: string;
+}
+
+/** Log metadata only, not raw card fields or plugin-chosen map keys. */
+export function logPluginReloadRefusal(
+  refusal: PluginReloadRefusal,
+  event:
+    | "plugins.reload_refused"
+    | "plugin_slot.invalid"
+    | "plugin_slot.unknown_component" = "plugins.reload_refused",
+): void {
+  const id = isPluginId(refusal.plugin_id) ? refusal.plugin_id : "invalid";
+  const path = refusal.path
+    .replace(/\["[^"]*"\]/g, "")
+    .replace(/(\.messages\.(?:en|it))\..*$/, "$1");
+  console.error(`weft: ${event} plugin_id=${id} code=${refusal.code} path=${path}`);
+}
+
+interface StoredCard {
+  plugin_id: string;
+  manifest: unknown;
+  too_large: boolean;
+}
+
+function checkReloadedCard({
+  plugin_id,
+  manifest,
+  too_large,
+}: StoredCard): ReturnType<typeof checkStoredManifest> {
+  if (too_large) return { ok: false, issue: { code: "size", path: "manifest" } };
+  const checked = checkStoredManifest(manifest);
+  return checked.ok && checked.manifest.id !== plugin_id
+    ? { ok: false, issue: { code: "reference", path: "manifest.id" } }
+    : checked;
+}
+
 interface PluginSurfaces {
   ui: PluginManifest["ui"];
   actions: PluginManifest["actions"];
@@ -359,32 +411,56 @@ export async function pluginDeclarations<Surface extends keyof PluginSurfaces>(
   actor: PersonActor,
   pluginId: string,
   surface: Surface,
+  refused?: (refusal: PluginReloadRefusal) => void,
 ): Promise<PluginSurfaces[Surface] | null> {
+  const [card] = await reloadPluginCards(business, companyId, actor, pluginId, null, refused);
+  if (!card) return null;
+  const surfaces: PluginSurfaces = {
+    ui: card.ui,
+    actions: card.actions,
+    jobs: card.jobs,
+    search: card.data.search,
+    events: card.events,
+  };
+  return Object.hasOwn(surfaces, surface) ? surfaces[surface] : null;
+}
+
+/** Validate the entire stored card before reading any declaration from it. */
+async function reloadPluginCards(
+  business: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  pluginId: string | null,
+  slot: string | null,
+  refused: (refusal: PluginReloadRefusal) => void = logPluginReloadRefusal,
+): Promise<PluginManifest[]> {
   return asViewer(business, companyId, actor, async (client) => {
-    const result = await client.query<{ declarations: PluginSurfaces[Surface] | null }>(
-      "select weft.plugin_declarations($1, $2) as declarations",
-      [pluginId, surface],
+    const result = await client.query<StoredCard>(
+      "select * from weft.plugin_cards_for_reload($1, $2, $3)",
+      [pluginId, slot, UI_SLOTS],
     );
-    return result.rows[0]?.declarations ?? null;
+    return result.rows.flatMap((card) => {
+      const checked = checkReloadedCard(card);
+      if (!checked.ok) {
+        refused({ plugin_id: card.plugin_id, ...checked.issue });
+        return [];
+      }
+      return [checked.manifest];
+    });
   });
 }
 
-/** Untrusted declarations, read afresh under the viewer's session and company. */
+/** Validated declarations, read afresh under the viewer's session and company. */
 export async function pluginSlot(
   business: pg.Pool,
   companyId: string,
   actor: PersonActor,
   slot: string,
-): Promise<readonly { plugin_id: string; declaration: unknown }[]> {
-  if (!UI_SLOTS.includes(slot)) return [];
-  return asViewer(business, companyId, actor, async (client) => {
-    const result = await client.query<{ plugin_id: string; declaration: unknown }>(
-      "select * from weft.plugin_slot($1, $2)",
-      // PostgreSQL prints JSONB with separator spaces. Allow for that expansion.
-      [slot, 2 * MAX_MANIFEST_BYTES],
-    );
-    return result.rows;
-  });
+  refused?: (refusal: PluginReloadRefusal) => void,
+): Promise<readonly { plugin_id: string; declaration: ManifestView }[]> {
+  return (await pluginSlotCards(business, companyId, actor, slot, refused)).map(
+    ({ plugin_id, declaration }) => ({ plugin_id, declaration }),
+  );
 }
 
 /** A live slot with the installed publisher for host integrations. */
@@ -393,15 +469,15 @@ export async function pluginSlotCards(
   companyId: string,
   actor: PersonActor,
   slot: string,
-): Promise<readonly { plugin_id: string; publisher: string; declaration: unknown }[]> {
+  refused?: (refusal: PluginReloadRefusal) => void,
+): Promise<readonly { plugin_id: string; publisher: string; declaration: ManifestView }[]> {
   if (!UI_SLOTS.includes(slot)) return [];
-  return asViewer(business, companyId, actor, async (client) => {
-    const result = await client.query<{
-      plugin_id: string;
-      publisher: string;
-      declaration: unknown;
-    }>("select * from weft.plugin_slot_cards($1, $2)", [slot, 2 * MAX_MANIFEST_BYTES]);
-    return result.rows;
+  const cards = await reloadPluginCards(business, companyId, actor, null, slot, refused);
+  return cards.flatMap((card) => {
+    const declaration = card.ui.find(
+      (view) => view.slot === slot && view.content && view.lineKind === undefined,
+    );
+    return declaration ? [{ plugin_id: card.id, publisher: card.publisher, declaration }] : [];
   });
 }
 

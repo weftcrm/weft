@@ -694,6 +694,92 @@ it("refuses malformed declarations at the business database boundary", async () 
   expect(await pluginDeclarations(business, company, owner, plugin, "ui")).toBeNull();
 });
 
+it("rechecks stored version, action, slot and capability contracts before loading declarations", async () => {
+  const plugin = "com.example.reload-fixture";
+  const [tab] = saluti.ui;
+  if (!tab) throw new Error("Missing Saluti view");
+  const json = JSON.stringify({
+    ...saluti,
+    id: plugin,
+    ui: [tab, { ...tab, slot: "app.menu" }],
+  });
+  expect(await installPlugin(business, company, owner, json)).toEqual({ answer: "installed" });
+  const refused = vi.fn();
+  const actions = () => pluginDeclarations(business, company, sales, plugin, "actions", refused);
+  const isVisible = async (slot: string) =>
+    (await pluginSlot(business, company, sales, slot, refused)).some(
+      ({ plugin_id }) => plugin_id === plugin,
+    );
+  const write = (value: unknown) =>
+    admin.query("update weft.plugins set manifest = $3 where company_id = $1 and plugin_id = $2", [
+      company,
+      plugin,
+      JSON.stringify(value),
+    ]);
+
+  const admitted = checkManifestJson(json);
+  if (!admitted.ok) throw new Error("Missing valid reload fixture");
+  const card = admitted.manifest;
+  try {
+    expect(await actions()).toEqual(card.actions);
+    expect(await isVisible("contact.detail.tab")).toBe(true);
+    expect(await isVisible("app.menu")).toBe(true);
+    expect(await pluginDeclarations(business, other, otherOwner, plugin, "actions")).toBeNull();
+
+    for (const [patch, code, path] of [
+      [{ unknown: true }, "unknown_property", "manifest"],
+      [{ engines: { weft: ">1.0.0 <1.0.1" } }, "version_range", "manifest.engines.weft"],
+      [
+        { providesCapabilities: { "sample.unknown": "1" } },
+        "capability",
+        'manifest.providesCapabilities["sample.unknown"]',
+      ],
+      [
+        { actions: [{ ...card.actions[0], unknown: true }] },
+        "unknown_property",
+        "manifest.actions[0]",
+      ],
+      [
+        { ui: [...card.ui, { ...tab, slot: "app.unknown" }] },
+        "unknown_slot",
+        "manifest.ui[2].slot",
+      ],
+      [{ ui: {} }, "type", "manifest.ui"],
+      [{ unknown: "x".repeat(131_073) }, "size", "manifest"],
+    ] as const) {
+      refused.mockClear();
+      await write({ ...card, ...patch });
+      expect(await actions()).toBeNull();
+      expect(await isVisible("contact.detail.tab")).toBe(false);
+      expect(await isVisible("app.menu")).toBe(false);
+      expect(refused.mock.calls).toEqual(
+        Array.from({ length: 3 }, () => [{ plugin_id: plugin, code, path }]),
+      );
+      const installed = await listPlugins(business, company, owner, { checkManifests: true });
+      expect(installed?.find(({ plugin_id }) => plugin_id === plugin)).toMatchObject({
+        state: "enabled",
+        manifestIssue: { code, path },
+      });
+    }
+
+    expect(await listPlugins(business, company, sales, { checkManifests: true })).toBeNull();
+    await write(card);
+    const installed = await listPlugins(business, company, owner, { checkManifests: true });
+    expect(installed?.find(({ plugin_id }) => plugin_id === plugin)?.manifestIssue).toBeUndefined();
+    expect(await actions()).toEqual(card.actions);
+    expect(await changePlugin(business, company, owner, "disable", plugin)).toEqual({
+      answer: "disabled",
+    });
+    expect(await actions()).toBeNull();
+    expect(await isVisible("contact.detail.tab")).toBe(false);
+  } finally {
+    await admin.query("delete from weft.plugins where company_id = $1 and plugin_id = $2", [
+      company,
+      plugin,
+    ]);
+  }
+});
+
 it("refuses a success fact without the lifecycle team-effect receipt", async () => {
   const target = randomUUID();
   await expect(
@@ -716,8 +802,11 @@ it("refuses a success fact without the lifecycle team-effect receipt", async () 
 it("returns the first eight enabled declarations for the proved viewer", async () => {
   const pluginIds = Array.from({ length: 9 }, (_, index) => `com.example.tab-${index}`);
   const slot = "contact.detail.tab";
+  const refused = vi.fn();
   const listed = async () =>
-    (await pluginSlot(business, other, otherOwner, slot)).map(({ plugin_id }) => plugin_id);
+    (await pluginSlot(business, other, otherOwner, slot, refused)).map(
+      ({ plugin_id }) => plugin_id,
+    );
 
   // Insert in reverse order to distinguish ordering from insertion order.
   for (const pluginId of [...pluginIds].reverse()) {
@@ -739,6 +828,26 @@ it("returns the first eight enabled declarations for the proved viewer", async (
     answer: "disabled",
   });
   expect(await listed()).toEqual(pluginIds.slice(1));
+
+  const oversized = "com.example.before-tabs";
+  expect(
+    await installPlugin(business, other, otherOwner, JSON.stringify({ ...saluti, id: oversized })),
+  ).toEqual({ answer: "installed" });
+  try {
+    await admin.query(
+      "update weft.plugins set manifest = manifest || jsonb_build_object('unknown', repeat('x', 131073)) where company_id = $1 and plugin_id = $2",
+      [other, oversized],
+    );
+    expect(await listed()).toEqual(pluginIds.slice(1));
+    expect(refused.mock.calls).toEqual([
+      [{ plugin_id: oversized, code: "size", path: "manifest" }],
+    ]);
+  } finally {
+    await admin.query("delete from weft.plugins where company_id = $1 and plugin_id = $2", [
+      other,
+      oversized,
+    ]);
+  }
 });
 
 it("refuses missing sales capabilities and a conflicting official card", async () => {

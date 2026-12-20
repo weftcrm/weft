@@ -388,6 +388,7 @@ export {
   listPluginIntegrityFailures,
   listPlugins,
   loadOfficialPlugin,
+  logPluginReloadRefusal,
   PLUGIN_ANSWERS,
   type PluginAnswer,
   type PluginChange,

@@ -420,6 +420,7 @@ let marcoState: StorageState | undefined;
 async function ownerContext(
   browser: Browser,
   baseURL: string | undefined,
+  hasTouch = false,
 ): Promise<BrowserContext> {
   if (marcoState === undefined)
     throw new Error("Marco's session was not opened by the test before");
@@ -427,6 +428,7 @@ async function ownerContext(
     baseURL: baseURL ?? ORIGIN,
     storageState: marcoState,
     locale: "it-IT",
+    hasTouch,
   });
 }
 
@@ -3654,7 +3656,7 @@ test("renders bilingual contact tabs with keyboard access and drops Saluti on ca
   baseURL,
 }) => {
   test.setTimeout(120_000);
-  const context = await ownerContext(browser, baseURL);
+  const context = await ownerContext(browser, baseURL, true);
   try {
     const manager = await context.newPage();
     await manager.goto("/settings/appearance");
@@ -3748,6 +3750,17 @@ test("renders bilingual contact tabs with keyboard access and drops Saluti on ca
       "Saluti's slot contains exactly the name and phone refusal",
     ).toBe(true);
     expect((await pluginRead.text()).includes(phone)).toBe(false);
+
+    // A reload reads the installed format-2 cards again, including the static upload.
+    await page.reload();
+    await expect(tab).toBeVisible();
+    await expect(panel.getByText("Ciao da Saluti!", { exact: true })).toBeVisible();
+    const preview = page.getByRole("tab", { name: previewTitle, exact: true });
+    await preview.tap();
+    await expect(preview).toHaveAttribute("aria-selected", "true");
+    await tab.tap();
+    await expect(panel.getByText("Ciao da Saluti!", { exact: true })).toBeVisible();
+
     async function checkContendedTab(tabPanel: Locator, message: string, refusal: string) {
       await page.route(
         `**${contact}/plugin-tabs`,
@@ -3775,7 +3788,6 @@ test("renders bilingual contact tabs with keyboard access and drops Saluti on ca
 
     await tab.focus();
     await tab.press("ArrowRight");
-    const preview = page.getByRole("tab", { name: previewTitle, exact: true });
     await expect(preview).toBeFocused();
     await expect(preview).toHaveAttribute("aria-selected", "true");
     expect(await preview.evaluate((button) => getComputedStyle(button).boxShadow !== "none")).toBe(
@@ -4053,6 +4065,7 @@ test("renders bilingual contact tabs with keyboard access and drops Saluti on ca
         "Plugins with code are off. This server has no approved barrier report.",
       );
     }
+    await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(contact);
     await expect(page.getByRole("tab", { name: "Greetings", exact: true })).toBeVisible();
     const english = page.getByRole("tabpanel", { name: "Greetings", exact: true });

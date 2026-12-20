@@ -1461,48 +1461,83 @@ it("reads only live validated tabs on a contact the viewer may see", async () =>
   } finally {
     await replacePublisher(saluti.publisher);
   }
-  const replaceDeclaration = (declaration: object) =>
-    admin.query(
-      "update weft.plugins set manifest = jsonb_set(manifest, '{ui,0}', $2::jsonb) where plugin_id = $1",
-      [saluti.id, JSON.stringify(declaration)],
-    );
+  const stored = await admin.query<{ manifest: object }>(
+    "select manifest from weft.plugins where plugin_id = $1",
+    [saluti.id],
+  );
+  const card = stored.rows[0]?.manifest;
+  if (!card) throw new Error("Missing installed Saluti card");
+  const write = (manifest: object) =>
+    admin.query("update weft.plugins set manifest = $2::jsonb where plugin_id = $1", [
+      saluti.id,
+      JSON.stringify(manifest),
+    ]);
+  const withView = (declaration: object) => ({ ui: [declaration] });
   const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
   try {
-    for (const [declaration, message] of [
+    for (const [patch, code, path] of [
+      // The view itself is valid; an unknown key elsewhere still refuses the whole card.
+      [{ unknown: true }, "unknown_property", "manifest"],
+      [{ ui: {} }, "type", "manifest.ui"],
+      [{ unknown: "x".repeat(131_073) }, "size", "manifest"],
       [
-        {
+        withView({
           ...storedDeclaration,
           content: {
             ...storedDeclaration.content,
             blocks: [{ ...storedDeclaration.content.blocks[0], component: "unknown" }],
           },
-        },
-        "weft: plugin_slot.unknown_component",
+        }),
+        "unknown_component",
+        "manifest.ui[0].content.blocks[0].component",
       ],
       [
-        {
+        withView({
           ...storedDeclaration,
           content: {
             ...storedDeclaration.content,
             title: { en: "Sample\u2061text", it: "Esempio" },
           },
-        },
-        "weft: plugin_slot.invalid",
+        }),
+        "pattern",
+        "manifest.ui[0].content.title.en",
       ],
-      [{ ...storedDeclaration, slot: "contact.not.available" }, undefined],
-      [{ ...storedDeclaration, lineKind: "sample.line" }, undefined],
+      [
+        withView({ ...storedDeclaration, slot: "contact.not.available" }),
+        "unknown_slot",
+        "manifest.ui[0].slot",
+      ],
+      [
+        withView({ ...storedDeclaration, lineKind: "sample.line" }),
+        "value",
+        "manifest.ui[0].lineKind",
+      ],
     ] as const) {
       log.mockClear();
-      await replaceDeclaration(declaration);
+      await write({ ...card, ...patch });
       const refused = await lookup(full.giulia);
       expect(refused.status).toBe(200);
       expect(await refused.json()).toEqual([]);
-      expect(log.mock.calls).toEqual(message ? [[message]] : []);
+      const event = code === "unknown_component" ? "unknown_component" : "invalid";
+      expect(log.mock.calls).toEqual([
+        [`weft: plugin_slot.${event} plugin_id=${saluti.id} code=${code} path=${path}`],
+      ]);
     }
+
+    await write({ ...card, unknown: true });
+    const english = await settings(full.marco);
+    expectHolds(english, "The installed manifest is invalid");
+    expectHolds(english, "[unknown_property] manifest: Unknown property.");
+    as(full.marco);
+    fakeRequest.cookies.set("weft_locale", "it");
+    const italian = renderToStaticMarkup(await SettingsPage({ searchParams: Promise.resolve({}) }));
+    expectHolds(italian, "Il manifesto installato non è valido");
+    expectHolds(italian, "[unknown_property] manifest: Proprietà sconosciuta.");
   } finally {
     log.mockRestore();
-    await replaceDeclaration(storedDeclaration);
+    await write(card);
   }
+  expect(await (await lookup(full.giulia)).json()).toEqual([salutiTab]);
 
   for (const [value, answer] of [
     ["disable", "disabled"],

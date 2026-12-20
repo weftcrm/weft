@@ -26,7 +26,7 @@ export async function readPluginsFor(person: PersonActor) {
   const companyId = instanceCompanyId();
   if (pool === undefined || companyId === undefined) return null;
   try {
-    const plugins = await listPlugins(pool, companyId, person);
+    const plugins = await listPlugins(pool, companyId, person, { checkManifests: true });
     if (plugins === null) return null;
     const [sales, failures, barrier] = await Promise.all([
       salesOptions(pool, companyId, person),
@@ -148,6 +148,13 @@ export function PluginsSection({
                   })}
                 </p>
                 <p>{t(`settings.plugins.state.${plugin.state}`)}</p>
+                {plugin.manifestIssue ? (
+                  <FormError
+                    text={t("settings.plugins.manifest_invalid", {
+                      issue: formatManifestIssue(plugin.manifestIssue, locale),
+                    })}
+                  />
+                ) : null}
                 {option?.offers.map((cap) =>
                   option.bound.includes(cap) ? (
                     <p key={cap}>{t("settings.plugins.bound", { cap })}</p>

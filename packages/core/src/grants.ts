@@ -130,6 +130,7 @@ const WEB_PLUGINS = [
   "function weft.plugin_change(p_operation text, p_plugin_id text): EXECUTE",
   "function weft.plugins_for(): EXECUTE",
   "function weft.plugin_declarations(p_plugin_id text, p_surface text): EXECUTE",
+  "function weft.plugin_cards_for_reload(p_plugin_id text, p_slot text, p_known_slots text[]): EXECUTE",
   "function weft.plugin_slot(p_slot text, p_byte_limit integer): EXECUTE",
   "function weft.plugin_slot_cards(p_slot text, p_byte_limit integer): EXECUTE",
   "function weft.plugin_context_issue(p_hash bytea, p_plugin text, p_operation text, p_target uuid, p_parent bytea, p_caller text, p_publisher text): EXECUTE",

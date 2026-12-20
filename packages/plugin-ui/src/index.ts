@@ -23,5 +23,7 @@ export {
   VIEW_CONTENT_SCHEMA,
   VIEW_LIMITS,
   VIEW_SLOT_SCHEMA,
+  VIEW_SLOTS,
   type ViewContent,
+  type ViewSlot,
 } from "./view.ts";
