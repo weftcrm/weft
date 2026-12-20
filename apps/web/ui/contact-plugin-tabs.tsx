@@ -13,9 +13,9 @@ import {
   useRef,
   useState,
 } from "react";
+import { PluginViewBlocks } from "../app/plugins/action-form";
 import type { Locale } from "../i18n/locale";
 import { translator } from "../i18n/translate";
-import { Blocks } from "./blocks";
 import { Slot } from "./slot";
 
 type PluginTab = {
@@ -33,6 +33,8 @@ type SalutiRecord = {
   version: number;
 };
 
+// Demonstration-only Saluti record editor for S62; to be replaced by the
+// declared plugin forms/modules of S63 and S65.
 function SalutiRecordEditor({ contactId, locale }: { contactId: string; locale: Locale }) {
   const t = translator(locale);
   const inputId = useId();
@@ -208,12 +210,14 @@ function SalutiRecordEditor({ contactId, locale }: { contactId: string; locale: 
 
 function ContactTabs({
   contactId,
+  slot,
   views,
   locale,
   selectedId,
   select,
 }: {
   contactId: string;
+  slot: ContactSlot;
   views: readonly PluginTab[];
   locale: Locale;
   selectedId: string | undefined;
@@ -293,10 +297,12 @@ function ContactTabs({
           <p className="slot__empty">{t("contacts.slot.attribution", { plugin: pluginId })}</p>
           {selected === index ? (
             <div className="slot__blocks">
-              <Blocks
-                blocks={content.blocks}
-                t={(key) => content.messages[locale][key] ?? ""}
-                passive
+              <PluginViewBlocks
+                pluginId={pluginId}
+                slot={slot}
+                contactId={contactId}
+                content={content}
+                locale={locale}
               />
               {saluti && "status" in saluti ? (
                 <p>{t("contacts.slot.salutiTryAgain")}</p>
@@ -423,6 +429,7 @@ export function ContactPluginTabs({
         ) : (
           <ContactTabs
             contactId={contactId}
+            slot={slot}
             views={read}
             locale={locale}
             selectedId={selectedId}
