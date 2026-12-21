@@ -1288,6 +1288,7 @@ it("recomputes one callback per contact and checks sites and disable on every re
   timeout: 30000,
 }, async () => {
   const { refreshCalls } = await import("../../src/active-customers.ts");
+  await setPersonSites(business, company, owner, owner.id, [milano, torino]);
   await setPersonSites(business, company, owner, giulia.id, [milano]);
   const id = await createContact(business, company, giulia, {
     kind: "person",

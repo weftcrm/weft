@@ -35,6 +35,7 @@ it("binds signed writes to the owner toggle, version, history and a single live 
     installPrivatePlugin,
     pluginToolSettings,
     setPluginWrite,
+    setPersonSites,
   } = await import("../../src/index.ts");
   const publisher = generateKeyPairSync("ed25519"),
     reviewer = generateKeyPairSync("ed25519");
@@ -81,6 +82,7 @@ it("binds signed writes to the owner toggle, version, history and a single live 
   const preview = inspectPrivatePluginPackage(raw, f.company, trust, "en");
   if (!preview.ok) throw new Error(JSON.stringify(preview));
   const owner = [f.business, f.company, f.web] as const;
+  await setPersonSites(...owner, f.web.id, [f.siteId]);
   try {
     expect(
       await installPrivatePlugin(...owner, raw, preview.preview.consentDigest, { store, trust }),
@@ -193,14 +195,19 @@ it("binds signed writes to the owner toggle, version, history and a single live 
     await undo(fact.id);
     expect(await record()).toMatchObject({ value: "First", version: 4 });
     next.expectedVersion = 4;
+    const lostSite = await request();
+    await setPersonSites(...owner, f.web.id, []);
+    expect((await reviewConfirmation(...owner, lostSite)).state).toBe("changed");
+    await setPersonSites(...owner, f.web.id, [f.siteId]);
     const lostGrant = await request();
     const grants = await f.admin.query(
-      "update weft.role_grants set scope='site' where resource='contact' and operation='update' and role_id in (select id from weft.roles where ready_key='owner') returning id",
+      "update weft.role_grants set fields=array_remove(fields,'notes') where resource='contact' and operation='update' and role_id in (select id from weft.roles where ready_key='owner') returning id",
     );
     expect((await reviewConfirmation(...owner, lostGrant)).state).toBe("changed");
-    await f.admin.query("update weft.role_grants set scope='all' where id=any($1)", [
-      grants.rows.map((r) => r.id),
-    ]);
+    await f.admin.query(
+      "update weft.role_grants set fields=array_append(fields,'notes') where id=any($1)",
+      [grants.rows.map((r) => r.id)],
+    );
     for (const reason of ["disabled", "integrity_failed"] as const) {
       const stale = await request();
       const installation = next.installation;

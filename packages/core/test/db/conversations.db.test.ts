@@ -107,6 +107,7 @@ beforeAll(async () => {
 
   milanoSiteId = await createSite(business, COMPANY, owner, "Milano");
   torinoSiteId = await createSite(business, COMPANY, owner, "Torino");
+  await setPersonSites(business, COMPANY, owner, owner.id, [milanoSiteId, torinoSiteId]);
   const roles = await readRoles(business, COMPANY, owner);
   const managerRole = roles.find((r) => r.readyKey === "site_manager");
   const readOnlyRole = roles.find((r) => r.readyKey === "read_only");

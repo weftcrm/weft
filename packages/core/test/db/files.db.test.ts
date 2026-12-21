@@ -159,6 +159,7 @@ async function openCompany(email: string, name: string) {
     isolated,
   );
   const site = await createSite(shopBusiness, id, made, "Sede");
+  await setPersonSites(shopBusiness, id, made, made.id, [site]);
   const shopAdmin = await isolated.connect("admin");
   shops.push({
     pools: [shopRuntime, shopBusiness, shopJobs],
@@ -301,6 +302,7 @@ beforeAll(async () => {
   );
   const milano = await createSite(business, company, owner, "Milano");
   const torino = await createSite(business, company, owner, "Torino");
+  await setPersonSites(business, company, owner, owner.id, [milano, torino]);
   const sales = (await readRoles(business, company, owner)).find(
     (role) => role.readyKey === "sales",
   );

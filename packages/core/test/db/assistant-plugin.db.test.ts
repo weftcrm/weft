@@ -573,6 +573,7 @@ it("requires a separate owner decision per private read, filters subjects and re
     installPrivatePlugin,
     pluginReadSettings,
     setPluginRead,
+    setPersonSites,
   } = await import("../../src/index.ts");
   const publisher = generateKeyPairSync("ed25519"),
     reviewer = generateKeyPairSync("ed25519");
@@ -648,6 +649,7 @@ it("requires a separate owner decision per private read, filters subjects and re
     await toggle(true);
     const [row] = await discover();
     expect(row.action).toBe(action);
+    await setPersonSites(f.business, f.company, f.web, f.web.id, [f.siteId]);
     const visible = randomUUID(),
       hidden = randomUUID();
     for (const id of [visible, hidden]) {

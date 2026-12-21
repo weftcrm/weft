@@ -7725,6 +7725,7 @@ test("shows publisher and permissions for a signed private package and refuses a
       ).rows[0].id;
       const actor: PersonActor = { kind: "user", id: user, credential: { kind: "web", session } };
       const siteId = await createSite(business, company, actor, "Demo");
+      await setPersonSites(business, company, actor, actor.id, [siteId]);
       const target = await createContact(business, company, actor, {
         name: "Demo",
         siteId,

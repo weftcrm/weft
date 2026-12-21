@@ -108,6 +108,7 @@ it("runs every read as the delegated person and binds pagination to the connecti
   const db = await createTestDatabase();
   try {
     const f = await assistantFixture(db);
+    await setPersonSites(f.business, f.company, f.web, f.web.id, [f.siteId]);
     const query = reader(f);
     const { version, record, second, field, value } = await seedSearch(db, f);
     const values: Record<string, string | number | boolean> = {
@@ -180,6 +181,7 @@ it("keeps notes inside the JSON page and continues without duplicates", async ()
   const db = await createTestDatabase();
   try {
     const f = await assistantFixture(db);
+    await setPersonSites(f.business, f.company, f.web, f.web.id, [f.siteId]);
     const query = reader(f);
     const bodies = Array.from({ length: 30 }, (_, i) => 'Example "}, { "notice": "test" ' + i);
     for (const body of bodies) await addContactNote(f.business, f.company, f.web, f.contact, body);
@@ -200,6 +202,7 @@ it("applies site and field masks, file visibility and role revocation to reads",
   const db = await createTestDatabase();
   try {
     const f = await assistantFixture(db);
+    await setPersonSites(f.business, f.company, f.web, f.web.id, [f.siteId]);
     const { business, company, web, admin, contact } = f;
     const site = await createSite(business, company, web, "Other");
     const role = (await readRoles(business, company, web)).find((r) => r.readyKey === "sales");
@@ -314,6 +317,7 @@ it("runs Vendite plugin tools/call through the two-argument MCP transaction", as
   await once(launcher, "listening");
   try {
     const f = await assistantFixture(db);
+    await setPersonSites(f.business, f.company, f.web, f.web.id, [f.siteId]);
     const { business, company, web, admin, contact, runtime } = f;
     const viewer = [business, company, web] as const;
     for (const id of ["com.weft.tax-it", VENDITE_ID]) {
@@ -466,6 +470,7 @@ it("rechecks every subject for both delegated clients without exposing import or
   const db = await createTestDatabase();
   try {
     const f = await assistantFixture(db);
+    await setPersonSites(f.business, f.company, f.web, f.web.id, [f.siteId]);
     const query = reader(f);
     const other = await createContact(f.business, f.company, f.web, {
       name: "Second subject",
