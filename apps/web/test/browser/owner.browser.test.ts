@@ -5009,6 +5009,83 @@ test("submits interactive plugin forms and menu views with keyboard, error handl
   if (!bodyFailed && cleanupError !== undefined) throw cleanupError;
 });
 
+test("opens today's callback form without dialing and drops the queue on disable", async ({
+  browser,
+  baseURL,
+}) => {
+  test.setTimeout(120_000);
+  const context = await ownerContext(browser, baseURL, true);
+  try {
+    const page = await context.newPage();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/settings");
+    await page.getByRole("button", { name: "Installa Clienti attivi" }).click();
+    await expectAt(page, /pluginAnswer=installed/);
+    await page.goto("/contacts/new");
+    await page.getByLabel("Tipo").selectOption({ label: "Persona" });
+    await page.getByLabel("Nome", { exact: true }).fill("Esempio Richiamo");
+    await page.getByLabel("Telefono").fill("+390200000098");
+    await page.getByLabel("Sede").selectOption({ label: "Milano" });
+    await page.getByLabel("Provenienza").selectOption({ label: "Sito web" });
+    await page.getByRole("button", { name: "Aggiungi il contatto" }).click();
+    await expectAt(page, /done=created/);
+    const contact = new URL(page.url()).pathname;
+    await page.locator("#open-status").click();
+    const status = page.locator("#status");
+    await status.getByLabel("Nuovo stato").selectOption({ label: "In contatto" });
+    await status.getByRole("button", { name: "Cambia lo stato" }).click();
+    await expectAt(page, /done=status/);
+    const path = "/plugins/com.weft.active-customers";
+    await page.goto("/contacts");
+    await page
+      .locator(".shell__menu")
+      .getByRole("link", { name: "Chiamate di oggi", exact: true })
+      .click();
+    const link = page.getByRole("link", { name: "Richiama Esempio Richiamo" });
+    await expect(link.locator("..")).toContainText("In contatto, nessuna chiamata pianificata");
+    await link.press("Enter");
+    await expect(page).toHaveURL(new URL(contact + "?callback=1#register-call", page.url()).href);
+    const kind = page.getByRole("form", { name: "Programma attività" }).locator('[name="kind"]');
+    await expect(kind).toBeVisible();
+    await expect(kind).toHaveValue("call");
+    await page.goBack();
+    await expect(link).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.reload();
+    await link.tap();
+    await expect(kind).toBeVisible();
+    const english = await browser.newContext({
+      baseURL: baseURL ?? ORIGIN,
+      locale: "en-US",
+      viewport: { width: 390, height: 844 },
+    });
+    try {
+      await english.addCookies(
+        (await context.cookies()).filter((cookie) => cookie.name !== "weft_locale"),
+      );
+      const phone = await english.newPage();
+      await phone.goto(path);
+      await expect(
+        phone.getByRole("link", { name: "Call back Esempio Richiamo" }).locator(".."),
+      ).toContainText("In contact, no call scheduled");
+    } finally {
+      await english.close();
+    }
+    await page.goto("/settings");
+    await page
+      .locator("li")
+      .filter({ hasText: "com.weft.active-customers" })
+      .getByRole("button", { name: "Disattiva", exact: true })
+      .click();
+    await expectAt(page, /pluginAnswer=disabled/);
+    await page.goto(path);
+    await expect(link).toHaveCount(0);
+    await expect(page.locator("main")).not.toContainText("Esempio Richiamo");
+  } finally {
+    await context.close();
+  }
+});
+
 test("lists, pauses and reassigns a contact rule across reload and back navigation", async ({
   browser,
   baseURL,

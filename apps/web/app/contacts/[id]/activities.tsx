@@ -28,6 +28,7 @@ export function Activities({
   error,
   peoplePrefix,
   undo,
+  callback,
 }: {
   t: Translate;
   locale: string;
@@ -36,6 +37,7 @@ export function Activities({
   done: unknown;
   error: unknown;
   peoplePrefix: string;
+  callback?: boolean;
   undo: string | null;
 }) {
   const reason = errorKey(ERRORS, error);
@@ -85,7 +87,7 @@ export function Activities({
       )}
       {view.canAdd ? (
         <>
-          <details open={reason !== undefined || undefined}>
+          <details id="register-call" open={callback || reason !== undefined || undefined}>
             <summary>{t("activities.schedule")}</summary>
             <form
               className="form schedule"

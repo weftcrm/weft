@@ -408,6 +408,7 @@ it("keeps the S16 SQL contract and undoes a populated merge after upgrading from
       "function weft.automation_list(): EXECUTE",
       "function weft.connector_cards(p_plugin uuid, p_reference uuid): EXECUTE",
       "function weft.connector_change(p_plugin uuid, p_id text, p_old uuid, p_new uuid, p_origin text, p_key text, p_sealed bytea): EXECUTE",
+      "function weft.calls_today(p_offset integer): EXECUTE",
       "function weft.plugin_change(p_operation text, p_plugin_id text): EXECUTE",
       "function weft.plugin_context_issue(p_hash bytea, p_plugin text, p_operation text, p_target uuid, p_parent bytea, p_caller text, p_publisher text): EXECUTE",
       "function weft.plugin_context_project(p_hash bytea, p_plugin text, p_operation text, p_target uuid, p_fields text[]): EXECUTE",

@@ -888,6 +888,7 @@ export default async function ContactPage({
           contact={contact.id}
           view={activities}
           done={query.done}
+          callback={query.callback === "1"}
           error={query.activity}
           peoplePrefix={peoplePrefix}
           undo={contactRelationCursor(query.taskUndo)}
@@ -991,7 +992,8 @@ export default async function ContactPage({
           done === "revoked" ||
           query.fileError
         ? "files"
-        : query.done === "activity" ||
+        : query.callback === "1" ||
+            query.done === "activity" ||
             query.done === "task" ||
             query.activity ||
             query.activityAfter ||
