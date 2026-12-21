@@ -4,7 +4,7 @@ As of 2026-12-16, the public install pages name the upgrade span through S47. Th
 
 ## Site checks for linked records
 
-Apply [0097_subject_sites](../packages/core/migrations/0097_subject_sites.sql) and refresh the Linux barrier report. Assign the required sites explicitly, including for owners. Private originals, contact attachments, linked plugin records, their numbers, subject history, conversations and after-sales access recheck site membership. Removing a site blocks previously issued private links on the next request, including the next chunk.
+Apply [0097_subject_sites](../packages/core/migrations/0097_subject_sites.sql) and refresh the Linux barrier report. Assign existing sites explicitly, including for owners. Creating a site in Team assigns it to its creator. Sequence enrollment and dispatch check the author’s current site. Private originals, contact attachments, linked plugin records, their numbers, subject history, conversations and after-sales access recheck site membership. Removing a site blocks previously issued private links on the next request, including the next chunk.
 
 ## Temporal sequence filters
 

@@ -1834,7 +1834,6 @@ describe("signed quote", () => {
   });
 
   it("does not consume a signed upload as a contact attachment", async () => {
-    await setPersonSites(business, first.id, first.owner, first.owner.id, [first.milano]);
     const id = await chairs(first, giulia, "Reserved", hers);
     const upload = randomUUID();
     await withCompany(runtime, first.id, (client) =>

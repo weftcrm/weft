@@ -372,7 +372,6 @@ it("executes named team changes and merge reversals only through the deciding se
 
 it("attributes every ordinary contact edit and only undoes eligible changes", async () => {
   const { contact, admin, siteId, connection } = f;
-  await setPersonSites(...web(), f.web.id, [siteId]);
   const { contact: related } = await plain("contact_create", {
     name: "Sample",
     site: siteId,

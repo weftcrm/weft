@@ -82,7 +82,6 @@ it("binds signed writes to the owner toggle, version, history and a single live 
   const preview = inspectPrivatePluginPackage(raw, f.company, trust, "en");
   if (!preview.ok) throw new Error(JSON.stringify(preview));
   const owner = [f.business, f.company, f.web] as const;
-  await setPersonSites(...owner, f.web.id, [f.siteId]);
   try {
     expect(
       await installPrivatePlugin(...owner, raw, preview.preview.consentDigest, { store, trust }),

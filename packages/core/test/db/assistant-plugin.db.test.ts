@@ -94,6 +94,7 @@ it("intersects the installed grant, tool fields and live person scope with both 
   await expect(run(async () => ({ references: [reference(["phone"])] }))).rejects.toMatchObject(
     withdrawn,
   );
+  await f.admin.query("delete from weft.user_sites where user_id=$1", [f.web.id]);
   const grant = await f.admin.query(`update weft.role_grants set scope='site'
     where role_id=(select id from weft.roles where ready_key='owner')
     and resource='contact' and operation='read' returning id`);

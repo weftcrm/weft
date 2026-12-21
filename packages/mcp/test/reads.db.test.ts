@@ -201,7 +201,6 @@ it("applies site and field masks, file visibility and role revocation to reads",
   try {
     const f = await assistantFixture(db);
     const { business, company, web, admin, contact } = f;
-    await setPersonSites(f.business, f.company, f.web, f.web.id, [f.siteId]);
     const site = await createSite(business, company, web, "Other");
     const role = (await readRoles(business, company, web)).find((r) => r.readyKey === "sales");
     if (!role) throw new Error("Missing role");
@@ -471,7 +470,6 @@ it("rechecks every subject for both delegated clients without exposing import or
   try {
     const f = await assistantFixture(db);
     const query = reader(f);
-    await setPersonSites(f.business, f.company, f.web, f.web.id, [f.siteId]);
     const other = await createContact(f.business, f.company, f.web, {
       name: "Second subject",
       kind: "person",

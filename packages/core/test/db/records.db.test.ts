@@ -634,11 +634,10 @@ it("keeps all original subjects across merge, revocation and undo, including for
   expect(await notes(a)).toEqual([note]);
   await expect(reviewRecord(pool, company, giulia, "note", note.id, " ")).rejects.toThrow();
   await reviewRecord(pool, company, giulia, "note", note.id, "Verified operational text");
+  await setPersonSites(pool, company, owner, owner.id, [milano]);
   expect(await notes(a, owner)).toEqual([]);
   await setPersonSites(pool, company, owner, owner.id, [milano, torino]);
   expect(await notes(a, owner)).toEqual([note]);
-  await setPersonSites(pool, company, owner, owner.id, [milano]);
-  expect(await notes(a, owner)).toEqual([]);
   expect(await notes(a, siteManager)).toEqual([]);
   expect(
     (

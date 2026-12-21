@@ -6764,14 +6764,6 @@ async function createSalesTeam(
     await expect(person().getByText(`Sedi: ${site}`)).toBeVisible();
   }
 
-  // The owner needs both sites to manage attachments and after-sales records.
-  const owner = team.locator("li[data-person]").filter({ hasText: "Marco" });
-  await owner.getByLabel("Milano").check();
-  await owner.getByLabel("Torino").check();
-  await owner.getByRole("button", { name: "Salva le sedi" }).click();
-  await expectAt(page, /\/settings\?done=sites(#team)?$/);
-  await expect(owner.getByText("Sedi: Milano, Torino")).toBeVisible();
-
   // The demo: each person with the role and the site Marco gave them.
   const giulia = team.locator("li[data-person]").filter({ hasText: "Giulia" });
   const luca = team.locator("li[data-person]").filter({ hasText: "Luca" });
@@ -7733,7 +7725,6 @@ test("shows publisher and permissions for a signed private package and refuses a
       ).rows[0].id;
       const actor: PersonActor = { kind: "user", id: user, credential: { kind: "web", session } };
       const siteId = await createSite(business, company, actor, "Demo");
-      await setPersonSites(business, company, actor, actor.id, [siteId]);
       const target = await createContact(business, company, actor, {
         name: "Demo",
         siteId,

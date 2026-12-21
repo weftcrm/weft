@@ -304,3 +304,39 @@ begin
     'kind','contact','id',f.target_id,'input',jsonb_build_object('fact',f.id));
 exception when insufficient_privilege then return null;
 end $$;
+
+-- Enrollment (including automatic triggers) and dispatch share this check.
+-- An enrollment without a thread still needs its author's current site.
+create or replace function weft.conversation_sequence_author_allowed(
+  p_author uuid,
+  p_contact uuid
+) returns boolean language sql stable set search_path = '' as $$
+  select exists (
+    select from weft.contacts c
+    join weft_auth.users u on u.id = p_author
+    where c.company_id = weft.require_company()
+      and c.id = p_contact
+      and c.merged_into is null
+      and c.site_id = any(weft.person_sites(p_author))
+      and u.deactivated_at is null and c.assignee=p_author
+      and 'notes' = any(weft.visible_fields(p_author, 'contact', c.id, array[c.site_id], c.assignee))
+      and weft.grant_covers(p_author, 'contact', 'update', array['notes'], c.id, array[c.site_id], c.assignee)
+  )
+$$;
+
+-- Assign only newly created sites, in the same transaction as the site.
+-- Existing assignments and later removals remain explicit team decisions.
+create or replace function weft.team_create_site(p_call uuid, p_site uuid, p_name text) returns void
+  language plpgsql
+  volatile
+  security definer
+  set search_path = ''
+  as $$
+  declare
+    company pg_catalog.uuid := weft.team_effect(p_call, 'core.site.created', 'site', p_site);
+  begin
+    insert into weft.sites (company_id, id, name) values (company, p_site, p_name);
+    insert into weft.user_sites (company_id, user_id, site_id)
+      values (company, weft.require_full_person(), p_site);
+  end
+  $$;

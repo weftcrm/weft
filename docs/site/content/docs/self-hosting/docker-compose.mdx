@@ -156,6 +156,8 @@ To upgrade from S34 to S35, rerun the installer so it applies
 `0043_quotes`. The migration grants 9 functions to `weft_business`.
 An old process refuses those grants on its next database connection.
 
+Before applying `0097_subject_sites`, review **Settings** under **Team**. Assign every required site to each person, including owners and conversation sequence authors. Existing sites keep their current assignments. Missing sites block [files and linked records](/docs/team/sites-roles-permissions#when-site-membership-is-required) and stop scheduled messages. New sites created in **Team** automatically include their creator.
+
 For upgrades from S35 through S47, rerun the installer. It applies the pending
 migrations in order, from `0044_quote_money` through `0097_subject_sites`. The S39
 to S40 upgrade adds three functions for `weft_business`. Stop any separately

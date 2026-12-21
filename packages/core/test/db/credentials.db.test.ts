@@ -166,6 +166,7 @@ it("uses the bound identity for the directory, team, file metadata, actions and 
  values ($1,$2,sha256('demo'),1,'application/pdf','sample.pdf',$3,now())`,
     [company, contact, web.id],
   );
+  await setPersonSites(business, company, web, web.id, []);
   expect(await readContactFiles(business, company, web, contact)).toEqual([]);
   expect(await readContactFiles(assistant, company, actor, contact)).toEqual([]);
   await setPersonSites(business, company, web, web.id, [f.siteId]);

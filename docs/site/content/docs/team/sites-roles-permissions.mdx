@@ -26,6 +26,8 @@ Depending on your roles, the same part offers the forms to:
 - set the roles of a person;
 - set the sites of a person.
 
+When you create a site in **Team**, Weft adds it to your assigned sites. To give it up, clear its checkbox under your name and save your sites. To work with linked records at an existing site, select that site and save. Owners can change their own sites.
+
 A new person has no role and no site, so they see no company data until someone gives them some. They can still sign in with the first password, use their own settings, such as the language, and set up two-step sign-in.
 
 When Weft has reached its disk cap, it refuses every change of the team and says so, except deactivating a person and resetting their two-step sign-in, so the owner can still shut an account out; the owner can authorise a larger cap (see [Disk space](/docs/self-hosting/docker-compose#disk-space)).
@@ -54,7 +56,7 @@ Every company starts with the same five roles. The table sums up the permissions
 
 | Role             | Contacts                                                              | People                                                   | Sites and roles                                  |
 | ---------------- | --------------------------------------------------------------------- | -------------------------------------------------------- | ------------------------------------------------ |
-| **Owner**        | reads, adds, changes and deletes every contact                        | reads everyone; adds people; sets their roles and sites  | reads and adds sites (renaming: *not available yet*); reads the roles |
+| **Owner**        | manages every contact, with files and linked records limited to assigned sites                        | reads everyone; adds people; sets their roles and sites  | reads and adds sites (renaming: *not available yet*); reads the roles |
 | **Site manager** | reads, adds and changes the contacts of their sites                   | reads the people of their sites; the names of everyone   | reads the names                                  |
 | **Sales**        | reads, adds and changes the contacts assigned to them at the sites they work in, and those shared with them | reads the names of everyone                          | reads the names                                  |
 | **Warehouse**    | reads the name and address of the contacts of their sites             | reads the names of everyone                              | reads the names                                  |
@@ -66,7 +68,15 @@ Of the ready roles, only **Owner** also sees whether people are active and use t
 
 Only **Owner** can use **Search audit by person** in **Settings → Team**. The search requires a written security reason and shows audit facts for records the owner can read.
 
-In this version the contacts section lists contacts, adds them, adds notes to them, changes their status, stores files on them, and merges two contacts into one. The field is `files`. Of the ready roles, **Owner**, **Site manager** and **Sales** can read and update it, **Read only** can read it, and **Warehouse** can do neither. Those grants keep the scope in the table above. Opening the files, or downloading one, needs `files` on a read grant that reaches the contact. Attaching a file, removing one, or creating or revoking a download link needs `files` on an update grant. A contact read or update that does not include `files` is not enough. Changing a contact in any other way, and deleting one, are *not available yet*. Only the owner manages the list of statuses, in Settings. **Owner**, **Site manager** and **Sales** also learn of a possible duplicate anywhere in the company, even one they cannot see, but only its site and the person it is assigned to. See [Contacts](/docs/crm/contacts) for what each role sees there.
+In this version the contacts section lists contacts, adds them, adds notes to them, changes their status, stores files on them, and merges two contacts into one. The field is `files`. Of the ready roles, **Owner**, **Site manager** and **Sales** can read and update it, **Read only** can read it, and **Warehouse** can do neither. Every file operation also requires membership in the contact’s site. Opening the files, or downloading one, needs `files` on a read grant that reaches the contact. Attaching a file, removing one, or creating or revoking a download link needs `files` on an update grant. A contact read or update that does not include `files` is not enough. Changing a contact in any other way, and deleting one, are *not available yet*. Only the owner manages the list of statuses, in Settings. **Owner**, **Site manager** and **Sales** also learn of a possible duplicate anywhere in the company, even one they cannot see, but only its site and the person it is assigned to. See [Contacts](/docs/crm/contacts) for what each role sees there.
+
+## When site membership is required
+
+The scope of your role (all records, your sites or your own records) governs contacts, custom fields, core quotes, orders and deals. It also governs ordinary notes and activities about one contact without additional subject links.
+
+Files and private originals require the site of every subject, even for one contact. The same rule applies to consent evidence, linked plugin records and their links, linked conversations, sequence enrollment and sending, after-sales cases and history with subject links. You still need the relevant field permissions and any required assignment or consent. An owner with access to all contacts can therefore open a contact and still be unable to download a file. Removing a site blocks the next download request, including the next chunk of an original.
+
+After a merge, Weft checks the sites of the original contacts and the surviving contact. The survivor’s assignee can read restricted text from an absorbed contact only while they also belong to the absorbed contact’s site. For example, merging a Torino contact into a Milano contact requires both sites to read that text.
 
 ## Create a custom role
 

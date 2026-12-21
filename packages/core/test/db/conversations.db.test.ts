@@ -107,7 +107,6 @@ beforeAll(async () => {
 
   milanoSiteId = await createSite(business, COMPANY, owner, "Milano");
   torinoSiteId = await createSite(business, COMPANY, owner, "Torino");
-  await setPersonSites(business, COMPANY, owner, owner.id, [milanoSiteId, torinoSiteId]);
   const roles = await readRoles(business, COMPANY, owner);
   const managerRole = roles.find((r) => r.readyKey === "site_manager");
   const readOnlyRole = roles.find((r) => r.readyKey === "read_only");
@@ -1206,6 +1205,63 @@ describe("conversations on PostgreSQL (S83)", () => {
       (await list())[0]!.threadId!,
     );
     expect(thread?.messages.map((m) => m.body)).toEqual(["Private A", "Private B"]);
+  });
+
+  it("stops a threadless sequence when its assigned owner loses the site", async () => {
+    const { input, run, definition } = await setup("owner_site");
+    const contactId = await createContact(business, COMPANY, owner, {
+      kind: "person",
+      name: "Assigned owner",
+      siteId: milanoSiteId,
+    });
+    const { threadId } = await receiveConversationMessage(business, COMPANY, owner, {
+      kind: "simulated",
+      lineKey: "sales",
+      contactId,
+      body: "Incoming",
+    });
+    const enroll = () =>
+      enrollConversationSequence(business, COMPANY, owner, {
+        ...input,
+        contactId,
+        intentId: randomUUID(),
+      });
+    const id = await enroll();
+    const automatic = {
+      ...definition,
+      slug: "owner_site_auto",
+      triggerKind: "before_appointment" as const,
+      steps: [{ delayMinutes: -60, body: "Reminder" }],
+    };
+    await saveConversationSequence(business, COMPANY, owner, automatic);
+    try {
+      await setPersonSites(business, COMPANY, owner, owner.id, [torinoSiteId]);
+      await run();
+      await expect(enroll()).rejects.toThrow();
+      await addContactActivity(business, COMPANY, owner, contactId, {
+        kind: "meeting",
+        title: "Ordinary meeting",
+        localTime: "2054-03-30T10:00",
+        assignee: null,
+      });
+      expect(
+        (
+          await admin.query(
+            "select id, state, thread_id from weft.conversation_sequence_enrollments where contact_id=$1",
+            [contactId],
+          )
+        ).rows,
+      ).toEqual([{ id, state: "stopped_access", thread_id: null }]);
+      expect(
+        (await admin.query("select assignee from weft.contacts where id=$1", [contactId])).rows[0]
+          .assignee,
+      ).toBe(owner.id);
+    } finally {
+      await setPersonSites(business, COMPANY, owner, owner.id, [milanoSiteId, torinoSiteId]);
+      await saveConversationSequence(business, COMPANY, owner, { ...automatic, active: false });
+    }
+    const thread = await readConversationThread(business, COMPANY, owner, threadId);
+    expect(thread?.messages.map((m) => m.body)).toEqual(["Incoming"]);
   });
 
   it("waits behind the team barrier and rechecks access across both lines", async () => {

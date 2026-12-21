@@ -966,7 +966,6 @@ let contextSiteId: string | undefined;
 
 async function contextContact() {
   contextSiteId ??= await createSite(business, company, owner, "Milano");
-  await setPersonSites(business, company, owner, owner.id, [contextSiteId]);
   return createContact(business, company, owner, {
     name: contactName,
     kind: "person",
@@ -3818,7 +3817,6 @@ it("imports immutable private assets and checks both sites, assignment, purpose 
     owner.id,
     subjects,
   ]);
-  await setPersonSites(business, company, owner, owner.id, [first, second]);
   const issued = (await issueAssetLink(business, company, owner, id))?.split("#")[1];
   if (!issued) throw new Error("Missing owner download");
   const check = () =>
@@ -4516,6 +4514,7 @@ it("imports independent order revisions once and rechecks both sites for every c
   const sites = await Promise.all(
     ["West sales", "East sales"].map((name) => createSite(business, company, owner, name)),
   );
+  await setPersonSites(business, company, owner, owner.id, []);
   await setPersonSites(business, company, owner, sales.id, sites);
   const subjects = await Promise.all(
     sites.map((siteId) =>
@@ -4966,11 +4965,6 @@ it("numbers plugin records atomically across sites and isolates tenants and plug
     expect(await installPlugin(business, companyId, actor, card)).toEqual({ answer: "installed" });
     await changePlugin(business, companyId, actor, "enable", pluginId);
     const siteId = await createSite(business, companyId, actor, pluginId);
-    await admin.query("insert into weft.user_sites(company_id,user_id,site_id) values ($1,$2,$3)", [
-      companyId,
-      actor.id,
-      siteId,
-    ]);
     const target: PluginContextTarget = {
       companyId,
       actor,
@@ -5146,11 +5140,6 @@ it("numbers plugin records atomically across sites and isolates tenants and plug
   await closeImportSession(business, company, owner, raceSession, "completed");
   expect(await assign("first", key, target, "missing")).toEqual({ status: "denied" });
   const siteId = await createSite(business, company, owner, "Second numbers");
-  await admin.query("insert into weft.user_sites(company_id,user_id,site_id) values ($1,$2,$3)", [
-    company,
-    owner.id,
-    siteId,
-  ]);
   const second = {
     ...target,
     targetId: await createContact(business, company, owner, {
