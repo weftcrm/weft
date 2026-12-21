@@ -231,8 +231,9 @@ manual sequences with frozen steps and retry-safe enrollment, pause/resume from 
 stop-on-reply serialized against concurrent step execution, live author permission checks, missing/inactive channel
 refusal, 10-minute text-free unanswered wait alerts in `work`, and S60 historical sequence imports
 (`weft.import_conversation_sequence`). Imported active rows remain paused until explicit resumption after
-a completed session. Historical activity links and temporal triggers cannot dispatch. Appointment reminders,
-after-activity triggers and team-time-zone scheduling are deferred to a dedicated stage before S97.
+a completed session. Imported historical activity links and temporal sequences can never dispatch.
+[Migration 0094](../packages/core/migrations/0094_sequence_temporal_triggers.sql) adds appointment reminders,
+after-activity triggers and team time-zone scheduling for live sequences.
 No assistant MCP tools are added.
 
 Run `plugins/conversations` unit tests, `packages/core/test/db/conversations.db.test.ts` on PostgreSQL 18 and 19,

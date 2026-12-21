@@ -475,6 +475,13 @@ The S60 scenario in [`owner.browser.test.ts`](../apps/web/test/browser/owner.bro
 - The [plugin database fixture](../packages/core/test/db/plugins.db.test.ts) and [private runner fixture](../packages/core/test/plugin-private-runner.test.ts) include the migration. [Barrier tests](../packages/core/test/plugin-barrier.test.ts) check that changing it invalidates the runner fingerprint.
 - The [owner browser test](../apps/web/test/browser/owner.browser.test.ts) checks line filters, alerts without message text, restricted messages, quick replies and the inbox after disabling Conversations.
 
+## Sequence temporal triggers (0094_sequence_temporal_triggers)
+
+- [Unit tests](../plugins/conversations/conversations.test.ts) check negative delays for `before_appointment`, optional `sendHourLocal` and alignment across spring-forward and fall-back transitions.
+- On PostgreSQL 18 and 19, [conversation tests](../packages/core/test/db/conversations.db.test.ts) cover automatic `before_appointment` and `after_activity` enrollment, local send times across DST and exclusion of internal tasks from reminders. They check recalculation after rescheduling, skipped expired steps, late workers stopping at appointment start, cancellation and loss of visibility. They also check deduplication after contact merges, concurrent workers, inert historical imports and text-free `sequence_lifecycle` audit metadata.
+- [Migration tests](../packages/core/test/db/migrations.db.test.ts) check that upgrades reconcile duplicates before enforcing uniqueness. [Security tests](../packages/core/test/db/security.db.test.ts) cover row-level security for `activity_completion_events`. [Action tests](../packages/core/test/actions.test.ts) check the enrollment, recalculation and stop actions.
+- The [runner gate](../packages/core/src/plugin-runner/gate.ts), [plugin database fixture](../packages/core/test/db/plugins.db.test.ts), [barrier tests](../packages/core/test/plugin-barrier.test.ts), [private runner tests](../packages/core/test/plugin-private-runner.test.ts) and [browser release fixture](../apps/web/test/browser/release-root.ts) include migration 0094.
+
 ## Not covered here
 
 ChatGPT, Grok and Claude are not part of this file's automated commands. Claude is not verified. Device results belong in [push-acceptance.md](./push-acceptance.md) and stay blank until a phone is tested.

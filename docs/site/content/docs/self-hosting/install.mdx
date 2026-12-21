@@ -220,8 +220,8 @@ Only owners can manage rules. **Settings → Automation rules** shows the respon
 trigger, last result and time in UTC. Owners can assign an eligible person without a
 separate acceptance step. Reassigning an active rule keeps pending events and deadlines.
 **Pause rule** stops future writes. To restart, enable the plugin if needed, select an
-eligible person and choose **Assign and resume**. This starts from the current status
-history and the next scheduled time, skipping changes made while paused.
+eligible person and choose **Assign and resume**. This starts from the current event
+history and the next scheduled time, skipping events recorded while paused.
 
 Use `changeAutomation` from `@weft/core` with the owner's web session to register a rule.
 There is no editor or assistant tool. For example, with a matching plugin installed:
@@ -248,16 +248,18 @@ The plugin declares the record type and a create grant for `record_key`, `label`
 record on the chosen contact. The value must fit both limits, 8,192 bytes as PostgreSQL
 JSON text and 16,384 bytes as JSONB. No plugin code runs and nothing is sent externally.
 
-Triggers are a daily UTC time (`HH:MMZ`), `every5m` or `core.contact.status_changed@1`.
-The event requires a subscription to version 1 with `contact_id` and a read grant for
-that field on `core.contact`. Every five minutes Weft checks for new, successful status
-changes on the contact. It drains them in order. A late clock run fires once and skips
-intervening ticks. Neither daylight saving transition changes the UTC schedule.
+Clock triggers accept a daily UTC time (`HH:MMZ`) or `every5m`. A late clock run fires
+once and skips intervening ticks. Daylight saving changes leave UTC schedules unchanged.
+
+Event triggers accept `core.contact.status_changed@1` or `core.contact.activity_completed@1`.
+The plugin must declare the matching version 1 event with `contact_id` and a read grant
+for that field on `core.contact`. Every five minutes the worker checks the contact for
+new successful status changes or activity completions and processes them in order.
 
 The creator is responsible until reassignment. Each run checks the current account,
-site, assignment, read and update access to contact notes and, for events, read access
-to status. Loss of access, a changed or disabled plugin, a record conflict or a storage
-refusal pauses the rule. After storage recovers, the owner must resume the rule manually.
+site, assignment and access to read and update contact notes. Status rules also require
+read access to status. Activity rules require read access to activities. Loss of access,
+a changed or disabled plugin, a record conflict or a storage refusal pauses the rule. After storage recovers, the owner must resume the rule manually.
 A failed write rolls back and pauses that rule. The worker continues with other work.
 
 The audit log records who reassigned the rule. The worker records each successful write
