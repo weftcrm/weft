@@ -358,9 +358,11 @@ To upgrade from S34 to S35, stop the app, `work` and `retain` before applying
 migration. The migration grants 9 functions to `weft_business`. An old
 process refuses those grants on its next database connection.
 
+Before applying `0097_subject_sites`, review **Settings** under **Team**. Assign every required site to each person, including owners and conversation sequence authors. Existing sites keep their current assignments. Missing sites block [files and linked records](/docs/team/sites-roles-permissions#when-site-membership-is-required) and stop scheduled messages. New sites created in **Team** automatically include their creator.
+
 For each upgrade from S35 through S47, stop the app, `work` and `retain`
 before running `pnpm db:provision` and then `pnpm db:migrate`. Provisioning creates `weft_assistant` when that login is missing. `pnpm db:migrate` applies pending migrations in order,
-from `0044_quote_money` through `0096_sequence_filters`. Migration `0067` lets
+from `0044_quote_money` through `0097_subject_sites`. Migration `0067` lets
 the host validate the full installed plugin card at reload and does not
 rewrite existing cards. For S39 to S40, `0048_orders`
 grants three new functions to `weft_business`. Old processes refuse those

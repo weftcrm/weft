@@ -188,15 +188,17 @@ The five ready roles give these permissions on contacts:
 
 | Role             | Sees                                                                  | Adds                                     | Notes                       |
 | ---------------- | --------------------------------------------------------------------- | ---------------------------------------- | --------------------------- |
-| **Owner**        | every contact, every field                                            | at any site                              | reads and adds, on every contact |
+| **Owner**        | every contact, with files only at assigned sites | at any site | reads and adds ordinary notes on every contact |
 | **Site manager** | the contacts of their sites, every field                              | at their sites                           | reads and adds              |
 | **Sales**        | the contacts assigned to them at a site they work in, and those shared with them, every field | at their sites, assigned to themselves   | reads and adds, on those contacts |
 | **Warehouse**    | the name and the address of the contacts of their sites               | no                                       | no                          |
 | **Read only**    | the contacts of their sites, every field                              | no                                       | reads only                  |
 
+For notes and activities with linked subjects, you also need every subject’s site. This includes owners. See [When site membership is required](/docs/team/sites-roles-permissions#when-site-membership-is-required).
+
 The status follows the notes: the roles that read a contact's notes read its status and its history, and the roles that add notes to a contact change its status. The warehouse does not see the status. Only the owner manages the statuses themselves.
 
-The owner, the site manager and sales learn, when they add a contact or open one, that a possible duplicate exists anywhere in the company, with its site and the person it is assigned to, even where they cannot see it (see [Possible duplicates](#possible-duplicates)). The warehouse and read only do not. Merging two contacts needs a role that changes every field of both: the owner's for any two contacts, a site manager's for two contacts of their sites, and a salesperson's for two contacts that are both theirs.
+The owner, the site manager and sales learn, when they add a contact or open one, that a possible duplicate exists anywhere in the company, with its site and the person it is assigned to, even where they cannot see it (see [Possible duplicates](#possible-duplicates)). The warehouse and read only do not. Merging two contacts needs a role that changes every field of both: the owner's for contacts at assigned sites, a site manager's for two contacts of their sites, and a salesperson's for two contacts that are both theirs.
 
 A person with several roles sees, for each contact, the fields of every role that reaches it. An addition or a note is allowed only when one single role covers all of it (see [Sites, roles and permissions](/docs/team/sites-roles-permissions#how-a-permission-works)).
 
@@ -256,7 +258,7 @@ Settings managers need company-wide read access to contact names and the field t
 
 ## Files
 
-Open **Files** when you can read the field `files` on that contact. **Owner**, **Site manager**, **Sales** and **Read only** can. **Warehouse** cannot. When you can update `files` on that contact, choose a PDF, JPEG or PNG of at most 8 MB and choose **Attach the file**. **Owner**, **Site manager** and **Sales** can. The contact lists the name. It does not show the file in the page. A contact holds at most 10 published files. Uploads also follow the instance disk budget.
+You must belong to the contact’s site to open **Files**, even as an owner. **Owner**, **Site manager**, **Sales** and **Read only** can open it with a read grant for `files` on the contact. **Warehouse** cannot. **Owner**, **Site manager** and **Sales** also need an update grant for `files` to attach a file or manage links. Choose a PDF, JPEG or PNG of at most 8 MB and choose **Attach the file**. The contact lists the name. It does not show the file in the page. A contact holds at most 10 published files. Uploads also follow the instance disk budget.
 
 Choose **Create a download link**. The link appears once. Copy it then: it is not shown again, and it works for 7 days. Opening it downloads the file. The link does not let anyone skip sign-in, and it needs that same `files` read. **Revoke the link** makes that download answer as if the file were missing. An expired link does the same.
 

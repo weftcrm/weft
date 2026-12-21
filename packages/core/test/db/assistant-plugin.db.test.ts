@@ -94,6 +94,7 @@ it("intersects the installed grant, tool fields and live person scope with both 
   await expect(run(async () => ({ references: [reference(["phone"])] }))).rejects.toMatchObject(
     withdrawn,
   );
+  await f.admin.query("delete from weft.user_sites where user_id=$1", [f.web.id]);
   const grant = await f.admin.query(`update weft.role_grants set scope='site'
     where role_id=(select id from weft.roles where ready_key='owner')
     and resource='contact' and operation='read' returning id`);
@@ -573,6 +574,7 @@ it("requires a separate owner decision per private read, filters subjects and re
     installPrivatePlugin,
     pluginReadSettings,
     setPluginRead,
+    setPersonSites,
   } = await import("../../src/index.ts");
   const publisher = generateKeyPairSync("ed25519"),
     reviewer = generateKeyPairSync("ed25519");
@@ -648,6 +650,7 @@ it("requires a separate owner decision per private read, filters subjects and re
     await toggle(true);
     const [row] = await discover();
     expect(row.action).toBe(action);
+    await setPersonSites(f.business, f.company, f.web, f.web.id, [f.siteId]);
     const visible = randomUUID(),
       hidden = randomUUID();
     for (const id of [visible, hidden]) {

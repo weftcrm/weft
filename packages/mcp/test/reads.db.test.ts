@@ -242,6 +242,9 @@ it("applies site and field masks, file visibility and role revocation to reads",
         },
       ]);
     }
+    await setPersonSites(business, company, web, web.id, []);
+    expect(await files()).toEqual([empty, empty]);
+    await setPersonSites(business, company, web, web.id, [f.siteId]);
     for (const tool of tools.filter((t) => t.inputSchema.required.includes("contact"))) {
       const args = tool.name === "file.get" ? { contact, file } : { contact };
       expect(JSON.parse(await query(tool.name, args, token)), tool.name).toEqual(empty);
