@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { resolve } from "node:path";
 import {
+  ACTIVE_CUSTOMERS,
   listPluginIntegrityFailures,
   listPlugins,
   type PersonActor,
@@ -161,6 +162,13 @@ export function PluginsSection({
         </button>
       </form>
       <PrivatePluginForm locale={locale} />
+      {plugins.some((plugin) => plugin.plugin_id === ACTIVE_CUSTOMERS) ? null : (
+        <form action={submitPluginAction}>
+          <button type="submit" className="button" name="operation" value="active-customers">
+            {t("settings.plugins.activeCustomers.install")}
+          </button>
+        </form>
+      )}
       {hasSaluti ? null : <SalutiButton t={t} label="install" />}
       {plugins.length === 0 ? null : (
         <ul className="room__list">

@@ -5,11 +5,13 @@ import pg from "pg";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { loadShippedMigrations, migrate } from "../../src/admin.ts";
 import {
+  ACTIVE_CUSTOMERS,
   ActionDeniedError,
   ActivityInputError,
   addContactActivity,
   BUSINESS_ROLE,
   changeContactTask,
+  changePlugin,
   closeImportSession,
   configureAgenda,
   createContact,
@@ -18,6 +20,7 @@ import {
   createSite,
   importAgenda,
   importStatusChange,
+  installOfficialPlugin,
   issueInstallCode,
   JOBS_ROLE,
   MIGRATOR_ROLE,
@@ -26,6 +29,7 @@ import {
   RUNTIME_ROLE,
   readAgenda,
   readAgendaOptions,
+  readCallsToday,
   readContactActivities,
   readContactMerges,
   readContactRelations,
@@ -1164,4 +1168,158 @@ it("keeps historical deadlines and outcomes scoped without replaying notificatio
   await setPersonSites(business, company, owner, giulia.id, [torino]);
   expect(await activities(giulia, contactId)).toBeNull();
   expect(await readContactStatus(business, company, giulia, contactId)).toBeNull();
+});
+
+async function enableCalls() {
+  const result = await installOfficialPlugin(business, company, owner, ACTIVE_CUSTOMERS);
+  if (result.answer !== "installed")
+    await changePlugin(business, company, owner, "enable", ACTIVE_CUSTOMERS);
+}
+
+it("uses the viewer's agenda day for a call near midnight at a different site", async () => {
+  await enableCalls();
+  const east = await createSite(business, company, owner, "East");
+  const west = await createSite(business, company, owner, "West");
+  await admin.query(
+    "update weft.sites set time_zone=case when id=$1 then 'Pacific/Kiritimati' else 'Pacific/Honolulu' end where id in ($1,$2)",
+    [east, west],
+  );
+  const role = await newRole("Call readers", [["contact", "read", ["name", "activities"], "all"]]);
+  const eastReader = await newPerson("East reader", [role], [east]);
+  const westReader = await newPerson("West reader", [role], [west]);
+  const id = await createContact(business, company, owner, {
+    kind: "person",
+    name: "Date line",
+    siteId: east,
+  });
+  const { day } = await readAgenda(business, company, westReader);
+  await addContactActivity(business, company, owner, id, {
+    ...call,
+    localTime: `${day}T23:59`,
+  });
+  const reason = async (viewer: WebActor) =>
+    (await readCallsToday(business, company, viewer)).rows.find((row) => row.id === id)?.reason;
+  expect(await reason(eastReader)).toBe("overdue");
+  expect(await reason(westReader)).toBe("today");
+});
+
+it("pages visible callbacks without duplicating ties or leaking the next site", async () => {
+  await enableCalls();
+  const site = await createSite(business, company, owner, "Pages");
+  const role = await newRole("Page readers", [
+    ["contact", "read", ["name", "activities", "status"], "site"],
+  ]);
+  const viewer = await newPerson("Reader", [role], [site]);
+  const { rows } = await admin.query<{ id: string }>(
+    `insert into weft.contacts(company_id,id,kind,name,site_id,assignee,created_by,status_id)
+    select $1,gen_random_uuid(),'person','Example',$2,$3,$3,s.id from generate_series(1,205),weft.contact_statuses s
+    where s.company_id=$1 and s.ready_key='in_contact' returning id`,
+    [company, site, owner.id],
+  );
+  await admin.query(
+    `insert into weft.contacts(company_id,id,kind,name,site_id,assignee,created_by,status_id)
+    select $1,gen_random_uuid(),'person','Other',$2,$3,$3,s.id from weft.contact_statuses s
+    where s.company_id=$1 and s.ready_key='in_contact'`,
+    [company, torino, owner.id],
+  );
+  const first = await readCallsToday(business, company, viewer);
+  const second = await readCallsToday(business, company, viewer, 2);
+  expect(first.rows).toHaveLength(200);
+  expect(first.hasNext).toBe(true);
+  expect(second.hasNext).toBe(false);
+  expect([...first.rows, ...second.rows].map((r) => r.id)).toEqual(rows.map((r) => r.id).sort());
+});
+
+it("recomputes one callback per contact and checks sites and disable on every read", {
+  timeout: 30000,
+}, async () => {
+  const { refreshCalls } = await import("../../src/active-customers.ts");
+  await setPersonSites(business, company, owner, giulia.id, [milano]);
+  const id = await createContact(business, company, giulia, {
+    kind: "person",
+    name: "Example",
+    siteId: milano,
+  });
+  const read = async (viewer: WebActor) =>
+    (await readCallsToday(business, company, viewer)).rows.filter((row) => row.id === id);
+  await enableCalls();
+  const callback = (await readContactStatuses(business, company, owner)).find(
+    (s) => s.readyKey === "in_contact",
+  );
+  if (!callback) throw new Error("Missing callback status");
+  await setContactStatus(business, company, giulia, id, callback.id);
+  expect(await read(giulia)).toMatchObject([{ reason: "callback" }]);
+  const plan = (localTime: string) =>
+    addContactActivity(business, company, giulia, id, { ...call, localTime });
+  const hidden = (localTime: string) =>
+    addContactActivity(business, company, owner, id, {
+      ...call,
+      localTime,
+      policy: { subjects: [id, paolo], origin: "activity", label: "operational" },
+    });
+  await hidden("2098-01-01T10:00");
+  expect(await read(giulia)).toMatchObject([{ reason: "callback" }]);
+  expect(await read(owner)).toEqual([]);
+  await hidden("2019-01-01T10:00");
+  expect(await read(giulia)).toMatchObject([{ reason: "callback" }]);
+  expect(await read(owner)).toMatchObject([
+    { reason: "overdue", scheduled: "2019-01-01T09:00:00.000000" },
+  ]);
+  await plan("2099-01-10T10:00");
+  expect(await read(giulia)).toEqual([]);
+  await plan("2020-02-01T10:00");
+  await plan("2020-01-01T10:00");
+  await hidden("2020-01-15T10:00");
+  const jobs = new pg.Pool({ connectionString: database.urlFor(JOBS_ROLE) });
+  try {
+    await admin.query("begin");
+    try {
+      await admin.query("select set_config('weft.company_id', $1, true)", [company]);
+      const tick = async (time: string) =>
+        (await admin.query("select weft.refresh_calls_at($1) as ran", [`2021-01-01 ${time}`]))
+          .rows[0].ran;
+      expect(await tick("05:19")).toBe(false);
+      expect(await tick("05:20")).toBe(true);
+      expect(await tick("05:20")).toBe(false);
+      await admin.query("commit");
+    } catch (error) {
+      await admin.query("rollback");
+      throw error;
+    }
+    await refreshCalls(jobs, company);
+    const list = await read(giulia);
+    expect(list).toEqual([
+      { id, name: "Example", reason: "overdue", scheduled: "2020-01-01T09:00:00.000000" },
+    ]);
+    expect(await refreshCalls(jobs, company)).toBe(false);
+    expect(await read(giulia)).toEqual(list);
+    expect(await read(luca)).toEqual([]);
+    await setPersonSites(business, company, owner, giulia.id, [torino]);
+    expect(await read(giulia)).toEqual([]);
+    await setPersonSites(business, company, owner, giulia.id, [milano]);
+    await configureAgenda(business, company, owner, {
+      revision: null,
+      code: "connected",
+      en: "Connected",
+      it: "Risposto",
+      active: true,
+    });
+    await addContactActivity(business, company, owner, id, {
+      ...call,
+      localTime: "2020-03-01T10:00",
+      outcome: "connected",
+      policy: { subjects: [id, paolo], origin: "activity", label: "operational" },
+    });
+    // The second subject is at the other site. The outcome still closes prior calls.
+    expect(
+      (await activities(giulia, id))?.rows.some((row) => row.outcome?.code === "connected"),
+    ).toBe(false);
+    expect(await read(giulia)).toEqual([]);
+    await plan("2020-04-01T10:00");
+    expect(await read(giulia)).toMatchObject([{ reason: "overdue" }]);
+    await changePlugin(business, company, owner, "disable", ACTIVE_CUSTOMERS);
+    expect(await read(owner)).toEqual([]);
+  } finally {
+    await jobs.end();
+  }
 });

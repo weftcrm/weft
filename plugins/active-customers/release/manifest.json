@@ -1,0 +1,58 @@
+{
+  "format": 2,
+  "id": "com.weft.active-customers",
+  "version": "0.1.0",
+  "publisher": "weft",
+  "engines": {
+    "weft": ">=0.1.0 <1.0.0"
+  },
+  "requiresCapabilities": {},
+  "providesCapabilities": {},
+  "data": {
+    "grants": [],
+    "export": false,
+    "search": []
+  },
+  "actions": [],
+  "ui": [
+    {
+      "slot": "app.menu",
+      "kind": "declarative",
+      "view": "./views/today.json",
+      "content": {
+        "title": {
+          "en": "Calls today",
+          "it": "Chiamate di oggi"
+        },
+        "messages": {
+          "en": {
+            "empty": "No calls due.",
+            "overdue": "Overdue call",
+            "today": "Call scheduled today",
+            "callback": "In contact, no call scheduled",
+            "action": "Call back",
+            "previous": "Previous page",
+            "next": "Next page"
+          },
+          "it": {
+            "empty": "Nessuna chiamata in programma.",
+            "overdue": "Chiamata scaduta",
+            "today": "Chiamata prevista oggi",
+            "callback": "In contatto, nessuna chiamata pianificata",
+            "action": "Richiama",
+            "previous": "Pagina precedente",
+            "next": "Pagina successiva"
+          }
+        },
+        "blocks": [
+          {
+            "component": "list",
+            "label": "today",
+            "items": [],
+            "empty": "empty"
+          }
+        ]
+      }
+    }
+  ]
+}

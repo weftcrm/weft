@@ -2,6 +2,7 @@
 "use server";
 
 import {
+  ACTIVE_CUSTOMERS,
   bindSalesProvider,
   changePlugin,
   installOfficialPlugin,
@@ -79,6 +80,9 @@ export async function submitPluginAction(form: FormData): Promise<void> {
           String(form.get("plugin")),
           String(form.get("capability")),
         );
+      } else if (action === "active-customers") {
+        answer = (await installOfficialPlugin(business, companyId, person, ACTIVE_CUSTOMERS))
+          .answer;
       } else if (action === "saluti") {
         answer = (await installOfficialPlugin(business, companyId, person, SALUTI.id)).answer;
       } else if (action === "vendite") {

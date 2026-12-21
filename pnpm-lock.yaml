@@ -276,6 +276,9 @@ importers:
       '@weft/license-check':
         specifier: workspace:*
         version: link:../../tooling/license-check
+      '@weft/plugin-active-customers':
+        specifier: workspace:*
+        version: link:../../plugins/active-customers
       '@weft/plugin-manifest':
         specifier: workspace:*
         version: link:../plugin-manifest
@@ -403,6 +406,15 @@ importers:
       typescript:
         specifier: 7.1.2
         version: 7.1.2
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))
+
+  plugins/active-customers:
+    devDependencies:
+      '@weft/plugin-manifest':
+        specifier: workspace:*
+        version: link:../../packages/plugin-manifest
       vitest:
         specifier: 5.1.2
         version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))

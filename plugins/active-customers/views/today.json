@@ -1,0 +1,34 @@
+{
+  "title": {
+    "en": "Calls today",
+    "it": "Chiamate di oggi"
+  },
+  "messages": {
+    "en": {
+      "empty": "No calls due.",
+      "overdue": "Overdue call",
+      "today": "Call scheduled today",
+      "callback": "In contact, no call scheduled",
+      "action": "Call back",
+      "previous": "Previous page",
+      "next": "Next page"
+    },
+    "it": {
+      "empty": "Nessuna chiamata in programma.",
+      "overdue": "Chiamata scaduta",
+      "today": "Chiamata prevista oggi",
+      "callback": "In contatto, nessuna chiamata pianificata",
+      "action": "Richiama",
+      "previous": "Pagina precedente",
+      "next": "Pagina successiva"
+    }
+  },
+  "blocks": [
+    {
+      "component": "list",
+      "label": "today",
+      "items": [],
+      "empty": "empty"
+    }
+  ]
+}
