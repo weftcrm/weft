@@ -91,6 +91,21 @@ As an owner, open **Settings**. Under **Connectors**, find the [connector declar
 
 History records the operation and connector ID without the token or its credential reference.
 
+## Manage inbound webhooks
+
+As an owner, open **Settings** and find **Inbound webhooks**. Match the plugin, connector and action name. Each action starts disconnected.
+
+1. Choose **Connect** for the action. Weft generates an HMAC secret and displays it once alongside a reference.
+2. Copy both values before choosing **I copied the secret**. Give them to the sender over a secure channel to configure [signed requests](/docs/developers/plugins#signed-inbound-webhooks). The reference remains visible in Settings.
+3. If you lose the secret or need to replace it, choose **Rotate token** on that action. Update the sender with both the new reference and the new secret. The previous pair stops working.
+4. To stop accepting events for the action, choose **Disconnect** on its row.
+
+## Review an uncertain delivery
+
+Under **Settings**, open **Connectors** and look for **Delivery uncertain**. Use the plugin, connector, effect ID and start time to check with the provider whether the operation took effect. A missing response can mean the provider completed the operation.
+
+Leave the entry open until you have checked. Once more than five seconds have passed since the start, choose **I have verified** to close the entry. This records your verification without sending the operation again.
+
 ## Change a Sales provider
 
 Open **Settings**, then **Plugins**. Before disabling or removing a provider, check the warning on its row. It lists every enabled plugin that will stop with it. Weft cancels their queued jobs. After a manual shutdown, any plugin manager can enable those plugins again once all their requirements are available. If an isolation report stops Sales automatically, automatic recovery also enables the plugins that outage suspended, provided they still meet their requirements. Previously disabled plugins stay off. Manually disabling a suspended plugin cancels its pending recovery. Manually enabling Sales or restoring it after removal clears pending recovery for its dependants. Enable each one you still need. Recovery appears in the audit and leaves cancelled jobs cancelled.
