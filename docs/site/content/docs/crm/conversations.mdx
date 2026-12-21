@@ -3,17 +3,17 @@ title: Conversations
 description: Multi-channel threads, shared templates and quick replies, text-free alerts, and historical archive imports.
 ---
 
-Install **Conversations** (`com.weft.conversations`) independently in **Settings → Plugins**. Its bilingual menu opens `/plugins/com.weft.conversations`, and its contact tab appears on every contact page.
+Install **Conversations** (`com.weft.conversations`) independently in **Settings → Plugins**. Its bilingual menu opens `/plugins/com.weft.conversations`, and its contact tab links to the latest visible threads, including merged history.
 
 ## Channel contract
 
-Conversations introduces the `conversations.channel` manifest capability (`^1`). Channel plugins (such as WhatsApp Business, Email, and WhatsApp Web) implement this capability while Conversations manages threads, messages, receipts, and shared templates.
+Conversations provides version 1 of `conversations.channel`. Channel plugins require `^1` and are suspended when Conversations is disabled. Delivery receipt processing belongs to the channel integrations.
 
 Out of the box, Conversations includes a simulated channel adapter with an email line (`email:default`) and two distinct messaging lines (`simulated:sales` and `simulated:support`) for local testing and sequence automation. Outbound sends require a client idempotency key (`clientKey`) so retries after a network drop never send a message twice. Channel responses strip secret-like fields before returning.
 
 ## Message visibility and restricted text
 
-Every message is classified locally from its origin and label without calling an external model. Operational messages follow contact visibility. Messages with health or uncertain labels are marked restricted and linked through `weft.record_subjects`:
+Every message is classified locally from its origin and label without calling an external model. Inbound messages and replies default to restricted. Explicitly operational messages follow contact visibility. Only owners and site managers can simulate deliveries or manage shared templates and lines. Unlinked threads are assigned to the receiving operator. Messages with health or uncertain labels are marked restricted and linked through `weft.record_subjects`:
 
 - List views never show message body previews.
 - Restricted message bodies are readable only by the current assignee of the linked contact(s), even for owners, until an authorized assignee reclassifies the message with a recorded reason via `weft.review_record`.

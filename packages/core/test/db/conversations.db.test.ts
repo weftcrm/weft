@@ -10,6 +10,7 @@ import { asViewer } from "../../src/contacts.ts";
 import {
   BUSINESS_ROLE,
   CONVERSATIONS_ID,
+  changePlugin,
   closeImportSession,
   createContact,
   createOwner,
@@ -18,10 +19,12 @@ import {
   ensureDefaultConversationChannels,
   importConversation,
   installOfficialPlugin,
+  installPlugin,
   issueInstallCode,
   listConversationAlerts,
   listConversationTemplates,
   listConversationThreads,
+  mergeContacts,
   openImportSession,
   RUNTIME_ROLE,
   readConversationThread,
@@ -31,6 +34,7 @@ import {
   sendConversationReply,
   setPersonRoles,
   setPersonSites,
+  unmergeContacts,
   withCompany,
 } from "../../src/index.ts";
 import {
@@ -82,9 +86,9 @@ beforeAll(async () => {
   milanoSiteId = await createSite(business, COMPANY, owner, "Milano");
   torinoSiteId = await createSite(business, COMPANY, owner, "Torino");
   const roles = await readRoles(business, COMPANY, owner);
-  const salesRole = roles.find((r) => r.readyKey === "sales");
+  const managerRole = roles.find((r) => r.readyKey === "site_manager");
   const readOnlyRole = roles.find((r) => r.readyKey === "read_only");
-  if (!salesRole || !readOnlyRole) throw new Error("Expected ready roles");
+  if (!managerRole || !readOnlyRole) throw new Error("Expected ready roles");
 
   const giuliaId = await createPerson(
     business,
@@ -93,7 +97,7 @@ beforeAll(async () => {
     { name: "Giulia Bianchi", email: "giulia@example.test" },
     async () => "scrypt:giulia",
   );
-  await setPersonRoles(business, COMPANY, owner, giuliaId, [salesRole.id]);
+  await setPersonRoles(business, COMPANY, owner, giuliaId, [managerRole.id]);
   await setPersonSites(business, COMPANY, owner, giuliaId, [milanoSiteId]);
   giulia = {
     kind: "user",
@@ -108,7 +112,7 @@ beforeAll(async () => {
     { name: "Luca Verdi", email: "luca@example.test" },
     async () => "scrypt:luca",
   );
-  await setPersonRoles(business, COMPANY, owner, lucaId, [salesRole.id]);
+  await setPersonRoles(business, COMPANY, owner, lucaId, [managerRole.id]);
   await setPersonSites(business, COMPANY, owner, lucaId, [torinoSiteId]);
   luca = {
     kind: "user",
@@ -423,5 +427,220 @@ describe("conversations on PostgreSQL (S83)", () => {
         "Historical message with uncertain classification.",
       );
     }
+  });
+  it("resolves restricted history, reviews and replies across a merge and undo", async () => {
+    const create = (actor: WebActor, name: string) =>
+      createContact(business, COMPANY, actor, {
+        kind: "person",
+        name,
+        siteId: milanoSiteId,
+        source: "website",
+      });
+    const original = await create(giulia, "Original");
+    const survivor = await create(owner, "Survivor");
+    const input = {
+      kind: "email" as const,
+      lineKey: "default",
+      body: "Private history",
+      subject: "Private subject",
+      contactId: original,
+    };
+    const first = await receiveConversationMessage(business, COMPANY, giulia, input);
+    expect(first.restricted).toBe(true);
+    expect(
+      JSON.stringify(
+        await listConversationThreads(business, COMPANY, owner, { contactId: original }),
+      ),
+    ).not.toContain(input.subject);
+    const read = (actor: WebActor) =>
+      readConversationThread(business, COMPANY, actor, first.threadId);
+    expect((await read(owner))?.subject).toBeNull();
+    await mergeContacts(business, COMPANY, owner, survivor, original);
+    expect((await read(owner))?.messages[0]?.body).toBe(input.body);
+    expect((await read(giulia))?.messages).toEqual([]);
+    expect(
+      (await listConversationThreads(business, COMPANY, owner, { contactId: survivor })).rows[0],
+    ).toMatchObject({ id: first.threadId, contactId: survivor });
+    await asViewer(business, COMPANY, owner, (c) =>
+      c.query("select weft.review_record('conversation_message',$1,'Verified ordinary request')", [
+        first.messageId,
+      ]),
+    );
+    await sendConversationReply(business, COMPANY, owner, {
+      threadId: first.threadId,
+      clientKey: "merged-reply",
+      body: "Private reply",
+    });
+    expect((await read(owner))?.messages[1]?.restricted).toBe(true);
+    expect(
+      (
+        await receiveConversationMessage(business, COMPANY, owner, {
+          ...input,
+          contactId: survivor,
+        })
+      ).threadId,
+    ).toBe(first.threadId);
+    await unmergeContacts(business, COMPANY, owner, survivor, original);
+    expect((await read(giulia))?.contactId).toBe(original);
+    expect((await read(giulia))?.messages.map((m) => m.body)).toEqual([input.body]);
+    expect(
+      (await listConversationThreads(business, COMPANY, owner, { contactId: survivor })).rows,
+    ).toEqual([]);
+    await sendConversationReply(business, COMPANY, giulia, {
+      threadId: first.threadId,
+      clientKey: "restored-reply",
+      body: "Restored reply",
+    });
+  });
+
+  it("isolates unlinked deliveries and deduplicates before changing alerts and reply state", async () => {
+    const input = {
+      kind: "email" as const,
+      lineKey: "default",
+      externalId: "retry-1",
+      peerAddress: "retry@example.test",
+      body: "Private delivery",
+    };
+    const receive = () => receiveConversationMessage(business, COMPANY, giulia, input);
+    const first = await receive();
+    for (const actor of [luca, reader]) {
+      expect(await readConversationThread(business, COMPANY, actor, first.threadId)).toBeNull();
+      expect(
+        (await listConversationThreads(business, COMPANY, actor)).rows.some(
+          (t) => t.id === first.threadId,
+        ),
+      ).toBe(false);
+    }
+    await sendConversationReply(business, COMPANY, giulia, {
+      threadId: first.threadId,
+      clientKey: "test-reply",
+      body: "Received",
+    });
+    const read = () => readConversationThread(business, COMPANY, giulia, first.threadId);
+    const before = await read();
+    expect(before?.messages.map((m) => m.restricted)).toEqual([true, true]);
+    expect(await receive()).toMatchObject({
+      deduplicated: true,
+      messageId: first.messageId,
+      threadId: first.threadId,
+    });
+    expect(
+      (await listConversationAlerts(business, COMPANY, giulia)).some(
+        (a) => a.threadId === first.threadId,
+      ),
+    ).toBe(false);
+    expect(await read()).toEqual(before);
+    expect(
+      (
+        await receiveConversationMessage(business, COMPANY, giulia, {
+          ...input,
+          externalId: "retry-2",
+        })
+      ).threadId,
+    ).toBe(first.threadId);
+  });
+
+  it("denies read-only writes and cross-site intake and audits successful operations without content", async () => {
+    const contactId = await createContact(business, COMPANY, luca, {
+      kind: "person",
+      name: "Remote",
+      siteId: torinoSiteId,
+      source: "website",
+    });
+    for (const actor of [giulia, reader]) {
+      await expect(
+        receiveConversationMessage(business, COMPANY, actor, {
+          kind: "email",
+          lineKey: "default",
+          contactId,
+          body: "Forbidden",
+          label: "operational",
+        }),
+      ).rejects.toThrow();
+    }
+    const template = {
+      kind: "quick_reply" as const,
+      slug: "protected",
+      title: "Protected",
+      body: "Original",
+      channels: ["email" as const],
+    };
+    await saveConversationTemplate(business, COMPANY, owner, template);
+    await expect(
+      saveConversationTemplate(business, COMPANY, reader, { ...template, body: "Forbidden" }),
+    ).rejects.toThrow();
+    await expect(ensureDefaultConversationChannels(business, COMPANY, reader)).rejects.toThrow();
+    expect(
+      (await listConversationTemplates(business, COMPANY, reader)).find(
+        (t) => t.slug === template.slug,
+      )?.body,
+    ).toBe("Original");
+    const inbound = await receiveConversationMessage(business, COMPANY, owner, {
+      kind: "email",
+      lineKey: "default",
+      body: "Never audit this message",
+    });
+    await sendConversationReply(business, COMPANY, owner, {
+      threadId: inbound.threadId,
+      clientKey: "audit-reply",
+      body: "Never audit this reply",
+    });
+    const facts = await admin.query(
+      "select distinct f.action_id,c.body from weft.audit_facts f left join weft.audit_content c on c.fact_id=f.id where f.company_id=$1 and f.action_id like 'core.conversations.%' and f.outcome='succeeded' order by 1",
+      [COMPANY],
+    );
+    expect(facts.rows).toEqual(
+      ["channel.saved", "message.received", "message.sent", "template.saved"].map((event) => ({
+        action_id: "core.conversations." + event,
+        body: null,
+      })),
+    );
+    expect(
+      (
+        await admin.query(
+          "select proname from pg_proc where pronamespace='weft'::regnamespace and proname like 'conversation_%' and has_function_privilege('weft_assistant',oid,'execute')",
+        )
+      ).rows,
+    ).toEqual([]);
+  });
+
+  it("suspends channel consumers and rejects admission without the provider", async () => {
+    const card = {
+      format: 2,
+      id: "com.example.channel",
+      version: "1.0.0",
+      publisher: "example",
+      engines: { weft: ">=0.1.0 <1.0.0" },
+      requiresCapabilities: { "conversations.channel": "^1" },
+      providesCapabilities: {},
+      data: { grants: [], export: false, search: [] },
+      actions: [],
+      ui: [],
+    };
+    expect(await installPlugin(business, COMPANY, owner, JSON.stringify(card))).toEqual({
+      answer: "installed",
+    });
+    expect(await changePlugin(business, COMPANY, owner, "disable", CONVERSATIONS_ID)).toEqual({
+      answer: "disabled",
+    });
+    expect(
+      (
+        await admin.query("select state from weft.plugins where company_id=$1 and plugin_id=$2", [
+          COMPANY,
+          card.id,
+        ])
+      ).rows,
+    ).toEqual([{ state: "disabled" }]);
+    expect(await changePlugin(business, COMPANY, owner, "enable", card.id)).toEqual({
+      answer: "capability_missing",
+    });
+    expect(
+      await installPlugin(
+        business,
+        COMPANY,
+        owner,
+        JSON.stringify({ ...card, id: "com.example.second" }),
+      ),
+    ).toEqual({ answer: "capability_missing" });
   });
 });

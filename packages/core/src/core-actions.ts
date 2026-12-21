@@ -2147,6 +2147,34 @@ const CORE = createActionRegistry([
       throw new Error("use the plugin context number entry point");
     },
   },
+  ...(
+    [
+      ["channel.saved", "select weft.conversation_channel_upsert($1,$2,$3,$4) as result"],
+      [
+        "message.received",
+        "select weft.conversation_message_receive($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) as result",
+      ],
+      ["message.sent", "select weft.conversation_message_send($1,$2,$3,$4,$5) as result"],
+      ["template.saved", "select weft.conversation_template_save($1,$2,$3,$4,$5,$6,$7) as result"],
+    ] as const
+  ).map(
+    ([event, sql]): ActionDef<readonly unknown[]> => ({
+      id: `core.conversations.${event}`,
+      version: 1,
+      target: "user",
+      allow: { system: [], grant: { resource: "user", operation: "read", fields: ["name"] } },
+      undo: {
+        kind: "none",
+        reason: "Conversation operations are recorded at the time of the request.",
+      },
+      statements: { write: sql },
+      async run(data, call) {
+        const { rows } = await data.run("write", [call.callId, ...call.input]);
+        if (!rows[0]?.result) throw new Error("Missing conversation result");
+        return { output: rows[0].result };
+      },
+    }),
+  ),
   {
     id: "core.plugin.record.created",
     version: 1,

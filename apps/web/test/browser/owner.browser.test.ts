@@ -5266,12 +5266,21 @@ test("runs simulated email and two messaging lines with text-free alerts in Conv
     await page.getByRole("button", { name: "Installa Conversazioni" }).click();
     await expectAt(page, /pluginAnswer=installed/);
 
+    await page.goto("/contacts/new");
+    await page.getByLabel("Tipo").selectOption({ label: "Persona" });
+    await page.getByLabel("Nome", { exact: true }).fill("Elena Verdi");
+    await page.getByLabel("Sede").selectOption({ label: "Milano" });
+    await page.getByLabel("Provenienza").selectOption({ label: "Sito web" });
+    await page.getByRole("button", { name: "Aggiungi il contatto" }).click();
+    await expectAt(page, /done=created/);
+    const contact = new URL(page.url()).pathname;
     const path = "/plugins/com.weft.conversations";
     await page.goto(path);
     await expect(page.getByTestId("conversations-inbox")).toBeVisible();
 
     const simForm = page.getByTestId("conversations-simulate-form");
     // 1) Simulated Email message
+    await simForm.getByLabel("ID contatto").fill(contact.slice("/contacts/".length));
     await simForm.getByLabel("Canale e linea").selectOption("email:default");
     await simForm.getByLabel("Nome mittente").fill("Elena Verdi");
     await simForm.getByLabel("Email mittente").fill("elena.verdi@example.test");
@@ -5281,6 +5290,14 @@ test("runs simulated email and two messaging lines with text-free alerts in Conv
       .fill("Segreto cliente email non deve apparire negli avvisi.");
     await simForm.getByRole("button", { name: "Ricevi messaggio simulato" }).click();
     await expectAt(page, /notice=received/);
+
+    const thread = new URL(page.url()).searchParams.get("thread");
+    await expect(page.getByTestId("conversations-messages")).toContainText("Riservato");
+    await page.goto(`${contact}#contact-plugins`);
+    await page.getByRole("tab", { name: "Conversazioni", exact: true }).click();
+    const history = page.getByRole("tabpanel", { name: "Conversazioni", exact: true });
+    await history.locator(`a[href="${path}?thread=${thread}"]`).click();
+    await expect(page.getByTestId("conversations-messages")).toContainText("Segreto cliente email");
 
     // 2) Simulated Sales line message
     await simForm.getByLabel("Canale e linea").selectOption("simulated:sales");
@@ -5332,7 +5349,7 @@ test("runs simulated email and two messaging lines with text-free alerts in Conv
     await expectAt(page, /notice=template_saved/);
     await expect(page.getByTestId("conversations-templates-list")).toContainText("Conferma rapida");
 
-    // Phone width & English check.
+    // Phone width check in Italian.
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(page.getByTestId("conversations-inbox")).toBeVisible();
 

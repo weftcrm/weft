@@ -2,7 +2,6 @@
 import {
   ACTIVE_CUSTOMERS,
   CONVERSATIONS_ID,
-  ensureDefaultConversationChannels,
   listConversationAlerts,
   listConversationTemplates,
   listConversationThreads,
@@ -75,7 +74,6 @@ export default async function PluginMenuPage({
     notice: ConversationsNotice | undefined;
   } | null = null;
   if (conversations && pool && company) {
-    await ensureDefaultConversationChannels(pool, company, person);
     const channelParam = typeof query.channel === "string" ? query.channel : "all";
     const [kindRaw, lineKeyRaw] = channelParam.includes(":") ? channelParam.split(":") : [];
     const kind =

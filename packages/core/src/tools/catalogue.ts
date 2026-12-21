@@ -718,7 +718,7 @@ export const exclusions = [
   ),
   exclude(
     "Manage plugins and their bindings in Settings. Only signed, owner-enabled record bindings offer dynamic writes.",
-    "plugin.automation_changed plugin.bound plugin.connector_changed plugin.data.created plugin.disabled plugin.enabled plugin.installed plugin.integrity_mismatch plugin.number.assigned plugin.number.initialized plugin.purged plugin.read_disabled plugin.read_enabled plugin.write_enabled plugin.write_disabled plugin.record.reversed plugin.record.created plugin.record.reverted plugin.record.updated plugin.restored plugin.suspended plugin.uninstalled",
+    "conversations.channel.saved conversations.message.received conversations.message.sent conversations.template.saved plugin.automation_changed plugin.bound plugin.connector_changed plugin.data.created plugin.disabled plugin.enabled plugin.installed plugin.integrity_mismatch plugin.number.assigned plugin.number.initialized plugin.purged plugin.read_disabled plugin.read_enabled plugin.write_enabled plugin.write_disabled plugin.record.reversed plugin.record.created plugin.record.reverted plugin.record.updated plugin.restored plugin.suspended plugin.uninstalled",
     "api/connectors saveConnector contacts/[id]/plugin-records installRegimeAction plugins/[pluginId]/actions saveTemplateAction sendReplyAction settings/plugins/private simulateInboundAction submitPluginAction tryVendite vendite/action",
   ),
   exclude(

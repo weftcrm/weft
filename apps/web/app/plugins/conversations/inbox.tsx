@@ -224,6 +224,10 @@ export function ConversationsInbox({
             </select>
           </label>
           <label>
+            {t("conversations.simulate.contactId")}
+            <input className="field__input" type="text" name="contactId" />
+          </label>
+          <label>
             {t("conversations.simulate.peerName")}
             <input className="field__input" type="text" name="peerName" />
           </label>

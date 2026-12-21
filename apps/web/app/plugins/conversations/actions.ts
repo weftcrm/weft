@@ -61,7 +61,7 @@ export async function simulateInboundAction(form: FormData): Promise<void> {
       ...(subject ? { subject } : {}),
       body,
       ...(contactId ? { contactId } : {}),
-      label: field(form, "label") || "operational",
+      label: "uncertain",
     });
     threadId = result.threadId;
   } catch (error) {

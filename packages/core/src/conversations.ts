@@ -20,6 +20,7 @@ import {
 import type pg from "pg";
 import type { PersonActor } from "./actions.ts";
 import { asViewer } from "./contacts.ts";
+import { performAction } from "./core-actions.ts";
 
 export {
   CONVERSATIONS_ID,
@@ -126,29 +127,17 @@ export async function ensureDefaultConversationChannels(
   company: string,
   actor: PersonActor,
 ): Promise<ConversationChannelRow[]> {
-  return asViewer(pool, company, actor, async (client) => {
-    for (const ch of DEFAULT_SIMULATED_CHANNELS) {
-      await client.query("select weft.conversation_channel_upsert($1, $2, $3)", [
-        ch.kind,
-        ch.lineKey,
-        ch.label,
-      ]);
-    }
-    const { rows } = await client.query<{
-      id: string;
-      kind: ChannelKind;
-      line_key: string;
-      label: string;
-      active: boolean;
-    }>("select * from weft.conversation_channels_list()");
-    return rows.map((row) => ({
-      id: row.id,
-      kind: row.kind,
-      lineKey: row.line_key,
-      label: row.label,
-      active: row.active,
-    }));
-  });
+  for (const ch of DEFAULT_SIMULATED_CHANNELS) {
+    await performAction(pool, {
+      companyId: company,
+      actor,
+      via: "web",
+      action: "core.conversations.channel.saved@1",
+      target: { kind: "user", id: actor.id },
+      input: [ch.kind, ch.lineKey, ch.label],
+    });
+  }
+  return listConversationChannels(pool, company, actor);
 }
 
 export async function listConversationChannels(
@@ -266,29 +255,28 @@ export async function receiveConversationMessage(
   if (body.length === 0 || body.length > 10_000) throw new RangeError("Invalid message body");
   const classification = classifyMessageText({
     origin: input.origin ?? (input.kind === "email" ? "email" : "whatsapp"),
-    label: input.label ?? "operational",
+    label: input.label ?? "uncertain",
   });
-  return asViewer(pool, company, actor, async (client) => {
-    const { rows } = await client.query<{ result: ReceiveMessageResult }>(
-      "select weft.conversation_message_receive($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) as result",
-      [
-        input.kind,
-        lineKey,
-        input.externalId?.trim() || null,
-        input.peerName?.trim() || null,
-        input.peerAddress?.trim() || null,
-        input.peerPhone?.trim() || null,
-        input.subject?.trim() || null,
-        body,
-        optionalUuid(input.contactId, "contactId"),
-        classification.origin,
-        classification.label,
-        optionalUuid(input.attachmentFileId, "attachmentFileId"),
-      ],
-    );
-    const result = rows[0]?.result;
-    if (!result) throw new Error("Missing receive result");
-    return result;
+  return performAction<ReceiveMessageResult>(pool, {
+    companyId: company,
+    actor,
+    via: "web",
+    action: "core.conversations.message.received@1",
+    target: { kind: "user", id: actor.id },
+    input: [
+      input.kind,
+      lineKey,
+      input.externalId?.trim() || null,
+      input.peerName?.trim() || null,
+      input.peerAddress?.trim() || null,
+      input.peerPhone?.trim() || null,
+      input.subject?.trim() || null,
+      body,
+      optionalUuid(input.contactId, "contactId"),
+      classification.origin,
+      classification.label,
+      optionalUuid(input.attachmentFileId, "attachmentFileId"),
+    ],
   });
 }
 
@@ -308,14 +296,13 @@ export async function sendConversationReply(
   const clientKey = validateClientKey(input.clientKey);
   const body = input.body.trim();
   if (body.length === 0 || body.length > 10_000) throw new RangeError("Invalid reply body");
-  return asViewer(pool, company, actor, async (client) => {
-    const { rows } = await client.query<{ result: SendMessageResult }>(
-      "select weft.conversation_message_send($1,$2,$3,$4) as result",
-      [threadId, clientKey, body, optionalUuid(input.attachmentFileId, "attachmentFileId")],
-    );
-    const result = rows[0]?.result;
-    if (!result) throw new Error("Missing send result");
-    return result;
+  return performAction<SendMessageResult>(pool, {
+    companyId: company,
+    actor,
+    via: "web",
+    action: "core.conversations.message.sent@1",
+    target: { kind: "user", id: actor.id },
+    input: [threadId, clientKey, body, optionalUuid(input.attachmentFileId, "attachmentFileId")],
   });
 }
 
@@ -385,20 +372,20 @@ export async function saveConversationTemplate(
   },
 ): Promise<{ id: string; template: ConversationTemplate }> {
   const checked = validateTemplateInput(input);
-  return asViewer(pool, company, actor, async (client) => {
-    const { rows } = await client.query<{ id: string }>(
-      "select weft.conversation_template_save($1,$2,$3,$4,$5,$6) as id",
-      [
-        checked.kind,
-        checked.slug,
-        checked.title,
-        checked.body,
-        [...checked.variables],
-        [...checked.channels],
-      ],
-    );
-    const id = rows[0]?.id;
-    if (!id) throw new Error("Missing template id");
-    return { id, template: { ...checked, id } };
+  const id = await performAction<string>(pool, {
+    companyId: company,
+    actor,
+    via: "web",
+    action: "core.conversations.template.saved@1",
+    target: { kind: "user", id: actor.id },
+    input: [
+      checked.kind,
+      checked.slug,
+      checked.title,
+      checked.body,
+      [...checked.variables],
+      [...checked.channels],
+    ],
   });
+  return { id, template: { ...checked, id } };
 }

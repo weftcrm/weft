@@ -1318,6 +1318,7 @@
   "conversations.reply.label": "Risposta",
   "conversations.reply.submit": "Invia risposta",
   "conversations.simulate.heading": "Simula messaggio in arrivo",
+  "conversations.simulate.contactId": "ID contatto (facoltativo)",
   "conversations.simulate.channel": "Canale e linea",
   "conversations.simulate.peerName": "Nome mittente",
   "conversations.simulate.peerAddress": "Email mittente",

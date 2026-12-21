@@ -1318,6 +1318,7 @@
   "conversations.reply.label": "Reply",
   "conversations.reply.submit": "Send reply",
   "conversations.simulate.heading": "Simulate inbound message",
+  "conversations.simulate.contactId": "Contact ID (optional)",
   "conversations.simulate.channel": "Channel and line",
   "conversations.simulate.peerName": "Sender name",
   "conversations.simulate.peerAddress": "Sender email",
