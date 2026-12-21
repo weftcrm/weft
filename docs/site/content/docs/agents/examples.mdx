@@ -20,7 +20,7 @@ Call this only when `tools/list` includes `sales_quotes_list`.
 }
 ```
 
-`sales_orders_list` uses the same `limit`. Neither name reads one quote or one order by id. `quote_get`, `quote_list` and `order_get` stay unknown.
+`sales_products_list`, `sales_deals_list` and `sales_orders_list` use the same `limit`. None of these tools reads one quote or one order by id. `quote_get`, `quote_list` and `order_get` stay unknown.
 
 ## Ordinary write
 
@@ -33,3 +33,9 @@ Call this only when `tools/list` includes `sales_quotes_list`.
 ## Print handoff
 
 `quote_print_page` returns the quote page. Open that URL in a browser. Signed out, Weft asks for sign-in and returns to the quote. The GET does not create a print. Choose Print on the page. That POST stores the PDF. `quote_prints` then lists it, without the PDF bytes.
+
+## Reading with a connected assistant
+
+In Claude Code or Codex, connect with **Read only** and check `tools/list`. If present, call `sales_products_list` or `sales_deals_list` with `{"limit": 1}`. For an approved private action such as `shelf.list`, use `plugin_shelf_list` with `{}` when the schema permits it. Only rows visible for every subject can appear. A restricted row stays hidden even from its assignee.
+
+Adding `scope` returns `invalid_arguments`. After the owner turns off a private read, a new call reports an unknown tool. Discard a withdrawn response and refresh the catalogue. List calls need no confirmation. A read-only connection cannot request an order change. With editing access, a person must approve that separate action in Weft within 15 minutes.

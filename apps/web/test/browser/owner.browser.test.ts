@@ -5213,7 +5213,7 @@ test("denies tax and price lists to a warehouse person and hides the settings li
     const page = await context.newPage();
     await page.goto("/settings");
     const team = page.locator("section", { has: page.getByRole("heading", { name: "Squadra" }) });
-    await team.getByLabel("Nome", { exact: true }).fill("Nina");
+    await team.getByRole("textbox", { name: "Nome", exact: true }).fill("Nina");
     await team
       .getByRole("textbox", { name: "Email", exact: true })
       .fill("nina@bottega-esempio.example");
@@ -6214,7 +6214,7 @@ async function createSalesTeam(
   for (const name of ["Giulia", "Luca"] as const) {
     const password = randomBytes(16).toString("hex");
     people[name] = password;
-    await team.getByLabel("Nome", { exact: true }).fill(name);
+    await team.getByRole("textbox", { name: "Nome", exact: true }).fill(name);
     await team
       .getByRole("textbox", { name: "Email", exact: true })
       .fill(`${name.toLowerCase()}@${domain}`);
@@ -6701,9 +6701,14 @@ test("connects an assistant across sign-in and exchanges the code without browse
     await page.setViewportSize({ width: 390, height: 844 });
     await page.getByText("Create role", { exact: true }).first().click();
     await page.getByLabel("Role name", { exact: true }).fill("Dispatch");
+    await page.getByRole("button", { name: "Create role", exact: true }).click();
+    await expect(page.getByText("Select at least one permission.")).toBeVisible();
+    await page.goto("/settings");
+    await page.getByText("Create role", { exact: true }).first().click();
+    await page.getByLabel("Role name", { exact: true }).fill("Dispatch");
     await page
       .locator("fieldset")
-      .filter({ hasText: "contact · read" })
+      .filter({ hasText: "Contacts · Read" })
       .first()
       .locator('input[value="name"]')
       .check();
@@ -6930,6 +6935,38 @@ test("shows publisher and permissions for a signed private package and refuses a
     id: pluginId,
     version: "1.0.0",
     publisher: "bottega",
+    actions: saluti.actions.map((a) =>
+      a.id !== "saluti.greeting.preview"
+        ? a
+        : {
+            ...a,
+            mcp: {
+              description: "List visible labels.",
+              inputSchema: { type: "object", properties: {}, additionalProperties: false },
+              read: [{ resource: "saluti.greeting", fields: ["label"] }],
+              outputSchema: {
+                type: "object",
+                additionalProperties: false,
+                required: ["references"],
+                properties: {
+                  references: {
+                    type: "array",
+                    maxItems: 16,
+                    items: {
+                      type: "object",
+                      additionalProperties: false,
+                      required: ["id", "label"],
+                      properties: {
+                        id: { type: "string", maxLength: 36 },
+                        label: { type: "string", maxLength: 256 },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+    ),
   });
   const codeSource = "export function handle() { return { ok: true }; }\n";
   const validPkg = createPrivatePluginPackage({
@@ -7021,6 +7058,15 @@ test("shows publisher and permissions for a signed private package and refuses a
     await expect(row.getByText("Version 1.0.0 · Publisher bottega")).toBeVisible();
     await expect(row.getByText(/Private review \(manual\)/)).toBeVisible();
     await expect(row.getByText("Disabled", { exact: true })).toBeVisible();
+    const enable = row.getByRole("button", {
+      name: "Allow MCP to read with plugin_saluti_greeting_preview",
+    });
+    await enable.press("Enter");
+    await row
+      .getByRole("button", { name: "Turn off MCP access for plugin_saluti_greeting_preview" })
+      .click();
+    await expect(enable).toBeVisible();
+
     const updateId = "com.example.bottega.notes";
     for (const version of ["1.0.0", "1.1.0"]) {
       const pkg = createPrivatePluginPackage({

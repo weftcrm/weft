@@ -9,7 +9,7 @@
  */
 import { parseBlock, type ViewContent, type ViewSlot } from "@weft/plugin-ui";
 import { formatManifestIssue, type ManifestIssue } from "./errors.ts";
-import { type McpCard, validMcpCard } from "./mcp-schema.ts";
+import { type McpCard, registerMcpName, validMcpCard } from "./mcp-schema.ts";
 import {
   type CapabilityName,
   EFFECT_RISK,
@@ -278,6 +278,7 @@ function checkLinks(manifest: PluginManifest): ManifestIssue | undefined {
 }
 
 function checkRules(manifest: PluginManifest): ManifestIssue | undefined {
+  const exposed = new Set<string>();
   for (const [index, action] of manifest.actions.entries()) {
     if (action.record) {
       const { op } = action.record;
@@ -297,6 +298,7 @@ function checkRules(manifest: PluginManifest): ManifestIssue | undefined {
       if (action.risk !== "read" || action.effects.length || action.calls.length) {
         return { code: "risk", path };
       }
+      if (!registerMcpName(exposed, action.id)) return { code: "value", path };
       if (!validMcpCard(action.mcp)) return { code: "value", path };
       if (
         !action.mcp.read.every(({ resource, fields }) =>

@@ -465,6 +465,8 @@ export async function createCustomRole(
   actor: PersonActor,
   role: CustomRole,
 ): Promise<string> {
+  if (!role.bundles.length || role.bundles.some((b) => !b.fields.length))
+    throw new Error("Select at least one permission per bundle.");
   const id = randomUUID();
   await performAction(pool, {
     companyId,

@@ -350,8 +350,13 @@ export function TeamSection({
             </label>
             <h4>{t("settings.team.custom.permissions")}</h4>
             {team.templates.map((template) => {
-              const key = JSON.stringify(template);
-              const label = template.resource + " · " + template.operation;
+              const key = [template.resource, template.operation, ...template.fields].join(".");
+              const term = (value: string) => t(("settings.team.term." + value) as MessageKey);
+              const label = [
+                term(template.resource),
+                term(template.operation),
+                template.fields.map(term).join(", "),
+              ].join(" · ");
               return (
                 <fieldset key={key} style={{ minWidth: 0, overflowWrap: "anywhere" }}>
                   <legend>{label}</legend>
@@ -365,7 +370,7 @@ export function TeamSection({
                   {template.fields.map((field) => (
                     <label key={field} style={{ display: "block" }}>
                       <input type="checkbox" name={key} value={field} />
-                      {field}
+                      {term(field)}
                     </label>
                   ))}
                 </fieldset>

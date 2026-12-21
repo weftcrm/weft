@@ -939,3 +939,41 @@ export async function sweepPlugins(jobs: pg.Pool, companyId: string): Promise<nu
     return removed.rows[0]?.count ?? 0;
   });
 }
+
+export function pluginReadSettings(pool: pg.Pool, company: string, actor: PersonActor) {
+  return asViewer(
+    pool,
+    company,
+    actor,
+    async (client) =>
+      (
+        await client.query<{
+          installation: string;
+          plugin_id: string;
+          digest: string;
+          action: string;
+          enabled: boolean;
+          resource: string;
+          fields: string[];
+        }>("select * from weft.plugin_read_settings()")
+      ).rows,
+  );
+}
+export function setPluginRead(
+  pool: pg.Pool,
+  company: string,
+  actor: PersonActor,
+  installation: string,
+  digest: string,
+  action: string,
+  enabled: boolean,
+) {
+  return asViewer(pool, company, actor, async (client) => {
+    await client.query("select weft.plugin_read_set($1,$2,$3,$4)", [
+      installation,
+      digest,
+      action,
+      enabled,
+    ]);
+  });
+}

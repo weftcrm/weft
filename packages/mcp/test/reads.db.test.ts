@@ -10,6 +10,7 @@ import {
   addContactNote,
   addQuoteLine,
   createContact,
+  createDeal,
   createOrder,
   createPerson,
   createPriceList,
@@ -319,6 +320,7 @@ it("runs Vendite plugin tools/call through the two-argument MCP transaction", as
       expect(await installOfficialPlugin(...viewer, id)).toEqual({ answer: "installed" });
     }
     await selectRegime(...viewer, "it");
+    const deal = await createDeal(...viewer, contact, "Deal");
     const product = await createProduct(...viewer, "Item");
     const variant = await createVariant(...viewer, product, "Blue");
     const prices = await createPriceList(...viewer, "Price list", "EUR", false);
@@ -403,9 +405,16 @@ it("runs Vendite plugin tools/call through the two-argument MCP transaction", as
       };
       const listed = await post("tools/list");
       expect(listed.result.tools?.map(({ name }) => name)).toEqual(
-        expect.arrayContaining(["sales_quotes_list", "sales_orders_list"]),
+        expect.arrayContaining([
+          "sales_products_list",
+          "sales_deals_list",
+          "sales_quotes_list",
+          "sales_orders_list",
+        ]),
       );
       const cases = [
+        ["sales_products_list", { id: product, name: "Item" }],
+        ["sales_deals_list", { id: deal, title: "Deal" }],
         [
           "sales_quotes_list",
           { id: quote, contact_id: contact, title: "Visible quote", status: "accepted" },
@@ -430,10 +439,12 @@ it("runs Vendite plugin tools/call through the two-argument MCP transaction", as
           references: [expected],
         });
       }
-      expect(vi.mocked(supervisor.startTargetSupervisor)).toHaveBeenCalledTimes(2);
-      expect(run).toHaveBeenCalledTimes(2);
-      expect(close).toHaveBeenCalledTimes(2);
+      expect(vi.mocked(supervisor.startTargetSupervisor)).toHaveBeenCalledTimes(4);
+      expect(run).toHaveBeenCalledTimes(4);
+      expect(close).toHaveBeenCalledTimes(4);
       expect(started).toEqual([
+        { operation: "sales.products.list@1", arguments: { limit: 1 } },
+        { operation: "sales.deals.list@1", arguments: { limit: 1 } },
         { operation: "sales.quotes.list@1", arguments: { limit: 1 } },
         { operation: "sales.orders.list@1", arguments: { limit: 1 } },
       ]);

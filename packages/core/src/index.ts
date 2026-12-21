@@ -458,9 +458,11 @@ export {
   type PrivatePluginOptions,
   pluginDeclarations,
   pluginNeedsReleaseRestore,
+  pluginReadSettings,
   pluginSlot,
   pluginSlotCards,
   restorePlugin,
+  setPluginRead,
   sweepPlugins,
 } from "./plugins.ts";
 export {

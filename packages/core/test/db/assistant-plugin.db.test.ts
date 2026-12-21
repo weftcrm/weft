@@ -320,7 +320,7 @@ it("covers policy and procedural read dependencies and checks statement triggers
 with recursive roots as (
   select coalesce(qual,'') || ' ' || coalesce(with_check,'') body from pg_policies where schemaname like 'weft%'
   union select prosrc from pg_proc where pronamespace::regnamespace::text like 'weft%' and proname ~ '(_allowed|_for)$'
-  union select prosrc from pg_proc where pronamespace::regnamespace::text like 'weft%' and proname in ('assistant_plugin_read','assistant_plugin_installation','assistant_plugin_sales_rows','assistant_usable','check_assistant','plugin_context_rights','grant_covers','visible_fields','record_scope')
+  union select prosrc from pg_proc where pronamespace::regnamespace::text like 'weft%' and proname in ('assistant_plugin_read','assistant_plugin_installation','assistant_plugin_sales_rows','assistant_private_reads','assistant_private_rows','assistant_usable','check_assistant','plugin_context_rights','grant_covers','visible_fields','record_scope')
 ), bodies as (
  select body from roots union
  select p.prosrc from bodies b cross join lateral regexp_matches(b.body,'(weft\w*)\.(\w+)\s*\(','g') m
@@ -402,6 +402,7 @@ it("lists and reprojects only the installed Sales card fields under live assista
     addQuoteLine,
     createOrder,
     createPriceList,
+    createDeal,
     createProduct,
     createQuote,
     createVariant,
@@ -420,6 +421,7 @@ it("lists and reprojects only the installed Sales card fields under live assista
   }
   await selectRegime(...viewer, "it");
   const product = await createProduct(...viewer, "Item");
+  const deal = await createDeal(...viewer, contact, "Visible deal");
   const variant = await createVariant(...viewer, product, "Blue");
   const prices = await createPriceList(...viewer, "Price list", "EUR", false);
   await setPrice(...viewer, prices, variant, 1000n);
@@ -479,6 +481,8 @@ it("lists and reprojects only the installed Sales card fields under live assista
   const list = (broker: Broker) =>
     broker.call({ id: "list", token: broker.token, method: "records.list", params: {} });
   for (const [action, expected] of [
+    ["sales.products.list", { id: product, name: "Item" }],
+    ["sales.deals.list", { id: deal, title: "Visible deal" }],
     [
       "sales.quotes.list",
       { id: quote, contact_id: contact, title: "Visible quote", status: "accepted" },
@@ -509,7 +513,7 @@ it("lists and reprojects only the installed Sales card fields under live assista
           version: 1,
           root: randomUUID(),
           input: "{}",
-          sales: { limit: 1, card },
+          list: { limit: 1, card },
           contactFields: [],
           credential: { kind: "assistant", token },
           signal: AbortSignal.timeout(10000),
@@ -555,5 +559,181 @@ it("lists and reprojects only the installed Sales card fields under live assista
         return { references: [expected.id] };
       }),
     ).rejects.toMatchObject(withdrawn);
+  }
+});
+
+it("requires a separate owner decision per private read, filters subjects and revokes in flight", async () => {
+  const { generateKeyPairSync } = await import("node:crypto");
+  const {
+    changePlugin,
+    createPrivatePluginPackage,
+    encodePrivateTrustConfig,
+    parsePrivateTrustConfig,
+    inspectPrivatePluginPackage,
+    installPrivatePlugin,
+    pluginReadSettings,
+    setPluginRead,
+  } = await import("../../src/index.ts");
+  const publisher = generateKeyPairSync("ed25519"),
+    reviewer = generateKeyPairSync("ed25519");
+  const trust = parsePrivateTrustConfig(
+    encodePrivateTrustConfig({
+      reviewerActive: reviewer.publicKey,
+      publishers: { bottega: [publisher.publicKey] },
+    }),
+  );
+  const store = await mkdtemp(join(tmpdir(), "read-test-"));
+  const mcp = {
+    description: "List visible greeting labels.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    read: [{ resource: "saluti.greeting", fields: ["label"] }],
+    outputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["references"],
+      properties: {
+        references: {
+          type: "array",
+          maxItems: 16,
+          items: {
+            type: "object",
+            additionalProperties: false,
+            required: ["id", "label"],
+            properties: {
+              id: { type: "string", maxLength: 36 },
+              label: { type: "string", maxLength: 256 },
+            },
+          },
+        },
+      },
+    },
+  } as const;
+  const manifest = {
+    ...saluti,
+    id: "com.example.bottega",
+    publisher: "bottega",
+    actions: saluti.actions.map((a) => (a.id !== "saluti.greeting.preview" ? a : { ...a, mcp })),
+  };
+  const pkg = createPrivatePluginPackage({
+    companyId: f.company,
+    files: { "manifest.json": JSON.stringify(manifest), "plugin.mjs": "export {};\n" },
+    publisherPrivateKey: publisher.privateKey,
+    reviewerPrivateKey: reviewer.privateKey,
+    reviewMode: "manual",
+  });
+  const raw = JSON.stringify(pkg);
+  const preview = inspectPrivatePluginPackage(raw, f.company, trust, "en");
+  if (!preview.ok) throw new Error(JSON.stringify(preview));
+  const owner = [f.business, f.company, f.web] as const;
+  try {
+    expect(
+      await installPrivatePlugin(...owner, raw, preview.preview.consentDigest, { store, trust }),
+    ).toMatchObject({ answer: "installed" });
+    const [setting] = await pluginReadSettings(...owner);
+    if (!setting) throw new Error("Missing read setting");
+    expect(setting.enabled).toBe(false);
+    const { action, installation, digest } = setting;
+    const toggle = (enabled: boolean) =>
+      setPluginRead(...owner, installation, digest, action, enabled);
+    const { token } = await fixtureCredential(f.admin, f.company, f.web.id, "read", "key");
+    const discover = () =>
+      withCompany(f.assistant, f.company, async (client) => {
+        await proveCredential(client, { kind: "assistant", token });
+        return (await client.query("select * from weft.assistant_private_reads()")).rows;
+      });
+    expect(await discover()).toEqual([]);
+    await expect(
+      setPluginRead(...owner, installation, "0".repeat(64), action, true),
+    ).rejects.toThrow();
+    await toggle(true);
+    const [row] = await discover();
+    expect(row.action).toBe(action);
+    const visible = randomUUID(),
+      hidden = randomUUID();
+    for (const id of [visible, hidden]) {
+      await f.admin.query(
+        "insert into weft.plugin_data(company_id,id,plugin,contact_id,resource,record_key,label,value) values($1,$2,$3,$4,'saluti.greeting',$2::uuid::text,'Example','{}')",
+        [f.company, id, installation, f.contact],
+      );
+    }
+    await f.admin.query(
+      "insert into weft.record_subjects(company_id,kind,record_id,subject_id,origin,label,restricted) values($1,'plugin',$2,$3,'unknown','unknown',true)",
+      [f.company, hidden, f.contact],
+    );
+    const invoke = (revoke: boolean) =>
+      run(
+        async (broker) => {
+          const reply = await broker.call({
+            id: "list",
+            token: broker.token,
+            method: "records.list",
+            params: {},
+          });
+          expect(reply).toMatchObject({ ok: true, result: [{ id: visible, label: "Example" }] });
+          if (revoke) await toggle(false);
+          return { references: [visible] };
+        },
+        {
+          installation,
+          plugin: manifest.id,
+          publisher: manifest.publisher,
+          action,
+          credential: { kind: "assistant", token },
+          contactFields: [],
+          list: { limit: 16, card: mcp },
+          privateRelease: async () => ({
+            digest,
+            bundleDigest: row.code_digest,
+            manifest: JSON.stringify(row.manifest),
+          }),
+        },
+      );
+    await expect(invoke(false)).resolves.toEqual({
+      references: [{ id: visible, label: "Example" }],
+    });
+    await expect(invoke(true)).rejects.toMatchObject(withdrawn);
+    expect(await discover()).toEqual([]);
+    expect(
+      (
+        await f.admin.query(
+          "select action_id from weft.audit_facts where target_id=$1 and action_id like 'core.plugin.read_%' and actor_name=$2",
+          [installation, f.web.id],
+        )
+      ).rows,
+    ).toHaveLength(2);
+    await toggle(true);
+    expect(await changePlugin(...owner, "disable", manifest.id)).toEqual({ answer: "disabled" });
+    expect(await discover()).toEqual([]);
+    expect((await pluginReadSettings(...owner))[0]?.enabled).toBe(true);
+    expect(await changePlugin(...owner, "uninstall", manifest.id)).toEqual({
+      answer: "uninstalled",
+    });
+    expect(
+      (
+        await f.admin.query(
+          "select assistant_reads from weft.private_plugin_packages where plugin=$1",
+          [installation],
+        )
+      ).rows[0].assistant_reads,
+    ).toEqual([]);
+    expect(await pluginReadSettings(...owner)).toEqual([]);
+    await expect(toggle(true)).rejects.toThrow();
+    expect(
+      await installPrivatePlugin(...owner, raw, preview.preview.consentDigest, { store, trust }),
+    ).toMatchObject({ answer: "restored" });
+    expect((await pluginReadSettings(...owner))[0]?.enabled).toBe(false);
+    expect(await discover()).toEqual([]);
+    await toggle(true);
+    expect(await discover()).toHaveLength(1);
+    for (const next of ["1".repeat(64), digest]) {
+      await f.admin.query(
+        "update weft.private_plugin_packages set package_digest=$1 where plugin=$2",
+        [next, installation],
+      );
+      expect(await discover()).toEqual([]);
+      expect((await pluginReadSettings(...owner))[0]?.enabled).toBe(false);
+    }
+  } finally {
+    await rm(store, { recursive: true, force: true });
   }
 });

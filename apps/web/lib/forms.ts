@@ -145,6 +145,8 @@ export type TeamDone = (typeof TEAM_DONE)[number];
 
 /** Why a form of the team settings was refused. */
 export const TEAM_ERRORS = [
+  "permissions",
+  "roleName",
   "denied",
   "name",
   "email",
@@ -162,6 +164,13 @@ export type TeamError = (typeof TEAM_ERRORS)[number];
 type Read<T> = { ok: true; value: T } | { ok: false; error: TeamError };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function readRoleForm(form: FormData): Read<{ name: string }> {
+  const name = text(form, "name").trim();
+  return name && name.length <= 200
+    ? { ok: true, value: { name } }
+    : { ok: false, error: "roleName" };
+}
 
 /** The name of a new site. */
 export function readSiteForm(form: FormData): Read<{ name: string }> {

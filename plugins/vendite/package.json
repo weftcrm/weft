@@ -8,7 +8,7 @@
     "./manifest.json": "./release/manifest.json"
   },
   "scripts": {
-    "test": "node ../../scripts/run-tests.mjs --class unit --require \"manifest.test.ts::Vendite ships a valid code manifest\" --require \"manifest.test.ts::Vendite denies an action of 120 bytes and one past that limit\" --require \"outcome.test.ts::Vendite plugin.mjs denies the four sales actions and an unknown action\" --require \"manifest.test.ts::declares two read-only MCP tools with bounded schemas and summarizes their read sets\" --require \"outcome.test.ts::Vendite returns only references from the action-bound list RPC\""
+    "test": "node ../../scripts/run-tests.mjs --class unit --require \"manifest.test.ts::Vendite ships a valid code manifest\" --require \"manifest.test.ts::Vendite denies an action of 120 bytes and one past that limit\" --require \"outcome.test.ts::Vendite plugin.mjs denies the four sales actions and an unknown action\" --require \"manifest.test.ts::declares four read-only MCP tools with bounded schemas and summarizes their read sets\" --require \"outcome.test.ts::Vendite returns only references from the action-bound list RPC\""
   },
   "devDependencies": {
     "@weft/plugin-manifest": "workspace:*",

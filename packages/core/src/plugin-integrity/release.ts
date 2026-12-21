@@ -35,12 +35,12 @@ export const OFFICIAL_RELEASE = [
   {
     "id": "com.weft.vendite",
     "publisher": "weft",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "folder": "vendite",
-    "digest": "a7fd2aede9937bec12ad9e9cbadccf253cd46aa8060d00fffaa14177d06a5b4f",
+    "digest": "055dd7924ce507afa3cefb1ec0932587fad9ef56183919b93b90e36663d49b6b",
     "files": {
-      "manifest.json": "1e3493ec006eeb710acbdcd2025096a94dda6db0dca9c418914082dcc6b85605",
-      "plugin.mjs": "fbec157bb1e5508fe58c3fb2aba3cd2559ee3ec69f43a02373383dfb860cacb0"
+      "manifest.json": "e0edb3aa80c63eeb431b04382d551e3c22f13f4c4519fd99f6d4f91c34362197",
+      "plugin.mjs": "e0cedcbeb21cde5af36c8544b43db5e57ae74482c4ac253fa29bc0330adf0630"
     }
   }
 ] as const;

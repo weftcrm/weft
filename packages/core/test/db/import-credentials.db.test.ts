@@ -549,8 +549,29 @@ it("imports a team with scoped custom grants and protects owner controls", async
     await expect(importTeamRecord(...args, denied)).rejects.toThrow("single non-owner ready grant");
     await expect(createCustomRole(business, COMPANY, owner, denied)).rejects.toThrow();
   }
-  const custom = await importTeamRecord(...args, source);
-  expect(custom.outcome).toBe("applied");
+  await expect(
+    importTeamRecord(...args, { ...source, required: undefined } as unknown as typeof source),
+  ).rejects.toThrow("expected a boolean");
+  for (const bundles of [[], [{ ...source.bundles[0], fields: [] }]]) {
+    await expect(importTeamRecord(...args, { ...source, bundles })).rejects.toThrow(
+      "at least one permission",
+    );
+    await expect(
+      createCustomRole(business, COMPANY, owner, { ...source, bundles }),
+    ).rejects.toThrow("at least one permission");
+  }
+  const otherPool = database.pool(BUSINESS_ROLE);
+  const race = await Promise.all([
+    importTeamRecord(...args, source),
+    importTeamRecord(otherPool, COMPANY, owner, session, source),
+  ]);
+  expect(race.map((r) => r.outcome).sort()).toEqual(["applied", "skipped"]);
+  const custom = race[0];
+  expect((await importTeamRecord(...args, { ...source, required: true })).outcome).toBe("conflict");
+  expect(
+    (await readRoleRequirements(business, COMPANY, owner)).find((r) => r.id === custom.targetId)
+      ?.required,
+  ).toBe(false);
   const site = await importTeamRecord(...args, {
     kind: "site",
     name: "North",
@@ -582,6 +603,27 @@ it("imports a team with scoped custom grants and protects owner controls", async
   };
   const adminRole = roles.find((r) => r.readyKey === "owner");
   if (!adminRole) throw new Error("Missing owner");
+  await expect(importTeamRecord(...args, { ...person, sourceKey: "duplicate" })).rejects.toThrow(
+    "address already in use",
+  );
+  // The importer must be an enrolled owner and cannot change themselves.
+  // Removing another owner therefore cannot remove the last protected owner.
+  const extra = {
+    ...person,
+    email: "second@example.test",
+    sourceKey: "second",
+    roleIds: [adminRole.id],
+  };
+  const added = await importTeamRecord(...args, extra);
+  expect(
+    (await readTeamAccess(business, COMPANY, owner)).find((p) => p.id === added.targetId),
+  ).toMatchObject({ required: true, secondFactor: false });
+  expect((await importTeamRecord(...args, { ...extra, active: false, roleIds: [] })).outcome).toBe(
+    "updated",
+  );
+  expect(
+    (await readTeamAccess(business, COMPANY, owner)).find((p) => p.id === ownerId),
+  ).toMatchObject({ active: true, secondFactor: true });
   await expect(
     setPersonRoles(business, COMPANY, actor, member.targetId, [adminRole.id]),
   ).rejects.toBeInstanceOf(ActionDeniedError);
