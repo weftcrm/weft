@@ -58,6 +58,7 @@ export const CAPABILITIES = Object.freeze([
   "sales.quotes",
   "sales.orders",
   "tax.regime",
+  "conversations.channel",
 ] as const);
 export type CapabilityName = (typeof CAPABILITIES)[number];
 export const CAPABILITY_PATTERN = `^(?:${CAPABILITIES.map((name) => name.replaceAll(".", "\\.")).join("|")})(?![\\s\\S])`;

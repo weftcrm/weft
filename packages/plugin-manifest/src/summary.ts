@@ -63,6 +63,7 @@ const ADDS: Record<SummaryLang, Record<string, string>> = {
     "sales.deal": "trattative",
     "sales.deals": "trattative",
     "tax.regime": "regimi fiscali",
+    "conversations.channel": "canali di conversazione",
   },
   en: {
     "sales.quote": "quotes",
@@ -74,6 +75,7 @@ const ADDS: Record<SummaryLang, Record<string, string>> = {
     "sales.deal": "deals",
     "sales.deals": "deals",
     "tax.regime": "tax regimes",
+    "conversations.channel": "conversation channels",
   },
 };
 

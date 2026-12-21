@@ -1,0 +1,26 @@
+{
+  "title": {
+    "en": "Conversations",
+    "it": "Conversazioni"
+  },
+  "messages": {
+    "en": {
+      "empty": "No conversations linked to this contact.",
+      "openInbox": "Open Conversations",
+      "templates": "Templates and quick replies"
+    },
+    "it": {
+      "empty": "Nessuna conversazione collegata a questo contatto.",
+      "openInbox": "Apri Conversazioni",
+      "templates": "Modelli e risposte rapide"
+    }
+  },
+  "blocks": [
+    {
+      "component": "list",
+      "label": "templates",
+      "items": [],
+      "empty": "empty"
+    }
+  ]
+}

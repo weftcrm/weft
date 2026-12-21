@@ -2,7 +2,9 @@
 import { isDeepStrictEqual } from "node:util";
 import {
   CONTACT_SLOTS,
+  CONVERSATIONS_ID,
   issuePluginContext,
+  listConversationThreads,
   loadOfficialPlugin,
   loadPrivatePlugin,
   logPluginReloadRefusal,
@@ -58,6 +60,17 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
           const view = verified.manifest.ui.find(({ slot: declared }) => declared === slot);
           if (!view?.content || !isDeepStrictEqual(tab.content, view.content)) return null;
           tab = { ...tab, content: view.content };
+        }
+        if (tab.pluginId === CONVERSATIONS_ID && publisher === "weft") {
+          const { rows } = await listConversationThreads(pool, company, person, { contactId: id });
+          return {
+            ...tab,
+            threads: rows.map(({ id, channelLabel, lastMessageAt }) => ({
+              id,
+              channelLabel,
+              lastMessageAt,
+            })),
+          };
         }
         const actions = verified?.manifest.actions ?? [];
         const editors = actions.flatMap(({ record }) => {

@@ -5,6 +5,7 @@ import {
   ACTIVE_CUSTOMERS,
   AFTER_SALES,
   bindSalesProvider,
+  CONVERSATIONS_ID,
   changePlugin,
   installOfficialPlugin,
   installPlugin,
@@ -91,6 +92,9 @@ export async function submitPluginAction(form: FormData): Promise<void> {
         answer = (await installOfficialPlugin(business, companyId, person, AFTER_SALES)).answer;
       } else if (action === "active-customers") {
         answer = (await installOfficialPlugin(business, companyId, person, ACTIVE_CUSTOMERS))
+          .answer;
+      } else if (action === "conversations") {
+        answer = (await installOfficialPlugin(business, companyId, person, CONVERSATIONS_ID))
           .answer;
       } else if (action === "saluti") {
         answer = (await installOfficialPlugin(business, companyId, person, SALUTI.id)).answer;

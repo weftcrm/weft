@@ -1,0 +1,95 @@
+{
+  "format": 2,
+  "id": "com.weft.conversations",
+  "version": "0.1.0",
+  "publisher": "weft",
+  "engines": {
+    "weft": ">=0.1.0 <1.0.0"
+  },
+  "requiresCapabilities": {},
+  "providesCapabilities": {
+    "conversations.channel": "1"
+  },
+  "data": {
+    "grants": [],
+    "export": false,
+    "search": []
+  },
+  "actions": [],
+  "ui": [
+    {
+      "slot": "app.menu",
+      "kind": "declarative",
+      "view": "./views/inbox.json",
+      "content": {
+        "title": {
+          "en": "Conversations",
+          "it": "Conversazioni"
+        },
+        "messages": {
+          "en": {
+            "empty": "No conversations yet.",
+            "inbox": "Inbox",
+            "reply": "Send reply",
+            "templates": "Templates and quick replies",
+            "alerts": "New messages waiting",
+            "allChannels": "All channels",
+            "email": "Email",
+            "salesLine": "Sales line",
+            "supportLine": "Support line"
+          },
+          "it": {
+            "empty": "Nessuna conversazione.",
+            "inbox": "Casella",
+            "reply": "Invia risposta",
+            "templates": "Modelli e risposte rapide",
+            "alerts": "Nuovi messaggi in attesa",
+            "allChannels": "Tutti i canali",
+            "email": "Email",
+            "salesLine": "Linea Vendite",
+            "supportLine": "Linea Assistenza"
+          }
+        },
+        "blocks": [
+          {
+            "component": "list",
+            "label": "inbox",
+            "items": [],
+            "empty": "empty"
+          }
+        ]
+      }
+    },
+    {
+      "slot": "contact.detail.tab",
+      "kind": "declarative",
+      "view": "./views/templates.json",
+      "content": {
+        "title": {
+          "en": "Conversations",
+          "it": "Conversazioni"
+        },
+        "messages": {
+          "en": {
+            "empty": "No conversations linked to this contact.",
+            "openInbox": "Open Conversations",
+            "templates": "Templates and quick replies"
+          },
+          "it": {
+            "empty": "Nessuna conversazione collegata a questo contatto.",
+            "openInbox": "Apri Conversazioni",
+            "templates": "Modelli e risposte rapide"
+          }
+        },
+        "blocks": [
+          {
+            "component": "list",
+            "label": "templates",
+            "items": [],
+            "empty": "empty"
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+---
+title: Conversations
+description: Multi-channel threads, shared templates and quick replies, text-free alerts, and historical archive imports.
+---
+
+Install **Conversations** (`com.weft.conversations`) independently in **Settings → Plugins**. Its bilingual menu opens `/plugins/com.weft.conversations`, and its contact tab links to the latest visible threads, including merged history.
+
+## Channel contract
+
+Conversations provides version 1 of `conversations.channel`. Channel plugins require `^1` and are suspended when Conversations is disabled. Delivery receipt processing belongs to the channel integrations.
+
+Out of the box, Conversations includes a simulated channel adapter with an email line (`email:default`) and two distinct messaging lines (`simulated:sales` and `simulated:support`) for local testing and sequence automation. Outbound sends require a client idempotency key (`clientKey`) so retries after a network drop never send a message twice. Channel responses strip secret-like fields before returning.
+
+## Message visibility and restricted text
+
+Every message is classified locally from its origin and label without calling an external model. Inbound messages and replies default to restricted. Explicitly operational messages follow contact visibility. Only owners and site managers can simulate deliveries or manage shared templates and lines. Unlinked threads are assigned to the receiving operator. Messages with health or uncertain labels are marked restricted and linked through `weft.record_subjects`:
+
+- List views never show message body previews.
+- Restricted message bodies are readable only by the current assignee of the linked contact(s), even for owners, until an authorized assignee reclassifies the message with a recorded reason via `weft.review_record`.
+- Service alerts (`weft.conversation_alerts`) store only the recipient, thread reference, and unread count — never customer text or excerpts — and re-check live contact visibility on every read. Moving a contact to another site immediately hides both the alert and the thread from the previous site.
+- Unlinked inbound messages run the company-wide duplicate check and show only the minimal cross-site notice (site name and assignee name) when a match exists in another site.
+
+## Templates and quick replies
+
+Reusable templates and quick replies are shared across channels and support single-pass `{{variable_name}}` interpolation. Channel-specific approval workflows remain in the respective channel plugins.
+
+## Historical archive import
+
+Migration `0090_conversations` adds `weft.import_conversation` under the controlled S60 import session contract (`adapterKind: "conversations"`). Replaying an unchanged row skips idempotently, changed payloads return `conflict`, original authors and timestamps are preserved, uncertain/health text is marked restricted locally, and zero alerts or outbound effects are emitted. No MCP assistant tools are added.
