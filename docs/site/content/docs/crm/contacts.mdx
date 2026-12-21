@@ -263,3 +263,9 @@ Choose **Create a download link**. The link appears once. Copy it then: it is no
 In Settings, open Contact statuses and expand **Activity outcomes and status deadlines**. Owners can set a default number of days for each status or sub-status. Leave it empty for no default. Days are 24-hour periods. A manual UTC deadline on a status change takes precedence. Later edits to the default leave existing dates intact.
 
 Give each outcome a stable lowercase code and English and Italian labels. Select an active outcome when scheduling an activity or task. Clear **Active** to retire a code while keeping earlier entries readable. After editing a setting, choose **Restore previous setting** to restore its preceding revision. Reload before retrying if someone else changed it first. Task due dates remain independent.
+
+## Private originals
+
+An imported original opens through a signed-in download link. You must be assigned to **every** contact on it and have permission to read files at each site. A new link replaces the previous one. Links last at most seven days. Opening the page removes the token from the address bar, so use the original link again after refreshing.
+
+A missing, expired, revoked or inaccessible original returns the same “Not found” response. Files requiring consent stay unavailable until consent checks are supported. Unknown binary formats download as `original.bin`. Ordinary uploads still accept only PDF, JPEG and PNG.

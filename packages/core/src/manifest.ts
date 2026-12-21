@@ -393,4 +393,9 @@ export const MIGRATIONS: readonly MigrationEntry[] = Object.freeze([
     name: "0076_plugin_upgrade",
     checksum: "62f63199b012d2103868a89fc6636828174b848b506694e411ae27aaf2e1d9b5",
   },
+  {
+    version: 77,
+    name: "0077_private_assets",
+    checksum: "2ce79cf4f34d5ba6dca26adb92a27467f3114a3b3d98529e4e1cf400901ec015",
+  },
 ]);

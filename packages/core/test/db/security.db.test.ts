@@ -280,6 +280,7 @@ describe("row-level security", () => {
       "plugins",
       "price_lists",
       "prices",
+      "private_assets",
       "private_plugin_packages",
       "product_variants",
       "products",

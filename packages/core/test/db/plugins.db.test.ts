@@ -22,11 +22,13 @@ import {
   createPrivatePluginPackage,
   createSite,
   encodePrivateTrustConfig,
+  importAsset,
   importSubjectRecord,
   inspectPrivatePluginPackage,
   installOfficialPlugin,
   installPlugin,
   installPrivatePlugin,
+  issueAssetLink,
   issueInstallCode,
   issuePluginContext,
   JOBS_ROLE,
@@ -36,6 +38,7 @@ import {
   loadOfficialPlugin,
   loadPrivatePlugin,
   MIGRATOR_ROLE,
+  openAssetDownload,
   openImportSession,
   type PluginContextTarget,
   parsePrivateTrustConfig,
@@ -50,6 +53,7 @@ import {
   readRoles,
   releasePluginContext,
   restorePlugin,
+  revokeAsset,
   searchAuditActor,
   setPersonRoles,
   setPersonSites,
@@ -2576,6 +2580,7 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0074_team_import.sql",
     "packages/core/migrations/0075_activity_outcomes.sql",
     "packages/core/migrations/0076_plugin_upgrade.sql",
+    "packages/core/migrations/0077_private_assets.sql",
     "packages/core/src/plugin-integrity/upgrade.ts",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
@@ -3251,4 +3256,63 @@ it("rolls back interrupted signed upgrades and preserves records across upgrade 
     answer: "integrity_mismatch",
   });
   expect((await current())?.state).toBe("disabled");
+});
+
+it("imports immutable private assets and checks both sites, assignment, purpose and revocation", async () => {
+  const first = await createSite(business, company, owner, "Archive North");
+  const second = await createSite(business, company, owner, "Archive South");
+  await setPersonSites(business, company, owner, sales.id, [first, second]);
+  const subjects = await Promise.all(
+    [first, second].map((siteId) =>
+      createContact(business, company, sales, { kind: "person", name: siteId, siteId }),
+    ),
+  );
+  const session = await openImportSession(business, company, owner, {
+    source: "archive",
+    adapterKind: "private_assets",
+    batchKey: "batch",
+  });
+  const bytes = Buffer.from([0, 255, 1, 2]);
+  const input = {
+    sourceTable: "originals",
+    sourceKey: "original",
+    authorId: sales.id,
+    createdAt: "2019-10-10T10:00:00Z",
+    subjects,
+    purpose: "operational" as const,
+    displayName: "original.bin",
+    bytes,
+    sha256: createHash("sha256").update(bytes).digest("hex"),
+  };
+  const apply = (row: Parameters<typeof importAsset>[4]) =>
+    importAsset(business, company, owner, session, row);
+  const result = await apply(input);
+  if (result.outcome !== "applied") throw new Error("Missing original");
+  expect(await apply(input)).toEqual({ ...result, outcome: "skipped" });
+  expect(await apply({ ...input, displayName: "replacement.bin" })).toEqual({
+    outcome: "conflict",
+  });
+  await expect(apply({ ...input, bytes: Buffer.from("other") })).rejects.toThrow();
+  await expect(
+    apply({ ...input, sourceKey: "missing", subjects: [randomUUID()] }),
+  ).rejects.toThrow();
+  const blocked = await apply({ ...input, sourceKey: "blocked", purpose: "consent" });
+  if (blocked.outcome !== "applied") throw new Error("Missing private asset");
+  await closeImportSession(business, company, owner, session, "completed");
+  await expect(apply(input)).rejects.toThrow();
+  expect(await issueAssetLink(business, company, sales, blocked.targetId)).toBeUndefined();
+  const id = result.targetId;
+  const link = await issueAssetLink(business, company, sales, id);
+  const token = link?.split("#")[1];
+  if (!token) throw new Error("Missing download");
+  const read = () => openAssetDownload(business, company, sales, id, token);
+  expect((await read())?.body).toEqual(new Uint8Array(bytes));
+  expect(await openAssetDownload(business, company, owner, id, token)).toBeUndefined();
+  await setPersonSites(business, company, owner, sales.id, [first]);
+  expect(await read()).toBeUndefined();
+  await setPersonSites(business, company, owner, sales.id, [first, second]);
+  expect(await read()).toBeDefined();
+  expect(await revokeAsset(business, company, owner, id)).toBe(true);
+  expect(await read()).toBeUndefined();
+  expect(await issueAssetLink(business, company, sales, id)).toBeUndefined();
 });

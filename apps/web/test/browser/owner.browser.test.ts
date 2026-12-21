@@ -74,11 +74,13 @@ import {
   deliverPendingEffects,
   encodePrivateTrustConfig,
   INDEXER_ROLE,
+  importAsset,
   importContact,
   importUserPasswordHash,
   installPlugin,
   isCompanySetUp,
   isNativeScryptHash,
+  issueAssetLink,
   issueInstallCode,
   JOBS_ROLE,
   loadPrintFonts,
@@ -2732,6 +2734,83 @@ test.describe("contacts in a real browser", () => {
           importedContactId = applied.targetId;
         } finally {
           await closeImportSession(businessPool, company, actor, session, "completed");
+        }
+
+        // The assignee downloads the historical bytes through the real form.
+        const assets = await openImportSession(businessPool, company, actor, {
+          source: "legacy_browser",
+          adapterKind: "private_assets",
+          batchKey: "originals",
+        });
+        const bytes = Buffer.from("%PDF-1.4\n% historical original\n");
+        const original = await importAsset(businessPool, company, actor, assets, {
+          sourceTable: "originals",
+          sourceKey: "sample",
+          authorId: fixture.giuliaId,
+          createdAt: "2024-03-15T10:30:00Z",
+          subjects: [importedContactId],
+          purpose: "operational",
+          displayName: "original.pdf",
+          bytes,
+          sha256: createHash("sha256").update(bytes).digest("hex"),
+        });
+        await closeImportSession(businessPool, company, actor, assets, "completed");
+        if (original.outcome !== "applied" || !giuliaState)
+          throw new Error("Missing original fixture");
+        for (const phone of [false, true]) {
+          const context = await browser.newContext({
+            baseURL: baseURL ?? ORIGIN,
+            storageState: giuliaState,
+            locale: phone ? "en-US" : "it-IT",
+            hasTouch: phone,
+            viewport: { width: phone ? 390 : 1440, height: 900 },
+          });
+          try {
+            const downloadPage = await context.newPage();
+            const cookie = await sessionToken(downloadPage);
+            const sessionKey = cookie ? decodeURIComponent(cookie).split(".")[0] : undefined;
+            if (!sessionKey) throw new Error("Missing session");
+            const assignee: PersonActor = {
+              kind: "user",
+              id: fixture.giuliaId,
+              credential: { kind: "web", session: sessionKey },
+            };
+            const visit = async (seconds: number) => {
+              const href = await issueAssetLink(
+                businessPool,
+                company,
+                assignee,
+                original.targetId,
+                seconds,
+              );
+              if (!href) throw new Error("Missing link");
+              await downloadPage.goto(href);
+              const button = downloadPage.locator('form[action="/files/c/download"] button');
+              await expect(button).toBeEnabled();
+              expect(await downloadPage.evaluate(() => location.hash === "")).toBe(true);
+              return button;
+            };
+            const button = await visit(300);
+            const pending = downloadPage.waitForEvent("download");
+            if (phone) await button.tap();
+            else await button.press("Enter");
+            const downloaded = await pending;
+            expect(await readFile(await downloaded.path())).toEqual(bytes);
+            await downloadPage.reload();
+            await expect(button).toBeDisabled();
+            await downloadPage.goto("/contacts");
+            const expired = await visit(1);
+            await new Promise((resolve) => setTimeout(resolve, 1100));
+            const response = downloadPage.waitForResponse(
+              (r) => new URL(r.url()).pathname === "/files/c/download",
+            );
+            await expired.click();
+            expect((await response).status()).toBe(404);
+            await downloadPage.goBack();
+            await expect(button).toBeDisabled();
+          } finally {
+            await context.close();
+          }
         }
       } finally {
         await businessPool.end();

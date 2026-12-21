@@ -24,6 +24,12 @@ export function DownloadForm({
       const next = `${window.location.pathname}${window.location.search}`;
       window.history.replaceState(window.history.state, "", next);
     }
+    // History may restore this document from the back/forward cache.
+    const clearRestoredToken = (event: PageTransitionEvent) => {
+      if (event.persisted) setToken("");
+    };
+    window.addEventListener("pageshow", clearRestoredToken);
+    return () => window.removeEventListener("pageshow", clearRestoredToken);
   }, []);
   return (
     <form className="form" method="post" action="/files/c/download">

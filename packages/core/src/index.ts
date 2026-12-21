@@ -3,6 +3,7 @@
 export { type AgendaOption, configureAgenda, readAgendaOptions } from "./activities.ts";
 export { type RecordPolicy, recordPolicy, restrictedText } from "./authorize.ts";
 export { type AgendaImport, importAgenda } from "./import/agenda.ts";
+export { type AssetImport, importAsset } from "./import/assets.ts";
 export { importStatusChange, type StatusImport } from "./import/contacts.ts";
 export { importSubjectRecord, type SubjectImport } from "./import/subjects.ts";
 export { importTeamRecord, type TeamReceipt, type TeamRecord } from "./import/team.ts";
@@ -252,8 +253,10 @@ export {
   FileStoreError,
   fileObjectPath,
   fileRoot,
+  issueAssetLink,
   newCapabilityToken,
   type OpenedFile,
+  openAssetDownload,
   openContactFileDownload,
   publishStoredFile,
   readContactFileCapabilities,
@@ -261,6 +264,7 @@ export {
   receiveContactUpload,
   removeContactFile,
   restoreContactFile,
+  revokeAsset,
   revokeContactFileCapability,
   type StoredUpload,
   sweepStoredFiles,

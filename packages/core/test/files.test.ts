@@ -8,6 +8,7 @@ import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { originalMediaType } from "../src/file-limits.ts";
 import {
   assertFileRoot,
   attachmentHeaders,
@@ -363,4 +364,13 @@ it("upload cleanup failures preserve the mapped refusal", async () => {
   } finally {
     unlink.mockRestore();
   }
+});
+
+it("keeps historical binaries opaque without broadening uploads", () => {
+  const opaque = new Uint8Array(FILE_LIMITS.maxBytes);
+  expect(mediaTypeOf(opaque)).toBe("unknown");
+  expect(originalMediaType(opaque)).toBe("application/octet-stream");
+  expect(originalMediaType(Buffer.from("%PDF-1.4"))).toBe("application/pdf");
+  expect(() => originalMediaType(new Uint8Array())).toThrow("file_empty");
+  expect(() => originalMediaType(new Uint8Array(opaque.length + 1))).toThrow("file_too_big");
 });
