@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+
 // Quote prints (S38). A print is an A4 PDF of one quote revision, made on
 // this server from the Vendite template and the quote's own money snapshot.
 // Its bytes are stored by the file store of S23 under their sha256. The bytes
@@ -22,6 +23,7 @@ import { ActionDeniedError, ActionFailedError } from "./audit.ts";
 import { asViewer } from "./contacts.ts";
 import { performAction } from "./core-actions.ts";
 import { FileStoreError, fileRoot, openStoredObject, storeObjectBytes } from "./files.ts";
+import type { SalesRevision } from "./import/sales.ts";
 import {
   assertPrintable,
   loadPrintFonts,
@@ -36,7 +38,7 @@ import {
 } from "./print.ts";
 import { PRINT_SETTINGS_CHANGED_REF, QUOTE_PRINTED_REF } from "./quote-actions.ts";
 import { QuoteSalesOffError, requireSalesBarrier } from "./quote-gate.ts";
-import { QuoteDeniedError, QuoteInputError, quoteDocumentOf } from "./quotes.ts";
+import { QuoteDeniedError, QuoteInputError, quoteDocumentOf, readSalesRevision } from "./quotes.ts";
 
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: boxes keep line breaks and tabs only.
@@ -571,5 +573,130 @@ export async function openQuotePrintDownload(
     byteSize,
     sha256: row.sha256.toString("hex"),
     body,
+  };
+}
+
+// Preserve each supplied amount independently, including historical rounding.
+// Never feed an imported total back through the active tax or discount rules.
+export function salesPrintInput(row: SalesRevision, language: PrintLanguage): PrintInput {
+  const doc = row.document;
+  function minor(value: string) {
+    if (typeof value !== "string" || !/^-?[0-9]{1,30}$/.test(value))
+      throw new QuoteInputError("invalid historical amount");
+    return BigInt(value);
+  }
+  function bps(value: number) {
+    return Number.isInteger(value) && value >= 0 && value <= 10000;
+  }
+  const money = doc.money;
+  if (money !== null) {
+    if (
+      !money ||
+      typeof money.currency !== "string" ||
+      !/^[A-Z]{3}$/.test(money.currency) ||
+      typeof money.regime !== "string" ||
+      !money.regime.trim() ||
+      typeof money.version !== "string" ||
+      !money.version.trim() ||
+      !["none", "before_tax", "after_tax"].includes(money.rule) ||
+      !bps(money.discountBps) ||
+      !Array.isArray(money.rates) ||
+      !Array.isArray(money.legalNotes)
+    )
+      throw new QuoteInputError("invalid historical tax regime or document discount");
+    let net = 0n;
+    let vat = 0n;
+    for (const rate of money.rates) {
+      if (!rate || !bps(rate.rateBps)) throw new QuoteInputError("invalid historical tax rate");
+      net += minor(rate.netMinor);
+      vat += minor(rate.vatMinor);
+    }
+    const gross = minor(money.grossMinor);
+    const due = minor(money.payableMinor);
+    if (
+      net !== minor(money.netMinor) ||
+      vat !== minor(money.vatMinor) ||
+      net + vat !== due ||
+      (due !== gross &&
+        (money.rule !== "after_tax" ||
+          money.discountBps === 0 ||
+          (gross >= 0n ? due < 0n || due > gross : due > 0n || due < gross)))
+    )
+      throw new QuoteInputError("inconsistent historical totals");
+  }
+  for (const line of doc.lines) {
+    const value = line.money;
+    if (
+      value !== null &&
+      (!money ||
+        !value ||
+        !bps(value.rateBps) ||
+        !bps(value.discountBps) ||
+        typeof value.vatIncluded !== "boolean")
+    )
+      throw new QuoteInputError("invalid historical line rate, discount or VAT mode");
+  }
+  return {
+    language,
+    company: doc.company,
+    terms: doc.terms,
+    contact: doc.contact,
+    date: doc.date,
+    number: doc.number,
+    revision: doc.revision,
+    title: doc.title,
+    lines: doc.lines.map((line) => ({
+      text: [line.text, ...line.extensions.map((e) => e.side + " · " + e.text)].join("\n"),
+      quantity: line.quantity,
+      money: line.money
+        ? {
+            ...line.money,
+            unitMinor: minor(line.money.unitMinor),
+            netMinor: minor(line.money.netMinor),
+            grossMinor: minor(line.money.grossMinor),
+          }
+        : null,
+    })),
+    money: money
+      ? {
+          ...money,
+          netMinor: minor(money.netMinor),
+          vatMinor: minor(money.vatMinor),
+          grossMinor: minor(money.grossMinor),
+          payableMinor: minor(money.payableMinor),
+          rates: money.rates.map((rate) => ({
+            ...rate,
+            netMinor: minor(rate.netMinor),
+            vatMinor: minor(rate.vatMinor),
+          })),
+        }
+      : null,
+  };
+}
+
+export async function downloadSalesCopy(
+  pool: pg.Pool,
+  company: string,
+  actor: PersonActor,
+  id: string,
+  language: PrintLanguage,
+) {
+  const row = await readSalesRevision(pool, company, actor, id);
+  if (!row) return undefined;
+  const input = salesPrintInput(row, language);
+  const [base, fonts] = await Promise.all([loadPrintTemplate(), loadPrintFonts()]);
+  const template = {
+    ...base,
+    labels: {
+      en: { ...base.labels.en, title: row.kind === "order" ? "Order copy" : "Quote copy" },
+      it: { ...base.labels.it, title: row.kind === "order" ? "Copia ordine" : "Copia preventivo" },
+    },
+  };
+  assertPrintable(printCoverage(fonts), template, input);
+  const { bytes } = await renderQuotePdf(template, fonts, input);
+  return {
+    body: new Uint8Array(bytes),
+    byteSize: bytes.length,
+    fileName: row.kind + "-copy-r" + input.revision + ".pdf",
   };
 }

@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { listSalesRevisions, readSalesRevision, salesPrintInput } from "@weft/core";
 import type { Metadata } from "next";
 import { requestLocale, requestTranslator } from "../../../i18n/request";
 import type { MessageKey } from "../../../i18n/translate";
 import { instanceCompanyId } from "../../../lib/company";
 import { businessPool } from "../../../lib/database";
+import { formatMinor } from "../../../lib/money";
 import { Icon } from "../../../ui/icon";
 import { Input, Select } from "../../../ui/input";
 import { Room } from "../../../ui/room";
@@ -90,6 +92,40 @@ export default async function QuotesPage({
       </Room>
     );
   }
+  const number = one(query?.number)?.trim().slice(0, 120) || undefined;
+  const afterNumber = one(query?.after);
+  const afterRevision = Number(one(query?.revision));
+  const after =
+    afterNumber && Number.isInteger(afterRevision) && afterRevision > 0 && afterRevision <= 9999
+      ? { number: afterNumber, revision: afterRevision }
+      : undefined;
+  const rows =
+    ready && (view === "all" || filter)
+      ? await listSalesRevisions(pool, companyId, person, view === "all" ? null : filter, {
+          ...(number ? { number } : {}),
+          ...(after ? { after } : {}),
+        })
+      : [];
+  const history = rows.slice(0, 50);
+  const last = history.at(-1);
+  function historyLink(id?: string, cursor = after) {
+    const params = new URLSearchParams();
+    if (id) params.set("history", id);
+    if (view === "contact") {
+      params.set("view", view);
+      params.set("contact", filter);
+    }
+    if (number) params.set("number", number);
+    if (cursor) {
+      params.set("after", cursor.number);
+      params.set("revision", String(cursor.revision));
+    }
+    return `/vendite/quotes?${params.toString()}`;
+  }
+  const selected = history.find((item) => item.id === one(query?.history));
+  const revision =
+    ready && selected ? await readSalesRevision(pool, companyId, person, selected.id) : null;
+  const preview = revision ? salesPrintInput(revision, locale) : null;
   const key: MessageKey | undefined = code ? `quotes.notice.${code}` : undefined;
   const bad =
     code === "tax_required" ||
@@ -131,6 +167,84 @@ export default async function QuotesPage({
       )}
       {loaded.quotes.length === 0 ? <p className="room__text">{t("quotes.empty")}</p> : null}
       <QuoteTable t={t} locale={locale} quotes={loaded.quotes} />
+      {history.length > 0 || number || after ? (
+        <section aria-label={t("quotes.history")}>
+          <h2>{t("quotes.history")}</h2>
+          <form method="get" action={allHref}>
+            {view === "contact" ? (
+              <>
+                <input type="hidden" name="view" value="contact" />
+                <input type="hidden" name="contact" value={filter} />
+              </>
+            ) : null}
+            <Input
+              autoComplete="off"
+              name="number"
+              label={t("quotes.history.number")}
+              defaultValue={number ?? ""}
+              maxLength={120}
+              required={false}
+            />
+            <button type="submit">{t("quotes.history.filter")}</button>
+          </form>
+          {history.length === 0 ? <p>{t("quotes.history.empty")}</p> : null}
+          <ul>
+            {history.map((item) => (
+              <li key={item.id}>
+                <a
+                  href={historyLink(item.id)}
+                  aria-current={item.id === selected?.id ? "page" : undefined}
+                >
+                  {t(item.kind === "order" ? "quotes.history.order" : "quotes.history.quote")}{" "}
+                  {item.number} · {t("quotes.revision.label", { n: String(item.revision) })}
+                </a>
+              </li>
+            ))}
+          </ul>
+          {rows.length > 50 && last ? (
+            <a href={historyLink(undefined, last)}>{t("quotes.history.next")}</a>
+          ) : null}
+          {preview && selected ? (
+            <article data-sales-preview="">
+              <h3>
+                {preview.title} · {preview.number} ·{" "}
+                {t("quotes.revision.label", { n: String(preview.revision) })}
+              </h3>
+              <p>
+                {preview.date} · {preview.contact}
+              </p>
+              <ol>
+                {preview.lines.map((line, i) => (
+                  <li key={revision?.document.lines[i]?.id}>
+                    {line.quantity} ×{" "}
+                    <span style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+                      {line.text}
+                    </span>
+                    {line.money ? (
+                      <>
+                        {" "}
+                        · {formatMinor(line.money.grossMinor, locale)} {preview.money?.currency}
+                      </>
+                    ) : null}
+                  </li>
+                ))}
+              </ol>
+              {preview.money ? (
+                <p>
+                  <strong>
+                    {t("quotes.history.total")} {formatMinor(preview.money.payableMinor, locale)}{" "}
+                    {preview.money.currency}
+                  </strong>
+                </p>
+              ) : null}
+              <form action="/vendite/quotes/print" method="post">
+                <input type="hidden" name="history" value={selected.id} />
+                <button type="submit">{t("quotes.history.copy")}</button>
+              </form>
+            </article>
+          ) : null}
+        </section>
+      ) : null}
       {loaded.writable && (view === "all" || filter === "") ? (
         <p className="deal-footnote">{t("quotes.addFromContact")}</p>
       ) : null}

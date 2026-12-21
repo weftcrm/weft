@@ -3,8 +3,16 @@
 // signed in and able to read the quote's title and lines; Sales may be off.
 // Every refusal is the same answer as a print that is not there. The body is
 // an attachment, never shown inline.
-import { attachmentHeaders, fileRoot, openQuotePrintDownload, openSignedSheet } from "@weft/core";
+
+import {
+  attachmentHeaders,
+  downloadSalesCopy,
+  fileRoot,
+  openQuotePrintDownload,
+  openSignedSheet,
+} from "@weft/core";
 import type { NextRequest } from "next/server";
+import { requestLocale } from "../../../../i18n/request";
 import { sameOrigin } from "../../../../lib/access";
 import { AuthConfigError, authSettings } from "../../../../lib/auth";
 import { instanceCompanyId } from "../../../../lib/company";
@@ -73,8 +81,15 @@ export async function POST(request: NextRequest): Promise<Response> {
   }
 
   try {
-    const opened =
-      form.get("signed") === "1"
+    const opened = form.has("history")
+      ? await downloadSalesCopy(
+          pool,
+          companyId,
+          actor,
+          form.get("history") ?? "",
+          await requestLocale(),
+        )
+      : form.get("signed") === "1"
         ? await openSignedSheet(pool, companyId, actor, form.get("quote") ?? "")
         : await openQuotePrintDownload(
             pool,

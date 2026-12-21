@@ -305,6 +305,7 @@ describe("row-level security", () => {
       "role_grants",
       "roles",
       "sales_print_settings",
+      "sales_revisions",
       "schedules",
       "session_proofs",
       "sites",
