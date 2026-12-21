@@ -231,6 +231,7 @@ describe("row-level security", () => {
       "automation_rules",
       "companies",
       "company_themes",
+      "connector_keys",
       "contact_channels",
       "contact_custom_fields",
       "contact_custom_values",

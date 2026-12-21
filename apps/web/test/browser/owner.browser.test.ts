@@ -4179,6 +4179,16 @@ test("renders bilingual contact tabs with keyboard access and drops Saluti on ca
     const extra = {
       ...saluti,
       id: "com.example.static-preview",
+      connectors: [
+        {
+          id: "orders",
+          secretRef: "provider_token",
+          baseUrl: "configured-at-install",
+          paths: ["/orders"],
+          methods: ["POST"],
+          maxBodyKb: 1,
+        },
+      ],
       ui: [
         {
           ...view,
@@ -4206,6 +4216,30 @@ test("renders bilingual contact tabs with keyboard access and drops Saluti on ca
     await plugins.getByRole("button", { name: "Installa plugin" }).click();
     await expectAt(manager, /pluginAnswer=installed/);
     await expect(plugins.getByText("com.example.static-preview", { exact: true })).toBeVisible();
+    await manager.setViewportSize({ width: 390, height: 844 });
+    const vault = manager.getByRole("region", { name: "Connettori" });
+    const token = vault.getByLabel("Token Bearer");
+    const simulated = randomBytes(16).toString("hex");
+    await vault.getByLabel("Origine HTTPS").fill("https://service.example");
+    await typeQuietly(token, simulated);
+    await context.setOffline(true);
+    try {
+      await vault.getByRole("button", { name: "Collega" }).tap();
+      await expect(vault.getByText(/Modifica non confermata/)).toBeVisible();
+    } finally {
+      await context.setOffline(false);
+    }
+    await typeQuietly(token, simulated);
+    await token.press("Enter");
+    await expect(vault.getByRole("button", { name: "Ruota token" })).toBeVisible();
+    expect((await manager.content()).includes(simulated)).toBe(false);
+    const previous = await vault.locator("[name=reference]").inputValue();
+    await typeQuietly(token, randomBytes(16).toString("hex"));
+    await vault.getByRole("button", { name: "Ruota token" }).click();
+    await expect(vault.locator("[name=reference]")).not.toHaveValue(previous);
+    await vault.getByRole("button", { name: "Scollega" }).click();
+    await expect(vault.getByRole("button", { name: "Collega" })).toBeVisible();
+    await manager.setViewportSize({ width: 1440, height: 900 });
 
     const page = await context.newPage();
     const errors = pageErrors(page);
@@ -4628,6 +4662,9 @@ test("renders bilingual contact tabs with keyboard access and drops Saluti on ca
     await language.getByLabel("Lingua dell'interfaccia").selectOption("en");
     await language.getByRole("button", { name: "Salva", exact: true }).click();
     await expect(manager.locator("html")).toHaveAttribute("lang", "en");
+    await expect(
+      manager.getByRole("region", { name: "Connectors" }).getByLabel("HTTPS origin"),
+    ).toBeVisible();
     if (barrier === "barrier_report_missing") {
       await expect(manager.locator('[data-code="barrier_report_missing"]')).toHaveText(
         "Plugins with code are off. This server has no approved barrier report.",

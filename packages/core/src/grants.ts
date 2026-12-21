@@ -161,6 +161,8 @@ const READ_MIGRATIONS = [
 const WEB_PLUGINS = [
   "function weft.automation_change(op text, definition jsonb, rule_id uuid, expected uuid, assignee uuid): EXECUTE",
   "function weft.automation_list(): EXECUTE",
+  "function weft.connector_cards(p_plugin uuid, p_reference uuid): EXECUTE",
+  "function weft.connector_change(p_plugin uuid, p_id text, p_old uuid, p_new uuid, p_origin text, p_key text, p_sealed bytea): EXECUTE",
   "function weft.plugin_install(p_card text): EXECUTE",
   "function weft.plugin_install(p_card text, p_enable boolean): EXECUTE",
   "function weft.plugin_change(p_operation text, p_plugin_id text): EXECUTE",

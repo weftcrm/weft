@@ -640,6 +640,8 @@ export {
   executeConfirmation,
   reviewConfirmation,
 } from "./confirmations.ts";
+export { dispatchConnector } from "./connectors/dispatch.ts";
+export { changeConnector, listConnectors } from "./connectors/vault.ts";
 export {
   type ContactCustomSettings,
   type ContactCustomView,
