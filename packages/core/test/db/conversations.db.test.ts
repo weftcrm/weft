@@ -3,11 +3,12 @@
 // restricted free-text visibility and site-move revocation, minimal cross-site
 // duplicate notices, idempotent outbound replies, text-free service alerts,
 // and S60 historical archive import with zero outbound effects.
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { SimulatedChannelAdapter } from "@weft/plugin-conversations";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { asViewer } from "../../src/contacts.ts";
+import { writeOriginal } from "../../src/import/assets.ts";
 import { hashImportToken } from "../../src/import/session.ts";
 import {
   AFTER_SALES,
@@ -30,6 +31,7 @@ import {
   importConversationSequence,
   installOfficialPlugin,
   installPlugin,
+  issueAssetLink,
   issueInstallCode,
   issuePluginContext,
   JOBS_ROLE,
@@ -39,6 +41,7 @@ import {
   listConversationTemplates,
   listConversationThreads,
   mergeContacts,
+  openAssetDownload,
   openImportSession,
   RUNTIME_ROLE,
   readContactActivities,
@@ -52,6 +55,7 @@ import {
   saveConversationTemplate,
   saveConversationWaitRule,
   sendConversationReply,
+  setAssetImportLimit,
   setConversationChannelActive,
   setPersonRoles,
   setPersonSites,
@@ -450,6 +454,154 @@ describe("conversations on PostgreSQL (S83)", () => {
       );
     }
   });
+  it("skips a pre-0099 whitespace-only receipt but rejects new blank messages", async () => {
+    const session = await openImportSession(business, COMPANY, owner, {
+      source: "legacy_blank",
+      adapterKind: "conversations",
+      batchKey: "legacy",
+    });
+    const row = {
+      channelKind: "email" as const,
+      lineKey: "default",
+      direction: "inbound" as const,
+      body: "   ",
+      sentAt: "2024-01-01T10:00:00Z",
+    };
+    const apply = () =>
+      importConversation(business, COMPANY, owner, session, {
+        ...row,
+        sourceTable: "mail",
+        sourceKey: "blank",
+      });
+    await expect(apply()).rejects.toThrow(/text or attachments/);
+    // Seed the exact version-one receipt that the old importer would have stored.
+    const targetId = randomUUID();
+    await admin.query(
+      `insert into weft.import_records(company_id,session_id,source,source_table,source_key,
+      transform_version,fingerprint,target_kind,target_id,outcome,batch_key,original_created_at)
+      values ($1,$2,'legacy_blank','mail','blank',1,sha256(convert_to($3::jsonb::text,'UTF8')),
+      'conversation_message',$4,'applied','legacy',$5)`,
+      [
+        COMPANY,
+        session.sessionId,
+        JSON.stringify({ ...row, threadState: "archived", origin: "email", label: "uncertain" }),
+        targetId,
+        row.sentAt,
+      ],
+    );
+    expect(await apply()).toMatchObject({ outcome: "skipped", targetId });
+    await closeImportSession(business, COMPANY, owner, session, "completed");
+  });
+
+  it("publishes historical attachments atomically and checks the thread on outstanding links", async () => {
+    const create = (name: string) =>
+      createContact(business, COMPANY, giulia, {
+        kind: "person",
+        name,
+        siteId: milanoSiteId,
+        source: "website",
+      });
+    const contactId = await create("Archive contact");
+    const fileSubject = await create("Original subject");
+    const source = { source: "archive_mail", adapterKind: "conversations", batchKey: "batch" };
+    let session = await openImportSession(business, COMPANY, owner, source);
+    const bytes = Buffer.from("%PDF-1.4 archive");
+    const file = {
+      sourceTable: "originals",
+      sourceKey: "first",
+      displayName: "first.pdf",
+      authorId: giulia.id,
+      createdAt: "2024-01-01T10:00:00Z",
+      subjects: [fileSubject],
+      purpose: "operational" as const,
+      bytes,
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+    };
+    const second = { ...file, sourceKey: "second", displayName: "second.pdf" };
+    const row = {
+      sourceTable: "mail",
+      sourceKey: "one",
+      channelKind: "email" as const,
+      lineKey: "default",
+      direction: "inbound" as const,
+      contactId,
+      body: "",
+      sentAt: file.createdAt,
+    };
+    const apply = (attachments: (typeof file)[]) =>
+      importConversation(business, COMPANY, owner, session, { ...row, attachments });
+    // A caller cannot commit just the first file, even outside the kit.
+    await expect(
+      asViewer(business, COMPANY, owner, (client) =>
+        writeOriginal(client, session, file, "conversations"),
+      ),
+    ).rejects.toThrow("unlinked conversation attachment");
+    await expect(apply([])).rejects.toThrow(/text or attachments/);
+    await expect(apply([{ ...file, sha256: "0".repeat(64) }])).rejects.toThrow("file_malformed");
+    await expect(apply([{ ...file, bytes: Buffer.alloc(0) }])).rejects.toThrow("file_empty");
+    await setAssetImportLimit(business, COMPANY, owner, bytes.length);
+    const large = Buffer.concat([bytes, bytes]);
+    await expect(
+      apply([
+        file,
+        { ...second, bytes: large, sha256: createHash("sha256").update(large).digest("hex") },
+      ]),
+    ).rejects.toThrow("file_too_big");
+    await expect(apply([file, { ...second, sha256: "0".repeat(64) }])).rejects.toThrow(
+      "file_malformed",
+    );
+    expect(await apply([file, file])).toEqual({ outcome: "conflict" });
+    const records = async () =>
+      (
+        await admin.query(
+          "select * from weft.import_records where company_id=$1 and source=$2 order by source_key",
+          [COMPANY, source.source],
+        )
+      ).rows;
+    expect(await records()).toEqual([]);
+    const result = await apply([file, second]);
+    if (result.outcome !== "applied") throw new Error("Missing archive");
+    const before = await records();
+    expect(before).toHaveLength(3);
+    expect(JSON.stringify(before)).not.toContain(".pdf");
+    await closeImportSession(business, COMPANY, owner, session, "aborted");
+    session = await openImportSession(business, COMPANY, owner, { ...source, batchKey: "resume" });
+    expect(await apply([file, second])).toMatchObject({
+      outcome: "skipped",
+      targetId: result.targetId,
+    });
+    expect(await apply([{ ...file, sourceKey: "new-file" }])).toEqual({ outcome: "conflict" });
+    expect(await apply([second, file])).toEqual({ outcome: "conflict" });
+    expect(await records()).toEqual(before);
+    await closeImportSession(business, COMPANY, owner, session, "completed");
+    await setAssetImportLimit(business, COMPANY, owner, 67108864);
+    const read = () => readConversationThread(business, COMPANY, giulia, result.threadId);
+    const message = (await read())?.messages[0];
+    expect(message?.body).toBe("");
+    expect(message?.attachments.map((a) => a.displayName)).toEqual(["first.pdf", "second.pdf"]);
+    const id = message?.attachments[0]?.id;
+    if (!id) throw new Error("Missing attachment");
+    const token = (await issueAssetLink(business, COMPANY, giulia, id))?.split("#")[1];
+    if (!token) throw new Error("Missing link");
+    const open = () => openAssetDownload(business, COMPANY, giulia, id, token);
+    expect(await open()).toBeDefined();
+    await setPersonSites(business, COMPANY, owner, giulia.id, [torinoSiteId]);
+    expect(await read()).toBeNull();
+    expect(await open()).toBeUndefined();
+    await setPersonSites(business, COMPANY, owner, giulia.id, [milanoSiteId]);
+    expect(await open()).toBeDefined();
+    const survivor = await createContact(business, COMPANY, owner, {
+      kind: "person",
+      name: "New assignee",
+      siteId: milanoSiteId,
+      source: "website",
+    });
+    await mergeContacts(business, COMPANY, owner, survivor, contactId);
+    expect((await read())?.messages).toEqual([]);
+    expect(await open()).toBeUndefined();
+    expect(await issueAssetLink(business, COMPANY, giulia, id)).toBeUndefined();
+  });
+
   it("resolves restricted history, reviews and replies across a merge and undo", async () => {
     const create = (actor: WebActor, name: string) =>
       createContact(business, COMPANY, actor, {

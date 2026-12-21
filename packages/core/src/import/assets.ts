@@ -42,13 +42,8 @@ export async function setAssetImportLimit(
 type Receipt =
   { outcome: "applied" | "skipped"; targetId: string; receiptId: string } | { outcome: "conflict" };
 
-export async function importAsset(
-  pool: pg.Pool,
-  company: string,
-  person: PersonActor,
-  session: ImportSessionCredentials,
-  input: AssetImport,
-): Promise<Receipt> {
+function prepareOriginal(input: AssetImport) {
+  if (!(input.bytes instanceof Uint8Array)) throw new FileInputError("empty");
   const mediaType = originalMediaType(input.bytes);
   const bytes = Buffer.from(input.bytes);
   if (createHash("sha256").update(bytes).digest("hex") !== input.sha256)
@@ -69,27 +64,59 @@ export async function importAsset(
       proofVersion: input.consent.proofVersion,
     },
   };
-  return asViewer(pool, company, person, async (client) => {
-    const result = await client.query<{ answer: Receipt }>(
-      "select weft.import_asset($1,$2,$3,$4,$5,$6,$7) as answer",
-      [
-        validateImportUuid(session.sessionId, "sessionId"),
-        hashImportToken(session.token),
-        session.batchKey,
-        validateSourceTable(input.sourceTable),
-        validateSourceKey(input.sourceKey),
-        JSON.stringify(row),
-        bytes,
-      ],
-    );
-    const answer = result.rows[0]?.answer;
-    if (!answer) throw new Error("Missing asset receipt");
-    return answer;
-  }).catch((error: unknown) => {
-    if (!(error instanceof Error) || !("code" in error) || error.code !== "22023") throw error;
-    if (error.message === "file_too_big") throw new FileInputError("too_big");
-    if (["invalid asset consent", "invalid asset import"].includes(error.message))
-      throw new FileInputError("malformed");
-    throw error;
-  });
+  return {
+    sourceTable: validateSourceTable(input.sourceTable),
+    sourceKey: validateSourceKey(input.sourceKey),
+    row,
+    bytes,
+  };
+}
+
+export async function importAsset(
+  pool: pg.Pool,
+  company: string,
+  person: PersonActor,
+  session: ImportSessionCredentials,
+  input: AssetImport,
+): Promise<Receipt> {
+  return asViewer(
+    pool,
+    company,
+    person,
+    async (client) => (await writeOriginal(client, session, input, "private_assets")).answer,
+  ).catch(handleOriginalError);
+}
+
+export async function writeOriginal(
+  client: pg.PoolClient,
+  session: ImportSessionCredentials,
+  input: AssetImport,
+  adapter: "private_assets" | "conversations",
+) {
+  const { sourceTable, sourceKey, row, bytes } = prepareOriginal(input);
+  const result = await client.query<{ answer: Receipt }>(
+    adapter === "conversations"
+      ? "select weft.import_conversation_attachment($1,$2,$3,$4,$5,$6,$7) as answer"
+      : "select weft.import_asset($1,$2,$3,$4,$5,$6,$7) as answer",
+    [
+      validateImportUuid(session.sessionId, "sessionId"),
+      hashImportToken(session.token),
+      session.batchKey,
+      sourceTable,
+      sourceKey,
+      JSON.stringify(row),
+      bytes,
+    ],
+  );
+  const answer = result.rows[0]?.answer;
+  if (!answer) throw new Error("Missing asset receipt");
+  return { answer, metadata: { sourceTable, sourceKey, row } };
+}
+
+export function handleOriginalError(error: unknown): never {
+  if (!(error instanceof Error) || !("code" in error) || error.code !== "22023") throw error;
+  if (error.message === "file_too_big") throw new FileInputError("too_big");
+  if (["invalid asset consent", "invalid asset import"].includes(error.message))
+    throw new FileInputError("malformed");
+  throw error;
 }

@@ -18,6 +18,7 @@ import {
   AFTER_SALES,
   afterSalesDay,
   BUSINESS_ROLE,
+  CONVERSATIONS_ID,
   changeAfterSales,
   changePlugin,
   checkIncomingDuplicates,
@@ -33,6 +34,7 @@ import {
   hashImportToken,
   importAfterSales,
   importAsset,
+  importConversation,
   importPayment,
   importSalesRevision,
   importSubjectRecord,
@@ -65,6 +67,7 @@ import {
   RUNTIME_ROLE,
   readAfterSales,
   readContact,
+  readConversationThread,
   readPayments,
   readPluginRecord,
   readRoles,
@@ -2634,6 +2637,7 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0096_sequence_filters.sql",
     "packages/core/migrations/0097_subject_sites.sql",
     "packages/core/migrations/0098_ai_budget.sql",
+    "packages/core/migrations/0099_conversation_attachments.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -3577,13 +3581,19 @@ it("imports immutable private assets and checks both sites, assignment, purpose 
     });
   expect(await rewriteProof(1)).toEqual({ status: "denied" });
   const asset = blocked.targetId;
-  const bind = (subject: string, expectedVersion = 1, purpose = "archive", proofVersion = 1) =>
+  const bind = (
+    subject: string,
+    expectedVersion = 1,
+    purpose = "archive",
+    proofVersion = 1,
+    assetId = asset,
+  ) =>
     write({
       op: "bindAsset",
       resource: state,
       recordKey: "decision",
       expectedVersion,
-      fields: { subject, asset, proof: "document", proofVersion, purpose },
+      fields: { subject, asset: assetId, proof: "document", proofVersion, purpose },
     });
   const issue = () => issueAssetLink(business, company, sales, asset);
   expect(await bind(target.targetId, 1, "other")).toEqual({ status: "denied" });
@@ -3602,12 +3612,46 @@ it("imports immutable private assets and checks both sites, assignment, purpose 
   const before = await snapshot();
   expect(before.consent_purpose).toBe("archive");
   expect(Object.keys(before.bindings)).toHaveLength(2);
+  const consent = { ...before.bindings[target.targetId], purpose: "archive" };
+  await installOfficialPlugin(business, company, owner, CONVERSATIONS_ID);
+  const mail = await openImportSession(business, company, owner, {
+    source: "archive",
+    adapterKind: "conversations",
+    batchKey: "mail",
+  });
+  const receipt = await importConversation(business, company, owner, mail, {
+    sourceTable: "mail",
+    sourceKey: "one",
+    direction: "inbound",
+    channelKind: "email",
+    lineKey: "default",
+    contactId: target.targetId,
+    sentAt: input.createdAt,
+    body: "",
+    attachments: [{ ...input, sourceKey: "enclosure", purpose: "consent", consent }],
+  });
+  await closeImportSession(business, company, owner, mail, "completed");
+  if (receipt.outcome !== "applied") throw new Error("Missing archived message");
+  const files = async () =>
+    (await readConversationThread(business, company, sales, receipt.threadId))?.messages[0]
+      ?.attachments;
+  const enclosure = (await files())?.[0]?.id;
+  if (!enclosure) throw new Error("Missing consent attachment");
+  const key = (await issueAssetLink(business, company, sales, enclosure))?.split("#")[1];
+  if (!key) throw new Error("Missing attachment link");
+  const download = () => openAssetDownload(business, company, sales, enclosure, key);
+  expect(await download()).toBeDefined();
+  await setPersonSites(business, company, owner, sales.id, [first]);
+  expect(await files()).toEqual([]);
+  expect(await download()).toBeUndefined();
+  await setPersonSites(business, company, owner, sales.id, [first, second]);
+  expect(await download()).toBeDefined();
   const secondSession = await openImportSession(business, company, owner, {
     source: "archive",
     adapterKind: "private_assets",
     batchKey: "bind",
   });
-  const consent = { ...before.bindings[target.targetId], purpose: "archive" };
+
   const atomic = (sourceKey: string, evidence = consent) =>
     importAsset(business, company, owner, secondSession, {
       ...input,
@@ -3674,6 +3718,8 @@ it("imports immutable private assets and checks both sites, assignment, purpose 
     }),
   ]);
   expect(revision).toMatchObject({ status: "saved" });
+  expect(await files()).toEqual([]);
+  expect(await download()).toBeUndefined();
   if (racing)
     expect(
       await openAssetDownload(business, company, sales, asset, racing.split("#")[1] as string),
@@ -3766,6 +3812,14 @@ it("imports immutable private assets and checks both sites, assignment, purpose 
         [company, secondSession.sessionId],
       )
     ).rows[0];
+  for (const subject of subjects)
+    expect(await bind(subject, stateVersion, "archive", proofVersion, enclosure)).toMatchObject({
+      status: "saved",
+    });
+  const activeKey = (await issueAssetLink(business, company, sales, enclosure))?.split("#")[1];
+  if (!activeKey) throw new Error("Missing renewed link");
+  const renewed = () => openAssetDownload(business, company, sales, enclosure, activeKey);
+  expect(await renewed()).toBeDefined();
   const beforeRace = await counts();
   expect(beforeRace.receipts).toBe("1");
   const [attempt, withdrawal] = await Promise.allSettled([
@@ -3773,6 +3827,8 @@ it("imports immutable private assets and checks both sites, assignment, purpose 
     update(true, stateVersion),
   ]);
   expect(withdrawal).toMatchObject({ status: "fulfilled", value: { status: "saved" } });
+  expect(await renewed()).toBeUndefined();
+  expect(await files()).toEqual([]);
   const committed = await counts();
   if (attempt.status === "fulfilled") {
     if (attempt.value.outcome !== "applied") throw new Error("Missing racing import");

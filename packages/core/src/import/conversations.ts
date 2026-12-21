@@ -18,6 +18,7 @@ import {
 import type pg from "pg";
 import type { PersonActor } from "../actions.ts";
 import { asViewer } from "../contacts.ts";
+import { type AssetImport, handleOriginalError, writeOriginal } from "./assets.ts";
 import { validateSourceKey, validateSourceTable } from "./map.ts";
 import {
   hashImportToken,
@@ -44,6 +45,7 @@ export interface ConversationImport {
   readonly peerPhone?: string;
   readonly subject?: string;
   readonly body: string;
+  readonly attachments?: readonly AssetImport[];
   readonly sentAt: string;
   readonly origin?: string;
   readonly label?: string;
@@ -59,6 +61,9 @@ export type ConversationImportReceipt =
   | { readonly outcome: "skipped"; readonly targetId: string; readonly receiptId: string }
   | { readonly outcome: "conflict" };
 
+// Throw through asViewer so even an ordinary conflict rolls back earlier files.
+class ConversationConflict extends Error {}
+
 export async function importConversation(
   pool: pg.Pool,
   company: string,
@@ -70,8 +75,13 @@ export async function importConversation(
     throw new ImportInputError("channelKind", "unsupported channel kind");
   }
   const lineKey = normalizeLineKey(input.lineKey);
-  if (typeof input.body !== "string" || input.body.length === 0 || input.body.length > 10_000) {
-    throw new ImportInputError("body", "expected 1..10000 characters");
+  const originals = input.attachments ?? [];
+  if (
+    typeof input.body !== "string" ||
+    (!input.body.length && !originals.length) ||
+    input.body.length > 10_000
+  ) {
+    throw new ImportInputError("body", "expected text or attachments, at most 10000 characters");
   }
   if (!Number.isFinite(Date.parse(input.sentAt))) {
     throw new ImportInputError("sentAt", "expected an ISO timestamp");
@@ -102,6 +112,12 @@ export async function importConversation(
   };
 
   return asViewer(pool, company, person, async (client) => {
+    const attachments = [];
+    for (const original of originals) {
+      const { answer, metadata } = await writeOriginal(client, session, original, "conversations");
+      if (answer.outcome === "conflict") throw new ConversationConflict();
+      attachments.push(metadata);
+    }
     const result = await client.query<{ answer: ConversationImportReceipt }>(
       "select weft.import_conversation($1,$2,$3,$4,$5,$6) as answer",
       [
@@ -110,12 +126,20 @@ export async function importConversation(
         session.batchKey,
         validateSourceTable(input.sourceTable),
         validateSourceKey(input.sourceKey),
-        JSON.stringify(row),
+        JSON.stringify(attachments.length ? { ...row, attachments } : row),
       ],
     );
     const answer = result.rows[0]?.answer;
     if (!answer) throw new Error("Missing conversation import receipt");
+    if (answer.outcome === "conflict") throw new ConversationConflict();
     return answer;
+  }).catch((error: unknown): ConversationImportReceipt => {
+    if (
+      error instanceof ConversationConflict ||
+      (error instanceof Error && "code" in error && error.code === "P1098")
+    )
+      return { outcome: "conflict" };
+    return handleOriginalError(error);
   });
 }
 
