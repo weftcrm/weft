@@ -7,6 +7,7 @@ As of 2026-12-16, the public install pages name the upgrade span through S47. Th
 Apply [0083_plugin_numbers](../packages/core/migrations/0083_plugin_numbers.sql) before restarting the app and refreshing the runner report.
 [Number series](../docs/site/content/docs/developers/plugins.mdx#number-series) share one counter across sites per company and plugin.
 The database suite covers concurrent allocation, retries, historical replay and rollback, tenant boundaries, subject visibility and reinstall.
+The company audit records assignment and initialization once per number. Signed upgrades preserve the counter.
 The SDK harness checks series declarations and lookup parameters. The MCP catalog is unchanged.
 
 ## Plugin read access

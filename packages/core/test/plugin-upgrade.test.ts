@@ -16,6 +16,12 @@ it("only accepts additions declared by the card and preserves stable bindings", 
   );
   if (!checked.ok) throw Error("invalid card");
   const card = checked.manifest;
+  const numbered = {
+    ...card,
+    data: { ...card.data, adds: { ...card.data.adds, numberSeries: ["ticket"] } },
+  };
+  expect(additiveUpgrade(numbered, card)).toBe(false);
+  expect(additiveUpgrade(card, numbered)).toBe(true);
   expect(
     validSteps(
       card,

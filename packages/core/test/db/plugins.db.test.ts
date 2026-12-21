@@ -3174,7 +3174,13 @@ it("rolls back interrupted signed upgrades and preserves records across upgrade 
   );
   const pluginId = "com.example.bottega.upgrade";
   const install = async (version: string) => {
-    const manifest = { ...saluti, id: pluginId, publisher: "bottega", version };
+    const manifest = {
+      ...saluti,
+      id: pluginId,
+      publisher: "bottega",
+      version,
+      data: { ...saluti.data, adds: { ...saluti.data.adds, numberSeries: ["ticket"] } },
+    };
     const raw = JSON.stringify(
       createPrivatePluginPackage({
         companyId: company,
@@ -3209,6 +3215,16 @@ it("rolls back interrupted signed upgrades and preserves records across upgrade 
       fields: { label: "Hello", value: "World" },
     }),
   ).toMatchObject({ status: "saved" });
+  const firstNumber = {
+    series: "ticket",
+    resource: "saluti.greeting",
+    recordId: "greeting",
+    idempotencyKey: randomUUID(),
+  };
+  expect(await pluginNumber(business, target, token, true, firstNumber)).toEqual({
+    status: "ok",
+    number: 1,
+  });
   await releasePluginContext(business, target, token);
   await admin.query(`create function weft.interrupt_upgrade() returns trigger language plpgsql as $$ begin raise exception 'interrupted'; end $$;
  create trigger interrupt_upgrade before update of manifest on weft.plugins for each row when (new.plugin_id='com.example.bottega.upgrade') execute function weft.interrupt_upgrade()`);
@@ -3222,6 +3238,27 @@ it("rolls back interrupted signed upgrades and preserves records across upgrade 
   expect((await current())?.version).toBe("1.0.0");
   const previousKey = (await current())?.privatePackage?.publisher_key;
   expect(await install("1.1.0")).toEqual({ answer: "upgraded" });
+  const upgraded = await needToken(target);
+  expect(await pluginNumber(business, target, upgraded, true, firstNumber)).toEqual({
+    status: "ok",
+    number: 1,
+  });
+  expect(
+    await writePluginRecord(business, target, upgraded, {
+      op: "create",
+      resource: firstNumber.resource,
+      recordKey: "second",
+      fields: { label: "Second", value: "Sample" },
+    }),
+  ).toMatchObject({ status: "saved" });
+  expect(
+    await pluginNumber(business, target, upgraded, true, {
+      ...firstNumber,
+      recordId: "second",
+      idempotencyKey: randomUUID(),
+    }),
+  ).toEqual({ status: "ok", number: 2 });
+  await releasePluginContext(business, target, upgraded);
   expect((await current())?.privatePackage?.publisher_key).not.toBe(previousKey);
   expect(await loadPrivatePlugin(jobs, company, pluginId, "bottega", { trust })).toMatchObject({
     answer: "verified",
@@ -4008,6 +4045,27 @@ it("numbers plugin records atomically across sites and isolates tenants and plug
   expect(await read({ idempotencyKey: historical })).toEqual({ status: "ok", number: 84 });
   expect(await read({ recordId: "low", resource })).toEqual({ status: "ok", number: 7 });
   const retryToken = await needToken(target);
+  await admin.query("begin");
+  try {
+    await admin.query("select weft.lock_team($1)", [company]);
+    for (const [token, name] of [
+      [randomBytes(32).toString("hex"), series],
+      [retryToken, "unknown"],
+    ] as const) {
+      expect(
+        await pluginNumber(
+          business,
+          target,
+          token,
+          true,
+          { series: name, resource, recordId: "first", idempotencyKey: key },
+          { statementTimeoutMs: 1500 },
+        ),
+      ).toEqual({ status: "denied" });
+    }
+  } finally {
+    await admin.query("rollback");
+  }
   const retries = await Promise.all(
     Array.from({ length: 12 }, () =>
       pluginNumber(business, target, retryToken, true, {
@@ -4083,4 +4141,26 @@ it("numbers plugin records atomically across sites and isolates tenants and plug
     [company, pluginId, series],
   );
   expect(audit.rows).toEqual([{ total: 36, imported: 2 }]);
+  const facts = await admin.query(
+    `select f.action_id,c.body from weft.audit_facts f
+    join weft.audit_content c on c.fact_id=f.id
+    where f.company_id=$1 and f.target_id=any($2::uuid[]) and f.outcome='succeeded'
+    and f.action_id in ('core.plugin.number.initialized','core.plugin.number.assigned')
+    and c.body->>'series'=$3 order by (c.body->>'number')::bigint`,
+    [company, [target.targetId, second.targetId], series],
+  );
+  expect(facts.rows).toHaveLength(36);
+  expect(facts.rows.map(({ action_id, body }) => [action_id, body.number])).toEqual([
+    ["core.plugin.number.initialized", 7],
+    ["core.plugin.number.initialized", 84],
+    ...Array.from({ length: 34 }, (_, i) => ["core.plugin.number.assigned", 85 + i]),
+  ]);
+  for (const { body } of facts.rows)
+    expect(body).toEqual({
+      installation: expect.any(String),
+      record_id: expect.any(String),
+      resource,
+      series,
+      number: expect.any(Number),
+    });
 }, 30000);

@@ -1,6 +1,11 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- The stable plugin name survives installation changes. The ledger doubles as
--- the append-only audit, including historical numbers below the high-water mark.
+-- The stable plugin name survives installation changes. Historical entries
+-- below the high-water mark keep their original numbers.
+insert into weft_meta.actions(action_id,action_version,target_kind,allow_system,keep_days,
+  grant_resource,grant_operation,grant_fields) values
+  ('core.plugin.number.assigned',1,'contact','{}',365,'contact','update',array['notes']),
+  ('core.plugin.number.initialized',1,'contact','{}',365,'contact','update',array['notes']);
+
 create table weft.plugin_counters (
   company_id uuid not null references weft.companies(id),
   id uuid not null default gen_random_uuid(),
@@ -37,10 +42,14 @@ create policy counters_tenant on weft.plugin_counters using(company_id=weft.curr
 create policy numbers_tenant on weft.plugin_numbers using(company_id=weft.current_company_id());
 
 create function weft.allocate_number(card weft.plugins,s text,k uuid,item uuid,r text,rk text,
-  historical bigint,sess uuid) returns bigint language plpgsql set search_path='' as $$
+  historical bigint,sess uuid,linked uuid) returns bigint language plpgsql set search_path='' as $$
 declare
   n bigint;
   prior weft.plugin_numbers%rowtype;
+  viewer uuid := weft.require_web_credential();
+  fact uuid := gen_random_uuid();
+  action_name text := case when sess is null then 'core.plugin.number.assigned'
+    else 'core.plugin.number.initialized' end;
 begin
   if ((card.manifest#>'{data,adds,numberSeries}') ? s) is not true then
     raise exception 'undeclared series' using errcode='42501';
@@ -56,12 +65,16 @@ begin
   end if;
   n := coalesce(historical,n+1);
   insert into weft.plugin_numbers(company_id,plugin_id,series,number,request_id,record_id,resource,record_key,actor,import_session)
-    values(card.company_id,card.plugin_id,s,n,k,item,r,rk,weft.require_web_credential(),sess);
+    values(card.company_id,card.plugin_id,s,n,k,item,r,rk,viewer,sess);
   update weft.plugin_counters set last_number=greatest(last_number,n)
     where company_id=card.company_id and plugin_id=card.plugin_id and series=s;
+  perform weft.open_action_attempt(fact,'user',viewer::text,'web',action_name,1,'contact',linked,'plugin_actions',30);
+  perform weft.write_action_fact(fact,'succeeded','user',viewer::text,'web',action_name,1,'contact',linked,
+    jsonb_build_object('installation',card.id,'record_id',item,'series',s,'number',n,'resource',r));
+  perform weft.close_attempt_row(fact);
   return n;
 end $$;
-revoke all on function weft.allocate_number(weft.plugins,text,uuid,uuid,text,text,bigint,uuid) from public;
+revoke all on function weft.allocate_number(weft.plugins,text,uuid,uuid,text,text,bigint,uuid,uuid) from public;
 
 create function weft.plugin_number(p_token bytea,p_plugin text,p_target uuid,p_series text,
   p_resource text,p_key text,p_request uuid,p_assign boolean) returns jsonb
@@ -71,11 +84,20 @@ declare
   viewer uuid := weft.require_web_credential();
   card weft.plugins%rowtype;
   item uuid;
+  linked uuid := p_target;
   n bigint;
   denied constant jsonb := '{"status":"denied"}';
   answer jsonb;
 begin
-  if p_assign then perform weft.lock_team(tenant); end if;
+  -- Reject invalid requests without waiting on the company write lock.
+  -- Recheck the live manifest and record context after acquiring it.
+  if p_assign then
+    if p_request is null or not exists (select from weft.plugins where company_id=tenant
+      and plugin_id=p_plugin and state='enabled' and (manifest#>'{data,adds,numberSeries}') ? p_series)
+      or (weft.plugin_context_for(p_token,viewer,p_plugin,'core.plugin.records@1',p_target,clock_timestamp())).id is null
+      then return denied; end if;
+    perform weft.lock_team(tenant);
+  end if;
   select * into card from weft.plugins where company_id=tenant and plugin_id=p_plugin and state='enabled' for share;
   if not found or ((card.manifest#>'{data,adds,numberSeries}') ? p_series) is not true
     or (p_assign and p_request is null) then return denied; end if;
@@ -90,19 +112,19 @@ begin
   if answer->>'status'='budget_exceeded' then return answer; end if;
   if answer->>'status' is distinct from 'ok' then return denied; end if;
   if (card.manifest#>'{data,adds,companyRecordTypes}') ? p_resource then
-    select id into item from weft.plugin_company_records where company_id=tenant and plugin=card.id
-      and resource=p_resource and record_key=p_key and weft.company_link(viewer,id,p_assign) is not null;
+    select id,weft.company_link(viewer,id,p_assign) into item,linked from weft.plugin_company_records where company_id=tenant and plugin=card.id
+      and resource=p_resource and record_key=p_key;
   else
     select d.id into item from weft.plugin_data d join weft.contacts c on c.id=d.contact_id
       where d.company_id=tenant and d.plugin=card.id and d.contact_id=p_target and d.resource=p_resource
       and d.record_key=p_key and (not p_assign or weft.grant_covers(viewer,'contact','update',
         array['notes'],p_target,array[c.site_id],c.assignee));
   end if;
-  if item is null then return denied; end if;
+  if item is null or linked is null then return denied; end if;
   if p_assign then
     if not exists (select from jsonb_array_elements(card.manifest#>'{data,grants}') g
       where g->>'resource'=p_resource and g->>'op' in ('create','update')) then return denied; end if;
-    n := weft.allocate_number(card,p_series,p_request,item,p_resource,p_key,null,null);
+    n := weft.allocate_number(card,p_series,p_request,item,p_resource,p_key,null,null,linked);
   else
     select number into n from weft.plugin_numbers where company_id=tenant and plugin_id=p_plugin
       and series=p_series and record_id=item and (p_request is null or request_id=p_request);
@@ -133,7 +155,7 @@ begin
       if jsonb_typeof(entry->'number') is distinct from 'number' or (entry->>'number') !~ '^[1-9][0-9]*$'
         then raise exception 'invalid historical number' using errcode='22023'; end if;
       if weft.allocate_number(card,entry->>'series',(entry->>'idempotencyKey')::uuid,
-        (result->>'targetId')::uuid,p_row->>'resource',p_row->>'recordKey',(entry->>'number')::bigint,p_session) is null
+        (result->>'targetId')::uuid,p_row->>'resource',p_row->>'recordKey',(entry->>'number')::bigint,p_session,(p_row->>'contactId')::uuid) is null
         then raise exception 'duplicate numbered import' using errcode='23505'; end if;
     end loop;
   end if;

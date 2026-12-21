@@ -2123,6 +2123,28 @@ const CORE = createActionRegistry([
     },
   },
   {
+    id: "core.plugin.number.assigned",
+    version: 1,
+    target: "contact",
+    allow: { system: [], grant: { resource: "contact", operation: "update", fields: ["notes"] } },
+    content: { keepDays: 365 },
+    undo: { kind: "none", reason: "Assigned plugin numbers are permanent." },
+    async run() {
+      throw new Error("use the plugin context number entry point");
+    },
+  },
+  {
+    id: "core.plugin.number.initialized",
+    version: 1,
+    target: "contact",
+    allow: { system: [], grant: { resource: "contact", operation: "update", fields: ["notes"] } },
+    content: { keepDays: 365 },
+    undo: { kind: "none", reason: "Assigned plugin numbers are permanent." },
+    async run() {
+      throw new Error("use the plugin context number entry point");
+    },
+  },
+  {
     id: "core.plugin.record.created",
     version: 1,
     target: "contact",
