@@ -147,8 +147,8 @@ Active enrollments arrive paused. Complete the import session before explicitly
 resuming an eligible manual enrollment. Enrollments from aborted sessions stay
 blocked. Enrollments with a historical `activityId` or a temporal trigger
 (`after_activity` or `before_appointment`) cannot dispatch. If delivery is
-uncertain, set `uncertainStep` to `currentStep`. Reconcile that step before
-resuming to avoid a duplicate delivery.
+uncertain, set `uncertainStep` to `currentStep`. The enrollment stays paused and
+cannot be resumed, even after the import session completes.
 
 Sequence imports create no alerts or outbound effects. No assistant MCP tools
 expose this adapter.
