@@ -10,23 +10,34 @@ import {
   addContactActivity,
   BUSINESS_ROLE,
   changeContactTask,
+  closeImportSession,
+  configureAgenda,
   createContact,
   createOwner,
   createPerson,
   createSite,
+  importAgenda,
+  importStatusChange,
   issueInstallCode,
   JOBS_ROLE,
   MIGRATOR_ROLE,
   mergeContacts,
+  openImportSession,
   RUNTIME_ROLE,
   readAgenda,
+  readAgendaOptions,
   readContactActivities,
   readContactMerges,
   readContactRelations,
+  readContactStatus,
+  readContactStatuses,
+  readRecordHistory,
   readRoles,
   runOnce,
+  setContactStatus,
   setPersonRoles,
   setPersonSites,
+  undoHistory,
   unmergeContacts,
   withCompany,
 } from "../../src/index.ts";
@@ -107,6 +118,9 @@ beforeAll(async () => {
     name: "Paolo Bianchi",
     siteId: torino,
   });
+  await migrate(migrator, migrations.slice(0, 24));
+  expect((await readContactActivities(business, company, giulia, anna))?.rows).toEqual([]);
+  expect((await readContactStatus(business, company, giulia, anna))?.history).toEqual([]);
   await migrate(migrator, migrations);
 });
 
@@ -1036,4 +1050,118 @@ it("clears expired task snapshots in bounded jobs passes even when work is refus
   } finally {
     await jobs.end();
   }
+});
+
+it("keeps historical deadlines and outcomes scoped without replaying notifications", async () => {
+  const contactId = await createContact(business, company, giulia, {
+    kind: "person",
+    name: "Archive",
+    siteId: milano,
+  });
+  const [first, second, third] = await readContactStatuses(business, company, owner);
+  if (!first || !second || !third) throw new Error("Missing statuses");
+  const config = { revision: null, statusId: second.id, days: 2 };
+  await expect(configureAgenda(business, company, giulia, config)).rejects.toThrow();
+  await configureAgenda(business, company, owner, config);
+  await expect(configureAgenda(business, company, owner, config)).rejects.toThrow();
+  await setContactStatus(business, company, giulia, contactId, second.id);
+  const due = "2030-01-02T03:04:00Z";
+  await setContactStatus(business, company, giulia, contactId, third.id, due);
+  const view = await readContactStatus(business, company, giulia, contactId);
+  expect(view?.history[0]?.deadline).toEqual(new Date(due));
+  const prior = view?.history[1];
+  expect(Number(prior?.deadline) - Number(prior?.changedAt)).toBe(172800000);
+  const history = await readRecordHistory(business, company, giulia, "contact", contactId);
+  const fact = history?.rows.find((r) => r.action === "core.contact.status_changed");
+  if (!fact) throw new Error("Missing status history");
+  const current = (await readAgendaOptions(business, company, owner)).find(
+    (x) => x.statusId === second.id,
+  );
+  if (!current) throw new Error("Missing status default");
+  await configureAgenda(business, company, owner, {
+    ...config,
+    days: 10,
+    revision: current.revision,
+  });
+  await undoHistory(business, company, giulia, "contact", contactId, fact.id);
+  expect(
+    (await readContactStatus(business, company, giulia, contactId))?.history[0]?.deadline,
+  ).toEqual(prior?.deadline);
+  const session = await openImportSession(business, company, owner, {
+    source: "sample",
+    adapterKind: "timeline",
+    batchKey: "batch",
+  });
+  const base = {
+    sourceTable: "archive",
+    contactId,
+    authorId: giulia.id,
+    createdAt: "2019-10-10T10:00:00Z",
+  };
+  const status = {
+    ...base,
+    sourceKey: "change",
+    kind: "status_change" as const,
+    fromStatus: first.id,
+    toStatus: second.id,
+    deadline: due,
+  };
+  const apply = () => importStatusChange(business, company, owner, session, status);
+  const receipt = await apply();
+  expect(await apply()).toEqual({ ...receipt, outcome: "skipped" });
+  expect(
+    (await readContactStatus(business, company, giulia, contactId))?.history.at(-1),
+  ).toMatchObject({ imported: true, deadline: new Date(due) });
+  const row = {
+    ...base,
+    sourceKey: "task",
+    kind: "activity" as const,
+    activityKind: "task" as const,
+    title: "Archive",
+    assignee: giulia.id,
+    completed: true,
+    startsAt: "2019-10-27T01:30:00Z",
+    timeZone: "Europe/Rome",
+    outcome: "reached",
+    policy: { subjects: [contactId] },
+  };
+  const write = (title = row.title) =>
+    importAgenda(business, company, owner, session, { ...row, title });
+  const saved = await write();
+  if (saved.outcome !== "applied") throw new Error("Expected insert");
+  expect(await write()).toEqual({ ...saved, outcome: "skipped" });
+  expect(await write("Different")).toEqual({ outcome: "conflict" });
+  expect(
+    (await admin.query("select from weft.notifications where subject_id=$1", [saved.targetId]))
+      .rowCount,
+  ).toBe(0);
+  expect((await activities(giulia, contactId))?.rows[0]).toMatchObject({
+    completed: true,
+    imported: true,
+    originalAuthorName: "Giulia",
+    localTime: "2019-10-27T02:30",
+    outcome: { code: "reached" },
+  });
+  expect((await activities(owner, contactId))?.rows).toEqual([]);
+  expect(await activities(luca, contactId)).toBeNull();
+  const option = (await readAgendaOptions(business, company, owner)).find(
+    (x) => x.code === "reached",
+  );
+  if (!option) throw new Error("Missing outcome");
+  const input = { ...call, outcome: "reached" };
+  await expect(addContactActivity(business, company, giulia, contactId, input)).rejects.toThrow();
+  await configureAgenda(business, company, owner, {
+    revision: option.revision,
+    code: "reached",
+    en: "Reached",
+    it: "Risposto",
+    active: true,
+  });
+  await addContactActivity(business, company, giulia, contactId, input);
+  expect((await activities(giulia, contactId))?.rows[0]?.outcome?.it).toBe("Risposto");
+  await closeImportSession(business, company, owner, session, "completed");
+  await expect(write()).rejects.toThrow();
+  await setPersonSites(business, company, owner, giulia.id, [torino]);
+  expect(await activities(giulia, contactId)).toBeNull();
+  expect(await readContactStatus(business, company, giulia, contactId)).toBeNull();
 });

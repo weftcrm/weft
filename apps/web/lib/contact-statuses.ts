@@ -23,7 +23,7 @@ import { SETTINGS_PATH } from "./access";
 export const STATUSES_ANCHOR = "statuses";
 
 /** What a form of the statuses in Settings says when it worked. */
-export const STATUS_DONE = ["created", "changed", "moved"] as const;
+export const STATUS_DONE = ["created", "changed", "moved", "configured"] as const;
 export type StatusDone = (typeof STATUS_DONE)[number];
 
 /** Why a form of the statuses in Settings was refused. */

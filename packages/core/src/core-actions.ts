@@ -1300,10 +1300,24 @@ const CONTACT_ACTIVITY_ADDED: ActionDef<ActivityInput> = {
   undo: { kind: "none", reason: "The scheduling fact stays with the contact." },
   statements: {
     protected_text: "select weft.add_subject_text($1,$2,$3,$4,$5,$6,$7)",
+    with_outcome: "select weft.activity_with_outcome($1,$2,$3,$4,$5,$6,$7,$8)",
     add_activity: "select weft.contact_add_activity($1, $2, $3, $4, $5, $6)",
   },
   async run(data, call) {
     const { kind, title, localTime, assignee } = call.input;
+    if (call.input.outcome) {
+      await data.run("with_outcome", [
+        call.callId,
+        call.target.id,
+        kind,
+        title,
+        localTime,
+        assignee,
+        call.input.policy ?? null,
+        call.input.outcome,
+      ]);
+      return {};
+    }
     if (call.input.policy !== undefined) {
       await data.run("protected_text", [
         call.callId,
@@ -1369,14 +1383,19 @@ const CONTACT_STATUS_CHANGED: ActionDef<StatusChangeInput, StatusChangeOutput> =
   allow: { system: [], grant: { resource: "contact", operation: "update", fields: ["status"] } },
   undo: { kind: "inverse", action: "core.contact.status_changed@1" },
   statements: {
+    with_deadline: "select weft.status_with_deadline($1,$2,$3,$4) as changed",
     set_status: "select weft.contact_set_status($1, $2, $3) as changed",
   },
   async run(data, call) {
-    const set = await data.run<{ changed: boolean }>("set_status", [
-      call.callId,
-      call.target.id,
-      call.input.statusId,
-    ]);
+    const set = await data.run<{ changed: boolean }>(
+      call.input.deadline !== undefined ? "with_deadline" : "set_status",
+      [
+        call.callId,
+        call.target.id,
+        call.input.statusId,
+        ...(call.input.deadline !== undefined ? [call.input.deadline] : []),
+      ],
+    );
     return { output: { changed: set.rows[0]?.changed === true } };
   },
 };

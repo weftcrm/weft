@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+
+export { type AgendaOption, configureAgenda, readAgendaOptions } from "./activities.ts";
 export { type RecordPolicy, recordPolicy, restrictedText } from "./authorize.ts";
+export { type AgendaImport, importAgenda } from "./import/agenda.ts";
+export { importStatusChange, type StatusImport } from "./import/contacts.ts";
 export { importSubjectRecord, type SubjectImport } from "./import/subjects.ts";
 export { importTeamRecord, type TeamReceipt, type TeamRecord } from "./import/team.ts";
 

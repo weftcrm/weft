@@ -209,7 +209,14 @@ export async function setStatusAction(form: FormData): Promise<void> {
   if (!read.ok) return backToContact(contact, { error: read.error }, "status", form);
   let error: ContactError | undefined;
   try {
-    await setContactStatus(who.pool, who.companyId, who.actor, contact, read.value.status);
+    await setContactStatus(
+      who.pool,
+      who.companyId,
+      who.actor,
+      contact,
+      read.value.status,
+      form.get("deadline") ? `${String(form.get("deadline"))}Z` : undefined,
+    );
   } catch (caught) {
     error = refusal(caught);
   }
@@ -364,6 +371,7 @@ export async function addActivityAction(form: FormData): Promise<void> {
   if (who === undefined) return back("activity=unavailable");
   try {
     const input = activityInput({
+      outcome: form.get("outcome"),
       kind: form.get("kind"),
       title: form.get("title"),
       localTime: localActivityTime(form.get("localTime")),
