@@ -142,3 +142,30 @@ To return to the last installed version, select **Restore version** on the plugi
 Before a scheduled rollout, test both versions on the same synthetic records, including disable and enable. Keep a backup. If compatibility fails, keep the current release and notify the publisher. After 90 days of incompatibility, ask the owner whether to disable the plugin.
 
 Move a normally rotated review key to `reviewers.retired` in the trust file. Existing versions keep running. You can also restore the previously verified version with a retired reviewer key. A revoked reviewer key blocks restoration. When rotating the publisher key, trust both keys for the same publisher while the old package remains a rollback option. New installs and updates require the active reviewer. For a compromised key, remove it from the active or retired list and place its public key in `reviewers.revoked`. The next verification disables affected plugins and shows an integrity warning in Settings.
+
+## After-sales
+
+In Settings, choose **Install After-sales**. Open **After-sales** in the menu.
+Search by contact name or order number. Results appear in pages of 50.
+Select a contact and order for a delivery, then enter the delivery address.
+For a support ticket, select the contact alone or an order and describe the problem.
+Use only operational details suitable for everyone with activity access.
+
+Assign the case and enter an appointment in the displayed site time zone.
+The assignee's agenda links back to the case. Reassign an assigned or scheduled case
+without moving its appointment. Only people who can read the case are eligible. Schedule again to move the appointment
+or remove it to return to Assigned. Mark a scheduled delivery delivered.
+An assigned ticket can be resolved without an appointment. Record the solution.
+To reopen a resolved ticket, enter a reason. Cancellation requires a reason and
+confirmation and cannot be reversed. History records the author and time of each change.
+
+Open and closed cases appear separately in pages of 25. Cases follow the surviving
+contact after a merge and return to the original contact on undo. History displays
+names according to current permissions. Successful changes record the operation,
+state and version in the contact audit without free text. Refused transitions
+leave a failed fact. Permanent plugin deletion removes cases and import receipts.
+
+The queue checks site and contact access, including name and activities, and
+requires access to the linked order if present. Changes require activity update
+permission. A stale form cannot overwrite another change. Disabling the plugin
+hides the queue and agenda entries and stops changes. No assistant tools are added.

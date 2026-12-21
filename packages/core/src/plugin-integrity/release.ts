@@ -13,6 +13,16 @@ export const OFFICIAL_RELEASE = [
     }
   },
   {
+    "id": "com.weft.after-sales",
+    "publisher": "weft",
+    "version": "0.1.0",
+    "folder": "after-sales",
+    "digest": "52949024258c7a5172f0b9ba7189ff13469e5a2f4b5d366f9d8170ad049173ec",
+    "files": {
+      "manifest.json": "4478e2a0cb6ab7f7d067ca0e0412ce30609804ae206e9403a94c849ca21edc59"
+    }
+  },
+  {
     "id": "com.weft.conversations",
     "publisher": "weft",
     "version": "0.1.0",

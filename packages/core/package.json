@@ -29,6 +29,7 @@
   },
   "dependencies": {
     "@weft/license-check": "workspace:*",
+    "@weft/plugin-after-sales": "workspace:*",
     "@weft/plugin-active-customers": "workspace:*",
     "@weft/plugin-conversations": "workspace:*",
     "@weft/plugin-manifest": "workspace:*",

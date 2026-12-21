@@ -8,7 +8,9 @@ import {
   createOrder,
   createQuote,
   listQuoteLineKinds,
+  type PaymentInput,
   PrintGlyphError,
+  postPayment,
   printQuote,
   QuoteDeniedError,
   QuoteInputError,
@@ -276,4 +278,36 @@ export async function createOrderAction(form: FormData): Promise<void> {
     redirect(failPath(form, `order_${refused(error)}`));
   }
   redirect(`/vendite/quotes/${quote}?code=ordered&order=${order}`);
+}
+
+export async function paymentAction(form: FormData) {
+  const h = await headers();
+  await refuseRestricted(h);
+  const actor = await requirePerson(h);
+  const pool = businessPool(),
+    company = instanceCompanyId();
+  const quote = uuid(text(form, "quote")),
+    revision = uuid(text(form, "revision")),
+    request = uuid(text(form, "request"));
+  const kind = text(form, "operation"),
+    account = text(form, "account") || null;
+  if (!pool || !company || !quote || !revision || !request) redirect(failPath(form, "invalid"));
+  let input: PaymentInput;
+  if (kind === "account") input = { kind, details: text(form, "details").trim() };
+  else if (kind === "archive" && account) input = { kind, account };
+  else if (kind === "plan") input = { kind, revision, count: Number(text(form, "count")) };
+  else if (kind === "receipt" || kind === "reversal")
+    input = { kind, revision, account, amount: parseEuros(text(form, "amount"))?.toString() ?? "" };
+  else redirect(failPath(form, "invalid"));
+  const order = uuid(text(form, "order"));
+  const path = `/vendite/quotes/${quote}?${order ? `order=${order}&` : ""}`;
+  try {
+    await postPayment(pool, company, actor, quote, request, {
+      ...input,
+      confirmed: text(form, "confirmed") === "on",
+    });
+  } catch {
+    redirect(path + "code=invalid#payments");
+  }
+  redirect(path + "payment=saved#payments");
 }

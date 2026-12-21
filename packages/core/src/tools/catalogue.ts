@@ -718,7 +718,7 @@ export const exclusions = [
   ),
   exclude(
     "Manage plugins and their bindings in Settings. Only signed, owner-enabled record bindings offer dynamic writes.",
-    "conversations.channel.saved conversations.message.received conversations.message.sent conversations.template.saved plugin.automation_changed plugin.bound plugin.connector_changed plugin.data.created plugin.disabled plugin.enabled plugin.installed plugin.integrity_mismatch plugin.number.assigned plugin.number.initialized plugin.purged plugin.read_disabled plugin.read_enabled plugin.write_enabled plugin.write_disabled plugin.record.reversed plugin.record.created plugin.record.reverted plugin.record.updated plugin.restored plugin.suspended plugin.uninstalled",
+    "conversations.channel.saved conversations.message.received conversations.message.sent conversations.template.saved plugin.after_sales.changed plugin.after_sales.created plugin.automation_changed plugin.bound plugin.connector_changed plugin.data.created plugin.disabled plugin.enabled plugin.installed plugin.integrity_mismatch plugin.number.assigned plugin.number.initialized plugin.purged plugin.read_disabled plugin.read_enabled plugin.write_enabled plugin.write_disabled plugin.record.reversed plugin.record.created plugin.record.reverted plugin.record.updated plugin.restored plugin.suspended plugin.uninstalled",
     "api/connectors saveConnector contacts/[id]/plugin-records installRegimeAction plugins/[pluginId]/actions saveTemplateAction sendReplyAction settings/plugins/private simulateInboundAction submitPluginAction tryVendite vendite/action",
   ),
   exclude(
@@ -753,9 +753,9 @@ export const exclusions = [
     "createPriceListAction createProductAction createVariantAction checkRegimeAction createDealStageAction renameDealStageAction moveDealStageAction",
   ),
   exclude(
-    "Enter discounts in Weft, including on new order lines. Use Weft for quote revisions, signed acceptance, printing, PDF downloads, print settings and line kind registration.",
-    "catalog.print_settings_changed quote.accepted quote.printed quote.revised quote_line_kind.registered",
-    "changePrintSettingsAction printQuoteAction reviseQuoteAction vendite/quotes/print vendite/quotes/[id]/accept",
+    "Enter discounts in Weft, including on new order lines. Use Weft for quote revisions, signed acceptance, printing, PDF downloads, print settings, bank accounts, payments and line kind registration.",
+    "bank_account.added bank_account.archived payment.recorded catalog.print_settings_changed quote.accepted quote.printed quote.revised quote_line_kind.registered",
+    "paymentAction changePrintSettingsAction printQuoteAction reviseQuoteAction vendite/quotes/print vendite/quotes/[id]/accept",
     ["quote.create.discounted", "quote.line_add.discounted", "order.revise.discounted"],
   ),
   exclude(

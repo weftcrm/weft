@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+
 import {
   ACTIVE_CUSTOMERS,
+  AFTER_SALES,
   CONVERSATIONS_ID,
   listConversationAlerts,
   listConversationTemplates,
@@ -17,6 +19,7 @@ import { businessPool } from "../../../lib/database";
 import { readPluginMenuView } from "../../../lib/plugins-menu";
 import { viewer } from "../../contacts/read";
 import { PluginViewBlocks } from "../action-form";
+import { Queue } from "../after-sales";
 import { ConversationsInbox, type ConversationsNotice } from "../conversations/inbox";
 
 export const dynamic = "force-dynamic";
@@ -39,6 +42,11 @@ export default async function PluginMenuPage({
   searchParams,
 }: {
   searchParams: Promise<{
+    failed?: string;
+    closed?: string;
+    q?: string;
+    pick?: string;
+    focus?: string;
     page?: string | string[];
     channel?: string | string[];
     thread?: string | string[];
@@ -59,7 +67,7 @@ export default async function PluginMenuPage({
   const company = instanceCompanyId();
   if ((active || conversations) && (!pool || !company)) notFound();
   const query = await searchParams;
-  const rawPage = active ? query.page : undefined;
+  const rawPage = active || pluginId === AFTER_SALES ? query.page : undefined;
   if (rawPage !== undefined && (typeof rawPage !== "string" || !/^[1-9]\d{0,6}$/.test(rawPage)))
     notFound();
   const page = Number(rawPage ?? 1);
@@ -129,7 +137,9 @@ export default async function PluginMenuPage({
       </header>
       <section className="card">
         <div className="slot__blocks">
-          {convData ? (
+          {pluginId === AFTER_SALES && view.publisher === "weft" ? (
+            <Queue messages={messages} locale={locale} page={page} query={query} />
+          ) : convData ? (
             <ConversationsInbox
               t={t}
               threads={convData.threads}

@@ -2,6 +2,13 @@
 
 export { ACTIVE_CUSTOMERS, readCallsToday } from "./active-customers.ts";
 export { type AgendaOption, configureAgenda, readAgendaOptions } from "./activities.ts";
+export {
+  AFTER_SALES,
+  afterSalesDay,
+  changeAfterSales,
+  importAfterSales,
+  readAfterSales,
+} from "./after-sales.ts";
 export { type RecordPolicy, recordPolicy, restrictedText } from "./authorize.ts";
 export {
   CONVERSATIONS_ID,
@@ -770,6 +777,7 @@ export {
   validateSourceKey,
   validateSourceTable,
 } from "./import/map.ts";
+export { importPayment } from "./import/payments.ts";
 export { importSalesRevision, type LineExtension, type SalesRevision } from "./import/sales.ts";
 export {
   assertImportTargetAllowed,
@@ -851,6 +859,14 @@ export {
   templateProblem,
 } from "./numbering.ts";
 export {
+  instalments,
+  type PaymentInput,
+  type PaymentView,
+  paymentBalance,
+  postPayment,
+  readPayments,
+} from "./payments.ts";
+export {
   formatDate as formatPrintDate,
   formatMoney as formatPrintMoney,
   loadPrintFonts,
@@ -870,6 +886,7 @@ export { acceptQuote, openSignedSheet, signedSheet } from "./quote-acceptance.ts
 export { QuoteSalesOffError, salesBarrierReady } from "./quote-gate.ts";
 export {
   changePrintSettings,
+  downloadPaymentCopy,
   downloadSalesCopy,
   listQuotePrints,
   openQuotePrintDownload,

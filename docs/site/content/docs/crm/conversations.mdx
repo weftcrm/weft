@@ -26,4 +26,4 @@ Reusable templates and quick replies are shared across channels and support sing
 
 ## Historical archive import
 
-Migration `0088_conversations` adds `weft.import_conversation` under the controlled S60 import session contract (`adapterKind: "conversations"`). Replaying an unchanged row skips idempotently, changed payloads return `conflict`, original authors and timestamps are preserved, uncertain/health text is marked restricted locally, and zero alerts or outbound effects are emitted. No MCP assistant tools are added.
+Migration `0090_conversations` adds `weft.import_conversation` under the controlled S60 import session contract (`adapterKind: "conversations"`). Replaying an unchanged row skips idempotently, changed payloads return `conflict`, original authors and timestamps are preserved, uncertain/health text is marked restricted locally, and zero alerts or outbound effects are emitted. No MCP assistant tools are added.

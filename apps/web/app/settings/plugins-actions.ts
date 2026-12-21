@@ -3,6 +3,7 @@
 
 import {
   ACTIVE_CUSTOMERS,
+  AFTER_SALES,
   bindSalesProvider,
   CONVERSATIONS_ID,
   changePlugin,
@@ -87,6 +88,8 @@ export async function submitPluginAction(form: FormData): Promise<void> {
           String(form.get("plugin")),
           String(form.get("capability")),
         );
+      } else if (action === "after-sales") {
+        answer = (await installOfficialPlugin(business, companyId, person, AFTER_SALES)).answer;
       } else if (action === "active-customers") {
         answer = (await installOfficialPlugin(business, companyId, person, ACTIVE_CUSTOMERS))
           .answer;

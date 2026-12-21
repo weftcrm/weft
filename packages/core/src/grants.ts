@@ -54,6 +54,10 @@ export const IMPORT_GRANTS: readonly string[] = [
   "function weft.status_with_deadline(p_call uuid, p_contact uuid, p_status uuid, p_due timestamp with time zone): EXECUTE",
   "function weft.status_deadlines(p_contact uuid): EXECUTE",
   "function weft.import_timeline(p_session uuid, p_token_hash bytea, p_batch_key text, p_source_table text, p_source_key text, p_version integer, p_row jsonb): EXECUTE",
+  "function weft.payment_view(item uuid): EXECUTE",
+  "function weft.claim_payment(p_call uuid, item uuid, request uuid, data jsonb): EXECUTE",
+  "function weft.post_payment(p_call uuid, item uuid, request uuid, data jsonb): EXECUTE",
+  "function weft.import_payment(p_session uuid, p_token_hash bytea, p_batch_key text, p_source_table text, p_source_key text, data jsonb): EXECUTE",
   "function weft.sales_history(p_id uuid, p_contact uuid, p_number text, p_after_number text, p_after_revision integer): EXECUTE",
   "function weft.import_sales_revision(p_session uuid, p_token_hash bytea, p_batch_key text, p_source_table text, p_source_key text, p_row jsonb): EXECUTE",
   "function weft.import_asset(p_session uuid, p_token_hash bytea, p_batch_key text, p_source_table text, p_source_key text, p_row jsonb, p_bytes bytea): EXECUTE",
@@ -162,6 +166,10 @@ const READ_MIGRATIONS = [
 ];
 
 const WEB_PLUGINS = [
+  "function weft.after_sales_queue(p_closed boolean, p_offset integer, p_search text, p_choice_offset integer, p_focus uuid): EXECUTE",
+  "function weft.after_sales_day(p_day date): EXECUTE",
+  "function weft.after_sales_change(p_input jsonb): EXECUTE",
+  "function weft.import_after_sales(p_session uuid, p_token_hash bytea, p_batch_key text, p_source_table text, p_source_key text, p_row jsonb): EXECUTE",
   "function weft.calls_today(p_offset integer): EXECUTE",
   "function weft.conversation_channel_upsert(p_call uuid, p_kind text, p_line_key text, p_label text): EXECUTE",
   "function weft.conversation_channels_list(): EXECUTE",

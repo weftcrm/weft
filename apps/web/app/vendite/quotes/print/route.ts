@@ -6,6 +6,7 @@
 
 import {
   attachmentHeaders,
+  downloadPaymentCopy,
   downloadSalesCopy,
   fileRoot,
   openQuotePrintDownload,
@@ -81,24 +82,33 @@ export async function POST(request: NextRequest): Promise<Response> {
   }
 
   try {
-    const opened = form.has("history")
-      ? await downloadSalesCopy(
+    const opened = form.has("payment")
+      ? await downloadPaymentCopy(
           pool,
           companyId,
           actor,
-          form.get("history") ?? "",
+          form.get("payment") ?? "",
+          form.get("account") ?? "",
           await requestLocale(),
         )
-      : form.get("signed") === "1"
-        ? await openSignedSheet(pool, companyId, actor, form.get("quote") ?? "")
-        : await openQuotePrintDownload(
+      : form.has("history")
+        ? await downloadSalesCopy(
             pool,
             companyId,
             actor,
-            form.get("quote") ?? "",
-            form.get("print") ?? "",
-            fileRoot(),
-          );
+            form.get("history") ?? "",
+            await requestLocale(),
+          )
+        : form.get("signed") === "1"
+          ? await openSignedSheet(pool, companyId, actor, form.get("quote") ?? "")
+          : await openQuotePrintDownload(
+              pool,
+              companyId,
+              actor,
+              form.get("quote") ?? "",
+              form.get("print") ?? "",
+              fileRoot(),
+            );
     if (opened === undefined) return missing();
     return new Response(opened.body, {
       status: 200,
