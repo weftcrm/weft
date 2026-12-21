@@ -1986,6 +1986,17 @@ const CORE = createActionRegistry([
   teamImport("site", ["name"]),
   teamImport("person", ["name", "email"]),
   INSTALLED,
+  {
+    id: "core.asset.import_limit_set",
+    version: 1,
+    target: "company",
+    allow: { system: [], grant: { resource: "company", operation: "update", fields: ["import"] } },
+    content: { keepDays: 365 },
+    undo: { kind: "none", reason: "An owner can set the previous limit explicitly." },
+    async run() {
+      throw new Error("Use setAssetImportLimit to change the limit");
+    },
+  },
   IMPORT_SESSION_OPENED,
   IMPORT_SESSION_CLOSED,
   IMPORT_SESSION_REVOKED,

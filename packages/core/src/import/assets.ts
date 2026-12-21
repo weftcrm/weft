@@ -17,6 +17,26 @@ export interface AssetImport {
   displayName: string;
   sha256: string;
   bytes: Uint8Array;
+  consent?: {
+    purpose: string;
+    state: string;
+    version: number;
+    proof: string;
+    proofVersion: number;
+  };
+}
+
+export async function setAssetImportLimit(
+  pool: pg.Pool,
+  company: string,
+  person: PersonActor,
+  bytes: number,
+): Promise<void> {
+  if (!Number.isInteger(bytes) || bytes < 1 || bytes > 1073741820)
+    throw new FileInputError("malformed");
+  await asViewer(pool, company, person, async (client) => {
+    await client.query("select weft.set_asset_import_limit($1)", [bytes]);
+  });
 }
 
 type Receipt =
@@ -41,6 +61,13 @@ export async function importAsset(
     displayName: cleanFileName(input.displayName),
     sha256: input.sha256,
     mediaType,
+    consent: input.consent && {
+      purpose: input.consent.purpose,
+      state: validateImportUuid(input.consent.state, "state"),
+      version: input.consent.version,
+      proof: validateImportUuid(input.consent.proof, "proof"),
+      proofVersion: input.consent.proofVersion,
+    },
   };
   return asViewer(pool, company, person, async (client) => {
     const result = await client.query<{ answer: Receipt }>(
@@ -58,5 +85,11 @@ export async function importAsset(
     const answer = result.rows[0]?.answer;
     if (!answer) throw new Error("Missing asset receipt");
     return answer;
+  }).catch((error: unknown) => {
+    if (!(error instanceof Error) || !("code" in error) || error.code !== "22023") throw error;
+    if (error.message === "file_too_big") throw new FileInputError("too_big");
+    if (["invalid asset consent", "invalid asset import"].includes(error.message))
+      throw new FileInputError("malformed");
+    throw error;
   });
 }

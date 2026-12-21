@@ -171,7 +171,7 @@ export function attachmentHeaders(
 /** Only historical originals may be opaque. Never trust a source MIME type. */
 export function originalMediaType(bytes: Uint8Array): FileMediaType | "application/octet-stream" {
   if (!bytes.byteLength) throw new FileInputError("empty");
-  if (bytes.byteLength > FILE_LIMITS.maxBytes) throw new FileInputError("too_big");
+  // The company limit applies at import time only. Existing originals stay readable.
   const type = mediaTypeOf(bytes);
   return type === "unknown" || type === "short" ? "application/octet-stream" : type;
 }

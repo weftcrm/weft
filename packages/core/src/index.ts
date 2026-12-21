@@ -52,7 +52,7 @@ export {
   setConversationChannelActive,
 } from "./conversations.ts";
 export { type AgendaImport, importAgenda } from "./import/agenda.ts";
-export { type AssetImport, importAsset } from "./import/assets.ts";
+export { type AssetImport, importAsset, setAssetImportLimit } from "./import/assets.ts";
 export { importStatusChange, type StatusImport } from "./import/contacts.ts";
 export {
   type ConversationImport,

@@ -26,7 +26,7 @@ Reusable templates and quick replies are shared across channels and support sing
 
 ## Sequences and wait rules
 
-Migration `0091_conversation_sequences` adds manual multi-step sequences, pause/resume enrollments, channel availability guards, and unanswered-message wait alerts:
+Migration `0092_conversation_sequences` adds manual multi-step sequences, pause/resume enrollments, channel availability guards, and unanswered-message wait alerts:
 
 - Owners maintain shared definitions and explicitly enable or disable lines. Use non-personal names for shared definitions. The picker returns metadata and step counts only. Each enrollment freezes its steps and line. Disabling a definition suspends dispatch until reactivation.
 - Reuse the same `intentId` when retrying enrollment. Start a new form for a new enrollment. The owner's Run button uses database time and handles the owner's deliveries. The worker processes all authorized assignees.
@@ -38,4 +38,4 @@ Migration `0091_conversation_sequences` adds manual multi-step sequences, pause/
 
 ## Historical archive import
 
-Migration `0090_conversations` adds `weft.import_conversation` under the controlled S60 import session contract (`adapterKind: "conversations"`), and `0091_conversation_sequences` adds `weft.import_conversation_sequence` (`adapterKind: "conversation_sequences"`). Replaying an unchanged row skips idempotently, changed payloads return `conflict`, original authors and timestamps are preserved, uncertain/health text is marked restricted locally, active rows arrive paused and require explicit resumption after a completed session, aborted sessions stay blocked, and uncertain steps cannot resume until reconciled, and zero alerts or outbound effects are emitted. No MCP assistant tools are added.
+Migration `0090_conversations` adds `weft.import_conversation` under the controlled S60 import session contract (`adapterKind: "conversations"`), and `0092_conversation_sequences` adds `weft.import_conversation_sequence` (`adapterKind: "conversation_sequences"`). Replaying an unchanged row skips idempotently, changed payloads return `conflict`, original authors and timestamps are preserved, uncertain/health text is marked restricted locally, active rows arrive paused and require explicit resumption after a completed session, aborted sessions stay blocked, and uncertain steps cannot resume until reconciled, and zero alerts or outbound effects are emitted. No MCP assistant tools are added.
