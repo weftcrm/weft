@@ -405,6 +405,12 @@ The S60 scenario in [`owner.browser.test.ts`](../apps/web/test/browser/owner.bro
 - [reads.db.test.ts](../packages/mcp/test/reads.db.test.ts) checks both delegated clients. A joint note appears in contact detail only, then disappears when the second contact is reassigned. The first contact stays visible. MCP exposes neither import nor review tools.
 - [notifications.test.tsx](../apps/web/test/notifications.test.tsx) checks that even the contact placeholder is absent. [owner.browser.test.ts](../apps/web/test/browser/owner.browser.test.ts) exercises restricted note search, previews, the cross-site warning and reload. It opens assignment notices and checks that the bell omits contact names and task titles.
 
+## S67, team import and custom roles
+
+- [Contact import tests](../packages/core/test/db/import.db.test.ts) race two pools on the same source key. The first pair returns `applied` and `skipped`. After a local edit both calls return `conflict`, with only one successful import fact and one successful conflict fact.
+- [Team import tests](../packages/core/test/db/import-credentials.db.test.ts) check custom grants in Settings and import, multi-site assignments, unchanged replay, deactivation and conflicts after local edits. They reject delegated role assignment and two-step policy changes and protect the last owner.
+- The [consent browser test](../apps/web/test/browser/owner.browser.test.ts) initializes an owner with a bcrypt hash, checks that setup returns 404, signs in and creates a role that can read contact names at a 390-pixel viewport width.
+
 ## S61, signed private plugin packages
 
 - [Package tests](../packages/core/test/plugin-private.test.ts) verify publisher identity, permissions, company approval, expiry, signatures and digests. They check external storage, tampering and recomputation from stored manifest text and digests. [Runner tests](../packages/core/test/plugin-private-runner.test.ts) run a verified private action on the target runner and reject mismatched digests before execution.

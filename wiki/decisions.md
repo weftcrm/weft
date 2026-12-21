@@ -969,11 +969,17 @@ On reload, [`plugins.ts`](../packages/core/src/plugins.ts) first checks `too_lar
 
 [POST /settings/plugins/private](../apps/web/app/settings/plugins/private/route.ts) checks plugin-management permission before reading the body. It checks `Content-Length` and counts streamed bytes so chunked uploads have the same size limit.
 
+## S67 applies the same custom role limits in Settings and team import
+
+[Migration 0074](../packages/core/migrations/0074_team_import.sql) lets an owner create custom roles. PostgreSQL checks each permission group against one ready grant from Site manager, Sales, Warehouse or Read only. The resource and operation must match and that grant must cover every requested field. Custom roles cannot grant role assignment or changes to two-step sign-in policy.
+
+[Team import](../packages/core/src/import/team.ts) requires the owner who opened the `team` session. Credentials use a separate session. The adapter preserves inactive accounts and site assignments. It checks the destination snapshot and the account email before replay so local changes produce a conflict. The [contact and team adapters](../packages/core/src/import/map.ts) hold a PostgreSQL advisory lock across receipt lookup and action execution to serialize retries across processes.
+
 ## S64 upgrades imported credentials at sign-in
 
 [Migration 0071](../packages/core/migrations/0071_import_credentials.sql) tracks import and upgrade state in `weft_auth.imported_credentials`. Password hashes stay out of audit and import tables. [Credential verification](../packages/core/src/import/credentials.ts) uses `bcryptjs` for pre-existing bcrypt hashes at costs `04`–`12` to bound verification work.
 
-On first valid sign-in, `weft_auth.upgrade_imported_password` locks the user and account rows `FOR UPDATE` and checks `credential_version` and `sha256(acct.password)` before writing native scrypt. This preserves a concurrent reset or completed upgrade. [Web sign-in](../apps/web/lib/auth.ts) sets `SIGN_IN_FAILURE_FLOOR_MS` to 300 ms to reduce timing differences on refusal.
+On first valid sign-in, `weft_auth.upgrade_imported_password` locks the user and account rows `FOR UPDATE` and checks `credential_version` and `sha256(acct.password)` before writing native scrypt. This preserves a concurrent reset or completed upgrade. [Web sign-in](../apps/web/lib/auth.ts) sets `SIGN_IN_FAILURE_FLOOR_MS` to 500 ms to reduce timing differences on refusal. A stale credential upgrade after a concurrent password reset does not count as an account failure.
 
 `weft.import_require_owner()` accepts only a `web` proof. Both contact import paths use `pg_advisory_xact_lock` on the source entry so separate connections cannot record duplicate successful conflict facts. `P0006` signals an existing conflict.
 
