@@ -7,7 +7,9 @@ alter table weft.private_assets alter column original set storage external,
   add constraint private_assets_original_check check (octet_length(original)>0);
 
 create table weft.asset_import_limits (
-  company_id uuid primary key references weft.companies(id),
+  id uuid primary key default gen_random_uuid(),
+  company_id uuid not null unique references weft.companies(id),
+  unique (company_id,id),
   max_bytes integer not null check (max_bytes between 1 and 1073741820)
 );
 alter table weft.asset_import_limits enable row level security;
@@ -24,7 +26,7 @@ begin
   if (p_bytes between 1 and 1073741820) is not true then
     raise exception 'invalid asset limit' using errcode='22023';
   end if;
-  insert into weft.asset_import_limits values(tenant,p_bytes)
+  insert into weft.asset_import_limits(company_id,max_bytes) values(tenant,p_bytes)
     on conflict(company_id) do update set max_bytes=excluded.max_bytes;
 end $$;
 revoke all on function weft.set_asset_import_limit(integer) from public;
