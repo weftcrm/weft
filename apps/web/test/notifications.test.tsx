@@ -188,6 +188,24 @@ describe("a row of the bell", () => {
     }
   });
 
+  it("links a credit limit notice to AI settings without a task action", () => {
+    for (const locale of ["en", "it"] as const) {
+      const t = translator(locale);
+      const html = renderToStaticMarkup(
+        <NotificationItem
+          entry={{ id: ID, createdAt: entry.createdAt, read: false, kind: "ai_limit" }}
+          t={t}
+          when={when}
+          markRead
+        />,
+      );
+      expect(html).toContain(t("ai.notice"));
+      expect(html).toContain('href="/settings/ai"');
+      expect(html).toContain(t("notifications.markRead"));
+      expect(html).not.toContain(t("notifications.open"));
+    }
+  });
+
   it("names the personal key on connection and confirmation notices", () => {
     for (const notice of [
       { kind: "assistant_connected", app: "Demo", origin: null },

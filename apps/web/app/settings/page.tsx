@@ -10,6 +10,7 @@
 // S15). The forms are in actions.ts; the page shows a refused form again with a
 // fixed reason, never with a value typed.
 import {
+  aiSettings,
   contactRelationCursor,
   LOCKOUT_BOUNDS,
   type LockedAccount,
@@ -26,7 +27,9 @@ import { type MessageKey, type Translate, translator } from "../../i18n/translat
 import { ENROLMENT_PATH, visitorOf } from "../../lib/access";
 import { PREFERENCES_ANCHOR } from "../../lib/appearance";
 import { isOwner, lockoutOverview } from "../../lib/auth";
+import { instanceCompanyId } from "../../lib/company";
 import { STATUSES_ANCHOR } from "../../lib/contact-statuses";
+import { businessPool } from "../../lib/database";
 import {
   CHANGE_PASSWORD_ERRORS,
   errorKey,
@@ -286,6 +289,11 @@ export default async function SettingsPage({
   if (assistants)
     personal.push({ href: "#settings-assistants", label: t("assist.mine"), icon: "message" });
   const company: SettingsLink[] = [];
+  const pool = businessPool(),
+    tenant = instanceCompanyId();
+  const warning =
+    overview && person && pool && tenant && (await aiSettings(pool, tenant, person)).warning;
+  if (overview) company.push({ href: "/settings/ai", label: t("ai.title"), icon: "sliders" });
   if (overview)
     company.push({ href: "/settings/automation", label: t("automation.title"), icon: "sliders" });
   if (overview && salesAcceptanceEnabled())
@@ -350,6 +358,11 @@ export default async function SettingsPage({
           />
         ) : null}
         <div className="settings__body">
+          {warning && (
+            <p role="alert" className="form__notice">
+              <a href="/settings/ai">{t("ai.warning")}</a>
+            </p>
+          )}
           <section className="room__section" aria-labelledby="settings-language">
             <h2 className="room__heading" id="settings-language">
               {t("settings.language.heading")}

@@ -34,9 +34,11 @@
 // so a full pool cannot lose it. A connection that failed after the adapter was
 // called writes nothing: the sweeper makes the row unknown. Unknown is not
 // claimed again.
+
 import { randomUUID } from "node:crypto";
 import type pg from "pg";
 import { refreshCalls } from "./active-customers.ts";
+import { checkAiBudget } from "./ai/budget.ts";
 import { runAutomation } from "./automation/engine.ts";
 import { holdConnection, withCompany } from "./context.ts";
 import { runConversationSequences } from "./conversations.ts";
@@ -356,6 +358,7 @@ export async function runOnce(
   // Old and read notifications (S24), a bounded batch in its own transaction.
   // A no-op until migration 0028 grants it.
   await sweepAssistants(pool, companyId);
+  await checkAiBudget(pool, companyId);
   await sweepNotifications(pool, companyId);
   await sweepPlugins(pool, companyId);
   if (!options.stopAfterClaim) {

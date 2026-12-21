@@ -5534,6 +5534,50 @@ test("runs simulated email and two messaging lines with text-free alerts in Conv
   }
 });
 
+test("shows AI spend and disables metered requests without a provider", async ({
+  browser,
+  baseURL,
+}) => {
+  const company = process.env.WEFT_COMPANY_ID,
+    url = process.env.WEFT_JOBS_DATABASE_URL;
+  if (!company || !url) throw new Error("Missing browser database");
+  const jobs = createPool(url, { role: JOBS_ROLE });
+  const context = await ownerContext(browser, baseURL, true);
+  try {
+    const page = await context.newPage();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/settings");
+    await page.getByRole("link", { name: "Crediti AI", exact: true }).press("Enter");
+    await expect(page.getByRole("heading", { name: /AI a consumo disattivata/ })).toBeVisible();
+    await page.getByLabel("Limite mensile di crediti").fill("12");
+    await page.getByLabel("Attiva AI a consumo").check();
+    await page.getByRole("button", { name: "Salva impostazioni AI" }).press("Enter");
+    await expect(page.getByRole("heading", { name: /AI a consumo attiva/ })).toBeVisible();
+    const id = randomUUID();
+    await withCompany(jobs, company, async (client) => {
+      await client.query("select weft.ai_reserve($1,8,'EU',false)", [id]);
+      await client.query("select weft.ai_settle($1,5)", [id]);
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.reload();
+    await expect(page.getByText(/Spesi 5 · Prenotati 0/)).toBeVisible();
+    await expectAccessible(page, "AI credits at phone width");
+    await page.getByLabel("Attiva AI a consumo").tap();
+    await page.getByRole("button", { name: "Salva impostazioni AI" }).tap();
+    await expect(page.getByRole("heading", { name: /AI a consumo disattivata/ })).toBeVisible();
+    await page.goto("/settings");
+    const language = page.getByRole("region", { name: "Lingua", exact: true });
+    await language.getByLabel("Lingua dell'interfaccia").selectOption("en");
+    await language.getByRole("button", { name: "Salva", exact: true }).click();
+    await expect(page.locator("html")).toHaveAttribute("lang", "en");
+    await page.goto("/settings/ai");
+    await expect(page.getByRole("heading", { name: /Metered AI off/ })).toBeVisible();
+    await expect(page.getByText(/Spent 5 · Reserved 0/)).toBeVisible();
+  } finally {
+    await Promise.all([context.close(), jobs.end()]);
+  }
+});
+
 test("lists, pauses and reassigns a contact rule across reload and back navigation", async ({
   browser,
   baseURL,
