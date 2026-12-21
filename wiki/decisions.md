@@ -1022,3 +1022,11 @@ The owner enables each write separately. Read approval grants no write access. S
 The [queue form](../apps/web/app/plugins/after-sales.tsx) sends the case history length as its version. The database rejects stale changes.
 
 **Reason:** Reassignment moves the appointment to the new assignee’s Agenda without copying an activity. A stale form cannot overwrite that change.
+
+## Conversation sequences start manually and serialize delivery (S94)
+
+**2026-12-21.** [Migration 0092_conversation_sequences](../packages/core/migrations/0092_conversation_sequences.sql) uses the team transaction lock to serialize dispatch with inbound replies, contact merges and permission changes. [Enrollment](../packages/core/src/conversations.ts) uses `intentId` to deduplicate retries and freezes the steps and channel line. Core runs the [simulated channel adapter](../plugins/conversations/src/channel.ts) inside the transaction so the receipt and step advance commit or roll back together.
+
+[Historical import](../packages/core/src/import/conversations.ts) pauses active enrollments. Only eligible manual enrollments can resume explicitly after the session completes. Activity links and temporal triggers remain historical.
+
+**Reason:** Dispatch must respect the latest reply and access checks. Retrying a request or editing a sequence must not duplicate or change a pending delivery.
