@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { randomUUID } from "node:crypto";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { aiBudget, aiSettings, checkAiBudget, configureAi } from "../../src/ai/budget.ts";
+import {
+  type PersonalExecutor,
+  personalAccount,
+  personalProviders,
+} from "../../src/ai/personal.ts";
 import {
   BUSINESS_ROLE,
   createOwner,
@@ -54,6 +59,52 @@ it("serializes AI reservations and accepts just one settlement even after shutdo
         hash,
       ),
     );
+    vi.stubEnv("WEFT_VAULT_KEY", "bc".repeat(32));
+    try {
+      const directories = new Map<string, string>();
+      const executor: PersonalExecutor = {
+        loginOrigin: "https://example.test",
+        async run(request, signal) {
+          const { operation, directory, generation, limits } = request;
+          expect(signal.aborted).toBe(false);
+          expect(limits.memoryMiB).toBeGreaterThan(0);
+          if (operation === "connect") directories.set(directory, randomUUID());
+          if (operation === "disconnect") directories.delete(directory);
+          if (operation === "probe") {
+            if (!generation || generation !== directories.get(directory))
+              throw new Error("expired");
+            return { answer: "OK", generation, token: "synthetic" };
+          }
+          return {
+            state: directories.has(directory) ? "connected" : "available",
+            generation: directories.get(directory),
+          };
+        },
+      };
+      for (const provider of personalProviders) {
+        const account = (
+          actor: PersonActor,
+          action: "status" | "connect" | "disconnect" | "probe",
+        ) =>
+          personalAccount({ business, companyId: company, actor }, provider, action, {
+            official: executor,
+            openaiPartner: executor,
+          });
+        expect(await account(owner, "connect")).toEqual({ state: "connected" });
+        expect(await account(user, "status")).toEqual({ state: "available" });
+        expect(await account(user, "probe")).toEqual({ state: "failed" });
+        expect(await account({ ...user, id: owner.id }, "probe")).toEqual({ state: "failed" });
+        expect(await account(user, "connect")).toEqual({ state: "connected" });
+        expect(directories.size).toBe(2);
+        expect(await account(owner, "disconnect")).toEqual({ state: "available" });
+        expect(await account(owner, "probe")).toEqual({ state: "failed" });
+        expect(await account(user, "probe")).toEqual({ state: "verified" });
+        directories.clear();
+        expect(await account(user, "probe")).toEqual({ state: "failed" });
+      }
+    } finally {
+      vi.unstubAllEnvs();
+    }
     const second = await actor(
       await createPerson(
         business,

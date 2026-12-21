@@ -658,6 +658,7 @@ export {
   taskChangeInput,
 } from "./activities.ts";
 export { aiSettings, configureAi } from "./ai/budget.ts";
+export { personalAccount, personalProviders } from "./ai/personal.ts";
 export {
   APPEARANCE_MODES,
   type Appearance,

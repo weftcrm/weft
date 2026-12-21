@@ -65,3 +65,46 @@ it("reserves before dispatch, never retries an uncertain call and settles the re
   expect(await routeAi({ ...request, payment: { ...request.payment, id: "second" } })).toBe("ok");
   expect(budget.settle).toHaveBeenCalledWith("second", 3);
 });
+
+it("runs official login commands in a private desktop profile with no inherited API keys", async () => {
+  const { mkdtemp, writeFile, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { desktopAccount } = await import("../src/ai/desktop.ts");
+  const profile = await mkdtemp(join(tmpdir(), "personal-"));
+  try {
+    vi.stubEnv("OPENAI_API_KEY", "synthetic");
+    for (const [provider, login, status, logout] of [
+      ["Claude", "auth login", "auth status", "auth logout"],
+      ["Gemini", "login", "login --status", "logout"],
+      ["OpenAI", "login", "login status", "logout"],
+    ] as const) {
+      const path = join(profile, provider);
+      await writeFile(
+        path,
+        `#!/usr/bin/env node
+const fs=require("node:fs");
+const action=process.argv.slice(2).join(" ");
+if(process.env.OPENAI_API_KEY || fs.realpathSync(process.env.HOME)!==process.cwd())process.exit(1);
+if(action===${JSON.stringify(login)})fs.writeFileSync("active","yes");
+else if(action===${JSON.stringify(status)})process.exit(fs.existsSync("active")?0:1);
+else if(action===${JSON.stringify(logout)})fs.unlinkSync("active");
+else if(action!=="--version")process.exit(1);
+`,
+        { mode: 0o700 },
+      );
+      const cli = desktopAccount(provider, path, profile);
+      expect(await cli.available()).toBe(true);
+      expect(await cli.connected()).toBe(false);
+      expect(await cli.connect()).toBe(true);
+      expect(await cli.disconnect()).toBe(true);
+      expect(await cli.connected()).toBe(false);
+    }
+    expect(await desktopAccount("Claude", join(profile, "missing"), profile).available()).toBe(
+      false,
+    );
+  } finally {
+    vi.unstubAllEnvs();
+    await rm(profile, { recursive: true, force: true });
+  }
+});

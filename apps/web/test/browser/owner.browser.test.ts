@@ -45,8 +45,8 @@
 //   what a failing matcher prints.
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { createHash, createHmac, generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { request as httpRequest } from "node:http";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer as createFixture, request as httpRequest } from "node:http";
 import { createServer } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -5665,6 +5665,74 @@ test("runs simulated email and two messaging lines with text-free alerts in Conv
   }
 });
 
+async function checkPersonalAi(browser: Browser) {
+  const key = randomUUID();
+  const root = await mkdtemp(join(tmpdir(), "personal-ai-"));
+  const fixture = createFixture(async (req, res) => {
+    if (req.headers.authorization !== "Bearer " + key) {
+      res.writeHead(403).end();
+      return;
+    }
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    const { directory, operation, generation, prompt } = JSON.parse(body);
+    if (!/^[a-f0-9]{64}$/.test(directory)) {
+      res.writeHead(400).end();
+      return;
+    }
+    const profile = join(root, directory);
+    const file = join(profile, "generation");
+    if (operation === "connect") {
+      await mkdir(profile, { recursive: true, mode: 0o700 });
+      await writeFile(file, randomUUID());
+    }
+    if (operation === "disconnect") await rm(profile, { recursive: true, force: true });
+    const current = await readFile(file, "utf8").catch(() => undefined);
+    res.setHeader("content-type", "application/json");
+    res.end(
+      JSON.stringify({
+        state: current ? "connected" : "available",
+        generation: current,
+        answer:
+          operation === "probe" && generation === current && prompt === "Reply with exactly OK."
+            ? "OK"
+            : null,
+      }),
+    );
+  });
+  await new Promise<void>((resolve) => fixture.listen(0, "127.0.0.1", resolve));
+  const address = fixture.address();
+  if (!address || typeof address === "string") throw new Error("Missing fixture");
+  const origin = "http://127.0.0.1:3197";
+  let app: ChildProcess | undefined;
+  const context = await ownerContext(browser, origin, true);
+  try {
+    app = await startApp(3197, {
+      WEFT_BASE_URL: origin,
+      WEFT_AI_EXECUTOR_URL: "http://127.0.0.1:" + address.port,
+      WEFT_AI_EXECUTOR_KEY: key,
+    });
+    const page = await context.newPage();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/settings");
+    await page.getByRole("link", { name: "Abbonamenti AI personali" }).press("Enter");
+    const card = page.getByRole("region", { name: "Claude", exact: true });
+    await card.getByRole("button", { name: "Collega", exact: true }).press("Enter");
+    await card.getByRole("button", { name: "Prova connessione" }).click();
+    await expect(page.getByText("Il fornitore ha risposto correttamente.")).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expectAccessible(page, "Personal AI on phone");
+    await card.getByRole("button", { name: "Scollega" }).tap();
+    await expect(card.getByRole("button", { name: "Collega", exact: true })).toBeVisible();
+    expect(await readdir(root)).toEqual([]);
+  } finally {
+    await context.close();
+    await stopApp(app);
+    fixture.close();
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
 test("shows AI spend and disables metered requests without a provider", async ({
   browser,
   baseURL,
@@ -5677,6 +5745,7 @@ test("shows AI spend and disables metered requests without a provider", async ({
   try {
     const page = await context.newPage();
     await page.setViewportSize({ width: 1440, height: 900 });
+    await checkPersonalAi(browser);
     await page.goto("/settings");
     await page.getByRole("link", { name: "Crediti AI", exact: true }).press("Enter");
     await expect(page.getByRole("heading", { name: /AI a consumo disattivata/ })).toBeVisible();
@@ -5704,6 +5773,9 @@ test("shows AI spend and disables metered requests without a provider", async ({
     await page.goto("/settings/ai");
     await expect(page.getByRole("heading", { name: /Metered AI off/ })).toBeVisible();
     await expect(page.getByText(/Spent 5 · Reserved 0/)).toBeVisible();
+    await page.goto("/settings/ai/personal");
+    await expect(page.getByText("Unavailable on this installation.")).toHaveCount(3);
+    await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0);
   } finally {
     await Promise.all([context.close(), jobs.end()]);
   }
