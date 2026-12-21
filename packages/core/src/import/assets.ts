@@ -86,13 +86,10 @@ export async function importAsset(
     if (!answer) throw new Error("Missing asset receipt");
     return answer;
   }).catch((error: unknown) => {
-    if (error instanceof Error && error.message === "file_too_big")
-      throw new FileInputError("too_big");
-    if (
-      error instanceof Error &&
-      ["invalid asset consent", "invalid asset import"].includes(error.message)
-    )
+    if (!(error instanceof Error) || !("code" in error) || error.code !== "22023") throw error;
+    if (error.message === "file_too_big") throw new FileInputError("too_big");
+    if (["invalid asset consent", "invalid asset import"].includes(error.message))
       throw new FileInputError("malformed");
-    throw new FileInputError("unavailable");
+    throw error;
   });
 }

@@ -17,17 +17,31 @@ alter table weft.asset_import_limits force row level security;
 create policy asset_limit_tenant on weft.asset_import_limits
   using (company_id=weft.current_company_id());
 
+insert into weft_meta.actions(action_id,action_version,target_kind,allow_system,keep_days,
+  grant_resource,grant_operation,grant_fields,changes_team) values
+  ('core.asset.import_limit_set',1,'company','{}',365,'company','update','{import}',false);
+
 create function weft.set_asset_import_limit(p_bytes integer) returns void
 language plpgsql volatile security definer set search_path='' as $$
-declare tenant uuid := weft.require_company();
+declare
+  tenant uuid := weft.require_company();
+  viewer uuid := weft.import_require_owner();
+  fact uuid := gen_random_uuid();
+  previous integer;
 begin
-  perform weft.import_require_owner();
   perform weft.lock_team(tenant);
   if (p_bytes between 1 and 1073741820) is not true then
     raise exception 'invalid asset limit' using errcode='22023';
   end if;
+  previous := coalesce((select max_bytes from weft.asset_import_limits where company_id=tenant),67108864);
+  if previous=p_bytes then return; end if;
+  perform weft.open_action_attempt(fact,'user',viewer::text,'web','core.asset.import_limit_set',1,
+    'company',tenant,'asset_import',30);
   insert into weft.asset_import_limits(company_id,max_bytes) values(tenant,p_bytes)
     on conflict(company_id) do update set max_bytes=excluded.max_bytes;
+  perform weft.write_action_fact(fact,'succeeded','user',viewer::text,'web','core.asset.import_limit_set',1,
+    'company',tenant,jsonb_build_object('previousBytes',previous,'maxBytes',p_bytes));
+  perform weft.close_attempt_row(fact);
 end $$;
 revoke all on function weft.set_asset_import_limit(integer) from public;
 grant execute on function weft.set_asset_import_limit(integer) to weft_business;
@@ -47,22 +61,22 @@ declare
   subject uuid;
   item uuid := gen_random_uuid();
   digest bytea := sha256(convert_to(p_row::text,'UTF8'));
+  fingerprint_bytes bytea;
   receipt uuid;
 begin
   perform weft.require_web_credential();
+  fingerprint_bytes := sha256(p_bytes);
+  if (octet_length(p_bytes)>0) is not true
+     or encode(fingerprint_bytes,'hex') is distinct from p_row->>'sha256' then
+    raise exception 'invalid asset import' using errcode='22023';
+  end if;
   perform weft.lock_team(tenant);
   sess := weft.import_require_open_session(p_session,p_token_hash,'private_assets',p_batch_key);
-  if octet_length(p_bytes)>coalesce((select max_bytes from weft.asset_import_limits
-    where company_id=tenant),67108864) then
-    raise exception 'file_too_big' using errcode='22023';
-  end if;
   author := (p_row->>'authorId')::uuid;
   instant := (p_row->>'createdAt')::timestamptz;
   if p_batch_key is distinct from sess.batch_key or sess.adapter_version <> 1
      or instant is null or not isfinite(instant) or author is null
-     or weft.import_person_in_company(tenant,author,null) is not true
-     or (octet_length(p_bytes) >0) is not true
-     or encode(sha256(p_bytes),'hex') is distinct from p_row->>'sha256' then
+     or weft.import_person_in_company(tenant,author,null) is not true then
     raise exception 'invalid asset import' using errcode='22023';
   end if;
   select * into prior from weft.import_records r where r.company_id=tenant
@@ -72,6 +86,10 @@ begin
       return jsonb_build_object('outcome','skipped','targetId',prior.target_id,'receiptId',prior.id);
     end if;
     return jsonb_build_object('outcome','conflict');
+  end if;
+  if octet_length(p_bytes)>coalesce((select max_bytes from weft.asset_import_limits
+    where company_id=tenant),67108864) then
+    raise exception 'file_too_big' using errcode='22023';
   end if;
   perform weft.disk_admits('upload');
   perform weft.bind_subjects('asset',item,null,jsonb_build_object(
@@ -102,7 +120,7 @@ begin
     if links='{}' then raise exception 'invalid asset consent' using errcode='22023'; end if;
   end if;
   insert into weft.private_assets(company_id,id,purpose,media_type,display_name,original,fingerprint,consent_purpose,bindings)
-    values(tenant,item,p_row->>'purpose',p_row->>'mediaType',p_row->>'displayName',p_bytes,sha256(p_bytes),
+    values(tenant,item,p_row->>'purpose',p_row->>'mediaType',p_row->>'displayName',p_bytes,fingerprint_bytes,
       evidence->>'purpose',links);
   insert into weft.import_records(company_id,session_id,source,source_table,source_key,
     transform_version,fingerprint,target_kind,target_id,outcome,batch_key,original_author,original_created_at)

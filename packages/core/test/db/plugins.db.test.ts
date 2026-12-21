@@ -3411,12 +3411,30 @@ it("imports immutable private assets and checks both sites, assignment, purpose 
     }),
   ).rejects.toThrow("file_too_big");
   await setAssetImportLimit(business, company, owner, bytes.length - 1);
+  await setAssetImportLimit(business, company, owner, bytes.length - 1);
+  expect(await apply(input)).toEqual({ ...result, outcome: "skipped" });
+  expect(
+    (
+      await admin.query(
+        `select f.actor_name,c.body from weft.audit_facts f
+    join weft.audit_content c on c.company_id=f.company_id and c.fact_id=f.id
+    where f.company_id=$1 and f.target_id=$1 and f.action_id='core.asset.import_limit_set'
+      and f.outcome='succeeded'`,
+        [company],
+      )
+    ).rows,
+  ).toEqual([
+    { actor_name: owner.id, body: { previousBytes: 67_108_864, maxBytes: bytes.length - 1 } },
+  ]);
   await expect(apply({ ...input, sourceKey: "blocked" })).rejects.toThrow("file_too_big");
   await setAssetImportLimit(business, company, owner, bytes.length);
   const blocked = await apply({ ...input, sourceKey: "blocked", purpose: "consent" });
   if (blocked.outcome !== "applied") throw new Error("Missing private asset");
   await closeImportSession(business, company, owner, session, "completed");
-  await expect(apply(input)).rejects.toThrow();
+  await expect(apply(input)).rejects.toMatchObject({
+    code: "42501",
+    message: "import_session_closed",
+  });
   expect(await issueAssetLink(business, company, sales, blocked.targetId)).toBeUndefined();
   const pluginId = "com.example.evidence";
   const proof = "shared.proof",
@@ -3566,6 +3584,14 @@ it("imports immutable private assets and checks both sites, assignment, purpose 
     { proof: randomUUID() },
   ])
     await expect(atomic("atomic", { ...consent, ...invalid })).rejects.toThrow("file_malformed");
+  await expect(
+    importAsset(business, company, owner, secondSession, {
+      ...input,
+      sourceKey: "atomic",
+      purpose: "operational",
+      consent,
+    }),
+  ).rejects.toThrow("file_malformed");
   const pair = await Promise.all([atomic("atomic"), atomic("atomic")]);
   expect(pair.map((x) => x.outcome).sort()).toEqual(["applied", "skipped"]);
   const applied = pair.find((x) => x.outcome === "applied");
@@ -3640,6 +3666,18 @@ it("imports immutable private assets and checks both sites, assignment, purpose 
           expectedVersion,
         }),
       ).toMatchObject({ status: "saved", version: expectedVersion + 1 });
+      if (resource === state && op === "link") {
+        // The state covers both subjects, but the proof no longer covers extra.
+        await expect(
+          importAsset(business, company, owner, secondSession, {
+            ...input,
+            sourceKey: "partial",
+            subjects: [target.targetId, extra],
+            purpose: "consent",
+            consent: { ...consent, proofVersion, version: stateVersion },
+          }),
+        ).rejects.toThrow("file_malformed");
+      }
       expect(await open(token)).toBeUndefined();
       expect(await issue()).toBeUndefined();
       for (const subject of subjects)
@@ -3656,6 +3694,11 @@ it("imports immutable private assets and checks both sites, assignment, purpose 
   const prior = (await issue())?.split("#")[1];
   if (!prior) throw new Error("Missing link");
   await mergeContacts(business, company, owner, survivor, target.targetId);
+  const currentEvidence = { ...consent, proofVersion, version: stateVersion };
+  await expect(atomic("merged", currentEvidence)).rejects.toMatchObject({
+    code: "42501",
+    message: "subject denied",
+  });
   expect(await open(prior)).toBeUndefined();
   expect(await issue()).toBeUndefined();
   await unmergeContacts(business, company, owner, survivor, target.targetId);
@@ -3675,7 +3718,6 @@ it("imports immutable private assets and checks both sites, assignment, purpose 
       fields: { value: { ...value, withdrawn } },
       expectedVersion,
     });
-  expect(await update(true, stateVersion)).toMatchObject({ status: "saved" });
   const counts = async () =>
     (
       await admin.query(
@@ -3686,8 +3728,24 @@ it("imports immutable private assets and checks both sites, assignment, purpose 
         [company, secondSession.sessionId],
       )
     ).rows[0];
+  const beforeRace = await counts();
+  expect(beforeRace.receipts).toBe("1");
+  const [attempt, withdrawal] = await Promise.allSettled([
+    atomic("race", currentEvidence),
+    update(true, stateVersion),
+  ]);
+  expect(withdrawal).toMatchObject({ status: "fulfilled", value: { status: "saved" } });
   const committed = await counts();
-  expect(committed.receipts).toBe("1");
+  if (attempt.status === "fulfilled") {
+    if (attempt.value.outcome !== "applied") throw new Error("Missing racing import");
+    expect(await issueAssetLink(business, company, sales, attempt.value.targetId)).toBeUndefined();
+    expect(committed.receipts).toBe("2");
+    expect(Number(committed.assets)).toBe(Number(beforeRace.assets) + 1);
+    expect(Number(committed.subjects)).toBe(Number(beforeRace.subjects) + subjects.length);
+  } else {
+    expect(attempt.reason).toMatchObject({ problem: "malformed" });
+    expect(committed).toEqual(beforeRace);
+  }
   await expect(
     atomic("revoked", { ...consent, proofVersion, version: stateVersion + 1 }),
   ).rejects.toThrow("file_malformed");
