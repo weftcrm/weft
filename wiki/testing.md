@@ -412,6 +412,13 @@ The S60 scenario in [`owner.browser.test.ts`](../apps/web/test/browser/owner.bro
 - [Sealed browser tests](../apps/web/test/browser/owner.browser.test.ts) check Italian and English labels. At 390 px they tap Connect offline, check the failure message, reconnect with Enter, verify the token is absent from the HTML, rotate it and disconnect.
 - The [browser release fixture](../apps/web/test/browser/release-root.ts) includes `packages/core/migrations/0078_connectors.sql`, `packages/core/migrations/0079_plugin_reads.sql`, `packages/core/src/connectors/vault.ts` and `packages/core/src/connectors/dispatch.ts` in the runner fingerprint inputs.
 
+## S78, signed webhooks and uncertain deliveries
+
+- [Route tests](../apps/web/test/connector-route.test.ts) check refusal before body reads and a redacted failure log. [Connector tests](../packages/core/test/connectors.test.ts) check exact signed bytes, changed actions and event IDs, stale timestamps, body limits and the edge read timeout.
+- [Database tests](../packages/core/test/db/plugins.db.test.ts) check deduplication across rotation, a single transport attempt after a lost response and owner verification. [Migration tests](../packages/core/test/db/migrations.db.test.ts) include `0083_inbox`. [Grant tests](../packages/core/test/db/relations.db.test.ts) cover inbound and effect functions, [security tests](../packages/core/test/db/security.db.test.ts) cover row-level security on the three new tables and [web acceptance tests](../apps/web/test/db/acceptance.db.test.tsx) list `/api/connectors` among the route handlers.
+- [Sealed browser tests](../apps/web/test/browser/owner.browser.test.ts) check one-time secret display, empty acceptance and duplicate responses, early edge refusal, disconnection and closing an uncertain delivery.
+- The [browser release root](../apps/web/test/browser/release-root.ts), [runner gate](../packages/core/src/plugin-runner/gate.ts), [barrier tests](../packages/core/test/plugin-barrier.test.ts) and [private runner tests](../packages/core/test/plugin-private-runner.test.ts) include `0083_inbox.sql`, `packages/core/src/connectors/inbound.ts` and `packages/core/src/connectors/effects.ts` in the runner fingerprint inputs.
+
 ## S74, historical sales revisions
 
 - [Print tests](../packages/core/test/sales-history.test.ts) check frozen side details and historical rounding differences. They reject invalid rates, VAT settings and inconsistent totals.
