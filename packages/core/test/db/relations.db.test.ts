@@ -419,6 +419,8 @@ it("keeps the S16 SQL contract and undoes a populated merge after upgrading from
       "function weft.plugin_integrity_failures(): EXECUTE",
       "function weft.plugin_integrity_refuse(p_id text, p_publisher text, p_bad_package boolean): EXECUTE",
       "function weft.plugin_private_for(p_plugin_id text): EXECUTE",
+      "function weft.plugin_previous(p_id text): EXECUTE",
+      "function weft.plugin_upgrade(p_id text, p_expected text, p_package jsonb): EXECUTE",
       "function weft.plugin_private_install(p_card text, p_enable boolean, p_manifest_text text, p_digests jsonb, p_publisher_key text, p_package_digest text, p_code_digest text, p_review_mode text, p_approval jsonb, p_consent_digest text): EXECUTE",
       "function weft.plugin_private_refuse(p_id text, p_publisher text, p_bad_package boolean): EXECUTE",
       "function weft.plugin_record_list(p_token bytea, p_plugin text, p_target uuid, p_resource text, p_fields text[], p_limit integer, p_after text): EXECUTE",

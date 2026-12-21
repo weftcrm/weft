@@ -32,6 +32,7 @@ import {
   verifyStoredManifestBinding,
   verifyStoredPrivateApproval,
 } from "./plugin-integrity/private.ts";
+import { additiveUpgrade, supportsEngine } from "./plugin-integrity/upgrade.ts";
 import {
   ArtefactMismatch,
   verifyStoredArtefact,
@@ -47,6 +48,9 @@ export type PluginChange = "enable" | "disable" | "uninstall";
 const UI_SLOTS: readonly string[] = VIEW_SLOTS;
 
 export const PLUGIN_ANSWERS = [
+  "upgraded",
+  "migration_invalid",
+  "engine_mismatch",
   "installed",
   "enabled",
   "disabled",
@@ -55,6 +59,7 @@ export const PLUGIN_ANSWERS = [
   "unchanged",
   "publisher_mismatch",
   "install_conflict",
+  "version_not_newer",
   "invalid_transition",
   "invalid",
   "missing",
@@ -82,6 +87,8 @@ export type PluginInstallResult =
   | { readonly answer: "manifest"; readonly refusal: Extract<CheckResult, { ok: false }> };
 
 export interface PrivatePluginInstallationInfo {
+  readonly previousVersion?: string;
+  readonly comparisonManifest?: PluginManifest;
   readonly publisher_key: string;
   readonly package_digest: string;
   readonly code_digest: string | null;
@@ -190,6 +197,7 @@ function hasPreviousOfficialCard(stored: PluginManifest | null, current: PluginM
 const STORED = new Set(["installed", "enabled", "restored", "unchanged"]);
 
 async function installCard(client: pg.PoolClient, manifest: PluginManifest) {
+  if (!supportsEngine(manifest.engines.weft)) return answer("engine_mismatch");
   if (taxPackDeclaresCode(manifest)) return answer("content_refused");
   const official = officialPlugin(manifest.id, manifest.publisher);
   let document: unknown;
@@ -318,6 +326,18 @@ export async function installPrivatePlugin(
       const candidate = await integrityCandidate(client, verified.manifest.id);
       if (!candidate?.allowed) return answer("denied");
 
+      if (!supportsEngine(verified.manifest.engines.weft)) return answer("engine_mismatch");
+      const current = (
+        await client.query<StoredPrivatePackageRow>("select * from weft.plugin_private_for($1)", [
+          verified.manifest.id,
+        ])
+      ).rows[0];
+      const upgrading =
+        current &&
+        current.state !== "uninstalled_retained" &&
+        current.version !== verified.manifest.version;
+      if (current && !additiveUpgrade(current.verified_manifest, verified.manifest))
+        return answer("migration_invalid");
       let enable = true;
       if (verified.codeBytes !== undefined && verified.codeDigest !== null) {
         if (!store) return answer(integrityUnavailable("private_artefact_store").answer);
@@ -337,6 +357,28 @@ export async function installPrivatePlugin(
         enable = (await targetBarrierStatus(checkoutRoot)) === "barrier_ready";
       }
 
+      if (upgrading) {
+        if (!enable && current.state === "enabled") return answer("denied");
+        return client.query<{ answer: PluginAnswer }>(
+          "select weft.plugin_upgrade($1,$2,$3::jsonb) as answer",
+          [
+            verified.manifest.id,
+            current.package_digest,
+            JSON.stringify({
+              version: verified.manifest.version,
+              manifest: verified.manifest,
+              manifest_text: verified.manifestText,
+              digests: verified.digests,
+              publisher_key: verified.publisherKey,
+              package_digest: verified.packageDigest,
+              code_digest: verified.codeDigest,
+              review_mode: verified.approval.approval.reviewMode,
+              approval: verified.approval,
+              consent_digest: verified.consentDigest,
+            }),
+          ],
+        );
+      }
       return client.query<{ answer: PluginAnswer }>(
         "select weft.plugin_private_install($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9::jsonb, $10) as answer",
         [
@@ -351,6 +393,75 @@ export async function installPrivatePlugin(
           JSON.stringify(verified.approval),
           verified.consentDigest,
         ],
+      );
+    }),
+  );
+}
+
+export async function restorePlugin(
+  business: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  id: string,
+  expected: string,
+  options: PrivatePluginOptions = {},
+) {
+  if (!isPluginId(id)) return { answer: "invalid" } as const;
+  return transition(() =>
+    asViewer(business, companyId, actor, async (client) => {
+      const row = (
+        await client.query<{
+          pkg: (StoredPrivatePackageRow & { manifest: PluginManifest }) | null;
+        }>("select weft.plugin_previous($1) as pkg", [id])
+      ).rows[0]?.pkg;
+      if (
+        !row ||
+        row.plugin_id !== id ||
+        !verifyStoredManifestBinding({
+          storedManifest: row.manifest,
+          verifiedManifest: row.manifest,
+          manifestText: row.manifest_text,
+          digests: row.digests,
+          packageDigest: row.package_digest,
+          codeDigest: row.code_digest,
+        })
+      )
+        return answer("invalid_transition");
+      if (!supportsEngine(row.manifest.engines.weft)) return answer("engine_mismatch");
+      const trust =
+        options.trust === undefined ? await configuredPrivateTrustConfig() : options.trust;
+      if (
+        !trust ||
+        !verifyStoredPrivateApproval(
+          row.approval,
+          {
+            companyId,
+            pluginId: id,
+            publisher: row.manifest.publisher,
+            version: row.manifest.version,
+            publisherKey: row.publisher_key,
+            packageDigest: row.package_digest,
+            codeDigest: row.code_digest,
+          },
+          trust,
+          { mode: "runtime", now: options.now },
+        ).ok
+      )
+        return answer("private_approval_invalid");
+      if (row.code_digest !== null) {
+        const root = options.checkoutRoot ?? repositoryRoot();
+        const store = options.store ?? process.env.WEFT_PLUGIN_ARTEFACT_STORE;
+        if (!store || (await targetBarrierStatus(root)) !== "barrier_ready")
+          return answer("denied");
+        try {
+          await verifyStoredArtefact(store, row.code_digest, root);
+        } catch {
+          return answer("integrity_mismatch");
+        }
+      }
+      return client.query<{ answer: PluginAnswer }>(
+        "select weft.plugin_upgrade($1,$2,null) as answer",
+        [id, expected],
       );
     }),
   );
@@ -632,17 +743,22 @@ export async function listPlugins(
   business: pg.Pool,
   companyId: string,
   actor: PersonActor,
-  { checkManifests = false }: { checkManifests?: boolean } = {},
+  {
+    checkManifests = false,
+    comparePermissions = false,
+  }: { checkManifests?: boolean; comparePermissions?: boolean } = {},
 ): Promise<readonly PluginInstallation[] | null> {
   try {
     return await asViewer(business, companyId, actor, async (client) => {
-      const privateRows = await client.query<StoredPrivatePackageRow>(
-        "select * from weft.plugin_private_for(null)",
+      const privateRows = await client.query<StoredPrivatePackageRow & { previous: string | null }>(
+        "select *, weft.plugin_previous(plugin_id)->>'version' as previous from weft.plugin_private_for(null)",
       );
       const privateById = new Map<string, PrivatePluginInstallationInfo>(
         privateRows.rows.map((row) => [
           row.plugin_id,
           {
+            ...(comparePermissions ? { comparisonManifest: row.verified_manifest } : {}),
+            ...(row.previous ? { previousVersion: row.previous } : {}),
             publisher_key: row.publisher_key,
             package_digest: row.package_digest,
             code_digest: row.code_digest,

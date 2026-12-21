@@ -433,6 +433,7 @@ export {
   verifyStoredPrivateApproval,
 } from "./plugin-integrity/private.ts";
 export { sweepOfficialPluginStages } from "./plugin-integrity/stages.ts";
+export { runHostedPlugin } from "./plugin-runner/index.ts";
 export {
   changePlugin,
   installOfficialPlugin,
@@ -455,6 +456,7 @@ export {
   pluginNeedsReleaseRestore,
   pluginSlot,
   pluginSlotCards,
+  restorePlugin,
   sweepPlugins,
 } from "./plugins.ts";
 export {

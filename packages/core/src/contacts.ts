@@ -771,6 +771,7 @@ export async function createContact(
   companyId: string,
   actor: PersonActor,
   contact: NewContact,
+  onCreated?: (fact: string) => void,
 ): Promise<string> {
   const input = contactInput(contact);
   let problem: ContactProblem | null;
@@ -795,7 +796,7 @@ export async function createContact(
   const seed = randomUUID();
   const id = contactIdFromSeed(seed);
   const creation: ContactCreation = { ...input, seed };
-  await performAction(pool, {
+  const fact = await performAction<string>(pool, {
     companyId,
     actor,
     via: "web",
@@ -803,6 +804,7 @@ export async function createContact(
     target: { kind: "contact", id },
     input: creation,
   });
+  onCreated?.(fact);
   return id;
 }
 

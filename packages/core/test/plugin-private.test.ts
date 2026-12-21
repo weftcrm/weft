@@ -261,6 +261,30 @@ it("refuses tampered artefacts, untrusted publishers, bad signatures and expired
     ).ok,
   ).toBe(true);
 
+  const revoked = parsePrivateTrustConfig(
+    encodePrivateTrustConfig({
+      reviewerActive: reviewerKeyPair.publicKey,
+      reviewerRevoked: [retiredReviewerKeyPair.publicKey],
+      publishers: { bottega: [publisherKeyPair.publicKey] },
+    }),
+  );
+  expect(
+    verifyStoredPrivateApproval(
+      retiredPkg.approval,
+      {
+        companyId: COMPANY_A,
+        pluginId: "com.example.bottega.shelf",
+        publisher: "bottega",
+        version: "1.0.0",
+        publisherKey: retiredPkg.publisherSignature.key,
+        packageDigest: retiredPkg.packageDigest,
+        codeDigest: null,
+      },
+      revoked,
+      { mode: "runtime", now },
+    ).ok,
+  ).toBe(false);
+
   // Missing trust configuration fails closed.
   expect(verifyPrivatePluginPackage(JSON.stringify(pkg), COMPANY_A, null, { now })).toEqual({
     ok: false,

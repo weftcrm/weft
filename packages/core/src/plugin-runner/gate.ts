@@ -60,6 +60,8 @@ export async function runnerFingerprint(root: string): Promise<string> {
           if (present) await add(migration);
         }
       }
+      if (path === "packages/core/src/plugin-integrity/upgrade.ts")
+        await add("packages/core/migrations/0076_plugin_upgrade.sql");
       if (path === "packages/core/src/plugin-integrity/private.ts")
         await add("packages/core/migrations/0073_private_plugin_packages.sql");
       if (path === "packages/core/src/plugin-runner/assistant-read.ts")

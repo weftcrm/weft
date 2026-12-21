@@ -83,6 +83,7 @@ export function PluginsSection({
   const done = [
     "bound",
     "installed",
+    "upgraded",
     "enabled",
     "disabled",
     "restored",
@@ -157,6 +158,27 @@ export function PluginsSection({
                     })}
                   </p>
                 ) : null}
+                {plugin.privatePackage?.previousVersion &&
+                plugin.state !== "uninstalled_retained" ? (
+                  <form action={submitPluginAction}>
+                    <input type="hidden" name="plugin" value={plugin.plugin_id} />
+                    <input
+                      type="hidden"
+                      name="digest"
+                      value={plugin.privatePackage.package_digest}
+                    />
+                    <button
+                      type="submit"
+                      className="button"
+                      name="operation"
+                      value="restoreVersion"
+                    >
+                      {t("settings.plugins.private.rollback", {
+                        version: plugin.privatePackage.previousVersion,
+                      })}
+                    </button>
+                  </form>
+                ) : null}
                 <p>{t(`settings.plugins.state.${plugin.state}`)}</p>
                 {plugin.manifestIssue ? (
                   <FormError
@@ -189,7 +211,13 @@ export function PluginsSection({
                   <FormError text={t("settings.plugins.answer.release_mismatch")} />
                 ) : null}
                 {feedback !== "integrity_mismatch" && failures.includes(plugin.plugin_id) ? (
-                  <FormError text={t("settings.plugins.answer.integrity_mismatch")} />
+                  <FormError
+                    text={t(
+                      plugin.privatePackage
+                        ? "settings.plugins.private.quarantine"
+                        : "settings.plugins.answer.integrity_mismatch",
+                    )}
+                  />
                 ) : null}
                 {plugin.state === "uninstalled_retained" && plugin.retain_until !== null ? (
                   <p>

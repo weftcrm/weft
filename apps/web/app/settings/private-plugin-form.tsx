@@ -1,18 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 "use client";
 
-import type { PrivatePackagePreview } from "@weft/core";
+import type { PrivatePackagePreview as Preview } from "@weft/core";
 import { useRef, useState } from "react";
 import type { Locale } from "../../i18n/locale";
 import { type MessageKey, translator } from "../../i18n/translate";
 import { FormError } from "../../ui/input";
 
+type PrivatePackagePreview = Preview & { currentVersion?: string };
+
 const PRIVATE_ANSWERS = new Set([
   "manifest",
+  "migration_invalid",
+  "engine_mismatch",
   "unavailable",
   "content_refused",
   "denied",
   "install_conflict",
+  "version_not_newer",
   "integrity_mismatch",
   "integrity_unavailable",
   "publisher_mismatch",
@@ -120,7 +125,9 @@ export function PrivatePluginForm({ locale }: { locale: Locale }) {
         setErrorText(formatError(data.answer, data.message));
         return;
       }
-      window.location.assign(data.redirect);
+      if (new URL(data.redirect, window.location.href).href === window.location.href)
+        window.location.reload();
+      else window.location.assign(data.redirect);
     } catch {
       setErrorText(t("settings.plugins.answer.unavailable"));
     } finally {
@@ -173,6 +180,16 @@ export function PrivatePluginForm({ locale }: { locale: Locale }) {
               digest: shortFingerprint(preview.packageDigest),
             })}
           </p>
+          {preview.currentVersion ? (
+            <p role="status">
+              {t("settings.plugins.private.warning", { version: preview.currentVersion })}
+            </p>
+          ) : null}
+          {preview.changedPermissions ? (
+            <p>
+              <strong>{t("settings.plugins.private.changed")}</strong> {preview.changedPermissions}
+            </p>
+          ) : null}
           {preview.hasCode ? <p>{t("settings.plugins.private.code")}</p> : null}
           <p>
             <strong>{t("settings.plugins.private.permissions")}</strong>

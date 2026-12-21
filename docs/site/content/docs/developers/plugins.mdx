@@ -162,7 +162,7 @@ installation as it was. A previous release card with intact files returns
 `release_mismatch` and can be removed and restored through retention. The
 code runner still requires the S29 engineering environment.
 
-Installing a plugin that does not ship code enables the card. An official plugin that ships code stays disabled when it is installed, restored, or uploaded again while the barrier report is not `barrier_ready`, and an already enabled match is turned off. Use **Enable** in Settings, or resubmit the installed manifest, to re-enable a disabled plugin that does not ship code. The same steps re-enable a code plugin only after the report is `barrier_ready`. Changing an installed card requires removal first.
+Installing a plugin that does not ship code enables the card. An official plugin that ships code stays disabled when it is installed, restored, or uploaded again while the barrier report is not `barrier_ready`, and an already enabled match is turned off. Use **Enable** in Settings, or resubmit the installed manifest, to re-enable a disabled plugin that does not ship code. The same steps re-enable a code plugin only after the report is `barrier_ready`. Signed private packages support in-place upgrades.
 The removed plugin can be restored by a valid card with the same ID and
 publisher up to and including 720 hours after removal. Restoration preserves
 the installation and its owned data. Keep subsequent cards compatible with
@@ -368,9 +368,7 @@ inline declaration, remove it and restore it from the updated card.
   plugin declaration in PostgreSQL, official package integrity, the declared
   action reference and field values. If the plugin is disabled between
   opening the view and submitting, the endpoint answers `409` with
-  `plugin_disabled` and the form shows a localised alert. Until SDK runner
-  execution integrates in a later stage, validated submissions return a
-  simulated `accepted` response. The MCP tool catalogue does not expose
+  `plugin_disabled` and the form shows a localised alert. An unbound action sends the declared operation and validated values to the signed private bundle. Only successful completion returns `accepted`. Without executable code the response is `422 action_unavailable` with reason `no_code`. The MCP tool catalogue does not expose
   plugin form submissions.
 - Weft escapes plugin text. URLs and markup appear as text. Properties that
   supply HTML, links, scripts, styles or handlers are refused. Text must
@@ -439,3 +437,30 @@ The database checks all subjects before returning a row, cursor or edit result. 
 For historical notes and contact-scoped plugin rows, open an import session with adapter kind `subject_records` and call `importSubjectRecord` with the source table and key, original author and timestamp, contact and policy. The adapter checks the enabled plugin and declared create fields. It writes the row, subjects and receipt together. Equal retries return `skipped`. Changed input returns `conflict` without replacing the original. Import authority alone gives no access to the text. Neither import nor review is an assistant tool.
 
 Use `checkIncomingDuplicates` on the operator side of intake. Pass the operator and a private warning handler. The result to the caller is empty. The handler gets at most the site and assignee allowed by the existing duplicate-check budget and grants. Keep the public response independent of the warning.
+
+## Signed upgrades and record bindings
+
+Weft checks `engines.weft` against the plugin contract version `0.1.0` on installation, update and restoration. An upgrade requires a higher three-part version, the same plugin and publisher identity, a trusted signing key for that publisher, fresh company approval and explicit permission consent. Keep existing record types, granted record fields, line definitions, capabilities provided and versioned record bindings stable.
+
+A signed package can point `migrations.steps` at a UTF-8 JSON file containing 1–128 additions. Each resource must appear in `data.adds.recordTypes` and every field must appear in its grants. The card supplies the new declarations. Weft never executes migration scripts or rewrites old rows. Missing files, unknown operations and extra properties fail validation.
+
+```json
+[
+  { "op": "addType", "resource": "example.note" },
+  { "op": "addField", "resource": "example.note", "field": "label" }
+]
+```
+
+A contact form can bind a submit button to this action on a verified package.
+
+```json
+{
+  "id": "example.note.save",
+  "version": 1,
+  "risk": "internal_write",
+  "effects": ["records.write"],
+  "record": { "resource": "example.note", "op": "create", "key": "note" }
+}
+```
+
+Use fields named `label` and `value`. For `update`, include the expected `version`. Declare grants separately for each operation. A matching set of `read`, `create`, `update` and `undo` bindings without a custom button supplies the built-in record editor. Use risk `read` with `records.read` for reads. The other three use `internal_write` with `records.write`. The broker checks the current contact and site permissions on every operation. These actions are unavailable through MCP.

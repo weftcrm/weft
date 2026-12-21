@@ -13,7 +13,7 @@ type ActionFeedback =
   | { readonly kind: "saved"; readonly seq: number }
   | {
       readonly kind: "error";
-      readonly reason: "disabled" | "denied" | "invalid" | "unavailable";
+      readonly reason: "disabled" | "denied" | "invalid" | "unavailable" | "noCode";
       readonly field?: string | undefined;
       readonly seq: number;
     };
@@ -120,7 +120,7 @@ export function PluginViewBlocks({
       }
       setFeedback((prev) => ({
         kind: "error",
-        reason: "unavailable",
+        reason: status === "action_unavailable" ? "noCode" : "unavailable",
         seq: "seq" in prev ? prev.seq + 1 : 1,
       }));
     } catch {

@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { isDeepStrictEqual } from "node:util";
+import type { PluginManifest } from "@weft/plugin-manifest";
+
+// This is the plugin contract version, independent of the build commit.
+export const PLUGIN_ENGINE = "0.1.0";
+
+function compare(left: number[], right: number[]) {
+  for (let i = 0; i < 3; i++) {
+    const difference = (left[i] ?? 0) - (right[i] ?? 0);
+    if (difference) return difference;
+  }
+  return 0;
+}
+
+/** Input is already validated against VERSION_RANGE_PATTERN. */
+export function supportsEngine(range: string) {
+  const version = PLUGIN_ENGINE.split(".").map(Number);
+  if (range.startsWith(">")) {
+    return range.split(" ").every((bound) => {
+      const delta = compare(
+        version,
+        bound
+          .replace(/^[<>]=?/, "")
+          .split(".")
+          .map(Number),
+      );
+      return delta === 0 ? bound.includes("=") : bound.startsWith(">") ? delta > 0 : delta < 0;
+    });
+  }
+  const parts = range.replace(/^\^/, "").split(".").map(Number);
+  if (!range.startsWith("^")) return parts.every((n, i) => version[i] === n);
+  const first = parts.findIndex((n) => n !== 0);
+  return (
+    compare(version, parts) >= 0 &&
+    parts.slice(0, first < 0 ? parts.length : first + 1).every((n, i) => version[i] === n)
+  );
+}
+
+export function additiveUpgrade(before: PluginManifest, after: PluginManifest) {
+  return (
+    before.id === after.id &&
+    before.publisher === after.publisher &&
+    isDeepStrictEqual(before.providesCapabilities, after.providesCapabilities) &&
+    before.data.adds.recordTypes.every((type) => after.data.adds.recordTypes.includes(type)) &&
+    before.data.adds.lineKinds.every((kind) =>
+      after.data.adds.lineKinds.some((next) => isDeepStrictEqual(kind, next)),
+    ) &&
+    before.data.grants.every(
+      (grant) =>
+        !before.data.adds.recordTypes.includes(grant.resource) ||
+        after.data.grants.some(
+          (next) =>
+            next.resource === grant.resource &&
+            next.op === grant.op &&
+            "fields" in grant &&
+            "fields" in next &&
+            grant.fields.every((field) => next.fields.includes(field)),
+        ),
+    ) &&
+    before.actions.every(
+      (action) =>
+        !action.record ||
+        after.actions.some(
+          (next) =>
+            next.id === action.id &&
+            next.version === action.version &&
+            isDeepStrictEqual(action.record, next.record),
+        ),
+    )
+  );
+}
+
+// Steps describe additions to the card. They never execute code or rewrite old rows.
+export function validSteps(manifest: PluginManifest, bytes: Buffer | undefined) {
+  if (!manifest.migrations) return true;
+  if (!bytes) return false;
+  try {
+    const steps: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    return (
+      Array.isArray(steps) &&
+      steps.length > 0 &&
+      steps.length <= 128 &&
+      steps.every((step) => {
+        if (
+          !step ||
+          typeof step !== "object" ||
+          !manifest.data.adds.recordTypes.includes(step.resource)
+        )
+          return false;
+        if (step.op === "addType") return Object.keys(step).length === 2;
+        return (
+          step.op === "addField" &&
+          Object.keys(step).length === 3 &&
+          manifest.data.grants.some(
+            (g) => g.resource === step.resource && "fields" in g && g.fields.includes(step.field),
+          )
+        );
+      })
+    );
+  } catch {
+    return false;
+  }
+}
