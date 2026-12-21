@@ -4,34 +4,48 @@
 // duplicate notices, idempotent outbound replies, text-free service alerts,
 // and S60 historical archive import with zero outbound effects.
 import { randomUUID } from "node:crypto";
+import { SimulatedChannelAdapter } from "@weft/plugin-conversations";
 import type pg from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { asViewer } from "../../src/contacts.ts";
+import { hashImportToken } from "../../src/import/session.ts";
 import {
   BUSINESS_ROLE,
   CONVERSATIONS_ID,
+  changeConversationEnrollment,
   changePlugin,
   closeImportSession,
   createContact,
   createOwner,
   createPerson,
   createSite,
+  enrollConversationSequence,
   ensureDefaultConversationChannels,
   importConversation,
+  importConversationSequence,
   installOfficialPlugin,
   installPlugin,
   issueInstallCode,
+  JOBS_ROLE,
   listConversationAlerts,
+  listConversationEnrollments,
+  listConversationSequences,
   listConversationTemplates,
   listConversationThreads,
   mergeContacts,
   openImportSession,
   RUNTIME_ROLE,
   readConversationThread,
+  readConversationWaitRule,
   readRoles,
   receiveConversationMessage,
+  runConversationSequences,
+  runConversationSequencesNow,
+  saveConversationSequence,
   saveConversationTemplate,
+  saveConversationWaitRule,
   sendConversationReply,
+  setConversationChannelActive,
   setPersonRoles,
   setPersonSites,
   unmergeContacts,
@@ -656,6 +670,824 @@ describe("conversations on PostgreSQL (S83)", () => {
       expect((await read(seller))?.messages[1]?.body).toBe("Private reply");
       expect(await read(receiver)).toMatchObject({ messages: [], hiddenRestrictedCount: 2 });
     }
+  });
+
+  it("refuses to send sequence steps when the channel is missing or inactive, and resumes from next step after pause (S94)", async () => {
+    const jobs = database.pool(JOBS_ROLE);
+    const contactId = await createContact(business, COMPANY, giulia, {
+      name: "Dario Seq",
+      siteId: milanoSiteId,
+      source: "walk_in",
+      kind: "person",
+    });
+
+    // 1. Missing channel (whatsapp_web:unconfigured does not exist yet): sends nothing.
+    const missingSeq = await saveConversationSequence(business, COMPANY, owner, {
+      slug: "missing_channel_seq",
+      name: "Missing channel test",
+      triggerKind: "manual",
+      channelKind: "whatsapp_web",
+      lineKey: "unconfigured",
+      steps: [
+        { delayMinutes: 0, body: "Appointment reminder for tomorrow.", sendHourUtc: "16:00Z" },
+      ],
+    });
+    const missingEnrId = await enrollConversationSequence(business, COMPANY, giulia, {
+      intentId: randomUUID(),
+      sequenceId: missingSeq.id,
+      contactId,
+      startAt: "2026-12-21T15:00:00.000Z",
+    });
+    const missingRun = await runConversationSequences(jobs, COMPANY, "2026-12-21T16:05:00.000Z");
+    expect(missingRun.sent).toBe(0);
+    expect(missingRun.channelMissing).toBeGreaterThanOrEqual(1);
+    const missingEnr = (
+      await listConversationEnrollments(business, COMPANY, giulia, { contactId })
+    ).find((e) => e.id === missingEnrId);
+    expect(missingEnr?.lastError).toBe("channel_missing");
+    expect(missingEnr?.currentStep).toBe(1);
+    const zeroThreads = await listConversationThreads(business, COMPANY, giulia, {
+      contactId,
+      kind: "whatsapp_web",
+    });
+    expect(zeroThreads.rows).toHaveLength(0);
+
+    // Cancel missing-channel enrollment so it does not interfere with next checks.
+    await changeConversationEnrollment(business, COMPANY, giulia, {
+      enrollmentId: missingEnrId,
+      op: "cancel",
+    });
+
+    // 2. Inactive simulated channel also sends nothing until re-enabled; pause & resume continues from step 2.
+    await ensureDefaultConversationChannels(business, COMPANY, owner);
+    await setConversationChannelActive(business, COMPANY, owner, {
+      kind: "simulated",
+      lineKey: "sales",
+      active: false,
+    });
+
+    const seq = await saveConversationSequence(business, COMPANY, owner, {
+      slug: "two_step_sales",
+      name: "Two-step follow-up",
+      triggerKind: "manual",
+      channelKind: "simulated",
+      lineKey: "sales",
+      steps: [
+        { delayMinutes: 0, body: "Step one greeting." },
+        { delayMinutes: 30, body: "Step two check-in." },
+      ],
+    });
+    expect(
+      (await listConversationSequences(business, COMPANY, giulia)).some((s) => s.id === seq.id),
+    ).toBe(true);
+
+    const enrId = await enrollConversationSequence(business, COMPANY, giulia, {
+      intentId: randomUUID(),
+      sequenceId: seq.id,
+      contactId,
+      startAt: "2026-12-21T10:00:00.000Z",
+    });
+    const inactiveRun = await runConversationSequences(jobs, COMPANY, "2026-12-21T10:01:00.000Z");
+    expect(inactiveRun.sent).toBe(0);
+    expect(inactiveRun.channelMissing).toBe(1);
+
+    // Re-enable simulated:sales -> step 1 sends once, advances to step 2.
+    await setConversationChannelActive(business, COMPANY, owner, {
+      kind: "simulated",
+      lineKey: "sales",
+      active: true,
+    });
+    const sent1 = await runConversationSequences(jobs, COMPANY, "2026-12-21T10:02:00.000Z");
+    expect(sent1.sent).toBe(1);
+    const afterStep1 = (
+      await listConversationEnrollments(business, COMPANY, giulia, { contactId })
+    ).find((e) => e.id === enrId);
+    expect(afterStep1?.currentStep).toBe(2);
+    expect(afterStep1?.state).toBe("active");
+
+    // Pause prevents step 2 from sending; stale revision returns conflict.
+    const paused = await changeConversationEnrollment(business, COMPANY, giulia, {
+      enrollmentId: enrId,
+      op: "pause",
+      expectedRevision: afterStep1!.revision,
+    });
+    expect(paused.changed).toBe(true);
+    expect(paused.state).toBe("paused");
+    const stale = await changeConversationEnrollment(business, COMPANY, giulia, {
+      enrollmentId: enrId,
+      op: "resume",
+      expectedRevision: afterStep1!.revision,
+    });
+    expect(stale.changed).toBe(false);
+    expect(stale.reason).toBe("conflict");
+
+    const pausedRun = await runConversationSequences(jobs, COMPANY, "2026-12-21T11:00:00.000Z");
+    expect(pausedRun.sent).toBe(0);
+
+    // Resume continues from step 2 without re-sending step 1.
+    const resumed = await changeConversationEnrollment(business, COMPANY, giulia, {
+      enrollmentId: enrId,
+      op: "resume",
+      expectedRevision: paused.revision,
+      nowIso: "2026-12-21T11:00:00.000Z",
+    });
+    expect(resumed.changed).toBe(true);
+    expect(resumed.currentStep).toBe(2);
+
+    const sent2 = await runConversationSequences(jobs, COMPANY, "2026-12-21T11:31:00.000Z");
+    expect(sent2.sent).toBe(1);
+    const completed = (
+      await listConversationEnrollments(business, COMPANY, giulia, { contactId })
+    ).find((e) => e.id === enrId);
+    expect(completed?.state).toBe("completed");
+    const thread = await readConversationThread(business, COMPANY, giulia, completed!.threadId!);
+    expect(thread?.messages.map((m) => m.body)).toEqual([
+      "Step one greeting.",
+      "Step two check-in.",
+    ]);
+  });
+
+  it("serializes a concurrent inbound reply against a due sequence step and never sends after a reply (S94)", async () => {
+    const jobs = database.pool(JOBS_ROLE);
+    await ensureDefaultConversationChannels(business, COMPANY, owner);
+    const contactId = await createContact(business, COMPANY, giulia, {
+      name: "Chiara Concurrent",
+      siteId: milanoSiteId,
+      source: "walk_in",
+      kind: "person",
+    });
+    const seq = await saveConversationSequence(business, COMPANY, owner, {
+      slug: "concurrent_reply_seq",
+      name: "Concurrent reply guard",
+      triggerKind: "manual",
+      channelKind: "simulated",
+      lineKey: "sales",
+      steps: [
+        { delayMinutes: 0, body: "Automated step 1." },
+        { delayMinutes: 0, body: "Automated step 2 should never send after reply." },
+      ],
+    });
+    const enrId = await enrollConversationSequence(business, COMPANY, giulia, {
+      intentId: randomUUID(),
+      sequenceId: seq.id,
+      contactId,
+      startAt: "2026-12-21T09:00:00.000Z",
+    });
+
+    // Race a due sequence execution against an inbound reply on two separate connections.
+    const [replyRes, runRes] = await Promise.all([
+      receiveConversationMessage(business, COMPANY, giulia, {
+        kind: "simulated",
+        lineKey: "sales",
+        contactId,
+        body: "Customer replied concurrently!",
+        externalId: `race-${randomUUID()}`,
+      }),
+      runConversationSequences(jobs, COMPANY, "2026-12-21T09:05:00.000Z"),
+    ]);
+    expect(replyRes.threadId).toBeTruthy();
+
+    // After the race, the enrollment MUST be stopped_reply (never active).
+    const afterRace = (
+      await listConversationEnrollments(business, COMPANY, giulia, { contactId })
+    ).find((e) => e.id === enrId);
+    expect(afterRace?.state).toBe("stopped_reply");
+
+    // Subsequent worker pass sends zero further steps.
+    const laterRun = await runConversationSequences(jobs, COMPANY, "2026-12-21T10:00:00.000Z");
+    expect(laterRun.sent).toBe(0);
+    // At most 1 step could have committed before the reply arrived, never step 2.
+    expect(runRes.sent).toBeLessThanOrEqual(1);
+    const detail = await readConversationThread(business, COMPANY, giulia, replyRes.threadId);
+    expect(detail?.messages.some((m) => m.body.includes("Step 2"))).toBe(false);
+  });
+
+  it("alerts the operator once per unanswered wait without customer text and respects live site moves (S94)", async () => {
+    const jobs = database.pool(JOBS_ROLE);
+    await ensureDefaultConversationChannels(business, COMPANY, owner);
+    const ruleBefore = await readConversationWaitRule(business, COMPANY, giulia);
+    expect(ruleBefore).toEqual({ unansweredMinutes: 10, enabled: true });
+    await saveConversationWaitRule(business, COMPANY, owner, {
+      unansweredMinutes: 10,
+      enabled: true,
+    });
+
+    const contactId = await createContact(business, COMPANY, giulia, {
+      name: "Fabio Waiting",
+      siteId: milanoSiteId,
+      source: "walk_in",
+      kind: "person",
+    });
+    const { threadId } = await receiveConversationMessage(business, COMPANY, giulia, {
+      kind: "email",
+      lineKey: "default",
+      contactId,
+      subject: "Follow-up",
+      body: "Sensitive waiting customer message.",
+      externalId: `wait-${randomUUID()}`,
+    });
+    // Mark initial inbound alert read, then age the thread by 15 minutes.
+    await readConversationThread(business, COMPANY, giulia, threadId);
+    expect(
+      (await listConversationAlerts(business, COMPANY, giulia)).some(
+        (a) => a.threadId === threadId,
+      ),
+    ).toBe(false);
+
+    const sweep1 = await runConversationSequences(
+      jobs,
+      COMPANY,
+      new Date(Date.now() + 15 * 60_000).toISOString(),
+    );
+    expect(sweep1.unansweredAlerted).toBeGreaterThanOrEqual(1);
+    const alerts = await listConversationAlerts(business, COMPANY, giulia);
+    const waitAlert = alerts.find((a) => a.threadId === threadId);
+    expect(waitAlert).toBeDefined();
+    expect(JSON.stringify(waitAlert)).not.toContain("Sensitive waiting customer message");
+
+    // Second sweep for the same wait produces ZERO duplicate alerts.
+    await receiveConversationMessage(business, COMPANY, giulia, {
+      kind: "email",
+      lineKey: "default",
+      contactId,
+      body: "Still waiting",
+    });
+    const sweep2 = await runConversationSequences(
+      jobs,
+      COMPANY,
+      new Date(Date.now() + 25 * 60_000).toISOString(),
+    );
+    expect(sweep2.unansweredAlerted).toBe(0);
+
+    await sendConversationReply(business, COMPANY, giulia, {
+      threadId,
+      clientKey: randomUUID(),
+      body: "Answer",
+    });
+    await receiveConversationMessage(business, COMPANY, giulia, {
+      kind: "email",
+      lineKey: "default",
+      contactId,
+      body: "New question",
+    });
+    expect(
+      (
+        await runConversationSequences(
+          jobs,
+          COMPANY,
+          new Date(Date.now() + 30 * 60000).toISOString(),
+        )
+      ).unansweredAlerted,
+    ).toBe(1);
+
+    // Moving the contact to Torino immediately hides the alert from Giulia (Milano).
+    await admin.query("update weft.contacts set site_id=$1 where company_id=$2 and id=$3", [
+      torinoSiteId,
+      COMPANY,
+      contactId,
+    ]);
+    expect(
+      (await listConversationAlerts(business, COMPANY, giulia)).some(
+        (a) => a.threadId === threadId,
+      ),
+    ).toBe(false);
+  });
+
+  it("imports historical sequences and enrollments via S60 with zero outbound effects and blocks uncertain steps (S94)", async () => {
+    const jobs = database.pool(JOBS_ROLE);
+    await ensureDefaultConversationChannels(business, COMPANY, owner);
+    const contactId = await createContact(business, COMPANY, giulia, {
+      name: "Elena Historical",
+      siteId: milanoSiteId,
+      source: "walk_in",
+      kind: "person",
+    });
+    const session = await openImportSession(business, COMPANY, owner, {
+      source: "legacy-crm",
+      adapterKind: "conversation_sequences",
+      adapterVersion: 1,
+      batchKey: "batch-seq-1",
+    });
+
+    {
+      const pausedRow = {
+        sourceTable: "sequence_enrollments",
+        sourceKey: "enr-legacy-1",
+        sequenceSlug: "legacy_followup",
+        sequenceName: "Legacy follow-up",
+        triggerKind: "manual" as const,
+        channelKind: "simulated" as const,
+        lineKey: "sales",
+        steps: [
+          { stepOrder: 1, delayMinutes: 0, body: "Legacy step 1 (already sent)." },
+          { stepOrder: 2, delayMinutes: 0, body: "Legacy step 2 (next step)." },
+        ],
+        contactId,
+        authorId: giulia.id,
+        state: "paused" as const,
+        currentStep: 2,
+        enrolledAt: "2026-12-10T09:00:00.000Z",
+      };
+      const first = await importConversationSequence(business, COMPANY, owner, session, pausedRow);
+      expect(first.outcome).toBe("applied");
+
+      // Idempotent replay skips.
+      const replay = await importConversationSequence(business, COMPANY, owner, session, pausedRow);
+      expect(replay.outcome).toBe("skipped");
+
+      // Changed payload returns conflict.
+      const conflict = await importConversationSequence(business, COMPANY, owner, session, {
+        ...pausedRow,
+        sequenceName: "Mutated name",
+      });
+      expect(conflict.outcome).toBe("conflict");
+
+      await expect(
+        asViewer(business, COMPANY, owner, (c) =>
+          c.query("select weft.import_conversation_sequence($1,$2,$3,$4,$5,$6)", [
+            session.sessionId,
+            hashImportToken(session.token),
+            session.batchKey,
+            pausedRow.sourceTable,
+            "malformed",
+            JSON.stringify({
+              ...pausedRow,
+              steps: [{ stepOrder: 1, body: "Bad", delayMinutes: -1 }],
+              currentStep: 1,
+            }),
+          ]),
+        ),
+      ).rejects.toThrow("invalid sequence step");
+      const collision = await importConversationSequence(business, COMPANY, owner, session, {
+        ...pausedRow,
+        sourceKey: "different",
+        sequenceName: "Other",
+      });
+      expect.soft(collision.outcome).toBe("conflict");
+      await importConversationSequence(business, COMPANY, owner, session, {
+        ...pausedRow,
+        sourceKey: "open",
+        state: "active",
+        nextDueAt: "2026-12-10T10:00:00.000Z",
+      });
+      // Uncertain step enrollment is preserved and never retried automatically.
+      const uncertainRes = await importConversationSequence(business, COMPANY, owner, session, {
+        ...pausedRow,
+        sourceKey: "enr-legacy-uncertain",
+        state: "active",
+        currentStep: 1,
+        uncertainStep: 1,
+        nextDueAt: "2026-12-10T10:00:00.000Z",
+      });
+      expect(uncertainRes.outcome).toBe("applied");
+
+      // Zero outbound messages created during import.
+      expect(
+        (await listConversationThreads(business, COMPANY, giulia, { contactId })).rows,
+      ).toHaveLength(0);
+
+      // Running worker blocks uncertain step and skips paused enrollment.
+      const blockedRun = await runConversationSequences(jobs, COMPANY, "2026-12-21T12:00:00.000Z");
+      expect(blockedRun.sent).toBe(0);
+      expect(blockedRun.uncertainBlocked).toBe(0);
+      if (first.outcome !== "applied") throw new Error("Expected import");
+      expect(
+        (
+          await changeConversationEnrollment(business, COMPANY, giulia, {
+            enrollmentId: first.targetId,
+            op: "resume",
+          })
+        ).changed,
+      ).toBe(false);
+      await closeImportSession(business, COMPANY, owner, session, "completed");
+      if (uncertainRes.outcome !== "applied") throw new Error("Expected import");
+      expect(
+        (
+          await changeConversationEnrollment(business, COMPANY, giulia, {
+            enrollmentId: uncertainRes.targetId,
+            op: "resume",
+          })
+        ).reason,
+      ).toBe("uncertain_step");
+
+      // Resuming the imported paused enrollment starts at step 2 (never re-sends step 1).
+      if (first.outcome !== "applied") throw new Error("Expected applied");
+      await changeConversationEnrollment(business, COMPANY, giulia, {
+        enrollmentId: first.targetId,
+        op: "resume",
+        nowIso: "2026-12-21T12:00:00.000Z",
+      });
+      const resumedRun = await runConversationSequences(jobs, COMPANY, "2026-12-21T12:01:00.000Z");
+      expect(resumedRun.sent).toBe(1);
+      const threads = await listConversationThreads(business, COMPANY, giulia, { contactId });
+      expect(threads.rows).toHaveLength(1);
+      const detail = await readConversationThread(business, COMPANY, giulia, threads.rows[0]!.id);
+      expect(detail?.messages.map((m) => m.body)).toEqual(["Legacy step 2 (next step)."]);
+    }
+  });
+
+  const setup = async (slug: string, lineKey = "sales") => {
+    const contactId = await createContact(business, COMPANY, giulia, {
+      name: slug,
+      siteId: milanoSiteId,
+      source: "walk_in",
+      kind: "person",
+    });
+    const definition = {
+      slug,
+      name: slug,
+      channelKind: "simulated" as const,
+      lineKey,
+      steps: [
+        { delayMinutes: 0, body: "Private A" },
+        { delayMinutes: 0, body: "Private B" },
+      ],
+    };
+    const { id: sequenceId } = await saveConversationSequence(business, COMPANY, owner, definition);
+    const input = { sequenceId, contactId, intentId: randomUUID() };
+    const enroll = () => enrollConversationSequence(business, COMPANY, giulia, input);
+    const run = () => runConversationSequences(database.pool(JOBS_ROLE), COMPANY);
+    const list = () => listConversationEnrollments(business, COMPANY, giulia, { contactId });
+    return { definition, input, enroll, run, list };
+  };
+
+  it("limits definition metadata and tenant controls to authorized viewers", async () => {
+    const { definition, input } = await setup("metadata");
+    expect.soft(await listConversationSequences(business, COMPANY, reader)).toEqual([]);
+    expect
+      .soft(JSON.stringify(await listConversationSequences(business, COMPANY, luca)))
+      .not.toContain("Private A");
+    await expect
+      .soft(saveConversationSequence(business, COMPANY, giulia, definition))
+      .rejects.toThrow();
+    await expect.soft(runConversationSequencesNow(business, COMPANY, giulia)).rejects.toThrow();
+    const { threadId } = await receiveConversationMessage(business, COMPANY, giulia, {
+      kind: "simulated",
+      lineKey: "support",
+      contactId: input.contactId,
+      body: "Hello",
+    });
+    await expect
+      .soft(enrollConversationSequence(business, COMPANY, giulia, { ...input, threadId }))
+      .rejects.toThrow();
+  });
+
+  it("keeps a disabled line off through replay, new intake and default setup", async () => {
+    const line = { kind: "simulated" as const, lineKey: "support" };
+    const receive = (externalId: string) =>
+      receiveConversationMessage(business, COMPANY, owner, {
+        ...line,
+        externalId,
+        peerName: "Example",
+        body: "Incoming",
+      });
+    await receive("line-one");
+    await setConversationChannelActive(business, COMPANY, owner, { ...line, active: false });
+    expect((await receive("line-one")).deduplicated).toBe(true);
+    await receive("line-two");
+    const channels = await ensureDefaultConversationChannels(business, COMPANY, owner);
+    await setConversationChannelActive(business, COMPANY, owner, { ...line, active: true });
+    expect(channels.find((c) => c.kind === line.kind && c.lineKey === line.lineKey)?.active).toBe(
+      false,
+    );
+  });
+
+  it("deduplicates concurrent and reconnected retries of one form intent", async () => {
+    const { enroll, input } = await setup("intent");
+    const [a, b] = await Promise.all([enroll(), enroll()]);
+    expect.soft(b).toBe(a);
+    expect.soft(await enroll()).toBe(a);
+    expect(
+      await enrollConversationSequence(business, COMPANY, giulia, {
+        ...input,
+        intentId: randomUUID(),
+      }),
+    ).not.toBe(a);
+  });
+
+  it("pins steps across edits and suspends dispatch while disabled", async () => {
+    const { definition, enroll, run, list } = await setup("snapshot");
+    await enroll();
+    await run();
+    const edited = { ...definition, steps: [{ delayMinutes: 0, body: "Replacement" }] };
+    await saveConversationSequence(business, COMPANY, owner, { ...edited, active: false });
+    await run();
+    expect.soft((await list())[0]?.state).toBe("active");
+    await saveConversationSequence(business, COMPANY, owner, edited);
+    await run();
+    const thread = await readConversationThread(
+      business,
+      COMPANY,
+      giulia,
+      (await list())[0]!.threadId!,
+    );
+    expect(thread?.messages.map((m) => m.body)).toEqual(["Private A", "Private B"]);
+  });
+
+  it("waits behind the team barrier and rechecks access across both lines", async () => {
+    const { input, enroll, run, list } = await setup("barrier");
+    await enroll();
+    const second = await setup("barrier_other", "support");
+    await enrollConversationSequence(business, COMPANY, giulia, {
+      ...second.input,
+      contactId: input.contactId,
+    });
+    await admin.query("begin");
+    const started = Date.now();
+    try {
+      await admin.query("select weft.lock_team($1)", [COMPANY]);
+      const pending = run();
+      while (
+        Date.now() - started < 1200 &&
+        !(
+          await admin.query(
+            "select from pg_locks where locktype='advisory' and not granted and pg_backend_pid()=any(pg_blocking_pids(pid))",
+          )
+        ).rowCount
+      )
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      await admin.query("update weft.contacts set site_id=$1 where id=$2", [
+        torinoSiteId,
+        input.contactId,
+      ]);
+      await admin.query("commit");
+      await pending;
+      const states = await listConversationEnrollments(business, COMPANY, owner, {
+        contactId: input.contactId,
+      });
+      expect(states.map((e) => e.state)).toEqual(["stopped_access", "stopped_access"]);
+      expect(await list()).toHaveLength(0);
+    } finally {
+      await admin.query("rollback");
+    }
+  });
+
+  it("commits an adapter receipt and one body-free fact per simulated step", async () => {
+    const { enroll, run } = await setup("receipt");
+    const id = await enroll();
+    await run();
+    const { rows } = await admin.query(
+      "select m.external_id,f.outcome from weft.conversation_messages m join weft.audit_facts f on f.id=m.id and f.action_id='core.conversations.message.sent' where m.client_key=$1",
+      [`seq:${id}:step:1`],
+    );
+    expect(rows).toEqual([{ external_id: expect.stringMatching(/^sim:/), outcome: "succeeded" }]);
+  });
+
+  it("rejects temporal triggers and activity binding for manual enrollment", async () => {
+    const { definition, input } = await setup("manual_only");
+    await expect
+      .soft(
+        saveConversationSequence(business, COMPANY, owner, {
+          ...definition,
+          triggerKind: "before_appointment",
+        }),
+      )
+      .rejects.toThrow(/manual/i);
+    await expect(
+      enrollConversationSequence(business, COMPANY, giulia, { ...input, activityId: randomUUID() }),
+    ).rejects.toThrow(/manual/i);
+  });
+
+  it("rechecks the effective recipient after merge and undo", async () => {
+    const { input, enroll, run, list } = await setup("undo_guard");
+    const survivor = await createContact(business, COMPANY, giulia, {
+      kind: "person",
+      name: "Survivor",
+      siteId: milanoSiteId,
+      source: "website",
+    });
+    const other = await receiveConversationMessage(business, COMPANY, giulia, {
+      kind: "simulated",
+      lineKey: "sales",
+      contactId: survivor,
+      body: "Initial",
+    });
+    await expect(
+      enrollConversationSequence(business, COMPANY, giulia, { ...input, threadId: other.threadId }),
+    ).rejects.toThrow();
+    await expect(enrollConversationSequence(business, COMPANY, owner, input)).rejects.toThrow();
+    await enroll();
+    await mergeContacts(business, COMPANY, owner, survivor, input.contactId);
+    await run();
+    expect((await list())[0]?.threadId).toBe(other.threadId);
+    await unmergeContacts(business, COMPANY, owner, survivor, input.contactId);
+    await run();
+    expect((await list())[0]).toMatchObject({ state: "stopped_access", threadId: null });
+  });
+
+  it.each(["inbound", "delivery"])(
+    "serializes both lines with %s first at the team lock",
+    async (first) => {
+      const { input, enroll, run, list } = await setup("first_" + first);
+      await enroll();
+      const second = await setup("second_" + first, "support");
+      await enrollConversationSequence(business, COMPANY, giulia, {
+        ...second.input,
+        contactId: input.contactId,
+      });
+      const inbound = () =>
+        receiveConversationMessage(business, COMPANY, giulia, {
+          kind: "simulated",
+          lineKey: "support",
+          contactId: input.contactId,
+          body: "Reply",
+        });
+      const waitFor = async (count: number) => {
+        for (let i = 0; i < 100; i++) {
+          const result = await admin.query(
+            "select from pg_locks l join pg_locks b using(locktype,database,classid,objid,objsubid) where l.locktype='advisory' and b.pid=pg_backend_pid() and not l.granted",
+          );
+          if (result.rowCount === count) return;
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+        throw new Error("Missing team lock waiter");
+      };
+      await admin.query("begin");
+      try {
+        await admin.query("select weft.lock_team($1)", [COMPANY]);
+        const a = first === "inbound" ? inbound() : run();
+        await waitFor(1);
+        const b = first === "inbound" ? run() : inbound();
+        await waitFor(2);
+        await admin.query("commit");
+        await Promise.all([a, b]);
+        expect((await list()).map((e) => e.state)).toEqual(["stopped_reply", "stopped_reply"]);
+        const result = await admin.query(
+          "select from weft.conversation_messages m join weft.conversation_threads t on t.id=m.thread_id where t.contact_id=$1 and m.direction='outbound'",
+          [input.contactId],
+        );
+        expect(result.rowCount).toBe(first === "inbound" ? 0 : 2);
+      } finally {
+        await admin.query("rollback");
+      }
+    },
+  );
+
+  it("rolls back interrupted simulation before advancing and retries with the same step key", async () => {
+    const { enroll, run, list } = await setup("interrupted");
+    const id = await enroll();
+    const spy = vi.spyOn(SimulatedChannelAdapter.prototype, "send");
+    try {
+      const key = `seq:${id}:step:1`;
+      spy.mockImplementationOnce(async () => {
+        throw new Error("Simulator interrupted");
+      });
+      await expect(run()).rejects.toThrow("Simulator interrupted");
+      expect((await list())[0]).toMatchObject({ currentStep: 1, threadId: null });
+      await run();
+      expect(spy.mock.calls.filter(([request]) => request.clientKey === key)).toHaveLength(2);
+      expect((await list())[0]?.currentStep).toBe(2);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("keeps historical activity references and aborted sessions inert", async () => {
+    const { input, run, list } = await setup("inert");
+    for (const state of ["completed", "aborted"] as const) {
+      const session = await openImportSession(business, COMPANY, owner, {
+        source: "history",
+        adapterKind: "conversation_sequences",
+        adapterVersion: 1,
+        batchKey: "archive-" + state,
+      });
+      const activityId = randomUUID();
+      const receipt = await importConversationSequence(business, COMPANY, owner, session, {
+        sourceTable: "sequence_enrollments",
+        sourceKey: state,
+        sequenceSlug: "archive_" + state,
+        sequenceName: "Sensitive history",
+        channelKind: "simulated",
+        lineKey: "sales",
+        steps: [{ delayMinutes: 0, body: "Restricted archive" }],
+        contactId: input.contactId,
+        authorId: giulia.id,
+        state: "active",
+        nextDueAt: "2026-01-01T10:00:00Z",
+        ...(state === "completed" ? { activityId, triggerKind: "after_activity" as const } : {}),
+      });
+      await closeImportSession(business, COMPANY, owner, session, state);
+      if (receipt.outcome !== "applied") throw new Error("Expected import");
+      expect(
+        (
+          await changeConversationEnrollment(business, COMPANY, giulia, {
+            enrollmentId: receipt.targetId,
+            op: "resume",
+          })
+        ).changed,
+      ).toBe(false);
+      if (state === "completed")
+        expect(
+          (
+            await admin.query(
+              "select historical_activity_id from weft.conversation_sequence_enrollments where id=$1",
+              [receipt.targetId],
+            )
+          ).rows[0].historical_activity_id,
+        ).toBe(activityId);
+    }
+    await run();
+    expect((await list()).map((e) => e.state)).toEqual(["paused", "paused"]);
+    expect(JSON.stringify(await listConversationSequences(business, COMPANY, owner))).not.toContain(
+      "Sensitive history",
+    );
+    expect(
+      JSON.stringify(
+        await listConversationEnrollments(business, COMPANY, owner, { contactId: input.contactId }),
+      ),
+    ).not.toContain("Sensitive history");
+  });
+
+  it("masks names without a name grant and never widens an unknown contact filter", async () => {
+    const { input, enroll } = await setup("field_mask");
+    await enroll();
+    const grants = await admin.query(
+      "select id,fields from weft.role_grants where role_id in(select id from weft.roles where ready_key='site_manager') and resource='contact' and operation='read'",
+    );
+    try {
+      await admin.query(
+        "update weft.role_grants set fields=array_remove(fields,'name') where id=any($1)",
+        [grants.rows.map((g) => g.id)],
+      );
+      const rows = await listConversationEnrollments(business, COMPANY, giulia, {
+        contactId: input.contactId,
+      });
+      expect(rows[0]?.contactName).toBe("");
+      expect(
+        await listConversationEnrollments(business, COMPANY, giulia, { contactId: randomUUID() }),
+      ).toEqual([]);
+    } finally {
+      for (const row of grants.rows)
+        await admin.query("update weft.role_grants set fields=$1 where id=$2", [
+          row.fields,
+          row.id,
+        ]);
+    }
+  });
+
+  it("retains a pending wait until the assignee has access again", async () => {
+    const { input } = await setup("pending_alert");
+    const { threadId } = await receiveConversationMessage(business, COMPANY, giulia, {
+      kind: "simulated",
+      lineKey: "support",
+      contactId: input.contactId,
+      body: "Waiting",
+    });
+    const marker = async () =>
+      (
+        await admin.query(
+          "select unanswered_alerted_at from weft.conversation_threads where id=$1",
+          [threadId],
+        )
+      ).rows[0].unanswered_alerted_at;
+    const run = () =>
+      runConversationSequences(
+        database.pool(JOBS_ROLE),
+        COMPANY,
+        new Date(Date.now() + 3600000).toISOString(),
+      );
+    await admin.query("update weft.contacts set site_id=$1 where id=$2", [
+      torinoSiteId,
+      input.contactId,
+    ]);
+    await run();
+    expect(await marker()).toBeNull();
+    await admin.query("update weft.contacts set assignee=$1 where id=$2", [
+      luca.id,
+      input.contactId,
+    ]);
+    await run();
+    expect(await marker()).not.toBeNull();
+    expect(
+      (await listConversationAlerts(business, COMPANY, luca)).some((a) => a.threadId === threadId),
+    ).toBe(true);
+  });
+
+  it("refuses an active inbound line with no registered adapter", async () => {
+    const { input, enroll, run, list } = await setup("no_adapter", "custom");
+    await receiveConversationMessage(business, COMPANY, giulia, {
+      kind: "simulated",
+      lineKey: "custom",
+      contactId: input.contactId,
+      body: "Inbound only",
+    });
+    await enroll();
+    await run();
+    expect((await list())[0]).toMatchObject({ lastError: "channel_missing", currentStep: 1 });
+  });
+
+  it("advances past fifty unavailable enrollments", async () => {
+    const blocked = await setup("unavailable", "absent");
+    for (let i = 0; i < 51; i++)
+      await enrollConversationSequence(business, COMPANY, giulia, {
+        ...blocked.input,
+        intentId: randomUUID(),
+      });
+    const { enroll, run, list } = await setup("fair");
+    await enroll();
+    await run();
+    await run();
+    expect((await list())[0]?.currentStep).toBe(2);
   });
 
   it("suspends channel consumers and rejects admission without the provider", async () => {

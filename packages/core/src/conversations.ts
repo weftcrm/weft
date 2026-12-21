@@ -4,30 +4,40 @@
 // service alerts, and shared templates / quick replies.
 import {
   type ChannelKind,
+  type ChannelSendRequest,
   CONVERSATIONS_ID,
   type ConversationTemplate,
   classifyMessageText,
   DEFAULT_SIMULATED_CHANNELS,
   type DeliveryStatus,
+  type EnrollmentState,
   isChannelKind,
   normalizeLineKey,
+  type SequenceDefinition,
+  type SequenceDefinitionInput,
+  type SequenceTrigger,
+  SimulatedChannelAdapter,
   type TemplateKind,
   type ThreadState,
   type ThreadSummary,
   validateClientKey,
+  validateSequenceInput,
   validateTemplateInput,
 } from "@weft/plugin-conversations";
 import type pg from "pg";
 import type { PersonActor } from "./actions.ts";
 import { asViewer } from "./contacts.ts";
+import { withCompany } from "./context.ts";
 import { performAction } from "./core-actions.ts";
 
 export {
   CONVERSATIONS_ID,
   DEFAULT_QUICK_REPLIES,
   DEFAULT_SIMULATED_CHANNELS,
+  DEFAULT_UNANSWERED_MINUTES,
   extractTemplateVariables,
   renderTemplate,
+  sequenceStepClientKey,
 } from "@weft/plugin-conversations";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -388,4 +398,369 @@ export async function saveConversationTemplate(
     ],
   });
   return { id, template: { ...checked, id } };
+}
+
+// --- S94: Sequences, pause/resume, channel availability, and unanswered wait rules ---
+
+export interface ConversationSequenceRow {
+  readonly id: string;
+  readonly slug: string;
+  readonly name: string;
+  readonly triggerKind: SequenceTrigger;
+  readonly channelKind: ChannelKind;
+  readonly lineKey: string;
+  readonly stepCount: number;
+  readonly active: boolean;
+}
+
+export interface ConversationEnrollmentRow {
+  readonly id: string;
+  readonly sequenceId: string;
+  readonly sequenceName: string;
+  readonly contactId: string;
+  readonly contactName: string;
+  readonly threadId: string | null;
+  readonly channelKind: ChannelKind;
+  readonly lineKey: string;
+  readonly state: EnrollmentState;
+  readonly currentStep: number;
+  readonly totalSteps: number;
+  readonly nextDueAt: string | null;
+  readonly lastSentAt: string | null;
+  readonly lastError: string | null;
+  readonly uncertainStep: number | null;
+  readonly revision: string;
+}
+
+export interface ConversationEnrollmentChangeResult {
+  readonly changed: boolean;
+  readonly reason?: string;
+  readonly state: EnrollmentState;
+  readonly currentStep?: number;
+  readonly nextDueAt?: string | null;
+  readonly revision: string;
+}
+
+export interface ConversationSequenceRunSummary {
+  readonly sent: number;
+  readonly stoppedReply: number;
+  readonly channelMissing: number;
+  readonly stoppedAccess: number;
+  readonly uncertainBlocked: number;
+  readonly unansweredAlerted: number;
+}
+
+export interface ConversationWaitRule {
+  readonly unansweredMinutes: number;
+  readonly enabled: boolean;
+}
+
+export async function setConversationChannelActive(
+  pool: pg.Pool,
+  company: string,
+  actor: PersonActor,
+  input: { readonly kind: ChannelKind; readonly lineKey: string; readonly active: boolean },
+): Promise<boolean> {
+  if (!isChannelKind(input.kind)) throw new RangeError("Invalid channel kind");
+  const lineKey = normalizeLineKey(input.lineKey);
+  return performAction<boolean>(pool, {
+    companyId: company,
+    actor,
+    via: "web",
+    action: "core.conversations.channel.toggled@1",
+    target: { kind: "user", id: actor.id },
+    input: [input.kind, lineKey, Boolean(input.active)],
+  });
+}
+
+export async function saveConversationSequence(
+  pool: pg.Pool,
+  company: string,
+  actor: PersonActor,
+  input: SequenceDefinitionInput,
+): Promise<{ id: string; sequence: SequenceDefinition }> {
+  const checked = validateSequenceInput(input);
+  if (checked.triggerKind !== "manual") throw new RangeError("Only manual sequences are supported");
+  const id = await performAction<string>(pool, {
+    companyId: company,
+    actor,
+    via: "web",
+    action: "core.conversations.sequence.saved@1",
+    target: { kind: "user", id: actor.id },
+    input: [
+      checked.slug,
+      checked.name,
+      checked.triggerKind,
+      checked.channelKind,
+      checked.lineKey,
+      JSON.stringify(checked.steps),
+      checked.active,
+    ],
+  });
+  return { id, sequence: { ...checked, id } };
+}
+
+export async function listConversationSequences(
+  pool: pg.Pool,
+  company: string,
+  actor: PersonActor,
+): Promise<ConversationSequenceRow[]> {
+  return asViewer(pool, company, actor, async (client) => {
+    const { rows } = await client.query<{
+      id: string;
+      slug: string;
+      name: string;
+      trigger_kind: SequenceTrigger;
+      channel_kind: ChannelKind;
+      line_key: string;
+      step_count: number;
+      active: boolean;
+    }>("select * from weft.conversation_sequences_list()");
+    return rows.map((row) => ({
+      id: row.id,
+      slug: row.slug,
+      name: row.name,
+      triggerKind: row.trigger_kind,
+      channelKind: row.channel_kind,
+      lineKey: row.line_key,
+      stepCount: row.step_count,
+      active: row.active,
+    }));
+  });
+}
+
+export async function enrollConversationSequence(
+  pool: pg.Pool,
+  company: string,
+  actor: PersonActor,
+  input: {
+    readonly sequenceId: string;
+    readonly contactId: string;
+    readonly threadId?: string;
+    readonly intentId: string;
+    readonly triggerKind?: "manual";
+    readonly activityId?: string;
+    readonly startAt?: string;
+  },
+): Promise<string> {
+  const sequenceId = optionalUuid(input.sequenceId, "sequenceId");
+  const contactId = optionalUuid(input.contactId, "contactId");
+  if (!sequenceId || !contactId) throw new RangeError("Invalid sequenceId or contactId");
+  if (
+    input.activityId != null ||
+    (input.triggerKind !== undefined && input.triggerKind !== "manual")
+  )
+    throw new RangeError("Only manual enrollment is supported");
+  const intentId = optionalUuid(input.intentId, "intentId");
+  if (!intentId) throw new RangeError("Missing enrollment intent");
+  const startAt = input.startAt ?? null;
+  if (startAt !== null && !Number.isFinite(Date.parse(startAt))) {
+    throw new RangeError("Invalid startAt");
+  }
+  return performAction<string>(pool, {
+    companyId: company,
+    actor,
+    via: "web",
+    action: "core.conversations.sequence.enrolled@1",
+    target: { kind: "user", id: actor.id },
+    input: [
+      sequenceId,
+      contactId,
+      optionalUuid(input.threadId, "threadId"),
+      optionalUuid(input.activityId, "activityId"),
+      startAt,
+      intentId,
+    ],
+  });
+}
+
+export async function changeConversationEnrollment(
+  pool: pg.Pool,
+  company: string,
+  actor: PersonActor,
+  input: {
+    readonly enrollmentId: string;
+    readonly op: "pause" | "resume" | "cancel";
+    readonly expectedRevision?: string;
+    readonly nowIso?: string;
+  },
+): Promise<ConversationEnrollmentChangeResult> {
+  const enrollmentId = optionalUuid(input.enrollmentId, "enrollmentId");
+  if (!enrollmentId) throw new RangeError("Invalid enrollmentId");
+  if (input.op !== "pause" && input.op !== "resume" && input.op !== "cancel") {
+    throw new RangeError("Invalid enrollment operation");
+  }
+  const nowIso = input.nowIso ?? null;
+  if (nowIso !== null && !Number.isFinite(Date.parse(nowIso))) {
+    throw new RangeError("Invalid nowIso");
+  }
+  return performAction<ConversationEnrollmentChangeResult>(pool, {
+    companyId: company,
+    actor,
+    via: "web",
+    action: "core.conversations.sequence.changed@1",
+    target: { kind: "user", id: actor.id },
+    input: [
+      enrollmentId,
+      input.op,
+      optionalUuid(input.expectedRevision, "expectedRevision"),
+      nowIso,
+    ],
+  });
+}
+
+export async function listConversationEnrollments(
+  pool: pg.Pool,
+  company: string,
+  actor: PersonActor,
+  filter: { readonly contactId?: string } = {},
+): Promise<ConversationEnrollmentRow[]> {
+  const contactId = optionalUuid(filter.contactId, "contactId");
+  return asViewer(pool, company, actor, async (client) => {
+    const { rows } = await client.query<{
+      id: string;
+      sequence_id: string;
+      sequence_name: string;
+      contact_id: string;
+      contact_name: string;
+      thread_id: string | null;
+      channel_kind: ChannelKind;
+      line_key: string;
+      state: EnrollmentState;
+      current_step: number;
+      total_steps: number;
+      next_due_at: Date | null;
+      last_sent_at: Date | null;
+      last_error: string | null;
+      uncertain_step: number | null;
+      revision: string;
+    }>("select * from weft.conversation_sequence_enrollments_list($1)", [contactId]);
+    return rows.map((row) => ({
+      id: row.id,
+      sequenceId: row.sequence_id,
+      sequenceName: row.sequence_name,
+      contactId: row.contact_id,
+      contactName: row.contact_name,
+      threadId: row.thread_id,
+      channelKind: row.channel_kind,
+      lineKey: row.line_key,
+      state: row.state,
+      currentStep: row.current_step,
+      totalSteps: row.total_steps,
+      nextDueAt: row.next_due_at ? row.next_due_at.toISOString() : null,
+      lastSentAt: row.last_sent_at ? row.last_sent_at.toISOString() : null,
+      lastError: row.last_error,
+      uncertainStep: row.uncertain_step,
+      revision: row.revision,
+    }));
+  });
+}
+
+export async function readConversationWaitRule(
+  pool: pg.Pool,
+  company: string,
+  actor: PersonActor,
+): Promise<ConversationWaitRule> {
+  return asViewer(pool, company, actor, async (client) => {
+    const { rows } = await client.query<{ rule: ConversationWaitRule }>(
+      "select weft.conversation_wait_rule_read() as rule",
+    );
+    return rows[0]?.rule ?? { unansweredMinutes: 10, enabled: true };
+  });
+}
+
+export async function saveConversationWaitRule(
+  pool: pg.Pool,
+  company: string,
+  actor: PersonActor,
+  input: ConversationWaitRule,
+): Promise<ConversationWaitRule> {
+  if (
+    !Number.isSafeInteger(input.unansweredMinutes) ||
+    input.unansweredMinutes < 1 ||
+    input.unansweredMinutes > 10_080
+  ) {
+    throw new RangeError("Invalid unansweredMinutes");
+  }
+  return performAction<ConversationWaitRule>(pool, {
+    companyId: company,
+    actor,
+    via: "web",
+    action: "core.conversations.wait_rule.saved@1",
+    target: { kind: "user", id: actor.id },
+    input: [input.unansweredMinutes, Boolean(input.enabled)],
+  });
+}
+
+type PreparedPass = ConversationSequenceRunSummary & {
+  deliveries?: (ChannelSendRequest & { id: string; kind: ChannelKind; lineKey: string })[];
+};
+
+// The simulator has no network effects. Keep locks through send and receipt,
+// so an interrupted transaction can safely retry the same immutable step.
+async function deliver(
+  client: pg.PoolClient,
+  pass: PreparedPass,
+  via: "web" | "worker",
+): Promise<ConversationSequenceRunSummary> {
+  const { deliveries = [], ...summary } = pass;
+  for (const { id, kind, lineKey, ...request } of deliveries) {
+    const identity = DEFAULT_SIMULATED_CHANNELS.find(
+      (line) => line.kind === kind && line.lineKey === lineKey,
+    );
+    if (!identity) throw new Error("Missing simulated adapter");
+    const adapter = new SimulatedChannelAdapter(identity);
+    const result = await adapter.send(request);
+    if (result.status !== "sent" || !result.externalId)
+      throw new Error("Missing simulated receipt");
+    await client.query(
+      via === "web"
+        ? "select weft.conversation_sequence_receipt($1,$2)"
+        : "select weft.conversation_sequence_worker_receipt($1,$2)",
+      [id, `${result.externalId}:${request.clientKey}`],
+    );
+  }
+  return summary;
+}
+
+/** Owner-triggered pass for the owner's own simulated deliveries. */
+export async function runConversationSequencesNow(
+  pool: pg.Pool,
+  company: string,
+  actor: PersonActor,
+): Promise<ConversationSequenceRunSummary> {
+  return asViewer(pool, company, actor, async (client) => {
+    const { rows } = await client.query<{ summary: PreparedPass }>(
+      "select weft.conversation_sequences_run_now() as summary",
+    );
+    return deliver(client, rows[0]!.summary, "web");
+  });
+}
+
+/** Worker pass (weft_jobs): runs due sequence steps and unanswered wait alerts. */
+export async function runConversationSequences(
+  pool: pg.Pool,
+  company: string,
+  nowIso?: string,
+): Promise<ConversationSequenceRunSummary> {
+  return withCompany(pool, company, async (client) => {
+    const { rows } = await client.query<{ ready: boolean }>(
+      "select to_regprocedure('weft.conversation_sequences_run_internal(timestamp with time zone)') is not null as ready",
+    );
+    if (!rows[0]?.ready) {
+      return {
+        sent: 0,
+        stoppedReply: 0,
+        channelMissing: 0,
+        stoppedAccess: 0,
+        uncertainBlocked: 0,
+        unansweredAlerted: 0,
+      };
+    }
+    const run = await client.query<{ summary: PreparedPass }>(
+      "select weft.conversation_sequences_run_internal($1) as summary",
+      [nowIso ?? null],
+    );
+    return deliver(client, run.rows[0]!.summary, "worker");
+  });
 }

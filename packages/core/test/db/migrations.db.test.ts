@@ -98,6 +98,7 @@ const SHIPPED = [
   "0089_after_sales",
   "0090_conversations",
   "0091_asset_import",
+  "0092_conversation_sequences",
 ];
 
 const databases: TestDatabase[] = [];
