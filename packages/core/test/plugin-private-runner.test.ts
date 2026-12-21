@@ -1,0 +1,276 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { generateKeyPairSync, randomUUID } from "node:crypto";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { checkManifestJson } from "@weft/plugin-manifest";
+import saluti from "@weft/plugin-saluti/manifest.json" with { type: "json" };
+import { afterEach, expect, it, vi } from "vitest";
+import {
+  createPrivatePluginPackage,
+  encodePrivateTrustConfig,
+  parsePrivateTrustConfig,
+} from "../src/plugin-integrity/private.ts";
+import { sha256, writeArtefact } from "../src/plugin-runner/artefact-store.ts";
+import { runnerFingerprint, TARGET_REPORT } from "../src/plugin-runner/gate.ts";
+import { startTargetPluginRunner } from "../src/plugin-runner/index.ts";
+import { TARGET_KEY } from "../src/plugin-runner/report-key.ts";
+import { REPORT_PROBES } from "../src/plugin-runner/report-probes.ts";
+import {
+  TARGET_BASE,
+  TARGET_DEADLINES,
+  TARGET_LIMITS,
+} from "../src/plugin-runner/target-profile.ts";
+import { publicConfig, signReport } from "./barrier/sign-report.ts";
+
+const runnerState = vi.hoisted(() => ({
+  executed: 0,
+  lastDigest: "",
+}));
+
+vi.mock("../src/plugin-runner/supervisor.ts", () => ({
+  startEngineeringSupervisor: () => {
+    throw new Error("engineering supervisor is unused");
+  },
+  startTargetSupervisor: async () => ({
+    async run(work: {
+      digest: string;
+      token: string;
+      start: (emit: (input: unknown) => void, signal: AbortSignal) => Promise<void>;
+    }) {
+      runnerState.executed++;
+      runnerState.lastDigest = work.digest;
+      await work.start(() => undefined, AbortSignal.timeout(5_000));
+      return "complete";
+    },
+    async close() {
+      return undefined;
+    },
+  }),
+}));
+
+const tempDirs: string[] = [];
+
+afterEach(async () => {
+  runnerState.executed = 0;
+  runnerState.lastDigest = "";
+  await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+});
+
+async function createReadyBarrierRoot() {
+  const root = await mkdtemp(join(tmpdir(), "weft-private-runner-root-"));
+  tempDirs.push(root);
+  const barrierKey = generateKeyPairSync("ed25519").privateKey;
+  for (const entry of [
+    "deploy/test-server/plugin-barrier.sh",
+    "deploy/test-server/compose.plugins.yaml",
+    "deploy/test-server/install-plugin-launcher.sh",
+    "deploy/test-server/weft-plugin-launcher-run.sh",
+    "deploy/test-server/weft-plugin-launcher.service",
+    "deploy/test-server/install.sh",
+    "packages/core/migrations/0035_plugin_context.sql",
+    "packages/core/migrations/0036_plugin_runner.sql",
+    "packages/core/migrations/0037_plugin_integrity.sql",
+    "packages/core/migrations/0065_plugin_assistant_read.sql",
+    "packages/core/migrations/0066_plugin_mcp_tools.sql",
+    "packages/core/migrations/0069_plugin_actions.sql",
+    "packages/core/migrations/0073_private_plugin_packages.sql",
+    "packages/core/src/plugin-context.ts",
+    "packages/core/src/plugin-integrity/index.ts",
+    "packages/core/src/plugin-integrity/private.ts",
+    "packages/core/src/plugins.ts",
+    "packages/core/src/plugin-runner/assistant-read.ts",
+    "packages/core/src/plugin-runner/mcp-tools.ts",
+    "packages/core/src/grants.ts",
+    "packages/core/src/tools/mcp-name.ts",
+    "packages/mcp/src/protocol.ts",
+    "packages/mcp/src/server.ts",
+    "plugins/vendite/release/manifest.json",
+    "plugins/vendite/release/plugin.mjs",
+    "packages/core/test/barrier/run.ts",
+    "packages/plugin-manifest/src/index.ts",
+    "packages/plugin-sdk/src/index.ts",
+    "pnpm-lock.yaml",
+  ]) {
+    await mkdir(dirname(join(root, entry)), { recursive: true });
+    await writeFile(join(root, entry), "fixture\n");
+  }
+  await mkdir(dirname(join(root, TARGET_REPORT)), { recursive: true });
+  await writeFile(join(root, TARGET_KEY), publicConfig(barrierKey));
+  const report = {
+    schema: 1 as const,
+    environment: "target" as const,
+    commit: "a".repeat(40),
+    fingerprint: await runnerFingerprint(root),
+    host: {
+      os: "Ubuntu 26.04 LTS",
+      kernel: "7.0.0",
+      arch: "x64",
+      docker: "29.0.0",
+      compose: "5.0.0",
+      cgroup: "v2 systemd",
+      controllers: "cpu memory pids",
+      apparmor: "enabled",
+      seccomp: "builtin",
+      noNewPrivileges: "daemon default",
+      yama: "1",
+      unprivilegedUserns: "1",
+      node: "24.0.0",
+    },
+    runtimeBase: TARGET_BASE,
+    image: `sha256:${"b".repeat(64)}`,
+    brokerUid: 61000,
+    limits: TARGET_LIMITS,
+    deadlines: TARGET_DEADLINES,
+    status: "passed" as const,
+    failed_check: null,
+    results: {
+      ...Object.fromEntries(REPORT_PROBES.map((probe) => [probe, "verified"])),
+      wall_deadline: "wall_timeout",
+      aggregate_memory: "oom_kill",
+      aggregate_pids: "limit_hit",
+      aggregate_cpu: "throttled",
+      broker_network: "isolated",
+      core_death: "lease_recovered_empty_cgroup",
+      settings_deviations: "verified",
+    },
+  };
+  await writeFile(join(root, TARGET_REPORT), signReport(report, barrierKey));
+  return root;
+}
+
+it("runs a verified private code plugin on target with empty artefacts and refuses digest mismatch", async () => {
+  const company = randomUUID();
+  const pluginId = "com.example.bottega.runner";
+  const releaseRoot = await createReadyBarrierRoot();
+  const store = await mkdtemp(join(tmpdir(), "weft-private-runner-store-"));
+  tempDirs.push(store);
+
+  const publisherKeys = generateKeyPairSync("ed25519");
+  const reviewerKeys = generateKeyPairSync("ed25519");
+  const trust = parsePrivateTrustConfig(
+    encodePrivateTrustConfig({
+      reviewerActive: reviewerKeys.publicKey,
+      publishers: { bottega: [publisherKeys.publicKey] },
+    }),
+  );
+
+  const manifestObj = {
+    ...saluti,
+    id: pluginId,
+    version: "1.0.0",
+    publisher: "bottega",
+  };
+  const code = "export function handle() { return { ok: true }; }\n";
+  const codeDigest = sha256(code);
+  await writeArtefact(store, codeDigest, Buffer.from(code, "utf8"), releaseRoot);
+
+  const manifestText = JSON.stringify(manifestObj);
+  const checkedManifest = checkManifestJson(manifestText);
+  if (!checkedManifest.ok) throw new Error("expected valid manifest");
+  const canonicalManifest = JSON.parse(JSON.stringify(checkedManifest.manifest));
+
+  const pkg = createPrivatePluginPackage({
+    companyId: company,
+    files: { "manifest.json": manifestText, "plugin.mjs": code },
+    publisherPrivateKey: publisherKeys.privateKey,
+    reviewerPrivateKey: reviewerKeys.privateKey,
+  });
+
+  const liveRow = {
+    manifest: canonicalManifest,
+    verified_manifest: canonicalManifest,
+    manifest_text: manifestText,
+    digests: pkg.digests,
+    revision: randomUUID(),
+    publisher_key: pkg.publisherSignature.key,
+    package_digest: pkg.packageDigest,
+    code_digest: codeDigest,
+    review_mode: "automatic",
+    approval: pkg.approval,
+  };
+
+  const fakePool = {
+    connect: async () => ({
+      on: () => undefined,
+      removeListener: () => undefined,
+      release: () => undefined,
+      async query(sql: string, args?: readonly unknown[]) {
+        if (sql.includes("current_setting")) return { rows: [{ company: "" }], command: "SELECT" };
+        if (sql === "begin") return { rows: [], command: "BEGIN" };
+        if (sql === "commit") return { rows: [], command: "COMMIT" };
+        if (sql === "rollback") return { rows: [], command: "ROLLBACK" };
+        if (sql.includes("set_config"))
+          return { rows: [{ company: args?.[1] ?? "" }], command: "SELECT" };
+        if (sql.includes("statement_timeout")) return { rows: [], command: "SET" };
+        if (sql.includes("pg_locks")) return { rows: [{ n: 0 }], command: "SELECT" };
+        if (sql.includes("count(*)") && sql.includes("plugin_private_live")) {
+          return { rows: [{ result: true }], command: "SELECT" };
+        }
+        if (sql.includes("plugin_private_live")) {
+          return { rows: [liveRow], command: "SELECT" };
+        }
+        throw new Error(`unexpected sql: ${sql}`);
+      },
+    }),
+  };
+
+  // 1. Target runner with empty `artefacts: {}` resolves and runs the live verified private plugin.
+  const targetRunner = await startTargetPluginRunner(
+    {
+      releaseRoot,
+      artefactStore: store,
+      artefacts: {},
+      privateOptions: { trust },
+    },
+    { business: fakePool as never, jobs: fakePool as never },
+  );
+  try {
+    const outcome = await targetRunner.runDeclaredAction(company, pluginId, "bottega.ping@1");
+    expect(outcome).toBe("invalid");
+    expect(runnerState.executed).toBe(1);
+    expect(runnerState.lastDigest).toBe(codeDigest);
+  } finally {
+    await targetRunner.close();
+  }
+
+  // 2. Runner configured with a mismatched digest refuses to execute before supervisor.run.
+  runnerState.executed = 0;
+  const mismatchedRunner = await startTargetPluginRunner(
+    {
+      releaseRoot,
+      artefactStore: store,
+      artefacts: {
+        [pluginId]: { publisher: "bottega", version: "1.0.0", digest: "f".repeat(64) },
+      },
+      privateOptions: { trust },
+    },
+    { business: fakePool as never, jobs: fakePool as never },
+  );
+  try {
+    const outcome = await mismatchedRunner.runDeclaredAction(company, pluginId, "bottega.ping@1");
+    expect(outcome).toBe("integrity_mismatch");
+    expect(runnerState.executed).toBe(0);
+  } finally {
+    await mismatchedRunner.close();
+  }
+
+  // 3. Stale barrier report prevents execution on load.
+  await writeFile(join(releaseRoot, "packages/core/src/plugins.ts"), "modified\n");
+  const staleRunner = await startTargetPluginRunner(
+    {
+      releaseRoot,
+      artefactStore: store,
+      artefacts: {},
+      privateOptions: { trust },
+    },
+    { business: fakePool as never, jobs: fakePool as never },
+  );
+  try {
+    const outcome = await staleRunner.runDeclaredAction(company, pluginId, "bottega.ping@1");
+    expect(outcome).toBe("barrier_report_stale");
+    expect(runnerState.executed).toBe(0);
+  } finally {
+    await staleRunner.close();
+  }
+});

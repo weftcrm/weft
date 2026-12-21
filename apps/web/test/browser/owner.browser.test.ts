@@ -44,7 +44,7 @@
 //   test/browser/safe-expect.ts, which prints neither, since the CI log keeps
 //   what a failing matcher prints.
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
 import { createServer } from "node:https";
@@ -69,7 +69,9 @@ import {
   closeImportSession,
   createPerson,
   createPool,
+  createPrivatePluginPackage,
   deliverPendingEffects,
+  encodePrivateTrustConfig,
   INDEXER_ROLE,
   importContact,
   importUserPasswordHash,
@@ -4085,7 +4087,7 @@ test("renders bilingual contact tabs with keyboard access and drops Saluti on ca
         },
       ],
     };
-    await plugins.locator("input[type=file]").setInputFiles({
+    await plugins.locator("input[name=manifest]").setInputFiles({
       name: "preview.json",
       mimeType: "application/json",
       buffer: Buffer.from(JSON.stringify(extra)),
@@ -6719,5 +6721,141 @@ test("connects an assistant across sign-in and exchanges the code without browse
     server.closeAllConnections();
     await stopApp(app);
     await pool.end();
+  }
+});
+
+test("shows publisher and permissions for a signed private package and refuses an altered artefact", async ({
+  browser,
+}) => {
+  test.setTimeout(90000);
+  const company = randomUUID();
+  const database = acceptanceDatabase("WEFT_DATABASE_URL", "_private");
+  const code = await installAndIssueCode(company, database);
+  const dir = await mkdtemp(join(tmpdir(), "private-pkg-browser-"));
+  const store = await mkdtemp(join(tmpdir(), "private-pkg-store-"));
+  const trustPath = join(dir, "trust.json");
+  const publisherKeys = generateKeyPairSync("ed25519");
+  const reviewerKeys = generateKeyPairSync("ed25519");
+  await writeFile(
+    trustPath,
+    encodePrivateTrustConfig({
+      reviewerActive: reviewerKeys.publicKey,
+      publishers: { bottega: [publisherKeys.publicKey] },
+    }),
+  );
+
+  const pluginId = "com.example.bottega.shelf";
+  const manifest = JSON.stringify({
+    ...saluti,
+    id: pluginId,
+    version: "1.0.0",
+    publisher: "bottega",
+  });
+  const codeSource = "export function handle() { return { ok: true }; }\n";
+  const validPkg = createPrivatePluginPackage({
+    companyId: company,
+    files: { "manifest.json": manifest, "plugin.mjs": codeSource },
+    publisherPrivateKey: publisherKeys.privateKey,
+    reviewerPrivateKey: reviewerKeys.privateKey,
+    reviewMode: "manual",
+  });
+  const alteredPkg = {
+    ...validPkg,
+    files: {
+      ...validPkg.files,
+      "plugin.mjs": Buffer.from(codeSource.replace("true", "false")).toString("base64"),
+    },
+  };
+  const validPath = join(dir, "valid-private.json");
+  const alteredPath = join(dir, "altered-private.json");
+  await writeFile(validPath, JSON.stringify(validPkg));
+  await writeFile(alteredPath, JSON.stringify(alteredPkg));
+
+  const port = 3106;
+  const origin = `http://127.0.0.1:${port}`;
+  const context = await browser.newContext({ baseURL: origin, locale: "en" });
+  const page = await context.newPage();
+  const errors = pageErrors(page);
+  let app: ChildProcess | undefined;
+  try {
+    app = await startApp(port, {
+      WEFT_BASE_URL: origin,
+      WEFT_COMPANY_ID: company,
+      WEFT_DATABASE_URL: database,
+      WEFT_BUSINESS_DATABASE_URL: acceptanceDatabase("WEFT_BUSINESS_DATABASE_URL", "_private"),
+      WEFT_JOBS_DATABASE_URL: acceptanceDatabase("WEFT_JOBS_DATABASE_URL", "_private"),
+      WEFT_PRIVATE_PLUGIN_KEYS: trustPath,
+      WEFT_PLUGIN_ARTEFACT_STORE: store,
+    });
+    const masked = nothingMasked();
+    await maskSecrets(page, masked);
+    await page.goto("/setup");
+    await typeQuietly(page.locator("input[name=code]"), code);
+    await page.getByLabel("Your name").fill("Owner");
+    await page.getByLabel("Email").fill("owner-private@example.test");
+    for (const field of ["password", "confirm"]) {
+      await typeQuietly(page.locator(`input[name=${field}]`), PASSWORD);
+    }
+    await page.getByRole("button", { name: "Create the owner" }).click();
+    await expectAt(page, /\/two-factor$/);
+    await expect(page.locator("input[name=code]")).toBeVisible();
+    const seed = secretOfKey(masked.keys[0] ?? "");
+    while (Date.now() % 30000 > 25000) await page.waitForTimeout(500);
+    await typeQuietly(page.locator("input[name=code]"), totpCode(seed, totpStep(Date.now()) - 1));
+    await page.getByRole("button", { name: "Turn on two-step sign-in" }).click();
+    await expect.poll(() => masked.codePages).toBe(1);
+    await page.unrouteAll({ behavior: "wait" });
+
+    await page.goto("/settings");
+    const plugins = page.locator("section[aria-labelledby=settings-plugins]");
+    const privateInput = plugins.getByLabel("Private package file");
+
+    // Altered artefact is refused and installs nothing.
+    await privateInput.setInputFiles(alteredPath);
+    await plugins.getByRole("button", { name: "Review private package" }).click();
+    await expect(
+      plugins.getByText(
+        "A file in the private plugin package does not match its signed digest. The package was refused.",
+      ),
+    ).toBeVisible();
+    await expect(plugins.locator(`[data-private-preview="${pluginId}"]`)).toHaveCount(0);
+
+    // Valid signed package shows publisher, key fingerprint, review mode and permissions.
+    await privateInput.setInputFiles(validPath);
+    await plugins.getByRole("button", { name: "Review private package" }).click();
+    const preview = plugins.locator(`[data-private-preview="${pluginId}"]`);
+    await expect(preview).toBeVisible();
+    await expect(
+      preview.getByText(`Publisher: bottega (key ${validPkg.publisherSignature.key.slice(0, 16)})`),
+    ).toBeVisible();
+    await expect(preview.getByText("Company review: manual")).toBeVisible();
+    await expect(preview.getByText(/Requested permissions/)).toBeVisible();
+
+    // Confirm consent and install.
+    await preview.locator("input[name=consent]").check();
+    await preview.getByRole("button", { name: "Install private plugin" }).click();
+    await expectAt(page, /pluginAnswer=installed/);
+
+    const row = plugins.locator("li").filter({ hasText: pluginId });
+    await expect(row).toBeVisible();
+    await expect(row.getByText("Version 1.0.0 · Publisher bottega")).toBeVisible();
+    await expect(row.getByText(/Private review \(manual\)/)).toBeVisible();
+    await expect(row.getByText("Disabled", { exact: true })).toBeVisible();
+
+    for (const viewport of [
+      { width: 1440, height: 1000 },
+      { width: 390, height: 844 },
+    ]) {
+      await page.setViewportSize(viewport);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+        true,
+      );
+    }
+    expectNoPageErrors(errors);
+  } finally {
+    await context.close();
+    await stopApp(app);
+    await rm(dir, { recursive: true, force: true });
+    await rm(store, { recursive: true, force: true });
   }
 });

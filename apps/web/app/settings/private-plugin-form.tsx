@@ -1,0 +1,207 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+"use client";
+
+import type { PrivatePackagePreview } from "@weft/core";
+import { useRef, useState } from "react";
+import type { Locale } from "../../i18n/locale";
+import { type MessageKey, translator } from "../../i18n/translate";
+import { FormError } from "../../ui/input";
+
+const PRIVATE_ANSWERS = new Set([
+  "manifest",
+  "unavailable",
+  "content_refused",
+  "denied",
+  "install_conflict",
+  "integrity_mismatch",
+  "integrity_unavailable",
+  "publisher_mismatch",
+  "private_trust_unavailable",
+  "private_package_invalid",
+  "private_digest_mismatch",
+  "private_publisher_untrusted",
+  "private_signature_invalid",
+  "private_approval_invalid",
+  "private_approval_expired",
+  "private_company_mismatch",
+  "private_identity_mismatch",
+  "consent_required",
+]);
+
+function shortFingerprint(hex: string): string {
+  return hex.slice(0, 16);
+}
+
+interface InspectResponse {
+  readonly ok: boolean;
+  readonly preview?: PrivatePackagePreview;
+  readonly answer?: string;
+  readonly message?: string;
+  readonly redirect?: string;
+}
+
+export function PrivatePluginForm({ locale }: { locale: Locale }) {
+  const t = translator(locale);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [preview, setPreview] = useState<PrivatePackagePreview | null>(null);
+  const [errorText, setErrorText] = useState<string | undefined>(undefined);
+  const [busy, setBusy] = useState(false);
+
+  function formatError(answer?: string, message?: string): string {
+    if (answer === "manifest" && message) return message;
+    if (answer && PRIVATE_ANSWERS.has(answer)) {
+      return t(`settings.plugins.answer.${answer}` as MessageKey);
+    }
+    return t("settings.plugins.answer.unavailable");
+  }
+
+  async function handleInspect(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const file = fileRef.current?.files?.[0] ?? null;
+    if (!file) {
+      setPreview(null);
+      setErrorText(t("settings.plugins.answer.private_package_invalid"));
+      return;
+    }
+    setBusy(true);
+    setErrorText(undefined);
+    setPreview(null);
+    try {
+      const body = new FormData();
+      body.set("operation", "inspect");
+      body.set("privatePackage", file);
+      const response = await fetch("/settings/plugins/private", {
+        method: "POST",
+        body,
+        cache: "no-store",
+        redirect: "error",
+      });
+      const data = (await response.json()) as InspectResponse;
+      if (!data.ok || !data.preview) {
+        setSelectedFile(null);
+        setErrorText(formatError(data.answer, data.message));
+        return;
+      }
+      setSelectedFile(file);
+      setPreview(data.preview);
+    } catch {
+      setSelectedFile(null);
+      setErrorText(t("settings.plugins.answer.unavailable"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleInstall(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!preview || !selectedFile) return;
+    const form = new FormData(event.currentTarget);
+    if (form.get("consent") !== "yes") {
+      setErrorText(t("settings.plugins.answer.consent_required"));
+      return;
+    }
+    setBusy(true);
+    setErrorText(undefined);
+    try {
+      const body = new FormData();
+      body.set("operation", "install");
+      body.set("privatePackage", selectedFile);
+      body.set("consentDigest", preview.consentDigest);
+      body.set("consent", "yes");
+      const response = await fetch("/settings/plugins/private", {
+        method: "POST",
+        body,
+        cache: "no-store",
+        redirect: "error",
+      });
+      const data = (await response.json()) as InspectResponse;
+      if (!data.ok || !data.redirect) {
+        setErrorText(formatError(data.answer, data.message));
+        return;
+      }
+      window.location.assign(data.redirect);
+    } catch {
+      setErrorText(t("settings.plugins.answer.unavailable"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="private-plugin">
+      <h3>{t("settings.plugins.private.heading")}</h3>
+      <FormError text={errorText} />
+      <form className="form form--inline" onSubmit={handleInspect}>
+        <label>
+          {t("settings.plugins.private.file")}
+          <input
+            ref={fileRef}
+            className="field__input"
+            type="file"
+            name="privatePackage"
+            accept=".json,application/json"
+            required
+          />
+        </label>
+        <button type="submit" className="button" disabled={busy}>
+          {t("settings.plugins.private.review")}
+        </button>
+      </form>
+      {preview === null ? null : (
+        <section
+          className="room__section"
+          data-private-preview={preview.pluginId}
+          aria-label={t("settings.plugins.private.heading")}
+        >
+          <p>
+            <strong>{preview.pluginId}</strong>{" "}
+            {t("settings.plugins.identity", {
+              version: preview.version,
+              publisher: preview.publisher,
+            })}
+          </p>
+          <p>
+            {t("settings.plugins.private.publisher", {
+              publisher: preview.publisher,
+              key: shortFingerprint(preview.publisherKey),
+            })}
+          </p>
+          <p>{t(`settings.plugins.private.approval.${preview.reviewMode}`)}</p>
+          <p>
+            {t("settings.plugins.private.digest", {
+              digest: shortFingerprint(preview.packageDigest),
+            })}
+          </p>
+          {preview.hasCode ? <p>{t("settings.plugins.private.code")}</p> : null}
+          <p>
+            <strong>{t("settings.plugins.private.permissions")}</strong>
+          </p>
+          <p>{preview.permissions || t("settings.plugins.private.noPermissions")}</p>
+          <form className="form" onSubmit={handleInstall}>
+            <label>
+              <input type="checkbox" name="consent" value="yes" required />{" "}
+              {t("settings.plugins.private.consent")}
+            </label>
+            <div className="form form--inline">
+              <button type="submit" className="button button--primary" disabled={busy}>
+                {t("settings.plugins.private.install")}
+              </button>
+              <button
+                type="button"
+                className="button"
+                disabled={busy}
+                onClick={() => {
+                  setPreview(null);
+                  setSelectedFile(null);
+                }}
+              >
+                {t("settings.plugins.private.cancel")}
+              </button>
+            </div>
+          </form>
+        </section>
+      )}
+    </div>
+  );
+}

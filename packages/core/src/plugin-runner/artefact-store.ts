@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat, open } from "node:fs/promises";
-import { join } from "node:path";
+import { lstat, mkdtemp, open, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { isAbsolute, join, relative, sep } from "node:path";
+import { repositoryRoot } from "../repository-root.ts";
 
 export const MAX_FILE_BYTES = 1024 * 1024;
+export const ARTEFACT_DIGEST = /^[0-9a-f]{64}$/;
 export class ArtefactMismatch extends Error {}
 
 export class ArtefactChanged extends Error {
@@ -19,8 +21,91 @@ export class ArtefactChanged extends Error {
 export const sha256 = (bytes: NodeJS.ArrayBufferView | string) =>
   createHash("sha256").update(bytes).digest("hex");
 
+export function validateArtefactDigest(digest: string): string {
+  if (!ARTEFACT_DIGEST.test(digest)) throw new ArtefactMismatch("Invalid artefact digest");
+  return digest;
+}
+
 export function artefactPath(store: string, digest: string) {
-  return join(store, `${digest}.mjs`);
+  return join(store, `${validateArtefactDigest(digest)}.mjs`);
+}
+
+function isInsideDirectory(candidate: string, parent: string): boolean {
+  const rel = relative(parent, candidate);
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+}
+
+/**
+ * Verify that the content-addressed artefact store is an absolute real
+ * directory outside the repository checkout.
+ */
+export async function assertExternalArtefactStore(
+  store: string,
+  checkoutRoot = repositoryRoot(),
+): Promise<string> {
+  if (!isAbsolute(store)) throw new Error("Artefact store path must be absolute");
+  const stat = await lstat(store);
+  if (!stat.isDirectory()) throw new Error("Artefact store must be a directory");
+  const [realStore, realRoot] = await Promise.all([
+    realpath(store),
+    realpath(checkoutRoot).catch(() => checkoutRoot),
+  ]);
+  if (isInsideDirectory(realStore, realRoot)) {
+    throw new Error("Artefact store must be outside the repository checkout");
+  }
+  return store;
+}
+
+/**
+ * Atomically store a content-addressed plugin bundle outside the checkout,
+ * verifying its SHA-256 digest before and after staging.
+ */
+export async function writeArtefact(
+  store: string,
+  digest: string,
+  bytes: Buffer,
+  checkoutRoot = repositoryRoot(),
+): Promise<string> {
+  validateArtefactDigest(digest);
+  await assertExternalArtefactStore(store, checkoutRoot);
+  if (bytes.length === 0 || bytes.length > MAX_FILE_BYTES) {
+    throw new ArtefactMismatch("Invalid artefact size");
+  }
+  if (sha256(bytes) !== digest) {
+    throw new ArtefactMismatch("Artefact digest mismatch");
+  }
+  const stage = await mkdtemp(join(store, `.${digest}-`));
+  try {
+    const pending = artefactPath(stage, digest);
+    await writeFile(pending, bytes, { flag: "wx", mode: 0o444 });
+    const verified = await readArtefactFile(pending, bytes.length);
+    if (sha256(verified) !== digest) {
+      throw new ArtefactMismatch("Staged artefact digest mismatch");
+    }
+    const target = artefactPath(store, digest);
+    await rename(pending, target);
+    return target;
+  } finally {
+    await rm(stage, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
+/**
+ * Read a stored content-addressed plugin bundle from an external store and
+ * verify its SHA-256 digest on every load.
+ */
+export async function verifyStoredArtefact(
+  store: string,
+  digest: string,
+  checkoutRoot = repositoryRoot(),
+): Promise<Buffer> {
+  validateArtefactDigest(digest);
+  await assertExternalArtefactStore(store, checkoutRoot);
+  const bytes = await readArtefactFile(artefactPath(store, digest), MAX_FILE_BYTES);
+  if (bytes.length === 0 || sha256(bytes) !== digest) {
+    throw new ArtefactMismatch("Stored artefact digest mismatch");
+  }
+  return bytes;
 }
 
 /** Read a bounded regular file with one link, including if its path races. */

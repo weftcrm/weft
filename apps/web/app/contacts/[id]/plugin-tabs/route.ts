@@ -4,6 +4,7 @@ import {
   CONTACT_SLOTS,
   issuePluginContext,
   loadOfficialPlugin,
+  loadPrivatePlugin,
   logPluginReloadRefusal,
   PluginContextContendedError,
   type PluginContextTarget,
@@ -47,7 +48,9 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
     );
     const projected = await Promise.all(
       tabs.map(async ({ publisher, tab }) => {
-        const verified = await loadOfficialPlugin(host, company, tab.pluginId, publisher);
+        const verified =
+          (await loadOfficialPlugin(host, company, tab.pluginId, publisher)) ??
+          (await loadPrivatePlugin(host, company, tab.pluginId, publisher));
         if (verified && verified.answer !== "verified") return null;
         if (verified !== undefined) {
           const view = verified.manifest.ui.find(({ slot: declared }) => declared === slot);

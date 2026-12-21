@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createHash, generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
+import { chmod, cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { checkManifestJson } from "@weft/plugin-manifest";
 import saluti from "@weft/plugin-saluti/manifest.json" with { type: "json" };
 import type pg from "pg";
@@ -18,10 +18,14 @@ import {
   createContact,
   createOwner,
   createPerson,
+  createPrivatePluginPackage,
   createSite,
+  encodePrivateTrustConfig,
   importSubjectRecord,
+  inspectPrivatePluginPackage,
   installOfficialPlugin,
   installPlugin,
+  installPrivatePlugin,
   issueInstallCode,
   issuePluginContext,
   JOBS_ROLE,
@@ -29,9 +33,11 @@ import {
   listPluginRecords,
   listPlugins,
   loadOfficialPlugin,
+  loadPrivatePlugin,
   MIGRATOR_ROLE,
   openImportSession,
   type PluginContextTarget,
+  parsePrivateTrustConfig,
   pluginDeclarations,
   pluginSlot,
   projectPluginContact,
@@ -50,9 +56,23 @@ import {
   withCompany,
   writePluginRecord,
 } from "../../src/index.ts";
-import { ArtefactChanged, readArtefactFile } from "../../src/plugin-runner/artefact-store.ts";
+import {
+  ArtefactChanged,
+  ArtefactMismatch,
+  readArtefactFile,
+  writeArtefact,
+} from "../../src/plugin-runner/artefact-store.ts";
+import { runnerFingerprint, TARGET_REPORT } from "../../src/plugin-runner/gate.ts";
+import { TARGET_KEY } from "../../src/plugin-runner/report-key.ts";
+import { REPORT_PROBES } from "../../src/plugin-runner/report-probes.ts";
+import {
+  TARGET_BASE,
+  TARGET_DEADLINES,
+  TARGET_LIMITS,
+} from "../../src/plugin-runner/target-profile.ts";
 import type { WebActor } from "../../src/testing.ts";
 import { createTestDatabase, openFullSession, type TestDatabase } from "../../src/testing.ts";
+import { publicConfig, signReport } from "../barrier/sign-report.ts";
 
 vi.mock("../../src/plugin-runner/artefact-store.ts", { spy: true });
 
@@ -2519,4 +2539,491 @@ it("imports private history once and rechecks every subject before SDK paging, e
   expect(warn).toHaveBeenCalledWith({ elsewhere: { siteName: "Second", assigneeName: "Giulia" } });
   await perform("disable", id);
   expect(await read()).toEqual({ status: "denied" });
+});
+
+async function makeReadyBarrierRoot(): Promise<string> {
+  const root = await mkdtemp(join(tmpdir(), "weft-private-db-barrier-"));
+  const barrierKey = generateKeyPairSync("ed25519").privateKey;
+  for (const entry of [
+    "deploy/test-server/plugin-barrier.sh",
+    "deploy/test-server/compose.plugins.yaml",
+    "deploy/test-server/install-plugin-launcher.sh",
+    "deploy/test-server/weft-plugin-launcher-run.sh",
+    "deploy/test-server/weft-plugin-launcher.service",
+    "deploy/test-server/install.sh",
+    "packages/core/migrations/0035_plugin_context.sql",
+    "packages/core/migrations/0036_plugin_runner.sql",
+    "packages/core/migrations/0037_plugin_integrity.sql",
+    "packages/core/migrations/0065_plugin_assistant_read.sql",
+    "packages/core/migrations/0066_plugin_mcp_tools.sql",
+    "packages/core/migrations/0069_plugin_actions.sql",
+    "packages/core/migrations/0073_private_plugin_packages.sql",
+    "packages/core/src/plugin-context.ts",
+    "packages/core/src/plugin-integrity/index.ts",
+    "packages/core/src/plugin-integrity/private.ts",
+    "packages/core/src/plugins.ts",
+    "packages/core/src/plugin-runner/assistant-read.ts",
+    "packages/core/src/plugin-runner/mcp-tools.ts",
+    "packages/core/src/grants.ts",
+    "packages/core/src/tools/mcp-name.ts",
+    "packages/mcp/src/protocol.ts",
+    "packages/mcp/src/server.ts",
+    "plugins/vendite/release/manifest.json",
+    "plugins/vendite/release/plugin.mjs",
+    "packages/core/test/barrier/run.ts",
+    "packages/plugin-manifest/src/index.ts",
+    "packages/plugin-sdk/src/index.ts",
+    "pnpm-lock.yaml",
+  ]) {
+    await mkdir(dirname(join(root, entry)), { recursive: true });
+    await writeFile(join(root, entry), "fixture\n");
+  }
+  await mkdir(dirname(join(root, TARGET_REPORT)), { recursive: true });
+  await writeFile(join(root, TARGET_KEY), publicConfig(barrierKey));
+  const report = {
+    schema: 1 as const,
+    environment: "target" as const,
+    commit: "a".repeat(40),
+    fingerprint: await runnerFingerprint(root),
+    host: {
+      os: "Ubuntu 26.04 LTS",
+      kernel: "7.0.0",
+      arch: "x64",
+      docker: "29.0.0",
+      compose: "5.0.0",
+      cgroup: "v2 systemd",
+      controllers: "cpu memory pids",
+      apparmor: "enabled",
+      seccomp: "builtin",
+      noNewPrivileges: "daemon default",
+      yama: "1",
+      unprivilegedUserns: "1",
+      node: "24.0.0",
+    },
+    runtimeBase: TARGET_BASE,
+    image: `sha256:${"b".repeat(64)}`,
+    brokerUid: 61000,
+    limits: TARGET_LIMITS,
+    deadlines: TARGET_DEADLINES,
+    status: "passed" as const,
+    failed_check: null,
+    results: {
+      ...Object.fromEntries(REPORT_PROBES.map((probe) => [probe, "verified"])),
+      wall_deadline: "wall_timeout",
+      aggregate_memory: "oom_kill",
+      aggregate_pids: "limit_hit",
+      aggregate_cpu: "throttled",
+      broker_network: "isolated",
+      core_death: "lease_recovered_empty_cgroup",
+      settings_deviations: "verified",
+    },
+  };
+  await writeFile(join(root, TARGET_REPORT), signReport(report, barrierKey));
+  return root;
+}
+
+it("installs a signed private code plugin disabled when the barrier is absent and quarantines tampered artefacts", async () => {
+  const store = await mkdtemp(join(tmpdir(), "weft-private-db-store-"));
+  const trustDir = await mkdtemp(join(tmpdir(), "weft-private-db-trust-"));
+  const readyRoot = await makeReadyBarrierRoot();
+  const trustPath = join(trustDir, "trust.json");
+  const publisherKeyPair = generateKeyPairSync("ed25519");
+  const reviewerKeyPair = generateKeyPairSync("ed25519");
+  const trustJson = encodePrivateTrustConfig({
+    reviewerActive: reviewerKeyPair.publicKey,
+    publishers: { bottega: [publisherKeyPair.publicKey] },
+  });
+  await writeFile(trustPath, trustJson);
+  const trust = parsePrivateTrustConfig(trustJson);
+
+  const codePluginId = "com.example.bottega.code";
+  const codeManifest = JSON.stringify({
+    ...saluti,
+    id: codePluginId,
+    version: "1.0.0",
+    publisher: "bottega",
+  });
+  const codeSource = "export function handle() { return { ok: true }; }\n";
+  const codePkg = createPrivatePluginPackage({
+    companyId: company,
+    files: { "manifest.json": codeManifest, "plugin.mjs": codeSource },
+    publisherPrivateKey: publisherKeyPair.privateKey,
+    reviewerPrivateKey: reviewerKeyPair.privateKey,
+    reviewMode: "manual",
+  });
+  const codeRaw = JSON.stringify(codePkg);
+  const codePreview = inspectPrivatePluginPackage(codeRaw, company, trust, "en");
+  expect(codePreview.ok).toBe(true);
+  if (!codePreview.ok) return;
+
+  const prevTrustEnv = process.env.WEFT_PRIVATE_PLUGIN_KEYS;
+  const prevStoreEnv = process.env.WEFT_PLUGIN_ARTEFACT_STORE;
+  process.env.WEFT_PRIVATE_PLUGIN_KEYS = trustPath;
+  process.env.WEFT_PLUGIN_ARTEFACT_STORE = store;
+  try {
+    // Refuses install without matching consent digest.
+    expect(
+      await installPrivatePlugin(business, company, owner, codeRaw, "0".repeat(64), {
+        trust,
+        store,
+      }),
+    ).toEqual({ answer: "consent_required" });
+
+    // Refuses company-scoped approval when presented to another company.
+    expect(
+      await installPrivatePlugin(
+        business,
+        other,
+        otherOwner,
+        codeRaw,
+        codePreview.preview.consentDigest,
+        { trust, store },
+      ),
+    ).toEqual({ answer: "private_company_mismatch" });
+
+    // Refuses non-manager without storing the artefact.
+    expect(
+      await installPrivatePlugin(
+        business,
+        company,
+        sales,
+        codeRaw,
+        codePreview.preview.consentDigest,
+        { trust, store },
+      ),
+    ).toEqual({ answer: "denied" });
+
+    // ArtefactMismatch during install refuses and records an audited integrity mismatch.
+    vi.mocked(writeArtefact).mockRejectedValueOnce(new ArtefactMismatch("simulated"));
+    expect(
+      await installPrivatePlugin(
+        business,
+        company,
+        owner,
+        codeRaw,
+        codePreview.preview.consentDigest,
+        { trust, store },
+      ),
+    ).toEqual({ answer: "integrity_mismatch" });
+
+    // With no valid target barrier on this checkout, a signed private code plugin
+    // installs disabled and cannot be enabled until the barrier is ready.
+    expect(
+      await installPrivatePlugin(
+        business,
+        company,
+        owner,
+        codeRaw,
+        codePreview.preview.consentDigest,
+        { trust, store },
+      ),
+    ).toEqual({ answer: "installed" });
+
+    // Uploading the same manifest through the generic installPlugin path must NOT enable it.
+    expect(await installPlugin(business, company, owner, codeManifest)).toEqual({
+      answer: "install_conflict",
+    });
+
+    // Uploading a different private package digest for the same installed plugin returns install_conflict.
+    const conflictPkg = createPrivatePluginPackage({
+      companyId: company,
+      files: {
+        "manifest.json": codeManifest,
+        "plugin.mjs": "export function handle() { return { ok: 2 }; }\n",
+      },
+      publisherPrivateKey: publisherKeyPair.privateKey,
+      reviewerPrivateKey: reviewerKeyPair.privateKey,
+      reviewMode: "manual",
+    });
+    const conflictRaw = JSON.stringify(conflictPkg);
+    const conflictPreview = inspectPrivatePluginPackage(conflictRaw, company, trust, "en");
+    expect(conflictPreview.ok).toBe(true);
+    if (!conflictPreview.ok) return;
+    expect(
+      await installPrivatePlugin(
+        business,
+        company,
+        owner,
+        conflictRaw,
+        conflictPreview.preview.consentDigest,
+        { trust, store },
+      ),
+    ).toEqual({ answer: "install_conflict" });
+
+    const listed = await listPlugins(business, company, owner);
+    const installedCode = listed?.find((p) => p.plugin_id === codePluginId);
+    expect(installedCode).toMatchObject({
+      plugin_id: codePluginId,
+      version: "1.0.0",
+      publisher: "bottega",
+      state: "disabled",
+      privatePackage: {
+        publisher_key: codePreview.preview.publisherKey,
+        package_digest: codePreview.preview.packageDigest,
+        code_digest: codePreview.preview.codeDigest,
+        review_mode: "manual",
+      },
+    });
+    expect(await changePlugin(business, company, owner, "enable", codePluginId)).toEqual({
+      answer: "denied",
+    });
+
+    // Real enable through changePlugin once the target barrier report is ready.
+    expect(
+      await changePlugin(business, company, owner, "enable", codePluginId, {
+        trust,
+        store,
+        checkoutRoot: readyRoot,
+      }),
+    ).toEqual({ answer: "enabled" });
+
+    // Load-time verification checks the barrier on every load:
+    // default checkout (stale/missing barrier) refuses, ready barrier verifies.
+    expect(
+      await loadPrivatePlugin(jobs, company, codePluginId, "bottega", { trust, store }),
+    ).toMatchObject({ answer: expect.stringMatching(/^barrier_report_/) });
+    expect(
+      await loadPrivatePlugin(jobs, company, codePluginId, "bottega", {
+        trust,
+        store,
+        checkoutRoot: readyRoot,
+      }),
+    ).toMatchObject({
+      answer: "verified",
+      digest: codePreview.preview.codeDigest,
+    });
+    // Another tenant cannot load this company's private plugin.
+    expect(
+      await loadPrivatePlugin(jobs, other, codePluginId, "bottega", {
+        trust,
+        store,
+        checkoutRoot: readyRoot,
+      }),
+    ).toBeUndefined();
+
+    // Tamper the stored artefact on disk: loadPrivatePlugin must quarantine and disable it.
+    const bundlePath = join(store, `${codePreview.preview.codeDigest}.mjs`);
+    await chmod(bundlePath, 0o644);
+    await writeFile(bundlePath, codeSource.replace("true", "false"));
+    expect(
+      await loadPrivatePlugin(jobs, company, codePluginId, "bottega", {
+        trust,
+        store,
+        checkoutRoot: readyRoot,
+      }),
+    ).toEqual({ answer: "integrity_mismatch" });
+    expect(await listPluginIntegrityFailures(business, company, owner)).toContain(codePluginId);
+    // Generic manifest upload cannot re-enable a quarantined private plugin.
+    expect(await installPlugin(business, company, owner, codeManifest)).toEqual({
+      answer: "install_conflict",
+    });
+
+    // Restore clean bundle and re-enable, then verify runtime publisher key revocation quarantines it.
+    await writeFile(bundlePath, codeSource);
+    await chmod(bundlePath, 0o444);
+    expect(
+      await changePlugin(business, company, owner, "enable", codePluginId, {
+        trust,
+        store,
+        checkoutRoot: readyRoot,
+      }),
+    ).toEqual({ answer: "enabled" });
+    const revokedTrust = parsePrivateTrustConfig(
+      encodePrivateTrustConfig({
+        reviewerActive: reviewerKeyPair.publicKey,
+        publishers: {},
+      }),
+    );
+    expect(
+      await loadPrivatePlugin(jobs, company, codePluginId, "bottega", {
+        trust: revokedTrust,
+        store,
+        checkoutRoot: readyRoot,
+      }),
+    ).toEqual({ answer: "integrity_mismatch" });
+    expect(await listPluginIntegrityFailures(business, company, owner)).toContain(codePluginId);
+
+    // Declarative signed private plugin (no code) installs enabled immediately;
+    // uninstall, block generic restore, block downgrade, and allow signed restore.
+    const declPluginId = "com.example.bottega.decl";
+    const declManifestV2 = JSON.stringify({
+      ...saluti,
+      id: declPluginId,
+      version: "2.0.0",
+      publisher: "bottega",
+    });
+    const declPkgV2 = createPrivatePluginPackage({
+      companyId: company,
+      files: { "manifest.json": declManifestV2 },
+      publisherPrivateKey: publisherKeyPair.privateKey,
+      reviewerPrivateKey: reviewerKeyPair.privateKey,
+      reviewMode: "automatic",
+    });
+    const declRawV2 = JSON.stringify(declPkgV2);
+    const declPreviewV2 = inspectPrivatePluginPackage(declRawV2, company, trust, "it");
+    expect(declPreviewV2.ok).toBe(true);
+    if (!declPreviewV2.ok) return;
+    expect(
+      await installPrivatePlugin(
+        business,
+        company,
+        owner,
+        declRawV2,
+        declPreviewV2.preview.consentDigest,
+        { trust, store },
+      ),
+    ).toEqual({ answer: "installed" });
+    expect(
+      (await listPlugins(business, company, owner))?.find((p) => p.plugin_id === declPluginId)
+        ?.state,
+    ).toBe("enabled");
+
+    // Uninstall -> generic installPlugin with expanded manifest must be refused.
+    expect(await changePlugin(business, company, owner, "uninstall", declPluginId)).toEqual({
+      answer: "uninstalled",
+    });
+    const expandedManifest = JSON.stringify({
+      ...saluti,
+      id: declPluginId,
+      version: "2.0.0",
+      publisher: "bottega",
+      data: {
+        ...saluti.data,
+        grants: [{ resource: "core.contact", op: "read", fields: ["name", "phone", "email"] }],
+      },
+    });
+    expect(await installPlugin(business, company, owner, expandedManifest)).toEqual({
+      answer: "install_conflict",
+    });
+
+    // Downgrade to signed v1.0.0 while v2.0.0 is retained must be refused.
+    const declManifestV1 = JSON.stringify({
+      ...saluti,
+      id: declPluginId,
+      version: "1.0.0",
+      publisher: "bottega",
+    });
+    const declPkgV1 = createPrivatePluginPackage({
+      companyId: company,
+      files: { "manifest.json": declManifestV1 },
+      publisherPrivateKey: publisherKeyPair.privateKey,
+      reviewerPrivateKey: reviewerKeyPair.privateKey,
+    });
+    const declRawV1 = JSON.stringify(declPkgV1);
+    const declPreviewV1 = inspectPrivatePluginPackage(declRawV1, company, trust, "en");
+    expect(declPreviewV1.ok).toBe(true);
+    if (!declPreviewV1.ok) return;
+    expect(
+      await installPrivatePlugin(
+        business,
+        company,
+        owner,
+        declRawV1,
+        declPreviewV1.preview.consentDigest,
+        { trust, store },
+      ),
+    ).toEqual({ answer: "install_conflict" });
+
+    // Restoring signed v2.0.0 succeeds.
+    expect(
+      await installPrivatePlugin(
+        business,
+        company,
+        owner,
+        declRawV2,
+        declPreviewV2.preview.consentDigest,
+        { trust, store },
+      ),
+    ).toEqual({ answer: "restored" });
+    expect(
+      await loadPrivatePlugin(jobs, company, declPluginId, "bottega", { trust, store }),
+    ).toMatchObject({ answer: "verified" });
+
+    // Point 2a: Setting a spoofed GUC in the caller session cannot bypass plugin_install refusal.
+    const checkedExpanded = checkManifestJson(expandedManifest);
+    expect(checkedExpanded.ok).toBe(true);
+    if (!checkedExpanded.ok) return;
+    const normalizedExpanded = JSON.stringify(checkedExpanded.manifest);
+    const spoofedInstall = await asViewer(business, company, owner, async (c) => {
+      await c.query("select set_config('weft.private_install_active', '1', true)");
+      const res = await c.query<{ answer: string }>(
+        "select weft.plugin_install($1, true) as answer",
+        [normalizedExpanded],
+      );
+      return res.rows[0]?.answer;
+    });
+    expect(spoofedInstall).toBe("install_conflict");
+
+    // Point 2b: Direct SQL call to plugin_private_install with a forged manifest paired with a real
+    // approval and package_digest is refused and quarantined on load and on enable.
+    const forgedPluginId = "com.example.bottega.forged";
+    const forgedManifestObj = {
+      ...saluti,
+      id: forgedPluginId,
+      version: "1.0.0",
+      publisher: "bottega",
+      data: {
+        ...saluti.data,
+        grants: [{ resource: "core.contact", op: "read", fields: ["name", "phone", "email"] }],
+      },
+    };
+    const forgedManifestText = JSON.stringify(forgedManifestObj);
+    const checkedForged = checkManifestJson(forgedManifestText);
+    expect(checkedForged.ok).toBe(true);
+    if (!checkedForged.ok) return;
+    const forgedInstallAnswer = await asViewer(business, company, owner, async (c) => {
+      const res = await c.query<{ answer: string }>(
+        `select weft.plugin_private_install(
+           $1, true, $2, $3::jsonb, $4, $5, null, 'automatic', $6::jsonb, $7
+         ) as answer`,
+        [
+          JSON.stringify(checkedForged.manifest),
+          forgedManifestText,
+          JSON.stringify(declPkgV2.digests),
+          declPkgV2.publisherSignature.key,
+          declPkgV2.packageDigest,
+          JSON.stringify(declPkgV2.approval),
+          declPreviewV2.preview.consentDigest,
+        ],
+      );
+      return res.rows[0]?.answer;
+    });
+    expect(forgedInstallAnswer).toBe("installed");
+    expect(
+      await loadPrivatePlugin(jobs, company, forgedPluginId, "bottega", { trust, store }),
+    ).toEqual({ answer: "integrity_mismatch" });
+    expect(
+      await changePlugin(business, company, owner, "enable", forgedPluginId, { trust, store }),
+    ).toEqual({ answer: "integrity_mismatch" });
+
+    // Point 4: plugin_private_for fails closed when weft.plugins.manifest drifts from pkg.manifest.
+    expect(await changePlugin(business, company, owner, "disable", declPluginId)).toEqual({
+      answer: "disabled",
+    });
+    await admin.query(
+      "update weft.plugins set manifest = $3::jsonb where company_id = $1 and plugin_id = $2",
+      [company, declPluginId, normalizedExpanded],
+    );
+    expect(
+      await changePlugin(business, company, owner, "enable", declPluginId, { trust, store }),
+    ).toEqual({ answer: "integrity_mismatch" });
+
+    // Point 5: data_exception (e.g. NUL escape \u0000 -> SQLSTATE 22P05) returns 'invalid'.
+    const nulAnswer = await asViewer(business, company, owner, async (c) => {
+      const res = await c.query<{ answer: string }>(
+        "select weft.plugin_install($1, true) as answer",
+        ['{"id":"com.example.null\\u0000"}'],
+      );
+      return res.rows[0]?.answer;
+    });
+    expect(nulAnswer).toBe("invalid");
+  } finally {
+    if (prevTrustEnv === undefined) delete process.env.WEFT_PRIVATE_PLUGIN_KEYS;
+    else process.env.WEFT_PRIVATE_PLUGIN_KEYS = prevTrustEnv;
+    if (prevStoreEnv === undefined) delete process.env.WEFT_PLUGIN_ARTEFACT_STORE;
+    else process.env.WEFT_PLUGIN_ARTEFACT_STORE = prevStoreEnv;
+    await rm(store, { recursive: true, force: true });
+    await rm(trustDir, { recursive: true, force: true });
+    await rm(readyRoot, { recursive: true, force: true });
+  }
 });
