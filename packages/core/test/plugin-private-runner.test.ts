@@ -91,6 +91,7 @@ async function createReadyBarrierRoot() {
     "packages/core/src/connectors/inbound.ts",
     "packages/core/src/connectors/effects.ts",
     "packages/core/migrations/0084_plugin_reviews.sql",
+    "packages/core/migrations/0085_consent_links.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",

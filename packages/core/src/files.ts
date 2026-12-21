@@ -1292,10 +1292,51 @@ export async function openAssetDownload(
     )
       return undefined;
     return {
-      body: new Uint8Array(row.original),
+      body: assetStream(pool, company, person, asset, capabilityTokenHash(token), row.original),
       byteSize: row.original.length,
       displayName: row.display_name,
       mediaType: row.media_type,
     };
   });
+}
+
+// A fresh transaction per pull sees committed revocations even after headers
+// have gone out. No queued chunk can bypass the next authorization check.
+function assetStream(
+  pool: pg.Pool,
+  company: string,
+  person: PersonActor,
+  asset: string,
+  hash: Buffer,
+  bytes: Buffer,
+) {
+  let offset = 0;
+  return new ReadableStream<Uint8Array<ArrayBuffer>>(
+    {
+      async pull(controller) {
+        try {
+          const allowed = await asViewer(
+            pool,
+            company,
+            person,
+            async (client) =>
+              (
+                await client.query<{ allowed: boolean }>(
+                  "select weft.asset_authorized($1,$2) as allowed",
+                  [asset, hash],
+                )
+              ).rows[0]?.allowed,
+          );
+          if (!allowed) throw new FileStoreError();
+          const end = Math.min(offset + 65536, bytes.length);
+          controller.enqueue(new Uint8Array(bytes.subarray(offset, end)));
+          offset = end;
+          if (offset === bytes.length) controller.close();
+        } catch {
+          controller.error(new FileStoreError());
+        }
+      },
+    },
+    { highWaterMark: 0 },
+  );
 }
