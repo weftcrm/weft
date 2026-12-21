@@ -4459,6 +4459,7 @@ it("imports independent order revisions once and rechecks both sites for every c
   const move = (op: string, version: number, extra = {}) =>
     change({ op, version, id: delivery.id, ...extra });
   await move("assign", 1, { assignee: sales.id });
+  await expect(move("cancel", 1, { reason: "Stale", confirmed: true })).rejects.toThrow();
   await expect(move("deliver", 2)).rejects.toThrow();
   await expect(move("schedule", 2, { local: "2026-03-29T02:30" })).rejects.toThrow();
   await move("schedule", 2, { local: "2026-03-29T10:30" });
@@ -4497,6 +4498,7 @@ it("imports independent order revisions once and rechecks both sites for every c
   );
   try {
     expect(grants.rows).toHaveLength(1);
+    expect((await queue()).cases.map((row) => row.kind)).toEqual(["ticket"]);
     expect(await read()).toBeNull();
   } finally {
     for (const grant of grants.rows)
@@ -4520,11 +4522,22 @@ it("imports independent order revisions once and rechecks both sites for every c
       detail: "Example",
     }),
   ).rejects.toThrow();
+  expect(await downloadSalesCopy(business, company, sales, result.targetId, "it")).toBeUndefined();
   await setPersonSites(business, company, owner, sales.id, sites.slice(1));
   expect((await queue()).cases).toEqual([]);
+  await setPersonSites(business, company, owner, sales.id, sites);
+  const pending = await change({
+    op: "create",
+    contact: absorbed,
+    kind: "ticket",
+    detail: "Check",
+  });
   await perform("disable", AFTER_SALES);
+  await expect(
+    change({ op: "assign", id: pending, version: 1, assignee: sales.id }),
+  ).rejects.toThrow();
+  expect((await queue()).cases).toEqual([]);
   expect((await queue()).choices).toEqual([]);
-  expect(await downloadSalesCopy(business, company, sales, result.targetId, "it")).toBeUndefined();
 }, 30000);
 
 it("numbers plugin records atomically across sites and isolates tenants and plugins", async () => {

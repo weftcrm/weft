@@ -5207,6 +5207,7 @@ test("assigns, schedules and resolves an after-sales ticket", async ({ browser, 
     await expect(page.locator("main")).toContainText("10:30");
     await page.goto("/contacts");
     await page.goBack();
+    await expect(page.getByRole("form", { name: "Risolvi" })).toBeVisible();
     await page.setViewportSize({ width: 390, height: 844 });
     await page.reload();
     const resolve = page.getByRole("form", { name: "Risolvi" });
@@ -5215,6 +5216,7 @@ test("assigns, schedules and resolves an after-sales ticket", async ({ browser, 
     await expect(page.locator("main")).toContainText("Risolto");
     const english = await browser.newContext({
       baseURL: baseURL ?? ORIGIN,
+      extraHTTPHeaders: { "Accept-Language": "en-US" },
       locale: "en-US",
       viewport: { width: 390, height: 844 },
     });
