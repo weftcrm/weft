@@ -132,6 +132,7 @@ export const MANIFEST_SCHEMA = freezeTree({
             type: "object",
             additionalProperties: false,
             properties: {
+              scope: { const: "company" },
               immutable: { type: "boolean" },
               visibility: { enum: ["any", "all"] },
               publicFields: {

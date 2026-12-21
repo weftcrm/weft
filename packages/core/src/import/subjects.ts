@@ -10,13 +10,14 @@ import { hashImportToken, type ImportSessionCredentials, validateImportUuid } fr
 export type SubjectImport = {
   sourceTable: string;
   sourceKey: string;
-  contactId: string;
   authorId: string;
   createdAt: string;
-  policy: RecordPolicy;
 } & (
-  | { kind: "note"; body: string }
-  | {
+  | { kind: "note"; body: string; contactId: string; policy: RecordPolicy }
+  | ((
+      | { contactId: string; policy: RecordPolicy }
+      | { contactId?: never; policy?: never; numbers?: never }
+    ) & {
       kind: "plugin";
       pluginId: string;
       resource: string;
@@ -24,7 +25,7 @@ export type SubjectImport = {
       numbers?: readonly { series: string; idempotencyKey: string; number: number }[];
       label: string;
       value: unknown;
-    }
+    })
 );
 
 type Result =
@@ -39,7 +40,7 @@ export async function importSubjectRecord(
   input: SubjectImport,
 ): Promise<Result> {
   const { sourceTable, sourceKey, ...row } = input;
-  const policy = recordPolicy(row.policy, row.contactId);
+  const policy = row.policy === undefined ? undefined : recordPolicy(row.policy, row.contactId);
   return asViewer(pool, company, person, async (client) => {
     const result = await client.query<{ answer: Result }>(
       "select weft.import_subject_record($1,$2,$3,$4,$5,$6,$7) as answer",
@@ -50,7 +51,7 @@ export async function importSubjectRecord(
         validateSourceTable(sourceTable),
         validateSourceKey(sourceKey),
         1,
-        pluginRecordJson({ ...row, policy }),
+        pluginRecordJson(policy ? { ...row, policy } : row),
       ],
     );
     const answer = result.rows[0]?.answer;

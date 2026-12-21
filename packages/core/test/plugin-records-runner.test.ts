@@ -15,7 +15,7 @@ const state = vi.hoisted(() => ({
   } as {
     data?: {
       adds: { companyRecordTypes: string[] };
-      companySchemas?: Record<string, { immutable: boolean }>;
+      companySchemas?: Record<string, { immutable?: boolean; scope?: "company" }>;
       grants?: { resource: string; op: string; fields: string[] }[];
     };
     actions?: { id: string; version: number; calls?: string[] }[];
@@ -327,6 +327,17 @@ it("dispatches paged list, read, versioned write, conflict, manifest-gated rever
     { ok: true, result: { status: "saved" } },
   ]);
 
+  state.replies = [];
+  state.manifest.data = {
+    adds: { companyRecordTypes: [create.resource] },
+    companySchemas: { [create.resource]: { scope: "company" } },
+  };
+  expect(await runner.runPluginRecords(target, token)).toBe("complete");
+  expect(state.replies).toMatchObject([
+    { ok: true, result: { status: "saved" } },
+    { ok: false, error: { code: "invalid" } },
+  ]);
+  state.manifest.data = { adds: { companyRecordTypes: [create.resource] } };
   state.replies = [];
   state.calls = ["link", "unlink", "bindAsset"].map((op) => ({
     id: op,

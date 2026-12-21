@@ -48,7 +48,9 @@ function granted(manifest: PluginManifest, request: RpcRequest): boolean {
     const resource = params.resource;
     if (
       typeof resource !== "string" ||
-      (!resource.startsWith("core.") && !manifest.data.adds.recordTypes.includes(resource))
+      (!resource.startsWith("core.") &&
+        !manifest.data.adds.recordTypes.includes(resource) &&
+        manifest.data.companySchemas?.[resource]?.scope !== "company")
     ) {
       return false;
     }
@@ -71,7 +73,10 @@ function granted(manifest: PluginManifest, request: RpcRequest): boolean {
   if (
     typeof resource !== "string" ||
     (company &&
-      ((params.op === "create" && !params.policy) || params.idempotencyKey !== undefined)) ||
+      (params.idempotencyKey !== undefined ||
+        (manifest.data.companySchemas?.[resource]?.scope === "company"
+          ? params.policy !== undefined
+          : params.op === "create" && !params.policy))) ||
     (!company &&
       !resource.startsWith("core.") &&
       !manifest.data.adds.recordTypes.includes(resource))

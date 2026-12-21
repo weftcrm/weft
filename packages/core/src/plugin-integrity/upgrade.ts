@@ -51,8 +51,10 @@ export function additiveUpgrade(before: PluginManifest, after: PluginManifest) {
     (before.data.adds.numberSeries ?? []).every((series) =>
       after.data.adds.numberSeries?.includes(series),
     ) &&
-    (before.data.adds.companyRecordTypes ?? []).every((type) =>
-      after.data.adds.companyRecordTypes?.includes(type),
+    (before.data.adds.companyRecordTypes ?? []).every(
+      (type) =>
+        after.data.adds.companyRecordTypes?.includes(type) &&
+        before.data.companySchemas?.[type]?.scope === after.data.companySchemas?.[type]?.scope,
     ) &&
     before.data.adds.lineKinds.every((kind) =>
       after.data.adds.lineKinds.some((next) => isDeepStrictEqual(kind, next)),

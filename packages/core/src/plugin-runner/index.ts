@@ -225,7 +225,7 @@ async function startPluginRunner(
           manifest?: {
             data?: {
               adds?: { companyRecordTypes?: readonly string[] };
-              companySchemas?: Record<string, { immutable?: boolean }>;
+              companySchemas?: Record<string, { immutable?: boolean; scope?: "company" }>;
               grants?: readonly { resource: string; op: string; fields?: readonly string[] }[];
             };
             actions?: readonly { calls?: readonly string[] }[];
@@ -449,7 +449,10 @@ async function startPluginRunner(
             }
             if (
               liveManifest?.data?.adds?.companyRecordTypes?.includes(resource) &&
-              ((op === "create" && !call.params.policy) || idempotencyKey !== undefined)
+              (idempotencyKey !== undefined ||
+                (liveManifest.data.companySchemas?.[resource]?.scope === "company"
+                  ? call.params.policy !== undefined || (op !== "create" && op !== "update")
+                  : op === "create" && !call.params.policy))
             )
               return denied(call, "invalid");
             const data = liveManifest?.data;

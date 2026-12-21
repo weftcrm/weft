@@ -16,6 +16,16 @@ it("only accepts additions declared by the card and preserves stable bindings", 
   );
   if (!checked.ok) throw Error("invalid card");
   const card = checked.manifest;
+  const shared = {
+    ...card,
+    data: { ...card.data, adds: { ...card.data.adds, companyRecordTypes: ["prices.list"] } },
+  };
+  const standalone = {
+    ...shared,
+    data: { ...shared.data, companySchemas: { "prices.list": { scope: "company" as const } } },
+  };
+  expect(additiveUpgrade(shared, standalone)).toBe(false);
+  expect(additiveUpgrade(standalone, shared)).toBe(false);
   const numbered = {
     ...card,
     data: { ...card.data, adds: { ...card.data.adds, numberSeries: ["ticket"] } },
