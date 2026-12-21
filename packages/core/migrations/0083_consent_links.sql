@@ -208,7 +208,9 @@ begin
     and d.resource=p_resource and d.record_key=p_key for update;
   if found then
     linked := weft.company_link(viewer,item.id,true);
-    if linked is null then return '{"status":"denied"}'; end if;
+    -- Joint visibility also gates writes, before disclosing a version.
+    if linked is null or (card.manifest->'data'->'companySchemas'->p_resource->>'visibility'='all'
+        and weft.company_link(viewer,item.id,false) is null) then return '{"status":"denied"}'; end if;
     if p_op='create' then return '{"status":"record_exists"}'; end if;
     evidence := card.manifest#>'{data,consentEvidence}';
     mapping := evidence->'fields';
@@ -216,8 +218,17 @@ begin
       select * into active from weft.record_subjects s where s.company_id=tenant and s.kind='plugin'
         and s.record_id=item.id and s.ended_at is null
         and (p_op='link' or s.subject_id=subject) order by s.restricted desc limit 1;
-      if not found or not exists(select from weft.contacts c where c.company_id=tenant and c.id=subject
-          and c.merged_into is null and weft.company_contact_allowed(viewer,c,active.restricted,true))
+      -- End the original link, checking the current survivor for an unlink.
+      if not found or not exists(
+        with recursive targets(id) as (
+          select subject
+          union
+          select c.merged_into from targets t join weft.contacts c on c.id=t.id
+            where p_op='unlink' and c.company_id=tenant and c.merged_into is not null
+        )
+        select from targets t join weft.contacts c on c.id=t.id
+          where c.company_id=tenant and c.merged_into is null
+            and weft.company_contact_allowed(viewer,c,active.restricted,true))
         then return '{"status":"denied"}'; end if;
     end if;
     if item.version<>p_version then
@@ -237,9 +248,9 @@ begin
           and to_jsonb(d.version)=p_fields->'proofVersion' and weft.company_link(viewer,d.id,false) is not null;
       if not found or not weft.valid_evidence(subject,purpose_name,binding) then return '{"status":"denied"}'; end if;
       update weft.private_assets a set consent_purpose=purpose_name,link_hash=null,expires_at=null,
-        bindings=(case when consent_purpose=purpose_name then bindings else '{}'::jsonb end)
-          || jsonb_build_object(subject::text,binding)
+        bindings=bindings || jsonb_build_object(subject::text,binding)
         where a.company_id=tenant and a.id=asset_id and a.purpose='consent' and a.revoked_at is null
+          and (a.consent_purpose is null or a.consent_purpose=purpose_name)
           and exists(select from weft.record_subjects s where s.company_id=tenant and s.kind='asset'
             and s.record_id=a.id and s.subject_id=subject)
           and not exists(select from weft.record_subjects s join weft.contacts c on c.id=s.subject_id
@@ -383,3 +394,30 @@ create or replace function weft.contact_activities_for(p_contact uuid, p_after u
     );
   end
   $$;
+
+create or replace function weft.review_record(p_kind text, p_id uuid, p_reason text)
+returns void language plpgsql volatile security definer set search_path = '' as $$
+declare
+  tenant uuid := weft.require_company();
+  viewer uuid := weft.require_web_credential();
+begin
+  perform weft.lock_team(tenant);
+  if not exists (select from weft.record_subjects s where s.company_id = tenant
+        and s.kind = p_kind and s.record_id = p_id and s.restricted and s.ended_at is null)
+    or not weft.subjects_visible(viewer,p_kind,p_id,true)
+    or (p_kind = 'record' and not ('data' = any(weft.contract_fields(viewer,'record',p_id))))
+    or (p_kind = 'plugin' and not exists (
+      select from weft.plugin_data d join weft.plugins p on p.company_id=d.company_id and p.id=d.plugin
+       where d.company_id=tenant and d.id=p_id and p.state='enabled'
+      union all
+      select from weft.plugin_company_records d join weft.plugins p on p.company_id=d.company_id and p.id=d.plugin
+       where d.company_id=tenant and d.id=p_id and p.state='enabled'))
+    or (p_kind = 'activity' and not exists (select from weft.activities where id=p_id))
+    or (p_kind = 'note' and not exists (select from weft.notes where id=p_id)) then
+    raise exception 'review denied' using errcode = '42501';
+  end if;
+  insert into weft.record_reviews(company_id,kind,record_id,reviewer,reason)
+    values (tenant,p_kind,p_id,viewer,p_reason);
+  update weft.record_subjects set restricted=false
+    where company_id=tenant and kind=p_kind and record_id=p_id and ended_at is null;
+end $$;

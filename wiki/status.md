@@ -24,7 +24,7 @@ Apply [0083_consent_links](../packages/core/migrations/0083_consent_links.sql) a
 
 ### Company-scoped plugin records
 
-Migration `0081_company_records` adds optional `data.adds.companyRecordTypes`. Apply it before enabling packages that declare shared keys. Existing contact data stays in place. The SDK and private runner use keyed reads, exclusive creates with subjects and versioned updates. Every access rechecks current rights on linked contacts. Original links survive contact merges and unmerges. A writable link authorizes updates. Reads default to one visible active link. Releasing restricted text requires all subjects. Historical rows use the `subject_records` adapter. Removal hides retained records until restoration and purge removes their links. No new assistant tools.
+Migration `0081_company_records` adds optional `data.adds.companyRecordTypes`. Apply it before enabling packages that declare shared keys. Existing contact data stays in place. The SDK and private runner use keyed reads, exclusive creates with subjects and versioned updates. Every access rechecks current rights on linked contacts. Original links survive contact merges and unmerges. Updates require a writable link. Joint visibility additionally requires read access on all active links. Reads default to one visible active link. Releasing restricted text requires all subjects. Historical rows use the `subject_records` adapter. Removal hides retained records until restoration and purge removes their links. No new assistant tools.
 
 ### S69 — Private originals
 
