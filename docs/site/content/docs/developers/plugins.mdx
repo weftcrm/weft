@@ -538,7 +538,7 @@ Private code uses the same records context. Listing, undo, search and MCP access
 
 ### Records without subjects
 
-From `0093_company_scope`, add the type to `data.adds.companyRecordTypes` and declare `"companySchemas": { "prices.list": { "scope": "company" } }` inside `data`. Use this only for non-personal data such as price lists and rule versions. The host sets the records context's `targetId` to the company ID. Each operation requires its own field grant on the type.
+From `0093_company_scope`, add the type to `data.adds.companyRecordTypes` and declare `"companySchemas": { "prices.list": { "scope": "company" } }` inside `data`. Use this only for non-personal data such as price lists and rule versions. Core code can call `issuePluginContext` with the company ID as `targetId`. No web route issues this context. Each operation requires its own field grant on the type. Interactive creation also requires read access to at least one record field. Without it, both new and existing keys return `denied`.
 
 ```ts
 const resource = "prices.list";

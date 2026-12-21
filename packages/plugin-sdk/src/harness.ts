@@ -85,7 +85,6 @@ function granted(manifest: PluginManifest, request: RpcRequest): boolean {
   }
   if (
     company &&
-    manifest.data.companySchemas?.[resource]?.scope !== "company" &&
     params.op === "create" &&
     !manifest.data.grants.some(
       (grant) =>

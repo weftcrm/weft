@@ -3199,13 +3199,31 @@ it("rolls back interrupted signed upgrades and preserves records across upgrade 
     }),
   );
   const pluginId = "com.example.bottega.upgrade";
-  const install = async (version: string) => {
+  const resource = "shelf.shared";
+  const install = async (version: string, standalone = false) => {
     const manifest = {
       ...saluti,
       id: pluginId,
       publisher: "bottega",
       version,
-      data: { ...saluti.data, adds: { ...saluti.data.adds, numberSeries: ["ticket"] } },
+      data: {
+        ...saluti.data,
+        adds: {
+          ...saluti.data.adds,
+          numberSeries: ["ticket"],
+          companyRecordTypes: version === "1.0.0" ? [] : [resource],
+        },
+        ...(standalone ? { companySchemas: { [resource]: { scope: "company" } } } : {}),
+        grants:
+          version === "1.0.0"
+            ? saluti.data.grants
+            : [
+                ...saluti.data.grants,
+                ...saluti.data.grants
+                  .filter((g) => g.resource === "saluti.greeting")
+                  .map((g) => ({ ...g, resource })),
+              ],
+      },
     };
     const raw = JSON.stringify(
       createPrivatePluginPackage({
@@ -3265,6 +3283,15 @@ it("rolls back interrupted signed upgrades and preserves records across upgrade 
   const previousKey = (await current())?.privatePackage?.publisher_key;
   expect(await install("1.1.0")).toEqual({ answer: "upgraded" });
   const upgraded = await needToken(target);
+  expect(
+    await writePluginRecord(business, target, upgraded, {
+      op: "create",
+      resource,
+      recordKey: "box",
+      fields: { label: "Box", value: 1 },
+      policy: { subjects: [target.targetId] },
+    }),
+  ).toMatchObject({ status: "saved" });
   expect(await pluginNumber(business, target, upgraded, true, firstNumber)).toEqual({
     status: "ok",
     number: 1,
@@ -3289,7 +3316,7 @@ it("rolls back interrupted signed upgrades and preserves records across upgrade 
   expect(await loadPrivatePlugin(jobs, company, pluginId, "bottega", { trust })).toMatchObject({
     answer: "verified",
   });
-  expect(await install("1.0.0")).toEqual({ answer: "version_not_newer" });
+  expect(await install("1.0.1")).toEqual({ answer: "version_not_newer" });
   expect(
     (
       await admin.query(
@@ -3329,6 +3356,8 @@ it("rolls back interrupted signed upgrades and preserves records across upgrade 
   ).toEqual({ answer: "restored" });
   expect((await current())?.version).toBe("1.0.0");
   expect((await current())?.privatePackage?.publisher_key).toBe(previousKey);
+  // A rollback may hide the type, but cannot turn retained subject data into company data.
+  await expect(install("1.2.0", true)).rejects.toMatchObject({ code: "23514" });
   const next = await needToken(target);
   expect(
     await readPluginRecord(business, target, next, "saluti.greeting", "greeting", [
@@ -5211,4 +5240,34 @@ it("enforces company scope without contacts across writes, imports and pages", a
       [company, pluginId],
     ),
   ).rejects.toMatchObject({ code: "23514" });
+
+  await perform("uninstall", pluginId);
+  const base = { ...saluti, id: pluginId, actions: [], ui: [], jobs: [] };
+  expect(await installPlugin(business, company, owner, JSON.stringify(base))).toEqual({
+    answer: "restored",
+  });
+  await perform("uninstall", pluginId);
+  const linked = { ...manifest, data: { ...manifest.data, companySchemas: {} } };
+  await expect(
+    installPlugin(business, company, owner, JSON.stringify(linked)),
+  ).rejects.toMatchObject({ code: "23514" });
+  const blind = {
+    ...manifest,
+    data: { ...manifest.data, grants: manifest.data.grants.filter((g) => g.op === "create") },
+  };
+  expect(await installPlugin(business, company, owner, JSON.stringify(blind))).toEqual({
+    answer: "restored",
+  });
+  await perform("enable", pluginId);
+  const blindToken = await needToken(target);
+  for (const recordKey of ["main", "unused"]) {
+    expect(
+      await writePluginRecord(business, target, blindToken, {
+        op: "create",
+        resource,
+        recordKey,
+        fields,
+      }),
+    ).toEqual({ status: "denied" });
+  }
 });

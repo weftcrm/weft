@@ -566,6 +566,15 @@ describe("paged reads, versioned writes, and call budget", () => {
     const harness = createTestHarness({ manifest, handle: (req) => req.params });
     await harness.run(async (client) => {
       const fields = { record_key: "box", label: "Box", value: 1 };
+      const blind = createTestHarness({
+        manifest: {
+          ...manifest,
+          data: { ...manifest.data, grants: manifest.data.grants.filter((g) => g.op !== "read") },
+        },
+      });
+      await expect(
+        blind.run((c) => c.writeRecord(resource, "create", fields)),
+      ).rejects.toMatchObject({ code: "grant" });
       await expect(client.writeRecord(resource, "create", fields)).resolves.toMatchObject({
         fields,
       });

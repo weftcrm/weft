@@ -11,11 +11,17 @@ language sql immutable set search_path='' as $$
 $$;
 revoke all on function weft.company_only(jsonb,text) from public;
 
+-- Retained rows outlive a rollback or uninstall. All pre-existing rows have subjects.
+alter table weft.plugin_company_records add column company_scoped boolean not null default false;
+
 create function weft.keep_record_scope() returns trigger language plpgsql set search_path='' as $$
 begin
-  if exists(select from jsonb_array_elements_text(old.manifest#>'{data,adds,companyRecordTypes}') t
-    where weft.company_only(old.manifest,t) <> weft.company_only(new.manifest,t)
-      or (new.manifest#>'{data,adds,companyRecordTypes}' ? t) is not true) then
+  if exists(select from jsonb_array_elements_text(new.manifest#>'{data,adds,companyRecordTypes}') t
+    where ((old.manifest#>'{data,adds,companyRecordTypes}') ? t
+      and weft.company_only(old.manifest,t) <> weft.company_only(new.manifest,t))
+    or exists(select from weft.plugin_company_records d
+      where d.company_id=old.company_id and d.plugin=old.id and d.resource=t
+        and d.company_scoped <> weft.company_only(new.manifest,t))) then
     raise exception 'record scope cannot change' using errcode='23514';
   end if;
   return new;
@@ -192,7 +198,7 @@ create or replace function weft.plugin_record_list(
          where p_target<>company and company_id=company and plugin=card.id and contact_id=p_target and resource=p_resource
         union all
         select record_key,label,value,version from weft.plugin_company_records
-         where p_target=company and company_id=company and plugin=card.id and resource=p_resource
+         where p_target=company and company_scoped and company_id=company and plugin=card.id and resource=p_resource
       ) d where p_after is null or d.record_key collate "C" > p_after collate "C"
        order by d.record_key collate "C"
        limit page_limit + 1
@@ -279,7 +285,7 @@ begin
         then return '{"status":"invalid"}'; end if;
       needed := array['record_key','label','value'];
       -- A write-only grant must not double as an existence probe.
-      if not standalone and not exists (select from jsonb_array_elements(card.manifest#>'{data,grants}') g
+      if not exists (select from jsonb_array_elements(card.manifest#>'{data,grants}') g
           where g->>'resource'=p_resource and g->>'op'='read'
             and (g->'fields') ?| array['record_key','label','value','version']) then
         return '{"status":"denied"}';
@@ -301,13 +307,13 @@ begin
 
   if p_op='read' then
     select d.* into item from weft.plugin_company_records d where d.company_id=tenant and d.plugin=card.id
-      and d.resource=p_resource and d.record_key=p_key and (standalone or weft.company_link(viewer,d.id,false) is not null);
+      and d.company_scoped=standalone and d.resource=p_resource and d.record_key=p_key and (standalone or weft.company_link(viewer,d.id,false) is not null);
     if not found then return '{"status":"denied"}'; end if;
     return jsonb_build_object('status','ok','record',
       (select jsonb_object_agg(key,value) from jsonb_each(to_jsonb(item)) where key=any(needed)));
   end if;
   select * into item from weft.plugin_company_records d where d.company_id=tenant and d.plugin=card.id
-    and d.resource=p_resource and d.record_key=p_key for update;
+    and d.company_scoped=standalone and d.resource=p_resource and d.record_key=p_key for update;
   if found then
     if not standalone then
       linked := weft.company_link(viewer,item.id,true);
@@ -350,7 +356,7 @@ begin
         then return '{"status":"denied"}'; end if;
       asset_id := (p_fields->>'asset')::uuid;
       select jsonb_build_object('proof',d.id,'proofVersion',d.version,'state',item.id,'version',item.version)
-        into binding from weft.plugin_company_records d where d.company_id=tenant and d.plugin=card.id
+        into binding from weft.plugin_company_records d where d.company_id=tenant and d.plugin=card.id and not d.company_scoped
           and d.resource=evidence->>'proof' and d.record_key=p_fields->>'proof'
           and to_jsonb(d.version)=p_fields->'proofVersion' and weft.company_link(viewer,d.id,false) is not null;
       if not found or not weft.valid_evidence(subject,purpose_name,binding) then return '{"status":"denied"}'; end if;
@@ -389,8 +395,8 @@ begin
     end if;
   elsif p_op='create' then
     begin
-      insert into weft.plugin_company_records(company_id,plugin,resource,record_key,label,value)
-        values(tenant,card.id,p_resource,p_key,p_fields->>'label',p_fields->'value') returning * into item;
+      insert into weft.plugin_company_records(company_id,plugin,resource,record_key,label,value,company_scoped)
+        values(tenant,card.id,p_resource,p_key,p_fields->>'label',p_fields->'value',standalone) returning * into item;
       if not standalone then perform weft.bind_subjects('plugin',item.id,ctx.target,p_fields->'policy'); end if;
     exception when data_exception or insufficient_privilege or unique_violation then
       return '{"status":"denied"}';
@@ -470,8 +476,8 @@ begin
         or octet_length(p_row->>'label') not between 1 and 256 then
         raise exception 'invalid company record' using errcode='22023';
       end if;
-      insert into weft.plugin_company_records(company_id,id,plugin,resource,record_key,label,value)
-        values(tenant,item,card.id,p_row->>'resource',p_row->>'recordKey',p_row->>'label',p_row->'value')
+      insert into weft.plugin_company_records(company_id,id,plugin,resource,record_key,label,value,company_scoped)
+        values(tenant,item,card.id,p_row->>'resource',p_row->>'recordKey',p_row->>'label',p_row->'value',standalone)
         on conflict do nothing;
       if not found then return jsonb_build_object('outcome','conflict'); end if;
     elsif weft.plugin_record_declared(card.manifest,p_row->>'resource','create',array['label','value','record_key']) then
