@@ -969,6 +969,12 @@ On reload, [`plugins.ts`](../packages/core/src/plugins.ts) first checks `too_lar
 
 [POST /settings/plugins/private](../apps/web/app/settings/plugins/private/route.ts) checks plugin-management permission before reading the body. It checks `Content-Length` and counts streamed bytes so chunked uploads have the same size limit.
 
+## S70 separates connector credentials from sign-in
+
+The [vault](../packages/core/src/connectors/vault.ts) uses an independent `WEFT_VAULT_KEY` so rotating `WEFT_AUTH_SECRET` leaves connector credentials intact. Each encrypted token is bound to the vault key identifier and connector context. Replacing the key does not automatically rewrap existing tokens.
+
+The [HTTPS dispatcher](../packages/core/src/connectors/dispatch.ts) releases the team lock and database connection before DNS resolution and again before network I/O. It rechecks the live reference and request permissions after DNS. It requires public IPv4 answers and pins one address for TLS while retaining the original hostname for certificate verification. IPv6-only endpoints and redirects fail. One attempt shares a five-second timeout across DNS and HTTPS. Only a success boolean leaves the dispatcher, never the response body. Neither plugin RPC nor MCP exposes this operation.
+
 ## S69 keeps private originals with their receipts
 
 [Migration 0077](../packages/core/migrations/0077_private_assets.sql) stores immutable imported bytes in PostgreSQL so the original, subject links and receipt commit together. Revocation clears access and retains the bytes. A live link alone is insufficient. Every download checks the web session, assignment and current file permissions for every subject. Without a separate consent ledger, `weft.asset_visible` blocks consent-dependent originals. The [download route](../apps/web/app/files/c/download/route.ts) serves opaque binaries as `original.bin` with content sniffing disabled.

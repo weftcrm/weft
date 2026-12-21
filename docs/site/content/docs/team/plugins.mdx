@@ -79,6 +79,16 @@ localized invalid-manifest warning with the reason. Valid cards keep working
 without reinstallation; a slot still selects up to eight visible candidates
 before full validation.
 
+## Manage connector credentials
+
+As an owner, open **Settings**. Under **Connectors**, find the [connector declared by the enabled plugin](/docs/developers/plugins). If Settings shows `WEFT_VAULT_KEY`, ask the server administrator to [check the vault key](/docs/self-hosting/install#rotate-connector-keys) before continuing.
+
+1. For a connector marked `configured-at-install`, enter the **HTTPS origin**. Otherwise, check the origin shown. Enter the **Bearer token** and choose **Connect**.
+2. To replace the token for the same origin, enter the new token and choose **Rotate token**. The previous credential reference stops working.
+3. Choose **Disconnect** to remove the stored credential. You can disconnect even if the plugin is disabled.
+
+History records the operation and connector ID without the token or its credential reference.
+
 ## Change a Sales provider
 
 Open **Settings**, then **Plugins**. Before disabling or removing a provider, check the warning on its row. It lists every enabled plugin that will stop with it. Weft cancels their queued jobs. After a manual shutdown, any plugin manager can enable those plugins again once all their requirements are available. If an isolation report stops Sales automatically, automatic recovery also enables the plugins that outage suspended, provided they still meet their requirements. Previously disabled plugins stay off. Manually disabling a suspended plugin cancels its pending recovery. Manually enabling Sales or restoring it after removal clears pending recovery for its dependants. Enable each one you still need. Recovery appears in the audit and leaves cancelled jobs cancelled.
