@@ -2806,7 +2806,9 @@ test.describe("contacts in a real browser", () => {
             );
             await expired.click();
             expect((await response).status()).toBe(404);
-            await downloadPage.goBack();
+            // Response headers can arrive before Chromium commits the error page.
+            await downloadPage.waitForURL("**/files/c/download", { waitUntil: "domcontentloaded" });
+            await downloadPage.goBack({ waitUntil: "domcontentloaded" });
             await expect(button).toBeDisabled();
           } finally {
             await context.close();
