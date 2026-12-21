@@ -80,6 +80,7 @@ const SHIPPED = [
   "0071_import_credentials",
   "0072_automation",
   "0073_private_plugin_packages",
+  "0074_team_import",
 ];
 
 const databases: TestDatabase[] = [];

@@ -443,3 +443,36 @@ export async function setRoleSecondFactor(
     input: { required },
   });
 }
+
+export interface CustomRole {
+  readonly name: string;
+  readonly required: boolean;
+  readonly bundles: readonly Bundle[];
+}
+
+export function readRoleTemplates(pool: pg.Pool, companyId: string, viewer: PersonActor) {
+  return readAs<Omit<Bundle, "scope">>(
+    pool,
+    companyId,
+    viewer,
+    "select resource,operation,fields from weft.team_templates()",
+  );
+}
+
+export async function createCustomRole(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  role: CustomRole,
+): Promise<string> {
+  const id = randomUUID();
+  await performAction(pool, {
+    companyId,
+    actor,
+    via: "web",
+    action: "core.role.created@1",
+    target: { kind: "role", id },
+    input: role,
+  });
+  return id;
+}

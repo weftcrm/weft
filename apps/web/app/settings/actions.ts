@@ -38,8 +38,10 @@ import {
   ActionDeniedError,
   ActionFailedError,
   authoriseDiskCap,
+  type Bundle,
   ContactStatusInputError,
   createContactStatus,
+  createCustomRole,
   createPerson,
   createSite,
   deactivatePerson,
@@ -48,6 +50,7 @@ import {
   moveContactStatus,
   type PersonActor,
   reactivatePerson,
+  readRoleTemplates,
   resetSecondFactor,
   setPersonRoles,
   setPersonSites,
@@ -205,6 +208,31 @@ async function answer(done: TeamDone, work: () => Promise<unknown>): Promise<nev
     } else throw caught;
   }
   return backToTeam(error === undefined ? { done } : { error });
+}
+
+export async function addRole(form: FormData): Promise<void> {
+  const { pool, companyId, actor } = await caller();
+  const read = readSiteForm(form);
+  if (!read.ok) return backToTeam({ error: read.error });
+  const templates = await readRoleTemplates(pool, companyId, actor);
+  if (!templates.length) return backToTeam({ error: "denied" });
+  const bundles: Bundle[] = [];
+  for (const template of templates) {
+    const key = JSON.stringify(template);
+    const fields = template.fields.filter((field) => form.getAll(key).includes(field));
+    if (!fields.length) continue;
+    const scope = form.get("scope" + key);
+    if (scope !== "all" && scope !== "site" && scope !== "own")
+      return backToTeam({ error: "choice" });
+    bundles.push({ ...template, fields, scope });
+  }
+  return answer("role", () =>
+    createCustomRole(pool, companyId, actor, {
+      name: read.value.name,
+      required: form.has("required"),
+      bundles,
+    }),
+  );
 }
 
 export async function addSite(form: FormData): Promise<void> {

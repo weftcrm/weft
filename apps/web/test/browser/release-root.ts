@@ -43,6 +43,7 @@ const FINGERPRINTED = [
   "packages/core/migrations/0066_plugin_mcp_tools.sql",
   "packages/core/migrations/0069_plugin_actions.sql",
   "packages/core/migrations/0073_private_plugin_packages.sql",
+  "packages/core/migrations/0074_team_import.sql",
   "packages/core/src/grants.ts",
   "packages/core/src/tools/mcp-name.ts",
   "packages/mcp/src/protocol.ts",

@@ -497,6 +497,37 @@ describe("controlled historical import on PostgreSQL (S60)", () => {
         limit: 10,
       });
       expect(listed.rows.length).toBe(4);
+
+      const other = database.pool(BUSINESS_ROLE);
+      const shared = {
+        sourceTable: "contacts",
+        sourceKey: "parallel",
+        kind: "person",
+        name: "Dispatch",
+        siteId: milanoSiteId,
+        assigneeId: owner.id,
+        createdById: giulia.id,
+      } as const;
+      const runBoth = (name: string = shared.name) =>
+        Promise.all(
+          [business, other].map((pool) =>
+            importContact(pool, COMPANY, owner, session, { ...shared, name }),
+          ),
+        );
+      const pair = await runBoth();
+      expect(pair.map((r) => r.outcome).sort()).toEqual(["applied", "skipped"]);
+      const target = pair[0]?.targetId;
+      if (!target) throw new Error("Missing shared contact");
+      await addContactNote(business, COMPANY, owner, target, "Review");
+      expect((await runBoth("Changed")).map((r) => r.outcome)).toEqual(["conflict", "conflict"]);
+      const facts = await admin.query(
+        "select action_id,outcome from weft.audit_facts where target_id=$1 and action_id like 'core.contact.import%' order by action_id",
+        [target],
+      );
+      expect(facts.rows).toEqual([
+        { action_id: "core.contact.import_conflict", outcome: "succeeded" },
+        { action_id: "core.contact.imported", outcome: "succeeded" },
+      ]);
     } finally {
       await closeImportSession(business, COMPANY, owner, session, "completed");
     }
@@ -578,7 +609,7 @@ describe("controlled historical import on PostgreSQL (S60)", () => {
       await addContactNote(business, COMPANY, owner, initial.targetId, "Follow-up call completed");
 
       // Cross-process / two-pool race on the FIRST conflict (bypassing the
-      // in-process JS queue): two separate business pools call
+      // adapter lock): two separate business pools call
       // core.contact.import_conflict@1 concurrently. Database advisory lock +
       // P0006 ensure exactly ONE succeeded conflict fact is recorded.
       const secondPool = database.pool(BUSINESS_ROLE);

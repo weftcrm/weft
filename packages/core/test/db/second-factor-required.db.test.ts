@@ -1343,6 +1343,7 @@ describe("the upgrade from S10", () => {
           rows.map((row) => [`${row.resource} ${row.operation}`, [...row.fields].sort()]),
         );
         expect(fields).toEqual({
+          "role create": ["grants", "name"],
           "role read": ["grants", "name", "second_factor"],
           "role update": ["second_factor"],
           "user create": ["email", "name"],

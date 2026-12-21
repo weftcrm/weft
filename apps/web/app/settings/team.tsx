@@ -24,6 +24,7 @@ import {
   readBundles,
   readRoleRequirements,
   readRoles,
+  readRoleTemplates,
   readSites,
   readTeam,
   readTeamAccess,
@@ -44,6 +45,7 @@ import { FormError, Input } from "../../ui/input";
 import { command } from "../../ui/page-commands";
 import {
   addPerson,
+  addRole,
   addSite,
   deactivateAction,
   reactivateAction,
@@ -62,6 +64,7 @@ interface Team {
   roles: Role[];
   access: PersonAccess[];
   requirements: RoleRequirement[];
+  templates: Omit<Bundle, "scope">[];
 }
 
 /**
@@ -76,15 +79,16 @@ export async function readTeamFor(person: PersonActor): Promise<Team | undefined
   const companyId = instanceCompanyId();
   if (pool === undefined || companyId === undefined) return undefined;
   try {
-    const [bundles, members, sites, roles, access, requirements] = await Promise.all([
+    const [bundles, members, sites, roles, access, requirements, templates] = await Promise.all([
       readBundles(pool, companyId, person),
       readTeam(pool, companyId, person),
       readSites(pool, companyId, person),
       readRoles(pool, companyId, person),
       readTeamAccess(pool, companyId, person),
       readRoleRequirements(pool, companyId, person),
+      readRoleTemplates(pool, companyId, person),
     ]);
-    return { bundles, members, sites, roles, access, requirements };
+    return { bundles, members, sites, roles, access, requirements, templates };
   } catch (error) {
     if ((error as { code?: unknown } | null)?.code === "42501") return undefined;
     throw error;
@@ -333,6 +337,45 @@ export function TeamSection({
             {t("settings.team.site.add")}
           </button>
         </form>
+      ) : null}
+
+      {team.templates.length > 0 ? (
+        <details>
+          <summary className="team__heading">{t("settings.team.custom.add")}</summary>
+          <form className="form" action={addRole}>
+            <Input name="name" label={t("settings.team.custom.name")} autoComplete="off" />
+            <label>
+              <input type="checkbox" name="required" />
+              {t("settings.team.custom.required")}
+            </label>
+            <h4>{t("settings.team.custom.permissions")}</h4>
+            {team.templates.map((template) => {
+              const key = JSON.stringify(template);
+              const label = template.resource + " · " + template.operation;
+              return (
+                <fieldset key={key} style={{ minWidth: 0, overflowWrap: "anywhere" }}>
+                  <legend>{label}</legend>
+                  <select name={"scope" + key} aria-label={label} defaultValue="own">
+                    {(["own", "site", "all"] as const).map((scope) => (
+                      <option key={scope} value={scope}>
+                        {t(`settings.team.custom.${scope}`)}
+                      </option>
+                    ))}
+                  </select>
+                  {template.fields.map((field) => (
+                    <label key={field} style={{ display: "block" }}>
+                      <input type="checkbox" name={key} value={field} />
+                      {field}
+                    </label>
+                  ))}
+                </fieldset>
+              );
+            })}
+            <button className="button" type="submit">
+              {t("settings.team.custom.add")}
+            </button>
+          </form>
+        </details>
       ) : null}
 
       <h3 className="team__heading">{t("settings.team.people")}</h3>

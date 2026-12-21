@@ -19,6 +19,7 @@ import {
   normalizeImportFingerprint,
   normalizeImportToken,
   parseImportedPasswordHash,
+  READY_ROLES,
   validateImportAdapterKind,
   validateImportReceipt,
   validateImportSource,
@@ -114,7 +115,7 @@ describe("controlled historical import validation (S60)", () => {
         a.id.startsWith("core.import.") ||
         a.id === "core.contact.imported" ||
         a.id === "core.contact.import_conflict" ||
-        a.id === "core.credential.imported",
+        a.id.endsWith(".imported"),
     );
     expect(importActions.map((a) => a.ref)).toEqual([
       "core.contact.import_conflict@1",
@@ -123,6 +124,9 @@ describe("controlled historical import validation (S60)", () => {
       "core.import.session_closed@1",
       "core.import.session_opened@1",
       "core.import.session_revoked@1",
+      "core.person.imported@1",
+      "core.role.imported@1",
+      "core.site.imported@1",
     ]);
     for (const action of importActions) {
       expect(action.allow.system).toEqual([]);
@@ -208,4 +212,9 @@ describe("imported password credential validation (S64)", () => {
     }
     expect(await verifyImportedPasswordHash("", hash2b)).toBe(false);
   });
+});
+
+it("keeps all five ready roles and custom role management off MCP", () => {
+  expect(READY_ROLES).toEqual(["owner", "site_manager", "sales", "warehouse", "read_only"]);
+  expect(catalogue.some((t) => /team_create_role|import_team/.test(t.sql))).toBe(false);
 });

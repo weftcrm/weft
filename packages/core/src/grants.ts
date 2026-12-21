@@ -45,6 +45,9 @@ export const QUOTE_UPLOAD_GRANTS = [
 
 /** Controlled historical import grants (0068, 0071) for weft_business. Earlier rollout tests exclude them. */
 export const IMPORT_GRANTS: readonly string[] = [
+  "function weft.team_create_role(p_call uuid, p_id uuid, p_row jsonb): EXECUTE",
+  "function weft.team_templates(): EXECUTE",
+  "function weft.import_team(p_call uuid, p_id uuid, p_session uuid, p_token_hash bytea, p_batch text, p_table text, p_key text, p_version integer, p_row jsonb): EXECUTE",
   "function weft.import_subject_record(p_session uuid, p_token_hash bytea, p_batch_key text, p_source_table text, p_source_key text, p_version integer, p_row jsonb): EXECUTE",
   "function weft.import_session_open(p_id uuid, p_source text, p_adapter_kind text, p_adapter_version integer, p_batch_key text, p_token_hash bytea, p_valid_minutes integer): EXECUTE",
   "function weft.import_session_close(p_id uuid, p_token_hash bytea, p_state text): EXECUTE",
