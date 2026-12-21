@@ -2064,6 +2064,7 @@ const CORE = createActionRegistry([
   ...(
     [
       "automation_changed",
+      "connector_changed",
       "bound",
       "suspended",
       "disabled",

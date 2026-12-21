@@ -49,6 +49,7 @@ import { HistorySection } from "../history/section";
 import { catalogTaxReadiness, numberingReadable } from "../vendite/access";
 import { changeOwnPasswordAction, changeThresholdsAction, unlockAction } from "./actions";
 import { AssistantPolicy, Assistants, readAssistants } from "./assistants";
+import { renderConnectors } from "./connectors";
 import { DiskSection, readDiskFor } from "./disk";
 import { PluginsSection, readPluginsFor } from "./plugins";
 import { PreferencesSection } from "./preferences";
@@ -391,6 +392,7 @@ export default async function SettingsPage({
           {assistants?.owner && (
             <AssistantPolicy settings={assistants} t={t} answer={query.assistants} />
           )}
+          {overview && person && plugins && (await renderConnectors(person, locale))}
           {plugins === null ? null : (
             <PluginsSection
               t={t}

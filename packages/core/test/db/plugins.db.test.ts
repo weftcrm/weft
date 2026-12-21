@@ -9,6 +9,7 @@ import { checkManifestJson } from "@weft/plugin-manifest";
 import saluti from "@weft/plugin-saluti/manifest.json" with { type: "json" };
 import type pg from "pg";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { changeConnector, listConnectors, useConnector } from "../../src/connectors/vault.ts";
 import { asViewer } from "../../src/contacts.ts";
 import {
   BUSINESS_ROLE,
@@ -2582,6 +2583,9 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0076_plugin_upgrade.sql",
     "packages/core/migrations/0077_private_assets.sql",
     "packages/core/src/plugin-integrity/upgrade.ts",
+    "packages/core/migrations/0078_connectors.sql",
+    "packages/core/src/connectors/vault.ts",
+    "packages/core/src/connectors/dispatch.ts",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -3315,4 +3319,129 @@ it("imports immutable private assets and checks both sites, assignment, purpose 
   expect(await revokeAsset(business, company, owner, id)).toBe(true);
   expect(await read()).toBeUndefined();
   expect(await issueAssetLink(business, company, sales, id)).toBeUndefined();
+});
+
+it("isolates connector credentials and invalidates references on rotation and revocation", async () => {
+  const plugin = "com.example.connector";
+  const declaration = {
+    id: "orders",
+    secretRef: "provider_token",
+    baseUrl: "configured-at-install",
+    paths: ["/orders"],
+    methods: ["POST"],
+    maxBodyKb: 1,
+  };
+  const card = JSON.stringify({ ...saluti, id: plugin, connectors: [declaration] });
+  const scope = { business, companyId: company, actor: owner };
+  const root = randomBytes(32).toString("hex");
+  vi.stubEnv("WEFT_VAULT_KEY", root);
+  try {
+    expect(await installPlugin(business, company, owner, card)).toEqual({ answer: "installed" });
+    const current = async () =>
+      (await listConnectors(scope)).find((item) => item.plugin === plugin);
+    const installation = (await current())?.installation;
+    if (!installation) throw new Error("Missing installation");
+    const input = {
+      installation,
+      connector: "orders",
+      reference: null,
+      origin: "https://service.example",
+      token: "synthetic",
+    };
+    expect(await changeConnector(scope, input)).toBe(true);
+    expect(await changeConnector(scope, input)).toBe(false);
+    const first = (await current())?.reference;
+    if (!first) throw new Error("Missing reference");
+    expect(JSON.stringify(await current()).includes(input.token)).toBe(false);
+    expect(
+      await useConnector(scope, first, async (_spec, _origin, token) => token === input.token),
+    ).toBe(true);
+    expect(
+      await useConnector(
+        { ...scope, companyId: other, actor: otherOwner },
+        first,
+        async () => true,
+      ),
+    ).toBeNull();
+    await expect(listConnectors({ ...scope, actor: sales })).rejects.toMatchObject({
+      code: "42501",
+    });
+    await expect(business.query("select * from weft.connector_keys")).rejects.toMatchObject({
+      code: "42501",
+    });
+    expect(
+      await changeConnector(scope, { ...input, reference: first, origin: "https://other.example" }),
+    ).toBe(false);
+    expect(await changeConnector(scope, { ...input, reference: first, token: "replacement" })).toBe(
+      true,
+    );
+    expect(await useConnector(scope, first, async () => true)).toBeNull();
+    const next = (await current())?.reference;
+    if (!next) throw new Error("Missing replacement");
+    expect(
+      await useConnector(scope, next, async (_spec, _origin, token) => token === "replacement"),
+    ).toBe(true);
+    expect(await changeConnector(scope, { ...input, reference: next, token: null })).toBe(true);
+    expect(await useConnector(scope, next, async () => true)).toBeNull();
+    const audit = (await facts(installation)).filter(
+      (f) => f.action_id === "core.plugin.connector_changed",
+    );
+    expect(audit).toEqual(
+      ["connect", "rotate", "disconnect"].map((operation) => ({
+        action_id: "core.plugin.connector_changed",
+        actor_kind: "user",
+        actor_name: owner.id,
+        via: "web",
+        outcome: "succeeded",
+        body: { previous: [operation, "orders"] },
+      })),
+    );
+
+    expect(await changeConnector(scope, input)).toBe(true);
+    const active = (await current())?.reference;
+    if (!active) throw new Error("Missing active reference");
+    const deliver = () => useConnector(scope, active, async () => true);
+    vi.stubEnv("WEFT_VAULT_KEY", randomBytes(32).toString("hex"));
+    expect(await deliver()).toBeNull();
+    vi.stubEnv("WEFT_VAULT_KEY", root);
+    const flipByte = () =>
+      admin.query(
+        "update weft.connector_keys set sealed=set_byte(sealed,0,get_byte(sealed,0) # 1) where plugin=$1",
+        [installation],
+      );
+    await flipByte();
+    expect(await deliver()).toBeNull();
+    await flipByte();
+    expect(
+      await useConnector(scope, active, async () => {
+        const result = await admin.query(
+          "select pg_try_advisory_xact_lock(hashtextextended('weft.team:' || $1::text,0)) as available",
+          [company],
+        );
+        return result.rows[0].available;
+      }),
+    ).toBe(true);
+    await perform("disable", plugin);
+    expect((await current())?.enabled).toBe(false);
+    expect(await deliver()).toBeNull();
+    await perform("enable", plugin);
+    expect(await deliver()).toBe(true);
+    const stored = async () =>
+      (await admin.query("select 1 from weft.connector_keys where plugin=$1", [installation]))
+        .rowCount;
+    expect(await stored()).toBe(1);
+    await perform("uninstall", plugin);
+    expect(await stored()).toBe(0);
+    expect(await current()).toBeUndefined();
+    expect(await installPlugin(business, company, owner, card)).toEqual({ answer: "restored" });
+    expect((await current())?.reference).toBeNull();
+    expect(await changeConnector(scope, input)).toBe(true);
+    await admin.query(
+      "update weft.plugins set manifest=manifest || jsonb_build_object('version','2.0.0') where id=$1",
+      [installation],
+    );
+    expect(await stored()).toBe(0);
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });
