@@ -460,6 +460,21 @@ The S60 scenario in [`owner.browser.test.ts`](../apps/web/test/browser/owner.bro
 - [Owner browser tests](../apps/web/test/browser/owner.browser.test.ts) check the disabled write control on a signed package, then enable a write using a fixture. The review email omits the proposed value. The page shows it and lets the owner decline. Reopening the link offers no confirmation button.
 - The [runner fingerprint](../packages/core/src/plugin-runner/gate.ts) includes [0084_plugin_reviews.sql](../packages/core/migrations/0084_plugin_reviews.sql). The [plugin database](../packages/core/test/db/plugins.db.test.ts), [barrier](../packages/core/test/plugin-barrier.test.ts), [private runner](../packages/core/test/plugin-private-runner.test.ts) and [browser release root](../apps/web/test/browser/release-root.ts) fixtures include the migration.
 
+## After-sales (0089_after_sales)
+
+- [Plugin tests](../plugins/after-sales/operations.test.ts) check which actions each case state allows, match the bilingual queue to the manifest and verify that it declares no assistant actions.
+- [Database tests](../packages/core/test/db/plugins.db.test.ts) cover import replay and conflicts, stale changes, invalid local times, reassignment without rescheduling, Agenda visibility, merge and undo, and audit records. [Migration tests](../packages/core/test/db/migrations.db.test.ts) include `0089_after_sales` in the expected sequence.
+- [Barrier tests](../packages/core/test/plugin-barrier.test.ts) check that changing the migration invalidates the runner fingerprint. The [private runner fixture](../packages/core/test/plugin-private-runner.test.ts) includes the same SQL file.
+- The [owner browser test](../apps/web/test/browser/owner.browser.test.ts) assigns and schedules a ticket, resolves it on a phone-sized screen, checks history and the English closed queue, then disables the plugin and checks that the case disappears.
+
+## Conversations (0090_conversations)
+
+- [Plugin tests](../plugins/conversations/conversations.test.ts) check the channel contract, simulated email and two messaging lines, retry safety, template variables, restricted text and alerts without message content.
+- [Database tests](../packages/core/test/db/conversations.db.test.ts) cover thread filters, restricted reads and review, duplicate notices, merge and undo, archive replay without alerts or sends, and suspension of dependent plugins.
+- [Migration order](../packages/core/test/db/migrations.db.test.ts), [function grants](../packages/core/test/db/relations.db.test.ts), [forced row security](../packages/core/test/db/security.db.test.ts) and the [action registry](../packages/core/test/actions.test.ts) cover the new schema and actions.
+- The [plugin database fixture](../packages/core/test/db/plugins.db.test.ts) and [private runner fixture](../packages/core/test/plugin-private-runner.test.ts) include the migration. [Barrier tests](../packages/core/test/plugin-barrier.test.ts) check that changing it invalidates the runner fingerprint.
+- The [owner browser test](../apps/web/test/browser/owner.browser.test.ts) checks line filters, alerts without message text, restricted messages, quick replies and the inbox after disabling Conversations.
+
 ## Not covered here
 
 ChatGPT, Grok and Claude are not part of this file's automated commands. Claude is not verified. Device results belong in [push-acceptance.md](./push-acceptance.md) and stay blank until a phone is tested.

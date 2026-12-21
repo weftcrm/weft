@@ -124,3 +124,15 @@ assignee ID, appointment instant and reason. The last entry supplies the
 current state. Leave restricted material out of these operational fields.
 An identical replay skips, changed input conflicts, and the snapshot and
 receipt commit together without dispatching live actions.
+
+## Conversations
+
+After applying `0090_conversations`, open a version 1 import session with
+`adapterKind: "conversations"`. Call `importConversation` (`weft.import_conversation`)
+for each archived message. Supply the original author, timestamp, channel line key
+and delivery status to preserve them. Replaying the same row returns `skipped`.
+Changing the payload for the same source table and key returns `conflict`.
+
+The adapter classifies uncertain or health-related text as restricted locally.
+Importing messages creates no alerts and sends nothing. [Conversations](/docs/crm/conversations)
+adds no assistant MCP tools.
