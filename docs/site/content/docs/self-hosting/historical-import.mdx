@@ -136,3 +136,19 @@ Changing the payload for the same source table and key returns `conflict`.
 The adapter classifies uncertain or health-related text as restricted locally.
 Importing messages creates no alerts and sends nothing. [Conversations](/docs/crm/conversations)
 adds no assistant MCP tools.
+
+After applying `0092_conversation_sequences`, open a separate version 1 session
+with `adapterKind: "conversation_sequences"`. Call `importConversationSequence`
+(`weft.import_conversation_sequence`) with the sequence definition, channel line
+and contact enrollment. For the same source table and key, an identical replay
+returns `skipped`. A changed payload returns `conflict` without overwriting the row.
+
+Active enrollments arrive paused. Complete the import session before explicitly
+resuming an eligible manual enrollment. Enrollments from aborted sessions stay
+blocked. Enrollments with a historical `activityId` or a temporal trigger
+(`after_activity` or `before_appointment`) cannot dispatch. If delivery is
+uncertain, set `uncertainStep` to `currentStep`. The enrollment stays paused and
+cannot be resumed, even after the import session completes.
+
+Sequence imports create no alerts or outbound effects. No assistant MCP tools
+expose this adapter.
