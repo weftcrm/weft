@@ -105,6 +105,12 @@ Before installing, Settings shows the publisher identity and key fingerprint, th
 
 If the package includes executable code (`plugin.mjs`), Weft stores the verified bundle by SHA-256 digest in an external artefact directory outside the checkout (`WEFT_PLUGIN_ARTEFACT_STORE`) and re-verifies the host barrier, stored `manifest.json` bytes against `package_digest`, approval, and code digest on every load and enable. A tampered artefact or drifted manifest is refused, quarantined to **Disabled**, and recorded in the audit log. When this server has no approved host isolation report, a private code plugin installs **Disabled** and stays off until the barrier report is ready. Contact tabs, signed form actions and contact creation use the target runner on Linux. New activations enforce a 7-day approval window and refuse version downgrades while an installation is retained; already-installed plugins keep running offline across reviewer key rotation. To revoke trust in an already-installed private plugin, disable or remove it in Settings or remove the publisher’s key from `WEFT_PRIVATE_PLUGIN_KEYS` (which quarantines the plugin on the next load).
 
+## Control assistant access to private lists
+
+Every MCP read starts off. In **Settings → Plugins**, review the resource and fields shown for each declared list. Only the company owner can allow or revoke each read. If two enabled operations share the same `plugin_*` name, Settings shows a warning and MCP hides both. Turn one off to remove the conflict.
+
+Disabling a plugin preserves your choices. Uninstalling clears them, even if you reinstall the same package. A change to the package digest also clears them, including on rollback. Review the lists again before restoring access.
+
 ## Update or restore a signed private plugin
 
 In **Settings**, open **Plugins**. Choose the new package and select **Review private package**. Check the version being replaced and all requested permissions. Confirm consent and select **Install private plugin**. An update keeps a disabled plugin off. A failed transaction leaves the previous version and records in place.
