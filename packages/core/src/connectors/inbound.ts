@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { parseMail } from "@weft/plugin-email/inbound";
 import { asViewer } from "../contacts.ts";
 import { withCompany } from "../context.ts";
 import { open, seal } from "../two-factor.ts";
@@ -91,6 +93,17 @@ export function authentic(
   body: Buffer,
   signature: string,
 ) {
+  const mac = signatureMac(key, b, timestamp, event, signature);
+  return !!mac && timingSafeEqual(mac.update(body).digest(), Buffer.from(signature, "hex"));
+}
+
+function signatureMac(
+  key: Buffer,
+  b: Pick<Binding, "reference" | "action">,
+  timestamp: string,
+  event: string,
+  signature: string,
+) {
   if (
     !/^\d{10}$/.test(timestamp) ||
     Math.abs(Date.now() / 1000 - Number(timestamp)) > 300 ||
@@ -98,11 +111,30 @@ export function authentic(
     !/^[a-f0-9]{64}$/.test(signature)
   )
     return false;
-  const expected = createHmac("sha256", key)
-    .update([b.reference, b.action, timestamp, event, ""].join("\n"))
-    .update(body)
-    .digest();
-  return timingSafeEqual(expected, Buffer.from(signature, "hex"));
+  return createHmac("sha256", key).update([b.reference, b.action, timestamp, event, ""].join("\n"));
+}
+
+// Keep authenticating oversized deliveries without retaining excess bytes.
+// Only a valid signature may increase the owner's failure count.
+export async function signedMailBody(
+  request: Request,
+  limit: number,
+  mac: ReturnType<typeof createHmac>,
+  signature: string,
+) {
+  const reader = request.body?.getReader();
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  while (reader) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    mac.update(value);
+    size += value.length;
+    if (size <= limit) parts.push(value);
+    else parts.length = 0;
+  }
+  if (!timingSafeEqual(mac.digest(), Buffer.from(signature, "hex"))) return false;
+  return size > limit ? 413 : Buffer.concat(parts, size);
 }
 
 export async function boundedBody(request: Request, limit: number) {
@@ -150,27 +182,55 @@ export async function receiveInbound(
       ).rows[0],
   );
   if (!row || !(row.max_kb >= 1 && row.max_kb <= 1024)) return false;
-  const body = await boundedBody(request, row.max_kb * 1024);
-  if (!body) return false;
+  const gateway =
+    row.connector === "conversation_mail" &&
+    (await withCompany(
+      business,
+      companyId,
+      async (client) =>
+        (
+          await client.query("select weft.mail_gateway($1) as ok", [row.plugin])
+        ).rows[0].ok,
+    ));
+  const mailLimit = 128 * 1024 * 1024;
   const keys = vaultKeys();
   if (keys.id !== row.key_id) return false;
   const binding = { ...row, reference, action };
   const key = open(keys.key, row.sealed, context(companyId, binding, keys.id));
   if (!key) return false;
   try {
+    if (key.length !== 64) return false;
+    const signature = header("signature");
+    const mac = signatureMac(key.subarray(0, 32), binding, header("timestamp"), event, signature);
+    if (!mac) return false;
+    const body = gateway
+      ? await signedMailBody(request, mailLimit, mac, signature)
+      : await boundedBody(request, row.max_kb * 1024);
     if (
-      key.length !== 64 ||
-      !authentic(
-        key.subarray(0, 32),
-        binding,
-        header("timestamp"),
-        event,
-        body,
-        header("signature"),
-      )
+      !body ||
+      (!gateway &&
+        (body === 413 ||
+          !timingSafeEqual(mac.update(body).digest(), Buffer.from(signature, "hex"))))
     )
       return false;
-    return await withCompany(
+    let payload: Buffer = body === 413 ? Buffer.alloc(0) : body;
+    let failure: 413 | 422 | undefined;
+    if (gateway) {
+      try {
+        if (body === 413) failure = 413;
+        else
+          payload = Buffer.from(
+            JSON.stringify(
+              parseMail(JSON.parse(new TextDecoder("utf8", { fatal: true }).decode(body))),
+            ),
+          );
+        if (payload.length > mailLimit) failure = 413;
+      } catch {
+        failure = 422;
+      }
+      if (failure) payload = Buffer.from(JSON.stringify({ failure }));
+    }
+    const accepted = await withCompany(
       business,
       companyId,
       async (client) =>
@@ -179,11 +239,12 @@ export async function receiveInbound(
             reference,
             action,
             event,
-            body,
+            payload,
             key.subarray(32),
           ])
         ).rows[0].ok === true,
     );
+    return accepted ? (failure ?? true) : false;
   } finally {
     key.fill(0);
   }

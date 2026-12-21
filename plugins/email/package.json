@@ -1,0 +1,20 @@
+{
+  "name": "@weft/plugin-email",
+  "version": "0.1.0",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "exports": {
+    "./inbound": "./src/inbound.ts",
+    "./send": "./src/send.ts"
+  },
+  "scripts": {
+    "test": "node ../../scripts/run-tests.mjs --class unit --require \"email.test.ts::threads mail and rejects unsafe headers\""
+  },
+  "dependencies": {
+    "@weft/plugin-manifest": "workspace:*"
+  },
+  "devDependencies": {
+    "vitest": "5.1.2"
+  }
+}

@@ -113,7 +113,7 @@ it("pins the address and injects Bearer exactly once without following a redirec
 });
 
 import { createHmac, randomBytes } from "node:crypto";
-import { authentic, boundedBody } from "../src/connectors/inbound.ts";
+import { authentic, boundedBody, signedMailBody } from "../src/connectors/inbound.ts";
 
 it("authenticates exact bytes and rejects stale or altered deliveries", async () => {
   const key = randomBytes(32);
@@ -144,4 +144,13 @@ it("caps webhook uploads and read time at the edge before proxying to the app", 
   expect(edge).toContain("@webhook path /api/connectors");
   expect(edge).toMatch(/timeouts @webhook\s*\{\s*read_timeout 10s\s*\}/);
   expect(edge).toMatch(/request_body @webhook\s*\{\s*max_size 1048576\s*\}/);
+});
+
+it("authenticates the full body before reporting excessive mail size", async () => {
+  const key = randomBytes(32);
+  const mac = () => createHmac("sha256", key);
+  const signature = mac().update("ab").digest("hex");
+  const request = () => new Request("https://example.test", { method: "POST", body: "ab" });
+  expect(await signedMailBody(request(), 1, mac(), signature)).toBe(413);
+  expect(await signedMailBody(request(), 1, mac(), "0".repeat(64))).toBe(false);
 });

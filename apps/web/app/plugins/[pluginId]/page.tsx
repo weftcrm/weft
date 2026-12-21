@@ -10,9 +10,13 @@ import {
   listConversationSequences,
   listConversationTemplates,
   listConversationThreads,
+  type MailSettingsView,
+  mailboxSettings,
   readCallsToday,
   readConversationThread,
   readConversationWaitRule,
+  readSites,
+  readTeam,
 } from "@weft/core";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
@@ -78,6 +82,12 @@ export default async function PluginMenuPage({
   const calls =
     active && pool && company ? await readCallsToday(pool, company, person, page) : null;
   let convData: {
+    mailbox:
+      | (MailSettingsView & {
+          sites: Awaited<ReturnType<typeof readSites>>;
+          team: Awaited<ReturnType<typeof readTeam>>;
+        })
+      | null;
     threads: Awaited<ReturnType<typeof listConversationThreads>>["rows"];
     selected: Awaited<ReturnType<typeof readConversationThread>>;
     alerts: Awaited<ReturnType<typeof listConversationAlerts>>;
@@ -103,6 +113,8 @@ export default async function PluginMenuPage({
     const noticeParam = typeof query.notice === "string" ? query.notice : undefined;
     const validNotices: readonly ConversationsNotice[] = [
       "received",
+      "mail_saved",
+      "uncertain",
       "sent",
       "deduplicated",
       "template_saved",
@@ -138,7 +150,16 @@ export default async function PluginMenuPage({
         listConversationEnrollments(pool, company, person),
         readConversationWaitRule(pool, company, person),
       ]);
+    const settings = await mailboxSettings({ business: pool, companyId: company, actor: person });
     convData = {
+      mailbox:
+        settings === null
+          ? null
+          : {
+              ...settings,
+              sites: await readSites(pool, company, person),
+              team: await readTeam(pool, company, person),
+            },
       threads: threadsPage.rows,
       selected,
       alerts,
@@ -170,6 +191,7 @@ export default async function PluginMenuPage({
           ) : convData ? (
             <ConversationsInbox
               t={t}
+              mailbox={convData.mailbox}
               threads={convData.threads}
               selected={convData.selected}
               alerts={convData.alerts}

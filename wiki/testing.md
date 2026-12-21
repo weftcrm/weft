@@ -511,3 +511,7 @@ The S60 scenario in [`owner.browser.test.ts`](../apps/web/test/browser/owner.bro
 ## Not covered here
 
 ChatGPT, Grok and Claude are not part of this file's automated commands. Claude is not verified. Device results belong in [push-acceptance.md](./push-acceptance.md) and stay blank until a phone is tested.
+
+## Conversation email
+
+Run the Email plugin tests for header rejection and attachment round trips. The Conversations database suite signs synthetic gateway events, removes site access, restores the mailbox, replays a delivery, checks the original reply parent, records a bounce twice and exercises an ambiguous send and an opposition. The suite also checks unverified senders, revocation on unlinked threads, text-free audit, failure counts, quarantine expiry and a 2 MiB original alongside a second file. The sealed owner browser scenario configures a reserved mailbox, receives two roots with identical senders and subjects, reconnects, replies to the older thread and verifies one-click revocation after reload. No external gateway or service mail credentials are needed.

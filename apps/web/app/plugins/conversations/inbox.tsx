@@ -10,11 +10,13 @@ import {
   type ConversationWaitRule,
   DEFAULT_QUICK_REPLIES,
   DEFAULT_SIMULATED_CHANNELS,
+  type MailSettingsView,
 } from "@weft/core";
 import type { Translate } from "../../../i18n/translate";
 import {
   changeEnrollmentAction,
   enrollSequenceAction,
+  mailboxAction,
   openAttachmentAction,
   runSequencesAction,
   saveSequenceAction,
@@ -60,6 +62,8 @@ function channelLabelFor(t: Translate, kind: string, lineKey: string, fallback: 
 
 export type ConversationsNotice =
   | "received"
+  | "uncertain"
+  | "mail_saved"
   | "sent"
   | "deduplicated"
   | "template_saved"
@@ -81,6 +85,7 @@ export type ConversationsNotice =
 export function ConversationsInbox({
   t,
   threads,
+  mailbox,
   selected,
   alerts,
   templates,
@@ -93,6 +98,12 @@ export function ConversationsInbox({
 }: {
   t: Translate;
   threads: readonly ThreadRow[];
+  mailbox:
+    | (MailSettingsView & {
+        team: { name: string | null; id: string }[];
+        sites: { name: string | null; id: string }[];
+      })
+    | null;
   selected: ConversationThreadDetail | null;
   alerts: readonly ConversationAlertRow[];
   templates: readonly TemplateRow[];
@@ -114,6 +125,108 @@ export function ConversationsInbox({
         </p>
       ) : null}
 
+      {mailbox?.pending ? (
+        <p role="alert">{t("mail.pending", { count: String(mailbox.pending) })}</p>
+      ) : null}
+      {mailbox ? (
+        <details>
+          <summary>{t("mail.configure")}</summary>
+          {mailbox.failed ? (
+            <p role="alert">{t("mail.failed", { count: String(mailbox.failed) })}</p>
+          ) : null}
+          {[...mailbox.boxes, null].map((box) => (
+            <section key={box?.id ?? "new"}>
+              <form
+                action={mailboxAction}
+                className="form"
+                data-testid={box ? "mail-existing" : "mail-config"}
+              >
+                <input type="hidden" name="operation" value="configure" />
+                <label>
+                  {t("mail.address")}
+                  <input
+                    type="email"
+                    name="address"
+                    defaultValue={box?.address}
+                    readOnly={!!box}
+                    required
+                  />
+                </label>
+                <label>
+                  {t("mail.operator")}
+                  <select name="operator" defaultValue={box?.operator} required>
+                    {box && !mailbox.team.some((m) => m.id === box.operator) ? (
+                      <option disabled value={box.operator}>
+                        {t("mail.inactive")}
+                      </option>
+                    ) : null}
+                    {mailbox.team.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  {t("mail.site")}
+                  <select name="site" defaultValue={box?.site} required>
+                    {mailbox.sites
+                      .filter((m) => !box || m.id === box.site)
+                      .map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.name}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+                <label>
+                  <input type="checkbox" name="delegated" defaultChecked={box?.delegated} />
+                  {t("mail.delegate")}
+                </label>
+                <label>
+                  {t("mail.purpose")}
+                  <input
+                    name="purpose"
+                    defaultValue={box?.consentPurpose ?? ""}
+                    pattern="[a-z][a-z0-9_.\-]{0,63}"
+                  />
+                </label>
+                <label>
+                  {t("mail.days")}
+                  <input
+                    type="number"
+                    name="days"
+                    required
+                    min={1}
+                    max={3650}
+                    defaultValue={box?.days ?? 30}
+                  />
+                </label>
+                <button className="button" type="submit">
+                  {t("mail.save")}
+                </button>
+              </form>
+              {box?.delegated ? (
+                <form action={mailboxAction}>
+                  <input type="hidden" name="operation" value="revoke" />
+                  <input type="hidden" name="box" value={box.id} />
+                  <button type="submit">
+                    {t("mail.revoke")} <bdi>{box.address}</bdi>
+                  </button>
+                </form>
+              ) : null}
+            </section>
+          ))}
+          <form action={mailboxAction} className="form">
+            <input type="hidden" name="operation" value="oppose" />
+            <label>
+              {t("mail.opposition")}
+              <input name="sender" type="email" required />
+            </label>
+            <button type="submit">{t("mail.oppose")}</button>
+          </form>
+        </details>
+      ) : null}
       {alerts.length > 0 ? (
         <section aria-label={t("conversations.alerts.heading")} data-testid="conversations-alerts">
           <h2>{t("conversations.alerts.heading")}</h2>
@@ -232,6 +345,14 @@ export function ConversationsInbox({
                     <bdi>{msg.body}</bdi>
                   </p>
                 ) : null}
+                {msg.mailAttachment ? (
+                  <a
+                    download={msg.mailAttachment.name}
+                    href={`data:application/octet-stream;base64,${msg.mailAttachment.data}`}
+                  >
+                    {msg.mailAttachment.name}
+                  </a>
+                ) : null}
                 {msg.attachments.map((file) => (
                   <form key={file.id} action={openAttachmentAction}>
                     <input type="hidden" name="threadId" value={selected.id} />
@@ -241,12 +362,40 @@ export function ConversationsInbox({
                     </button>
                   </form>
                 ))}
+                {msg.skipped?.length ? (
+                  <p role="alert">{t("mail.skipped", { size: msg.skipped.join(", ") })}</p>
+                ) : null}
               </li>
             ))}
           </ol>
+          {selected.lineKey.startsWith("mail_") && !selected.verified ? (
+            <form action={mailboxAction}>
+              <p role="alert">{t("mail.unverified")}</p>
+              <input type="hidden" name="operation" value="verify" />
+              <input type="hidden" name="threadId" value={selected.id} />
+              <button type="submit">{t("mail.verify")}</button>
+            </form>
+          ) : null}
 
+          {selected.lineKey.startsWith("mail_") && !selected.contactId ? (
+            <form action={mailboxAction} className="form">
+              <input type="hidden" name="operation" value="link" />
+              <input type="hidden" name="threadId" value={selected.id} />
+              <label>
+                {t("mail.link")}
+                <input name="contactId" required />
+              </label>
+              <button type="submit">{t("mail.save")}</button>
+            </form>
+          ) : null}
           <form className="form" action={sendReplyAction} data-testid="conversations-reply-form">
             <input type="hidden" name="threadId" value={selected.id} />
+            {selected.lineKey.startsWith("mail_") ? (
+              <label>
+                {t("mail.attachment")}
+                <input name="mailAttachment" type="file" />
+              </label>
+            ) : null}
             <input type="hidden" name="clientKey" value={clientKey} />
             <label>
               {t("conversations.reply.label")}
@@ -259,6 +408,45 @@ export function ConversationsInbox({
         </section>
       ) : null}
 
+      {mailbox || channels.some((c) => c.lineKey.startsWith("mail_")) ? (
+        <details>
+          <summary>{t("mail.simulate")}</summary>
+          <form className="form" data-testid="mail-simulate" action={mailboxAction}>
+            <input type="hidden" name="operation" value="simulate" />
+            <label>
+              <input name="authenticated" type="checkbox" />
+              {t("mail.authenticated")}
+            </label>
+            <label>
+              {t("mail.address")}
+              <input name="address" type="email" required />
+            </label>
+            <label>
+              {t("conversations.simulate.peerAddress")}
+              <input name="sender" type="email" required />
+            </label>
+            <label>
+              Message-ID
+              <input name="messageId" required />
+            </label>
+            <label>
+              In-Reply-To
+              <input name="parent" />
+            </label>
+            <label>
+              {t("conversations.simulate.subject")}
+              <input name="subject" />
+            </label>
+            <label>
+              {t("conversations.reply.label")}
+              <textarea name="body" required />
+            </label>
+            <button className="button" type="submit">
+              {t("mail.simulate")}
+            </button>
+          </form>
+        </details>
+      ) : null}
       <section aria-label={t("conversations.simulate.heading")}>
         <h2>{t("conversations.simulate.heading")}</h2>
         <form

@@ -25,6 +25,8 @@ function partsOf(entry: NotificationEntry, t: Translate, when: Intl.DateTimeForm
         : null;
     let text: string;
     if (entry.kind === "ai_limit") text = t("ai.notice");
+    else if (entry.kind === "mail_blocked") text = t("mail.blocked");
+    else if (entry.kind === "mail_expiring") text = t("mail.expiring");
     else if (entry.kind === "assistant_connected") {
       text = key
         ? t("assist.keyConnected", { actor: key })
@@ -119,6 +121,11 @@ export function NotificationItem({
               data-row=""
             >
               {t("notifications.open")}
+              {named}
+            </a>
+          ) : entry.kind === "mail_blocked" || entry.kind === "mail_expiring" ? (
+            <a className="button" href="/plugins/com.weft.conversations">
+              {t("mail.configure")}
               {named}
             </a>
           ) : entry.kind === "ai_limit" ? (

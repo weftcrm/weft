@@ -185,6 +185,15 @@ export function PluginsSection({
           </button>
         </form>
       )}
+      {plugins.some(
+        (plugin) => plugin.plugin_id === CONVERSATIONS_ID && plugin.state === "enabled",
+      ) && !plugins.some((plugin) => plugin.plugin_id === "com.weft.email") ? (
+        <form action={submitPluginAction}>
+          <button className="button" type="submit" name="operation" value="email">
+            {t("settings.plugins.email.install")}
+          </button>
+        </form>
+      ) : null}
       {hasSaluti ? null : <SalutiButton t={t} label="install" />}
       {plugins.length === 0 ? null : (
         <ul className="room__list">

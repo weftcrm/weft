@@ -79,6 +79,7 @@ import {
   runWorker,
   sweepAssistants,
 } from "./jobs.ts";
+import { sweepMail } from "./mail/sweep.ts";
 import { mailFromEnvironment } from "./mail/worker.ts";
 import { migrate } from "./migrate.ts";
 import { loadShippedMigrations } from "./migration-files.ts";
@@ -281,6 +282,7 @@ async function main(command: string | undefined): Promise<void> {
         try {
           await sweepAssistants(pool, companyId);
           await checkAiBudget(pool, companyId);
+          await sweepMail(pool, companyId);
           await sweepNotifications(pool, companyId);
         } catch (error) {
           const code = (error as { code?: unknown }).code;

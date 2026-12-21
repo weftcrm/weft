@@ -4,17 +4,23 @@
 import {
   CONVERSATIONS_ID,
   changeConversationEnrollment,
+  configureMailbox,
   enrollConversationSequence,
   issueAssetLink,
+  linkMail,
+  opposeMail,
   readConversationThread,
   receiveConversationMessage,
   renderTemplate,
+  revokeMailbox,
   runConversationSequencesNow,
   saveConversationSequence,
   saveConversationTemplate,
   saveConversationWaitRule,
   sendConversationReply,
   setConversationChannelActive,
+  simulateMail,
+  verifyMail,
 } from "@weft/core";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
@@ -103,20 +109,32 @@ export async function sendReplyAction(form: FormData): Promise<void> {
     redirect(`${INBOX_PATH}?thread=${encodeURIComponent(threadId)}&notice=invalid`);
   }
 
+  let uncertain = false;
   let deduplicated = false;
   try {
+    const file = form.get("mailAttachment");
+    if (file instanceof File && file.size > 45000) throw new RangeError();
     const result = await sendConversationReply(pool, companyId, person, {
       threadId,
       clientKey,
+      ...(file instanceof File && file.size
+        ? {
+            mailAttachment: {
+              name: file.name,
+              data: Buffer.from(await file.arrayBuffer()).toString("base64"),
+            },
+          }
+        : {}),
       body,
     });
+    uncertain = result.deliveryStatus !== "sent";
     deduplicated = result.deduplicated;
   } catch (error) {
     logEvent("plugins.unavailable", error);
     redirect(`${INBOX_PATH}?thread=${encodeURIComponent(threadId)}&notice=error`);
   }
   redirect(
-    `${INBOX_PATH}?thread=${encodeURIComponent(threadId)}&notice=${deduplicated ? "deduplicated" : "sent"}`,
+    `${INBOX_PATH}?thread=${encodeURIComponent(threadId)}&notice=${uncertain ? "uncertain" : deduplicated ? "deduplicated" : "sent"}`,
   );
 }
 
@@ -333,6 +351,51 @@ export async function saveWaitRuleAction(form: FormData): Promise<void> {
     redirect(`${INBOX_PATH}?notice=invalid`);
   }
   redirect(`${INBOX_PATH}?notice=wait_rule_saved`);
+}
+
+export async function mailboxAction(form: FormData) {
+  const request = await headers();
+  await refuseRestricted(request);
+  const actor = await requirePerson(request);
+  const business = businessPool(),
+    companyId = instanceCompanyId();
+  if (!business || !companyId) redirect(INBOX_PATH);
+  const scope = { business, companyId, actor };
+  const address = field(form, "address");
+  const operation = field(form, "operation");
+  try {
+    if (operation === "configure")
+      await configureMailbox(scope, {
+        address,
+        operator: field(form, "operator"),
+        site: field(form, "site"),
+        delegated: form.has("delegated"),
+        days: Number(field(form, "days")),
+        consentPurpose: field(form, "purpose"),
+      });
+    else if (operation === "verify") await verifyMail(scope, field(form, "threadId"));
+    else if (operation === "revoke") await revokeMailbox(scope, field(form, "box"));
+    else if (operation === "oppose") await opposeMail(scope, field(form, "sender"));
+    else if (operation === "link")
+      await linkMail(scope, field(form, "threadId"), field(form, "contactId"));
+    else if (
+      operation !== "simulate" ||
+      !(await simulateMail(scope, {
+        kind: "message",
+        authenticated: form.has("authenticated"),
+        to: address,
+        from: field(form, "sender"),
+        subject: field(form, "subject"),
+        messageId: field(form, "messageId"),
+        inReplyTo: field(form, "parent") || undefined,
+        body: field(form, "body"),
+      }))
+    )
+      throw new Error();
+  } catch {
+    redirect(INBOX_PATH + "?notice=error");
+  }
+  redirect(INBOX_PATH + (operation === "simulate" ? "?notice=received" : "?notice=mail_saved"));
 }
 
 export async function openAttachmentAction(form: FormData): Promise<void> {

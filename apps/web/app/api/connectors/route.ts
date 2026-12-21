@@ -21,11 +21,10 @@ export async function POST(request: Request) {
     const business = businessPool(),
       companyId = instanceCompanyId();
     if (!business || !companyId) throw new Error("unavailable");
-    if (
-      !request.headers.has("next-action") &&
-      (await receiveInbound({ business, companyId }, request))
-    )
-      status = 202;
+    if (!request.headers.has("next-action")) {
+      const result = await receiveInbound({ business, companyId }, request);
+      status = result === true ? 202 : result === false ? 403 : result;
+    }
   } catch (error) {
     logEvent("connectors.unavailable", error);
     status = 503;

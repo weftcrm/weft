@@ -5589,6 +5589,66 @@ test("runs simulated email and two messaging lines with text-free alerts in Conv
       await Promise.all([runtime.end(), business.end()]);
     }
 
+    // Same sender and subject, independent roots. Respond to the older one.
+    await page.goto("/settings");
+    await page.getByRole("button", { name: "Installa posta conversazioni" }).tap();
+    await expectAt(page, /pluginAnswer=installed/);
+    await page.goto(path);
+    await page.getByText("Configura casella", { exact: true }).tap();
+    const config = page.getByTestId("mail-config");
+    await config.locator('[name="address"]').fill("inbox@example.test");
+    await config.locator('[name="operator"]').selectOption({ label: "Marco" });
+    await config.locator('[name="site"]').selectOption({ label: "Milano" });
+    await config.locator('[name="purpose"]').fill("archive");
+    await config.getByRole("checkbox").check();
+    await config.getByRole("button").tap();
+    await expectAt(page, /notice=mail_saved/);
+    for (const id of ["one", "two"]) {
+      const simulate = page.getByTestId("mail-simulate");
+      if (!(await simulate.isVisible()))
+        await page.locator("summary").filter({ hasText: "Simula posta .test" }).tap();
+      await simulate.locator('[name="address"]').fill("inbox@example.test");
+      await simulate.getByRole("checkbox").check();
+      await simulate.locator('[name="sender"]').fill("buyer@example.test");
+      await simulate.locator('[name="subject"]').fill("Order");
+      await simulate.locator('[name="messageId"]').fill(`<${id}@example.test>`);
+      await simulate.locator('[name="body"]').fill(`Request ${id}`);
+      await simulate.getByRole("button").tap();
+      await expectAt(page, /notice=received/);
+      await page.goto(path);
+    }
+    const mailThreads = page
+      .getByTestId("conversations-thread-list")
+      .getByRole("link")
+      .filter({ hasText: "buyer@example.test" });
+    await expect(mailThreads).toHaveCount(2);
+    await mailThreads.last().tap();
+    await expect(messages).toHaveCount(1);
+    await expect(messages.first()).toContainText("Request one");
+    await context.setOffline(true);
+    await replyForm.locator("textarea").fill("Answer one");
+    await context.setOffline(false);
+    await replyForm.getByRole("button", { name: "Invia risposta", exact: true }).press("Enter");
+    await expectAt(page, /notice=sent/);
+    await page.reload();
+    await expect(messages).toHaveCount(2);
+    await expect(messages.last()).toContainText("Answer one");
+    await mailThreads.first().tap();
+    await expect(messages).toHaveCount(1);
+    await expect(messages.first()).toContainText("Request two");
+    const existing = page.getByTestId("mail-existing");
+    if (!(await existing.isVisible()))
+      await page.getByText("Configura casella", { exact: true }).tap();
+    await expect(existing.locator('[name="address"]')).toHaveValue("inbox@example.test");
+    await expect(existing.locator('[name="purpose"]')).toHaveValue("archive");
+    await expect(existing.getByRole("checkbox")).toBeChecked();
+    await page.getByRole("button", { name: /Revoca delega per inbox/ }).tap();
+    await expectAt(page, /notice=mail_saved/);
+    await page.reload();
+    if (!(await existing.isVisible()))
+      await page.getByText("Configura casella", { exact: true }).tap();
+    await expect(existing.getByRole("checkbox")).not.toBeChecked();
+
     // Disable plugin and verify inbox is no longer served.
     await page.goto("/settings");
     await page

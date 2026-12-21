@@ -80,7 +80,7 @@ export async function listConnectors({ business, companyId, actor }: VaultScope)
   });
 }
 
-function binding(
+export function binding(
   company: string,
   installation: string,
   spec: ManifestConnector,
