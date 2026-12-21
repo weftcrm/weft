@@ -1,6 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { ACTIVE_CUSTOMERS, AFTER_SALES, readCallsToday } from "@weft/core";
+import {
+  ACTIVE_CUSTOMERS,
+  AFTER_SALES,
+  CONVERSATIONS_ID,
+  listConversationAlerts,
+  listConversationTemplates,
+  listConversationThreads,
+  readCallsToday,
+  readConversationThread,
+} from "@weft/core";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { requestLocale } from "../../../i18n/request";
@@ -11,6 +20,7 @@ import { readPluginMenuView } from "../../../lib/plugins-menu";
 import { viewer } from "../../contacts/read";
 import { PluginViewBlocks } from "../action-form";
 import { Queue } from "../after-sales";
+import { ConversationsInbox, type ConversationsNotice } from "../conversations/inbox";
 
 export const dynamic = "force-dynamic";
 
@@ -38,6 +48,9 @@ export default async function PluginMenuPage({
     pick?: string;
     focus?: string;
     page?: string | string[];
+    channel?: string | string[];
+    thread?: string | string[];
+    notice?: string | string[];
   }>;
   params: Promise<{ pluginId: string }>;
 }) {
@@ -49,15 +62,67 @@ export default async function PluginMenuPage({
   const view = await readPluginMenuView(person, pluginId);
   if (!view) notFound();
   const active = pluginId === ACTIVE_CUSTOMERS && view.publisher === "weft";
+  const conversations = pluginId === CONVERSATIONS_ID && view.publisher === "weft";
   const pool = businessPool();
   const company = instanceCompanyId();
-  if (active && (!pool || !company)) notFound();
-  const rawPage = active || pluginId === AFTER_SALES ? (await searchParams).page : undefined;
+  if ((active || conversations) && (!pool || !company)) notFound();
+  const query = await searchParams;
+  const rawPage = active || pluginId === AFTER_SALES ? query.page : undefined;
   if (rawPage !== undefined && (typeof rawPage !== "string" || !/^[1-9]\d{0,6}$/.test(rawPage)))
     notFound();
   const page = Number(rawPage ?? 1);
   const calls =
     active && pool && company ? await readCallsToday(pool, company, person, page) : null;
+  let convData: {
+    threads: Awaited<ReturnType<typeof listConversationThreads>>["rows"];
+    selected: Awaited<ReturnType<typeof readConversationThread>>;
+    alerts: Awaited<ReturnType<typeof listConversationAlerts>>;
+    templates: Awaited<ReturnType<typeof listConversationTemplates>>;
+    activeChannel: string;
+    notice: ConversationsNotice | undefined;
+  } | null = null;
+  if (conversations && pool && company) {
+    const channelParam = typeof query.channel === "string" ? query.channel : "all";
+    const [kindRaw, lineKeyRaw] = channelParam.includes(":") ? channelParam.split(":") : [];
+    const kind =
+      kindRaw === "email" ||
+      kindRaw === "simulated" ||
+      kindRaw === "whatsapp_business" ||
+      kindRaw === "whatsapp_web"
+        ? kindRaw
+        : undefined;
+    const threadParam = typeof query.thread === "string" ? query.thread : undefined;
+    const noticeParam = typeof query.notice === "string" ? query.notice : undefined;
+    const validNotices: readonly ConversationsNotice[] = [
+      "received",
+      "sent",
+      "deduplicated",
+      "template_saved",
+      "invalid",
+      "error",
+      "unavailable",
+    ];
+    const validNotice = validNotices.find((item) => item === noticeParam);
+    const [threadsPage, selected, alerts, templates] = await Promise.all([
+      listConversationThreads(pool, company, person, {
+        ...(kind ? { kind } : {}),
+        ...(lineKeyRaw ? { lineKey: lineKeyRaw } : {}),
+      }),
+      threadParam
+        ? readConversationThread(pool, company, person, threadParam)
+        : Promise.resolve(null),
+      listConversationAlerts(pool, company, person),
+      listConversationTemplates(pool, company, person),
+    ]);
+    convData = {
+      threads: threadsPage.rows,
+      selected,
+      alerts,
+      templates,
+      activeChannel: kind && lineKeyRaw ? `${kind}:${lineKeyRaw}` : "all",
+      notice: validNotice,
+    };
+  }
   const messages = view.content.messages[locale];
 
   return (
@@ -73,7 +138,17 @@ export default async function PluginMenuPage({
       <section className="card">
         <div className="slot__blocks">
           {pluginId === AFTER_SALES && view.publisher === "weft" ? (
-            <Queue messages={messages} locale={locale} page={page} query={await searchParams} />
+            <Queue messages={messages} locale={locale} page={page} query={query} />
+          ) : convData ? (
+            <ConversationsInbox
+              t={t}
+              threads={convData.threads}
+              selected={convData.selected}
+              alerts={convData.alerts}
+              templates={convData.templates}
+              activeChannel={convData.activeChannel}
+              notice={convData.notice}
+            />
           ) : calls ? (
             calls.rows.length ? (
               <ol className="room__list">

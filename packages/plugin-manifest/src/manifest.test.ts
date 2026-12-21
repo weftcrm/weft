@@ -48,7 +48,7 @@ it("applies the same closed format-2 contract to JSON admission and stored cards
   const view = { kind: "declarative", view: "./ui/preview.json" };
   const manifest = card({
     engines: { weft: ">=1.0.0 <2.0.0" },
-    requiresCapabilities: { "tax.regime": "^1" },
+    requiresCapabilities: { "tax.regime": "^1", "conversations.channel": "^1" },
     actions: [
       { ...action, calls: ["core.contact.read@1"] },
       { ...action, version: MAX_ACTION_VERSION },
