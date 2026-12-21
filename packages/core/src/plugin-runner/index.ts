@@ -221,7 +221,10 @@ async function startPluginRunner(
           installation: string;
           publisher: string;
           version: string;
-          manifest?: { actions?: readonly { calls?: readonly string[] }[] };
+          manifest?: {
+            data?: { adds?: { companyRecordTypes?: readonly string[] } };
+            actions?: readonly { calls?: readonly string[] }[];
+          };
         }>(`select * from weft.${fn}($1, $2, $3, $4, $5, $6)`, [
           bearerHash,
           target.pluginId,
@@ -420,6 +423,11 @@ async function startPluginRunner(
             ) {
               return denied(call, "invalid");
             }
+            if (
+              liveManifest?.data?.adds?.companyRecordTypes?.includes(resource) &&
+              ((op === "create" && !call.params.policy) || idempotencyKey !== undefined)
+            )
+              return denied(call, "invalid");
             const rawFields = fields as Record<string, unknown>;
             let recordKey: unknown;
             let writeFields: Record<string, unknown>;

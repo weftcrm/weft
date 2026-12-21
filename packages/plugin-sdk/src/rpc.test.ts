@@ -527,6 +527,40 @@ describe("paged reads, versioned writes, and call budget", () => {
     actions: [],
   };
 
+  it("uses the same keyed RPC for company types and refuses ambiguous scope", async () => {
+    const resource = "bottega.shelf";
+    const adds = { companyRecordTypes: [resource] };
+    const manifest = { ...shelfManifest, data: { ...shelfManifest.data, adds, search: [] } };
+    expect(() =>
+      createTestHarness({
+        manifest: {
+          ...manifest,
+          data: { ...manifest.data, adds: { ...adds, recordTypes: [resource] } },
+        },
+      }),
+    ).toThrow();
+    const harness = createTestHarness({ manifest, handle: (req) => req.params });
+    await harness.run(async (client) => {
+      const fields = { record_key: "box", label: "Box", value: "Sample" };
+      await expect(client.writeRecord(resource, "create", fields)).rejects.toMatchObject({
+        code: "grant",
+      });
+      const policy = { subjects: ["11111111-1111-4111-8111-111111111111"] };
+      await expect(
+        client.writeRecord(resource, "create", fields, undefined, { policy }),
+      ).resolves.toMatchObject({ policy });
+      await expect(client.readRecord(resource, "box", ["value", "version"])).resolves.toMatchObject(
+        { recordId: "box" },
+      );
+      await expect(
+        client.writeRecord(resource, "update", { value: "New" }, "box", { expectedVersion: 1 }),
+      ).resolves.toMatchObject({ expectedVersion: 1 });
+      await expect(client.listRecords({ resource, fields: ["value"] })).rejects.toMatchObject({
+        code: "grant",
+      });
+    });
+  });
+
   it("carries a bounded subject set only on create", async () => {
     const harness = createTestHarness({ manifest: shelfManifest, handle: (req) => req.params });
     const fields = { record_key: "shelf-1", label: "Box", value: "Sample" };

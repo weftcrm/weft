@@ -3,6 +3,7 @@ import type pg from "pg";
 import type { PersonActor } from "../actions.ts";
 import { type RecordPolicy, recordPolicy } from "../authorize.ts";
 import { asViewer } from "../contacts.ts";
+import { pluginRecordJson } from "../plugin-context.ts";
 import { validateSourceKey, validateSourceTable } from "./map.ts";
 import { hashImportToken, type ImportSessionCredentials, validateImportUuid } from "./session.ts";
 
@@ -48,7 +49,7 @@ export async function importSubjectRecord(
         validateSourceTable(sourceTable),
         validateSourceKey(sourceKey),
         1,
-        JSON.stringify({ ...row, policy }),
+        pluginRecordJson({ ...row, policy }),
       ],
     );
     const answer = result.rows[0]?.answer;

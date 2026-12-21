@@ -12,7 +12,10 @@ const state = vi.hoisted(() => ({
   installation: "00000000-0000-4000-8000-0000000000bb",
   manifest: {
     actions: [{ id: "bottega.shelf.undo", version: 1, calls: ["core.plugin.record.reverted@1"] }],
-  } as { actions?: { id: string; version: number; calls?: string[] }[] },
+  } as {
+    data?: { adds: { companyRecordTypes: string[] } };
+    actions?: { id: string; version: number; calls?: string[] }[];
+  },
   calls: [] as { id: string; method: string; params: Record<string, unknown> }[],
   replies: [] as unknown[],
   timeouts: [] as string[],
@@ -271,6 +274,27 @@ it("dispatches paged list, read, versioned write, conflict, manifest-gated rever
         factId: "00000000-0000-4000-8000-0000000000dd",
       },
     },
+  ]);
+
+  state.replies = [];
+  state.manifest = { data: { adds: { companyRecordTypes: ["bottega.shared"] } } };
+  const create = {
+    resource: "bottega.shared",
+    op: "create",
+    fields: { record_key: "r1", label: "One", value: "v1" },
+  };
+  state.calls = [
+    { id: "missing-policy", method: "records.write", params: create },
+    {
+      id: "linked",
+      method: "records.write",
+      params: { ...create, policy: { subjects: [target.targetId] } },
+    },
+  ];
+  expect(await runner.runPluginRecords(target, token)).toBe("complete");
+  expect(state.replies).toMatchObject([
+    { ok: false, error: { code: "invalid" } },
+    { ok: true, result: { status: "saved" } },
   ]);
 
   // Refuses revert when manifest does not declare core.plugin.record.reverted@1 in actions[].calls.

@@ -410,7 +410,7 @@ export async function listPluginRecords(
   return { status: "denied" };
 }
 
-/** Read one plugin record scoped to the context target contact. */
+/** Read one key under the installed resource scope and current viewer grants. */
 export async function readPluginRecord(
   pool: pg.Pool,
   target: PluginContextTarget,
@@ -464,7 +464,22 @@ export async function readPluginRecord(
   return { status: "denied" };
 }
 
-/** Create or update a versioned plugin record scoped to the context target contact. */
+/** Reject strings PostgreSQL cannot represent before its JSON parser can echo input. */
+export function pluginRecordJson(input: unknown): string {
+  try {
+    return JSON.stringify(input, (key, value) => {
+      for (const text of [key, value]) {
+        if (typeof text === "string" && (text.includes("\0") || /\p{Cs}/u.test(text)))
+          throw new TypeError();
+      }
+      return value;
+    });
+  } catch {
+    throw new TypeError("Invalid plugin record");
+  }
+}
+
+/** Create or update a versioned contact or company record. */
 export async function writePluginRecord(
   pool: pg.Pool,
   target: PluginContextTarget,
@@ -528,7 +543,7 @@ export async function writePluginRecord(
           options.op,
           options.resource,
           options.recordKey,
-          JSON.stringify(
+          pluginRecordJson(
             options.policy === undefined
               ? options.fields
               : { ...options.fields, policy: recordPolicy(options.policy, target.targetId) },

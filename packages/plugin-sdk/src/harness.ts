@@ -56,9 +56,15 @@ function granted(manifest: PluginManifest, request: RpcRequest): boolean {
     return typeof ref === "string" && manifest.actions.some((action) => action.calls.includes(ref));
   }
   const resource = params.resource;
+  const company =
+    typeof resource === "string" && manifest.data.adds.companyRecordTypes?.includes(resource);
   if (
     typeof resource !== "string" ||
-    (!resource.startsWith("core.") && !manifest.data.adds.recordTypes.includes(resource))
+    (company &&
+      ((params.op === "create" && !params.policy) || params.idempotencyKey !== undefined)) ||
+    (!company &&
+      !resource.startsWith("core.") &&
+      !manifest.data.adds.recordTypes.includes(resource))
   ) {
     return false;
   }
