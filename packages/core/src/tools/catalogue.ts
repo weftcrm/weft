@@ -760,7 +760,7 @@ export const exclusions = [
   ),
   exclude(
     "Controlled historical import sessions and migration adapters are administrative CLI operations and are never exposed to external assistants.",
-    "asset.import_limit_set import.session_opened import.session_closed import.session_revoked contact.imported contact.import_conflict credential.imported person.imported role.imported site.imported",
+    "asset.import_limit_set plugin.number.reserved import.session_opened import.session_closed import.session_revoked contact.imported contact.import_conflict credential.imported person.imported role.imported site.imported",
     "",
   ),
 ];

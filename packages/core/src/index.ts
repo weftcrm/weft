@@ -62,7 +62,7 @@ export {
   importConversation,
   importConversationSequence,
 } from "./import/conversations.ts";
-export { importSubjectRecord, type SubjectImport } from "./import/subjects.ts";
+export { importSubjectRecord, reservePluginNumber, type SubjectImport } from "./import/subjects.ts";
 export { importTeamRecord, type TeamReceipt, type TeamRecord } from "./import/team.ts";
 
 // @weft/core: what the app uses at run time. Admin operations (provisioning and

@@ -2176,6 +2176,17 @@ const CORE = createActionRegistry([
     },
   },
   {
+    id: "core.plugin.number.reserved",
+    version: 1,
+    target: "company",
+    allow: { system: [], grant: { resource: "company", operation: "update", fields: ["import"] } },
+    content: { keepDays: 365 },
+    undo: { kind: "none", reason: "Plugin counters cannot decrease." },
+    async run() {
+      throw new Error("Use reservePluginNumber in an import session");
+    },
+  },
+  {
     id: "core.plugin.number.initialized",
     version: 1,
     target: "contact",

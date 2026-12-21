@@ -498,6 +498,25 @@ Both lookup paths check current record visibility. For contact records use the o
 For shared records the subject policy still applies. Assignment requires write access.
 Uninstalling or upgrading preserves the counter. Deleting a record leaves its number reserved.
 
+Before native writes resume, reserve through the largest historical number, including rows awaiting correction.
+Run this in the trusted importer as the owner with an open `subject_records` session.
+The plugin must be enabled and declare the series.
+
+```ts
+import { reservePluginNumber } from "@weft/core"
+import { reserveHistoricalNumbers } from "@weft/plugin-sdk/import"
+
+const reserve = reservePluginNumber.bind(null, pool, company, owner, session)
+await reserveHistoricalNumbers(reserve, pluginId, "ticket", [7, 84, 90])
+```
+
+The helper calls `reserve(pluginId, "ticket", 90)` once and returns the resulting counter.
+An empty list returns `undefined`. If the counter was 84, native numbering now starts at 91.
+The corrected row can still import 90. A reservation creates no record and cannot reclaim an assigned number.
+Equal or lower requests leave the counter and audit unchanged. Each increase records
+`core.plugin.number.reserved` with installation, counter and session UUIDs and the previous and new numbers.
+Keep the callback and credentials outside the plugin runtime.
+
 For a historical plugin row, pass `numbers: [{ series: "ticket", number: 84, idempotencyKey }]`
 to `importSubjectRecord` in the controlled `subject_records` import. Use positive safe integers and distinct UUIDs.
 An import of 84 followed by 7 preserves both and the next assignment is 85 on a fresh series.
