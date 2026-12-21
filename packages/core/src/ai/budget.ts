@@ -8,6 +8,7 @@ export interface AiSettings {
   enabled: boolean;
   ceiling: number;
   region: "EU" | "US";
+  provider: string | null;
   revision: string | null;
   month: string;
   held: number;
@@ -30,7 +31,7 @@ export async function configureAi(
   pool: pg.Pool,
   company: string,
   viewer: PersonActor,
-  change: Pick<AiSettings, "enabled" | "ceiling" | "region" | "revision"> & {
+  change: Pick<AiSettings, "enabled" | "ceiling" | "region" | "revision" | "provider"> & {
     acknowledged: boolean;
   },
 ) {
@@ -38,8 +39,8 @@ export async function configureAi(
   if (!Number.isInteger(ceiling) || ceiling < 0 || ceiling > 2147483647) return false;
   return asViewer(pool, company, viewer, async (client) => {
     const result = await client.query<{ saved: boolean }>(
-      "select weft.ai_configure($1,$2,$3,$4,$5) saved",
-      [revision, enabled, ceiling, region, acknowledged],
+      "select weft.ai_configure($1,$2,$3,$4,$5,$6) saved",
+      [revision, enabled, ceiling, region, acknowledged, change.provider],
     );
     return result.rows[0]?.saved === true;
   });
@@ -53,8 +54,13 @@ export function aiBudget(pool: pg.Pool, company: string) {
       async (client) => (await client.query<{ ok: boolean }>(sql, args)).rows[0]?.ok === true,
     );
   return {
-    reserve: (id: string, maximum: number, region: AiSettings["region"], health: boolean) =>
-      call("select weft.ai_reserve($1,$2,$3,$4) ok", [id, maximum, region, health]),
+    reserve: (
+      id: string,
+      maximum: number,
+      region: AiSettings["region"],
+      health: boolean,
+      provider: string | null = null,
+    ) => call("select weft.ai_reserve($1,$2,$3,$4,$5) ok", [id, maximum, region, health, provider]),
     settle: (id: string, actual: number) => call("select weft.ai_settle($1,$2) ok", [id, actual]),
   };
 }

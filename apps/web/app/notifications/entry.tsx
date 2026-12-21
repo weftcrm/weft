@@ -24,7 +24,8 @@ function partsOf(entry: NotificationEntry, t: Translate, when: Intl.DateTimeForm
         ? actorLabel(t, { ...entry, actorName: entry.actorName ?? null }, "assist.key")
         : null;
     let text: string;
-    if (entry.kind === "assistant_connected") {
+    if (entry.kind === "ai_limit") text = t("ai.notice");
+    else if (entry.kind === "assistant_connected") {
       text = key
         ? t("assist.keyConnected", { actor: key })
         : t("assist.connected", { app: entry.app, origin: entry.origin ?? t("assist.key") });
@@ -118,6 +119,11 @@ export function NotificationItem({
               data-row=""
             >
               {t("notifications.open")}
+              {named}
+            </a>
+          ) : entry.kind === "ai_limit" ? (
+            <a className="button" href="/settings/ai">
+              {t("ai.title")}
               {named}
             </a>
           ) : entry.kind === "assistant_connected" ? (

@@ -6,7 +6,8 @@ it("defaults to Europe, requires US acknowledgement and blocks health transfers"
   const send = vi.fn(async () => ({ value: "ok", cost: 0 }));
   const request = {
     payment: { kind: "own-key" },
-    provider: { region: "US", send },
+    provider: { id: "example-us", region: "US", send },
+    selectedProvider: "example-us",
     health: false,
   } as const;
   await expect(routeAi(request)).rejects.toThrow("ai_policy");
@@ -19,6 +20,9 @@ it("defaults to Europe, requires US acknowledgement and blocks health transfers"
       health: true,
       authorizeHealth: async () => true,
     }),
+  ).rejects.toThrow("ai_policy");
+  await expect(
+    routeAi({ ...request, selected: "US", acknowledged: true, selectedProvider: "another" }),
   ).rejects.toThrow("ai_policy");
   expect(send).not.toHaveBeenCalled();
   expect(await routeAi({ ...request, selected: "US", acknowledged: true })).toBe("ok");

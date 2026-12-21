@@ -197,7 +197,7 @@ const WEB_PLUGINS = [
   "function weft.import_conversation_sequence(p_session uuid, p_token_hash bytea, p_batch_key text, p_source_table text, p_source_key text, p_row jsonb): EXECUTE",
   "function weft.automation_change(op text, definition jsonb, rule_id uuid, expected uuid, assignee uuid): EXECUTE",
   "function weft.ai_settings(): EXECUTE",
-  "function weft.ai_configure(expected uuid, active boolean, cap integer, destination text, acknowledged boolean): EXECUTE",
+  "function weft.ai_configure(expected uuid, active boolean, cap integer, destination text, acknowledged boolean, provider text): EXECUTE",
   "function weft.automation_list(): EXECUTE",
   "function weft.inbound_change(p_plugin uuid, p_connector text, p_action text, p_old uuid, p_new uuid, p_key text, p_sealed bytea, p_hash bytea): EXECUTE",
   "function weft.inbound_list(): EXECUTE",
@@ -253,7 +253,7 @@ export const PLUGIN_GRANTS: Readonly<Record<string, readonly string[]>> = {
   [RUNTIME_ROLE]: [],
   [JOBS_ROLE]: [
     "function weft.ai_check(): EXECUTE",
-    "function weft.ai_reserve(request_id uuid, amount integer, destination text, health boolean): EXECUTE",
+    "function weft.ai_reserve(request_id uuid, amount integer, destination text, health boolean, provider text): EXECUTE",
     "function weft.ai_settle(request_id uuid, cost integer): EXECUTE",
     "function weft.automation_run(): EXECUTE",
     "function weft.conversation_sequence_worker_receipt(p_message uuid, p_receipt text): EXECUTE",

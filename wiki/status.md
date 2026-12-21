@@ -4,7 +4,7 @@ As of 2026-12-16, the public install pages name the upgrade span through S47. Th
 
 ## Metered AI
 
-Apply [0098](../packages/core/migrations/0098_ai_budget.sql) and refresh the Linux barrier report. The owner manages credits at `/settings/ai`. The jobs role reserves and settles credits and checks the limit every six hours. Both worker paths call the check. Reservations count in their original company-local month. Only a confirmed final cost releases the balance. Generic US routing always refuses health data. No provider or MCP tool is installed.
+Apply [0098](../packages/core/migrations/0098_ai_budget.sql) and refresh the Linux barrier report. The owner manages credits at `/settings/ai`. The jobs role reserves and settles credits and checks the limit every six hours. Both worker paths call the check. The bell alerts every active owner once per company, local month and limit. A separate event record prevents duplicates after bell cleanup. No mail is queued. The settings audit records the US provider ID, acknowledgement, owner and time. Metered US reservations must match that provider. Reservations count in their original company-local month. Only a confirmed final cost releases the balance. Generic US routing always refuses health data. No provider or MCP tool is installed.
 
 Run the core AI unit and database tests for routing, competing reservations, duplicate settlement and the alert interval. The sealed owner browser test uses a synthetic charge without a provider and turns metered AI off.
 

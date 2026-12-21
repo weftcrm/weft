@@ -406,7 +406,7 @@ it("keeps the S16 SQL contract and undoes a populated merge after upgrading from
       "function weft.plugin_cards_for_reload(p_plugin_id text, p_slot text, p_known_slots text[]): EXECUTE",
       "function weft.automation_change(op text, definition jsonb, rule_id uuid, expected uuid, assignee uuid): EXECUTE",
       "function weft.ai_settings(): EXECUTE",
-      "function weft.ai_configure(expected uuid, active boolean, cap integer, destination text, acknowledged boolean): EXECUTE",
+      "function weft.ai_configure(expected uuid, active boolean, cap integer, destination text, acknowledged boolean, provider text): EXECUTE",
       "function weft.automation_list(): EXECUTE",
       "function weft.inbound_change(p_plugin uuid, p_connector text, p_action text, p_old uuid, p_new uuid, p_key text, p_sealed bytea, p_hash bytea): EXECUTE",
       "function weft.inbound_list(): EXECUTE",

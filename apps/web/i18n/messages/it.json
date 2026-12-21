@@ -48,6 +48,8 @@
   "vault.failed": "Modifica non confermata. Verifica la connessione e ricarica prima di riprovare.",
   "automation.history": "Regola automatica modificata",
   "automation.record": "Record del plugin creato",
+  "ai.notice": "È stato raggiunto il limite mensile di crediti AI.",
+  "ai.provider": "ID del fornitore USA (solo per gli USA)",
   "ai.title": "Crediti AI",
   "ai.intro": "Solo l’AI a consumo usa crediti. Il mese segue il fuso orario della squadra. Abbonamenti personali, modelli locali e chiavi proprie sono separati.",
   "ai.on": "AI a consumo attiva",

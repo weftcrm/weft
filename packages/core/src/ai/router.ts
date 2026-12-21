@@ -17,7 +17,13 @@ export async function routeAi<T>(request: {
   authorizeHealth?: (region: Region | "local") => Promise<boolean>;
   selected?: Region;
   acknowledged?: boolean;
-  provider: { region: Region | "local"; send: () => Promise<{ value: T; cost: number }> };
+  /** Provider ID from the acknowledged settings revision. */
+  selectedProvider?: string;
+  provider: {
+    id?: string;
+    region: Region | "local";
+    send: () => Promise<{ value: T; cost: number }>;
+  };
 }): Promise<T> {
   const { payment, health, provider, selected = "EU", acknowledged } = request;
   const { region, send } = provider;
@@ -30,12 +36,18 @@ export async function routeAi<T>(request: {
   } else {
     if (
       region !== selected ||
-      (region !== "EU" && (region !== "US" || acknowledged !== true || health))
+      (region !== "EU" &&
+        (region !== "US" ||
+          acknowledged !== true ||
+          health ||
+          !provider.id ||
+          request.selectedProvider !== provider.id))
     )
       throw new Error("ai_policy");
     if (payment.kind === "credits") {
       const { id, maximum, budget } = payment;
-      if (!(await budget.reserve(id, maximum, region, health))) throw new Error("ai_budget");
+      if (!(await budget.reserve(id, maximum, region, health, provider.id)))
+        throw new Error("ai_budget");
       // A lost response leaves the maximum held for reconciliation.
       const result = await send();
       if (!(await budget.settle(id, result.cost))) throw new Error("ai_unsettled");

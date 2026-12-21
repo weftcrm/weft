@@ -37,6 +37,7 @@ async function save(revision: string | null, data: FormData) {
       revision,
       enabled: data.has("enabled"),
       region,
+      provider: region === "US" ? String(data.get("provider") ?? "").trim() : null,
       ceiling: Number(amount),
       acknowledged: data.has("acknowledge"),
     }));
@@ -103,6 +104,16 @@ export default async function AiPage({
               <option value="EU">{t("ai.eu")}</option>
               <option value="US">{t("ai.us")}</option>
             </select>
+          </label>
+          <label className="field">
+            <span className="field__label">{t("ai.provider")}</span>
+            <input
+              className="field__input"
+              name="provider"
+              maxLength={63}
+              autoCapitalize="none"
+              defaultValue={info.provider ?? ""}
+            />
           </label>
           <p className="room__text">{t("ai.transfer")}</p>
           <label>
