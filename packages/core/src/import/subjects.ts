@@ -21,6 +21,7 @@ export type SubjectImport = {
       pluginId: string;
       resource: string;
       recordKey: string;
+      numbers?: readonly { series: string; idempotencyKey: string; number: number }[];
       label: string;
       value: unknown;
     }

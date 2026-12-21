@@ -134,6 +134,17 @@ function client() {
           command: "SELECT",
         };
       }
+      if (sql.includes("weft.plugin_number(")) {
+        const assign = args?.[7];
+        expect(args?.slice(3)).toEqual([
+          "ticket",
+          assign ? "bottega.shelf" : undefined,
+          assign ? "r1" : undefined,
+          "11111111-1111-4111-8111-111111111111",
+          assign,
+        ]);
+        return { rows: [{ answer: { status: "ok", number: 42 } }], command: "SELECT" };
+      }
       if (sql.includes("plugin_record_write")) {
         return { rows: [{ answer: state.writeAnswer }], command: "SELECT" };
       }
@@ -276,6 +287,21 @@ it("dispatches paged list, read, versioned write, conflict, manifest-gated rever
     },
   ]);
 
+  state.replies = [];
+  const lookup = { series: "ticket", idempotencyKey: "11111111-1111-4111-8111-111111111111" };
+  state.calls = [
+    {
+      id: "allocate",
+      method: "numbers.assign",
+      params: { ...lookup, resource: "bottega.shelf", recordId: "r1" },
+    },
+    { id: "lookup", method: "numbers.read", params: lookup },
+  ];
+  expect(await runner.runPluginRecords(target, token)).toBe("complete");
+  expect(state.replies).toEqual([
+    { id: "allocate", ok: true, result: 42 },
+    { id: "lookup", ok: true, result: 42 },
+  ]);
   state.replies = [];
   state.manifest = { data: { adds: { companyRecordTypes: ["bottega.shared"] } } };
   const create = {

@@ -33,6 +33,16 @@ function sameToken(left: string, right: string): boolean {
 
 function granted(manifest: PluginManifest, request: RpcRequest): boolean {
   const { params } = request;
+  if (request.method === "numbers.assign" || request.method === "numbers.read") {
+    if (!manifest.data.adds.numberSeries?.includes(String(params.series))) return false;
+    if (params.resource === undefined) return request.method === "numbers.read";
+    const grants = manifest.data.grants.filter((g) => g.resource === params.resource);
+    return (
+      grants.some((g) => g.op === "read" && "fields" in g && g.fields.includes("record_key")) &&
+      (request.method === "numbers.read" ||
+        grants.some((g) => g.op === "create" || g.op === "update"))
+    );
+  }
   if (request.method === "records.list") {
     if (Object.keys(params).length === 0) return false;
     const resource = params.resource;

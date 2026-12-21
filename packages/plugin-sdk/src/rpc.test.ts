@@ -527,6 +527,31 @@ describe("paged reads, versioned writes, and call budget", () => {
     actions: [],
   };
 
+  it("checks declared series and distinct number lookup shapes", async () => {
+    const manifest = {
+      ...shelfManifest,
+      data: {
+        ...shelfManifest.data,
+        adds: { ...shelfManifest.data.adds, numberSeries: ["invoice"] },
+      },
+    };
+    const harness = createTestHarness({ manifest, handle: () => 17 });
+    await harness.run(async (client) => {
+      const idempotencyKey = "11111111-1111-4111-8111-111111111111";
+      expect(await client.assignNumber("invoice", "bottega.shelf", "box", idempotencyKey)).toBe(17);
+      expect(await client.readNumber("invoice", { idempotencyKey })).toBe(17);
+      expect(
+        await client.readNumber("invoice", { resource: "bottega.shelf", recordId: "box" }),
+      ).toBe(17);
+      await expect(client.readNumber("ticket", { idempotencyKey })).rejects.toMatchObject({
+        code: "grant",
+      });
+      await expect(client.readNumber("invoice", { idempotencyKey: "bad" })).rejects.toMatchObject({
+        code: "protocol",
+      });
+    });
+  });
+
   it("uses the same keyed RPC for company types and refuses ambiguous scope", async () => {
     const resource = "bottega.shelf";
     const adds = { companyRecordTypes: [resource] };

@@ -698,3 +698,55 @@ export async function undoPluginRecord(
   }
   return { status: "denied" };
 }
+
+export async function pluginNumber(
+  pool: pg.Pool,
+  target: PluginContextTarget,
+  token: string,
+  assign: boolean,
+  params: Readonly<Record<string, unknown>>,
+  bounds?: PluginCallBounds,
+): Promise<
+  | { status: "ok"; number: number }
+  | { status: "invalid" | "denied" | "timeout" | "budget_exceeded" }
+> {
+  const hash = tokenDigest(token);
+  const { series, resource, recordId, idempotencyKey } = params;
+  if (
+    !hash ||
+    !validTarget(target) ||
+    target.operation !== PLUGIN_RECORDS ||
+    !isRecordKey(series) ||
+    ((assign || idempotencyKey !== undefined) && !isUuid(idempotencyKey)) ||
+    (assign || idempotencyKey === undefined
+      ? !isDottedName(resource) || !isRecordKey(recordId)
+      : resource !== undefined || recordId !== undefined)
+  )
+    return { status: "invalid" };
+  try {
+    return await asPluginViewer(
+      pool,
+      target,
+      async (client) => {
+        const result = await client.query(
+          "select weft.plugin_number($1,$2,$3,$4,$5,$6,$7,$8) as answer",
+          [
+            hash,
+            target.pluginId,
+            target.targetId,
+            series,
+            resource,
+            recordId,
+            idempotencyKey,
+            assign,
+          ],
+        );
+        return result.rows[0].answer;
+      },
+      bounds,
+    );
+  } catch (error) {
+    if (error instanceof PluginStatementTimeoutError) return { status: "timeout" };
+    throw error;
+  }
+}

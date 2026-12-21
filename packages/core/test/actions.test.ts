@@ -340,6 +340,8 @@ describe("action registry", () => {
       "core.plugin.enabled@1",
       "core.plugin.installed@1",
       "core.plugin.integrity_mismatch@1",
+      "core.plugin.number.assigned@1",
+      "core.plugin.number.initialized@1",
       "core.plugin.purged@1",
       "core.plugin.read_disabled@1",
       "core.plugin.read_enabled@1",
