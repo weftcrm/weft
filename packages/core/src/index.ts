@@ -464,6 +464,7 @@ export {
   projectPluginEventForDispatch,
   readPluginRecord,
   releasePluginContext,
+  setPluginAnchor,
   undoPluginRecord,
   writePluginRecord,
 } from "./plugin-context.ts";

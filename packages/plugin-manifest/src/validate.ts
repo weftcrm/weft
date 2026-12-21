@@ -1,12 +1,5 @@
 // SPDX-License-Identifier: MIT
 
-/**
- * Checks a plugin manifest (format 2) and returns a plain copy.
- * Fail closed: an unknown property, a wildcard field, a second grant for the
- * same operation, or a plugin id where a capability name belongs refuses the
- * whole card. A parent field does not imply its children: `address` and
- * `address.city` stay two paths, and only the paths that are written are kept.
- */
 import { parseBlock, type ViewContent, type ViewSlot } from "@weft/plugin-ui";
 import { formatManifestIssue, type ManifestIssue } from "./errors.ts";
 import { type McpCard, registerMcpName, validMcpCard } from "./mcp-schema.ts";
@@ -21,6 +14,14 @@ import {
 } from "./names.ts";
 import { readManifestShape, readViewShape } from "./plain.ts";
 import { freezeTree, MANIFEST_FORMAT_VERSION } from "./schema.ts";
+/**
+ * Checks a plugin manifest (format 2) and returns a plain copy.
+ * Fail closed: an unknown property, a wildcard field, a second grant for the
+ * same operation, or a plugin id where a capability name belongs refuses the
+ * whole card. A parent field does not imply its children: `address` and
+ * `address.city` stay two paths, and only the paths that are written are kept.
+ */
+import { isSequenceTriggerFilter, type TemporalTrigger } from "./sequence.ts";
 import { renderCheckedSummary, type SummaryLang } from "./summary.ts";
 
 export interface LineKind {
@@ -93,6 +94,7 @@ export interface ManifestJob {
 }
 
 export interface PluginManifest {
+  readonly sequenceTriggers?: readonly TemporalTrigger[];
   readonly format: 2;
   readonly id: string;
   readonly version: string;
@@ -124,6 +126,8 @@ export interface PluginManifest {
       };
     };
     readonly adds: {
+      readonly sequenceTypes?: readonly string[];
+      readonly sequenceLines?: readonly string[];
       readonly numberSeries?: readonly string[];
       readonly companyRecordTypes?: readonly string[];
       readonly recordTypes: readonly string[];
@@ -249,6 +253,18 @@ export function checkManifestView(
 }
 
 function checkLinks(manifest: PluginManifest): ManifestIssue | undefined {
+  for (const [index, trigger] of (manifest.sequenceTriggers ?? []).entries()) {
+    const filter = trigger.triggerFilter;
+    if (
+      filter &&
+      (!isSequenceTriggerFilter(trigger.triggerKind, filter) ||
+        (filter.plugin && filter.plugin !== manifest.id) ||
+        (filter.type && !manifest.data.adds.sequenceTypes?.includes(filter.type)) ||
+        (filter.line && !manifest.data.adds.sequenceLines?.includes(filter.line)))
+    ) {
+      return { code: "reference", path: `manifest.sequenceTriggers[${index}].triggerFilter` };
+    }
+  }
   const lineKinds = new Set(manifest.data.adds.lineKinds.map((entry) => entry.key));
   const declaredActions = new Set(
     manifest.actions.map((action) => `${action.id}@${action.version}`),
@@ -436,6 +452,8 @@ export function checkStoredManifest(
     data: {
       ...raw.data,
       adds: {
+        ...(raw.data.adds?.sequenceTypes ? { sequenceTypes: raw.data.adds.sequenceTypes } : {}),
+        ...(raw.data.adds?.sequenceLines ? { sequenceLines: raw.data.adds.sequenceLines } : {}),
         ...(raw.data.adds?.numberSeries ? { numberSeries: raw.data.adds.numberSeries } : {}),
         ...(raw.data.adds?.companyRecordTypes
           ? { companyRecordTypes: raw.data.adds.companyRecordTypes }

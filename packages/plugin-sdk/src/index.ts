@@ -8,6 +8,11 @@
 export const SDK_NAME = "@weft/plugin-sdk" as const;
 
 export {
+  isSequenceTriggerFilter,
+  type SequenceTriggerFilter,
+  type TemporalTrigger,
+} from "@weft/plugin-manifest";
+export {
   createPluginClient,
   DEFAULT_MAX_RPC_CALLS,
   DEFAULT_RPC_TIMEOUT_MS,

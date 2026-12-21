@@ -662,3 +662,29 @@ as `Idempotency-Key`. A preflight failure before reservation permits another att
 with the same key. Weft commits an uncertain entry before transport and marks it sent
 on a 2xx response. A lost reply or crash leaves the entry for owner review in Settings.
 After five seconds the owner can close it after checking the provider. The key stays reserved until plugin purge.
+
+## Temporal sequence filters
+
+A format 2 manifest can declare classifications and reusable trigger definitions. For example, a plugin with ID `com.example.visits` can include the following fields.
+
+```json
+{
+  "data": {
+    "grants": [],
+    "export": false,
+    "search": [],
+    "adds": { "sequenceTypes": ["repair", "consult"], "sequenceLines": ["north"] }
+  },
+  "sequenceTriggers": [
+    {
+      "triggerKind": "before_appointment",
+      "triggerFilter": { "kind": "meeting", "plugin": "com.example.visits", "type": "repair", "line": "north" }
+    },
+    { "triggerKind": "after_activity", "triggerFilter": { "kind": "ticket", "outcome": "resolved" } }
+  ]
+}
+```
+
+Each list accepts up to 64 distinct entries. Type and line keys start with a lowercase ASCII letter and contain up to 64 lowercase letters, digits, dots, underscores or hyphens. Both require the declaring plugin ID. The manifest validator checks references. The kit exports `TemporalTrigger`, `SequenceTriggerFilter` and `isSequenceTriggerFilter(triggerKind, value)`. A declaration alone sends nothing. An owner supplies the trigger fields to `saveConversationSequence` with the channel, steps and other definition fields.
+
+The host calls `setPluginAnchor(pool, target, token, { source: "activity", id, type: "repair", line: "north" })` with a live contact-scoped `core.plugin.records@1` context. Use `after_sales` for a case. Supply at least one key. A write replaces both keys, so repeat any value to keep. Classify before completion. The core checks the session, contact, site, activity permissions, case access and enabled manifest. A plugin cannot replace another plugin's classification. Disabling it retains stored keys but removes them from matching. The audit action `core.plugin.anchor.changed@1` records only identifiers and the source. There is no new RPC or MCP tool.

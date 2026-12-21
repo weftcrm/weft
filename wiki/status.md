@@ -2,6 +2,12 @@
 
 As of 2026-12-16, the public install pages name the upgrade span through S47. The work is split into slices, numbered S01 onwards. The current goal is the core plus a minimal Sales plugin.
 
+## Temporal sequence filters
+
+Stop the app and worker, apply [0096_sequence_filters](../packages/core/migrations/0096_sequence_filters.sql), restart both and refresh the Linux barrier report. The business role gains the anchor classification function and the sequence save signature changes. Existing sequences keep matching all eligible events.
+
+[Temporal filters](../docs/site/content/docs/crm/conversations.mdx#selecting-temporal-events) compare kind, plugin, type, line and outcome at enrollment and on appointment changes. [Plugin declarations](../docs/site/content/docs/developers/plugins.mdx#temporal-sequence-filters) scope type and line keys to the enabled plugin. The core checks contact and site access before writing. No new RPC or MCP tool.
+
 ## Sequence temporal triggers
 
 Apply [0094_sequence_temporal_triggers](../packages/core/migrations/0094_sequence_temporal_triggers.sql), restart the app and worker, and refresh the Linux barrier report.
@@ -144,7 +150,7 @@ The UI refresh foundation is on `main` (pull request 61): a side menu that follo
 
 ## Next
 
-The public install pages name upgrades through S47. Pending migrations now run through `0095_number_reservation`. `0064` replaces `weft.contact_directory_for` so one directory query resolves contact read grants once and then matches those scopes on each row. `0065` adds `weft.companies.grant_generation`. The counter moves when a tenant permission or a record's visibility changes. A company name change and an ordinary contact edit do not move it. `0066` adds `weft.assistant_plugin_installation` and `weft.assistant_plugin_sales_rows`. The catalogue describes permissions and confirmation classes. A delegated write that needs confirmation is issued by `weft.assistant_request`. `weft.request_confirmation` is no longer granted to `weft_assistant`. `weft.team_effect` still checks the reserved step. Migrations 0055, 0056 and 0058 still have no slice number in the code or in a merged pull request title. Assistants start disabled on a new installation.
+The public install pages name upgrades through S47. Pending migrations now run through `0096_sequence_filters`. `0064` replaces `weft.contact_directory_for` so one directory query resolves contact read grants once and then matches those scopes on each row. `0065` adds `weft.companies.grant_generation`. The counter moves when a tenant permission or a record's visibility changes. A company name change and an ordinary contact edit do not move it. `0066` adds `weft.assistant_plugin_installation` and `weft.assistant_plugin_sales_rows`. The catalogue describes permissions and confirmation classes. A delegated write that needs confirmation is issued by `weft.assistant_request`. `weft.request_confirmation` is no longer granted to `weft_assistant`. `weft.team_effect` still checks the reserved step. Migrations 0055, 0056 and 0058 still have no slice number in the code or in a merged pull request title. Assistants start disabled on a new installation.
 
 - **MCP reads** are on `main`. [`packages/mcp`](../packages/mcp) is a separate process. [`0059_assistant_reads.sql`](../packages/core/migrations/0059_assistant_reads.sql) admits a request when the person has fewer than 240 hits in one minute and the connection has fewer than 120 hits in one minute and fewer than 2,000 hits in one hour. `tools/list` returns twenty core read tools plus `confirmation_result` while Sales is off. A write credential also lists twelve ordinary changes and five confirmation requests. Compose runs the process as `weft_assistant` and the edge proxies `POST /mcp`. See [Decisions](./decisions.md#mcp-reads) and [Testing](./testing.md#mcp-reads).
 - **MCP writes** are on `main`. [`0060_assistant_writes.sql`](../packages/core/migrations/0060_assistant_writes.sql) grants `weft.assistant_write` only to `weft_assistant`. One person shares 30 writes in one minute and 10 of one bucket in ten minutes. [`operations.ts`](../packages/mcp/src/operations.ts) runs the twelve core ordinary tools at once. The five core confirmation tools return a review link. An echoed `requestState` only polls `weft.confirmation_result`. See [Decisions](./decisions.md#mcp-writes).

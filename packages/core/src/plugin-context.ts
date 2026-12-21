@@ -750,3 +750,37 @@ export async function pluginNumber(
     throw error;
   }
 }
+
+/** Replace classification on a live anchor in the caller's contact context. */
+export async function setPluginAnchor(
+  pool: pg.Pool,
+  target: PluginContextTarget,
+  token: string,
+  anchor: {
+    readonly source: "activity" | "after_sales";
+    readonly id: string;
+    readonly type?: string;
+    readonly line?: string;
+  },
+): Promise<boolean> {
+  const hash = tokenDigest(token);
+  if (!hash || !validTarget(target) || target.operation !== PLUGIN_RECORDS || !isUuid(anchor.id))
+    return false;
+  return (
+    (await asPluginViewer(pool, target, async (client) => {
+      const result = await client.query<{ saved: boolean }>(
+        "select weft.plugin_anchor($1,$2,$3,$4,$5,$6,$7) as saved",
+        [
+          hash,
+          target.pluginId,
+          target.targetId,
+          anchor.source,
+          anchor.id,
+          anchor.type ?? null,
+          anchor.line ?? null,
+        ],
+      );
+      return result.rows[0]?.saved === true;
+    })) ?? false
+  );
+}

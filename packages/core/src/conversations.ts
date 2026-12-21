@@ -411,6 +411,7 @@ export interface ConversationSequenceRow {
   readonly triggerKind: SequenceTrigger;
   readonly channelKind: ChannelKind;
   readonly lineKey: string;
+  readonly triggerFilter?: SequenceDefinitionInput["triggerFilter"];
   readonly stepCount: number;
   readonly active: boolean;
 }
@@ -503,6 +504,7 @@ export async function saveConversationSequence(
       checked.lineKey,
       JSON.stringify(checked.steps),
       checked.active,
+      checked.triggerFilter ?? null,
     ],
   });
   return { id, sequence: { ...checked, id } };
@@ -521,6 +523,7 @@ export async function listConversationSequences(
       trigger_kind: SequenceTrigger;
       channel_kind: ChannelKind;
       line_key: string;
+      trigger_filter: SequenceDefinitionInput["triggerFilter"] | null;
       step_count: number;
       active: boolean;
     }>("select * from weft.conversation_sequences_list()");
@@ -531,6 +534,7 @@ export async function listConversationSequences(
       triggerKind: row.trigger_kind,
       channelKind: row.channel_kind,
       lineKey: row.line_key,
+      ...(row.trigger_filter ? { triggerFilter: row.trigger_filter } : {}),
       stepCount: row.step_count,
       active: row.active,
     }));

@@ -489,6 +489,12 @@ The S60 scenario in [`owner.browser.test.ts`](../apps/web/test/browser/owner.bro
 - [Migration tests](../packages/core/test/db/migrations.db.test.ts) check that upgrades reconcile duplicates before enforcing uniqueness. [Security tests](../packages/core/test/db/security.db.test.ts) cover row-level security for `activity_completion_events`. [Action tests](../packages/core/test/actions.test.ts) check the enrollment, recalculation and stop actions.
 - The [runner gate](../packages/core/src/plugin-runner/gate.ts), [plugin database fixture](../packages/core/test/db/plugins.db.test.ts), [barrier tests](../packages/core/test/plugin-barrier.test.ts), [private runner tests](../packages/core/test/plugin-private-runner.test.ts) and [browser release fixture](../apps/web/test/browser/release-root.ts) include migration 0094.
 
+## Temporal sequence filters (0096_sequence_filters)
+
+- [Manifest tests](../packages/plugin-manifest/src/manifest.test.ts) reject undeclared types and lines, foreign plugin IDs and invalid filters. [Sequence tests](../plugins/conversations/conversations.test.ts) accept outcome filters for `after_activity` and reject them for reminders and manual sequences.
+- On PostgreSQL 18 and 19, [conversation tests](../packages/core/test/db/conversations.db.test.ts) check that reclassification switches between disjoint filters, stops mismatches and preserves unfiltered reminders. They also cover disabled plugins, cross-plugin access and site isolation.
+- [Migration order](../packages/core/test/db/migrations.db.test.ts), [function grants](../packages/core/test/db/relations.db.test.ts) and [action registration](../packages/core/test/actions.test.ts) cover migration 0096, `weft.plugin_anchor` and `core.plugin.anchor.changed@1`. The [plugin database](../packages/core/test/db/plugins.db.test.ts), [barrier](../packages/core/test/plugin-barrier.test.ts), [private runner](../packages/core/test/plugin-private-runner.test.ts) and [browser release](../apps/web/test/browser/release-root.ts) fixtures include `0096_sequence_filters.sql`.
+
 ## Not covered here
 
 ChatGPT, Grok and Claude are not part of this file's automated commands. Claude is not verified. Device results belong in [push-acceptance.md](./push-acceptance.md) and stay blank until a phone is tested.

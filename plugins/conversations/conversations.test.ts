@@ -458,3 +458,21 @@ describe("temporal sequence triggers and team time-zone scheduling (S97w)", () =
     ).toBe("2026-10-25T01:30:00.000Z");
   });
 });
+
+it("validates optional filters only for temporal triggers", () => {
+  const base = {
+    slug: "visit",
+    name: "Visit",
+    channelKind: "simulated",
+    lineKey: "sales",
+    steps: [{ delayMinutes: 0, body: "Visit" }],
+  } as const;
+  const triggerFilter = { kind: "ticket", outcome: "resolved" } as const;
+  expect(
+    validateSequenceInput({ ...base, triggerKind: "after_activity", triggerFilter }).triggerFilter,
+  ).toEqual(triggerFilter);
+  expect(() => validateSequenceInput({ ...base, triggerFilter })).toThrow();
+  expect(() =>
+    validateSequenceInput({ ...base, triggerKind: "before_appointment", triggerFilter }),
+  ).toThrow();
+});

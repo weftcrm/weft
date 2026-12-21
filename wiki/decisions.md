@@ -1038,3 +1038,9 @@ The [queue form](../apps/web/app/plugins/after-sales.tsx) sends the case history
 Optional `sendHourLocal` uses the activity’s IANA time zone when available, then the contact’s site, then the company default. UTC applies only when configured. The scheduler skips nonexistent local times and considers both occurrences of a repeated hour. It picks the latest match at or before the delayed instant for reminders and the earliest match at or after it for follow-ups.
 
 The `sequence_lifecycle` system actor records enrollment, recalculation and stop events against the contact without message text. Imported historical temporal sequences can never run.
+
+## Temporal sequence filters (0096_sequence_filters)
+
+**2026-12-21.** [Migration 0096](../packages/core/migrations/0096_sequence_filters.sql) freezes `triggerFilter` at enrollment so later definition edits cannot change which appointments qualify. Moving or reclassifying an appointment rechecks the frozen filter. A mismatch stops the enrollment with `filter_mismatch`.
+
+[`setPluginAnchor`](../packages/core/src/plugin-context.ts) requires a live `core.plugin.records@1` context for the contact and plugin. One plugin cannot overwrite another’s classification. Disabling a plugin preserves its stored keys but excludes them from matching. This reuses the existing context without adding an RPC method or MCP tool.
