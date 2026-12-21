@@ -439,7 +439,7 @@ describe("database roles", () => {
       "the role holds function weft.confirmation_mail_target(p_effect uuid, p_owner text, p_claim_token uuid): EXECUTE, which no migration grants",
       "the role holds function weft.connection_mail_target(p_effect uuid, p_owner text, p_claim_token uuid): EXECUTE, which no migration grants",
       "the role holds function weft.connection_push_target(p_token uuid): EXECUTE, which no migration grants",
-      "the role holds function weft.conversation_sequence_receipt(p_message uuid, p_receipt text): EXECUTE, which no migration grants",
+      "the role holds function weft.conversation_sequence_worker_receipt(p_message uuid, p_receipt text): EXECUTE, which no migration grants",
       "the role holds function weft.conversation_sequences_run_internal(p_now timestamp with time zone): EXECUTE, which no migration grants",
       "the role holds function weft.dispatch_outbox(p_limit integer): EXECUTE, which no migration grants",
       "the role holds function weft.file_drop_done(p_sha256 bytea): EXECUTE, which no migration grants",

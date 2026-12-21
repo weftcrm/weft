@@ -701,6 +701,7 @@ type PreparedPass = ConversationSequenceRunSummary & {
 async function deliver(
   client: pg.PoolClient,
   pass: PreparedPass,
+  via: "web" | "worker",
 ): Promise<ConversationSequenceRunSummary> {
   const { deliveries = [], ...summary } = pass;
   for (const { id, kind, lineKey, ...request } of deliveries) {
@@ -712,10 +713,12 @@ async function deliver(
     const result = await adapter.send(request);
     if (result.status !== "sent" || !result.externalId)
       throw new Error("Missing simulated receipt");
-    await client.query("select weft.conversation_sequence_receipt($1,$2)", [
-      id,
-      `${result.externalId}:${request.clientKey}`,
-    ]);
+    await client.query(
+      via === "web"
+        ? "select weft.conversation_sequence_receipt($1,$2)"
+        : "select weft.conversation_sequence_worker_receipt($1,$2)",
+      [id, `${result.externalId}:${request.clientKey}`],
+    );
   }
   return summary;
 }
@@ -730,7 +733,7 @@ export async function runConversationSequencesNow(
     const { rows } = await client.query<{ summary: PreparedPass }>(
       "select weft.conversation_sequences_run_now() as summary",
     );
-    return deliver(client, rows[0]!.summary);
+    return deliver(client, rows[0]!.summary, "web");
   });
 }
 
@@ -758,6 +761,6 @@ export async function runConversationSequences(
       "select weft.conversation_sequences_run_internal($1) as summary",
       [nowIso ?? null],
     );
-    return deliver(client, run.rows[0]!.summary);
+    return deliver(client, run.rows[0]!.summary, "worker");
   });
 }

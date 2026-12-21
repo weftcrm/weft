@@ -249,7 +249,7 @@ export const PLUGIN_GRANTS: Readonly<Record<string, readonly string[]>> = {
   [RUNTIME_ROLE]: [],
   [JOBS_ROLE]: [
     "function weft.automation_run(): EXECUTE",
-    "function weft.conversation_sequence_receipt(p_message uuid, p_receipt text): EXECUTE",
+    "function weft.conversation_sequence_worker_receipt(p_message uuid, p_receipt text): EXECUTE",
     "function weft.conversation_sequences_run_internal(p_now timestamp with time zone): EXECUTE",
     "function weft.refresh_calls(): EXECUTE",
     "function weft.plugin_job_queue(p_plugin_id text, p_job_key text): EXECUTE",

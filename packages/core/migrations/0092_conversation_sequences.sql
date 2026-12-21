@@ -1059,7 +1059,7 @@ create constraint trigger conversation_require_receipt after insert on weft.conv
   when (new.delivery_status='queued' and new.client_key like 'seq:%')
   execute function weft.conversation_require_receipt();
 
-create function weft.conversation_sequence_receipt(p_message uuid,p_receipt text) returns void
+create function weft.conversation_sequence_worker_receipt(p_message uuid,p_receipt text) returns void
 language plpgsql security definer set search_path='' as $$
 declare
   tenant uuid := weft.require_company();
@@ -1079,8 +1079,23 @@ begin
     case when session_user='weft_jobs' then 'cli' else 'web' end,
     'core.conversations.message.sent',1,'user',msg.author_id);
 end $$;
+revoke all on function weft.conversation_sequence_worker_receipt(uuid,text) from public;
+grant execute on function weft.conversation_sequence_worker_receipt(uuid,text) to weft_jobs;
+
+-- Keep the web entry point credential-bound and separate from the jobs grant.
+create function weft.conversation_sequence_receipt(p_message uuid,p_receipt text) returns void
+language plpgsql security definer set search_path='' as $$
+declare
+  viewer uuid := weft.require_web_credential();
+begin
+  if not weft.conversation_owner(viewer) or not exists(
+    select from weft.conversation_messages m where m.company_id=weft.require_company()
+      and m.id=p_message and m.author_id=viewer and m.delivery_status='queued'
+  ) then raise exception 'denied' using errcode='42501'; end if;
+  perform weft.conversation_sequence_worker_receipt(p_message,p_receipt);
+end $$;
 revoke all on function weft.conversation_sequence_receipt(uuid,text) from public;
-grant execute on function weft.conversation_sequence_receipt(uuid,text) to weft_business,weft_jobs;
+grant execute on function weft.conversation_sequence_receipt(uuid,text) to weft_business;
 
 create function weft.conversation_sequences_run_internal(p_now timestamptz default null)
 returns jsonb language sql volatile security definer set search_path='' as $$
