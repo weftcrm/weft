@@ -8,6 +8,7 @@ import {
   CONVERSATIONS_ID,
   classifyMessageText,
   computeNextStepDueAt,
+  computeStepDueAtLocal,
   DEFAULT_QUICK_REPLIES,
   DEFAULT_SIMULATED_CHANNELS,
   DEFAULT_UNANSWERED_MINUTES,
@@ -364,5 +365,96 @@ describe("conversations sequences and wait rules (S94)", () => {
     expect(
       evaluateUnansweredWaits(waitingThreads, "2026-12-21T10:10:00.000Z", 10, already),
     ).toEqual([]);
+  });
+});
+
+describe("temporal sequence triggers and team time-zone scheduling (S97w)", () => {
+  it("validates negative delays for before_appointment and local send hours", () => {
+    const before = validateSequenceInput({
+      slug: "appointment_reminder",
+      name: "Appointment reminder",
+      triggerKind: "before_appointment",
+      channelKind: "simulated",
+      lineKey: "sales",
+      steps: [
+        { delayMinutes: -1440, body: "Reminder 24h before.", sendHourLocal: "16:00" },
+        { delayMinutes: -120, body: "Reminder 2h before." },
+      ],
+    });
+    expect(before.steps[0]?.delayMinutes).toBe(-1440);
+    expect(before.steps[0]?.sendHourLocal).toBe("16:00");
+    expect(before.steps[0]?.sendHourUtc).toBeNull();
+
+    expect(() =>
+      validateSequenceInput({
+        slug: "bad_before_positive",
+        name: "Bad",
+        triggerKind: "before_appointment",
+        channelKind: "simulated",
+        lineKey: "sales",
+        steps: [{ delayMinutes: 60, body: "Positive delay not allowed before appointment." }],
+      }),
+    ).toThrow(SequenceValidationError);
+
+    expect(() =>
+      validateSequenceInput({
+        slug: "bad_after_negative",
+        name: "Bad",
+        triggerKind: "after_activity",
+        channelKind: "simulated",
+        lineKey: "sales",
+        steps: [{ delayMinutes: -60, body: "Negative delay not allowed after activity." }],
+      }),
+    ).toThrow(SequenceValidationError);
+
+    expect(() =>
+      validateSequenceInput({
+        slug: "bad_both_hours",
+        name: "Bad",
+        triggerKind: "after_activity",
+        channelKind: "simulated",
+        lineKey: "sales",
+        steps: [
+          { delayMinutes: 0, body: "Conflict", sendHourLocal: "09:00", sendHourUtc: "09:00Z" },
+        ],
+      }),
+    ).toThrow(SequenceValidationError);
+  });
+
+  it("aligns local send hours across DST spring-forward and fall-back transitions", () => {
+    // Europe/Rome spring-forward: 2026-03-29 02:00 CET -> 03:00 CEST (+02:00).
+    // Before appointment on 2026-03-30 10:00 CEST (08:00Z), delay -720m -> 2026-03-29 22:00 CEST.
+    // Latest 16:00 <= 22:00 CEST is 2026-03-29 16:00 CEST = 14:00Z.
+    expect(
+      computeStepDueAtLocal("2026-03-30T08:00:00.000Z", -720, "16:00", "Europe/Rome", "before"),
+    ).toBe("2026-03-29T14:00:00.000Z");
+
+    // Before appointment on 2026-03-29 10:00 CEST (08:00Z), delay -1440m -> 2026-03-28 09:00 CET.
+    // Latest 16:00 <= 2026-03-28 09:00 CET is 2026-03-27 16:00 CET = 15:00Z.
+    expect(
+      computeStepDueAtLocal("2026-03-29T08:00:00.000Z", -1440, "16:00", "Europe/Rome", "before"),
+    ).toBe("2026-03-27T15:00:00.000Z");
+
+    // After activity on 2026-03-28 22:00 CET (21:00Z), delay +60m -> 2026-03-28 23:00 CET.
+    // Earliest 09:00 >= 2026-03-28 23:00 CET is 2026-03-29 09:00 CEST = 07:00Z.
+    expect(
+      computeStepDueAtLocal("2026-03-28T21:00:00.000Z", 60, "09:00", "Europe/Rome", "after"),
+    ).toBe("2026-03-29T07:00:00.000Z");
+
+    // Europe/Rome fall-back: 2026-10-25 03:00 CEST -> 02:00 CET (+01:00).
+    // After activity on 2026-10-24 22:00 CEST (20:00Z), delay +60m -> 2026-10-24 23:00 CEST.
+    // Earliest 09:00 >= 2026-10-24 23:00 CEST is 2026-10-25 09:00 CET = 08:00Z.
+    expect(
+      computeStepDueAtLocal("2026-10-24T20:00:00.000Z", 60, "09:00", "Europe/Rome", "after"),
+    ).toBe("2026-10-25T08:00:00.000Z");
+
+    // Fall-back repeated hour 02:30 on 2026-10-25 occurs at 00:30Z (+02:00) and 01:30Z (+01:00).
+    // Instant between them (01:00Z): before -> 00:30Z, after -> 01:30Z.
+    expect(
+      computeStepDueAtLocal("2026-10-25T01:00:00.000Z", 0, "02:30", "Europe/Rome", "before"),
+    ).toBe("2026-10-25T00:30:00.000Z");
+    expect(
+      computeStepDueAtLocal("2026-10-25T01:00:00.000Z", 0, "02:30", "Europe/Rome", "after"),
+    ).toBe("2026-10-25T01:30:00.000Z");
   });
 });

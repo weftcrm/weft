@@ -27,14 +27,30 @@ export const ENROLLMENT_STATES = Object.freeze([
   "stopped_channel",
   "stopped_manual",
   "stopped_access",
+  "stopped_activity",
+  "stopped_duplicate",
 ] as const);
 export type EnrollmentState = (typeof ENROLLMENT_STATES)[number];
+
+export const STOP_REASONS = Object.freeze([
+  "activity_cancelled",
+  "appointment_cancelled",
+  "appointment_unscheduled",
+  "activity_completed",
+  "contact_not_visible",
+  "contact_merged",
+  "appointment_passed",
+  "steps_expired",
+  "duplicate_enrollment",
+] as const);
+export type EnrollmentStopReason = (typeof STOP_REASONS)[number];
 
 /** Default wait threshold (minutes) before alerting an operator of an unanswered thread. */
 export const DEFAULT_UNANSWERED_MINUTES = 10;
 
 const SLUG_PATTERN = /^[a-z][a-z0-9_-]{1,63}$/;
 const UTC_CLOCK_PATTERN = /^([01]\d|2[0-3]):[0-5]\dZ$/;
+const LOCAL_CLOCK_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 const MAX_STEPS = 20;
 const MAX_DELAY_MINUTES = 525_600; // 365 days
 
@@ -52,6 +68,7 @@ export interface SequenceStepInput {
   readonly delayMinutes: number;
   readonly body: string;
   readonly sendHourUtc?: string | null;
+  readonly sendHourLocal?: string | null;
 }
 
 export interface SequenceStep {
@@ -59,6 +76,7 @@ export interface SequenceStep {
   readonly delayMinutes: number;
   readonly body: string;
   readonly sendHourUtc: string | null;
+  readonly sendHourLocal: string | null;
 }
 
 export interface SequenceDefinitionInput {
@@ -117,6 +135,10 @@ export function isUtcClock(value: unknown): value is string {
   return typeof value === "string" && UTC_CLOCK_PATTERN.test(value);
 }
 
+export function isLocalClock(value: unknown): value is string {
+  return typeof value === "string" && LOCAL_CLOCK_PATTERN.test(value);
+}
+
 export function validateSequenceInput(input: SequenceDefinitionInput): SequenceDefinition {
   const slug = typeof input.slug === "string" ? input.slug.trim().toLowerCase() : "";
   if (!SLUG_PATTERN.test(slug)) {
@@ -156,14 +178,16 @@ export function validateSequenceInput(input: SequenceDefinitionInput): SequenceD
         "Sequence steps must be numbered sequentially starting at 1.",
       );
     }
+    const minDelay = triggerKind === "before_appointment" ? -MAX_DELAY_MINUTES : 0;
+    const maxDelay = triggerKind === "before_appointment" ? 0 : MAX_DELAY_MINUTES;
     if (
       !Number.isSafeInteger(raw.delayMinutes) ||
-      raw.delayMinutes < 0 ||
-      raw.delayMinutes > MAX_DELAY_MINUTES
+      raw.delayMinutes < minDelay ||
+      raw.delayMinutes > maxDelay
     ) {
       throw new SequenceValidationError(
         "invalid_delay",
-        `Step delayMinutes must be an integer between 0 and ${MAX_DELAY_MINUTES}.`,
+        `Step delayMinutes must be an integer between ${minDelay} and ${maxDelay}.`,
       );
     }
     const body = typeof raw.body === "string" ? raw.body.trim() : "";
@@ -173,15 +197,35 @@ export function validateSequenceInput(input: SequenceDefinitionInput): SequenceD
         "Each step body must be 1..4000 characters.",
       );
     }
-    const rawHour = raw.sendHourUtc ?? null;
-    const sendHourUtc = rawHour === null || rawHour === "" ? null : rawHour.trim();
+    const rawHourUtc = raw.sendHourUtc ?? null;
+    const sendHourUtc = rawHourUtc === null || rawHourUtc === "" ? null : rawHourUtc.trim();
     if (sendHourUtc !== null && !isUtcClock(sendHourUtc)) {
       throw new SequenceValidationError(
         "invalid_send_hour",
         "sendHourUtc must use HH:MMZ UTC format (for example 09:00Z or 16:00Z).",
       );
     }
-    return Object.freeze({ stepOrder, delayMinutes: raw.delayMinutes, body, sendHourUtc });
+    const rawHourLocal = raw.sendHourLocal ?? null;
+    const sendHourLocal = rawHourLocal === null || rawHourLocal === "" ? null : rawHourLocal.trim();
+    if (sendHourLocal !== null && !isLocalClock(sendHourLocal)) {
+      throw new SequenceValidationError(
+        "invalid_send_hour",
+        "sendHourLocal must use HH:MM format in the team time zone (for example 09:00 or 16:00).",
+      );
+    }
+    if (sendHourUtc !== null && sendHourLocal !== null) {
+      throw new SequenceValidationError(
+        "invalid_send_hour",
+        "A step cannot specify both sendHourUtc and sendHourLocal.",
+      );
+    }
+    return Object.freeze({
+      stepOrder,
+      delayMinutes: raw.delayMinutes,
+      body,
+      sendHourUtc,
+      sendHourLocal,
+    });
   });
 
   return Object.freeze({
@@ -235,6 +279,127 @@ export function computeNextStepDueAt(
     candidate.setUTCDate(candidate.getUTCDate() + 1);
   }
   return candidate.toISOString();
+}
+
+function wallPartsInZone(
+  instantMs: number,
+  timeZone: string,
+): { year: number; month: number; day: number; hour: number; minute: number } {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(new Date(instantMs));
+  const get = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? "0");
+  return {
+    year: get("year"),
+    month: get("month"),
+    day: get("day"),
+    hour: get("hour"),
+    minute: get("minute"),
+  };
+}
+
+function zoneOffsetMs(instantMs: number, timeZone: string): number {
+  const p = wallPartsInZone(instantMs, timeZone);
+  const asUtc = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, 0, 0);
+  // Truncate instantMs to minute for exact offset comparison.
+  const minuteMs = Math.floor(instantMs / 60_000) * 60_000;
+  return asUtc - minuteMs;
+}
+
+/**
+ * Computes the due timestamp in the team IANA time zone (never UTC unless the
+ * team time zone is UTC).
+ * - direction "before": latest occurrence of sendHourLocal <= delayed instant.
+ * - direction "after": earliest occurrence of sendHourLocal >= delayed instant.
+ * Handles DST spring-forward gaps and fall-back repeated hours identically to
+ * weft.conversation_sequence_due in PostgreSQL.
+ */
+export function computeStepDueAtLocal(
+  baseIso: string,
+  delayMinutes: number,
+  sendHourLocal: string | null,
+  timeZone: string,
+  direction: "before" | "after",
+): string {
+  const baseMs = Date.parse(baseIso);
+  if (!Number.isFinite(baseMs)) {
+    throw new SequenceValidationError("invalid_timestamp", "Base timestamp must be valid ISO.");
+  }
+  const minDelay = direction === "before" ? -MAX_DELAY_MINUTES : 0;
+  const maxDelay = direction === "before" ? 0 : MAX_DELAY_MINUTES;
+  if (!Number.isSafeInteger(delayMinutes) || delayMinutes < minDelay || delayMinutes > maxDelay) {
+    throw new SequenceValidationError("invalid_delay", "Invalid delayMinutes.");
+  }
+  const delayedMs = baseMs + delayMinutes * 60_000;
+  if (sendHourLocal === null || sendHourLocal === "") {
+    return new Date(delayedMs).toISOString();
+  }
+  if (!isLocalClock(sendHourLocal)) {
+    throw new SequenceValidationError("invalid_send_hour", "Invalid sendHourLocal.");
+  }
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone });
+  } catch {
+    throw new SequenceValidationError("invalid_time_zone", "Invalid IANA time zone.");
+  }
+  const targetHour = Number(sendHourLocal.slice(0, 2));
+  const targetMinute = Number(sendHourLocal.slice(3, 5));
+  const localDelayed = wallPartsInZone(delayedMs, timeZone);
+  const candidateInstants = new Set<number>();
+
+  for (let dayOffset = -2; dayOffset <= 2; dayOffset += 1) {
+    const wallUtc = Date.UTC(
+      localDelayed.year,
+      localDelayed.month - 1,
+      localDelayed.day + dayOffset,
+      targetHour,
+      targetMinute,
+      0,
+      0,
+    );
+    const wallDate = new Date(wallUtc);
+    const wy = wallDate.getUTCFullYear();
+    const wm = wallDate.getUTCMonth() + 1;
+    const wd = wallDate.getUTCDate();
+
+    const offsets = new Set<number>([
+      zoneOffsetMs(wallUtc - 36 * 3_600_000, timeZone),
+      zoneOffsetMs(wallUtc, timeZone),
+      zoneOffsetMs(wallUtc + 36 * 3_600_000, timeZone),
+    ]);
+    for (const off of offsets) {
+      const candidate = wallUtc - off;
+      const check = wallPartsInZone(candidate, timeZone);
+      if (
+        check.year === wy &&
+        check.month === wm &&
+        check.day === wd &&
+        check.hour === targetHour &&
+        check.minute === targetMinute
+      ) {
+        candidateInstants.add(candidate);
+      }
+    }
+  }
+
+  let best: number | null = null;
+  for (const inst of candidateInstants) {
+    if (direction === "before") {
+      if (inst <= delayedMs && (best === null || inst > best)) best = inst;
+    } else if (inst >= delayedMs && (best === null || inst < best)) {
+      best = inst;
+    }
+  }
+  if (best === null) {
+    throw new SequenceValidationError("invalid_time_zone", "Could not resolve local send time.");
+  }
+  return new Date(best).toISOString();
 }
 
 /**

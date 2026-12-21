@@ -41,6 +41,7 @@ const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
 /** Closed trigger vocabulary. Clock rules are daily, always in UTC. */
 export function automationTrigger(trigger: string) {
   if (trigger === "core.contact.status_changed@1") return "status";
+  if (trigger === "core.contact.activity_completed@1") return "activity";
   if (trigger === "every5m") return "interval";
   return /^([01]\d|2[0-3]):[0-5]\dZ$/.test(trigger) ? "daily" : null;
 }

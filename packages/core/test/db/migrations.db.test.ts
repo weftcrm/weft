@@ -100,6 +100,7 @@ const SHIPPED = [
   "0091_asset_import",
   "0092_conversation_sequences",
   "0093_company_scope",
+  "0094_sequence_temporal_triggers",
 ];
 
 const databases: TestDatabase[] = [];
@@ -145,6 +146,52 @@ async function schemaFingerprint(client: pg.ClientBase): Promise<unknown[]> {
 }
 
 describe("migration runner", () => {
+  it("reconciles active S94 duplicates before enforcing unique enrollment", async () => {
+    const database = await emptyDatabase();
+    const migrator = await database.connect(MIGRATOR_ROLE);
+    const shipped = await loadShippedMigrations();
+    await migrate(migrator, shipped, 93);
+    const admin = await database.connect("admin");
+    await admin.query(`
+      do $$
+      declare
+        tenant uuid := gen_random_uuid();
+        person uuid := gen_random_uuid();
+        site uuid := gen_random_uuid();
+        contact uuid := gen_random_uuid();
+        seq uuid := gen_random_uuid();
+        steps jsonb := '[{"delayMinutes":0,"body":"One"},{"delayMinutes":60,"body":"Two"}]';
+      begin
+        perform set_config('weft.company_id',tenant::text,true);
+        insert into weft.companies(id,name) values(tenant,'Example');
+        insert into weft_auth.users(id,name,email) values(person,'Owner','owner@example.test');
+        insert into weft.sites(company_id,id,name) values(tenant,site,'Office');
+        insert into weft.contacts(company_id,id,kind,name,site_id,assignee,created_by)
+          values(tenant,contact,'person','Contact',site,person,person);
+        insert into weft.conversation_sequences(company_id,id,slug,name,trigger_kind,channel_kind,line_key,steps,created_by,updated_by)
+          values(tenant,seq,'manual','Manual','manual','simulated','sales',steps,person,person);
+        insert into weft.conversation_sequence_enrollments(company_id,sequence_id,contact_id,author_id,
+          channel_kind,line_key,step_snapshot,name_snapshot,current_step,next_due_at,last_sent_at,intent_id)
+          select tenant,seq,contact,person,'simulated','sales',steps,'Manual',n,now(),
+                 case when n=2 then now() end,gen_random_uuid() from generate_series(1,2) n;
+      end $$`);
+    await migrate(migrator, shipped);
+    const result = await admin.query(`
+      select e.current_step,e.state,f.actor_name,c.body->>'stop_reason' as reason
+      from weft.conversation_sequence_enrollments e
+      left join weft.audit_content c on c.body->>'enrollment_id'=e.id::text
+      left join weft.audit_facts f on f.id=c.fact_id order by e.current_step`);
+    expect(result.rows).toEqual([
+      {
+        current_step: 1,
+        state: "stopped_duplicate",
+        actor_name: "sequence_lifecycle",
+        reason: "duplicate_enrollment",
+      },
+      { current_step: 2, state: "active", actor_name: null, reason: null },
+    ]);
+  });
+
   it("applies the shipped migrations in order as weft_migrator, which owns every table", async () => {
     const database = await emptyDatabase();
     const migrator = await database.connect(MIGRATOR_ROLE);

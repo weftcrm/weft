@@ -26,14 +26,21 @@ Reusable templates and quick replies are shared across channels and support sing
 
 ## Sequences and wait rules
 
-Migration `0092_conversation_sequences` adds manual multi-step sequences, pause/resume enrollments, channel availability guards, and unanswered-message wait alerts:
+Migrations `0092_conversation_sequences` and `0094_sequence_temporal_triggers` add multi-step sequences (manual, before-appointment, and after-activity), team time-zone scheduling, pause/resume enrollments, channel availability guards, and unanswered-message wait alerts:
 
-- Owners maintain shared definitions and explicitly enable or disable lines. Use non-personal names for shared definitions. The picker returns metadata and step counts only. Each enrollment freezes its steps and line. Disabling a definition suspends dispatch until reactivation.
-- Reuse the same `intentId` when retrying enrollment. Start a new form for a new enrollment. The owner's Run button uses database time and handles the owner's deliveries. The worker processes all authorized assignees.
-- New definitions and enrollments support only manual initiation. Activity references and temporal triggers are rejected. Appointment reminders, follow-ups after activities and team-time-zone scheduling are deferred to a dedicated stage before S97. Historical temporal rows retain their original fields and cannot run.
+- Owners maintain shared definitions and explicitly enable or disable lines. Use non-personal names for shared definitions. The picker returns metadata and step counts only. Each enrollment freezes its steps, trigger kind, and line. Disabling a definition suspends dispatch until reactivation.
+- Reuse the same `intentId` when retrying manual enrollment. Manual and after-activity sequences allow one active enrollment per contact and sequence. A merge keeps the most advanced enrollment and stops duplicates (`stopped_duplicate`, reason `contact_merged`). The upgrade also stops existing active duplicates (`duplicate_enrollment`). The owner's Run button uses database time and handles the owner's deliveries. The worker processes all authorized assignees.
+- **Temporal triggers and team time zone**:
+  - `before_appointment` supports delays down to `-525600` minutes. Each future call, meeting, or scheduled after-sales visit has its own enrollment per sequence, even after contacts merge. Internal tasks and past appointments do not start reminders.
+  - At creation or rescheduling, Weft skips and audits expired steps. If none remain, the enrollment stops with `steps_expired`. A delayed worker may deliver a due reminder only before the appointment starts. At or after the start it stops with `appointment_passed`.
+  - Rescheduling an after-sales visit recalculates pending steps. Cancelling, unscheduling or completing it stops reminders. Calls and meetings currently have no edit action.
+  - `after_activity` sequences accept non-negative delays and enroll automatically from live activity completion events (`core.contact.activity_completed@1`: completed tasks, activities logged with an outcome, and delivered/resolved after-sales cases).
+  - Steps may declare an optional `sendHourLocal` (`HH:MM`) evaluated in the contact site's or company's IANA time zone (never UTC unless the team zone is UTC), handling daylight-saving transitions cleanly: `before_appointment` picks the latest occurrence not after the calculated instant, while `after_activity` and `manual` pick the earliest occurrence not before it.
+  - Historical imported temporal sequences retain their original fields and remain permanently non-executable.
+  - Automatic enrollment, recalculation and stop events identify the system actor `sequence_lifecycle` and target the contact. Audit metadata includes the assignee, sequence, enrollment, anchor, skipped step or stop reason. Message text stays out of audits and alerts. Importing after-sales history creates no completion events or reminders.
 - **Simulated channel and missing-channel guard**: Sequence steps send through the active channel line declared on the sequence (including simulated lines). Only the three simulator lines above have adapters. When the channel is absent, inactive or unsupported, nothing is sent and the enrollment records `channel_missing`.
 - **Pause, resume, and stop-on-reply**: Pausing holds pending steps; resuming continues from the next step without re-sending earlier steps. Any inbound reply on the thread or contact immediately stops active or paused enrollments (`stopped_reply`), serialized in PostgreSQL against concurrent step execution.
-- **Live author permissions**: Every automated send re-checks that the enrollment author is still active and authorized on the contact's live site and notes grant; otherwise the enrollment stops (`stopped_access`).
+- **Live author permissions**: Every automated send re-checks that the enrollment author is still active and authorized on the contact's live site and notes grant; otherwise the enrollment stops (`stopped_access`, reason `contact_not_visible`).
 - **Unanswered message alerts**: The background worker sweeps open threads waiting for a reply past the configured threshold (default 10 minutes) and emits at most one text-free operator alert (thread link and count only) per wait period, re-checking live visibility on read.
 
 ## Historical archive import

@@ -1403,6 +1403,8 @@
   "conversations.enrollments.state.stopped_channel": "Stopped (channel unavailable)",
   "conversations.enrollments.state.stopped_manual": "Stopped",
   "conversations.enrollments.state.stopped_access": "Stopped (access changed)",
+  "conversations.enrollments.state.stopped_activity": "Stopped (activity changed)",
+  "conversations.enrollments.state.stopped_duplicate": "Stopped (merged duplicate)",
   "conversations.channels.heading": "Configured channels",
   "conversations.channels.active": "Active",
   "conversations.channels.inactive": "Inactive",
