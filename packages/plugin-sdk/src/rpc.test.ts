@@ -570,6 +570,56 @@ describe("paged reads, versioned writes, and call budget", () => {
     });
   });
 
+  it("validates public consent mappings and versioned subject operations", async () => {
+    const state = "bottega.shelf",
+      proof = "bottega.proof";
+    const subject = "11111111-1111-4111-8111-111111111111";
+    const fields = { purpose: "use", proofRef: "ref", revoked: "withdrawn", revokedAt: "when" };
+    const manifest = {
+      ...shelfManifest,
+      data: {
+        ...shelfManifest.data,
+        search: [],
+        grants: [
+          ...shelfManifest.data.grants,
+          { resource: proof, op: "read", fields: ["version"] },
+        ],
+        adds: { companyRecordTypes: [state, proof] },
+        companySchemas: {
+          [state]: {
+            visibility: "all",
+            publicFields: { use: "text", ref: "text", withdrawn: "boolean", when: "timestamp" },
+          },
+        },
+        consentEvidence: { state, proof, purposes: ["archive"], fields },
+      },
+    };
+    for (const revoked of ["use", "missing"]) {
+      expect(() =>
+        createTestHarness({
+          manifest: {
+            ...manifest,
+            data: {
+              ...manifest.data,
+              consentEvidence: { ...manifest.data.consentEvidence, fields: { ...fields, revoked } },
+            },
+          },
+        }),
+      ).toThrow();
+    }
+    await createTestHarness({ manifest, handle: (req) => req.params }).run(async (client) => {
+      for (const op of ["link", "unlink", "bindAsset"] as const) {
+        const payload =
+          op === "bindAsset"
+            ? { subject, asset: subject, proof: "paper", proofVersion: 1, purpose: "archive" }
+            : { subject };
+        await expect(
+          client.writeRecord(state, op, payload, "entry", { expectedVersion: 1 }),
+        ).resolves.toMatchObject({ op });
+        await expect(client.writeRecord(state, op, payload, "entry")).rejects.toThrow();
+      }
+    });
+  });
   it("carries a bounded subject set only on create", async () => {
     const harness = createTestHarness({ manifest: shelfManifest, handle: (req) => req.params });
     const fields = { record_key: "shelf-1", label: "Box", value: "Sample" };

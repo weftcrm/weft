@@ -59,6 +59,7 @@ export const IMPORT_GRANTS: readonly string[] = [
   "function weft.import_asset(p_session uuid, p_token_hash bytea, p_batch_key text, p_source_table text, p_source_key text, p_row jsonb, p_bytes bytea): EXECUTE",
   "function weft.asset_link(p_asset uuid, p_hash bytea, p_seconds integer): EXECUTE",
   "function weft.asset_revoke(p_asset uuid): EXECUTE",
+  "function weft.asset_authorized(p_asset uuid, p_hash bytea): EXECUTE",
   "function weft.asset_download(p_asset uuid, p_hash bytea): EXECUTE",
   "function weft.import_subject_record(p_session uuid, p_token_hash bytea, p_batch_key text, p_source_table text, p_source_key text, p_version integer, p_row jsonb): EXECUTE",
   "function weft.import_session_open(p_id uuid, p_source text, p_adapter_kind text, p_adapter_version integer, p_batch_key text, p_token_hash bytea, p_valid_minutes integer): EXECUTE",

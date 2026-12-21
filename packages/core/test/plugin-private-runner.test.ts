@@ -82,6 +82,7 @@ async function createReadyBarrierRoot() {
     "packages/core/migrations/0080_active_customers.sql",
     "packages/core/migrations/0081_company_records.sql",
     "packages/core/migrations/0082_line_extensions.sql",
+    "packages/core/migrations/0083_consent_links.sql",
     "packages/core/src/plugin-integrity/upgrade.ts",
     "packages/core/migrations/0078_connectors.sql",
     "packages/core/src/connectors/vault.ts",
