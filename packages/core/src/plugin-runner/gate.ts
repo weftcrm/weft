@@ -54,6 +54,8 @@ export async function runnerFingerprint(root: string): Promise<string> {
         );
         if (present) await add(actionsMigration);
       }
+      if (path === "packages/core/src/plugin-integrity/private.ts")
+        await add("packages/core/migrations/0073_private_plugin_packages.sql");
       if (path === "packages/core/src/plugin-runner/assistant-read.ts")
         await add("packages/core/migrations/0065_plugin_assistant_read.sql");
       if (path === "packages/core/src/plugin-runner/mcp-tools.ts") {

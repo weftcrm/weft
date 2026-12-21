@@ -538,6 +538,7 @@ describe("auth acceptance gate on the web", () => {
       "/oauth/keys",
       "/plugins/[pluginId]/actions",
       "/settings/audit",
+      "/settings/plugins/private",
       "/sign-out",
       "/two-factor/enrol",
       "/two-factor/recover",

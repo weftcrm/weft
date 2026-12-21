@@ -99,6 +99,9 @@ function client() {
           command: "SELECT",
         };
       }
+      if (sql.includes("plugin_private_live")) {
+        return { rows: [], command: "SELECT" };
+      }
       if (state.simulateTimeout) {
         const err = new Error("canceling statement due to statement timeout") as Error & {
           code: string;

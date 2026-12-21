@@ -24,6 +24,19 @@ import {
   officialPlugin,
   officialPluginPath,
 } from "./plugin-integrity/index.ts";
+import {
+  configuredPrivateTrustConfig,
+  type PrivateReviewMode,
+  type PrivateTrustConfig,
+  verifyPrivatePluginPackage,
+  verifyStoredManifestBinding,
+  verifyStoredPrivateApproval,
+} from "./plugin-integrity/private.ts";
+import {
+  ArtefactMismatch,
+  verifyStoredArtefact,
+  writeArtefact,
+} from "./plugin-runner/artefact-store.ts";
 import { targetBarrierStatus } from "./plugin-runner/gate.ts";
 import { repositoryRoot } from "./repository-root.ts";
 import { admitPluginContentDir, providesTaxRegime, taxPackDeclaresCode } from "./tax-content.ts";
@@ -52,11 +65,29 @@ export const PLUGIN_ANSWERS = [
   "content_refused",
   "capability_missing",
   "regime_conflict",
+  "private_trust_unavailable",
+  "private_package_invalid",
+  "private_digest_mismatch",
+  "private_publisher_untrusted",
+  "private_signature_invalid",
+  "private_approval_invalid",
+  "private_approval_expired",
+  "private_company_mismatch",
+  "private_identity_mismatch",
+  "consent_required",
 ] as const;
 export type PluginAnswer = (typeof PLUGIN_ANSWERS)[number];
 export type PluginInstallResult =
   | { readonly answer: PluginAnswer }
   | { readonly answer: "manifest"; readonly refusal: Extract<CheckResult, { ok: false }> };
+
+export interface PrivatePluginInstallationInfo {
+  readonly publisher_key: string;
+  readonly package_digest: string;
+  readonly code_digest: string | null;
+  readonly review_mode: PrivateReviewMode;
+  readonly consented_at: Date;
+}
 
 export interface PluginInstallation {
   readonly plugin_id: string;
@@ -65,6 +96,7 @@ export interface PluginInstallation {
   readonly state: PluginState;
   readonly retain_until: Date | null;
   readonly manifestIssue?: ManifestIssue;
+  readonly privatePackage?: PrivatePluginInstallationInfo;
 }
 
 export function pluginNeedsReleaseRestore(plugin: PluginInstallation): boolean {
@@ -219,6 +251,111 @@ function refuseIntegrity(client: pg.PoolClient, id: string, publisher: string, b
   );
 }
 
+function refusePrivateIntegrity(
+  client: pg.PoolClient,
+  id: string,
+  publisher: string,
+  badPackage = true,
+) {
+  return client.query<{ answer: PluginAnswer }>(
+    "select weft.plugin_private_refuse($1, $2, $3) as answer",
+    [id, publisher, badPackage],
+  );
+}
+
+interface StoredPrivatePackageRow {
+  readonly plugin_id: string;
+  readonly publisher: string;
+  readonly version: string;
+  readonly state: PluginState;
+  readonly verified_manifest: PluginManifest;
+  readonly manifest_text: string;
+  readonly digests: Readonly<Record<string, string>>;
+  readonly publisher_key: string;
+  readonly package_digest: string;
+  readonly code_digest: string | null;
+  readonly review_mode: PrivateReviewMode;
+  readonly approval: unknown;
+  readonly consent_digest: string;
+  readonly consented_at: Date;
+}
+
+export interface PrivatePluginOptions {
+  readonly trust?: PrivateTrustConfig | null;
+  readonly store?: string;
+  readonly checkoutRoot?: string;
+  readonly now?: Date;
+}
+
+/**
+ * Verify a signed private plugin package, enforce explicit permission consent,
+ * stage any code bundle in the external content-addressed store, and install it
+ * disabled when the host barrier is not ready.
+ */
+export async function installPrivatePlugin(
+  business: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  rawJson: string,
+  consentDigest: string,
+  options: PrivatePluginOptions = {},
+): Promise<PluginInstallResult> {
+  const trust = options.trust !== undefined ? options.trust : await configuredPrivateTrustConfig();
+  const verified = verifyPrivatePluginPackage(rawJson, companyId, trust, { now: options.now });
+  if (!verified.ok) {
+    return verified.answer === "manifest"
+      ? { answer: "manifest", refusal: verified.refusal }
+      : { answer: verified.answer };
+  }
+  if (typeof consentDigest !== "string" || consentDigest !== verified.consentDigest) {
+    return { answer: "consent_required" };
+  }
+  const checkoutRoot = options.checkoutRoot ?? repositoryRoot();
+  const store = options.store ?? process.env.WEFT_PLUGIN_ARTEFACT_STORE;
+
+  return transition(() =>
+    asViewer(business, companyId, actor, async (client) => {
+      const candidate = await integrityCandidate(client, verified.manifest.id);
+      if (!candidate?.allowed) return answer("denied");
+
+      let enable = true;
+      if (verified.codeBytes !== undefined && verified.codeDigest !== null) {
+        if (!store) return answer(integrityUnavailable("private_artefact_store").answer);
+        try {
+          await writeArtefact(store, verified.codeDigest, verified.codeBytes, checkoutRoot);
+        } catch (error) {
+          if (error instanceof ArtefactMismatch) {
+            return refusePrivateIntegrity(
+              client,
+              verified.manifest.id,
+              verified.manifest.publisher,
+              true,
+            );
+          }
+          return answer(integrityUnavailable("private_artefact_store").answer);
+        }
+        enable = (await targetBarrierStatus(checkoutRoot)) === "barrier_ready";
+      }
+
+      return client.query<{ answer: PluginAnswer }>(
+        "select weft.plugin_private_install($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9::jsonb, $10) as answer",
+        [
+          JSON.stringify(verified.manifest),
+          enable,
+          verified.manifestText,
+          JSON.stringify(verified.digests),
+          verified.publisherKey,
+          verified.packageDigest,
+          verified.codeDigest,
+          verified.approval.approval.reviewMode,
+          JSON.stringify(verified.approval),
+          verified.consentDigest,
+        ],
+      );
+    }),
+  );
+}
+
 /** Install the release card by its compiled identity. */
 export async function installOfficialPlugin(
   business: pg.Pool,
@@ -250,15 +387,17 @@ export async function changePlugin(
   actor: PersonActor,
   operation: PluginChange,
   pluginId: string,
+  options: PrivatePluginOptions = {},
 ): Promise<{ answer: PluginAnswer }> {
   if (typeof pluginId !== "string" || !isPluginId(pluginId)) return { answer: "invalid" };
   return transition(() =>
     asViewer(business, companyId, actor, async (client) => {
+      const checkoutRoot = options.checkoutRoot ?? repositoryRoot();
       if (
         operation === "enable" &&
         officialCodePlugins().some((plugin) => plugin.id === pluginId)
       ) {
-        const barrier = await targetBarrierStatus(repositoryRoot());
+        const barrier = await targetBarrierStatus(checkoutRoot);
         if (barrier !== "barrier_ready") return answer("denied");
       }
       if (operation === "enable" && officialPlugin(pluginId)) {
@@ -272,6 +411,65 @@ export async function changePlugin(
           if (verified.answer === INTEGRITY_REFUSAL)
             return refuseIntegrity(client, pluginId, official.publisher);
           if (!isDeepStrictEqual(stored, verified.manifest)) return answer("release_mismatch");
+        }
+      } else if (operation === "enable") {
+        const candidate = await integrityCandidate(client, pluginId);
+        if (candidate?.allowed) {
+          const privRows = await client.query<StoredPrivatePackageRow>(
+            "select * from weft.plugin_private_for($1)",
+            [pluginId],
+          );
+          const priv = privRows.rows[0];
+          if (priv) {
+            if (
+              !verifyStoredManifestBinding({
+                storedManifest: candidate.manifest,
+                verifiedManifest: priv.verified_manifest,
+                manifestText: priv.manifest_text,
+                digests: priv.digests,
+                packageDigest: priv.package_digest,
+                codeDigest: priv.code_digest,
+              })
+            ) {
+              return refusePrivateIntegrity(client, pluginId, priv.publisher, true);
+            }
+            if (priv.code_digest !== null) {
+              const barrier = await targetBarrierStatus(checkoutRoot);
+              if (barrier !== "barrier_ready") return answer("denied");
+            }
+            const trust =
+              options.trust !== undefined ? options.trust : await configuredPrivateTrustConfig();
+            if (!trust) return answer(integrityUnavailable("private_trust").answer);
+            const checkedApproval = verifyStoredPrivateApproval(
+              priv.approval,
+              {
+                companyId,
+                pluginId: priv.plugin_id,
+                publisher: priv.publisher,
+                version: priv.version,
+                publisherKey: priv.publisher_key,
+                packageDigest: priv.package_digest,
+                codeDigest: priv.code_digest,
+              },
+              trust,
+              { mode: "runtime", now: options.now },
+            );
+            if (!checkedApproval.ok) {
+              return refusePrivateIntegrity(client, pluginId, priv.publisher, true);
+            }
+            if (priv.code_digest !== null) {
+              const store = options.store ?? process.env.WEFT_PLUGIN_ARTEFACT_STORE;
+              if (!store) return answer(integrityUnavailable("private_artefact_store").answer);
+              try {
+                await verifyStoredArtefact(store, priv.code_digest, checkoutRoot);
+              } catch (error) {
+                if (error instanceof ArtefactMismatch) {
+                  return refusePrivateIntegrity(client, pluginId, priv.publisher, true);
+                }
+                return answer(integrityUnavailable("private_artefact_store").answer);
+              }
+            }
+          }
         }
       }
       return client.query("select weft.plugin_change($1, $2) as answer", [operation, pluginId]);
@@ -316,6 +514,119 @@ export async function loadOfficialPlugin(
   return verified;
 }
 
+interface LivePrivatePackageRow {
+  readonly manifest: PluginManifest;
+  readonly verified_manifest: PluginManifest;
+  readonly manifest_text: string;
+  readonly digests: Readonly<Record<string, string>>;
+  readonly revision: string;
+  readonly publisher_key: string;
+  readonly package_digest: string;
+  readonly code_digest: string | null;
+  readonly review_mode: PrivateReviewMode;
+  readonly approval: unknown;
+}
+
+/**
+ * Re-verify a live private plugin package on every load: canonical manifest
+ * binding, company-scoped approval, publisher identity, host barrier (for code
+ * plugins), and content-addressed artefact digest outside the checkout.
+ * Undefined means not a private package.
+ */
+export async function loadPrivatePlugin(
+  host: pg.Pool | undefined,
+  companyId: string,
+  id: string,
+  publisher: string | null,
+  options: PrivatePluginOptions = {},
+) {
+  if (publisher !== null && officialPlugin(id, publisher)) return undefined;
+  if (!host) return undefined;
+  const live = await withCompany(host, companyId, async (client) => {
+    const result = await client.query<LivePrivatePackageRow>(
+      "select * from weft.plugin_private_live($1, $2)",
+      [id, publisher],
+    );
+    return result.rows[0];
+  });
+  if (!live) return undefined;
+
+  const livePublisher = live.manifest.publisher;
+  const quarantine = () =>
+    withCompany(host, companyId, (client) =>
+      client.query("select weft.plugin_private_quarantine($1, $2, $3)", [
+        id,
+        livePublisher,
+        live.revision,
+      ]),
+    );
+
+  // Recompute sha256(manifest_text) and package_digest and verify the stored
+  // card matches the cryptographically bound manifest covered by the approval.
+  if (
+    !verifyStoredManifestBinding({
+      storedManifest: live.manifest,
+      verifiedManifest: live.verified_manifest,
+      manifestText: live.manifest_text,
+      digests: live.digests,
+      packageDigest: live.package_digest,
+      codeDigest: live.code_digest,
+    })
+  ) {
+    await quarantine();
+    return { answer: INTEGRITY_REFUSAL } as const;
+  }
+
+  const trust = options.trust !== undefined ? options.trust : await configuredPrivateTrustConfig();
+  if (!trust) return integrityUnavailable("private_trust");
+
+  const checkedApproval = verifyStoredPrivateApproval(
+    live.approval,
+    {
+      companyId,
+      pluginId: id,
+      publisher: livePublisher,
+      version: live.manifest.version,
+      publisherKey: live.publisher_key,
+      packageDigest: live.package_digest,
+      codeDigest: live.code_digest,
+    },
+    trust,
+    { mode: "runtime", now: options.now },
+  );
+  if (!checkedApproval.ok) {
+    await quarantine();
+    return { answer: INTEGRITY_REFUSAL } as const;
+  }
+
+  const checkoutRoot = options.checkoutRoot ?? repositoryRoot();
+  if (live.code_digest !== null) {
+    const barrier = await targetBarrierStatus(checkoutRoot);
+    if (barrier !== "barrier_ready") {
+      return { answer: barrier } as const;
+    }
+    const store = options.store ?? process.env.WEFT_PLUGIN_ARTEFACT_STORE;
+    if (!store) return integrityUnavailable("private_artefact_store");
+    try {
+      await verifyStoredArtefact(store, live.code_digest, checkoutRoot);
+    } catch (error) {
+      if (error instanceof ArtefactMismatch) {
+        await quarantine();
+        return { answer: INTEGRITY_REFUSAL } as const;
+      }
+      return integrityUnavailable("private_artefact_store");
+    }
+  }
+
+  return {
+    answer: "verified",
+    manifest: live.manifest,
+    digest: live.code_digest ?? undefined,
+    publisherKey: live.publisher_key,
+    packageDigest: live.package_digest,
+  } as const;
+}
+
 /** Null means the proved person holds no plugin-management bundle. */
 export async function listPlugins(
   business: pg.Pool,
@@ -325,9 +636,28 @@ export async function listPlugins(
 ): Promise<readonly PluginInstallation[] | null> {
   try {
     return await asViewer(business, companyId, actor, async (client) => {
+      const privateRows = await client.query<StoredPrivatePackageRow>(
+        "select * from weft.plugin_private_for(null)",
+      );
+      const privateById = new Map<string, PrivatePluginInstallationInfo>(
+        privateRows.rows.map((row) => [
+          row.plugin_id,
+          {
+            publisher_key: row.publisher_key,
+            package_digest: row.package_digest,
+            code_digest: row.code_digest,
+            review_mode: row.review_mode,
+            consented_at: row.consented_at,
+          },
+        ]),
+      );
+      const attachPrivate = (plugin: PluginInstallation): PluginInstallation => {
+        const info = privateById.get(plugin.plugin_id);
+        return info ? { ...plugin, privatePackage: info } : plugin;
+      };
       if (!checkManifests) {
         const result = await client.query<PluginInstallation>("select * from weft.plugins_for()");
-        return result.rows;
+        return result.rows.map(attachPrivate);
       }
       const result = await client.query<PluginInstallation & StoredCard>(
         `select p.*, card.manifest, card.too_large
@@ -337,7 +667,8 @@ export async function listPlugins(
       );
       return result.rows.map(({ manifest, too_large, ...plugin }) => {
         const checked = checkReloadedCard({ plugin_id: plugin.plugin_id, manifest, too_large });
-        return checked.ok ? plugin : { ...plugin, manifestIssue: checked.issue };
+        const withPrivate = attachPrivate(plugin);
+        return checked.ok ? withPrivate : { ...withPrivate, manifestIssue: checked.issue };
       });
     });
   } catch (error) {

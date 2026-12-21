@@ -17,12 +17,13 @@ import {
   writePluginRecord,
 } from "../plugin-context.ts";
 import {
+  INTEGRITY_REFUSAL,
   integrityUnavailable,
   officialCodePlugins,
   officialPlugin,
 } from "../plugin-integrity/index.ts";
 import { sweepOfficialPluginStages } from "../plugin-integrity/stages.ts";
-import { loadOfficialPlugin } from "../plugins.ts";
+import { loadOfficialPlugin, loadPrivatePlugin, type PrivatePluginOptions } from "../plugins.ts";
 import { DIGEST } from "./linux.ts";
 import { object, RunnerError, request, TOKEN, UUID } from "./protocol.ts";
 import {
@@ -82,11 +83,16 @@ export async function startTargetPluginRunner(
     readonly releaseRoot: string;
     readonly artefactStore: string;
     readonly artefacts: Artefacts;
+    readonly privateOptions?: Pick<PrivatePluginOptions, "trust" | "now">;
   },
   pools: Pools,
 ) {
-  return startPluginRunner(config.artefacts, config.artefactStore, pools, () =>
-    startTargetSupervisor(config),
+  return startPluginRunner(
+    config.artefacts,
+    config.artefactStore,
+    pools,
+    () => startTargetSupervisor(config),
+    { checkoutRoot: config.releaseRoot, ...config.privateOptions },
   );
 }
 
@@ -95,6 +101,7 @@ async function startPluginRunner(
   artefactStore: string,
   pools: Pools,
   start: () => ReturnType<typeof startEngineeringSupervisor>,
+  privateOptions: PrivatePluginOptions = {},
 ) {
   const cards = new Map<string, EngineeringArtefact>();
   for (const [id, artefact] of Object.entries(artefacts)) {
@@ -106,20 +113,46 @@ async function startPluginRunner(
   const supervisor = await start();
   await sweepOfficialPluginStages(artefactStore);
 
+  async function resolveCard(
+    company: string,
+    pluginId: string,
+    publisher?: string,
+  ): Promise<EngineeringArtefact | undefined> {
+    const known = cards.get(pluginId);
+    if (known) return known;
+    if (!UUID.test(company) || !isPluginId(pluginId)) return undefined;
+    const live = await withCompany(pools.jobs, company, async (client) => {
+      const result = await client.query<{
+        manifest: { publisher: string; version: string };
+        code_digest: string | null;
+      }>("select manifest, code_digest from weft.plugin_private_live($1, $2)", [
+        pluginId,
+        publisher ?? null,
+      ]);
+      return result.rows[0];
+    });
+    if (!live || !live.code_digest || !DIGEST.test(live.code_digest)) return undefined;
+    return {
+      publisher: live.manifest.publisher,
+      version: live.manifest.version,
+      digest: live.code_digest,
+    };
+  }
+
   async function runVerified(
     company: string,
     pluginId: string,
     publisher: string,
     work: SupervisedWork,
   ) {
-    const verified = await loadOfficialPlugin(
-      pools.jobs,
-      company,
-      pluginId,
-      publisher,
-      artefactStore,
-    );
+    const verified =
+      (await loadOfficialPlugin(pools.jobs, company, pluginId, publisher, artefactStore)) ??
+      (await loadPrivatePlugin(pools.jobs, company, pluginId, publisher, {
+        ...privateOptions,
+        store: artefactStore,
+      }));
     if (verified && verified.answer !== "verified") return verified.answer;
+    if (verified !== undefined && verified.digest !== work.digest) return INTEGRITY_REFUSAL;
     const outcome = await supervisor.run(work);
     if (outcome === "invalid_artefact" && verified !== undefined)
       return integrityUnavailable("runner_artefact").answer;
@@ -178,7 +211,7 @@ async function startPluginRunner(
 
   return {
     async runContact(target: PluginContextTarget, token: string): Promise<string> {
-      const card = cards.get(target.pluginId);
+      const card = await resolveCard(target.companyId, target.pluginId, target.publisher);
       if (
         !card ||
         target.operation !== "core.contact.read@1" ||
@@ -419,7 +452,7 @@ async function startPluginRunner(
       // The same lookup runs again for replay. Issuance and delivery each run
       // it under their own database transaction before any data crosses RPC.
       for (const entry of await projectPluginEventForDispatch(pools.jobs, company, fact)) {
-        const card = cards.get(entry.plugin_id);
+        const card = await resolveCard(company, entry.plugin_id);
         if (!card) continue;
         const token = randomBytes(32).toString("hex");
         const args = [entry.installation_id, hash(token), card.digest] as const;
@@ -517,7 +550,7 @@ async function startPluginRunner(
       operation: unknown,
       actor?: PersonActor,
     ): Promise<string> {
-      const card = cards.get(pluginId);
+      const card = await resolveCard(company, pluginId);
       if (!card || !UUID.test(company)) return "invalid";
       const token = randomBytes(32).toString("hex");
       let denial = "invalid";
@@ -527,10 +560,13 @@ async function startPluginRunner(
         "sales.quotes.list@1",
         "sales.orders.list@1",
       ]);
+      const liveSql = officialPlugin(pluginId, card.publisher)
+        ? "select (count(*) > 0) as result from weft.plugin_integrity_live($1, $2)"
+        : "select (count(*) > 0) as result from weft.plugin_private_live($1, $2)";
       const current = async (signal: AbortSignal) => {
         const live = await eventQuery<boolean>(
           company,
-          "select (count(*) > 0) as result from weft.plugin_integrity_live($1, $2)",
+          liveSql,
           [pluginId, card.publisher],
           signal,
         );
@@ -544,7 +580,7 @@ async function startPluginRunner(
         async start(emit, signal) {
           const live = await eventQuery<boolean>(
             company,
-            "select (count(*) > 0) as result from weft.plugin_integrity_live($1, $2)",
+            liveSql,
             [pluginId, card.publisher],
             signal,
           );

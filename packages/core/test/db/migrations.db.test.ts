@@ -79,6 +79,7 @@ const SHIPPED = [
   "0070_record_subjects",
   "0071_import_credentials",
   "0072_automation",
+  "0073_private_plugin_packages",
 ];
 
 const databases: TestDatabase[] = [];
