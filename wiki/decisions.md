@@ -1023,10 +1023,32 @@ The [queue form](../apps/web/app/plugins/after-sales.tsx) sends the case history
 
 **Reason:** Reassignment moves the appointment to the new assignee’s Agenda without copying an activity. A stale form cannot overwrite that change.
 
-## Conversation sequences start manually and serialize delivery (S94)
+## Manual sequence enrollment and serialized delivery (S94)
 
 **2026-12-21.** [Migration 0092_conversation_sequences](../packages/core/migrations/0092_conversation_sequences.sql) uses the team transaction lock to serialize dispatch with inbound replies, contact merges and permission changes. [Enrollment](../packages/core/src/conversations.ts) uses `intentId` to deduplicate retries and freezes the steps and channel line. Core runs the [simulated channel adapter](../plugins/conversations/src/channel.ts) inside the transaction so the receipt and step advance commit or roll back together.
 
-[Historical import](../packages/core/src/import/conversations.ts) pauses active enrollments. Only eligible manual enrollments can resume explicitly after the session completes. Activity links and temporal triggers remain historical.
+[Historical import](../packages/core/src/import/conversations.ts) pauses active enrollments. Only eligible manual enrollments can resume explicitly after the session completes. Imported activity links and imported temporal sequences can never trigger delivery.
 
 **Reason:** Dispatch must respect the latest reply and access checks. Retrying a request or editing a sequence must not duplicate or change a pending delivery.
+
+## Automatic sequence enrollment and local send times
+
+**2026-12-21.** [Migration 0094_sequence_temporal_triggers](../packages/core/migrations/0094_sequence_temporal_triggers.sql) automatically enrolls each appointment once per `before_appointment` sequence. Delays must be zero or negative (down to -525600 minutes). For `after_activity`, delays are non-negative and each contact can have one active or paused enrollment per sequence. Contact merges keep the most advanced enrollment to prevent duplicate sends.
+
+Optional `sendHourLocal` uses the activity’s IANA time zone when available, then the contact’s site, then the company default. UTC applies only when configured. The scheduler skips nonexistent local times and considers both occurrences of a repeated hour. It picks the latest match at or before the delayed instant for reminders and the earliest match at or after it for follow-ups.
+
+The `sequence_lifecycle` system actor records enrollment, recalculation and stop events against the contact without message text. Imported historical temporal sequences can never run.
+
+## Temporal sequence filters (0096_sequence_filters)
+
+**2026-12-21.** [Migration 0096](../packages/core/migrations/0096_sequence_filters.sql) freezes `triggerFilter` at enrollment so later definition edits cannot change which appointments qualify. Moving or reclassifying an appointment rechecks the frozen filter. A mismatch stops the enrollment with `filter_mismatch`.
+
+[`setPluginAnchor`](../packages/core/src/plugin-context.ts) requires a live `core.plugin.records@1` context for the contact and plugin. One plugin cannot overwrite another’s classification. Disabling a plugin preserves its stored keys but excludes them from matching. This reuses the existing context without adding an RPC method or MCP tool.
+
+## Current site membership for linked subjects (0097_subject_sites)
+
+**2026-12-21.** [Migration 0097](../packages/core/migrations/0097_subject_sites.sql) checks current membership at every linked subject’s site independently of field grants, even for owners. This prevents a broad grant or a saved link from bypassing a site removal. Private originals require the check when issuing and validating links, reading the original and serving each chunk. It also covers ordinary attachments and consent binding.
+
+Both plugin visibility modes require every linked site when linking records, reading or assigning numbers and reusing SDK contexts. Delegated plugin reads, confirmation and undo also check membership. Subject history checks every contact along a merge path. Linked conversations and after-sales queues require current site access. Sequence enrollment and dispatch check the author’s membership even without a thread.
+
+Team assigns a new site to its creator in the creation transaction. Owners can remove themselves. Existing site assignments stay unchanged.
