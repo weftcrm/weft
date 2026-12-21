@@ -608,7 +608,7 @@ begin
       v_msg_id,
       p_contact_id,
       jsonb_build_object('origin', norm_origin, 'label', norm_label, 'subjects', jsonb_build_array(p_contact_id)),
-      false
+      importing => true
     );
     alert_recipient := coalesce(contact_row.assignee, viewer);
   else

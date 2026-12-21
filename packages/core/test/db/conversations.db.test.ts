@@ -604,6 +604,60 @@ describe("conversations on PostgreSQL (S83)", () => {
     ).toEqual([]);
   });
 
+  it("lets owners and site managers receive restricted messages for a sales assignee without reading them", async () => {
+    const sales = (await readRoles(business, COMPANY, owner)).find((r) => r.readyKey === "sales");
+    if (!sales) throw new Error("Missing sales role");
+    const id = await createPerson(
+      business,
+      COMPANY,
+      owner,
+      { name: "Elena Rossi", email: "elena@example.test" },
+      async () => "scrypt:elena",
+    );
+    await setPersonRoles(business, COMPANY, owner, id, [sales.id]);
+    await setPersonSites(business, COMPANY, owner, id, [milanoSiteId]);
+    const seller: WebActor = {
+      kind: "user",
+      id,
+      credential: { kind: "web", session: await openFullSession(database, id) },
+    };
+    const contactId = await createContact(business, COMPANY, seller, {
+      kind: "person",
+      name: "Sales contact",
+      siteId: milanoSiteId,
+      source: "website",
+    });
+    for (const [receiver, lineKey] of [
+      [giulia, "sales"],
+      [owner, "support"],
+    ] as const) {
+      const { threadId, restricted } = await receiveConversationMessage(
+        business,
+        COMPANY,
+        receiver,
+        {
+          kind: "simulated",
+          lineKey,
+          contactId,
+          body: "Private request",
+        },
+      );
+      expect(restricted).toBe(true);
+      const read = (actor: WebActor) => readConversationThread(business, COMPANY, actor, threadId);
+      expect((await read(seller))?.messages[0]).toMatchObject({
+        label: "uncertain",
+        body: "Private request",
+      });
+      await sendConversationReply(business, COMPANY, seller, {
+        threadId,
+        clientKey: randomUUID(),
+        body: "Private reply",
+      });
+      expect((await read(seller))?.messages[1]?.body).toBe("Private reply");
+      expect(await read(receiver)).toMatchObject({ messages: [], hiddenRestrictedCount: 2 });
+    }
+  });
+
   it("suspends channel consumers and rejects admission without the provider", async () => {
     const card = {
       format: 2,
