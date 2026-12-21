@@ -65,7 +65,9 @@
 //              applies shipped migrations whose version is at most N. N must
 //              be the version of a shipped file. Used while a process built
 //              for an earlier slice is still running.
+
 import pg from "pg";
+import { checkAiBudget } from "./ai/budget.ts";
 import { sweepStoredFiles } from "./files.ts";
 import { loadFixture } from "./fixture.ts";
 import { createPool } from "./index.ts";
@@ -278,6 +280,7 @@ async function main(command: string | undefined): Promise<void> {
         // until migration 0028 grants it.
         try {
           await sweepAssistants(pool, companyId);
+          await checkAiBudget(pool, companyId);
           await sweepNotifications(pool, companyId);
         } catch (error) {
           const code = (error as { code?: unknown }).code;

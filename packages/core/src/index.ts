@@ -645,6 +645,7 @@ export {
   type TaskChange,
   taskChangeInput,
 } from "./activities.ts";
+export { aiSettings, configureAi } from "./ai/budget.ts";
 export {
   APPEARANCE_MODES,
   type Appearance,

@@ -104,6 +104,7 @@ const SHIPPED = [
   "0095_number_reservation",
   "0096_sequence_filters",
   "0097_subject_sites",
+  "0098_ai_budget",
 ];
 
 const databases: TestDatabase[] = [];

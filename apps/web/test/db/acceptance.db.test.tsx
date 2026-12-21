@@ -60,6 +60,7 @@ import {
   setRoles,
   unlockAction,
 } from "../../app/settings/actions";
+import AiPage from "../../app/settings/ai/page";
 import { POST as searchActorAudit } from "../../app/settings/audit/route";
 import AutomationPage from "../../app/settings/automation/page";
 import SettingsPage from "../../app/settings/page";
@@ -368,6 +369,15 @@ afterEach(() => {
 
 // The tests run in order: each starts where the one before ended.
 describe("auth acceptance gate on the web", () => {
+  it("restricts AI credits to the owner", async () => {
+    const props = { searchParams: Promise.resolve({}) };
+    as(cookies.marco);
+    expectHolds(renderToStaticMarkup(await SettingsPage(props)), "/settings/ai");
+    expectHolds(renderToStaticMarkup(await AiPage(props)), "Metered AI off");
+    as(await signIn(GIULIA));
+    expectLacks(renderToStaticMarkup(await SettingsPage(props)), "/settings/ai");
+    await expectEnds(AiPage(props), { notFound: true });
+  });
   it("only opens the automation list for the owner", async () => {
     const props = { searchParams: Promise.resolve({}) };
     as(cookies.marco);
@@ -509,6 +519,7 @@ describe("auth acceptance gate on the web", () => {
       "/reset-password",
       "/settings",
       "/settings/acceptance",
+      "/settings/ai",
       "/settings/appearance",
       "/settings/automation",
       "/setup",

@@ -1,0 +1,20 @@
+---
+title: AI credits
+description: Set the monthly credit limit, check usage and choose where metered AI processes data.
+---
+
+# AI credits
+
+As the owner, open **Settings** and choose **AI credits**. Metered AI starts off with a limit of zero. You can use Weft with no AI provider. This release adds the controls and accounting. It does not install a provider.
+
+## Set a limit
+
+Enter a positive whole number of credits, enable metered AI and save. To stop new requests, clear **Enable metered AI** and save. Requests already admitted can still settle. If another owner changed the settings, review the latest values before saving again.
+
+The calendar month follows the team time zone. **Spent** counts final charges. **Reserved** counts the maximum cost of requests awaiting a result. Weft refuses a request immediately if its maximum would put the total above the limit. The worker checks every six hours and shows owners a warning in Settings when the total reaches the limit.
+
+A final charge replaces the reservation once, in its original month. A missing result keeps the full reservation. Your own keys, local models and personal subscriptions use no metered credits.
+
+## Choose a region
+
+Generic cloud processing defaults to the European Union. To use the United States, select it and acknowledge the transfer outside the EU. Generic US providers cannot receive health data. If a provider fails, Weft does not switch providers automatically.
