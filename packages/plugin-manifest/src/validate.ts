@@ -101,6 +101,26 @@ export interface PluginManifest {
   readonly requiresCapabilities: Readonly<Partial<Record<CapabilityName, string>>>;
   readonly providesCapabilities: Readonly<Partial<Record<CapabilityName, string>>>;
   readonly data: {
+    readonly companySchemas?: Readonly<
+      Record<
+        string,
+        {
+          readonly visibility?: "any" | "all";
+          readonly publicFields?: Readonly<Record<string, "text" | "boolean" | "timestamp">>;
+        }
+      >
+    >;
+    readonly consentEvidence?: {
+      readonly proof: string;
+      readonly state: string;
+      readonly purposes: readonly string[];
+      readonly fields: {
+        readonly purpose: string;
+        readonly proofRef: string;
+        readonly revoked: string;
+        readonly revokedAt?: string;
+      };
+    };
     readonly adds: {
       readonly companyRecordTypes?: readonly string[];
       readonly recordTypes: readonly string[];
@@ -263,6 +283,23 @@ function checkLinks(manifest: PluginManifest): ManifestIssue | undefined {
   for (const [index, type] of (manifest.data.adds.companyRecordTypes ?? []).entries()) {
     if (manifest.data.adds.recordTypes.includes(type) || manifest.data.search.includes(type))
       return { code: "reference", path: `manifest.data.adds.companyRecordTypes[${index}]` };
+  }
+  const { companySchemas, consentEvidence: evidence, adds } = manifest.data;
+  if (Object.keys(companySchemas ?? {}).some((type) => !adds.companyRecordTypes?.includes(type)))
+    return { code: "reference", path: "manifest.data.companySchemas" };
+  if (evidence) {
+    const fields = companySchemas?.[evidence.state]?.publicFields;
+    const { purpose, proofRef, revoked, revokedAt } = evidence.fields;
+    if (
+      !adds.companyRecordTypes?.includes(evidence.proof) ||
+      evidence.state === evidence.proof ||
+      purpose === proofRef ||
+      fields?.[purpose] !== "text" ||
+      fields[proofRef] !== "text" ||
+      fields[revoked] !== "boolean" ||
+      (revokedAt !== undefined && fields[revokedAt] !== "timestamp")
+    )
+      return { code: "reference", path: "manifest.data.consentEvidence" };
   }
   const readable = new Set(manifest.data.adds.recordTypes);
   for (const [index, grant] of manifest.data.grants.entries()) {

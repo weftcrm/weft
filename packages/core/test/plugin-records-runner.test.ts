@@ -297,6 +297,31 @@ it("dispatches paged list, read, versioned write, conflict, manifest-gated rever
     { ok: true, result: { status: "saved" } },
   ]);
 
+  state.replies = [];
+  state.calls = ["link", "unlink", "bindAsset"].map((op) => ({
+    id: op,
+    method: "records.write",
+    params: {
+      op,
+      resource: create.resource,
+      recordId: "r1",
+      expectedVersion: 1,
+      fields:
+        op === "bindAsset"
+          ? {
+              subject: target.targetId,
+              asset: randomUUID(),
+              proof: "paper",
+              proofVersion: 1,
+              purpose: "archive",
+            }
+          : { subject: target.targetId },
+    },
+  }));
+  expect(await runner.runPluginRecords(target, token)).toBe("complete");
+  expect(state.replies).toMatchObject(
+    state.calls.map(() => ({ ok: true, result: { status: "saved" } })),
+  );
   // Refuses revert when manifest does not declare core.plugin.record.reverted@1 in actions[].calls.
   state.replies = [];
   state.manifest = { actions: [] };

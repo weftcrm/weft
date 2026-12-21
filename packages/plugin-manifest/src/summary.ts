@@ -410,6 +410,14 @@ function declarations(source: SummarySource, lang: SummaryLang): string[] {
     const list = joinList(adds, lang);
     sentences.push(lang === "it" ? `Aggiunge ${list}.` : `Adds ${list}.`);
   }
+  if (manifest.data.consentEvidence) {
+    const purposes = joinList(manifest.data.consentEvidence.purposes.map(declared), lang);
+    sentences.push(
+      lang === "it"
+        ? `Associa prove di consenso ai file riservati per ${purposes}.`
+        : `Binds consent evidence to private files for ${purposes}.`,
+    );
+  }
   for (const grant of manifest.data.grants) sentences.push(grantSentence(grant, lang));
   if (manifest.data.export) {
     sentences.push(lang === "it" ? "Esporta dati." : "Exports data.");

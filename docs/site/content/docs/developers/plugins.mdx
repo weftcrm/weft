@@ -497,9 +497,41 @@ Creation requires a read grant on at least one supported field, a create grant a
 
 Reads and updates check the authenticated person's current notes permissions, site and assignment on at least one stored link. Restricted text requires assignment on that link. Missing and inaccessible keys both return `denied` for reads and updates. On `version_conflict`, read again before deciding whether to retry.
 
-Links stay fixed at creation. After a contact merge, each step from the original contact through the survivor must pass the checks for that link. Unmerge restores the original path without rolling back edits. To release restricted text, call `reviewRecord` with kind `plugin`, the record UUID and a reason. Review requires an enabled installation and write access with assignment across all subjects. It removes only the assignment restriction.
+Use `client.writeRecord(resource, "link", { subject: contactId }, key, { expectedVersion })` or `"unlink"`. Both require the resource update grant on `value`, write access to the named contact and a writable active link. Each successful change advances the version and records a fact. The final link cannot be removed. Ended links remain in history and confer no access.
+
+Set `data.companySchemas[resource].visibility` to `"all"` for joint reads. Updates, link changes and asset bindings also require visibility of every active contact in this mode. To unlink an absorbed contact, supply its original ID. Weft checks write access on the survivor. The default `"any"` requires one visible active contact. Restricted text follows the current assignee and field grants of the survivor after a merge. Undo restores the original contacts without rolling back edits. To release restricted text, call `reviewRecord` with kind `plugin`, the record UUID and a reason. Review requires an enabled installation and write access with assignment across all subjects. It removes only the assignment restriction.
 
 Private code uses the same records context. Listing, undo, search and MCP access are unavailable for these records. Audit facts omit keys, labels and values. For history use the same `subject_records` session and `importSubjectRecord` with `kind: "plugin"`. A second source claiming an existing key returns `conflict`. Restoration within retention preserves the shared version. Purge removes it.
+
+## Consent evidence
+
+Declare two company record types and these entries inside `data`. Public fields name typed properties of the state record's `value` that Weft can check. They do not expose the record to assistants. Installation rejects missing, private or incorrectly typed mappings. The optional `revokedAt` must be absent or null for a live decision.
+
+```json
+{
+  "companySchemas": {
+    "sample.state": {
+      "publicFields": { "use": "text", "ref": "text", "withdrawn": "boolean", "when": "timestamp" }
+    }
+  },
+  "consentEvidence": {
+    "proof": "sample.proof",
+    "state": "sample.state",
+    "purposes": ["archive"],
+    "fields": { "purpose": "use", "proofRef": "ref", "revoked": "withdrawn", "revokedAt": "when" }
+  }
+}
+```
+
+For each subject of a `consent` original, link both records to that subject. Store the proof key in `ref`, the declared purpose in `use` and a boolean in `withdrawn`. Grant read on the proof version and update on the state value. Use the records context with file access and assignment across all subjects.
+
+```ts
+await client.writeRecord("sample.state", "bindAsset", {
+  subject: contactId, asset: originalId, proof: proofKey, proofVersion, purpose: "archive"
+}, stateKey, { expectedVersion: stateVersion });
+```
+
+Binding pins both versions without editing either record. The first binding fixes the purpose. A different purpose is refused. Every binding invalidates previous download links. Any edit or link change on either record invalidates its binding. A revoked decision cannot be reopened. A new valid decision requires a fresh binding. Disabled installations and merged file subjects fail closed. Link issuance and each download chunk check all subjects again. Rotating a link or letting it expire interrupts an active download at the next chunk.
 
 ## Signed upgrades and record bindings
 

@@ -238,6 +238,34 @@ export function checkedRequest(input: unknown): RpcRequest {
       break;
     case "records.write": {
       const op = params.op;
+      if (op === "link" || op === "unlink" || op === "bindAsset") {
+        exactKeys(params, ["resource", "op", "fields", "recordId", "expectedVersion"]);
+        if (
+          !isDottedName(params.resource) ||
+          params.resource.startsWith("core.") ||
+          !isRecordKey(params.recordId) ||
+          !positiveInteger(params.expectedVersion, MAX_RECORD_VERSION)
+        )
+          protocol();
+        const fields = object(params.fields);
+        exactKeys(
+          fields,
+          op === "bindAsset"
+            ? ["subject", "asset", "proof", "proofVersion", "purpose"]
+            : ["subject"],
+        );
+        if (
+          !isUuid(fields.subject) ||
+          (op === "bindAsset" &&
+            (!isUuid(fields.asset) ||
+              !isRecordKey(fields.proof) ||
+              !positiveInteger(fields.proofVersion, MAX_RECORD_VERSION) ||
+              typeof fields.purpose !== "string" ||
+              !/^[a-z][a-z0-9_.-]{0,63}$/.test(fields.purpose)))
+        )
+          protocol();
+        break;
+      }
       if (op === "create") {
         allowedKeys(params, ["resource", "op", "fields"], ["idempotencyKey", "policy"]);
         if (Object.hasOwn(params, "policy")) {
