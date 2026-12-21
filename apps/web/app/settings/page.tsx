@@ -285,6 +285,8 @@ export default async function SettingsPage({
   if (assistants)
     personal.push({ href: "#settings-assistants", label: t("assist.mine"), icon: "message" });
   const company: SettingsLink[] = [];
+  if (overview)
+    company.push({ href: "/settings/automation", label: t("automation.title"), icon: "sliders" });
   if (overview && salesAcceptanceEnabled())
     company.push({
       href: "/settings/acceptance",

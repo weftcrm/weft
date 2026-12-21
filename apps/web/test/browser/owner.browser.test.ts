@@ -64,6 +64,8 @@ import {
 } from "@playwright/test";
 import {
   BUSINESS_ROLE,
+  changeAutomation,
+  changePlugin,
   closeImportSession,
   createPerson,
   createPool,
@@ -71,6 +73,7 @@ import {
   INDEXER_ROLE,
   importContact,
   importUserPasswordHash,
+  installPlugin,
   isCompanySetUp,
   isNativeScryptHash,
   issueInstallCode,
@@ -4843,6 +4846,102 @@ test("submits interactive plugin forms and menu views with keyboard, error handl
     }
   }
   if (!bodyFailed && cleanupError !== undefined) throw cleanupError;
+});
+
+test("lists, pauses and reassigns a contact rule across reload and back navigation", async ({
+  browser,
+  baseURL,
+}) => {
+  const company = process.env.WEFT_COMPANY_ID;
+  const url = process.env.WEFT_BUSINESS_DATABASE_URL;
+  const runtimeUrl = process.env.WEFT_DATABASE_URL;
+  if (!company || !url || !runtimeUrl) throw new Error("Missing browser database");
+  const context = await ownerContext(browser, baseURL, true);
+  const page = await context.newPage();
+  const business = createPool(url, { role: BUSINESS_ROLE });
+  const runtime = createPool(runtimeUrl);
+  const plugin = "com.example.shelf";
+  const card = {
+    ...saluti,
+    id: plugin,
+    actions: [
+      {
+        id: "shelf.add",
+        version: 1,
+        risk: "internal_write",
+        effects: ["records.write"],
+        calls: ["core.plugin.record.created@1"],
+      },
+    ],
+    ui: [],
+    jobs: [],
+  };
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/contacts?q=Anna");
+    const href = await page
+      .locator(".list__item", { hasText: "Milano" })
+      .getByRole("link", { name: "Anna", exact: true })
+      .getAttribute("href");
+    const contactId = href?.match(CONTACT_PAGE)?.[0].split("/")[2];
+    const raw = await sessionToken(page);
+    const session = raw ? decodeURIComponent(raw).split(".")[0] : undefined;
+    const id = await withCompany(
+      runtime,
+      company,
+      async (c) =>
+        (await c.query<{ id: string }>("select id from weft_auth.users where email=$1", [EMAIL]))
+          .rows[0]?.id,
+    );
+    if (!id || !session || !contactId) throw new Error("Missing owner or contact fixture");
+    const actor: PersonActor = { kind: "user", id, credential: { kind: "web", session } };
+    expect((await installPlugin(business, company, actor, JSON.stringify(card))).answer).toBe(
+      "installed",
+    );
+    const created = await changeAutomation(business, company, actor, {
+      op: "create",
+      definition: {
+        name: "Scaffale",
+        plugin,
+        contactId,
+        action: "shelf.add@1",
+        trigger: "08:30Z",
+        resource: "saluti.greeting",
+        label: "Entry",
+        value: true,
+      },
+    });
+    expect(Boolean(created)).toBe(true);
+    await page.goto("/settings");
+    await page.getByRole("link", { name: "Regole automatiche", exact: true }).click();
+    const rule = page.getByRole("region", { name: "Scaffale" });
+    await expect(rule.getByText(/08:30 UTC/)).toBeVisible();
+    await rule.getByRole("button", { name: "Metti in pausa" }).press("Enter");
+    await expect(rule.getByText("In pausa", { exact: true })).toBeVisible();
+    await page.reload();
+    await page.setViewportSize({ width: 390, height: 844 });
+    const choice = rule.getByLabel("Responsabile");
+    await expect(choice.locator("option", { hasText: "Luca" })).toHaveCount(0);
+    await choice.selectOption({ label: "Giulia" });
+    await rule.getByRole("button", { name: "Assegna e riattiva" }).tap();
+    await expect(rule.getByText(/Attiva · Giulia/)).toBeVisible();
+    await expectAccessible(page, "automation rules at phone width");
+    await page.getByRole("main").getByRole("link", { name: "Impostazioni" }).click();
+    const language = page.getByRole("region", { name: "Lingua", exact: true });
+    await language.getByLabel("Lingua dell'interfaccia").selectOption("en");
+    await language.getByRole("button", { name: "Salva", exact: true }).click();
+    await expect(page.locator("html")).toHaveAttribute("lang", "en");
+    await page.goto("/settings/automation");
+    await expect(rule.getByText(/Active · Giulia/)).toBeVisible();
+    await page.goto("/settings");
+    await changePlugin(business, company, actor, "disable", plugin);
+    await page.goBack();
+    await expect(rule.getByText("The plugin is unavailable.")).toBeVisible();
+    await expect(rule.getByRole("button", { name: "Reassign" })).toHaveCount(0);
+    await changePlugin(business, company, actor, "uninstall", plugin);
+  } finally {
+    await Promise.all([context.close(), business.end(), runtime.end()]);
+  }
 });
 
 test("shows the tax demo, the unverified mark and keyboard access at 390 px", async ({

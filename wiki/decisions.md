@@ -971,6 +971,6 @@ On first valid sign-in, `weft_auth.upgrade_imported_password` locks the user and
 
 ## S66 keeps subject policy outside the record value
 
-[Migration 0070_record_subjects](../packages/core/migrations/0070_record_subjects.sql) stores subject links and classification separately so a value edit cannot drop a subject. Reads check current field grants for every original contact and every merge survivor. Unknown or sensitive origins default to restricted. Restricted text also requires assignment to every subject, even for owners. A share cannot replace assignment.
+[Migration 0070_record_subjects](../packages/core/migrations/0070_record_subjects.sql) stores subject links and classification separately so a value edit cannot drop a subject. Reads check current field grants for every original contact and every merge survivor. Text is restricted unless its origin is a known operational source and its label is operational. Restricted text also requires assignment to every subject, even for owners. A share cannot replace assignment.
 
 The bell and the landing page linked from email omit task titles and customer details. `reviewRecord` requires the assignments, field grants and a nonblank reason. It records the reviewer and reason and lifts only the assignment requirement. The `subject_records` adapter commits the row, subject links and receipt together without granting access to restricted text.

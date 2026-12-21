@@ -146,6 +146,8 @@ const READ_MIGRATIONS = [
 ];
 
 const WEB_PLUGINS = [
+  "function weft.automation_change(op text, definition jsonb, rule_id uuid, expected uuid, assignee uuid): EXECUTE",
+  "function weft.automation_list(): EXECUTE",
   "function weft.plugin_install(p_card text): EXECUTE",
   "function weft.plugin_install(p_card text, p_enable boolean): EXECUTE",
   "function weft.plugin_change(p_operation text, p_plugin_id text): EXECUTE",
@@ -177,6 +179,7 @@ export const PLUGIN_GRANTS: Readonly<Record<string, readonly string[]>> = {
   [INDEXER_ROLE]: [],
   [RUNTIME_ROLE]: [],
   [JOBS_ROLE]: [
+    "function weft.automation_run(): EXECUTE",
     "function weft.plugin_job_queue(p_plugin_id text, p_job_key text): EXECUTE",
     "function weft.sweep_plugins(): EXECUTE",
     "function weft.plugin_event_for(p_fact uuid): EXECUTE",

@@ -189,6 +189,62 @@ For push, generate a VAPID pair once at installation. Give `WEFT_VAPID_PUBLIC_KE
 
 When sending fails before Weft started to hand over the message itself, the mail is marked as not sent. When the answer is lost after Weft started to hand over the message, Weft cannot know whether the server accepted it: it marks that mail as unknown and never sends it again. The mail may or may not have arrived.
 
+### Automation rules
+
+Each worker pass checks one due rule, oldest deadline first. With the default one-second
+pause between passes, 300 rules due together take about five minutes or longer to clear.
+Schedules can run late under load.
+
+Only owners can manage rules. **Settings → Automation rules** shows the responsible person,
+trigger, last result and time in UTC. Owners can assign an eligible person without a
+separate acceptance step. Reassigning an active rule keeps pending events and deadlines.
+**Pause rule** stops future writes. To restart, enable the plugin if needed, select an
+eligible person and choose **Assign and resume**. This starts from the current status
+history and the next scheduled time, skipping changes made while paused.
+
+Use `changeAutomation` from `@weft/core` with the owner's web session to register a rule.
+There is no editor or assistant tool. For example, with a matching plugin installed:
+
+```ts
+await changeAutomation(pool, companyId, owner, {
+  op: "create",
+  definition: {
+    name: "Shelf entry",
+    contactId,
+    trigger: "08:30Z",
+    plugin: "com.example.bottega",
+    action: "bottega.shelf.add@1",
+    resource: "bottega.shelf",
+    label: "Daily check",
+    value: { ready: true },
+  },
+});
+```
+
+The plugin declares the record type and a create grant for `record_key`, `label` and
+`value`. Its versioned action must declare risk `internal_write`, the single effect
+`records.write` and the single call `core.plugin.record.created@1`. Weft creates one
+record on the chosen contact. The value must fit both limits, 8,192 bytes as PostgreSQL
+JSON text and 16,384 bytes as JSONB. No plugin code runs and nothing is sent externally.
+
+Triggers are a daily UTC time (`HH:MMZ`), `every5m` or `core.contact.status_changed@1`.
+The event requires a subscription to version 1 with `contact_id` and a read grant for
+that field on `core.contact`. Every five minutes Weft checks for new, successful status
+changes on the contact. It drains them in order. A late clock run fires once and skips
+intervening ticks. Neither daylight saving transition changes the UTC schedule.
+
+The creator is responsible until reassignment. Each run checks the current account,
+site, assignment, read and update access to contact notes and, for events, read access
+to status. Loss of access, a changed or disabled plugin, a record conflict or a storage
+refusal pauses the rule. After storage recovers, the owner must resume the rule manually.
+A failed write rolls back and pauses that rule. The worker continues with other work.
+
+The audit log records who reassigned the rule. The worker records each successful write
+as `core.plugin.data.created` against the plugin, with the rule, contact and responsible
+person in the audit details. It does not appear in the contact history.
+
+### Retention
+
 `retain` deletes stored files whose retention window has ended, and removes notifications read more than 30 days ago or made more than 90 days ago, 100 at a time, so notifications expire on an install with mail off too. An upload that is not published yet is published when its saved bytes are present and match the recorded size, and the contact has fewer than 10 published files. If the contact already has 10, that upload is abandoned even when the bytes match. One that has waited an hour without those bytes is abandoned. It does not send mail and does not run the job queue. Run it next to the app, from `packages/core`:
 
 ```sh
@@ -280,7 +336,7 @@ process refuses those grants on its next database connection.
 
 For each upgrade from S35 through S47, stop the app, `work` and `retain`
 before running `pnpm db:provision` and then `pnpm db:migrate`. Provisioning creates `weft_assistant` when that login is missing. `pnpm db:migrate` applies pending migrations in order,
-from `0044_quote_money` through `0069_plugin_actions`. Migration `0067` lets
+from `0044_quote_money` through `0072_automation`. Migration `0067` lets
 the host validate the full installed plugin card at reload and does not
 rewrite existing cards. For S39 to S40, `0048_orders`
 grants three new functions to `weft_business`. Old processes refuse those
