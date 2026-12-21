@@ -267,3 +267,4 @@ export function sampleSalesRevision(
     },
   };
 }
+export { sendOnce as simulateConnectorEffect } from "./connectors/effects.ts";

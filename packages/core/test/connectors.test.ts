@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { resolve4 } from "node:dns/promises";
+import { readFileSync } from "node:fs";
 import { request } from "node:https";
 import type { ManifestConnector } from "@weft/plugin-manifest";
 import { expect, it, vi } from "vitest";
@@ -11,6 +12,9 @@ import {
   type VaultScope,
 } from "../src/connectors/vault.ts";
 
+vi.mock("../src/connectors/effects.ts", () => ({
+  sendOnce: (_scope: unknown, _ref: string, _id: string, send: () => Promise<boolean>) => send(),
+}));
 vi.mock("node:dns/promises", () => ({ resolve4: vi.fn() }));
 vi.mock("node:https", () => ({ request: vi.fn() }));
 vi.mock("../src/connectors/vault.ts", { spy: true });
@@ -54,7 +58,11 @@ it("fails closed before any lookup if the dedicated key is missing", async () =>
   vi.stubEnv("WEFT_VAULT_KEY", undefined);
   try {
     await expect(
-      dispatchConnector({} as VaultScope, "opaque", { method: "POST", path: "/orders" }),
+      dispatchConnector({} as VaultScope, "opaque", {
+        effect: "00000000-0000-4000-8000-000000000001",
+        method: "POST",
+        path: "/orders",
+      }),
     ).rejects.toThrow(/^WEFT_VAULT_KEY$/);
     expect(resolve4).not.toHaveBeenCalled();
   } finally {
@@ -67,7 +75,11 @@ it("pins the address and injects Bearer exactly once without following a redirec
     send(spec, spec.baseUrl, "fixture"),
   );
   const scope = {} as VaultScope;
-  const delivery = { method: "POST", path: "/orders" } as const;
+  const delivery = {
+    effect: "00000000-0000-4000-8000-000000000001",
+    method: "POST",
+    path: "/orders",
+  } as const;
   for (const invalid of [
     { ...delivery, body: "not-json" },
     { ...delivery, path: "//other.example" },
@@ -98,4 +110,38 @@ it("pins the address and injects Bearer exactly once without following a redirec
   vi.mocked(useConnector).mockResolvedValueOnce(null);
   expect(await dispatchConnector(scope, "opaque", delivery)).toBe(false);
   expect(request).toHaveBeenCalledTimes(1);
+});
+
+import { createHmac, randomBytes } from "node:crypto";
+import { authentic, boundedBody } from "../src/connectors/inbound.ts";
+
+it("authenticates exact bytes and rejects stale or altered deliveries", async () => {
+  const key = randomBytes(32);
+  const b = { reference: "example", action: "receive" };
+  const timestamp = String(Math.floor(Date.now() / 1000));
+  const body = Buffer.from("é");
+  const sign = (stamp: string) =>
+    createHmac("sha256", key)
+      .update(["example", "receive", stamp, "evt", "é"].join("\n"))
+      .digest("hex");
+  const sig = sign(timestamp);
+  expect(authentic(key, b, timestamp, "evt", body, sig)).toBe(true);
+  expect(authentic(key, b, timestamp, "evt", Buffer.from("e"), sig)).toBe(false);
+  expect(authentic(key, b, timestamp, "evt2", body, sig)).toBe(false);
+  expect(authentic(key, { ...b, action: "other" }, timestamp, "evt", body, sig)).toBe(false);
+  const stale = String(Number(timestamp) - 301);
+  expect(authentic(key, b, stale, "evt", body, sign(stale))).toBe(false);
+  const request = () => new Request("https://example.test", { method: "POST", body });
+  expect(await boundedBody(request(), 1)).toBeNull();
+  expect(await boundedBody(request(), 2)).toEqual(body);
+});
+
+it("caps webhook uploads and read time at the edge before proxying to the app", () => {
+  const edge = readFileSync(
+    new URL("../../../deploy/test-server/Caddyfile", import.meta.url),
+    "utf8",
+  ).split("reverse_proxy app:3000")[0];
+  expect(edge).toContain("@webhook path /api/connectors");
+  expect(edge).toMatch(/timeouts @webhook\s*\{\s*read_timeout 10s\s*\}/);
+  expect(edge).toMatch(/request_body @webhook\s*\{\s*max_size 1048576\s*\}/);
 });

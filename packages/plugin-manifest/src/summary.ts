@@ -32,6 +32,7 @@ export interface SummarySource {
     }[];
   };
   readonly connectors: readonly {
+    readonly inbound?: readonly string[];
     readonly methods: readonly string[];
     readonly baseUrl: string;
     readonly paths: readonly string[];
@@ -227,6 +228,7 @@ function eventSentence(
 
 function connectorSentences(
   connector: {
+    readonly inbound?: readonly string[];
     readonly methods: readonly string[];
     readonly baseUrl: string;
     readonly paths: readonly string[];
@@ -245,12 +247,21 @@ function connectorSentences(
   const reach = lang === "it" ? `Può raggiungere ${routes}.` : `May reach ${routes}.`;
   const secret =
     lang === "it" ? "Usa una credenziale tenuta dal core." : "Uses a credential held by the core.";
-  if (configured) return [call, reach, secret];
+  const hooks = connector.inbound
+    ? [
+        (lang === "it"
+          ? "Webhook attivabili dal titolare per "
+          : "The owner can enable webhooks for ") +
+          joinList(connector.inbound.map(declared), lang) +
+          ".",
+      ]
+    : [];
+  if (configured) return [call, reach, secret, ...hooks];
   const host =
     lang === "it"
       ? "Il manifesto dichiara il nome host. Una connessione richiede una verifica separata degli indirizzi di rete."
       : "The manifest declares the host name. A connection requires a separate network address check.";
-  return [call, host, reach, secret];
+  return [call, host, reach, secret, ...hooks];
 }
 
 const RISK_LABELS: Record<Risk, Record<SummaryLang, string>> = {

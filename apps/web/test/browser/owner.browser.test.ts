@@ -44,7 +44,7 @@
 //   test/browser/safe-expect.ts, which prints neither, since the CI log keeps
 //   what a failing matcher prints.
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { createHash, generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
+import { createHash, createHmac, generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
 import { createServer } from "node:https";
@@ -106,6 +106,7 @@ import {
   hashBcryptForTest,
   mailText,
   sampleSalesRevision,
+  simulateConnectorEffect,
   startSmtpStub,
 } from "@weft/core/testing";
 import saluti from "@weft/plugin-saluti/manifest.json" with { type: "json" };
@@ -1012,6 +1013,7 @@ test.describe("auth acceptance gate in a real browser", () => {
       }
 
       for (const path of [
+        "/api/connectors",
         "/contacts/11111111-1111-4111-8111-111111111111/files",
         "/files/c/download",
       ]) {
@@ -4234,6 +4236,7 @@ test("renders bilingual contact tabs with keyboard access and drops Saluti on ca
         {
           id: "orders",
           secretRef: "provider_token",
+          inbound: ["receive"],
           baseUrl: "configured-at-install",
           paths: ["/orders"],
           methods: ["POST"],
@@ -4285,6 +4288,101 @@ test("renders bilingual contact tabs with keyboard access and drops Saluti on ca
     await expect(vault.getByRole("button", { name: "Ruota token" })).toBeVisible();
     expect((await manager.content()).includes(simulated)).toBe(false);
     const previous = await vault.locator("[name=reference]").inputValue();
+    const companyId = process.env.WEFT_COMPANY_ID;
+    const runtimeUrl = process.env.WEFT_DATABASE_URL;
+    const businessUrl = process.env.WEFT_BUSINESS_DATABASE_URL;
+    const session = decodeURIComponent((await sessionToken(manager)) ?? "").split(".")[0];
+    if (!companyId || !runtimeUrl || !businessUrl || !session)
+      throw new Error("Missing browser fixture");
+    const runtime = createPool(runtimeUrl);
+    const business = createPool(businessUrl, { role: BUSINESS_ROLE });
+    try {
+      const id = await withCompany(
+        runtime,
+        companyId,
+        async (client) =>
+          (await client.query("select id from weft_auth.users where email=$1", [EMAIL])).rows[0].id,
+      );
+      const actor: PersonActor = { kind: "user", id, credential: { kind: "web", session } };
+      const effect = randomUUID();
+      let sends = 0;
+      const attempt = () =>
+        simulateConnectorEffect({ business, companyId, actor }, previous, effect, async () => {
+          sends++;
+          return false;
+        });
+      await attempt();
+      await manager.reload();
+      await expect(vault.getByText(/Invio incerto/)).toBeVisible();
+      await context.setOffline(true);
+      try {
+        await vault.getByRole("button", { name: "Ho verificato" }).tap();
+        await expect(vault.getByText(/Modifica non confermata/)).toBeVisible();
+      } finally {
+        await context.setOffline(false);
+      }
+      await manager.reload();
+      await expect(vault.getByText(/Invio incerto/)).toBeVisible();
+      await attempt();
+      expect(sends).toBe(1);
+      const hooks = manager.getByRole("region", { name: "Webhook in ingresso" });
+      await expect(hooks.getByLabel(/Segreto HMAC/)).toHaveCount(0);
+      await hooks.getByRole("button", { name: "Collega" }).click();
+      const generated = hooks.getByLabel(/Segreto HMAC/);
+      await expect(generated).toBeVisible();
+      const key = Buffer.from(await generated.inputValue(), "hex");
+      expect(key.length).toBe(32);
+      await hooks.getByRole("button", { name: "Ho copiato il segreto" }).click();
+      await expect(generated).toHaveCount(0);
+      await expect(hooks.getByRole("button", { name: "Scollega" })).toBeVisible();
+      const ref = await hooks.locator("[name=reference]").inputValue();
+      const stamp = String(Math.floor(Date.now() / 1000));
+      const signature = createHmac("sha256", key)
+        .update([ref, "receive", stamp, "one", "{}"].join("\n"))
+        .digest("hex");
+      const webhook = () =>
+        context.request.post("/api/connectors", {
+          data: "{}",
+          headers: {
+            "x-weft-reference": ref,
+            "x-weft-action": "receive",
+            "x-weft-event": "one",
+            "x-weft-timestamp": stamp,
+            "x-weft-signature": signature,
+          },
+        });
+      const accepted = await webhook();
+      expect(accepted.status()).toBe(202);
+      expect((await accepted.body()).length).toBe(0);
+      expect((await webhook()).status()).toBe(202);
+      await manager.reload();
+      await expect(generated).toHaveCount(0);
+      // Leave the chunked body open. Proxy buffering would block this refusal.
+      const early = await new Promise<number>((resolve, reject) => {
+        const req = httpRequest(
+          new URL("/api/connectors", ORIGIN),
+          {
+            method: "POST",
+            headers: { "x-weft-reference": randomUUID(), "x-weft-action": "receive" },
+            signal: AbortSignal.timeout(10000),
+          },
+          (res) => {
+            res.resume();
+            resolve(res.statusCode ?? 0);
+            req.destroy();
+          },
+        );
+        req.on("error", reject);
+        req.write("x");
+      });
+      expect(early).toBe(403);
+      expect((await manager.content()).includes(key.toString("hex"))).toBe(false);
+      await hooks.getByRole("button", { name: "Scollega" }).click();
+      await expect(hooks.getByRole("button", { name: "Collega" })).toBeVisible();
+    } finally {
+      await business.end();
+      await runtime.end();
+    }
     await typeQuietly(token, randomBytes(16).toString("hex"));
     await vault.getByRole("button", { name: "Ruota token" }).click();
     await expect(vault.locator("[name=reference]")).not.toHaveValue(previous);
@@ -4716,6 +4814,9 @@ test("renders bilingual contact tabs with keyboard access and drops Saluti on ca
     await expect(
       manager.getByRole("region", { name: "Connectors" }).getByLabel("HTTPS origin"),
     ).toBeVisible();
+    await expect(manager.getByText(/Delivery uncertain/)).toBeVisible();
+    await manager.getByRole("button", { name: "I have verified" }).click();
+    await expect(manager.getByText(/Delivery uncertain/)).toHaveCount(0);
     if (barrier === "barrier_report_missing") {
       await expect(manager.locator('[data-code="barrier_report_missing"]')).toHaveText(
         "Plugins with code are off. This server has no approved barrier report.",

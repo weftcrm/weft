@@ -80,6 +80,7 @@ export interface ManifestConnector {
   readonly methods: readonly HttpMethod[];
   readonly paths: readonly string[];
   readonly secretRef: string;
+  readonly inbound?: readonly string[];
   readonly maxBodyKb: number;
 }
 
