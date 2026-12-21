@@ -76,6 +76,7 @@ import {
   INDEXER_ROLE,
   importAsset,
   importContact,
+  importSalesRevision,
   importUserPasswordHash,
   installPlugin,
   isCompanySetUp,
@@ -101,7 +102,12 @@ import {
 } from "@weft/core";
 import { createOAuthBackchannel } from "@weft/core/assistants";
 import { targetBarrierStatus } from "@weft/core/plugin-barrier";
-import { hashBcryptForTest, mailText, startSmtpStub } from "@weft/core/testing";
+import {
+  hashBcryptForTest,
+  mailText,
+  sampleSalesRevision,
+  startSmtpStub,
+} from "@weft/core/testing";
 import saluti from "@weft/plugin-saluti/manifest.json" with { type: "json" };
 import { PRESETS, themeVariables } from "@weft/theme";
 import { accessibilityFindings, expectAccessible, expectVisibleFocus } from "./a11y";
@@ -2736,6 +2742,27 @@ test.describe("contacts in a real browser", () => {
           await closeImportSession(businessPool, company, actor, session, "completed");
         }
 
+        const salesSession = await openImportSession(businessPool, company, actor, {
+          source: "legacy_browser",
+          adapterKind: "sales",
+          batchKey: "revisions",
+        });
+        const sale = sampleSalesRevision(fixture.giuliaId, [importedContactId]);
+        const first = await importSalesRevision(businessPool, company, actor, salesSession, {
+          ...sale,
+          sourceTable: "orders",
+          sourceKey: "1",
+        });
+        if (first.outcome !== "applied") throw new Error("Missing first revision");
+        await importSalesRevision(businessPool, company, actor, salesSession, {
+          ...sale,
+          previousId: first.targetId,
+          sourceTable: "orders",
+          sourceKey: "2",
+          document: { ...sale.document, revision: 2, title: "Second shelf" },
+        });
+        await closeImportSession(businessPool, company, actor, salesSession, "completed");
+
         // The assignee downloads the historical bytes through the real form.
         const assets = await openImportSession(businessPool, company, actor, {
           source: "legacy_browser",
@@ -2767,6 +2794,30 @@ test.describe("contacts in a real browser", () => {
           });
           try {
             const downloadPage = await context.newPage();
+            await downloadPage.goto("/vendite/quotes");
+            const revisions = downloadPage
+              .locator('a[href*="?history="]')
+              .filter({ hasText: "ORD-2019/0031" });
+            await expect(revisions).toHaveCount(2);
+            if (phone) await revisions.first().tap();
+            else await revisions.first().press("Enter");
+            const preview = downloadPage.locator("[data-sales-preview]");
+            await expect(preview).toContainText("Second shelf");
+            if (phone) {
+              await downloadPage.setViewportSize({ width: 820, height: 1100 });
+              await downloadPage.locator('input[name="number"]').fill("ORD-2019/0031");
+              await downloadPage.locator('input[name="number"]').press("Enter");
+              await downloadPage.waitForURL(/number=ORD-2019%2F0031/);
+              await expect(revisions).toHaveCount(2);
+            }
+            await revisions.last().click();
+            await expect(preview).not.toContainText("Second shelf");
+            await expect(preview).toContainText("A · Oak");
+            await expect(preview).toContainText(/11[.,]02 EUR/);
+            const copy = downloadPage.waitForEvent("download");
+            await preview.locator("button").click();
+            expect((await copy).suggestedFilename()).toBe("order-copy-r1.pdf");
+            if (phone) await downloadPage.setViewportSize({ width: 390, height: 900 });
             const cookie = await sessionToken(downloadPage);
             const sessionKey = cookie ? decodeURIComponent(cookie).split(".")[0] : undefined;
             if (!sessionKey) throw new Error("Missing session");

@@ -736,6 +736,7 @@ export {
   validateSourceKey,
   validateSourceTable,
 } from "./import/map.ts";
+export { importSalesRevision, type LineExtension, type SalesRevision } from "./import/sales.ts";
 export {
   assertImportTargetAllowed,
   closeImportSession,
@@ -835,6 +836,7 @@ export { acceptQuote, openSignedSheet, signedSheet } from "./quote-acceptance.ts
 export { QuoteSalesOffError, salesBarrierReady } from "./quote-gate.ts";
 export {
   changePrintSettings,
+  downloadSalesCopy,
   listQuotePrints,
   openQuotePrintDownload,
   PRINT_DETAILS_MAX,
@@ -852,6 +854,7 @@ export {
   quotePrintGlyphs,
   quotePrintRow,
   readPrintSettings,
+  salesPrintInput,
 } from "./quote-print.ts";
 export {
   addQuoteLine,
@@ -862,6 +865,7 @@ export {
   listQuoteLineKinds,
   listQuoteLines,
   listQuotes,
+  listSalesRevisions,
   mayCreateQuote,
   mayReadQuotes,
   type OrderView,
@@ -881,6 +885,7 @@ export {
   quoteWritesOpen,
   readOrder,
   readQuoteDocument,
+  readSalesRevision,
   registerQuoteLineKind,
   removeQuoteLine,
   reviseOrder,

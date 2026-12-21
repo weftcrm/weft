@@ -54,6 +54,8 @@ export const IMPORT_GRANTS: readonly string[] = [
   "function weft.status_with_deadline(p_call uuid, p_contact uuid, p_status uuid, p_due timestamp with time zone): EXECUTE",
   "function weft.status_deadlines(p_contact uuid): EXECUTE",
   "function weft.import_timeline(p_session uuid, p_token_hash bytea, p_batch_key text, p_source_table text, p_source_key text, p_version integer, p_row jsonb): EXECUTE",
+  "function weft.sales_history(p_id uuid, p_contact uuid, p_number text, p_after_number text, p_after_revision integer): EXECUTE",
+  "function weft.import_sales_revision(p_session uuid, p_token_hash bytea, p_batch_key text, p_source_table text, p_source_key text, p_row jsonb): EXECUTE",
   "function weft.import_asset(p_session uuid, p_token_hash bytea, p_batch_key text, p_source_table text, p_source_key text, p_row jsonb, p_bytes bytea): EXECUTE",
   "function weft.asset_link(p_asset uuid, p_hash bytea, p_seconds integer): EXECUTE",
   "function weft.asset_revoke(p_asset uuid): EXECUTE",

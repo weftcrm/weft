@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+
 // Quotes of a contact (S35). A line keeps the text that is read and printed.
 // A registered kind may also name a price-list item by id. A kind that is not
 // registered is still stored and read as that text. Priced lines keep their own amounts and VAT.
@@ -10,6 +11,7 @@ import type { PersonActor } from "./actions.ts";
 import { ActionDeniedError, ActionFailedError } from "./audit.ts";
 import { asViewer } from "./contacts.ts";
 import { performAction } from "./core-actions.ts";
+import type { SalesRevision } from "./import/sales.ts";
 import {
   QUOTE_CANCELLED_REF,
   QUOTE_CREATED_REF,
@@ -865,4 +867,48 @@ export async function reviseOrder(
   } catch (error) {
     refusal(error);
   }
+}
+
+export interface SalesSummary {
+  id: string;
+  kind: "quote" | "order";
+  number: string;
+  revision: number;
+}
+
+export async function listSalesRevisions(
+  pool: pg.Pool,
+  company: string,
+  actor: PersonActor,
+  contact: string | null = null,
+  options: { number?: string; after?: Pick<SalesSummary, "number" | "revision"> } = {},
+) {
+  return asViewer(pool, company, actor, async (client) => {
+    const result = await client.query<{ item: SalesSummary }>(
+      "select item from weft.sales_history(null,$1,$2,$3,$4) item",
+      [
+        contact,
+        options.number ?? null,
+        options.after?.number ?? null,
+        options.after?.revision ?? null,
+      ],
+    );
+    return result.rows.map((row) => row.item);
+  });
+}
+
+export async function readSalesRevision(
+  pool: pg.Pool,
+  company: string,
+  actor: PersonActor,
+  id: string,
+) {
+  if (!UUID.test(id)) return null;
+  return asViewer(pool, company, actor, async (client) => {
+    const result = await client.query<{ item: SalesRevision }>(
+      "select item from weft.sales_history($1,null) item",
+      [id],
+    );
+    return result.rows[0]?.item ?? null;
+  });
 }

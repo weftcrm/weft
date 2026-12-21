@@ -206,3 +206,64 @@ export type WebActor = import("./actions.ts").PersonActor & {
 export function hashBcryptForTest(password: string, cost = 4): Promise<string> {
   return bcrypt.hash(password, cost);
 }
+
+export function sampleSalesRevision(
+  authorId: string,
+  subjects: string[],
+): import("./import/sales.ts").SalesRevision {
+  return {
+    kind: "order",
+    year: 2019,
+    sequence: 31,
+    authorId,
+    createdAt: "2019-10-10T10:00:00Z",
+    subjects,
+    purpose: "operational",
+    document: {
+      company: { name: "Workshop", details: "" },
+      contact: "Sample",
+      terms: "",
+      number: "ORD-2019/0031",
+      date: "2019-10-10",
+      title: "Shelf",
+      revision: 1,
+      lines: [
+        {
+          id: "shelf",
+          text: "Shelf",
+          quantity: 1,
+          extensions: [
+            {
+              schema: "bottega.shelf@1",
+              reference: "panel-1",
+              side: "A",
+              text: "Oak",
+              data: { finish: "oak" },
+            },
+          ],
+          money: {
+            unitMinor: "1001",
+            vatIncluded: false,
+            rateBps: 1000,
+            discountBps: 0,
+            netMinor: "1001",
+            grossMinor: "1102",
+          },
+        },
+      ],
+      money: {
+        currency: "EUR",
+        regime: "sample",
+        version: "1",
+        rule: "none",
+        discountBps: 0,
+        legalNotes: [],
+        rates: [{ rateBps: 1000, netMinor: "1001", vatMinor: "101" }],
+        netMinor: "1001",
+        vatMinor: "101",
+        grossMinor: "1102",
+        payableMinor: "1102",
+      },
+    },
+  };
+}

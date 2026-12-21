@@ -22,8 +22,11 @@ import {
   createPerson,
   createPrivatePluginPackage,
   createSite,
+  downloadSalesCopy,
   encodePrivateTrustConfig,
+  hashImportToken,
   importAsset,
+  importSalesRevision,
   importSubjectRecord,
   inspectPrivatePluginPackage,
   installOfficialPlugin,
@@ -36,6 +39,7 @@ import {
   listPluginIntegrityFailures,
   listPluginRecords,
   listPlugins,
+  listSalesRevisions,
   loadOfficialPlugin,
   loadPrivatePlugin,
   MIGRATOR_ROLE,
@@ -53,6 +57,7 @@ import {
   readContact,
   readPluginRecord,
   readRoles,
+  readSalesRevision,
   releasePluginContext,
   restorePlugin,
   reviewRecord,
@@ -83,7 +88,12 @@ import {
   TARGET_LIMITS,
 } from "../../src/plugin-runner/target-profile.ts";
 import type { WebActor } from "../../src/testing.ts";
-import { createTestDatabase, openFullSession, type TestDatabase } from "../../src/testing.ts";
+import {
+  createTestDatabase,
+  openFullSession,
+  sampleSalesRevision,
+  type TestDatabase,
+} from "../../src/testing.ts";
 import { publicConfig, signReport } from "../barrier/sign-report.ts";
 
 vi.mock("../../src/plugin-runner/artefact-store.ts", { spy: true });
@@ -2587,6 +2597,7 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0077_private_assets.sql",
     "packages/core/migrations/0080_active_customers.sql",
     "packages/core/migrations/0081_company_records.sql",
+    "packages/core/migrations/0082_line_extensions.sql",
     "packages/core/src/plugin-integrity/upgrade.ts",
     "packages/core/migrations/0078_connectors.sql",
     "packages/core/src/connectors/vault.ts",
@@ -3703,3 +3714,177 @@ it("shares one company record across contacts and protects concurrent writes and
   await perform("enable", pluginId);
   expect(await (await context(sales, a)).read()).toEqual({ status: "denied" });
 }, 30000);
+
+it("imports independent order revisions once and rechecks both sites for every copy", async () => {
+  const sites = await Promise.all(
+    ["West sales", "East sales"].map((name) => createSite(business, company, owner, name)),
+  );
+  await setPersonSites(business, company, owner, sales.id, sites);
+  const subjects = await Promise.all(
+    sites.map((siteId) =>
+      createContact(business, company, sales, { kind: "person", name: siteId, siteId }),
+    ),
+  );
+  const session = await openImportSession(business, company, owner, {
+    source: "sales_test",
+    adapterKind: "sales",
+    batchKey: "batch",
+  });
+  const input = {
+    ...sampleSalesRevision(sales.id, subjects),
+    sourceTable: "orders",
+    sourceKey: "first",
+  };
+  const apply = (row: Parameters<typeof importSalesRevision>[4]) =>
+    importSalesRevision(business, company, owner, session, row);
+  // The SQL gate must reject malformed input even without the TypeScript adapter.
+  const raw = (row: unknown) =>
+    asViewer(business, company, owner, (client) =>
+      client.query("select weft.import_sales_revision($1,$2,$3,$4,$5,$6)", [
+        session.sessionId,
+        hashImportToken(session.token),
+        session.batchKey,
+        "orders",
+        "invalid",
+        JSON.stringify(row),
+      ]),
+    );
+  const line = input.document.lines[0];
+  const money = input.document.money;
+  if (!line?.money || !money) throw new Error("Missing priced sample");
+  for (const patch of [
+    { rateBps: "abc" },
+    { discountBps: undefined },
+    { vatIncluded: 1 },
+    { discountBps: 10001 },
+  ]) {
+    await expect(
+      raw({
+        ...input,
+        document: { ...input.document, lines: [{ ...line, money: { ...line.money, ...patch } }] },
+      }),
+    ).rejects.toThrow("invalid historical line");
+  }
+  for (const patch of [
+    { discountBps: -1 },
+    { regime: 3 },
+    { rule: "other" },
+    { rates: [{ rateBps: 0.1 }] },
+    { rates: [{ rateBps: 1, netMinor: "bad" }] },
+    { payableMinor: "-99999" },
+    { vatMinor: "100" },
+  ]) {
+    await expect(
+      raw({ ...input, document: { ...input.document, money: { ...money, ...patch } } }),
+    ).rejects.toThrow(/historical/);
+  }
+  await expect(
+    apply({ ...input, document: { ...input.document, money: { ...money, discountBps: 10001 } } }),
+  ).rejects.toThrow("document discount");
+  const result = await apply(input);
+  if (result.outcome !== "applied") throw new Error("Missing order");
+  expect(await apply(input)).toEqual({ ...result, outcome: "skipped" });
+  expect(await apply({ ...input, sequence: 32 })).toEqual({ outcome: "conflict" });
+  const next = {
+    ...input,
+    previousId: result.targetId,
+    sourceKey: "next",
+    document: { ...input.document, revision: 2, title: "Second" },
+  };
+  await expect(apply({ ...next, quoteId: result.targetId })).rejects.toThrow();
+  const second = await apply(next);
+  if (second.outcome !== "applied") throw new Error("Missing revision");
+  const quote = await apply({
+    ...input,
+    kind: "quote",
+    sourceKey: "quote",
+    document: { ...input.document, number: "Q31" },
+  });
+  if (quote.outcome !== "applied") throw new Error("Missing quote");
+  const linked = {
+    ...input,
+    sourceKey: "linked",
+    quoteId: quote.targetId,
+    sequence: 40,
+    document: {
+      ...input.document,
+      number: "O40",
+      lines: [{ ...line, money: { ...line.money, grossMinor: "1101" } }],
+    },
+  };
+  await expect(apply(linked)).rejects.toThrow("undocumented link");
+  const order = await apply({ ...linked, evidence: "Acceptance 1" });
+  expect(order).toMatchObject({ outcome: "applied", lineGrossGapMinor: "-1" });
+  expect(await apply({ ...linked, evidence: "Acceptance 1" })).toMatchObject({
+    outcome: "skipped",
+    lineGrossGapMinor: "-1",
+  });
+  const hidden = await apply({
+    ...input,
+    purpose: "consent",
+    sourceKey: "hidden",
+    sequence: 41,
+    document: { ...input.document, number: "O41" },
+  });
+  if (hidden.outcome !== "applied") throw new Error("Missing restricted order");
+  expect(await readSalesRevision(business, company, sales, hidden.targetId)).toBeNull();
+  await closeImportSession(business, company, owner, session, "completed");
+  await expect(apply(input)).rejects.toThrow();
+  const read = () => readSalesRevision(business, company, sales, result.targetId);
+  expect((await read())?.document).toEqual(input.document);
+  expect((await readSalesRevision(business, company, sales, second.targetId))?.document).toEqual(
+    next.document,
+  );
+  expect(await listSalesRevisions(business, company, sales)).toHaveLength(4);
+  const number = input.document.number;
+  expect(
+    await listSalesRevisions(business, company, sales, null, {
+      number,
+      after: { number, revision: 2 },
+    }),
+  ).toEqual([expect.objectContaining({ id: result.targetId, revision: 1 })]);
+  for (const command of [
+    "update weft.sales_revisions set revision=revision",
+    "delete from weft.sales_revisions",
+    "truncate weft.sales_revisions",
+  ]) {
+    await expect(admin.query(command)).rejects.toThrow("immutable");
+  }
+  const absorbed = subjects[0];
+  const siteId = sites[0];
+  if (!absorbed || !siteId) throw new Error("Missing subject");
+  const survivor = await createContact(business, company, sales, {
+    kind: "person",
+    name: "Survivor",
+    siteId,
+  });
+  await mergeContacts(business, company, owner, survivor, absorbed);
+  expect((await read())?.document).toEqual(input.document);
+  expect(await listSalesRevisions(business, company, sales, survivor)).toHaveLength(4);
+  expect(await listSalesRevisions(business, company, sales, absorbed)).toEqual([]);
+  await unmergeContacts(business, company, owner, survivor, absorbed);
+  expect(await listSalesRevisions(business, company, sales, survivor)).toEqual([]);
+  expect(await listSalesRevisions(business, company, sales, absorbed)).toHaveLength(4);
+  const grants = await admin.query<{ id: string }>(
+    `update weft.role_grants g set fields=array_remove(g.fields,'lines')
+    from weft.roles r where r.id=g.role_id and r.company_id=$1 and r.ready_key='sales'
+      and g.resource='quote' and g.operation='read' and 'lines'=any(g.fields) returning g.id`,
+    [company],
+  );
+  try {
+    expect(grants.rows).toHaveLength(1);
+    expect(await read()).toBeNull();
+  } finally {
+    for (const grant of grants.rows)
+      await admin.query(
+        "update weft.role_grants set fields=array_append(fields,'lines') where id=$1",
+        [grant.id],
+      );
+  }
+  expect((await read())?.document).toEqual(input.document);
+  expect(await readSalesRevision(business, company, owner, result.targetId)).toBeNull();
+  await setPersonSites(business, company, owner, sales.id, sites.slice(0, 1));
+  expect(await read()).toBeNull();
+  expect(await listSalesRevisions(business, company, sales)).toEqual([]);
+  expect(await downloadSalesCopy(business, company, sales, result.targetId, "it")).toBeUndefined();
+});
