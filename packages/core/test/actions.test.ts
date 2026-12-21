@@ -313,6 +313,7 @@ describe("action registry", () => {
       "core.conversations.message.sent@1",
       "core.conversations.sequence.changed@1",
       "core.conversations.sequence.enrolled@1",
+      "core.conversations.sequence.enrolled@2",
       "core.conversations.sequence.recalculated@1",
       "core.conversations.sequence.saved@1",
       "core.conversations.sequence.stopped@1",

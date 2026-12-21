@@ -2246,18 +2246,17 @@ const CORE = createActionRegistry([
   ),
   ...(
     [
+      ["sequence.enrolled", "Appointment and completion events enroll contacts automatically."],
       ["sequence.recalculated", "Sequence due timestamps are recalculated by the core lifecycle."],
       ["sequence.stopped", "Sequence enrollments are stopped by the core lifecycle."],
     ] as const
   ).map(
     ([event, reason]): ActionDef<readonly unknown[]> => ({
       id: `core.conversations.${event}`,
-      version: 1,
+      version: event === "sequence.enrolled" ? 2 : 1,
       target: "contact",
-      allow: {
-        system: [],
-        grant: { resource: "contact", operation: "update", fields: ["notes"] },
-      },
+      allow: { system: ["sequence_lifecycle"] },
+      content: { keepDays: 365 },
       undo: { kind: "none", reason },
       async run() {
         throw new Error("use the conversations lifecycle entry point");

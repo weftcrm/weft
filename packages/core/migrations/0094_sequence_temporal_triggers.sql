@@ -1,8 +1,8 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
 -- Temporal sequence triggers (before_appointment / after_activity), team
 -- time-zone local send-hour scheduling across DST, appointment reschedule and
--- cancellation lifecycle, single active enrollment per contact and sequence
--- across merges (R1), S71 activity-completed event stream, and body-free audit.
+-- cancellation lifecycle, one active enrollment per contact/sequence or appointment
+-- across merges (R1), S71 activity-completed event stream, and metadata-only audit.
 
 -- 1. Live activity-completion event stream (shared by S71 rules and sequences).
 -- Imported activities never enter this stream.
@@ -241,7 +241,7 @@ alter table weft.conversation_sequence_enrollments
   add column anchor_at timestamptz,
   add column stop_reason text
     check (stop_reason is null or stop_reason in (
-      'activity_cancelled','appointment_cancelled','appointment_unscheduled',
+      'appointment_passed','steps_expired','duplicate_enrollment','activity_cancelled','appointment_cancelled','appointment_unscheduled',
       'activity_completed','contact_not_visible','contact_merged'
     )),
   add foreign key (company_id, after_sales_id)
@@ -256,47 +256,40 @@ alter table weft.conversation_sequence_enrollments
     )
   );
 
-update weft.conversation_sequence_enrollments e
-   set trigger_kind = s.trigger_kind
-  from weft.conversation_sequences s
- where s.company_id = e.company_id and s.id = e.sequence_id;
-
 create unique index conversation_seq_enr_after_sales_idx
   on weft.conversation_sequence_enrollments(company_id, sequence_id, after_sales_id)
   where after_sales_id is not null;
 
-create unique index conversation_seq_enr_active_contact_idx
-  on weft.conversation_sequence_enrollments(company_id, sequence_id, contact_id)
-  where state = 'active' and not imported;
+-- Manual enrollment keeps its user-targeted v1 contract. Automatic actions
+-- carry only lifecycle metadata, with the same retention as automation.
+insert into weft_meta.actions(action_id, action_version, target_kind, allow_system, keep_days)
+values
+  ('core.conversations.sequence.enrolled', 2, 'contact', '{sequence_lifecycle}', 365),
+  ('core.conversations.sequence.recalculated', 1, 'contact', '{sequence_lifecycle}', 365),
+  ('core.conversations.sequence.stopped', 1, 'contact', '{sequence_lifecycle}', 365);
 
--- Register body-free audit actions for recalculation and stop transitions.
-insert into weft_meta.actions(
-  action_id, action_version, target_kind, allow_system,
-  grant_resource, grant_operation, grant_fields, changes_team
-) values
-  ('core.conversations.sequence.recalculated', 1, 'contact', '{}', 'contact', 'update', '{notes}', true),
-  ('core.conversations.sequence.stopped', 1, 'contact', '{}', 'contact', 'update', '{notes}', true);
-
--- Body-free audit helper (never records message or step text).
 create function weft.conversation_sequence_audit(
-  p_action text,
-  p_author uuid,
-  p_target_kind text,
-  p_target_id uuid
+  p_action text, p_id uuid, p_skipped_step integer default null
 ) returns void language plpgsql volatile security definer set search_path = '' as $$
 declare
-  tenant uuid := weft.require_company();
+  e weft.conversation_sequence_enrollments%rowtype;
+  fact uuid := gen_random_uuid();
+  v integer := case when p_action = 'core.conversations.sequence.enrolled' then 2 else 1 end;
+  target uuid;
 begin
-  insert into weft.audit_facts(
-    company_id, id, outcome, actor_kind, actor_name, via,
-    action_id, action_version, target_kind, target_id
-  ) values (
-    tenant, gen_random_uuid(), 'succeeded', 'user', p_author::text,
-    case when session_user = 'weft_jobs' then 'cli' else 'web' end,
-    p_action, 1, p_target_kind, p_target_id
-  );
+  select * into strict e from weft.conversation_sequence_enrollments
+   where company_id = weft.require_company() and id = p_id;
+  target := coalesce(weft.conversation_contact(e.contact_id), e.contact_id);
+  perform weft.open_action_attempt(fact,'system','sequence_lifecycle','cli',
+    p_action,v,'contact',target,'sequence_lifecycle',30);
+  perform weft.write_action_fact(fact,'succeeded','system','sequence_lifecycle','cli',
+    p_action,v,'contact',target,jsonb_build_object(
+      'acting_for_user',e.author_id,'enrollment_id',e.id,'sequence_id',e.sequence_id,
+      'activity_id',e.activity_id,'after_sales_id',e.after_sales_id,'anchor_at',e.anchor_at,
+      'stop_reason',e.stop_reason,'skipped_step',p_skipped_step));
+  perform weft.close_attempt_row(fact);
 end $$;
-revoke all on function weft.conversation_sequence_audit(text, uuid, text, uuid) from public;
+revoke all on function weft.conversation_sequence_audit(text, uuid, integer) from public;
 
 -- 4. Team time-zone resolution and DST-safe due timestamp calculation.
 create function weft.conversation_team_zone(p_contact uuid, p_activity_zone text default null)
@@ -710,7 +703,7 @@ begin
       select from weft.conversation_sequence_enrollments o
        where o.company_id = tenant and o.sequence_id = enr.sequence_id and o.id <> enr.id
          and weft.conversation_contact(o.contact_id) = resolved_contact
-         and o.state = 'active'
+         and o.state = 'active' and enr.trigger_kind <> 'before_appointment'
     ) then
       return jsonb_build_object('changed', false, 'reason', 'already_active', 'state', enr.state, 'revision', enr.revision);
     end if;
@@ -815,6 +808,43 @@ revoke all on function weft.conversation_sequence_enrollments_list(uuid) from pu
 grant execute on function weft.conversation_sequence_enrollments_list(uuid) to weft_business;
 
 -- 10. Automatic enrollment, recalculation, cancellation, and merge deduplication helpers.
+-- Only a newly set or moved anchor expires earlier steps. A late worker
+-- may still deliver a due reminder until the appointment actually starts.
+create function weft.conversation_skip_expired(p_id uuid, p_zone text, p_now timestamptz)
+returns void language plpgsql volatile security definer set search_path = '' as $$
+declare
+  e weft.conversation_sequence_enrollments%rowtype;
+  step_obj jsonb;
+  reason text;
+begin
+  select * into strict e from weft.conversation_sequence_enrollments
+   where company_id = weft.require_company() and id = p_id for update;
+  if e.anchor_at <= p_now then
+    reason := 'appointment_passed';
+  else
+    while e.next_due_at < p_now loop
+      perform weft.conversation_sequence_audit('core.conversations.sequence.recalculated',e.id,e.current_step);
+      step_obj := e.step_snapshot->e.current_step;
+      if step_obj is null then
+        reason := 'steps_expired';
+        exit;
+      end if;
+      e.current_step := e.current_step + 1;
+      e.next_due_at := weft.conversation_sequence_due(e.anchor_at,
+        (step_obj->>'delayMinutes')::integer,step_obj->>'sendHourLocal',step_obj->>'sendHourUtc',p_zone,'before');
+    end loop;
+  end if;
+  update weft.conversation_sequence_enrollments
+     set current_step = e.current_step, stop_reason = reason,
+         state = case when reason is null then e.state else 'stopped_activity' end,
+         next_due_at = case when reason is null then e.next_due_at end
+   where company_id = e.company_id and id = e.id;
+  if reason is not null then
+    perform weft.conversation_sequence_audit('core.conversations.sequence.stopped',e.id);
+  end if;
+end $$;
+revoke all on function weft.conversation_skip_expired(uuid,text,timestamptz) from public;
+
 create function weft.conversation_auto_enroll(
   p_trigger text,
   p_contact uuid,
@@ -832,9 +862,11 @@ declare
   first_step jsonb;
   due_ts timestamptz;
   direction text := case when p_trigger = 'before_appointment' then 'before' else 'after' end;
+  enrollment uuid;
   enrolled_count integer := 0;
 begin
   if not weft.conversations_enabled() then return 0; end if;
+  if p_trigger = 'before_appointment' and p_anchor <= clock_timestamp() then return 0; end if;
   if p_trigger not in ('before_appointment','after_activity') or p_anchor is null then return 0; end if;
   resolved_contact := weft.conversation_contact(p_contact);
   if resolved_contact is null then return 0; end if;
@@ -852,8 +884,8 @@ begin
      where s.company_id = tenant and s.active and not s.historical and s.trigger_kind = p_trigger
      order by s.id
   loop
-    -- R1: at most one active or paused enrollment per (sequence, effective contact).
-    if exists (
+    -- Appointment identity is enforced by the activity and after-sales indexes.
+    if p_trigger <> 'before_appointment' and exists (
       select from weft.conversation_sequence_enrollments e
        where e.company_id = tenant
          and e.sequence_id = seq.id
@@ -894,10 +926,11 @@ begin
       tenant, seq.id, resolved_contact, p_activity_id, p_after_sales_id, assignee_id,
       seq.channel_kind, seq.line_key, p_trigger, p_anchor, 'active', 1,
       due_ts, clock_timestamp(), seq.steps, seq.name
-    );
-    perform weft.conversation_sequence_audit(
-      'core.conversations.sequence.enrolled', assignee_id, 'user', assignee_id
-    );
+    ) returning id into enrollment;
+    perform weft.conversation_sequence_audit('core.conversations.sequence.enrolled', enrollment);
+    if p_trigger = 'before_appointment' and due_ts < clock_timestamp() then
+      perform weft.conversation_skip_expired(enrollment, zone, clock_timestamp());
+    end if;
     enrolled_count := enrolled_count + 1;
   end loop;
   return enrolled_count;
@@ -940,7 +973,7 @@ begin
              updated_at = clock_timestamp()
        where company_id = tenant and id = enr.id;
       perform weft.conversation_sequence_audit(
-        'core.conversations.sequence.stopped', enr.author_id, 'contact', coalesce(resolved_contact, enr.contact_id)
+        'core.conversations.sequence.stopped', enr.id
       );
       continue;
     end if;
@@ -963,8 +996,11 @@ begin
            updated_at = clock_timestamp()
      where company_id = tenant and id = enr.id;
     perform weft.conversation_sequence_audit(
-      'core.conversations.sequence.recalculated', enr.author_id, 'contact', resolved_contact
+      'core.conversations.sequence.recalculated', enr.id
     );
+    if new_due < clock_timestamp() or p_new_anchor <= clock_timestamp() then
+      perform weft.conversation_skip_expired(enr.id, weft.conversation_team_zone(resolved_contact,p_zone), clock_timestamp());
+    end if;
     updated_count := updated_count + 1;
   end loop;
   return updated_count;
@@ -979,7 +1015,6 @@ create function weft.conversation_stop_anchor(
 declare
   tenant uuid := weft.require_company();
   enr weft.conversation_sequence_enrollments%rowtype;
-  resolved_contact uuid;
   stopped_count integer := 0;
 begin
   for enr in
@@ -993,7 +1028,6 @@ begin
      order by e.id
      for update
   loop
-    resolved_contact := coalesce(weft.conversation_contact(enr.contact_id), enr.contact_id);
     update weft.conversation_sequence_enrollments
        set state = 'stopped_activity',
            stop_reason = p_reason,
@@ -1002,7 +1036,7 @@ begin
            updated_at = clock_timestamp()
      where company_id = tenant and id = enr.id;
     perform weft.conversation_sequence_audit(
-      'core.conversations.sequence.stopped', enr.author_id, 'contact', resolved_contact
+      'core.conversations.sequence.stopped', enr.id
     );
     stopped_count := stopped_count + 1;
   end loop;
@@ -1011,7 +1045,7 @@ end $$;
 revoke all on function weft.conversation_stop_anchor(uuid, uuid, text) from public;
 
 -- R1: Deduplicate active/paused enrollments per (sequence, effective contact) on merge or sweep.
-create function weft.conversation_dedup_contact(p_contact uuid default null)
+create function weft.conversation_dedup_contact(p_contact uuid default null, p_upgrade boolean default false)
 returns integer language plpgsql volatile security definer set search_path = '' as $$
 declare
   tenant uuid := weft.require_company();
@@ -1021,40 +1055,66 @@ declare
 begin
   for dup in
     with ranked as (
-      select e.id, e.author_id, weft.conversation_contact(e.contact_id) as effective_contact,
+      select e.id,
              row_number() over (
                partition by e.sequence_id, weft.conversation_contact(e.contact_id)
-               order by (e.contact_id = weft.conversation_contact(e.contact_id)) desc,
+               order by e.current_step desc, e.last_sent_at desc nulls last,
+                        (e.contact_id = weft.conversation_contact(e.contact_id)) desc,
                         (e.state = 'active') desc,
-                        e.current_step desc,
                         e.enrolled_at asc,
                         e.id asc
              ) as rn
         from weft.conversation_sequence_enrollments e
        where e.company_id = tenant
+         and e.trigger_kind <> 'before_appointment'
+         and (not p_upgrade or (e.state = 'active' and not e.imported))
          and (e.state = 'active' or (e.state = 'paused' and not e.imported))
          and not (e.imported and (e.historical_activity_id is not null or e.trigger_kind <> 'manual'))
          and (target_contact is null or weft.conversation_contact(e.contact_id) = target_contact)
     )
-    select id, author_id, effective_contact from ranked where rn > 1 order by id
+    select id from ranked where rn > 1 order by id
   loop
     update weft.conversation_sequence_enrollments
        set state = 'stopped_duplicate',
-           stop_reason = 'contact_merged',
+           stop_reason = case when p_upgrade then 'duplicate_enrollment' else 'contact_merged' end,
            next_due_at = null,
            revision = gen_random_uuid(),
            updated_at = clock_timestamp()
      where company_id = tenant and id = dup.id and state in ('active','paused');
     if found then
       perform weft.conversation_sequence_audit(
-        'core.conversations.sequence.stopped', dup.author_id, 'contact', dup.effective_contact
+        'core.conversations.sequence.stopped', dup.id
       );
       stopped_count := stopped_count + 1;
     end if;
   end loop;
   return stopped_count;
 end $$;
-revoke all on function weft.conversation_dedup_contact(uuid) from public;
+revoke all on function weft.conversation_dedup_contact(uuid,boolean) from public;
+
+-- Forced RLS also applies to the migrator. Enter each tenant before
+-- backfilling snapshots and reconciling active duplicates left by S94.
+do $$
+declare
+  tenant uuid;
+  prior text := current_setting('weft.company_id',true);
+begin
+  alter table weft.companies no force row level security;
+  for tenant in select id from weft.companies loop
+    perform set_config('weft.company_id',tenant::text,true);
+    update weft.conversation_sequence_enrollments e
+       set trigger_kind = s.trigger_kind
+      from weft.conversation_sequences s
+     where s.company_id = e.company_id and s.id = e.sequence_id and e.imported;
+    perform weft.conversation_dedup_contact(null,true);
+  end loop;
+  alter table weft.companies force row level security;
+  perform set_config('weft.company_id',coalesce(prior,''),true);
+end $$;
+
+create unique index conversation_seq_enr_active_contact_idx
+  on weft.conversation_sequence_enrollments(company_id, sequence_id, contact_id)
+  where state = 'active' and not imported and trigger_kind <> 'before_appointment';
 
 -- 11. Live triggers on weft.activities, weft.after_sales, and weft.contacts.
 create function weft.conversation_activity_trigger() returns trigger
@@ -1078,6 +1138,7 @@ begin
 
   if tg_op = 'INSERT' then
     if not new.completed and new.outcome_code is null then
+      if new.kind = 'task' then return new; end if;
       perform weft.conversation_auto_enroll(
         'before_appointment', new.contact_id, new.scheduled_at, new.time_zone, new.id, null
       );
@@ -1089,8 +1150,13 @@ begin
       );
     end if;
   elsif tg_op = 'UPDATE' then
-    if new.scheduled_at is distinct from old.scheduled_at and not new.completed and new.outcome_code is null then
+    if new.kind <> 'task' and new.scheduled_at is distinct from old.scheduled_at and not new.completed and new.outcome_code is null then
       perform weft.conversation_recalculate_anchor(new.id, null, new.scheduled_at, new.time_zone);
+      if old.scheduled_at <= clock_timestamp() then
+        perform weft.conversation_auto_enroll(
+          'before_appointment', new.contact_id, new.scheduled_at, new.time_zone, new.id, null
+        );
+      end if;
     end if;
     if (not old.completed and new.completed) or (old.outcome_code is null and new.outcome_code is not null) then
       perform weft.conversation_stop_anchor(new.id, null, 'activity_completed');
@@ -1128,33 +1194,31 @@ begin
     perform weft.conversation_stop_anchor(null, old.id, 'appointment_cancelled');
     return old;
   end if;
-  -- Only live after_sales_change writes open an action_attempts row; S60 import_after_sales does not.
-  if not exists (
-    select from weft.action_attempts a
-     where a.company_id = tenant
-       and a.action_id in ('core.plugin.after_sales.created','core.plugin.after_sales.changed')
-  ) then
-    return new;
-  end if;
-
+  -- Live cases always start open. Only an UPDATE can schedule or
+  -- complete one. S60 inserts a snapshot directly in its historical state.
   select coalesce(s.time_zone, co.time_zone) into zone
     from weft.sites s
     join weft.companies co on co.id = s.company_id
    where s.company_id = tenant and s.id = new.site_id;
 
   if new.state = 'scheduled' and new.appointment is not null then
-    if tg_op = 'UPDATE' and old.state = 'scheduled' and old.appointment is distinct from new.appointment then
+    if old.state = 'scheduled' and old.appointment is distinct from new.appointment then
       perform weft.conversation_recalculate_anchor(null, new.id, new.appointment, zone);
+      if old.appointment <= clock_timestamp() then
+        perform weft.conversation_auto_enroll(
+          'before_appointment', new.contact_id, new.appointment, zone, null, new.id
+        );
+      end if;
     else
       perform weft.conversation_auto_enroll(
         'before_appointment', new.contact_id, new.appointment, zone, null, new.id
       );
     end if;
-  elsif tg_op = 'UPDATE' and old.state = 'scheduled' and new.state = 'assigned' then
+  elsif old.state = 'scheduled' and new.state = 'assigned' then
     perform weft.conversation_stop_anchor(null, new.id, 'appointment_unscheduled');
-  elsif new.state = 'cancelled' and (tg_op = 'INSERT' or old.state <> 'cancelled') then
+  elsif new.state = 'cancelled' and old.state <> 'cancelled' then
     perform weft.conversation_stop_anchor(null, new.id, 'appointment_cancelled');
-  elsif new.state in ('delivered','resolved') and (tg_op = 'INSERT' or old.state not in ('delivered','resolved')) then
+  elsif new.state in ('delivered','resolved') and old.state not in ('delivered','resolved') then
     perform weft.conversation_stop_anchor(null, new.id, 'activity_completed');
     insert into weft.activity_completion_events(company_id, contact_id, after_sales_id, source_kind)
     values (tenant, new.contact_id, new.id, 'after_sales');
@@ -1167,7 +1231,7 @@ end $$;
 revoke all on function weft.conversation_after_sales_trigger() from public;
 
 create trigger conversation_after_sales_change
-  after insert or update of state, appointment on weft.after_sales
+  after update of state, appointment on weft.after_sales
   for each row execute function weft.conversation_after_sales_trigger();
 create trigger conversation_after_sales_delete
   before delete on weft.after_sales
@@ -1208,7 +1272,6 @@ declare
   anchor_ts timestamptz;
   anchor_zone text;
   anchor_done boolean;
-  recalc_due timestamptz;
   next_due timestamptz;
   sent_count integer := 0;
   stopped_reply_count integer := 0;
@@ -1301,7 +1364,7 @@ begin
                  next_due_at = null, revision = gen_random_uuid(), updated_at = run_at
            where company_id = tenant and id = enr.id;
           perform weft.conversation_sequence_audit(
-            'core.conversations.sequence.stopped', enr.author_id, 'contact', coalesce(resolved_contact, enr.contact_id)
+            'core.conversations.sequence.stopped', enr.id
           );
           stopped_activity_count := stopped_activity_count + 1;
           continue;
@@ -1320,7 +1383,7 @@ begin
                  next_due_at = null, revision = gen_random_uuid(), updated_at = run_at
            where company_id = tenant and id = enr.id;
           perform weft.conversation_sequence_audit(
-            'core.conversations.sequence.stopped', enr.author_id, 'contact', coalesce(resolved_contact, enr.contact_id)
+            'core.conversations.sequence.stopped', enr.id
           );
           stopped_activity_count := stopped_activity_count + 1;
           continue;
@@ -1332,34 +1395,20 @@ begin
                next_due_at = null, revision = gen_random_uuid(), updated_at = run_at
          where company_id = tenant and id = enr.id;
         perform weft.conversation_sequence_audit(
-          'core.conversations.sequence.stopped', enr.author_id, 'contact', coalesce(resolved_contact, enr.contact_id)
+          'core.conversations.sequence.stopped', enr.id
         );
         stopped_activity_count := stopped_activity_count + 1;
         continue;
       end if;
 
+      if anchor_ts <= greatest(run_at,clock_timestamp()) then
+        perform weft.conversation_stop_anchor(enr.activity_id,enr.after_sales_id,'appointment_passed');
+        stopped_activity_count := stopped_activity_count + 1;
+        continue;
+      end if;
       if anchor_ts is distinct from enr.anchor_at then
-        step_obj := enr.step_snapshot->(enr.current_step - 1);
-        if step_obj is not null then
-          recalc_due := weft.conversation_sequence_due(
-            anchor_ts,
-            (step_obj->>'delayMinutes')::integer,
-            nullif(btrim(coalesce(step_obj->>'sendHourLocal', '')), ''),
-            nullif(btrim(coalesce(step_obj->>'sendHourUtc', '')), ''),
-            weft.conversation_team_zone(resolved_contact, anchor_zone),
-            'before'
-          );
-          update weft.conversation_sequence_enrollments
-             set anchor_at = anchor_ts, next_due_at = recalc_due,
-                 revision = gen_random_uuid(), updated_at = run_at
-           where company_id = tenant and id = enr.id;
-          perform weft.conversation_sequence_audit(
-            'core.conversations.sequence.recalculated', enr.author_id, 'contact', resolved_contact
-          );
-          if recalc_due > run_at then
-            continue;
-          end if;
-        end if;
+        perform weft.conversation_recalculate_anchor(enr.activity_id,enr.after_sales_id,anchor_ts,anchor_zone);
+        continue;
       end if;
     end if;
 
@@ -1392,7 +1441,7 @@ begin
             revision = gen_random_uuid(), updated_at = run_at
         where company_id = tenant and id = enr.id;
       perform weft.conversation_sequence_audit(
-        'core.conversations.sequence.stopped', enr.author_id, 'contact', coalesce(resolved_contact, enr.contact_id)
+        'core.conversations.sequence.stopped', enr.id
       );
       stopped_access_count := stopped_access_count + 1;
       continue;

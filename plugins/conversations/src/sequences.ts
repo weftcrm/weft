@@ -39,6 +39,9 @@ export const STOP_REASONS = Object.freeze([
   "activity_completed",
   "contact_not_visible",
   "contact_merged",
+  "appointment_passed",
+  "steps_expired",
+  "duplicate_enrollment",
 ] as const);
 export type EnrollmentStopReason = (typeof STOP_REASONS)[number];
 

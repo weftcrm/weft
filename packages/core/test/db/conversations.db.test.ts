@@ -25,6 +25,7 @@ import {
   createSite,
   enrollConversationSequence,
   ensureDefaultConversationChannels,
+  importAfterSales,
   importConversation,
   importConversationSequence,
   installOfficialPlugin,
@@ -1237,8 +1238,9 @@ describe("conversations on PostgreSQL (S83)", () => {
       });
       expect(states.map((e) => e.state)).toEqual(["stopped_access", "stopped_access"]);
       expect(await list()).toHaveLength(0);
-    } finally {
+    } catch (error) {
       await admin.query("rollback");
+      throw error;
     }
   });
 
@@ -1526,6 +1528,20 @@ describe("conversations on PostgreSQL (S83)", () => {
     expect((await list())[0]?.currentStep).toBe(2);
   });
 
+  // The activity API currently exposes edits only for tasks. Exercise
+  // the database trigger directly for meeting changes.
+  async function moveMeeting(id: string, at: string) {
+    await admin.query("begin");
+    try {
+      await admin.query("select set_config('weft.company_id',$1,true)", [COMPANY]);
+      await admin.query("update weft.activities set scheduled_at=$1 where id=$2", [at, id]);
+      await admin.query("commit");
+    } catch (error) {
+      await admin.query("rollback");
+      throw error;
+    }
+  }
+
   it("auto-enrolls before_appointment and after_activity with team time-zone DST, recalculates on reschedule, and audits without text (S97w)", async () => {
     const jobs = database.pool(JOBS_ROLE);
     await ensureDefaultConversationChannels(business, COMPANY, owner);
@@ -1557,76 +1573,81 @@ describe("conversations on PostgreSQL (S83)", () => {
     });
 
     try {
-      // Schedule a task on 2026-03-30 10:00 Europe/Rome (CEST, +02:00 => 08:00Z).
-      // Step 1: -1440m => 2026-03-29 10:00 CEST; latest 16:00 <= that is 2026-03-28 16:00 CET = 15:00Z.
+      // Schedule a meeting on 2054-03-30 10:00 Europe/Rome (CEST, +02:00 => 08:00Z).
+      // Step 1: -1440m => 2054-03-29 10:00 CEST; latest 16:00 <= that is 2054-03-28 16:00 CET = 15:00Z.
       await addContactActivity(business, COMPANY, giulia, contactId, {
-        kind: "task",
+        kind: "meeting",
         title: "Consultation",
-        localTime: "2026-03-30T10:00",
-        assignee: giulia.id,
+        localTime: "2054-03-30T10:00",
+        assignee: null,
       });
       const activities = await readContactActivities(business, COMPANY, giulia, contactId);
-      const task = activities?.rows[0];
-      expect(task).toBeDefined();
+      const meeting = activities?.rows[0];
+      expect(meeting).toBeDefined();
 
       const enrs1 = await listConversationEnrollments(business, COMPANY, giulia, { contactId });
       const beforeEnr = enrs1.find((e) => e.sequenceId === beforeSeq.id);
       expect(beforeEnr).toBeDefined();
       expect(beforeEnr?.triggerKind).toBe("before_appointment");
-      expect(beforeEnr?.activityId).toBe(task!.id);
+      expect(beforeEnr?.activityId).toBe(meeting!.id);
       expect(beforeEnr?.state).toBe("active");
-      expect(beforeEnr?.nextDueAt).toBe("2026-03-28T15:00:00.000Z");
+      expect(beforeEnr?.nextDueAt).toBe("2054-03-28T15:00:00.000Z");
 
-      // Send step 1; step 2 becomes due 2h before appointment (2026-03-30T06:00Z).
-      const send1 = await runConversationSequences(jobs, COMPANY, "2026-03-28T15:05:00.000Z");
-      expect(send1.sent).toBe(1);
+      // Send step 1; step 2 becomes due 2h before appointment (2054-03-30T06:00Z).
+      await runConversationSequences(jobs, COMPANY, "2054-03-28T15:05:00.000Z");
       const afterStep1 = (
         await listConversationEnrollments(business, COMPANY, giulia, { contactId })
       ).find((e) => e.id === beforeEnr!.id);
       expect(afterStep1?.currentStep).toBe(2);
-      expect(afterStep1?.nextDueAt).toBe("2026-03-30T06:00:00.000Z");
+      const delivered = await readConversationThread(
+        business,
+        COMPANY,
+        giulia,
+        afterStep1!.threadId!,
+      );
+      expect(delivered?.messages.map((m) => m.body)).toEqual(["Secret reminder 24h before."]);
+      expect(afterStep1?.nextDueAt).toBe("2054-03-30T06:00:00.000Z");
 
-      // Reschedule task to 2026-03-31 10:00 CEST => step 2 recalculates to 2026-03-31T06:00Z.
-      await changeContactTask(business, COMPANY, giulia, contactId, {
-        operation: "edit",
-        task: task!.id,
-        revision: task!.revision!,
-        title: "Consultation moved",
-        localTime: "2026-03-31T10:00",
-      });
+      // Reschedule meeting to 2054-03-31 10:00 CEST => step 2 recalculates to 2054-03-31T06:00Z.
+      await moveMeeting(meeting!.id, "2054-03-31T08:00:00Z");
       const afterMove = (
         await listConversationEnrollments(business, COMPANY, giulia, { contactId })
       ).find((e) => e.id === beforeEnr!.id);
       expect(afterMove?.currentStep).toBe(2);
-      expect(afterMove?.nextDueAt).toBe("2026-03-31T06:00:00.000Z");
-      expect(afterMove?.anchorAt).toBe("2026-03-31T08:00:00.000Z");
+      expect(afterMove?.nextDueAt).toBe("2054-03-31T06:00:00.000Z");
+      expect(afterMove?.anchorAt).toBe("2054-03-31T08:00:00.000Z");
 
       // Running at the old due time does NOT send step 2 early.
-      const earlyRun = await runConversationSequences(jobs, COMPANY, "2026-03-30T06:05:00.000Z");
+      const earlyRun = await runConversationSequences(jobs, COMPANY, "2054-03-30T06:05:00.000Z");
       expect(earlyRun.sent).toBe(0);
 
-      // Complete the task -> stops before_appointment (activity_completed) and auto-enrolls after_activity.
-      const updatedActs = await readContactActivities(business, COMPANY, giulia, contactId);
-      const movedTask = updatedActs?.rows.find((a) => a.id === task?.id);
-      if (!movedTask?.revision) throw new Error("Expected rescheduled task");
+      await moveMeeting(meeting!.id, "2020-01-01T10:00:00Z");
+      await addContactActivity(business, COMPANY, giulia, contactId, {
+        kind: "task",
+        title: "Internal follow-up",
+        localTime: "2054-04-02T10:00",
+        assignee: giulia.id,
+      });
+      const task = (await readContactActivities(business, COMPANY, giulia, contactId))!.rows.find(
+        (a) => a.kind === "task",
+      )!;
       await changeContactTask(business, COMPANY, giulia, contactId, {
         operation: "complete",
-        task: movedTask.id,
-        revision: movedTask.revision,
+        task: task.id,
+        revision: task.revision!,
       });
-
       const afterComplete = await listConversationEnrollments(business, COMPANY, giulia, {
         contactId,
       });
       expect(afterComplete.find((e) => e.id === beforeEnr!.id)).toMatchObject({
         state: "stopped_activity",
-        stopReason: "activity_completed",
+        stopReason: "appointment_passed",
         nextDueAt: null,
       });
       const afterEnr = afterComplete.find((e) => e.sequenceId === afterSeq.id);
       expect(afterEnr).toBeDefined();
       expect(afterEnr?.triggerKind).toBe("after_activity");
-      expect(afterEnr?.activityId).toBe(task!.id);
+      expect(afterEnr?.activityId).toBe(task.id);
       expect(afterEnr?.state).toBe("active");
 
       // Deliver the after_activity step at its scheduled local send time.
@@ -1656,24 +1677,32 @@ describe("conversations on PostgreSQL (S83)", () => {
       expect(dstChecks.rows[0]?.after_due.toISOString()).toBe("2026-10-25T08:00:00.000Z");
 
       // Verify audit facts for enrolled, recalculated, and stopped with ZERO message text.
-      const audit = await admin.query<{ action_id: string; body: unknown }>(
-        `select f.action_id, c.body
-           from weft.audit_facts f
-           left join weft.audit_content c on c.fact_id = f.id
-          where f.company_id = $1
-            and f.action_id in (
-              'core.conversations.sequence.enrolled',
-              'core.conversations.sequence.recalculated',
-              'core.conversations.sequence.stopped'
-            )
-            and (f.target_id = $2 or f.target_id = $3)`,
-        [COMPANY, contactId, giulia.id],
+      const audit = await admin.query(
+        `select f.action_id, f.actor_kind, f.actor_name, f.target_kind, f.target_id, c.body
+           from weft.audit_facts f join weft.audit_content c on c.fact_id = f.id
+          where f.company_id = $1 and c.body->>'enrollment_id'=$2`,
+        [COMPANY, beforeEnr!.id],
       );
-      const actions = new Set(audit.rows.map((r) => r.action_id));
-      expect(actions.has("core.conversations.sequence.enrolled")).toBe(true);
-      expect(actions.has("core.conversations.sequence.recalculated")).toBe(true);
-      expect(actions.has("core.conversations.sequence.stopped")).toBe(true);
-      expect(audit.rows.every((r) => r.body === null)).toBe(true);
+      for (const action of ["enrolled", "recalculated", "stopped"]) {
+        expect(audit.rows).toContainEqual(
+          expect.objectContaining({
+            action_id: "core.conversations.sequence." + action,
+            actor_kind: "system",
+            actor_name: "sequence_lifecycle",
+            target_kind: "contact",
+            target_id: contactId,
+            body: expect.objectContaining({
+              acting_for_user: giulia.id,
+              enrollment_id: beforeEnr!.id,
+              sequence_id: beforeSeq.id,
+              activity_id: meeting!.id,
+              anchor_at: expect.any(String),
+              stop_reason: action === "stopped" ? "appointment_passed" : null,
+            }),
+          }),
+        );
+      }
+      expect(JSON.stringify(audit.rows)).not.toContain("Secret");
     } finally {
       await saveConversationSequence(business, COMPANY, owner, {
         slug: "s97w_before_appt",
@@ -1696,7 +1725,7 @@ describe("conversations on PostgreSQL (S83)", () => {
     }
   });
 
-  it("stops on task deletion, after-sales cancellation, and contact visibility loss, and supports after-sales rescheduling (S97w)", async () => {
+  it("ignores internal tasks, stops on after-sales cancellation, and contact visibility loss, and supports after-sales rescheduling (S97w)", async () => {
     const jobs = database.pool(JOBS_ROLE);
     await ensureDefaultConversationChannels(business, COMPANY, owner);
     await installOfficialPlugin(business, COMPANY, owner, AFTER_SALES);
@@ -1717,31 +1746,23 @@ describe("conversations on PostgreSQL (S83)", () => {
     });
 
     try {
-      // 1. Task deletion stops with activity_cancelled.
       await addContactActivity(business, COMPANY, giulia, contactId, {
         kind: "task",
-        title: "To be cancelled",
-        localTime: "2026-12-28T15:00",
+        title: "Internal",
+        localTime: "2054-12-28T15:00",
         assignee: giulia.id,
       });
-      const task = (await readContactActivities(business, COMPANY, giulia, contactId))!.rows[0]!;
-      const beforeDel = (
-        await listConversationEnrollments(business, COMPANY, giulia, { contactId })
-      ).find((e) => e.sequenceId === seq.id && e.activityId === task.id);
-      expect(beforeDel?.state).toBe("active");
-
-      await changeContactTask(business, COMPANY, giulia, contactId, {
-        operation: "delete",
-        task: task.id,
-        revision: task.revision!,
+      await addContactActivity(business, COMPANY, giulia, contactId, {
+        kind: "call",
+        title: "Past call",
+        localTime: "2020-12-28T15:00",
+        assignee: null,
       });
       expect(
-        (await listConversationEnrollments(business, COMPANY, giulia, { contactId })).find(
-          (e) => e.id === beforeDel!.id,
-        ),
-      ).toMatchObject({ state: "stopped_activity", stopReason: "activity_cancelled" });
+        await listConversationEnrollments(business, COMPANY, giulia, { contactId }),
+      ).toHaveLength(0);
 
-      // 2. After-sales appointment: schedule -> reschedule -> cancel.
+      // After-sales appointment: schedule -> reschedule -> cancel.
       const ticketId = await changeAfterSales(business, COMPANY, giulia, {
         op: "create",
         kind: "ticket",
@@ -1759,25 +1780,33 @@ describe("conversations on PostgreSQL (S83)", () => {
         op: "schedule",
         id: ticketId!,
         version: 2,
-        local: "2026-12-29T10:00",
+        local: "2054-12-29T10:00",
       });
       const asEnr = (
         await listConversationEnrollments(business, COMPANY, giulia, { contactId })
       ).find((e) => e.afterSalesId === ticketId);
       expect(asEnr?.state).toBe("active");
-      expect(asEnr?.nextDueAt).toBe("2026-12-29T08:00:00.000Z");
+      expect(asEnr?.nextDueAt).toBe("2054-12-29T08:00:00.000Z");
 
       await changeAfterSales(business, COMPANY, giulia, {
         op: "schedule",
         id: ticketId!,
         version: 3,
-        local: "2026-12-30T11:00",
+        local: "2054-12-30T11:00",
       });
       const asMoved = (
         await listConversationEnrollments(business, COMPANY, giulia, { contactId })
       ).find((e) => e.id === asEnr!.id);
-      expect(asMoved?.nextDueAt).toBe("2026-12-30T09:00:00.000Z");
+      expect(asMoved?.nextDueAt).toBe("2054-12-30T09:00:00.000Z");
 
+      await addContactActivity(business, COMPANY, giulia, contactId, {
+        kind: "call",
+        title: "Next appointment",
+        localTime: "2054-12-31T10:00",
+        assignee: null,
+      });
+      const upcoming = await listConversationEnrollments(business, COMPANY, giulia, { contactId });
+      expect(upcoming.filter((e) => e.state === "active")).toHaveLength(2);
       await changeAfterSales(business, COMPANY, giulia, {
         op: "cancel",
         id: ticketId!,
@@ -1791,7 +1820,15 @@ describe("conversations on PostgreSQL (S83)", () => {
         ),
       ).toMatchObject({ state: "stopped_activity", stopReason: "appointment_cancelled" });
 
-      // 3. Contact visibility loss stops with contact_not_visible.
+      const next = upcoming.find((e) => e.activityId !== null)!;
+      expect((await runConversationSequences(jobs, COMPANY, next.nextDueAt!)).sent).toBe(1);
+      expect(
+        (await listConversationEnrollments(business, COMPANY, giulia, { contactId })).find(
+          (e) => e.id === next.id,
+        )?.state,
+      ).toBe("completed");
+
+      // Contact visibility loss stops with contact_not_visible.
       const lostContact = await createContact(business, COMPANY, giulia, {
         name: "Moved Contact",
         siteId: milanoSiteId,
@@ -1801,7 +1838,7 @@ describe("conversations on PostgreSQL (S83)", () => {
       await addContactActivity(business, COMPANY, giulia, lostContact, {
         kind: "meeting",
         title: "Showroom visit",
-        localTime: "2026-12-22T10:00",
+        localTime: "2054-12-22T10:00",
         assignee: null,
       });
       await admin.query("update weft.contacts set site_id = $1 where company_id = $2 and id = $3", [
@@ -1809,7 +1846,7 @@ describe("conversations on PostgreSQL (S83)", () => {
         COMPANY,
         lostContact,
       ]);
-      const runLost = await runConversationSequences(jobs, COMPANY, "2026-12-22T09:00:00.000Z");
+      const runLost = await runConversationSequences(jobs, COMPANY, "2054-12-22T08:05:00.000Z");
       expect(runLost.sent).toBe(0);
       const ownerView = await listConversationEnrollments(business, COMPANY, owner, {
         contactId: lostContact,
@@ -1830,6 +1867,211 @@ describe("conversations on PostgreSQL (S83)", () => {
       });
     }
   });
+
+  it("keeps independent appointment reminders, skips expired steps and stops a late worker", async () => {
+    const jobs = database.pool(JOBS_ROLE);
+    const contactId = await createContact(business, COMPANY, giulia, {
+      name: "Calendar",
+      siteId: milanoSiteId,
+      source: "walk_in",
+      kind: "person",
+    });
+    const definition = {
+      slug: "calendar_slots",
+      name: "Calendar slots",
+      triggerKind: "before_appointment" as const,
+      channelKind: "simulated" as const,
+      lineKey: "sales",
+      steps: [
+        { delayMinutes: -1440, body: "Day before" },
+        { delayMinutes: -60, body: "Hour before" },
+      ],
+    };
+    await saveConversationSequence(business, COMPANY, owner, definition);
+    try {
+      const near = new Date(Date.now() + 6 * 3600000);
+      const local = (
+        await admin.query(
+          "select to_char($1::timestamptz at time zone 'Europe/Rome','YYYY-MM-DD\"T\"HH24:MI') as t",
+          [near],
+        )
+      ).rows[0].t;
+      for (const localTime of [local, "2055-02-02T10:00", "2055-02-03T10:00"]) {
+        await addContactActivity(business, COMPANY, giulia, contactId, {
+          kind: "meeting",
+          title: "Visit",
+          localTime,
+          assignee: null,
+        });
+      }
+      const list = async () =>
+        (await listConversationEnrollments(business, COMPANY, giulia, { contactId })).sort((a, b) =>
+          a.anchorAt!.localeCompare(b.anchorAt!),
+        );
+      const rows = await list();
+      expect(rows).toHaveLength(3);
+      expect(rows[0]).toMatchObject({ state: "active", currentStep: 2 });
+      await moveMeeting(rows[1]!.activityId!, near.toISOString());
+      expect((await list()).find((e) => e.id === rows[1]!.id)?.currentStep).toBe(2);
+      const skipped = await admin.query(
+        "select body from weft.audit_content where body->>'enrollment_id'=any($1::text[]) and body->>'skipped_step'='1'",
+        [[rows[0]!.id, rows[1]!.id]],
+      );
+      expect(skipped.rows).toHaveLength(2);
+      await moveMeeting(rows[1]!.activityId!, "2020-01-01T00:00:00Z");
+      await addContactActivity(business, COMPANY, giulia, contactId, {
+        kind: "meeting",
+        title: "Short notice",
+        localTime: "2055-02-04T10:00",
+        assignee: null,
+      });
+      const shortNotice = (await list()).at(-1)!;
+      await moveMeeting(shortNotice.activityId!, new Date(Date.now() + 1800000).toISOString());
+      expect((await list()).find((e) => e.id === shortNotice.id)).toMatchObject({
+        state: "stopped_activity",
+        stopReason: "steps_expired",
+        nextDueAt: null,
+      });
+      expect((await runConversationSequences(jobs, COMPANY, rows[0]!.anchorAt!)).sent).toBe(0);
+      expect((await list()).filter((e) => e.stopReason === "appointment_passed")).toHaveLength(2);
+      expect((await runConversationSequences(jobs, COMPANY, rows[2]!.nextDueAt!)).sent).toBe(1);
+      expect((await runConversationSequences(jobs, COMPANY, "2055-02-03T10:00:00Z")).sent).toBe(0);
+    } finally {
+      await saveConversationSequence(business, COMPANY, owner, { ...definition, active: false });
+    }
+  });
+
+  it("keeps imported scheduled and resolved cases inert after a live change", async () => {
+    await installOfficialPlugin(business, COMPANY, owner, AFTER_SALES);
+    const contact = await createContact(business, COMPANY, giulia, {
+      name: "History",
+      siteId: milanoSiteId,
+      source: "walk_in",
+      kind: "person",
+    });
+    const definitions = (["before_appointment", "after_activity"] as const).map((triggerKind) => ({
+      slug: "history_" + triggerKind,
+      name: "History",
+      triggerKind,
+      channelKind: "simulated" as const,
+      lineKey: "sales",
+      steps: [
+        { delayMinutes: triggerKind === "after_activity" ? 0 : -60, body: "No historical send" },
+      ],
+    }));
+    for (const def of definitions) await saveConversationSequence(business, COMPANY, owner, def);
+    try {
+      const id = await changeAfterSales(business, COMPANY, giulia, {
+        op: "create",
+        kind: "ticket",
+        contact,
+        detail: "Live",
+      });
+      await changeAfterSales(business, COMPANY, giulia, {
+        op: "assign",
+        id: id!,
+        version: 1,
+        assignee: giulia.id,
+      });
+      const session = await openImportSession(business, COMPANY, owner, {
+        source: "archive",
+        adapterKind: "after_sales",
+        batchKey: "historical_cases",
+      });
+      try {
+        for (const state of ["scheduled", "resolved"] as const) {
+          expect(
+            await importAfterSales(business, COMPANY, owner, session, {
+              kind: "ticket",
+              detail: "Imported",
+              contact,
+              site: milanoSiteId,
+              sourceTable: "cases",
+              sourceKey: state,
+              history: [
+                {
+                  state,
+                  author: giulia.id,
+                  at: "2020-01-01T00:00:00Z",
+                  assignee: giulia.id,
+                  ...(state === "scheduled" ? { appointment: "2055-01-01T12:00:00Z" } : {}),
+                },
+              ],
+            }),
+          ).toMatchObject({ outcome: "applied" });
+        }
+      } finally {
+        await closeImportSession(business, COMPANY, owner, session, "completed");
+      }
+      expect(
+        (
+          await admin.query("select from weft.activity_completion_events where contact_id=$1", [
+            contact,
+          ])
+        ).rows,
+      ).toHaveLength(0);
+      expect(
+        await listConversationEnrollments(business, COMPANY, owner, { contactId: contact }),
+      ).toHaveLength(0);
+      expect(
+        (await runConversationSequences(database.pool(JOBS_ROLE), COMPANY, "2055-01-01T11:30:00Z"))
+          .sent,
+      ).toBe(0);
+    } finally {
+      for (const def of definitions)
+        await saveConversationSequence(business, COMPANY, owner, { ...def, active: false });
+    }
+  });
+
+  it.each([true, false])(
+    "preserves delivered steps when the advanced contact survives the merge: %s",
+    async (survives) => {
+      const jobs = database.pool(JOBS_ROLE);
+      const contact = (name: string) =>
+        createContact(business, COMPANY, giulia, {
+          name,
+          siteId: milanoSiteId,
+          source: "walk_in",
+          kind: "person",
+        });
+      const first = await contact("Advanced");
+      const second = await contact("Later");
+      const seq = await saveConversationSequence(business, COMPANY, owner, {
+        slug: "progress_" + survives,
+        name: "Progress",
+        triggerKind: "manual",
+        channelKind: "simulated",
+        lineKey: "sales",
+        steps: [
+          { delayMinutes: 0, body: "Progress one" },
+          { delayMinutes: 60, body: "Progress two" },
+        ],
+      });
+      const enroll = (contactId: string) =>
+        enrollConversationSequence(business, COMPANY, giulia, {
+          sequenceId: seq.id,
+          contactId,
+          intentId: randomUUID(),
+          startAt: "2026-12-21T09:00:00Z",
+        });
+      await enroll(first);
+      await runConversationSequences(jobs, COMPANY, "2026-12-21T09:01:00Z");
+      await enroll(second);
+      const survivor = survives ? first : second;
+      await mergeContacts(business, COMPANY, owner, survivor, survives ? second : first);
+      await runConversationSequences(jobs, COMPANY, "2026-12-21T10:02:00Z");
+      await runConversationSequences(jobs, COMPANY, "2026-12-21T11:03:00Z");
+      const threads = await listConversationThreads(business, COMPANY, giulia, {
+        contactId: survivor,
+      });
+      const messages = (
+        await Promise.all(
+          threads.rows.map((t) => readConversationThread(business, COMPANY, giulia, t.id)),
+        )
+      ).flatMap((t) => t!.messages.map((m) => m.body));
+      expect(messages.sort()).toEqual(["Progress one", "Progress two"]);
+    },
+  );
 
   it("prevents duplicate sends after contact merge (R1), under concurrent workers, and keeps imported temporal sequences inert (S97w)", async () => {
     const jobs = database.pool(JOBS_ROLE);
