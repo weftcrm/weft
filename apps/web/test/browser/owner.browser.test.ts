@@ -5431,47 +5431,87 @@ test("runs simulated email and two messaging lines with text-free alerts in Conv
     await expectAt(page, /notice=template_saved/);
     await expect(page.getByTestId("conversations-templates-list")).toContainText("Conferma rapida");
 
-    // S94: Create a sequence on a missing channel (whatsapp_web:sales), enroll contact,
-    // verify missing channel blocks sending, and verify pause & resume from next step.
+    // Commit the first POST, drop its response, then replay the identical request.
     const contactId = contact.slice("/contacts/".length);
     const seqForm = page.getByTestId("conversations-sequence-form");
     await seqForm.getByLabel("Identificativo sequenza").fill("promemoria_browser");
     await seqForm.getByLabel("Nome sequenza").fill("Promemoria visita");
-    await seqForm.getByLabel("Canale e linea").selectOption("whatsapp_web:sales");
-    await seqForm.getByLabel("Messaggio passo 1").fill("Promemoria automatico passo 1.");
-    await seqForm.getByLabel("Attesa passo 1 (minuti)").fill("0");
-    await seqForm
-      .getByLabel("Messaggio passo 2 (facoltativo)")
-      .fill("Promemoria automatico passo 2.");
-    await seqForm.getByRole("button", { name: "Salva sequenza" }).click();
+    await seqForm.getByLabel("Canale e linea").selectOption("simulated:sales");
+    await seqForm.locator('[name="step1Body"]').fill("Promemoria automatico passo 1.");
+    await seqForm.locator('[name="step2Body"]').fill("Promemoria automatico passo 2.");
+    await seqForm.locator('[name="step2Delay"]').fill("0");
+    await seqForm.getByRole("button", { name: "Salva sequenza" }).press("Enter");
     await expectAt(page, /notice=sequence_saved/);
-    await expect(page.getByTestId("conversations-sequences-list")).toContainText(
-      "Promemoria visita",
-    );
-
     const enrollForm = page.getByTestId("conversations-enroll-form");
     await enrollForm.getByLabel("ID contatto").fill(contactId);
-    await enrollForm.getByRole("button", { name: "Iscrivi contatto" }).click();
+    let replayed = false;
+    await page.route("**/plugins/com.weft.conversations**", async (route) => {
+      if (route.request().method() !== "POST" || replayed) return route.continue();
+      const committed = await route.fetch({ maxRedirects: 0 });
+      expect(committed.status()).toBeLessThan(400);
+      await context.setOffline(true);
+      await committed.dispose();
+      await context.setOffline(false);
+      replayed = true;
+      await route.continue();
+    });
+    await enrollForm.getByRole("button", { name: "Iscrivi contatto" }).tap();
     await expectAt(page, /notice=sequence_enrolled/);
+    expect(replayed).toBe(true);
     const enrollmentsList = page.getByTestId("conversations-enrollments-list");
-    await expect(enrollmentsList).toContainText("Promemoria visita");
-    await expect(enrollmentsList).toContainText("Attiva");
+    await expect(enrollmentsList.locator("li")).toHaveCount(1);
+    const run = page.getByTestId("conversations-run-sequences").getByRole("button");
+    await run.tap();
+    await expectAt(page, /notice=sequence_sent/);
+    await expect(enrollmentsList).toContainText("Passo 2 di 2");
+    await enrollmentsList.getByRole("button", { name: "Metti in pausa" }).press("Enter");
+    await expectAt(page, /notice=sequence_paused/);
+    await run.tap();
+    await expectAt(page, /notice=sequence_idle/);
+    await page.goto("/settings");
+    const language = page.getByRole("region", { name: "Lingua", exact: true });
+    await language.getByLabel("Lingua dell'interfaccia").selectOption("en");
+    await language.getByRole("button", { name: "Salva", exact: true }).click();
+    await expect(page.locator("html")).toHaveAttribute("lang", "en");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(path);
+    await expect(enrollmentsList).toContainText("Step 2 of 2");
+    await enrollmentsList.getByRole("button", { name: "Resume" }).tap();
+    await expectAt(page, /notice=sequence_resumed/);
+    await run.press("Enter");
+    await expectAt(page, /notice=sequence_sent/);
+    await expect(enrollmentsList).toContainText("Completed");
+    await page
+      .getByTestId("conversations-thread-list")
+      .getByRole("link")
+      .filter({ hasText: "Elena Verdi" })
+      .filter({ hasText: "Sales line" })
+      .tap();
+    const messages = page.getByTestId("conversations-messages").locator("li");
+    await expect(messages).toHaveCount(2);
+    await expect(messages.nth(0)).toContainText("Promemoria automatico passo 1.");
+    await expect(messages.nth(1)).toContainText("Promemoria automatico passo 2.");
+    await page.goto("/settings");
+    const english = page.getByRole("region", { name: "Language", exact: true });
+    await english.getByLabel("Interface language").selectOption("it");
+    await english.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.locator("html")).toHaveAttribute("lang", "it");
+    await page.goto(path);
 
     // Running due steps with missing channel sends nothing and reports channel unavailable.
-    await page.getByTestId("conversations-run-sequences").getByRole("button").click();
+    await seqForm.getByLabel("Identificativo sequenza").fill("absent_browser");
+    await seqForm.getByLabel("Nome sequenza").fill("Linea assente");
+    await seqForm.getByLabel("Canale e linea").selectOption("whatsapp_web:sales");
+    await seqForm.locator('[name="step1Body"]').fill("Nessuna consegna");
+    await seqForm.getByRole("button", { name: "Salva sequenza" }).tap();
+    await expectAt(page, /notice=sequence_saved/);
+    await enrollForm.locator("select").selectOption({ label: "Linea assente" });
+    await enrollForm.getByLabel("ID contatto").fill(contactId);
+    await enrollForm.getByRole("button", { name: "Iscrivi contatto" }).tap();
+    await expectAt(page, /notice=sequence_enrolled/);
+    await run.tap();
     await expectAt(page, /notice=channel_missing/);
-    await expect(page.getByTestId("conversations-notice")).toContainText(
-      "Canale non disponibile — nessun invio.",
-    );
     await expect(page.getByTestId("enrollment-channel-missing")).toBeVisible();
-
-    // Pause and resume the enrollment via keyboard/click.
-    await enrollmentsList.getByRole("button", { name: "Metti in pausa" }).click();
-    await expectAt(page, /notice=sequence_paused/);
-    await expect(enrollmentsList).toContainText("In pausa");
-    await enrollmentsList.getByRole("button", { name: "Riprendi" }).click();
-    await expectAt(page, /notice=sequence_resumed/);
-    await expect(enrollmentsList).toContainText("Attiva");
 
     // Phone width check in Italian.
     await page.setViewportSize({ width: 390, height: 844 });

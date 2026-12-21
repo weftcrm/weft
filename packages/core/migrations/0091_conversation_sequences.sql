@@ -3,11 +3,40 @@
 -- concurrent stop-on-reply protection, and S60 historical import (S94).
 
 alter table weft.conversation_threads
-  add column unanswered_alerted_at timestamptz;
+  add column unanswered_alerted_at timestamptz,
+  add column waiting_since timestamptz;
+
+-- Capture the transition even when an existing thread is reopened. Older waits
+-- use their last message as the initial anchor until the next reply.
+create function weft.conversation_wait_transition() returns trigger
+language plpgsql set search_path='' as $$
+begin
+  if new.awaiting_reply and (tg_op='INSERT' or not old.awaiting_reply) then
+    new.waiting_since := new.last_message_at;
+    new.unanswered_alerted_at := null;
+  elsif not new.awaiting_reply then
+    new.waiting_since := null;
+  elsif new.waiting_since is null then
+    new.waiting_since := old.last_message_at;
+  end if;
+  return new;
+end $$;
+revoke all on function weft.conversation_wait_transition() from public;
+create trigger conversation_wait_transition before insert or update of awaiting_reply
+on weft.conversation_threads for each row execute function weft.conversation_wait_transition();
+
+create function weft.conversation_owner(viewer uuid) returns boolean language sql stable set search_path='' as $$
+  select exists(select from weft.user_roles u join weft.roles r
+    on r.company_id=u.company_id and r.id=u.role_id
+    where u.company_id=weft.require_company() and u.user_id=viewer and r.ready_key='owner')
+$$;
+revoke all on function weft.conversation_owner(uuid) from public;
 
 create table weft.conversation_sequences (
   company_id uuid not null references weft.companies(id),
   id uuid not null default gen_random_uuid(),
+  historical boolean not null default false,
+  import_source text,
   slug text not null check (slug ~ '^[a-z][a-z0-9_-]{1,63}$'),
   name text not null check (length(btrim(name)) between 1 and 120),
   trigger_kind text not null default 'manual'
@@ -36,6 +65,16 @@ create table weft.conversation_sequence_enrollments (
   contact_id uuid not null,
   thread_id uuid,
   activity_id uuid,
+  historical_activity_id uuid,
+  import_session_id uuid,
+  source_state text,
+  intent_id uuid,
+  requested_thread_id uuid,
+  requested_start timestamptz,
+  step_snapshot jsonb not null,
+  name_snapshot text not null,
+  unique (company_id,author_id,intent_id),
+  foreign key (company_id,import_session_id) references weft.import_sessions(company_id,id),
   author_id uuid not null references weft_auth.users(id),
   channel_kind text not null
     check (channel_kind in ('email','whatsapp_business','whatsapp_web','simulated')),
@@ -55,7 +94,7 @@ create table weft.conversation_sequence_enrollments (
   foreign key (company_id, sequence_id) references weft.conversation_sequences(company_id, id),
   foreign key (company_id, contact_id) references weft.contacts(company_id, id),
   foreign key (company_id, thread_id) references weft.conversation_threads(company_id, id),
-  foreign key (company_id, activity_id) references weft.activities(company_id, id) on delete set null
+  foreign key (company_id, activity_id) references weft.activities(company_id, id) on delete set null (activity_id)
 );
 
 create unique index conversation_seq_enr_activity_idx
@@ -138,14 +177,14 @@ create function weft.conversation_sequence_author_allowed(
     where c.company_id = weft.require_company()
       and c.id = p_contact
       and c.merged_into is null
-      and u.deactivated_at is null
+      and u.deactivated_at is null and c.assignee=p_author
       and 'notes' = any(weft.visible_fields(p_author, 'contact', c.id, array[c.site_id], c.assignee))
       and weft.grant_covers(p_author, 'contact', 'update', array['notes'], c.id, array[c.site_id], c.assignee)
   )
 $$;
 revoke all on function weft.conversation_sequence_author_allowed(uuid, uuid) from public;
 
--- Toggle a channel line active/inactive (owner or site manager).
+-- Toggle a channel line active/inactive (owner).
 create function weft.conversation_channel_set_active(
   p_call uuid,
   p_kind text,
@@ -162,7 +201,7 @@ begin
   if not weft.conversations_enabled() then
     raise exception 'conversations plugin disabled' using errcode = '42501';
   end if;
-  if not weft.conversation_manager(viewer) then
+  if not weft.conversation_owner(viewer) then
     raise exception 'denied' using errcode = '42501';
   end if;
   if p_kind not in ('email','whatsapp_business','whatsapp_web','simulated')
@@ -178,7 +217,55 @@ end $$;
 revoke all on function weft.conversation_channel_set_active(uuid, text, text, boolean) from public;
 grant execute on function weft.conversation_channel_set_active(uuid, text, text, boolean) to weft_business;
 
--- Create or update a sequence definition (owner or site manager).
+create function weft.conversation_validate_steps(p_steps jsonb) returns void
+language plpgsql immutable set search_path='' as $$
+declare
+  step_count integer;
+  idx integer;
+  step_obj jsonb;
+  delay_val integer;
+  body_val text;
+  hour_val text;
+begin
+  step_count := jsonb_array_length(p_steps);
+  if step_count < 1 or step_count > 20 then
+    raise exception 'invalid sequence steps' using errcode = '22023';
+  end if;
+  for idx in 0 .. step_count - 1 loop
+    step_obj := p_steps->idx;
+    if jsonb_typeof(step_obj) is distinct from 'object' then
+      raise exception 'invalid sequence step' using errcode = '22023';
+    end if;
+    delay_val := (step_obj->>'delayMinutes')::integer;
+    body_val := step_obj->>'body';
+    hour_val := nullif(btrim(coalesce(step_obj->>'sendHourUtc', '')), '');
+    if jsonb_typeof(step_obj->'stepOrder') is distinct from 'number'
+      or jsonb_typeof(step_obj->'delayMinutes') is distinct from 'number'
+      or jsonb_typeof(step_obj->'body') is distinct from 'string'
+      or jsonb_typeof(step_obj->'sendHourUtc') not in ('string','null')
+      or (step_obj->>'stepOrder')::integer is distinct from idx + 1
+      or delay_val is null or delay_val < 0 or delay_val > 525600
+      or body_val is null or length(btrim(body_val)) not between 1 and 4000
+      or (hour_val is not null and hour_val !~ '^([01][0-9]|2[0-3]):[0-5][0-9]Z$') then
+      raise exception 'invalid sequence step' using errcode = '22023';
+    end if;
+  end loop;
+
+end $$;
+revoke all on function weft.conversation_validate_steps(jsonb) from public;
+
+create function weft.conversation_matches_thread(person uuid, contact uuid, thread uuid, kind text, line text)
+returns boolean language sql stable set search_path='' as $$
+  select thread is null or exists (
+    select from weft.conversation_threads t join weft.conversation_channels ch
+      on ch.company_id=t.company_id and ch.id=t.channel_id
+    where t.company_id=weft.require_company() and t.id=thread and t.state='open'
+      and ch.kind=$4 and ch.line_key=line and weft.conversation_contact(t.contact_id)=contact
+      and weft.conversation_thread_visible(person,t))
+$$;
+revoke all on function weft.conversation_matches_thread(uuid,uuid,uuid,text,text) from public;
+
+-- Create or update a sequence definition (owner).
 create function weft.conversation_sequence_save(
   p_call uuid,
   p_slug text,
@@ -194,49 +281,26 @@ declare
   viewer uuid := weft.require_web_credential();
   norm_slug text := lower(btrim(p_slug));
   norm_line text := lower(btrim(p_line_key));
-  step_count integer;
-  idx integer;
-  step_obj jsonb;
-  delay_val integer;
-  body_val text;
-  hour_val text;
   seq_id uuid;
 begin
   perform weft.team_effect(p_call, 'core.conversations.sequence.saved', 'user', viewer);
   if not weft.conversations_enabled() then
     raise exception 'conversations plugin disabled' using errcode = '42501';
   end if;
-  if not weft.conversation_manager(viewer) then
+  if not weft.conversation_owner(viewer) then
     raise exception 'denied' using errcode = '42501';
+  end if;
+  if p_trigger_kind is distinct from 'manual' then
+    raise exception 'only manual sequences are supported' using errcode='22023';
   end if;
   if norm_slug !~ '^[a-z][a-z0-9_-]{1,63}$'
     or p_name is null or length(btrim(p_name)) not between 1 and 120
-    or p_trigger_kind not in ('manual','after_activity','before_appointment')
     or p_channel_kind not in ('email','whatsapp_business','whatsapp_web','simulated')
     or norm_line !~ '^[a-z][a-z0-9_-]{0,63}$'
     or jsonb_typeof(p_steps) is distinct from 'array' then
     raise exception 'invalid sequence definition' using errcode = '22023';
   end if;
-  step_count := jsonb_array_length(p_steps);
-  if step_count < 1 or step_count > 20 then
-    raise exception 'invalid sequence steps' using errcode = '22023';
-  end if;
-  for idx in 0 .. step_count - 1 loop
-    step_obj := p_steps->idx;
-    if jsonb_typeof(step_obj) is distinct from 'object' then
-      raise exception 'invalid sequence step' using errcode = '22023';
-    end if;
-    delay_val := (step_obj->>'delayMinutes')::integer;
-    body_val := step_obj->>'body';
-    hour_val := nullif(btrim(coalesce(step_obj->>'sendHourUtc', '')), '');
-    if (step_obj->>'stepOrder')::integer is distinct from idx + 1
-      or delay_val is null or delay_val < 0 or delay_val > 525600
-      or body_val is null or length(btrim(body_val)) not between 1 and 4000
-      or (hour_val is not null and hour_val !~ '^([01][0-9]|2[0-3]):[0-5][0-9]Z$') then
-      raise exception 'invalid sequence step' using errcode = '22023';
-    end if;
-  end loop;
-
+  perform weft.conversation_validate_steps(p_steps);
   insert into weft.conversation_sequences(
     company_id, slug, name, trigger_kind, channel_kind, line_key, steps, active, created_by, updated_by
   ) values (
@@ -251,7 +315,9 @@ begin
     active = excluded.active,
     updated_by = viewer,
     updated_at = clock_timestamp()
+  where not weft.conversation_sequences.historical
   returning id into seq_id;
+  if not found then raise exception 'reserved historical slug' using errcode='22023'; end if;
   return seq_id;
 end $$;
 revoke all on function weft.conversation_sequence_save(uuid, text, text, text, text, text, jsonb, boolean) from public;
@@ -260,7 +326,7 @@ grant execute on function weft.conversation_sequence_save(uuid, text, text, text
 create function weft.conversation_sequences_list()
 returns table(
   id uuid, slug text, name text, trigger_kind text,
-  channel_kind text, line_key text, steps jsonb, active boolean
+  channel_kind text, line_key text, step_count integer, active boolean
 ) language plpgsql stable security definer set search_path = '' as $$
 declare
   tenant uuid := weft.require_company();
@@ -268,9 +334,11 @@ declare
 begin
   if not weft.conversations_enabled() then return; end if;
   return query
-    select s.id, s.slug, s.name, s.trigger_kind, s.channel_kind, s.line_key, s.steps, s.active
+    select s.id, s.slug, s.name, s.trigger_kind, s.channel_kind, s.line_key, jsonb_array_length(s.steps), s.active
     from weft.conversation_sequences s
-    where s.company_id = tenant
+    where s.company_id = tenant and not s.historical
+      and exists(select from weft.person_bundles(viewer) b where b.resource='contact'
+        and b.operation='update' and 'notes'=any(b.fields))
     order by s.name, s.id;
 end $$;
 revoke all on function weft.conversation_sequences_list() from public;
@@ -283,7 +351,8 @@ create function weft.conversation_sequence_enroll(
   p_contact_id uuid,
   p_thread_id uuid default null,
   p_activity_id uuid default null,
-  p_start_at timestamptz default null
+  p_start_at timestamptz default null,
+  p_intent uuid default null
 ) returns uuid language plpgsql volatile security definer set search_path = '' as $$
 declare
   tenant uuid := weft.require_company();
@@ -299,8 +368,11 @@ begin
   if not weft.conversations_enabled() then
     raise exception 'conversations plugin disabled' using errcode = '42501';
   end if;
+  if p_activity_id is not null or exists(select from weft.conversation_sequences
+    where company_id=tenant and id=p_sequence_id and trigger_kind<>'manual') then raise exception 'only manual enrollment is supported' using errcode='22023'; end if;
+  if p_intent is null then raise exception 'missing enrollment intent' using errcode='22023'; end if;
   select * into seq from weft.conversation_sequences
-    where company_id = tenant and id = p_sequence_id and active = true;
+    where company_id = tenant and id = p_sequence_id and active and not historical and trigger_kind='manual';
   if not found then
     raise exception 'sequence not found' using errcode = '22023';
   end if;
@@ -309,30 +381,9 @@ begin
     or not weft.conversation_sequence_author_allowed(viewer, resolved_contact) then
     raise exception 'denied' using errcode = '42501';
   end if;
-  if p_thread_id is not null then
-    if not exists(
-      select from weft.conversation_threads t
-      where t.company_id = tenant and t.id = p_thread_id
-        and weft.conversation_thread_visible(viewer, t)
-    ) then
-      raise exception 'denied' using errcode = '42501';
-    end if;
+  if not weft.conversation_matches_thread(viewer,resolved_contact,p_thread_id,seq.channel_kind,seq.line_key) then
+    raise exception 'denied' using errcode='42501';
   end if;
-  if p_activity_id is not null then
-    if not exists(
-      select from weft.activities a
-      where a.company_id = tenant and a.id = p_activity_id
-    ) then
-      raise exception 'invalid activity' using errcode = '22023';
-    end if;
-    -- Deduplicate activity-triggered enrollments (F32/F38).
-    select e.id into enr_id from weft.conversation_sequence_enrollments e
-      where e.company_id = tenant and e.sequence_id = p_sequence_id and e.activity_id = p_activity_id;
-    if found then
-      return enr_id;
-    end if;
-  end if;
-
   first_step := seq.steps->0;
   due_ts := weft.conversation_sequence_next_due(
     start_ts,
@@ -342,15 +393,24 @@ begin
 
   insert into weft.conversation_sequence_enrollments(
     company_id, sequence_id, contact_id, thread_id, activity_id, author_id,
-    channel_kind, line_key, state, current_step, next_due_at, enrolled_at
+    channel_kind, line_key, state, current_step, next_due_at, enrolled_at,
+    intent_id,requested_thread_id,requested_start,step_snapshot,name_snapshot
   ) values (
     tenant, seq.id, resolved_contact, p_thread_id, p_activity_id, viewer,
-    seq.channel_kind, seq.line_key, 'active', 1, due_ts, start_ts
-  ) returning id into enr_id;
+    seq.channel_kind, seq.line_key, 'active', 1, due_ts, start_ts,
+    p_intent,p_thread_id,p_start_at,seq.steps,seq.name
+  ) on conflict (company_id,author_id,intent_id) do nothing returning id into enr_id;
+  if not found then
+    select id into enr_id from weft.conversation_sequence_enrollments
+      where company_id=tenant and author_id=viewer and intent_id=p_intent and sequence_id=seq.id
+        and contact_id=resolved_contact and requested_thread_id is not distinct from p_thread_id
+        and requested_start is not distinct from p_start_at;
+    if not found then raise exception 'conflicting enrollment intent' using errcode='22023'; end if;
+  end if;
   return enr_id;
 end $$;
-revoke all on function weft.conversation_sequence_enroll(uuid, uuid, uuid, uuid, uuid, timestamptz) from public;
-grant execute on function weft.conversation_sequence_enroll(uuid, uuid, uuid, uuid, uuid, timestamptz) to weft_business;
+revoke all on function weft.conversation_sequence_enroll(uuid, uuid, uuid, uuid, uuid, timestamptz, uuid) from public;
+grant execute on function weft.conversation_sequence_enroll(uuid, uuid, uuid, uuid, uuid, timestamptz, uuid) to weft_business;
 
 -- Pause, resume (from next step), or cancel an enrollment with optimistic revision check.
 create function weft.conversation_sequence_enrollment_change(
@@ -417,7 +477,14 @@ begin
     end if;
     select * into seq from weft.conversation_sequences
       where company_id = tenant and id = enr.sequence_id;
-    step_obj := seq.steps->(enr.current_step - 1);
+    if not seq.active or seq.trigger_kind <> 'manual' or enr.historical_activity_id is not null
+      or (enr.imported and not exists(select from weft.import_sessions i where i.company_id=tenant
+        and i.id=enr.import_session_id and i.state='completed'))
+      or not weft.conversation_sequence_author_allowed(enr.author_id,resolved_contact)
+      or not weft.conversation_matches_thread(enr.author_id,resolved_contact,enr.thread_id,enr.channel_kind,enr.line_key) then
+      return jsonb_build_object('changed',false,'reason','cannot_resume','state',enr.state,'revision',enr.revision);
+    end if;
+    step_obj := enr.step_snapshot->(enr.current_step - 1);
     if step_obj is null then
       update weft.conversation_sequence_enrollments
         set state = 'completed', next_due_at = null, revision = new_rev, updated_at = now_ts
@@ -457,24 +524,24 @@ declare
 begin
   if not weft.conversations_enabled() then return; end if;
   return query
-    select e.id, e.sequence_id, s.name as sequence_name,
+    select e.id, e.sequence_id, case when e.imported and viewer is distinct from c.assignee then '' else e.name_snapshot end as sequence_name,
       weft.conversation_contact(e.contact_id) as contact_id,
-      c.name as contact_name,
-      e.thread_id, e.channel_kind, e.line_key, e.state, e.current_step,
-      jsonb_array_length(s.steps) as total_steps,
+      case when 'name'=any(weft.visible_fields(viewer,'contact',c.id,array[c.site_id],c.assignee))
+        then c.name else '' end as contact_name,
+      case when weft.conversation_matches_thread(viewer,c.id,e.thread_id,e.channel_kind,e.line_key) then e.thread_id end, e.channel_kind, e.line_key, e.state, e.current_step,
+      jsonb_array_length(e.step_snapshot) as total_steps,
       e.next_due_at, e.last_sent_at, e.last_error, e.uncertain_step, e.revision
     from weft.conversation_sequence_enrollments e
-    join weft.conversation_sequences s on s.company_id = tenant and s.id = e.sequence_id
     join weft.contacts c on c.company_id = tenant and c.id = weft.conversation_contact(e.contact_id)
     where e.company_id = tenant
-      and (target_contact is null or c.id = target_contact)
+      and (p_contact_id is null or c.id = target_contact)
       and 'notes' = any(weft.visible_fields(viewer, 'contact', c.id, array[c.site_id], c.assignee))
     order by e.updated_at desc, e.id;
 end $$;
 revoke all on function weft.conversation_sequence_enrollments_list(uuid) from public;
 grant execute on function weft.conversation_sequence_enrollments_list(uuid) to weft_business;
 
--- Save/read F36 unanswered-message wait rule (owner or site manager).
+-- Save/read F36 unanswered-message wait rule (owner).
 create function weft.conversation_wait_rule_save(
   p_call uuid,
   p_unanswered_minutes integer,
@@ -488,7 +555,7 @@ begin
   if not weft.conversations_enabled() then
     raise exception 'conversations plugin disabled' using errcode = '42501';
   end if;
-  if not weft.conversation_manager(viewer) then
+  if not weft.conversation_owner(viewer) then
     raise exception 'denied' using errcode = '42501';
   end if;
   if p_unanswered_minutes is null or p_unanswered_minutes not between 1 and 10080 then
@@ -571,7 +638,7 @@ begin
   insert into weft.conversation_channels(company_id, kind, line_key, label, active)
   values (tenant, p_kind, norm_line, initcap(replace(norm_line, '_', ' ')), true)
   on conflict (company_id, kind, line_key)
-  do update set active = true
+  do update set label = weft.conversation_channels.label
   returning id into v_channel_id;
 
   -- Lock order: channel -> contact -> thread -> enrollments (matches sequence runner).
@@ -686,18 +753,26 @@ begin
   );
 end $$;
 
+-- Match the S83 simulator registry. An inbound line alone is not an adapter.
+create function weft.conversation_has_simulator(kind text,line text)
+returns boolean language sql immutable set search_path='' as $$
+  select (kind,line) in (('simulated','sales'),('simulated','support'),('email','default'))
+$$;
+revoke all on function weft.conversation_has_simulator(text,text) from public;
+
 -- Execute due sequence steps + unanswered-message wait alerts (internal worker).
 -- Serializes with concurrent inbound replies via identical lock order
 -- (channel -> contact -> thread -> enrollment). Never sends when channel is
 -- missing/inactive, author lost permission, or an uncertain step is pending.
-create function weft.conversation_sequences_run_internal(p_now timestamptz default null)
+-- Every team_effect (including merge, grants and inbound) takes the same
+-- transaction lock. Acquire it before scanning any line in the batch.
+create function weft.conversation_sequences_prepare(p_now timestamptz, p_viewer uuid)
 returns jsonb language plpgsql volatile security definer set search_path = '' as $$
 declare
   tenant uuid := weft.require_company();
-  run_at timestamptz := coalesce(p_now, clock_timestamp());
+  run_at timestamptz;
   cand record;
   enr weft.conversation_sequence_enrollments%rowtype;
-  seq weft.conversation_sequences%rowtype;
   ch weft.conversation_channels%rowtype;
   resolved_contact uuid;
   v_thread_id uuid;
@@ -719,7 +794,10 @@ declare
   w_thread weft.conversation_threads%rowtype;
   alert_recipient uuid;
   contact_assignee uuid;
+  deliveries jsonb := '[]';
 begin
+  perform weft.lock_team(tenant);
+  run_at := coalesce(p_now,clock_timestamp());
   if not weft.conversations_enabled() then
     return jsonb_build_object(
       'sent', 0, 'stoppedReply', 0, 'channelMissing', 0,
@@ -734,6 +812,15 @@ begin
       and e.state = 'active'
       and e.next_due_at is not null
       and e.next_due_at <= run_at
+      and (p_viewer is null or e.author_id=p_viewer)
+      and exists(select from weft.conversation_sequences s where s.company_id=tenant and s.id=e.sequence_id
+        and s.active and s.trigger_kind='manual')
+      and e.historical_activity_id is null
+      and (not e.imported or exists(select from weft.import_sessions i
+        where i.company_id=tenant and i.id=e.import_session_id and i.state='completed'))
+      and (e.last_error is distinct from 'channel_missing' or exists(
+        select from weft.conversation_channels c where c.company_id=tenant and c.kind=e.channel_kind
+          and weft.conversation_has_simulator(c.kind,c.line_key) and c.line_key=e.line_key and c.active))
     order by e.next_due_at, e.id
     limit 50
   loop
@@ -761,7 +848,7 @@ begin
     -- Never retry an uncertain imported/previous step until reconciled.
     if enr.uncertain_step is not null then
       update weft.conversation_sequence_enrollments
-        set last_error = 'uncertain_step', updated_at = run_at
+        set state='paused', revision=gen_random_uuid(), last_error = 'uncertain_step', updated_at = run_at
         where company_id = tenant and id = enr.id;
       uncertain_blocked_count := uncertain_blocked_count + 1;
       continue;
@@ -787,7 +874,8 @@ begin
     end if;
 
     -- Re-verify author live permissions (S71).
-    if not weft.conversation_sequence_author_allowed(enr.author_id, resolved_contact) then
+    if not weft.conversation_sequence_author_allowed(enr.author_id, resolved_contact)
+      or not weft.conversation_matches_thread(enr.author_id,resolved_contact,enr.thread_id,enr.channel_kind,enr.line_key) then
       update weft.conversation_sequence_enrollments
         set state = 'stopped_access', next_due_at = null, last_error = 'access_denied',
             revision = gen_random_uuid(), updated_at = run_at
@@ -797,7 +885,7 @@ begin
     end if;
 
     -- Refuse to send if the channel is missing or inactive.
-    if ch.id is null or ch.active is not true then
+    if ch.id is null or ch.active is not true or not weft.conversation_has_simulator(ch.kind,ch.line_key) then
       update weft.conversation_sequence_enrollments
         set last_error = 'channel_missing', updated_at = run_at
         where company_id = tenant and id = enr.id;
@@ -805,9 +893,7 @@ begin
       continue;
     end if;
 
-    select * into seq from weft.conversation_sequences
-      where company_id = tenant and id = enr.sequence_id;
-    step_obj := seq.steps->(enr.current_step - 1);
+    step_obj := enr.step_snapshot->(enr.current_step - 1);
     if step_obj is null then
       update weft.conversation_sequence_enrollments
         set state = 'completed', next_due_at = null, last_error = null,
@@ -828,7 +914,7 @@ begin
       insert into weft.conversation_threads(
         company_id, channel_id, contact_id, received_by, subject, state, awaiting_reply, last_message_at
       ) values (
-        tenant, ch.id, resolved_contact, enr.author_id, seq.name, 'open', false, run_at
+        tenant, ch.id, resolved_contact, enr.author_id, enr.name_snapshot, 'open', false, run_at
       ) returning id into v_thread_id;
     else
       update weft.conversation_threads
@@ -841,12 +927,20 @@ begin
 
     select m.id into v_msg_id from weft.conversation_messages m
       where m.company_id = tenant and m.thread_id = v_thread_id and m.client_key = c_key;
-    if not found then
+    if found then
+      -- A client key without this step's own transaction is not proof of delivery.
+      update weft.conversation_sequence_enrollments
+        set state='paused', uncertain_step=current_step,last_error='uncertain_step',
+            revision=gen_random_uuid(),updated_at=run_at
+        where company_id=tenant and id=enr.id;
+      uncertain_blocked_count:=uncertain_blocked_count+1;
+      continue;
+    else
       insert into weft.conversation_messages(
         company_id, channel_id, thread_id, direction, author_id, client_key, delivery_status,
         body, origin, label, restricted, imported, sent_at
       ) values (
-        tenant, ch.id, v_thread_id, 'outbound', enr.author_id, c_key, 'sent',
+        tenant, ch.id, v_thread_id, 'outbound', enr.author_id, c_key, 'queued',
         btrim(step_obj->>'body'), origin_name, 'uncertain', true, false, run_at
       ) returning id into v_msg_id;
 
@@ -857,10 +951,13 @@ begin
         jsonb_build_object('origin', origin_name, 'label', 'uncertain', 'subjects', jsonb_build_array(resolved_contact)),
         importing => true
       );
+      deliveries := deliveries || jsonb_build_array(jsonb_build_object(
+        'id',v_msg_id,'kind',ch.kind,'lineKey',ch.line_key,'threadId',v_thread_id,
+        'recipient',resolved_contact,'clientKey',c_key,'body',btrim(step_obj->>'body')));
       sent_count := sent_count + 1;
     end if;
 
-    next_step_obj := seq.steps->(enr.current_step);
+    next_step_obj := enr.step_snapshot->(enr.current_step);
     if next_step_obj is not null then
       next_due := weft.conversation_sequence_next_due(
         run_at,
@@ -903,8 +1000,10 @@ begin
       where t.company_id = tenant
         and t.state = 'open'
         and t.awaiting_reply = true
-        and t.last_message_at <= run_at - pg_catalog.make_interval(mins => wait_minutes)
-        and (t.unanswered_alerted_at is null or t.unanswered_alerted_at < t.last_message_at)
+        and coalesce(t.waiting_since,t.last_message_at) <= run_at - pg_catalog.make_interval(mins => wait_minutes)
+        and t.unanswered_alerted_at is null
+        and weft.conversation_thread_visible(coalesce((select c.assignee from weft.contacts c
+          where c.company_id=tenant and c.id=weft.conversation_contact(t.contact_id)),t.received_by),t)
       order by t.last_message_at, t.id
       limit 50
       for update skip locked
@@ -926,16 +1025,14 @@ begin
           read_at = null,
           created_at = run_at;
         alerted_count := alerted_count + 1;
+        update weft.conversation_threads set unanswered_alerted_at = run_at
+          where company_id = tenant and id = w_thread.id;
       end if;
-
-      update weft.conversation_threads
-        set unanswered_alerted_at = w_thread.last_message_at
-        where company_id = tenant and id = w_thread.id;
     end loop;
   end if;
 
   return jsonb_build_object(
-    'sent', sent_count,
+    'deliveries',deliveries,'sent', sent_count,
     'stoppedReply', stopped_reply_count,
     'channelMissing', channel_missing_count,
     'stoppedAccess', stopped_access_count,
@@ -943,25 +1040,74 @@ begin
     'unansweredAlerted', alerted_count
   );
 end $$;
+revoke all on function weft.conversation_sequences_prepare(timestamptz,uuid) from public;
+
+-- Simulation has no external side effects. Cursor changes and receipts commit
+-- together. An interrupted or rejected adapter call rolls back the entire pass.
+create function weft.conversation_require_receipt() returns trigger
+language plpgsql security definer set search_path='' as $$
+begin
+  if not exists(select from weft.conversation_messages m where m.company_id=new.company_id
+      and m.id=new.id and m.delivery_status='sent' and m.external_id is not null) then
+    raise exception 'missing simulation receipt' using errcode='23514';
+  end if;
+  return null;
+end $$;
+revoke all on function weft.conversation_require_receipt() from public;
+create constraint trigger conversation_require_receipt after insert on weft.conversation_messages
+  deferrable initially deferred for each row
+  when (new.delivery_status='queued' and new.client_key like 'seq:%')
+  execute function weft.conversation_require_receipt();
+
+create function weft.conversation_sequence_receipt(p_message uuid,p_receipt text) returns void
+language plpgsql security definer set search_path='' as $$
+declare
+  tenant uuid := weft.require_company();
+  msg weft.conversation_messages;
+begin
+  update weft.conversation_messages m set delivery_status='sent',external_id=p_receipt
+    where m.company_id=tenant and m.id=p_message and m.delivery_status='queued'
+      and m.client_key like 'seq:%' and exists(
+        select from weft.conversation_channels c where c.company_id=tenant and c.id=m.channel_id
+          and p_receipt ~ ('^sim:'||c.kind||':'||c.line_key||':[0-9]+:'||m.client_key||'$'))
+    returning * into msg;
+  if not found then raise exception 'invalid simulation receipt' using errcode='22023'; end if;
+  -- Use the message id as the immutable link to the thread and step key.
+  insert into weft.audit_facts(company_id,id,outcome,actor_kind,actor_name,via,
+    action_id,action_version,target_kind,target_id)
+  values(tenant,msg.id,'succeeded','user',msg.author_id::text,
+    case when session_user='weft_jobs' then 'cli' else 'web' end,
+    'core.conversations.message.sent',1,'user',msg.author_id);
+end $$;
+revoke all on function weft.conversation_sequence_receipt(uuid,text) from public;
+grant execute on function weft.conversation_sequence_receipt(uuid,text) to weft_business,weft_jobs;
+
+create function weft.conversation_sequences_run_internal(p_now timestamptz default null)
+returns jsonb language sql volatile security definer set search_path='' as $$
+  select weft.conversation_sequences_prepare(p_now,null)
+$$;
 revoke all on function weft.conversation_sequences_run_internal(timestamptz) from public;
 grant execute on function weft.conversation_sequences_run_internal(timestamptz) to weft_jobs;
 
--- Manager-only web trigger for running due simulated sequence steps immediately.
-create function weft.conversation_sequences_run_now(p_now timestamptz default null)
+-- Owner-only web trigger for running due simulated sequence steps immediately.
+create function weft.conversation_sequences_run_now()
 returns jsonb language plpgsql volatile security definer set search_path = '' as $$
 declare
-  viewer uuid := weft.require_web_credential();
+  viewer uuid;
 begin
+  perform weft.lock_team(weft.require_company());
+  viewer := weft.require_web_credential();
   if not weft.conversations_enabled() then
     raise exception 'conversations plugin disabled' using errcode = '42501';
   end if;
-  if not weft.conversation_manager(viewer) then
+  if not weft.conversation_owner(viewer) then
     raise exception 'denied' using errcode = '42501';
   end if;
-  return weft.conversation_sequences_run_internal(p_now);
+  -- Do not project other assignees' private delivery requests into a web session.
+  return weft.conversation_sequences_prepare(null,viewer);
 end $$;
-revoke all on function weft.conversation_sequences_run_now(timestamptz) from public;
-grant execute on function weft.conversation_sequences_run_now(timestamptz) to weft_business;
+revoke all on function weft.conversation_sequences_run_now() from public;
+grant execute on function weft.conversation_sequences_run_now() to weft_business;
 
 -- S60 controlled historical import for sequences and enrollments.
 -- Emits zero outbound messages or alerts; resumes from next allowed step and
@@ -1031,26 +1177,39 @@ begin
     return jsonb_build_object('outcome', 'conflict');
   end if;
 
+  perform weft.conversation_validate_steps(steps_val);
+  if weft.conversation_contact(contact_val) is null
+    or not weft.conversation_matches_thread(owner_id,weft.conversation_contact(contact_val),thread_val,kind_val,line_val)
+    or (uncertain_val is not null and uncertain_val<>step_val) then
+    raise exception 'invalid historical target' using errcode='22023';
+  end if;
   insert into weft.conversation_sequences(
-    company_id, slug, name, trigger_kind, channel_kind, line_key, steps, active,
+    company_id, slug, name, trigger_kind, channel_kind, line_key, steps, active, historical, import_source,
     created_by, updated_by, created_at, updated_at
   ) values (
-    tenant, slug_val, name_val, trigger_val, kind_val, line_val, steps_val, true,
+    tenant, slug_val, name_val, trigger_val, kind_val, line_val, steps_val, true, true, sess.source,
     coalesce(author_val, owner_id), coalesce(author_val, owner_id), enrolled_val, enrolled_val
   )
   on conflict (company_id, slug) do update set
     updated_at = weft.conversation_sequences.updated_at
+  where weft.conversation_sequences.historical and weft.conversation_sequences.import_source=sess.source
+    and weft.conversation_sequences.name=name_val
+    and weft.conversation_sequences.trigger_kind=trigger_val and weft.conversation_sequences.channel_kind=kind_val
+    and weft.conversation_sequences.line_key=line_val and weft.conversation_sequences.steps=steps_val
   returning id into seq_id;
+  if not found then return jsonb_build_object('outcome','conflict'); end if;
 
   insert into weft.conversation_sequence_enrollments(
     company_id, sequence_id, contact_id, thread_id, author_id,
     channel_kind, line_key, state, current_step, next_due_at,
-    last_sent_at, last_error, uncertain_step, imported, enrolled_at, updated_at
+    last_sent_at, last_error, uncertain_step, imported, enrolled_at, updated_at,
+    step_snapshot,name_snapshot,import_session_id,source_state,historical_activity_id
   ) values (
     tenant, seq_id, contact_val, thread_val, coalesce(author_val, owner_id),
-    kind_val, line_val, state_val, step_val, next_due_val,
+    kind_val, line_val, case when state_val='active' then 'paused' else state_val end, step_val, next_due_val,
     last_sent_val, case when uncertain_val is not null then 'uncertain_step' else null end,
-    uncertain_val, true, enrolled_val, enrolled_val
+    uncertain_val, true, enrolled_val, enrolled_val,
+    steps_val,name_val,sess.id,state_val,(p_row->>'activityId')::uuid
   ) returning id into enr_id;
 
   insert into weft.import_records(
@@ -1072,3 +1231,181 @@ begin
 end $$;
 revoke all on function weft.import_conversation_sequence(uuid, bytea, text, text, text, jsonb) from public;
 grant execute on function weft.import_conversation_sequence(uuid, bytea, text, text, text, jsonb) to weft_business;
+
+
+create or replace function weft.conversation_channel_upsert(p_call uuid, p_kind text, p_line_key text, p_label text)
+returns uuid language plpgsql volatile security definer set search_path = '' as $$
+declare
+  tenant uuid := weft.require_company();
+  viewer uuid := weft.require_web_credential();
+  channel_id uuid;
+begin
+  perform weft.team_effect(p_call,'core.conversations.channel.saved','user',viewer);
+  if not weft.conversations_enabled() then
+    raise exception 'conversations plugin disabled' using errcode = '42501';
+  end if;
+  if not weft.conversation_manager(viewer) then
+    raise exception 'denied' using errcode = '42501';
+  end if;
+  insert into weft.conversation_channels(company_id, kind, line_key, label, active)
+  values (tenant, p_kind, lower(btrim(p_line_key)), btrim(p_label), true)
+  on conflict (company_id, kind, line_key)
+  do update set label = excluded.label, updated_by = viewer
+  returning id into channel_id;
+  return channel_id;
+end $$;
+
+create or replace function weft.conversation_channels_list()
+returns table(id uuid, kind text, line_key text, label text, active boolean)
+language plpgsql stable security definer set search_path = '' as $$
+declare
+  tenant uuid := weft.require_company();
+  viewer uuid := weft.require_web_credential();
+begin
+  if not weft.conversations_enabled() then return; end if;
+  if not exists(select from weft.person_bundles(viewer) b where b.resource = 'contact' and b.operation = 'read') then
+    return;
+  end if;
+  return query
+    select c.id, c.kind, c.line_key, c.label, c.active
+    from weft.conversation_channels c
+    where c.company_id = tenant and (c.active or weft.conversation_owner(viewer))
+    order by c.kind, c.line_key;
+end $$;
+
+create or replace function weft.import_conversation(
+  p_session uuid,
+  p_token_hash bytea,
+  p_batch_key text,
+  p_source_table text,
+  p_source_key text,
+  p_row jsonb
+) returns jsonb language plpgsql volatile security definer set search_path = '' as $$
+declare
+  tenant uuid := weft.require_company();
+  sess weft.import_sessions%rowtype;
+  prior weft.import_records%rowtype;
+  digest bytea := sha256(convert_to(p_row::text, 'UTF8'));
+  kind_val text := p_row->>'channelKind';
+  line_val text := lower(btrim(coalesce(p_row->>'lineKey', '')));
+  line_label text := coalesce(nullif(btrim(p_row->>'channelLabel'), ''), initcap(replace(line_val, '_', ' ')));
+  ext_thread text := nullif(btrim(p_row->>'externalThreadId'), '');
+  ext_msg text := nullif(btrim(p_row->>'externalId'), '');
+  dir_val text := p_row->>'direction';
+  status_val text := coalesce(p_row->>'deliveryStatus', case when dir_val = 'inbound' then 'received' else 'sent' end);
+  state_val text := coalesce(p_row->>'threadState', 'archived');
+  body_val text := p_row->>'body';
+  contact_val uuid := (p_row->>'contactId')::uuid;
+  author_val uuid := (p_row->>'authorId')::uuid;
+  sent_val timestamptz := (p_row->>'sentAt')::timestamptz;
+  origin_val text := coalesce(nullif(lower(btrim(p_row->>'origin')), ''), case when kind_val = 'email' then 'email' else 'whatsapp' end);
+  label_val text := coalesce(nullif(lower(btrim(p_row->>'label')), ''), 'uncertain');
+  is_restricted boolean;
+  v_channel_id uuid;
+  v_thread_id uuid;
+  v_msg_id uuid;
+  receipt uuid;
+begin
+  perform weft.require_web_credential();
+  perform weft.lock_team(tenant);
+  sess := weft.import_require_open_session(p_session, p_token_hash, 'conversations', p_batch_key);
+  if p_batch_key is null or sess.adapter_version <> 1
+    or kind_val not in ('email','whatsapp_business','whatsapp_web','simulated')
+    or line_val !~ '^[a-z][a-z0-9_-]{0,63}$'
+    or dir_val not in ('inbound','outbound')
+    or status_val not in ('received','queued','sent','delivered','read','failed','uncertain')
+    or state_val not in ('open','closed','archived')
+    or body_val is null or length(body_val) not between 1 and 10000
+    or sent_val is null or not isfinite(sent_val)
+    or (author_val is not null and weft.import_person_in_company(tenant, author_val, null) is not true) then
+    raise exception 'invalid historical conversation row' using errcode = '22023';
+  end if;
+
+  select * into prior from weft.import_records r
+    where r.company_id = tenant
+      and r.source = sess.source
+      and r.source_table = p_source_table
+      and r.source_key = p_source_key
+    for update;
+  if found then
+    if prior.target_kind = 'conversation_message' and prior.fingerprint = digest and prior.transform_version = 1 then
+      return jsonb_build_object('outcome', 'skipped', 'targetId', prior.target_id, 'receiptId', prior.id);
+    end if;
+    return jsonb_build_object('outcome', 'conflict');
+  end if;
+
+  is_restricted := label_val <> 'operational'
+    or origin_val not in ('email','whatsapp','chat','note','activity','transcript','memory','record','plugin');
+
+  insert into weft.conversation_channels(company_id, kind, line_key, label, active)
+  values (tenant, kind_val, line_val, line_label, true)
+  on conflict (company_id, kind, line_key)
+  do update set label = weft.conversation_channels.label
+  returning id into v_channel_id;
+
+  if exists(select from weft.conversation_messages m where m.company_id=tenant
+    and m.channel_id=v_channel_id and m.external_id=ext_msg) then
+    return '{"outcome":"conflict"}';
+  end if;
+  if ext_thread is not null then
+    select t.id into v_thread_id from weft.conversation_threads t
+      where t.company_id = tenant and t.channel_id = v_channel_id and t.external_thread_id = ext_thread;
+    if found and exists(select from weft.conversation_threads t where t.company_id=tenant and t.id=v_thread_id
+        and t.contact_id is distinct from contact_val) then
+      return '{"outcome":"conflict"}';
+    end if;
+  end if;
+
+  if v_thread_id is null then
+    insert into weft.conversation_threads(
+      company_id, channel_id, contact_id, external_thread_id,
+      peer_name, peer_address, peer_phone, subject, state,
+      awaiting_reply, last_message_at, created_at,
+      archived_at
+    ) values (
+      tenant, v_channel_id, contact_val, ext_thread,
+      p_row->>'peerName', p_row->>'peerAddress', p_row->>'peerPhone', p_row->>'subject', state_val,
+      false, sent_val, sent_val,
+      case when state_val = 'archived' then sent_val else null end
+    ) returning id into v_thread_id;
+  else
+    update weft.conversation_threads
+      set last_message_at = greatest(last_message_at, sent_val)
+      where company_id = tenant and id = v_thread_id;
+  end if;
+
+  insert into weft.conversation_messages(
+    company_id, channel_id, thread_id, direction, author_id, external_id, delivery_status,
+    body, origin, label, restricted, imported, sent_at, created_at
+  ) values (
+    tenant, v_channel_id, v_thread_id, dir_val, author_val, ext_msg, status_val,
+    body_val, origin_val, label_val, is_restricted, true, sent_val, sent_val
+  ) returning id into v_msg_id;
+
+  if contact_val is not null then
+    perform weft.bind_subjects(
+      'conversation_message',
+      v_msg_id,
+      contact_val,
+      jsonb_build_object('origin', origin_val, 'label', label_val, 'subjects', jsonb_build_array(contact_val)),
+      true
+    );
+  end if;
+
+  insert into weft.import_records(
+    company_id, session_id, source, source_table, source_key,
+    transform_version, fingerprint, target_kind, target_id, outcome,
+    batch_key, original_author, original_created_at
+  ) values (
+    tenant, sess.id, sess.source, p_source_table, p_source_key,
+    1, digest, 'conversation_message', v_msg_id, 'applied',
+    sess.batch_key, author_val, sent_val
+  ) returning id into receipt;
+
+  return jsonb_build_object(
+    'outcome', 'applied',
+    'targetId', v_msg_id,
+    'threadId', v_thread_id,
+    'receiptId', receipt
+  );
+end $$;

@@ -1369,6 +1369,7 @@
   "conversations.notice.sequence_resumed": "Sequenza ripresa dal prossimo passo.",
   "conversations.notice.sequence_canceled": "Sequenza fermata.",
   "conversations.notice.sequence_sent": "Passo in scadenza inviato.",
+  "conversations.notice.manual_only": "Sono disponibili solo sequenze manuali senza attività collegate.",
   "conversations.notice.sequence_idle": "Nessun passo in scadenza ora.",
   "conversations.notice.channel_missing": "Canale non disponibile — nessun invio.",
   "conversations.notice.channel_updated": "Stato del canale aggiornato.",

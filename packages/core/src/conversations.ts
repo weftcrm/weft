@@ -4,6 +4,7 @@
 // service alerts, and shared templates / quick replies.
 import {
   type ChannelKind,
+  type ChannelSendRequest,
   CONVERSATIONS_ID,
   type ConversationTemplate,
   classifyMessageText,
@@ -14,8 +15,8 @@ import {
   normalizeLineKey,
   type SequenceDefinition,
   type SequenceDefinitionInput,
-  type SequenceStep,
   type SequenceTrigger,
+  SimulatedChannelAdapter,
   type TemplateKind,
   type ThreadState,
   type ThreadSummary,
@@ -408,7 +409,7 @@ export interface ConversationSequenceRow {
   readonly triggerKind: SequenceTrigger;
   readonly channelKind: ChannelKind;
   readonly lineKey: string;
-  readonly steps: readonly SequenceStep[];
+  readonly stepCount: number;
   readonly active: boolean;
 }
 
@@ -479,6 +480,7 @@ export async function saveConversationSequence(
   input: SequenceDefinitionInput,
 ): Promise<{ id: string; sequence: SequenceDefinition }> {
   const checked = validateSequenceInput(input);
+  if (checked.triggerKind !== "manual") throw new RangeError("Only manual sequences are supported");
   const id = await performAction<string>(pool, {
     companyId: company,
     actor,
@@ -511,7 +513,7 @@ export async function listConversationSequences(
       trigger_kind: SequenceTrigger;
       channel_kind: ChannelKind;
       line_key: string;
-      steps: SequenceStep[];
+      step_count: number;
       active: boolean;
     }>("select * from weft.conversation_sequences_list()");
     return rows.map((row) => ({
@@ -521,7 +523,7 @@ export async function listConversationSequences(
       triggerKind: row.trigger_kind,
       channelKind: row.channel_kind,
       lineKey: row.line_key,
-      steps: row.steps,
+      stepCount: row.step_count,
       active: row.active,
     }));
   });
@@ -535,6 +537,8 @@ export async function enrollConversationSequence(
     readonly sequenceId: string;
     readonly contactId: string;
     readonly threadId?: string;
+    readonly intentId: string;
+    readonly triggerKind?: "manual";
     readonly activityId?: string;
     readonly startAt?: string;
   },
@@ -542,6 +546,13 @@ export async function enrollConversationSequence(
   const sequenceId = optionalUuid(input.sequenceId, "sequenceId");
   const contactId = optionalUuid(input.contactId, "contactId");
   if (!sequenceId || !contactId) throw new RangeError("Invalid sequenceId or contactId");
+  if (
+    input.activityId != null ||
+    (input.triggerKind !== undefined && input.triggerKind !== "manual")
+  )
+    throw new RangeError("Only manual enrollment is supported");
+  const intentId = optionalUuid(input.intentId, "intentId");
+  if (!intentId) throw new RangeError("Missing enrollment intent");
   const startAt = input.startAt ?? null;
   if (startAt !== null && !Number.isFinite(Date.parse(startAt))) {
     throw new RangeError("Invalid startAt");
@@ -558,6 +569,7 @@ export async function enrollConversationSequence(
       optionalUuid(input.threadId, "threadId"),
       optionalUuid(input.activityId, "activityId"),
       startAt,
+      intentId,
     ],
   });
 }
@@ -680,31 +692,45 @@ export async function saveConversationWaitRule(
   });
 }
 
-/** Manager-triggered execution of due sequence steps & unanswered wait alerts. */
+type PreparedPass = ConversationSequenceRunSummary & {
+  deliveries?: (ChannelSendRequest & { id: string; kind: ChannelKind; lineKey: string })[];
+};
+
+// The simulator has no network effects. Keep locks through send and receipt,
+// so an interrupted transaction can safely retry the same immutable step.
+async function deliver(
+  client: pg.PoolClient,
+  pass: PreparedPass,
+): Promise<ConversationSequenceRunSummary> {
+  const { deliveries = [], ...summary } = pass;
+  for (const { id, kind, lineKey, ...request } of deliveries) {
+    const identity = DEFAULT_SIMULATED_CHANNELS.find(
+      (line) => line.kind === kind && line.lineKey === lineKey,
+    );
+    if (!identity) throw new Error("Missing simulated adapter");
+    const adapter = new SimulatedChannelAdapter(identity);
+    const result = await adapter.send(request);
+    if (result.status !== "sent" || !result.externalId)
+      throw new Error("Missing simulated receipt");
+    await client.query("select weft.conversation_sequence_receipt($1,$2)", [
+      id,
+      `${result.externalId}:${request.clientKey}`,
+    ]);
+  }
+  return summary;
+}
+
+/** Owner-triggered pass for the owner's own simulated deliveries. */
 export async function runConversationSequencesNow(
   pool: pg.Pool,
   company: string,
   actor: PersonActor,
-  nowIso?: string,
 ): Promise<ConversationSequenceRunSummary> {
-  if (nowIso !== undefined && !Number.isFinite(Date.parse(nowIso))) {
-    throw new RangeError("Invalid nowIso");
-  }
   return asViewer(pool, company, actor, async (client) => {
-    const { rows } = await client.query<{ summary: ConversationSequenceRunSummary }>(
-      "select weft.conversation_sequences_run_now($1) as summary",
-      [nowIso ?? null],
+    const { rows } = await client.query<{ summary: PreparedPass }>(
+      "select weft.conversation_sequences_run_now() as summary",
     );
-    return (
-      rows[0]?.summary ?? {
-        sent: 0,
-        stoppedReply: 0,
-        channelMissing: 0,
-        stoppedAccess: 0,
-        uncertainBlocked: 0,
-        unansweredAlerted: 0,
-      }
-    );
+    return deliver(client, rows[0]!.summary);
   });
 }
 
@@ -728,19 +754,10 @@ export async function runConversationSequences(
         unansweredAlerted: 0,
       };
     }
-    const run = await client.query<{ summary: ConversationSequenceRunSummary }>(
+    const run = await client.query<{ summary: PreparedPass }>(
       "select weft.conversation_sequences_run_internal($1) as summary",
       [nowIso ?? null],
     );
-    return (
-      run.rows[0]?.summary ?? {
-        sent: 0,
-        stoppedReply: 0,
-        channelMissing: 0,
-        stoppedAccess: 0,
-        uncertainBlocked: 0,
-        unansweredAlerted: 0,
-      }
-    );
+    return deliver(client, run.rows[0]!.summary);
   });
 }

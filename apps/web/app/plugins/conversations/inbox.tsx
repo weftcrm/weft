@@ -69,6 +69,7 @@ export type ConversationsNotice =
   | "sequence_canceled"
   | "sequence_sent"
   | "sequence_idle"
+  | "manual_only"
   | "channel_missing"
   | "channel_updated"
   | "wait_rule_saved"
@@ -354,7 +355,7 @@ export function ConversationsInbox({
                   seq.lineKey,
                   `${seq.channelKind}:${seq.lineKey}`,
                 )}{" "}
-                · {t("conversations.sequences.stepsCount", { count: String(seq.steps.length) })})
+                · {t("conversations.sequences.stepsCount", { count: String(seq.stepCount) })})
               </li>
             ))}
           </ul>
@@ -372,18 +373,6 @@ export function ConversationsInbox({
           <label>
             {t("conversations.sequences.name")}
             <input className="field__input" type="text" name="name" required />
-          </label>
-          <label>
-            {t("conversations.sequences.trigger")}
-            <select className="field__input" name="triggerKind" defaultValue="manual">
-              <option value="manual">{t("conversations.sequences.trigger.manual")}</option>
-              <option value="after_activity">
-                {t("conversations.sequences.trigger.after_activity")}
-              </option>
-              <option value="before_appointment">
-                {t("conversations.sequences.trigger.before_appointment")}
-              </option>
-            </select>
           </label>
           <label>
             {t("conversations.simulate.channel")}
@@ -489,6 +478,7 @@ export function ConversationsInbox({
             action={enrollSequenceAction}
             data-testid="conversations-enroll-form"
           >
+            <input type="hidden" name="intentId" value={randomUUID()} />
             <label>
               {t("conversations.enrollments.sequence")}
               <select className="field__input" name="sequenceId" required>

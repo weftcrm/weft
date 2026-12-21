@@ -2191,7 +2191,7 @@ const CORE = createActionRegistry([
       ],
       [
         "sequence.enrolled",
-        "select weft.conversation_sequence_enroll($1,$2,$3,$4,$5,$6) as result",
+        "select weft.conversation_sequence_enroll($1,$2,$3,$4,$5,$6,$7) as result",
       ],
       [
         "sequence.changed",

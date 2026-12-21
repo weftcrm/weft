@@ -160,6 +160,12 @@ function parseChannelLine(raw: string): {
   return { kind, lineKey };
 }
 
+function requireManualSequence(form: FormData): void {
+  const trigger = field(form, "triggerKind");
+  if ((trigger && trigger !== "manual") || field(form, "activityId"))
+    redirect(`${INBOX_PATH}?notice=manual_only`);
+}
+
 export async function saveSequenceAction(form: FormData): Promise<void> {
   const request = await headers();
   await refuseRestricted(request);
@@ -170,9 +176,7 @@ export async function saveSequenceAction(form: FormData): Promise<void> {
 
   const slug = field(form, "slug");
   const name = field(form, "name");
-  const triggerRaw = field(form, "triggerKind");
-  const triggerKind =
-    triggerRaw === "after_activity" || triggerRaw === "before_appointment" ? triggerRaw : "manual";
+  requireManualSequence(form);
   const { kind: channelKind, lineKey } = parseChannelLine(field(form, "channelLine"));
   const step1Body = field(form, "step1Body");
   const step1Delay = Number.parseInt(field(form, "step1Delay") || "0", 10);
@@ -200,7 +204,7 @@ export async function saveSequenceAction(form: FormData): Promise<void> {
     await saveConversationSequence(pool, companyId, person, {
       slug,
       name,
-      triggerKind,
+      triggerKind: "manual",
       channelKind,
       lineKey,
       steps,
@@ -221,6 +225,7 @@ export async function enrollSequenceAction(form: FormData): Promise<void> {
   const companyId = instanceCompanyId();
   if (!pool || !companyId) redirect(`${INBOX_PATH}?notice=unavailable`);
 
+  requireManualSequence(form);
   const sequenceId = field(form, "sequenceId");
   const contactId = field(form, "contactId");
   const threadId = field(form, "threadId");
@@ -228,6 +233,7 @@ export async function enrollSequenceAction(form: FormData): Promise<void> {
   try {
     await enrollConversationSequence(pool, companyId, person, {
       sequenceId,
+      intentId: field(form, "intentId"),
       contactId,
       ...(threadId ? { threadId } : {}),
     });
@@ -252,11 +258,12 @@ export async function changeEnrollmentAction(form: FormData): Promise<void> {
   const op = opRaw === "pause" || opRaw === "resume" || opRaw === "cancel" ? opRaw : null;
   if (!enrollmentId || !op) redirect(`${INBOX_PATH}?notice=invalid`);
   try {
-    await changeConversationEnrollment(pool, companyId, person, {
+    const result = await changeConversationEnrollment(pool, companyId, person, {
       enrollmentId,
       op,
       ...(expectedRevision ? { expectedRevision } : {}),
     });
+    if (!result.changed) throw new Error("Enrollment not changed");
   } catch (error) {
     logEvent("plugins.unavailable", error);
     redirect(`${INBOX_PATH}?notice=error`);
@@ -297,7 +304,8 @@ export async function toggleChannelAction(form: FormData): Promise<void> {
   const { kind, lineKey } = parseChannelLine(field(form, "channelLine"));
   const active = field(form, "active") === "true";
   try {
-    await setConversationChannelActive(pool, companyId, person, { kind, lineKey, active });
+    if (!(await setConversationChannelActive(pool, companyId, person, { kind, lineKey, active })))
+      throw new Error("Channel not found");
   } catch (error) {
     logEvent("plugins.unavailable", error);
     redirect(`${INBOX_PATH}?notice=error`);

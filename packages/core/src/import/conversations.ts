@@ -130,6 +130,7 @@ export interface ConversationSequenceImport {
   readonly steps: readonly SequenceStepInput[];
   readonly contactId: string;
   readonly threadId?: string;
+  readonly activityId?: string;
   readonly authorId?: string;
   readonly state?: EnrollmentState;
   readonly currentStep?: number;
@@ -197,6 +198,7 @@ export async function importConversationSequence(
     lineKey: checked.lineKey,
     steps: checked.steps,
     contactId: validateImportUuid(input.contactId, "contactId"),
+    ...(input.activityId ? { activityId: validateImportUuid(input.activityId, "activityId") } : {}),
     ...(input.threadId ? { threadId: validateImportUuid(input.threadId, "threadId") } : {}),
     ...(input.authorId ? { authorId: validateImportUuid(input.authorId, "authorId") } : {}),
     state,

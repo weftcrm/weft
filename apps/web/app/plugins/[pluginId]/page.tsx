@@ -113,6 +113,7 @@ export default async function PluginMenuPage({
       "sequence_canceled",
       "sequence_sent",
       "sequence_idle",
+      "manual_only",
       "channel_missing",
       "channel_updated",
       "wait_rule_saved",
