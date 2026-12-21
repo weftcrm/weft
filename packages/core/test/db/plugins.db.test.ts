@@ -49,6 +49,7 @@ import {
   type PluginContextTarget,
   parsePrivateTrustConfig,
   pluginDeclarations,
+  pluginNumber,
   pluginSlot,
   projectPluginContact,
   projectPluginEvent,
@@ -2598,6 +2599,7 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0080_active_customers.sql",
     "packages/core/migrations/0081_company_records.sql",
     "packages/core/migrations/0082_line_extensions.sql",
+    "packages/core/migrations/0083_plugin_numbers.sql",
     "packages/core/src/plugin-integrity/upgrade.ts",
     "packages/core/migrations/0078_connectors.sql",
     "packages/core/src/connectors/vault.ts",
@@ -3473,7 +3475,7 @@ it("shares one company record across contacts and protects concurrent writes and
     ui: [],
     jobs: [],
     data: {
-      adds: { companyRecordTypes: [resource, "shared.blind"] },
+      adds: { companyRecordTypes: [resource, "shared.blind"], numberSeries: ["ticket"] },
       search: [],
       export: false,
       grants: [
@@ -3519,6 +3521,12 @@ it("shares one company record across contacts and protects concurrent writes and
     const token = await issuePluginContext(pool, target);
     if (!token) throw new Error("Missing context");
     return {
+      number: (assign: boolean, idempotencyKey: string) =>
+        pluginNumber(pool, target, token, assign, {
+          series: "ticket",
+          idempotencyKey,
+          ...(assign ? { resource, recordId: "open" } : {}),
+        }),
       malformed: (fields: string) =>
         asViewer(pool, company, viewer, async (client) => {
           const result = await client.query(
@@ -3626,6 +3634,11 @@ it("shares one company record across contacts and protects concurrent writes and
   const southView = await context(southReader, b);
   const westView = await context(outside, remote);
   const original = { status: "ok", record: { value: fields.value, version: 1 } };
+  const ticket = randomUUID();
+  expect(await northView.number(true, ticket)).toEqual({ status: "denied" });
+  expect(await southView.number(true, ticket)).toEqual({ status: "ok", number: 1 });
+  expect(await northView.number(false, ticket)).toEqual({ status: "ok", number: 1 });
+  expect(await westView.number(false, ticket)).toEqual({ status: "denied" });
   expect(await northView.read("open")).toEqual(original);
   expect(await northView.update("open")).toEqual({ status: "denied" });
   expect(await southView.read("open")).toEqual(original);
@@ -3888,3 +3901,186 @@ it("imports independent order revisions once and rechecks both sites for every c
   expect(await listSalesRevisions(business, company, sales)).toEqual([]);
   expect(await downloadSalesCopy(business, company, sales, result.targetId, "it")).toBeUndefined();
 });
+
+it("numbers plugin records atomically across sites and isolates tenants and plugins", async () => {
+  await admin.query("delete from weft.plugin_contexts where company_id=$1", [company]);
+  const resource = "saluti.greeting";
+  const series = "invoice";
+  const key = randomUUID();
+  async function setup(companyId: string, actor: WebActor, pluginId: string) {
+    const card = JSON.stringify({
+      ...saluti,
+      id: pluginId,
+      actions: [],
+      jobs: [],
+      ui: [],
+      data: {
+        ...saluti.data,
+        adds: { recordTypes: [resource], numberSeries: [series, "ticket"] },
+        search: [],
+        grants: saluti.data.grants.filter((g) => g.resource === resource),
+      },
+    });
+    expect(await installPlugin(business, companyId, actor, card)).toEqual({ answer: "installed" });
+    await changePlugin(business, companyId, actor, "enable", pluginId);
+    const siteId = await createSite(business, companyId, actor, pluginId);
+    const target: PluginContextTarget = {
+      companyId,
+      actor,
+      pluginId,
+      publisher: saluti.publisher,
+      operation: "core.plugin.records@1",
+      targetId: await createContact(business, companyId, actor, {
+        kind: "person",
+        name: "Sample",
+        siteId,
+      }),
+    };
+    async function create(recordKey: string, t = target, token?: string) {
+      expect(
+        await writePluginRecord(business, t, token ?? (await needToken(t)), {
+          resource,
+          recordKey,
+          op: "create",
+          fields: { label: "Sample", value: "Example" },
+        }),
+      ).toMatchObject({ status: "saved" });
+    }
+    async function assign(recordId: string, idempotencyKey: string, t = target, s = series) {
+      return pluginNumber(business, t, await needToken(t), true, {
+        series: s,
+        resource,
+        recordId,
+        idempotencyKey,
+      });
+    }
+    await create("first");
+    return { assign, create, target, card };
+  }
+  const pluginId = "com.example.numbered";
+  const { assign, create, target, card } = await setup(company, owner, pluginId);
+  const session = await openImportSession(business, company, owner, {
+    source: "sample",
+    adapterKind: "subject_records",
+    batchKey: "numbers",
+  });
+  const historical = randomUUID();
+  const row = {
+    sourceTable: "archive",
+    sourceKey: "high",
+    contactId: target.targetId,
+    authorId: owner.id,
+    createdAt: "2019-10-10T10:00:00Z",
+    kind: "plugin" as const,
+    pluginId,
+    resource,
+    recordKey: "historic",
+    label: "Old",
+    value: "Original",
+    policy: { subjects: [target.targetId] },
+    numbers: [{ series, number: 84, idempotencyKey: historical }],
+  };
+  const apply = (input: typeof row) =>
+    importSubjectRecord(business, company, owner, session, input);
+  expect((await apply(row)).outcome).toBe("applied");
+  expect((await apply(row)).outcome).toBe("skipped");
+  expect(
+    (
+      await apply({
+        ...row,
+        sourceKey: "low",
+        recordKey: "low",
+        numbers: [{ series, number: 7, idempotencyKey: randomUUID() }],
+      })
+    ).outcome,
+  ).toBe("applied");
+  await expect(
+    apply({
+      ...row,
+      sourceKey: "rollback",
+      recordKey: "rollback",
+      numbers: [{ series, number: 999, idempotencyKey: randomUUID() }, ...row.numbers],
+    }),
+  ).rejects.toThrow();
+  await closeImportSession(business, company, owner, session, "completed");
+  const read = async (params: Record<string, string>, t = target) =>
+    pluginNumber(business, t, await needToken(t), false, { series, ...params });
+  expect(await read({ idempotencyKey: historical })).toEqual({ status: "ok", number: 84 });
+  expect(await read({ recordId: "low", resource })).toEqual({ status: "ok", number: 7 });
+  const retryToken = await needToken(target);
+  const retries = await Promise.all(
+    Array.from({ length: 12 }, () =>
+      pluginNumber(business, target, retryToken, true, {
+        series,
+        resource,
+        recordId: "first",
+        idempotencyKey: key,
+      }),
+    ),
+  );
+  expect(retries).toEqual(Array(12).fill({ status: "ok", number: 85 }));
+  expect(await assign("first", randomUUID())).toEqual({ status: "denied" });
+  expect(await assign("first", key, target, "ticket")).toEqual({ status: "ok", number: 1 });
+  expect(await assign("first", key, target, "missing")).toEqual({ status: "denied" });
+  const siteId = await createSite(business, company, owner, "Second numbers");
+  const second = {
+    ...target,
+    targetId: await createContact(business, company, owner, {
+      kind: "person",
+      name: "Second",
+      siteId,
+    }),
+  };
+  expect(await read({ idempotencyKey: key }, second)).toEqual({ status: "denied" });
+  const entries = Array.from({ length: 32 }, (_, i) => ({
+    id: "row" + i,
+    t: i % 2 ? target : second,
+  }));
+  const creators = new Map([
+    [target, await needToken(target)],
+    [second, await needToken(second)],
+  ]);
+  for (const { id, t } of entries) await create(id, t, creators.get(t));
+  const tokens = new Map([
+    [target, await needToken(target)],
+    [second, await needToken(second)],
+  ]);
+  const results = await Promise.all(
+    entries.map(({ id, t }) =>
+      pluginNumber(business, t, tokens.get(t) ?? "", true, {
+        series,
+        resource,
+        recordId: id,
+        idempotencyKey: randomUUID(),
+      }),
+    ),
+  );
+  expect(results.map((r) => (r.status === "ok" ? r.number : 0)).sort((a, b) => a - b)).toEqual(
+    entries.map((_, i) => 86 + i),
+  );
+  for (const scope of [
+    await setup(other, otherOwner, pluginId),
+    await setup(company, owner, "com.example.another"),
+  ]) {
+    expect(
+      await pluginNumber(business, scope.target, await needToken(target), true, {
+        series,
+        resource,
+        recordId: "first",
+        idempotencyKey: key,
+      }),
+    ).toEqual({ status: "denied" });
+    expect(await scope.assign("first", key)).toEqual({ status: "ok", number: 1 });
+  }
+  await perform("uninstall", pluginId);
+  await installPlugin(business, company, owner, card);
+  await perform("enable", pluginId);
+  expect(await assign("first", key)).toEqual({ status: "ok", number: 85 });
+  await create("next");
+  expect(await assign("next", randomUUID())).toEqual({ status: "ok", number: 118 });
+  const audit = await admin.query(
+    "select count(*)::int as total,count(import_session)::int as imported from weft.plugin_numbers where company_id=$1 and plugin_id=$2 and series=$3",
+    [company, pluginId, series],
+  );
+  expect(audit.rows).toEqual([{ total: 36, imported: 2 }]);
+}, 30000);

@@ -128,6 +128,13 @@ export const MANIFEST_SCHEMA = freezeTree({
           type: "object",
           additionalProperties: false,
           properties: {
+            numberSeries: {
+              type: "array",
+              minItems: 1,
+              maxItems: 64,
+              uniqueItems: true,
+              items: text("^[a-z0-9][a-z0-9_-]{0,62}$", 63),
+            },
             companyRecordTypes: {
               type: "array",
               maxItems: 64,

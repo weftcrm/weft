@@ -100,6 +100,7 @@ export interface PluginManifest {
   readonly providesCapabilities: Readonly<Partial<Record<CapabilityName, string>>>;
   readonly data: {
     readonly adds: {
+      readonly numberSeries?: readonly string[];
       readonly companyRecordTypes?: readonly string[];
       readonly recordTypes: readonly string[];
       readonly lineKinds: readonly LineKind[];
@@ -361,6 +362,7 @@ export function checkStoredManifest(
     data: {
       ...raw.data,
       adds: {
+        ...(raw.data.adds?.numberSeries ? { numberSeries: raw.data.adds.numberSeries } : {}),
         ...(raw.data.adds?.companyRecordTypes
           ? { companyRecordTypes: raw.data.adds.companyRecordTypes }
           : {}),

@@ -43,6 +43,9 @@ export function additiveUpgrade(before: PluginManifest, after: PluginManifest) {
     before.publisher === after.publisher &&
     isDeepStrictEqual(before.providesCapabilities, after.providesCapabilities) &&
     before.data.adds.recordTypes.every((type) => after.data.adds.recordTypes.includes(type)) &&
+    (before.data.adds.numberSeries ?? []).every((series) =>
+      after.data.adds.numberSeries?.includes(series),
+    ) &&
     (before.data.adds.companyRecordTypes ?? []).every((type) =>
       after.data.adds.companyRecordTypes?.includes(type),
     ) &&

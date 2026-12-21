@@ -402,6 +402,7 @@ export {
   type PluginRecordRow,
   type PluginRecordUndoResult,
   type PluginRecordWriteResult,
+  pluginNumber,
   projectPluginContact,
   projectPluginEvent,
   projectPluginEventForDispatch,

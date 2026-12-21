@@ -9,6 +9,8 @@ export const RPC_METHODS = [
   "records.list",
   "records.read",
   "records.write",
+  "numbers.assign",
+  "numbers.read",
   "actions.call",
 ] as const;
 export type RpcMethod = (typeof RPC_METHODS)[number];

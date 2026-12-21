@@ -47,7 +47,23 @@ export interface PluginClient {
     recordId?: string,
     options?: WriteRecordOptions,
   ): Promise<unknown>;
+  assignNumber(
+    series: string,
+    resource: string,
+    recordId: string,
+    idempotencyKey: string,
+  ): Promise<number>;
+  readNumber(
+    series: string,
+    by: { resource: string; recordId: string } | { idempotencyKey: string },
+  ): Promise<number>;
   callAction(ref: string, input: Readonly<Record<string, unknown>>): Promise<unknown>;
+}
+
+function checkedNumber(value: unknown): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1)
+    throw new PluginRpcError("protocol", "Invalid number.");
+  return value;
 }
 
 export function createPluginClient(
@@ -132,6 +148,14 @@ export function createPluginClient(
           ? {}
           : { idempotencyKey: writeOptions.idempotencyKey }),
       });
+    },
+    async assignNumber(series, resource, recordId, idempotencyKey) {
+      return checkedNumber(
+        await send("numbers.assign", { series, resource, recordId, idempotencyKey }),
+      );
+    },
+    async readNumber(series, by) {
+      return checkedNumber(await send("numbers.read", { series, ...by }));
     },
     callAction(ref, input) {
       return send("actions.call", { ref, input });

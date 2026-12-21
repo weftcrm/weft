@@ -10,6 +10,7 @@ import { withCompany } from "../context.ts";
 import {
   listPluginRecords,
   type PluginContextTarget,
+  pluginNumber,
   projectPluginContact,
   projectPluginEventForDispatch,
   readPluginRecord,
@@ -411,6 +412,21 @@ async function startPluginRunner(
             return found.status === "ok"
               ? { id: call.id, ok: true, result: found.record }
               : denied(call, found.status);
+          }
+          if (call.method === "numbers.assign" || call.method === "numbers.read") {
+            const result = await pluginNumber(
+              pools.business,
+              target,
+              token,
+              call.method === "numbers.assign",
+              call.params,
+              bounds,
+            );
+            signal.throwIfAborted();
+            if (result.status === "timeout") throw new RunnerError("timeout");
+            return result.status === "ok"
+              ? { id: call.id, ok: true, result: result.number }
+              : denied(call, result.status);
           }
           if (call.method === "records.write") {
             const { resource, op, fields, recordId, expectedVersion, idempotencyKey } = call.params;

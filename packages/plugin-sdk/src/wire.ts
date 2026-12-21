@@ -224,6 +224,26 @@ export function checkedRequest(input: unknown): RpcRequest {
       }
       if (Object.hasOwn(params, "cursor") && !isRecordKey(params.cursor)) protocol();
       break;
+    case "numbers.assign":
+    case "numbers.read": {
+      const assign = request.method === "numbers.assign";
+      const keyed = Object.hasOwn(params, "idempotencyKey");
+      exactKeys(params, [
+        "series",
+        ...(assign || !keyed ? ["resource", "recordId"] : []),
+        ...(assign || keyed ? ["idempotencyKey"] : []),
+      ]);
+      if (
+        !isRecordKey(params.series) ||
+        ((assign || keyed) && !isUuid(params.idempotencyKey)) ||
+        ((assign || !keyed) &&
+          (!isDottedName(params.resource) ||
+            params.resource.startsWith("core.") ||
+            !isRecordKey(params.recordId)))
+      )
+        protocol();
+      break;
+    }
     case "records.read":
       exactKeys(params, ["resource", "recordId", "fields"]);
       if (
