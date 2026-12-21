@@ -295,6 +295,7 @@ function checkLinks(manifest: PluginManifest): ManifestIssue | undefined {
     if (
       !adds.companyRecordTypes?.includes(evidence.proof) ||
       evidence.state === evidence.proof ||
+      companySchemas?.[evidence.state]?.immutable === true ||
       purpose === proofRef ||
       fields?.[purpose] !== "text" ||
       fields[proofRef] !== "text" ||

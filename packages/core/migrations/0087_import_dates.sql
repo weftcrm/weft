@@ -346,6 +346,7 @@ begin
     then return false; end if;
   return (types ? (evidence->>'proof') and types ? (evidence->>'state')
     and evidence->>'proof'<>evidence->>'state'
+    and coalesce(schemas->(evidence->>'state')->'immutable','false'::jsonb) <> 'true'::jsonb
     and jsonb_array_length(evidence->'purposes') between 1 and 64
     and not exists(select from jsonb_array_elements(evidence->'purposes') v
       where jsonb_typeof(v)<>'string' or v#>>'{}' !~ '^[a-z][a-z0-9_.-]{0,63}$')
@@ -472,6 +473,9 @@ begin
         then return '{"status":"denied"}'; end if;
     end if;
     if item.version<>p_version then
+      if p_op in ('link','unlink') and
+         weft.company_declared(card.manifest,p_resource,'read',array['version']) is not true
+        then return '{"status":"denied"}'; end if;
       return jsonb_build_object('status','version_conflict','current_version',item.version);
     end if;
     action_name := 'core.plugin.record.updated';

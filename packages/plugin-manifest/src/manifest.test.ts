@@ -123,6 +123,40 @@ describe("checkManifest", () => {
     expect(nested.issues).toEqual(result.issues);
   });
 
+  it("keeps consent revocable even when the proof is immutable", () => {
+    const proof = "shared.proof",
+      state = "shared.state";
+    const check = (immutable: boolean) =>
+      checkManifest(
+        card({
+          data: {
+            adds: { companyRecordTypes: [proof, state] },
+            search: [],
+            export: false,
+            grants: [],
+            companySchemas: {
+              [proof]: { immutable: true },
+              [state]: {
+                immutable,
+                publicFields: { use: "text", ref: "text", withdrawn: "boolean" },
+              },
+            },
+            consentEvidence: {
+              proof,
+              state,
+              purposes: ["archive"],
+              fields: { purpose: "use", proofRef: "ref", revoked: "withdrawn" },
+            },
+          },
+        }),
+      );
+    expect(check(false).ok).toBe(true);
+    expect(check(true)).toMatchObject({
+      ok: false,
+      issues: [{ code: "reference", path: "manifest.data.consentEvidence" }],
+    });
+  });
+
   it("restricts link grants to the subject of a company record", () => {
     const check = (resource: string, fields: string[], immutable: unknown = true) =>
       checkManifest(

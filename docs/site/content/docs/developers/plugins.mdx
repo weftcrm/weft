@@ -526,7 +526,7 @@ Creation requires a read grant on at least one supported field, a create grant a
 
 Reads and updates check the authenticated person's current notes permissions, site and assignment on at least one stored link. Restricted text requires assignment on that link. Missing and inaccessible keys both return `denied` for reads and updates. On `version_conflict`, read again before deciding whether to retry.
 
-Use `client.writeRecord(resource, "link", { subject: contactId }, key, { expectedVersion })` or `"unlink"`. Both require a dedicated grant such as `{ "resource": "bottega.shelf", "op": "link", "fields": ["subject"] }`, write access to the named contact and a writable active link. Each successful change advances the version and records a fact. The final link cannot be removed. Ended links remain in history and confer no access.
+Use `client.writeRecord(resource, "link", { subject: contactId }, key, { expectedVersion })` or `"unlink"`. Both require a dedicated grant such as `{ "resource": "bottega.shelf", "op": "link", "fields": ["subject"] }`, write access to the named contact and a writable active link. A stale link or unlink returns `denied` unless the plugin can read `version`. Each successful change advances the version and records a fact. The final link cannot be removed. Ended links remain in history and confer no access.
 
 After migration `0087_import_dates`, existing plugins that change links must declare the new grant. An `update` grant on `value` alone no longer permits either link operation. Set `data.companySchemas[resource].immutable` to `true` to prevent changes to the stored `value` after creation, even with an explicit update grant. A separate label update remains possible with the corresponding grant.
 
@@ -536,7 +536,7 @@ Private code uses the same records context. Listing, undo, search and MCP access
 
 ## Consent evidence
 
-Declare two company record types and these entries inside `data`. Public fields name typed properties of the state record's `value` that Weft can check. They do not expose the record to assistants. Installation rejects missing, private or incorrectly typed mappings. The optional `revokedAt` must be absent or null for a live decision.
+Declare two company record types and these entries inside `data`. Public fields name typed properties of the state record's `value` that Weft can check. They do not expose the record to assistants. Installation rejects missing, private or incorrectly typed mappings. The proof may be immutable. The state must remain mutable so the plugin can revoke consent. The optional `revokedAt` must be absent or null for a live decision.
 
 ```json
 {

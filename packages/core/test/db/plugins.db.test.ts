@@ -3411,6 +3411,12 @@ it("imports immutable private assets and checks both sites, assignment, purpose 
       ]),
     },
   };
+  const invalidCard = structuredClone(card);
+  Object.assign(invalidCard.data.companySchemas[state], { immutable: true });
+  expect(await installPlugin(business, company, owner, JSON.stringify(invalidCard))).toMatchObject({
+    answer: "manifest",
+    refusal: { issues: [{ code: "reference", path: "manifest.data.consentEvidence" }] },
+  });
   expect(await installPlugin(business, company, owner, JSON.stringify(card))).toEqual({
     answer: "installed",
   });
@@ -3423,6 +3429,11 @@ it("imports immutable private assets and checks both sites, assignment, purpose 
     operation: "core.plugin.records@1",
     targetId: subjects[0] as string,
   };
+  const immutableState = await admin.query(
+    "select weft.plugin_card_shape(jsonb_set(manifest,array['data','companySchemas',$2::text,'immutable'],'true')) as accepted from weft.plugins where plugin_id=$1 and company_id=$3",
+    [pluginId, state, company],
+  );
+  expect(immutableState.rows[0].accepted).toBe(false);
   const shape = async (field: string) =>
     (
       await admin.query(
@@ -3865,7 +3876,13 @@ it("shares one company record across contacts and protects concurrent writes and
     data: {
       adds: {
         numberSeries: ["ticket"],
-        companyRecordTypes: [resource, "shared.blind", "shared.joint", "shared.fixed"],
+        companyRecordTypes: [
+          resource,
+          "shared.blind",
+          "shared.joint",
+          "shared.fixed",
+          "shared.links",
+        ],
       },
       companySchemas: {
         "shared.joint": { visibility: "all" },
@@ -3876,6 +3893,7 @@ it("shares one company record across contacts and protects concurrent writes and
       grants: [
         { resource, op: "link", fields: ["subject"] },
         { resource: "shared.joint", op: "link", fields: ["subject"] },
+        { resource: "shared.links", op: "link", fields: ["subject"] },
         { resource: "shared.blind", op: "create", fields: ["record_key", "label", "value"] },
         ...saluti.data.grants
           .filter((g) => g.resource === "saluti.greeting")
@@ -4080,6 +4098,29 @@ it("shares one company record across contacts and protects concurrent writes and
   expect(await southView.change("unlink", b, 1, "shared.joint")).toEqual({ status: "denied" });
   expect(await southView.change("link", neighbor, 1, "shared.joint")).toEqual({ status: "denied" });
   expect(await southView.change("unlink", b, 2, "shared.joint")).toEqual({ status: "denied" });
+  // Seed a record because this resource grants only link, without create or read.
+  await admin.query(
+    `
+    with seeded as (
+      insert into weft.plugin_company_records(company_id,plugin,resource,record_key,label,value)
+      select company_id,id,'shared.links','links','Sample','{}' from weft.plugins
+      where company_id=$1 and plugin_id=$2 returning id
+    )
+    insert into weft.record_subjects(company_id,kind,record_id,subject_id,origin,label,restricted)
+    select $1,'plugin',id,$3,'plugin','operational',false from seeded`,
+    [company, pluginId, a],
+  );
+  const links = await context(sales, a);
+  expect(await links.change("link", b, 2, "shared.links")).toEqual({ status: "denied" });
+  expect(await links.change("link", b, 1, "shared.links")).toMatchObject({
+    status: "saved",
+    version: 2,
+  });
+  expect(await links.change("unlink", b, 1, "shared.links")).toEqual({ status: "denied" });
+  expect(await links.change("unlink", b, 2, "shared.links")).toMatchObject({
+    status: "saved",
+    version: 3,
+  });
   const fixed = await context(sales, a);
   expect(await fixed.create("links", [a, b], true, "shared.fixed")).toMatchObject({
     status: "saved",
