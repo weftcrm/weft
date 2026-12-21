@@ -75,3 +75,22 @@ Open a version 1 `private_assets` session and call `importAsset` in `packages/co
 Open a version 1 session with adapter kind `timeline`. Use `importAgenda` for activities and `importStatusChange` for status transitions. Supply source table and key, contact ID, original author and a timestamp with offset. Repeat an identical row to retrieve the same receipt. Changed input returns a conflict.
 
 Activities require a subject policy, assigned user, completion flag, absolute start at minute precision and IANA time zone. Unknown outcome codes start inactive with the code as both labels. The owner can translate and activate them in Settings. Imported tasks send no assignment notification. A transition stores its original time, previous and next statuses and optional absolute deadline. An omitted deadline uses the destination status default. Loading history leaves the live status unchanged and emits no rule event. These import functions are unavailable to assistants.
+
+## Historical quotes and orders
+
+Stop the old application and workers before applying `0082_line_extensions`. The migration grants `weft_business` access to `weft.import_sales_revision` and `weft.sales_history`. Older processes reject the new grants. Restart all processes together on the updated release.
+
+Open a version 1 `sales` session with a source and batch key. Call `importSalesRevision` in `packages/core/src/import/sales.ts` once per revision with the business pool, company ID, owner actor, session credentials and the following input.
+
+- Give each revision its own `sourceTable` and `sourceKey` pair. Supply `kind` (`quote` or `order`), `year`, positive `sequence`, company user `authorId`, original `createdAt`, contact IDs in `subjects` and `purpose` (`operational` or `consent`).
+- Freeze the printed values in `document`. Include `number`, `revision`, `date` (YYYY-MM-DD), `title`, `company` with `name` and `details`, `contact`, `terms`, `money` and 1 to 500 `lines`.
+- Each line needs a unique `id`, `text`, positive integer `quantity`, `money` and an `extensions` array. Use an empty array for plain lines. Each side can appear once per line. Supply `side`, `schema`, `reference`, printable `text` and a `data` object for each extension.
+- Use `null` for unpriced money fields. For priced documents, preserve the currency, tax regime and version, discount rule, legal notes, VAT breakdown and totals. Encode amounts as integer strings in minor units, such as `"1102"` for EUR 11.02. Rates and discounts use basis points.
+
+The first imported revision reserves the document number and raises the annual counter for that kind to at least `sequence`. Keep gaps in the source revision numbers. Set `previousId` to the preceding imported revision’s `targetId`. The revision must increase while the kind, number, year, sequence, subjects and quote link stay the same.
+
+An order can stand alone. To link it to an imported quote revision, supply its `quoteId`, matching subjects and nonblank `evidence` documenting the link.
+
+A new revision returns `applied`. Replaying identical input for the same source, table and key returns `skipped`. Changed input returns `conflict` and leaves the original intact. For reconciliation, both applied and skipped receipts report `lineGrossGapMinor`, the sum of line gross amounts minus the document gross, or `null` without document prices. Keep the original totals even when rounding leaves a gap.
+
+Historical records are read-only. After a contact merge, look up history on the surviving contact. Lists, previews and copies require access to every subject and permission to read the title and lines. Consent-dependent records stay closed pending proof. PDF copies render on demand from the selected revision without storing a print action. No MCP tools expose this import or history.
