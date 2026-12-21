@@ -6,6 +6,7 @@ import {
   issuePluginContext,
   listPluginRecords,
   type PluginContextTarget,
+  pluginRecordJson,
   projectPluginContact,
   projectPluginEvent,
   readPluginRecord,
@@ -119,4 +120,11 @@ it("validates plugin record list, read, write, and undo bounds before connecting
     }),
   ).toEqual({ status: "denied" });
   expect(connect).toHaveBeenCalledTimes(1);
+});
+
+it("rejects malformed record text before PostgreSQL can echo values", () => {
+  for (const value of ["sample\0text", "sample\ud800text"]) {
+    expect(() => pluginRecordJson({ value })).toThrow(/^Invalid plugin record$/);
+  }
+  expect(pluginRecordJson({ value: "\u{1f4e6}" })).toBe(JSON.stringify({ value: "\u{1f4e6}" }));
 });

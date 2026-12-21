@@ -462,6 +462,29 @@ For historical notes and contact-scoped plugin rows, open an import session with
 
 Use `checkIncomingDuplicates` on the operator side of intake. Pass the operator and a private warning handler. The result to the caller is empty. The handler gets at most the site and assignee allowed by the existing duplicate-check budget and grants. Keep the public response independent of the warning.
 
+## Company records
+
+Declare `"adds": { "companyRecordTypes": ["bottega.shelf"] }` inside `data`. Keep this type out of `recordTypes` and `search`. Grant `create` on `record_key`, `label` and `value`, `read` on the returned fields and `update` on the changed fields. A key belongs to one company, installation and resource.
+
+```ts
+const resource = "bottega.shelf";
+await client.writeRecord(resource, "create", {
+  record_key: "box", label: "Box", value: { count: 1 },
+}, undefined, { policy: { subjects: [contactId, otherId] } });
+const box = await client.readRecord(resource, "box", ["version", "value"]) as { version: number };
+await client.writeRecord(resource, "update", { value: { count: 2 } }, "box", {
+  expectedVersion: box.version,
+});
+```
+
+Creation requires a read grant on at least one supported field, a create grant and write access to every proposed subject, including the context contact. Omit the idempotency key. A repeat returns `record_exists` only to an authorized writer. Choose an unpredictable key such as a random UUID. Never derive it from personal data. An exclusive create can succeed on a free key and return `denied` on an inaccessible key, so anyone allowed to create can infer a collision.
+
+Reads and updates check the authenticated person's current notes permissions, site and assignment on at least one stored link. Restricted text requires assignment on that link. Missing and inaccessible keys both return `denied` for reads and updates. On `version_conflict`, read again before deciding whether to retry.
+
+Links stay fixed at creation. After a contact merge, each step from the original contact through the survivor must pass the checks for that link. Unmerge restores the original path without rolling back edits. To release restricted text, call `reviewRecord` with kind `plugin`, the record UUID and a reason. Review requires an enabled installation and write access with assignment across all subjects. It removes only the assignment restriction.
+
+Private code uses the same records context. Listing, undo, search and MCP access are unavailable for these records. Audit facts omit keys, labels and values. For history use the same `subject_records` session and `importSubjectRecord` with `kind: "plugin"`. A second source claiming an existing key returns `conflict`. Restoration within retention preserves the shared version. Purge removes it.
+
 ## Signed upgrades and record bindings
 
 Weft checks `engines.weft` against the plugin contract version `0.1.0` on installation, update and restoration. An upgrade requires a higher three-part version, the same plugin and publisher identity, a trusted signing key for that publisher, fresh company approval and explicit permission consent. Keep existing record types, granted record fields, line definitions, capabilities provided and versioned record bindings stable.

@@ -100,6 +100,7 @@ export interface PluginManifest {
   readonly providesCapabilities: Readonly<Partial<Record<CapabilityName, string>>>;
   readonly data: {
     readonly adds: {
+      readonly companyRecordTypes?: readonly string[];
       readonly recordTypes: readonly string[];
       readonly lineKinds: readonly LineKind[];
     };
@@ -257,6 +258,10 @@ function checkLinks(manifest: PluginManifest): ManifestIssue | undefined {
     }
     return undefined;
   };
+  for (const [index, type] of (manifest.data.adds.companyRecordTypes ?? []).entries()) {
+    if (manifest.data.adds.recordTypes.includes(type) || manifest.data.search.includes(type))
+      return { code: "reference", path: `manifest.data.adds.companyRecordTypes[${index}]` };
+  }
   const readable = new Set(manifest.data.adds.recordTypes);
   for (const [index, grant] of manifest.data.grants.entries()) {
     if (grant.op === "read") readable.add(grant.resource);
@@ -356,6 +361,9 @@ export function checkStoredManifest(
     data: {
       ...raw.data,
       adds: {
+        ...(raw.data.adds?.companyRecordTypes
+          ? { companyRecordTypes: raw.data.adds.companyRecordTypes }
+          : {}),
         recordTypes: raw.data.adds?.recordTypes ?? [],
         lineKinds: raw.data.adds?.lineKinds ?? [],
       },

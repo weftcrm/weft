@@ -56,12 +56,30 @@ function granted(manifest: PluginManifest, request: RpcRequest): boolean {
     return typeof ref === "string" && manifest.actions.some((action) => action.calls.includes(ref));
   }
   const resource = params.resource;
+  const company =
+    typeof resource === "string" && manifest.data.adds.companyRecordTypes?.includes(resource);
   if (
     typeof resource !== "string" ||
-    (!resource.startsWith("core.") && !manifest.data.adds.recordTypes.includes(resource))
+    (company &&
+      ((params.op === "create" && !params.policy) || params.idempotencyKey !== undefined)) ||
+    (!company &&
+      !resource.startsWith("core.") &&
+      !manifest.data.adds.recordTypes.includes(resource))
   ) {
     return false;
   }
+  if (
+    company &&
+    params.op === "create" &&
+    !manifest.data.grants.some(
+      (grant) =>
+        grant.resource === resource &&
+        grant.op === "read" &&
+        "fields" in grant &&
+        grant.fields.some((field) => ["record_key", "label", "value", "version"].includes(field)),
+    )
+  )
+    return false;
   const op = request.method === "records.read" ? "read" : params.op;
   const fields = Array.isArray(params.fields)
     ? params.fields

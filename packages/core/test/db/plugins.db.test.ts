@@ -39,6 +39,7 @@ import {
   loadOfficialPlugin,
   loadPrivatePlugin,
   MIGRATOR_ROLE,
+  mergeContacts,
   openAssetDownload,
   openImportSession,
   type PluginContextTarget,
@@ -54,12 +55,14 @@ import {
   readRoles,
   releasePluginContext,
   restorePlugin,
+  reviewRecord,
   revokeAsset,
   searchAuditActor,
   setPersonRoles,
   setPersonSites,
   sweepPlugins,
   undoPluginRecord,
+  unmergeContacts,
   withCompany,
   writePluginRecord,
 } from "../../src/index.ts";
@@ -2583,6 +2586,7 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0076_plugin_upgrade.sql",
     "packages/core/migrations/0077_private_assets.sql",
     "packages/core/migrations/0080_active_customers.sql",
+    "packages/core/migrations/0081_company_records.sql",
     "packages/core/src/plugin-integrity/upgrade.ts",
     "packages/core/migrations/0078_connectors.sql",
     "packages/core/src/connectors/vault.ts",
@@ -3447,3 +3451,255 @@ it("isolates connector credentials and invalidates references on rotation and re
     vi.unstubAllEnvs();
   }
 });
+
+it("shares one company record across contacts and protects concurrent writes and history", async () => {
+  const pluginId = "com.example.shared";
+  const resource = "shared.shelf";
+  const card = JSON.stringify({
+    ...saluti,
+    id: pluginId,
+    actions: [],
+    ui: [],
+    jobs: [],
+    data: {
+      adds: { companyRecordTypes: [resource, "shared.blind"] },
+      search: [],
+      export: false,
+      grants: [
+        { resource: "shared.blind", op: "create", fields: ["record_key", "label", "value"] },
+        ...saluti.data.grants
+          .filter((g) => g.resource === "saluti.greeting")
+          .map((g) => ({ ...g, resource })),
+      ],
+    },
+  });
+  expect(await installPlugin(business, company, owner, card)).toEqual({ answer: "installed" });
+  await perform("enable", pluginId);
+  const north = await createSite(business, company, owner, "Shared north");
+  const south = await createSite(business, company, owner, "Shared south");
+  await setPersonSites(business, company, owner, sales.id, [north, south]);
+  const a = await createContact(business, company, sales, {
+    kind: "person",
+    name: "One",
+    siteId: north,
+  });
+  const b = await createContact(business, company, sales, {
+    kind: "person",
+    name: "Two",
+    siteId: south,
+  });
+  const c = await createContact(business, company, owner, {
+    kind: "person",
+    name: "Three",
+    siteId: north,
+  });
+  const policy = { subjects: [a, b] };
+  const recordKey = "state";
+  const fields = { label: "Private marker", value: "Private sample" };
+  async function context(viewer: WebActor, targetId: string, pool = business) {
+    const target: PluginContextTarget = {
+      companyId: company,
+      actor: viewer,
+      pluginId,
+      publisher: saluti.publisher,
+      operation: "core.plugin.records@1",
+      targetId,
+    };
+    const token = await issuePluginContext(pool, target);
+    if (!token) throw new Error("Missing context");
+    return {
+      malformed: (fields: string) =>
+        asViewer(pool, company, viewer, async (client) => {
+          const result = await client.query(
+            "select weft.plugin_record_read($1,$2,$3,$4,$5,$6) as result",
+            [
+              createHash("sha256").update(token).digest(),
+              pluginId,
+              targetId,
+              resource,
+              recordKey,
+              fields,
+            ],
+          );
+          return result.rows[0].result;
+        }),
+      create: (
+        key = recordKey,
+        subjects = [targetId, ...policy.subjects.filter((s) => s !== targetId)],
+        operational = false,
+        type = resource,
+      ) =>
+        writePluginRecord(pool, target, token, {
+          op: "create",
+          resource: type,
+          recordKey: key,
+          fields,
+          policy: operational ? { subjects, origin: "plugin", label: "operational" } : { subjects },
+        }),
+      read: (key = recordKey) =>
+        readPluginRecord(pool, target, token, resource, key, ["value", "version"], {
+          statementTimeoutMs: 1500,
+        }),
+      update: (key = recordKey) =>
+        writePluginRecord(pool, target, token, {
+          op: "update",
+          resource,
+          recordKey: key,
+          expectedVersion: 1,
+          fields: { value: "Edited marker" },
+        }),
+    };
+  }
+  const first = await context(sales, a);
+  const second = await context(sales, b, db.pool(BUSINESS_ROLE, 1));
+  const denied = await context(owner, c);
+  const created = await Promise.all([first.create(), second.create()]);
+  expect(created.map((r) => r.status).sort()).toEqual(["record_exists", "saved"]);
+  expect(await first.create("unused", [a], true, "shared.blind")).toEqual({ status: "denied" });
+  for (const fields of ["{value,value}", "{{value}}", "[0:0]={value}", "{NULL}"])
+    expect(await first.malformed(fields)).toEqual({ status: "invalid" });
+  const edits = await Promise.all([first.update(), second.update()]);
+  expect(edits.map((r) => r.status).sort()).toEqual(["saved", "version_conflict"]);
+  const shared = { status: "ok", record: { value: "Edited marker", version: 2 } };
+  await admin.query("begin");
+  try {
+    await admin.query("select weft.lock_team($1)", [company]);
+    await admin.query("select id from weft.plugin_company_records where company_id=$1 for update", [
+      company,
+    ]);
+    expect(await first.read()).toEqual(shared);
+  } finally {
+    await admin.query("rollback");
+  }
+  expect(await second.read()).toEqual(shared);
+  for (const result of [
+    await denied.read(),
+    await denied.read("absent"),
+    await denied.update(),
+    await denied.create(),
+  ])
+    expect(result).toEqual({ status: "denied" });
+  const audit = await admin.query(
+    "select body from weft.audit_content where fact_id=any($1::uuid[])",
+    [[...created, ...edits].flatMap((r) => (r.status === "saved" ? [r.factId] : []))],
+  );
+  expect(audit.rows).toHaveLength(2);
+  expect(JSON.stringify(audit.rows)).not.toMatch(/Private marker|Private sample|Edited marker/);
+  const roles = await readRoles(business, company, owner);
+  async function reader(name: string, role: string, site: string) {
+    const bundle = roles.find((r) => r.readyKey === role);
+    if (!bundle) throw new Error("Missing role");
+    const person = await createPerson(
+      business,
+      company,
+      owner,
+      { name, email: `shared-${name}@example.test` },
+      hash,
+    );
+    await setPersonRoles(business, company, owner, person, [bundle.id]);
+    await setPersonSites(business, company, owner, person, [site]);
+    return actor(person);
+  }
+  const west = await createSite(business, company, owner, "Shared west");
+  const remote = await createContact(business, company, owner, {
+    kind: "person",
+    name: "Remote",
+    siteId: west,
+  });
+  const northReader = await reader("north", "read_only", north);
+  const southReader = await reader("south", "site_manager", south);
+  const outside = await reader("west", "site_manager", west);
+  const masked = await reader("masked", "warehouse", north);
+  expect(await first.create("open", [a, b], true)).toMatchObject({ status: "saved" });
+  const northView = await context(northReader, a);
+  const southView = await context(southReader, b);
+  const westView = await context(outside, remote);
+  const original = { status: "ok", record: { value: fields.value, version: 1 } };
+  expect(await northView.read("open")).toEqual(original);
+  expect(await northView.update("open")).toEqual({ status: "denied" });
+  expect(await southView.read("open")).toEqual(original);
+  expect(await southView.update("open")).toMatchObject({ status: "saved" });
+  expect(await northView.read("open")).toEqual(shared);
+  expect(await westView.read("open")).toEqual({ status: "denied" });
+  expect(await westView.update("open")).toEqual({ status: "denied" });
+  expect(await westView.create("open", [remote], true)).toEqual({ status: "denied" });
+  expect(await (await context(masked, a)).read("open")).toEqual({ status: "denied" });
+
+  // Keep the link on the original contact even after the survivor edits the record.
+  const absorbed = await createContact(business, company, sales, {
+    kind: "person",
+    name: "Original",
+    siteId: north,
+  });
+  const survivor = await createContact(business, company, sales, {
+    kind: "person",
+    name: "Survivor",
+    siteId: north,
+  });
+  expect(await (await context(sales, absorbed)).create("merged", [absorbed], true)).toMatchObject({
+    status: "saved",
+  });
+  await mergeContacts(business, company, owner, survivor, absorbed);
+  const merged = await context(sales, survivor);
+  expect(await merged.read("merged")).toEqual(original);
+  expect(await merged.update("merged")).toMatchObject({ status: "saved" });
+  expect(await merged.create("merged", [survivor], true)).toEqual({ status: "record_exists" });
+  await unmergeContacts(business, company, owner, survivor, absorbed);
+  expect(await (await context(sales, absorbed)).read("merged")).toEqual(shared);
+
+  const session = await openImportSession(business, company, owner, {
+    source: "sample",
+    adapterKind: "subject_records",
+    batchKey: "shared",
+  });
+  const row = {
+    ...fields,
+    sourceTable: "archive",
+    sourceKey: "shared",
+    contactId: a,
+    authorId: sales.id,
+    createdAt: "2019-10-10T10:00:00Z",
+    kind: "plugin" as const,
+    pluginId,
+    resource,
+    recordKey: "historic",
+    policy,
+  };
+  const apply = (input: typeof row) =>
+    importSubjectRecord(business, company, owner, session, input);
+  const imported = await apply(row);
+  if (imported.outcome !== "applied") throw new Error("Missing historical row");
+  expect((await apply(row)).outcome).toBe("skipped");
+  expect((await apply({ ...row, sourceKey: "other" })).outcome).toBe("conflict");
+  await closeImportSession(business, company, owner, session, "completed");
+  expect(await northView.read("historic")).toEqual({ status: "denied" });
+  await expect(
+    reviewRecord(business, company, owner, "plugin", imported.targetId, "Inspection"),
+  ).rejects.toThrow();
+  await reviewRecord(
+    business,
+    company,
+    sales,
+    "plugin",
+    imported.targetId,
+    "Verified operational text",
+  );
+  expect(await northView.read("historic")).toEqual(original);
+  expect(await westView.read("historic")).toEqual({ status: "denied" });
+  await setPersonSites(business, company, owner, sales.id, [north]);
+  expect(await first.read("historic")).toEqual({
+    status: "ok",
+    record: { value: fields.value, version: 1 },
+  });
+  expect(await second.read()).toEqual({ status: "denied" });
+  await perform("uninstall", pluginId);
+  expect(await first.read()).toEqual({ status: "denied" });
+  expect(await installPlugin(business, company, owner, card)).toEqual({ answer: "restored" });
+  await perform("enable", pluginId);
+  expect(await (await context(sales, a)).read()).toEqual(shared);
+  await perform("uninstall", pluginId);
+  await expire(pluginId);
+  await installPlugin(business, company, owner, card);
+  await perform("enable", pluginId);
+  expect(await (await context(sales, a)).read()).toEqual({ status: "denied" });
+}, 30000);

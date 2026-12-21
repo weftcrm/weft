@@ -389,7 +389,10 @@ function declarations(source: SummarySource, lang: SummaryLang): string[] {
   const manifest = source as PluginManifest;
   const sentences: string[] = [];
   const adds: string[] = [];
-  for (const recordType of manifest.data.adds.recordTypes) {
+  for (const recordType of [
+    ...manifest.data.adds.recordTypes,
+    ...(manifest.data.adds.companyRecordTypes ?? []),
+  ]) {
     addLabel(adds, ADDS[lang][recordType] ?? declared(recordType));
   }
   if (adds.length > 0) {
