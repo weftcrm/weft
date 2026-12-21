@@ -9,6 +9,7 @@ it("limits delivery and ticket transitions", () => {
   for (const kind of ["delivery", "ticket"] as const) {
     expect(operations(kind, "open")).toEqual(["assign", "cancel"]);
     expect(operations(kind, "scheduled")).toEqual([
+      "assign",
       "schedule",
       "unschedule",
       kind === "delivery" ? "deliver" : "resolve",

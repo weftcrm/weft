@@ -17,9 +17,9 @@ export const OFFICIAL_RELEASE = [
     "publisher": "weft",
     "version": "0.1.0",
     "folder": "after-sales",
-    "digest": "73cc4dc04a66c5912ab1082c33aea36c13472d5221c9e9ea7325ee05b1510ae9",
+    "digest": "52949024258c7a5172f0b9ba7189ff13469e5a2f4b5d366f9d8170ad049173ec",
     "files": {
-      "manifest.json": "9402b3b9cacdfea0f5856b32c43cc6fefc17c6ca8a7790c9982b7db2a4a57a38"
+      "manifest.json": "4478e2a0cb6ab7f7d067ca0e0412ce30609804ae206e9403a94c849ca21edc59"
     }
   },
   {

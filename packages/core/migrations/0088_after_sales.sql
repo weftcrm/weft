@@ -25,57 +25,119 @@ alter table weft.after_sales enable row level security;
 alter table weft.after_sales force row level security;
 create policy after_sales_company on weft.after_sales using(company_id=weft.current_company_id());
 
--- Resolve live and imported revisions separately. Historical sales can have
--- multiple subjects, so the regular history reader must approve every one.
-create function weft.after_access(c weft.contacts, ord uuid, writing boolean)
+create index after_sales_day_idx on weft.after_sales(company_id,assignee,state,appointment);
+create index after_sales_contact_idx on weft.after_sales(company_id,contact_id);
+
+insert into weft_meta.actions(action_id,action_version,target_kind,allow_system,keep_days,
+  grant_resource,grant_operation,grant_fields) values
+  ('core.plugin.after_sales.created',1,'contact','{}',365,'contact','update',array['activities']),
+  ('core.plugin.after_sales.changed',1,'contact','{}',365,'contact','update',array['activities']);
+
+-- Retention and restore keep cases. Only the final deletion removes them.
+create function weft.after_sales_purge() returns trigger language plpgsql set search_path='' as $$
+begin
+  if old.plugin_id='com.weft.after-sales' and old.manifest->>'publisher'='weft' then
+    delete from weft.after_sales where company_id=old.company_id;
+    delete from weft.import_records where company_id=old.company_id and target_kind='after_sales';
+  end if;
+  return old;
+end $$;
+revoke all on function weft.after_sales_purge() from public;
+create trigger after_sales_purge after delete on weft.plugins for each row execute function weft.after_sales_purge();
+
+-- Keep the source link so undoing a merge also restores the case.
+create function weft.after_contact(original uuid) returns uuid language sql stable set search_path='' as $$
+  with recursive chain as (
+    select id,merged_into from weft.contacts where company_id=weft.require_company() and id=original
+    union
+    select c.id,c.merged_into from chain join weft.contacts c on c.id=chain.merged_into
+      where c.company_id=weft.require_company()
+  ) select id from chain where merged_into is null
+$$;
+revoke all on function weft.after_contact(uuid) from public;
+
+-- Check the named reader, including prospective assignees. Mirror the
+-- live order reader and the all-subject checks of sales_history.
+create function weft.after_access(reader uuid,c weft.contacts,ord uuid,writing boolean,site uuid)
 returns boolean language sql stable set search_path='' as $$
   select c.company_id=weft.require_company() and c.merged_into is null
     and exists(select from weft.plugins where company_id=c.company_id and plugin_id='com.weft.after-sales'
       and manifest->>'publisher'='weft' and state='enabled')
-    and (c.site_id=any(weft.person_sites(weft.require_full_person())) or exists(
-      select from weft.person_bundles(weft.require_full_person()) b where b.resource='contact'
+    and (array[site,c.site_id] <@ weft.person_sites(reader) or exists(
+      select from weft.person_bundles(reader) b where b.resource='contact'
         and b.operation='read' and b.scope='all' and 'activities'=any(b.fields)))
-    and weft.grant_covers(weft.require_full_person(),'contact','read','{name,activities}',c.id,array[c.site_id],c.assignee)
-    and (not writing or weft.grant_covers(weft.require_full_person(),'contact','update','{activities}',c.id,array[c.site_id],c.assignee))
+    and weft.grant_covers(reader,'contact','read','{name,activities}',c.id,array[c.site_id],c.assignee)
+    and (not writing or weft.grant_covers(reader,'contact','update','{activities}',c.id,array[c.site_id],c.assignee))
     and (ord is null or exists(select from weft.order_revisions r join weft.quotes q
       on q.company_id=r.company_id and q.id=r.quote_id where r.company_id=c.company_id and r.id=ord
-        and q.contact_id=c.id and weft.order_for(q.id,r.id) is not null)
+        and q.contact_id=c.id and q.status='accepted'
+        and weft.grant_covers(reader,'quote','read','{title,lines}',q.id,array[c.site_id],c.assignee))
       or exists(select from weft.sales_revisions r where r.company_id=c.company_id and r.kind='order'
-        and r.id=ord and exists(select from weft.sales_history(ord,c.id))))
+        and r.id=ord and r.payload->>'purpose'='operational' and weft.subjects_visible(reader,'sales_revision',ord)
+        and (with recursive chain as (
+          select x.id,x.merged_into,x.assignee,x.site_id from weft.record_subjects s
+            join weft.contacts x on x.company_id=s.company_id and x.id=s.subject_id
+            where s.company_id=c.company_id and s.kind='sales_revision' and s.record_id=ord
+          union
+          select x.id,x.merged_into,x.assignee,x.site_id from chain
+            join weft.contacts x on x.company_id=c.company_id and x.id=chain.merged_into
+        ) select bool_or(id=c.id) and bool_and((site_id=any(weft.person_sites(reader))
+          and weft.grant_covers(reader,'quote','read','{title,lines}',ord,array[site_id],assignee)) is true) from chain)))
 $$;
-revoke all on function weft.after_access(weft.contacts,uuid,boolean) from public;
+revoke all on function weft.after_access(uuid,weft.contacts,uuid,boolean,uuid) from public;
 
-create function weft.after_sales_queue() returns jsonb
-language plpgsql stable security definer set search_path='' as $$
+create function weft.after_sales_queue(p_closed boolean,p_offset integer,p_search text,p_choice_offset integer,p_focus uuid)
+returns jsonb language plpgsql stable security definer set search_path='' as $$
 declare
   viewer uuid := weft.require_web_credential();
   tenant uuid := weft.require_company();
+  cases jsonb;
+  choices jsonb := '[]';
 begin
-  return jsonb_build_object('cases',coalesce((
-    select jsonb_agg(jsonb_build_object('id',a.id,'name',c.name,'site',s.name,'kind',a.kind,
-      'number',coalesce(r.number,h.number),'detail',a.detail,'state',a.state,
-      'person',weft.person_name_for(viewer,a.assignee),'appointment',a.appointment,
-      'zone',coalesce(s.time_zone,t.time_zone),'history',a.history,
-      'editable',weft.after_access(c,a.order_id,true))
-      order by a.state in ('cancelled','delivered','resolved'),a.appointment,a.id)
-    from weft.after_sales a join weft.contacts c on c.company_id=tenant and c.id=a.contact_id and c.site_id=a.site_id
+  with page as materialized (
+    select a,c,s.name site,coalesce(s.time_zone,t.time_zone) zone
+    from weft.after_sales a join weft.contacts c on c.company_id=tenant and c.id=weft.after_contact(a.contact_id)
       join weft.sites s on s.company_id=tenant and s.id=a.site_id join weft.companies t on t.id=tenant
-      left join weft.order_revisions r on r.company_id=tenant and r.id=a.order_id
-      left join weft.sales_revisions h on h.company_id=tenant and h.id=a.order_id
-    where a.company_id=tenant and weft.after_access(c,a.order_id,false)),'[]'),
-    'choices',coalesce((select jsonb_agg(jsonb_build_object('contact',c.id,'name',c.name,
-      'site',s.name,'order',o.id,'number',o.number) order by c.name,o.number)
-      from weft.contacts c join weft.sites s on s.id=c.site_id and s.company_id=tenant
-      cross join lateral (
-        select null::uuid id,null::text number
-        union all select id,number from weft.orders_for() where contact_id=c.id
-        union all select h.id,h.number from weft.sales_revisions h where h.company_id=tenant
-          and h.kind='order' and exists(select from weft.sales_history(h.id,c.id))
-      ) o where c.company_id=tenant and weft.after_access(c,null,true)),'[]'),
-    'people',coalesce((select jsonb_agg(jsonb_build_object('id',u.id,'name',u.name) order by u.name)
+    where a.company_id=tenant and (p_focus is null or a.id=p_focus)
+      and (a.state in ('cancelled','delivered','resolved'))=p_closed
+      and weft.after_access(viewer,c,a.order_id,false,a.site_id)
+    order by a.appointment,a.id limit 26 offset greatest(0,p_offset)
+  )
+  select coalesce(jsonb_agg(jsonb_build_object('id',(a).id,'name',(c).name,'site',site,'kind',(a).kind,
+    'number',coalesce(r.number,h.number),'detail',(a).detail,'state',(a).state,
+    'person',weft.person_name_for(viewer,(a).assignee),'appointment',(a).appointment,'zone',zone,
+    'history',(select jsonb_agg(jsonb_build_object('author',weft.person_name_for(viewer,(e->>'author')::uuid),
+      'assignee',weft.person_name_for(viewer,(e->>'assignee')::uuid),'at',e->'at','state',e->'state',
+      'reason',e->'reason','appointment',e->'appointment') order by n)
+      from jsonb_array_elements((a).history) with ordinality as events(e,n)),
+    'people',coalesce((select jsonb_agg(jsonb_build_object('id',u.id,'name',u.name) order by u.name,u.id)
       from weft_auth.users u where weft.import_person_in_company(tenant,u.id,null)
-        and weft.activity_assignee_allowed(viewer,u.id) and exists(select from weft.plugins
-          where company_id=tenant and plugin_id='com.weft.after-sales' and state='enabled' and manifest->>'publisher'='weft')),'[]'));
+        and weft.activity_assignee_allowed(viewer,u.id) and weft.after_access(u.id,c,(a).order_id,false,(a).site_id)
+        and weft.after_access(viewer,c,(a).order_id,true,(a).site_id)
+        and (a).state in ('open','assigned','scheduled')),'[]'),
+    'editable',weft.after_access(viewer,c,(a).order_id,true,(a).site_id))
+    order by (a).appointment,(a).id),'[]') into cases
+  from page left join weft.order_revisions r on r.company_id=tenant and r.id=(a).order_id
+    left join weft.sales_revisions h on h.company_id=tenant and h.id=(a).order_id;
+
+  -- No picker work on queue reads. Only join real order/contact pairs.
+  if nullif(btrim(p_search),'') is not null then
+    with candidates as materialized (
+      select id contact,null::uuid ord,null::text number from weft.contacts where company_id=tenant and merged_into is null
+      union all select contact_id,id,number from weft.orders_for()
+      union all select distinct weft.after_contact(s.subject_id),h.id,h.number
+        from weft.record_subjects s join weft.sales_revisions h on h.company_id=s.company_id and h.id=s.record_id
+        where s.company_id=tenant and s.kind='sales_revision' and h.kind='order'
+    ), matches as (
+      select c.id contact,c.name,s.name site,o.ord as "order",o.number
+      from candidates o join weft.contacts c on c.company_id=tenant and c.id=o.contact
+        join weft.sites s on s.company_id=tenant and s.id=c.site_id
+      where (strpos(lower(c.name),lower(btrim(p_search)))>0 or strpos(lower(o.number),lower(btrim(p_search)))>0)
+        and weft.after_access(viewer,c,o.ord,true,c.site_id)
+      order by c.name,c.id,o.number nulls first,o.ord limit 51 offset greatest(0,p_choice_offset)
+    ) select coalesce(jsonb_agg(matches order by name,contact,number nulls first,"order"),'[]') into choices from matches;
+  end if;
+  return jsonb_build_object('cases',cases,'choices',choices);
 end $$;
 
 create function weft.after_sales_change(p_input jsonb) returns uuid
@@ -88,20 +150,26 @@ declare
   op text := p_input->>'op';
   reason text := nullif(btrim(p_input->>'reason'),'');
   zone text;
+  fact uuid := gen_random_uuid();
+  action_name text := case when op='create' then 'core.plugin.after_sales.created' else 'core.plugin.after_sales.changed' end;
 begin
   perform weft.lock_team(tenant);
-  perform weft.disk_admits('upload');
   if op='create' then
     a.id:=gen_random_uuid(); a.company_id:=tenant; a.kind:=p_input->>'kind';
     a.contact_id:=(p_input->>'contact')::uuid; a.order_id:=(p_input->>'order')::uuid;
     a.detail:=p_input->>'detail'; a.history:='[]';
   else
     select * into strict a from weft.after_sales where company_id=tenant and id=(p_input->>'id')::uuid
-      and jsonb_array_length(history)=(p_input->>'version')::integer for update;
+      for update;
   end if;
-  select * into strict c from weft.contacts where company_id=tenant and id=a.contact_id;
+  select * into strict c from weft.contacts where company_id=tenant and id=case when op='create' then a.contact_id else weft.after_contact(a.contact_id) end;
+  perform weft.open_action_attempt(fact,'user',viewer::text,'web',action_name,1,'contact',c.id,'plugin_actions',30);
+  begin
+  perform weft.disk_admits('upload');
+  if op is distinct from 'create' and jsonb_array_length(a.history) is distinct from (p_input->>'version')::integer
+    then raise exception 'stale version'; end if;
   if op='create' then a.site_id:=c.site_id; end if;
-  if a.site_id is distinct from c.site_id or weft.after_access(c,a.order_id,true) is not true then
+  if weft.after_access(viewer,c,a.order_id,true,a.site_id) is not true then
     raise exception 'case unavailable' using errcode='42501';
   end if;
   if length(reason)>2000 then raise exception 'reason too long'; end if;
@@ -110,12 +178,12 @@ begin
     a.state:='open'; a.assignee:=null; a.appointment:=null;
   elsif a.state in ('cancelled','resolved','delivered') then raise exception 'closed case';
   elsif op='cancel' and reason is not null and p_input->'confirmed'='true'::jsonb then a.state:='cancelled';
-  elsif op='assign' and a.state='open' then
+  elsif op='assign' and a.state in ('open','assigned','scheduled') then
     a.assignee:=(p_input->>'assignee')::uuid;
     if not (weft.activity_assignee_allowed(viewer,a.assignee)
       and weft.import_person_in_company(tenant,a.assignee,null)
-      and (a.site_id=any(weft.person_sites(a.assignee)) or a.assignee=viewer)) then raise exception 'invalid assignee'; end if;
-    a.state:='assigned';
+      and weft.after_access(a.assignee,c,a.order_id,false,a.site_id)) is true then raise exception 'invalid assignee'; end if;
+    if a.state='open' then a.state:='assigned'; end if;
   elsif op='schedule' and a.state in ('assigned','scheduled') then
     select coalesce(s.time_zone,t.time_zone) into strict zone from weft.sites s
       join weft.companies t on t.id=s.company_id where s.id=a.site_id;
@@ -130,6 +198,14 @@ begin
   if op='create' then insert into weft.after_sales select a.*;
   else update weft.after_sales set state=a.state,history=a.history,appointment=a.appointment,
     assignee=a.assignee where company_id=tenant and id=a.id; end if;
+  exception when raise_exception or insufficient_privilege or data_exception or integrity_constraint_violation then
+    perform weft.write_action_fact(fact,'failed','user',viewer::text,'web',action_name,1,'contact',c.id,null);
+    perform weft.close_attempt_row(fact);
+    return null;
+  end;
+  perform weft.write_action_fact(fact,'succeeded','user',viewer::text,'web',action_name,1,'contact',c.id,
+    jsonb_build_object('case',a.id,'operation',op,'state',a.state,'version',jsonb_array_length(a.history)));
+  perform weft.close_attempt_row(fact);
   return a.id;
 end $$;
 
@@ -192,9 +268,9 @@ begin
   return jsonb_build_object('outcome','applied','targetId',item,'receiptId',receipt);
 end $$;
 
-revoke all on function weft.after_sales_queue(),weft.after_sales_change(jsonb),
+revoke all on function weft.after_sales_queue(boolean,integer,text,integer,uuid),weft.after_sales_change(jsonb),
   weft.import_after_sales(uuid,bytea,text,text,text,jsonb) from public;
-grant execute on function weft.after_sales_queue(),weft.after_sales_change(jsonb),
+grant execute on function weft.after_sales_queue(boolean,integer,text,integer,uuid),weft.after_sales_change(jsonb),
   weft.import_after_sales(uuid,bytea,text,text,text,jsonb) to weft_business;
 
 -- The personal agenda only needs the link, time and contact name.
@@ -205,11 +281,11 @@ declare
   viewer uuid := weft.require_web_credential();
 begin
   return query select a.id,c.name,to_char(a.appointment at time zone coalesce(s.time_zone,t.time_zone),'HH24:MI')
-    from weft.after_sales a join weft.contacts c on c.company_id=tenant and c.id=a.contact_id and c.site_id=a.site_id
+    from weft.after_sales a join weft.contacts c on c.company_id=tenant and c.id=weft.after_contact(a.contact_id)
       join weft.sites s on s.company_id=tenant and s.id=a.site_id join weft.companies t on t.id=tenant
     where a.company_id=tenant and a.assignee=viewer and a.state='scheduled'
       and (a.appointment at time zone coalesce(s.time_zone,t.time_zone))::date=p_day
-      and weft.after_access(c,a.order_id,false) order by a.appointment,a.id;
+      and weft.after_access(viewer,c,a.order_id,false,a.site_id) order by a.appointment,a.id;
 end $$;
 revoke all on function weft.after_sales_day(date) from public;
 grant execute on function weft.after_sales_day(date) to weft_business;

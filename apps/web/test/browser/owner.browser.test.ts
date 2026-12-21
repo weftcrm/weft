@@ -5195,12 +5195,18 @@ test("assigns, schedules and resolves an after-sales ticket", async ({ browser, 
     await expectAt(page, /done=created/);
     const path = "/plugins/com.weft.after-sales";
     await page.goto(path);
+    await page.getByLabel("Nome del contatto o numero ordine").fill("Esempio Supporto");
+    await page.getByRole("button", { name: "Cerca", exact: true }).click();
     await page.locator("summary").filter({ hasText: "Ticket di assistenza" }).click();
     const create = page.getByRole("form", { name: "Ticket di assistenza" });
     await create.getByLabel("Contatto").selectOption({ label: "Esempio Supporto · Milano" });
     await create.locator('[name="detail"]').fill("Verifica esempio");
     await create.getByRole("button", { name: "Apri pratica" }).press("Enter");
-    await page.getByLabel("Incaricato").selectOption({ label: "Giulia" });
+    await expect(page.getByLabel("Incaricato")).toBeVisible();
+    await expect(
+      page.getByLabel("Incaricato").getByRole("option", { name: "Giulia", exact: true }),
+    ).toHaveCount(0);
+    await page.getByLabel("Incaricato").selectOption({ label: "Marco" });
     await page.getByRole("button", { name: "Assegna", exact: true }).click();
     await page.getByLabel("Appuntamento").fill("2028-04-04T10:30");
     await page.getByRole("button", { name: "Programma", exact: true }).click();
@@ -5214,6 +5220,11 @@ test("assigns, schedules and resolves an after-sales ticket", async ({ browser, 
     await resolve.getByLabel("Motivo o soluzione").fill("Verificato");
     await resolve.getByRole("button").tap();
     await expect(page.locator("main")).toContainText("Risolto");
+    await page.locator("summary").filter({ hasText: "Cronologia" }).click();
+    const history = page.locator("main details ol");
+    await expect(history).toContainText("Marco");
+    await expect(history.locator("li").last()).toContainText(/Marco.*Marco/);
+    await expect(history).not.toContainText(/[a-f0-9]{8}-[a-f0-9]{4}-/);
     const english = await browser.newContext({
       baseURL: baseURL ?? ORIGIN,
       extraHTTPHeaders: { "Accept-Language": "en-US" },
@@ -5225,7 +5236,7 @@ test("assigns, schedules and resolves an after-sales ticket", async ({ browser, 
         (await context.cookies()).filter((cookie) => cookie.name !== "weft_locale"),
       );
       const phone = await english.newPage();
-      await phone.goto(path);
+      await phone.goto(`${path}?closed=1`);
       await expect(phone.locator("main")).toContainText("Resolved");
     } finally {
       await english.close();

@@ -108,7 +108,7 @@ export default async function AgendaPage({
             </h2>
             {cases.map((row) => (
               <p key={row.id}>
-                <a href={`/plugins/${AFTER_SALES}#case-${row.id}`}>
+                <a href={`/plugins/${AFTER_SALES}?focus=${row.id}#case-${row.id}`}>
                   {row.local_time} · {plugin?.content.title[locale]} · <bdi>{row.name}</bdi>
                 </a>
               </p>

@@ -8,9 +8,17 @@ export function operations(kind: Kind, state: State): string[] {
     case "open":
       return ["assign", "cancel"];
     case "assigned":
-      return kind === "ticket" ? ["schedule", "resolve", "cancel"] : ["schedule", "cancel"];
+      return kind === "ticket"
+        ? ["assign", "schedule", "resolve", "cancel"]
+        : ["assign", "schedule", "cancel"];
     case "scheduled":
-      return ["schedule", "unschedule", kind === "ticket" ? "resolve" : "deliver", "cancel"];
+      return [
+        "assign",
+        "schedule",
+        "unschedule",
+        kind === "ticket" ? "resolve" : "deliver",
+        "cancel",
+      ];
     case "resolved":
       return kind === "ticket" ? ["reopen"] : [];
     default:

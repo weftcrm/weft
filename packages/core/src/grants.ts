@@ -162,7 +162,7 @@ const READ_MIGRATIONS = [
 ];
 
 const WEB_PLUGINS = [
-  "function weft.after_sales_queue(): EXECUTE",
+  "function weft.after_sales_queue(p_closed boolean, p_offset integer, p_search text, p_choice_offset integer, p_focus uuid): EXECUTE",
   "function weft.after_sales_day(p_day date): EXECUTE",
   "function weft.after_sales_change(p_input jsonb): EXECUTE",
   "function weft.import_after_sales(p_session uuid, p_token_hash bytea, p_batch_key text, p_source_table text, p_source_key text, p_row jsonb): EXECUTE",

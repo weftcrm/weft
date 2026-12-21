@@ -10,6 +10,9 @@ Stop app and workers for migration, rebuild the barrier report and restart.
 Run the plugin unit suite, the independent order revisions test in the core plugin DB suite
 and the owner browser ticket scenario. The `after_sales` v1 import session accepts
 order-linked deliveries and tickets with or without an order. No MCP tools change.
+The queue pages open and closed cases separately. Search joins only linked order subjects.
+Test merge and undo, reassignment without rescheduling, audit facts, history names,
+the 201-order picker fixture and permanent removal after retention expires.
 
 ## Plugin number series
 

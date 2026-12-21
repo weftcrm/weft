@@ -20,9 +20,9 @@ async function submit(form: FormData) {
   "use server";
   const args = await context();
   const [contact, order] = String(form.get("target")).split("/");
-  let failed = false;
+  let id: string;
   try {
-    await changeAfterSales(...args, {
+    id = await changeAfterSales(...args, {
       op: form.get("op"),
       contact,
       order,
@@ -36,21 +36,43 @@ async function submit(form: FormData) {
       confirmed: form.get("confirmed") === "on",
     });
   } catch {
-    failed = true;
+    redirect(`/plugins/${AFTER_SALES}?failed=1`);
   }
-  redirect(`/plugins/${AFTER_SALES}${failed ? "?failed=1" : ""}`);
+  const closed = ["cancel", "deliver", "resolve"].includes(String(form.get("op")));
+  redirect(`/plugins/${AFTER_SALES}?focus=${id}&closed=${closed ? "1" : "0"}`);
 }
 
 export async function Queue({
   messages: m,
   locale,
-  failed,
+  page,
+  query,
 }: {
   messages: Readonly<Record<string, string>>;
   locale: string;
-  failed: boolean;
+  page: number;
+  query: { failed?: string; closed?: string; q?: string; pick?: string; focus?: string };
 }) {
-  const queue = await readAfterSales(...(await context()));
+  const closed = query.closed === "1";
+  const search = typeof query.q === "string" ? query.q.trim().slice(0, 200) : "";
+  const choicePage =
+    typeof query.pick === "string" && /^[1-9]\d{0,6}$/.test(query.pick) ? Number(query.pick) : 1;
+  const focus =
+    typeof query.focus === "string" &&
+    /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(query.focus)
+      ? query.focus
+      : undefined;
+  const queue = await readAfterSales(...(await context()), {
+    closed,
+    page,
+    search,
+    choicePage,
+    ...(focus ? { focus } : {}),
+  });
+  const base = `/plugins/${AFTER_SALES}`;
+  function link(number: number, pick: number) {
+    return `${base}?${new URLSearchParams({ closed: closed ? "1" : "0", page: String(number), pick: String(pick), q: search })}`;
+  }
   const format = (at: string, zone: string) =>
     new Intl.DateTimeFormat(locale, {
       dateStyle: "medium",
@@ -59,7 +81,24 @@ export async function Queue({
     }).format(new Date(at));
   return (
     <>
-      {failed ? <p role="alert">{m.failed}</p> : null}
+      <nav className="pager">
+        <a href={base}>{m.active}</a>
+        <a href={base + "?closed=1"}>{m.closed}</a>
+      </nav>
+      <form className="form form--inline" action={base} method="get">
+        <input type="hidden" name="closed" value={closed ? "1" : "0"} />
+        <label>
+          {m.query}
+          <input type="search" name="q" maxLength={200} required defaultValue={search} />
+        </label>
+        <button type="submit" className="button">
+          {m.search}
+        </button>
+      </form>
+      {search && !queue.choices.length ? <p>{m.missing}</p> : null}
+      {choicePage > 1 ? <a href={link(page, choicePage - 1)}>{m.previous}</a> : null}
+      {queue.moreChoices ? <a href={link(page, choicePage + 1)}>{m.next}</a> : null}
+      {query.failed === "1" ? <p role="alert">{m.failed}</p> : null}
       {(["ticket", "delivery"] as const).map((kind) => {
         const choices = queue.choices.filter((row) => kind === "ticket" || row.order);
         return choices.length ? (
@@ -111,7 +150,8 @@ export async function Queue({
                 {row.history.map((event, index) => (
                   // biome-ignore lint/suspicious/noArrayIndexKey: The timeline only appends and imported timestamps can repeat.
                   <li key={`${event.at}-${index}`}>
-                    {format(event.at, row.zone)} · {m[event.state]} · {event.author}{" "}
+                    {format(event.at, row.zone)} · {m[event.state]} · {event.author ?? m.unknown}{" "}
+                    {event.assignee ? ` · ${m.person} ${event.assignee}` : null}{" "}
                     {event.appointment ? format(event.appointment, row.zone) : null}{" "}
                     <bdi>{event.reason}</bdi>
                   </li>
@@ -119,14 +159,19 @@ export async function Queue({
               </ol>
             </details>
             {row.actions.map((op) => (
-              <form className="form form--inline" key={op} action={submit} aria-label={m[op]}>
+              <form
+                className="form form--inline"
+                key={op}
+                action={submit}
+                aria-label={op === "assign" && row.state !== "open" ? m.reassign : m[op]}
+              >
                 <input type="hidden" name="id" value={row.id} />
                 <input type="hidden" name="version" value={row.history.length} />
                 {op === "assign" ? (
                   <label>
                     {m.person}
                     <select name="assignee" required>
-                      {queue.people.map((person) => (
+                      {row.people.map((person) => (
                         <option key={person.id} value={person.id}>
                           {person.name}
                         </option>
@@ -152,13 +197,15 @@ export async function Queue({
                   </label>
                 ) : null}
                 <button className="button" type="submit" name="op" value={op}>
-                  {m[op]}
+                  {op === "assign" && row.state !== "open" ? m.reassign : m[op]}
                 </button>
               </form>
             ))}
           </li>
         ))}
       </ol>
+      {page > 1 ? <a href={link(page - 1, choicePage)}>{m.previous}</a> : null}
+      {queue.hasNext ? <a href={link(page + 1, choicePage)}>{m.next}</a> : null}
     </>
   );
 }

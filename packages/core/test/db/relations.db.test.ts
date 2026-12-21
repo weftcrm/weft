@@ -415,7 +415,7 @@ it("keeps the S16 SQL contract and undoes a populated merge after upgrading from
       "function weft.effect_pending(): EXECUTE",
       "function weft.connector_cards(p_plugin uuid, p_reference uuid): EXECUTE",
       "function weft.connector_change(p_plugin uuid, p_id text, p_old uuid, p_new uuid, p_origin text, p_key text, p_sealed bytea): EXECUTE",
-      "function weft.after_sales_queue(): EXECUTE",
+      "function weft.after_sales_queue(p_closed boolean, p_offset integer, p_search text, p_choice_offset integer, p_focus uuid): EXECUTE",
       "function weft.after_sales_day(p_day date): EXECUTE",
       "function weft.after_sales_change(p_input jsonb): EXECUTE",
       "function weft.import_after_sales(p_session uuid, p_token_hash bytea, p_batch_key text, p_source_table text, p_source_key text, p_row jsonb): EXECUTE",

@@ -31,7 +31,14 @@ export default async function PluginMenuPage({
   params,
   searchParams,
 }: {
-  searchParams: Promise<{ failed?: string; page?: string | string[] }>;
+  searchParams: Promise<{
+    failed?: string;
+    closed?: string;
+    q?: string;
+    pick?: string;
+    focus?: string;
+    page?: string | string[];
+  }>;
   params: Promise<{ pluginId: string }>;
 }) {
   const locale = await requestLocale();
@@ -45,7 +52,7 @@ export default async function PluginMenuPage({
   const pool = businessPool();
   const company = instanceCompanyId();
   if (active && (!pool || !company)) notFound();
-  const rawPage = active ? (await searchParams).page : undefined;
+  const rawPage = active || pluginId === AFTER_SALES ? (await searchParams).page : undefined;
   if (rawPage !== undefined && (typeof rawPage !== "string" || !/^[1-9]\d{0,6}$/.test(rawPage)))
     notFound();
   const page = Number(rawPage ?? 1);
@@ -66,11 +73,7 @@ export default async function PluginMenuPage({
       <section className="card">
         <div className="slot__blocks">
           {pluginId === AFTER_SALES && view.publisher === "weft" ? (
-            <Queue
-              messages={messages}
-              locale={locale}
-              failed={(await searchParams).failed === "1"}
-            />
+            <Queue messages={messages} locale={locale} page={page} query={await searchParams} />
           ) : calls ? (
             calls.rows.length ? (
               <ol className="room__list">

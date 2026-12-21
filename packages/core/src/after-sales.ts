@@ -28,8 +28,8 @@ interface Queue {
     order: string | null;
     number: string | null;
   }[];
-  people: { id: string; name: string }[];
   cases: {
+    people: { id: string; name: string }[];
     id: string;
     name: string;
     site: string;
@@ -40,18 +40,41 @@ interface Queue {
     zone: string;
     person: string | null;
     appointment: string | null;
-    history: Event[];
+    history: (Omit<Event, "author"> & { author: string | null })[];
     editable: boolean;
   }[];
 }
-export function readAfterSales(pool: pg.Pool, company: string, actor: PersonActor) {
+export function readAfterSales(
+  pool: pg.Pool,
+  company: string,
+  actor: PersonActor,
+  options: {
+    closed?: boolean;
+    page?: number;
+    search?: string;
+    choicePage?: number;
+    focus?: string;
+  } = {},
+) {
   return asViewer(pool, company, actor, async (client) => {
-    const queue = (await client.query<{ queue: Queue }>("select weft.after_sales_queue() as queue"))
-      .rows[0]?.queue;
+    const queue = (
+      await client.query<{ queue: Queue }>(
+        "select weft.after_sales_queue($1,$2,$3,$4,$5) as queue",
+        [
+          options.closed ?? false,
+          25 * ((options.page ?? 1) - 1),
+          options.search ?? null,
+          50 * ((options.choicePage ?? 1) - 1),
+          options.focus ?? null,
+        ],
+      )
+    ).rows[0]?.queue;
     if (!queue) throw new Error("Missing queue");
     return {
-      ...queue,
-      cases: queue.cases.map((row) => ({
+      choices: queue.choices.slice(0, 50),
+      moreChoices: queue.choices.length > 50,
+      hasNext: queue.cases.length > 25,
+      cases: queue.cases.slice(0, 25).map((row) => ({
         ...row,
         actions: row.editable ? operations(row.kind, row.state) : [],
       })),
@@ -59,23 +82,26 @@ export function readAfterSales(pool: pg.Pool, company: string, actor: PersonActo
   });
 }
 
-export function changeAfterSales(
+export async function changeAfterSales(
   pool: pg.Pool,
   company: string,
   actor: PersonActor,
   input: Record<string, unknown>,
 ) {
-  return asViewer(
+  const id = await asViewer(
     pool,
     company,
     actor,
     async (client) =>
       (
-        await client.query<{ id: string }>("select weft.after_sales_change($1) as id", [
+        await client.query<{ id: string | null }>("select weft.after_sales_change($1) as id", [
           JSON.stringify(input),
         ])
       ).rows[0]?.id,
   );
+  // Refusals commit their audit fact before the caller sees an error.
+  if (!id) throw new Error("Case change refused");
+  return id;
 }
 export function importAfterSales(
   pool: pg.Pool,

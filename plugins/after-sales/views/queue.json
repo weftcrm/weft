@@ -30,7 +30,16 @@
       "history": "History",
       "failed": "Change refused. Check permissions and refresh.",
       "when": "Appointment",
-      "person": "Assignee"
+      "person": "Assignee",
+      "active": "Open cases",
+      "closed": "Closed cases",
+      "query": "Contact name or order number",
+      "search": "Search",
+      "previous": "Previous",
+      "next": "Next",
+      "reassign": "Reassign",
+      "unknown": "Name unavailable",
+      "missing": "No matches"
     },
     "it": {
       "queue": "Coda",
@@ -58,7 +67,16 @@
       "history": "Cronologia",
       "failed": "Modifica rifiutata. Verifica i permessi e aggiorna.",
       "when": "Appuntamento",
-      "person": "Incaricato"
+      "person": "Incaricato",
+      "active": "Pratiche aperte",
+      "closed": "Pratiche chiuse",
+      "query": "Nome del contatto o numero ordine",
+      "search": "Cerca",
+      "previous": "Indietro",
+      "next": "Avanti",
+      "reassign": "Riassegna",
+      "unknown": "Nome non disponibile",
+      "missing": "Nessun risultato"
     }
   },
   "blocks": [

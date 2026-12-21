@@ -2126,6 +2126,34 @@ const CORE = createActionRegistry([
     },
   },
   {
+    id: "core.plugin.after_sales.changed",
+    version: 1,
+    target: "contact",
+    allow: {
+      system: [],
+      grant: { resource: "contact", operation: "update", fields: ["activities"] },
+    },
+    content: { keepDays: 365 },
+    undo: { kind: "none", reason: "Case transitions are retained in history." },
+    async run() {
+      throw new Error("use the after-sales entry point");
+    },
+  },
+  {
+    id: "core.plugin.after_sales.created",
+    version: 1,
+    target: "contact",
+    allow: {
+      system: [],
+      grant: { resource: "contact", operation: "update", fields: ["activities"] },
+    },
+    content: { keepDays: 365 },
+    undo: { kind: "none", reason: "Case transitions are retained in history." },
+    async run() {
+      throw new Error("use the after-sales entry point");
+    },
+  },
+  {
     id: "core.plugin.number.assigned",
     version: 1,
     target: "contact",
