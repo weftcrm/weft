@@ -1717,7 +1717,7 @@
   "quotes.print.field.labels": "il testo del modello di stampa",
   "history.action.quotePrinted": "PDF stampato",
   "modelViewer.loading": "Caricamento modello 3D…",
-  "modelViewer.invalid": "Questo modello 3D non può essere visualizzato perché il formato o le dimensioni non sono supportati.",
+  "modelViewer.invalid": "Impossibile mostrare il modello. Verifica il formato, le dimensioni del file e i valori delle coordinate.",
   "modelViewer.mode.static": "Vista statica",
   "modelViewer.mode.interactive": "Vista 3D interattiva",
   "modelViewer.controls": "Controlli vista 3D",

@@ -29,7 +29,7 @@ begin
      limit 20;
 end $$;
 
-create function weft.asset_view_chunk(p_asset uuid, p_offset integer)
+create function weft.asset_view_chunk(p_asset uuid, p_contact uuid, p_offset integer)
 returns table(display_name text, media_type text, byte_size integer, chunk bytea)
 language plpgsql stable security definer set search_path = '' as $$
 begin
@@ -42,6 +42,11 @@ begin
       from weft.private_assets a
      where a.company_id = weft.require_company()
        and a.id = p_asset
+       and exists (
+         select 1 from weft.record_subjects s
+          where s.company_id = a.company_id and s.kind = 'asset'
+            and s.record_id = a.id and s.subject_id = p_contact and s.ended_at is null
+       )
        and a.revoked_at is null
        and coalesce(p_offset, 0) between 0 and octet_length(a.original) - 1
        and (p_offset is not null or sha256(a.original) = a.fingerprint);
@@ -49,5 +54,5 @@ end $$;
 
 revoke all on function weft.contact_private_assets(uuid) from public;
 grant execute on function weft.contact_private_assets(uuid) to weft_business;
-revoke all on function weft.asset_view_chunk(uuid, integer) from public;
-grant execute on function weft.asset_view_chunk(uuid, integer) to weft_business;
+revoke all on function weft.asset_view_chunk(uuid, uuid, integer) from public;
+grant execute on function weft.asset_view_chunk(uuid, uuid, integer) to weft_business;

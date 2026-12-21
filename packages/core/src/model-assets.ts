@@ -101,18 +101,30 @@ function finalizeGeometry(
     }
   }
 
-  const cx = (minX + maxX) / 2;
-  const cy = (minY + maxY) / 2;
-  const cz = (minZ + maxZ) / 2;
-  const extent = Math.max(maxX - minX, maxY - minY, maxZ - minZ);
-  const scale = extent > 0 ? 2 / extent : 1;
-
-  const vertices: number[] = new Array(rawVertices.length);
-  for (let i = 0; i < rawVertices.length; i += 3) {
-    vertices[i] = Math.round(((rawVertices[i] as number) - cx) * scale * 10000) / 10000;
-    vertices[i + 1] = Math.round(((rawVertices[i + 1] as number) - cy) * scale * 10000) / 10000;
-    vertices[i + 2] = Math.round(((rawVertices[i + 2] as number) - cz) * scale * 10000) / 10000;
+  // Reserve enough range for differences between any two input coordinates.
+  if (
+    [minX, minY, minZ, maxX, maxY, maxZ].some((value) => Math.abs(value) > Number.MAX_VALUE / 2)
+  ) {
+    throw new ModelInputError("malformed");
   }
+  const center = [
+    assertFinite(minX / 2 + maxX / 2),
+    assertFinite(minY / 2 + maxY / 2),
+    assertFinite(minZ / 2 + maxZ / 2),
+  ];
+  const radius = assertFinite(
+    Math.max(maxX / 2 - minX / 2, maxY / 2 - minY / 2, maxZ / 2 - minZ / 2),
+  );
+  if (radius === 0 && (minX !== maxX || minY !== maxY || minZ !== maxZ))
+    throw new ModelInputError("malformed");
+  const scale = assertFinite(radius > 0 ? 1 / radius : 1);
+  const vertices = rawVertices.map((value, i) => {
+    const normalized = assertFinite(
+      Math.round((value - (center[i % 3] as number)) * scale * 10000) / 10000,
+    );
+    if (Math.abs(normalized) > 1) throw new ModelInputError("malformed");
+    return normalized;
+  });
 
   return {
     format,

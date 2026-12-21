@@ -24,6 +24,7 @@ export interface ModelViewerProps {
   readonly empty: string;
   readonly format: ModelFormat;
   readonly assetId?: string | undefined;
+  readonly contactId?: string | undefined;
   readonly pluginId?: string | undefined;
   readonly locale: Locale;
   readonly initialModel?: ParsedModel | undefined;
@@ -160,6 +161,7 @@ export function ModelViewer({
   format,
   assetId,
   pluginId,
+  contactId,
   locale,
   initialModel,
 }: ModelViewerProps) {
@@ -209,7 +211,8 @@ export function ModelViewer({
         body: JSON.stringify({
           assetId,
           format,
-          ...(pluginId !== undefined ? { pluginId } : {}),
+          pluginId,
+          contactId,
         }),
       })
         .then(async (response) => {
@@ -242,7 +245,7 @@ export function ModelViewer({
           if (!signal?.aborted) setState({ kind: "unavailable" });
         });
     },
-    [assetId, format, initialModel, pluginId],
+    [assetId, format, initialModel, pluginId, contactId],
   );
 
   // Clear loaded private geometry on pagehide and revalidate on bfcache restore

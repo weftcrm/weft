@@ -117,26 +117,77 @@ describe("3D model formats and limits (S109)", () => {
     const bin = new Uint8Array(floats.byteLength + indices.byteLength);
     bin.set(new Uint8Array(floats.buffer), 0);
     bin.set(new Uint8Array(indices.buffer), floats.byteLength);
-    const glb = buildGlb(
-      {
-        asset: { version: "2.0" },
-        buffers: [{ byteLength: bin.byteLength }],
-        bufferViews: [
-          { buffer: 0, byteOffset: 0, byteLength: floats.byteLength },
-          { buffer: 0, byteOffset: floats.byteLength, byteLength: indices.byteLength },
-        ],
-        accessors: [
-          { bufferView: 0, componentType: 5126, count: 3, type: "VEC3" },
-          { bufferView: 1, componentType: 5123, count: 3, type: "SCALAR" },
-        ],
-        meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }],
-      },
-      bin,
-    );
+    const doc = {
+      asset: { version: "2.0" },
+      buffers: [{ byteLength: bin.byteLength }],
+      bufferViews: [
+        { buffer: 0, byteOffset: 0, byteLength: floats.byteLength },
+        { buffer: 0, byteOffset: floats.byteLength, byteLength: indices.byteLength },
+      ],
+      accessors: [
+        { bufferView: 0, componentType: 5126, count: 3, type: "VEC3" },
+        { bufferView: 1, componentType: 5123, count: 3, type: "SCALAR" },
+      ],
+      meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }],
+    };
+    const glb = buildGlb(doc, bin);
     const parsedGlb = parseModelBytes(glb, "glb");
     expect(parsedGlb.format).toBe("glb");
     expect(parsedGlb.vertexCount).toBe(3);
     expect(parsedGlb.triangleCount).toBe(1);
+    for (const extra of [
+      { images: [{ uri: "https://example.test/a.png" }] },
+      { extensionsRequired: ["EXT_example"] },
+    ]) {
+      expect(() => parseModelBytes(buildGlb({ ...doc, ...extra }, bin), "glb")).toThrowError(
+        new ModelInputError("unsafe"),
+      );
+    }
+    const malformed = new ModelInputError("malformed");
+    new DataView(glb.buffer).setUint32(12, glb.length + 1, true);
+    expect(() => parseModelBytes(glb, "glb")).toThrowError(malformed);
+    expect(() =>
+      parseModelBytes(
+        buildGlb(
+          { ...doc, accessors: doc.accessors.map((a) => ({ ...a, byteOffset: bin.length })) },
+          bin,
+        ),
+        "glb",
+      ),
+    ).toThrowError(malformed);
+    bin[floats.byteLength] = 3;
+    expect(() => parseModelBytes(buildGlb(doc, bin), "glb")).toThrowError(malformed);
+  });
+
+  it("rejects unrepresentable scales, invalid indices and inconsistent file headers", () => {
+    const malformed = new ModelInputError("malformed");
+    for (const obj of [
+      "v 1e308 0 0\nv 1.7e308 0 0\nv 1.5e308 1 0\nf 1 2 3",
+      "v 0 0 0\nv 1e-320 0 0",
+      ...[0, -4, 4].map((index) => `v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 ${index}`),
+    ])
+      expect(() => parseModelBytes(Buffer.from(obj), "obj")).toThrowError(malformed);
+    const ply =
+      "ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nelement face 1\nproperty list uchar int vertex_indices\nend_header\n0 0 0\n1 0 0\n0 1 0\n3 0 1 2\n";
+    for (const invalid of [
+      ply.replace("vertex 3", "vertex 9"),
+      ply.replace("face 1", "face 8"),
+      ply.replace("3 0 1 2", "3 0 1 3"),
+    ]) {
+      expect(() => parseModelBytes(Buffer.from(invalid), "ply")).toThrowError(malformed);
+    }
+    expect(() =>
+      parseModelBytes(Buffer.from(ply.replace("ascii", "binary_little_endian")), "ply"),
+    ).toThrowError(new ModelInputError("format"));
+    const stl = buildBinaryStl([
+      [
+        [0, 0, 0],
+        [1, 0, 0],
+        [0, 1, 0],
+      ],
+    ]);
+    new DataView(stl.buffer).setUint32(80, 2, true);
+    expect(() => parseModelBytes(stl, "stl")).toThrowError(malformed);
   });
 
   it("refuses empty, oversized, over-limit, malformed and unsafe 3D inputs", () => {

@@ -14,6 +14,7 @@ import type { Locale } from "../i18n/locale";
 import { ModelViewer } from "./model-viewer";
 
 export type BlockViewerContext = {
+  readonly contactId?: string | undefined;
   readonly pluginId?: string | undefined;
   readonly locale: Locale;
   readonly resolvedAssets?: Readonly<Record<number, string>> | undefined;
@@ -168,9 +169,9 @@ function ModelBlockView<K extends string>({
   viewerContext,
   blockIndex,
 }: Props<ModelBlock<K>, K>) {
+  if (viewerContext && !viewerContext.contactId) return null;
   const resolved =
-    block.assetId ??
-    (blockIndex !== undefined ? viewerContext?.resolvedAssets?.[blockIndex] : undefined);
+    blockIndex !== undefined ? viewerContext?.resolvedAssets?.[blockIndex] : undefined;
   return (
     <ModelViewer
       label={t(block.label)}
@@ -179,6 +180,7 @@ function ModelBlockView<K extends string>({
       format={block.format}
       assetId={resolved}
       pluginId={viewerContext?.pluginId}
+      contactId={viewerContext?.contactId}
       locale={viewerContext?.locale ?? "en"}
     />
   );

@@ -2,8 +2,14 @@
 // Serves parsed 3D geometry for a private asset to the core declarative model
 // viewer (slice S109). Never returns raw bytes, never caches, and refuses any
 // revoked, out-of-site, unconsented or disabled-plugin request identically.
-import { isModelFormat, ModelInputError, openPrivateModelAsset, pluginSlotCards } from "@weft/core";
-import { VIEW_SLOTS } from "@weft/plugin-ui";
+import {
+  canReadContact,
+  isModelFormat,
+  listContactPrivateAssets,
+  ModelInputError,
+  openPrivateModelAsset,
+  pluginSlotCards,
+} from "@weft/core";
 import type { NextRequest } from "next/server";
 import { sameOrigin } from "../../../lib/access";
 import { AuthConfigError, authSettings } from "../../../lib/auth";
@@ -11,6 +17,7 @@ import { instanceCompanyId } from "../../../lib/company";
 import { businessPool } from "../../../lib/database";
 import { fileEdgeError, rejectFileMethod } from "../../../lib/files";
 import { logEvent } from "../../../lib/log";
+import { resolveModelAsset } from "../../../lib/model-assets";
 import { ForbiddenError, requirePerson } from "../../../lib/visitor";
 
 export const dynamic = "force-dynamic";
@@ -98,24 +105,33 @@ export async function POST(request: NextRequest): Promise<Response> {
   if (payload === undefined) return unavailable();
   const assetId = typeof payload.assetId === "string" ? payload.assetId : "";
   const format = payload.format;
-  const pluginId = typeof payload.pluginId === "string" ? payload.pluginId : undefined;
+  const { pluginId, contactId } = payload;
   if (!UUID.test(assetId) || !isModelFormat(format)) return unavailable();
-  if (pluginId !== undefined && !PLUGIN_ID.test(pluginId)) return unavailable();
+  if (
+    typeof pluginId !== "string" ||
+    !PLUGIN_ID.test(pluginId) ||
+    typeof contactId !== "string" ||
+    !UUID.test(contactId)
+  )
+    return unavailable();
 
   try {
-    if (pluginId !== undefined) {
-      let enabled = false;
-      for (const slot of VIEW_SLOTS) {
-        const cards = await pluginSlotCards(pool, companyId, actor, slot);
-        if (cards.some((card) => card.plugin_id === pluginId)) {
-          enabled = true;
-          break;
-        }
-      }
-      if (!enabled) return unavailable();
-    }
+    if (!(await canReadContact(pool, companyId, actor, contactId))) return unavailable();
+    const cards = await pluginSlotCards(pool, companyId, actor, "contact.detail.tab");
+    const blocks = cards.find((card) => card.plugin_id === pluginId)?.declaration.content?.blocks;
+    if (!blocks) return unavailable();
+    const assets = await listContactPrivateAssets(pool, companyId, actor, contactId);
+    if (
+      !blocks.some(
+        (block) =>
+          block.component === "model" &&
+          block.format === format &&
+          resolveModelAsset(assets, block) === assetId,
+      )
+    )
+      return unavailable();
 
-    const opened = await openPrivateModelAsset(pool, companyId, actor, assetId, format);
+    const opened = await openPrivateModelAsset(pool, companyId, actor, contactId, assetId, format);
     if (opened === undefined) return unavailable();
     return Response.json(
       {

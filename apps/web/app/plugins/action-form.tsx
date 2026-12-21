@@ -56,7 +56,12 @@ export function PluginViewBlocks({
     }
   }, [feedback]);
 
-  const viewerContext = { pluginId, locale, resolvedAssets: modelAssets };
+  const viewerContext = {
+    pluginId,
+    contactId: slot === "contact.detail.tab" ? contactId : undefined,
+    locale,
+    resolvedAssets: modelAssets,
+  };
 
   if (!hasInteractiveAction(content.blocks)) {
     return <Blocks blocks={content.blocks} t={viewText} passive viewerContext={viewerContext} />;

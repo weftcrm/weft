@@ -693,7 +693,7 @@ The host calls `setPluginAnchor(pool, target, token, { source: "activity", id, t
 
 ## Declarative 3D model viewer
 
-A declarative view in `contact.detail.tab` or `app.menu` may include a `model` block rendered entirely by the core without plugin scripts or stylesheets.
+A declarative view in `contact.detail.tab` may include a `model` block rendered entirely by the core without plugin scripts or stylesheets.
 
 ```json
 {
@@ -708,5 +708,5 @@ A declarative view in `contact.detail.tab` or `app.menu` may include a `model` b
 - Supported formats: `glb` (glTF 2.0 binary without external URIs or required extensions), `obj`, `ply` (ASCII) and `stl` (ASCII or binary).
 - Hard bounds: `8 MiB` maximum file size, `100,000` vertices, `100,000` triangles and `100,000` points. HTML, SVG, scripts and non-finite coordinates are refused.
 - `label`, `description` and `empty` are required translation keys present in both `en` and `it` view catalogs.
-- `assetId` is optional (canonical lowercase UUID). When omitted on a `contact.detail.tab`, the core resolves the contact's first authorized private asset whose display name matches `.{format}`.
+- `assetId` is optional (canonical lowercase UUID). The core requires an active link to the current contact even for an explicit UUID. Menu views never render models. When omitted, the core resolves the contact's first authorized private asset whose display name matches `.{format}`.
 - Every load checks `weft.asset_visible` (site membership on every subject, assignment, file grant, non-revocation and live consent evidence) and confirms the plugin is enabled. The viewer offers pointer, touch and keyboard rotation plus an accessible static SVG view, and clears loaded geometry on navigation so revoked private files never reopen. No MCP tool is exposed.

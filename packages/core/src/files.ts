@@ -1403,12 +1403,14 @@ export async function openPrivateModelAsset(
   pool: pg.Pool,
   company: string,
   person: PersonActor,
+  contactId: string,
   assetId: string,
   format: ModelFormat,
 ): Promise<OpenedPrivateModel | undefined> {
   if (!isModelFormat(format)) throw new ModelInputError("format");
   const asset = requireUuid(assetId);
-  if (asset === null) return undefined;
+  const contact = requireUuid(contactId);
+  if (asset === null || contact === null) return undefined;
 
   const readChunk = (offset: number | null) =>
     asViewer(
@@ -1423,8 +1425,8 @@ export async function openPrivateModelAsset(
             byte_size: string | number;
             chunk: Buffer;
           }>(
-            "select display_name, media_type, byte_size, chunk from weft.asset_view_chunk($1, $2)",
-            [asset, offset],
+            "select display_name, media_type, byte_size, chunk from weft.asset_view_chunk($1, $2, $3)",
+            [asset, contact, offset],
           )
         ).rows[0],
     );

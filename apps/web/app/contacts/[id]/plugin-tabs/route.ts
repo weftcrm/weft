@@ -19,6 +19,7 @@ import {
 import { instanceCompanyId } from "../../../../lib/company";
 import { businessPool, pluginHostPool } from "../../../../lib/database";
 import { logEvent } from "../../../../lib/log";
+import { resolveModelAsset } from "../../../../lib/model-assets";
 import { SALUTI } from "../../../../lib/saluti";
 import { canReadContactFor, viewer } from "../../read";
 
@@ -102,14 +103,13 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
           return [{ resource: record.resource, recordKey: record.key }];
         });
         if (editors.length) tab = { ...tab, ...{ editors } };
-        if (tab.content.blocks.some((block) => block.component === "model" && !block.assetId)) {
+        if (tab.content.blocks.some((block) => block.component === "model")) {
           const assets = await listContactPrivateAssets(pool, company, person, id);
           const modelAssets: Record<number, string> = {};
           for (const [blockIndex, block] of tab.content.blocks.entries()) {
-            if (block.component !== "model" || block.assetId) continue;
-            const suffix = `.${block.format}`;
-            const match = assets.find((asset) => asset.displayName.toLowerCase().endsWith(suffix));
-            if (match) modelAssets[blockIndex] = match.id;
+            if (block.component !== "model") continue;
+            const match = resolveModelAsset(assets, block);
+            if (match) modelAssets[blockIndex] = match;
           }
           if (Object.keys(modelAssets).length > 0) tab = { ...tab, ...{ modelAssets } };
         }
