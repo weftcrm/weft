@@ -52,6 +52,7 @@ Weft reads its settings from the environment only. Keep the secrets out of the r
 - `WEFT_JOBS_DATABASE_URL`: a connection as `weft_jobs`, used by official plugin verification. When `WEFT_DATABASE_URL` or `WEFT_BUSINESS_DATABASE_URL` is set, the app refuses to start if this setting is missing. A value that is not a PostgreSQL connection URL is refused whether or not those settings are set.
 - `WEFT_SALES_ACCEPTANCE` (internal: test server only) is off by default. Set it to `1` on the web server to enable the owner’s Sales acceptance checklist and approval. Any other value hides the checklist and returns 404 for signed-in reads and saves. Disabling it preserves saved progress.
 - `WEFT_COMPANY_ID`: the uuid of the company this instance serves. It is not a secret.
+- `WEFT_VAULT_KEY` protects connector credentials independently of sign-in. Use 32 random bytes encoded as 64 hex digits. The Compose installer generates this setting on first install and on upgrade if absent. For a manual deployment use `openssl rand -hex 32` on the server. Keep the key out of logs and back it up separately from the database. A missing or malformed setting blocks the vault and reports only the variable name.
 - `WEFT_AUTH_SECRET`: the key that signs sessions and protects the second factor and the password reset links, at least 32 characters. Generate it on the server as random characters, for example with `openssl rand -hex 32`. It is a secret. Changing it:
   - signs everyone out;
   - makes the codes of the authenticator apps stop working, so people sign in with a recovery code, or the owner resets their two-step sign-in;
@@ -336,7 +337,7 @@ process refuses those grants on its next database connection.
 
 For each upgrade from S35 through S47, stop the app, `work` and `retain`
 before running `pnpm db:provision` and then `pnpm db:migrate`. Provisioning creates `weft_assistant` when that login is missing. `pnpm db:migrate` applies pending migrations in order,
-from `0044_quote_money` through `0077_private_assets`. Migration `0067` lets
+from `0044_quote_money` through `0078_connectors`. Migration `0067` lets
 the host validate the full installed plugin card at reload and does not
 rewrite existing cards. For S39 to S40, `0048_orders`
 grants three new functions to `weft_business`. Old processes refuse those
@@ -367,3 +368,16 @@ declarative verification.
 The S41 migration adds four business functions. Existing Sales installations keep their assignments and enabled or disabled state. Migration 50 adds the owner’s [acceptance checklist](/docs/team/acceptance) and its business function. Restart all processes with the new release after applying migration 50.
 
 After migration 49, deal and catalog changes require a ready isolation report and enabled providers selected for `sales.deals` and `sales.products` respectively. Check the report and the assignments in **Settings** before resuming writes. A report outage also suspends dependent plugins. When Sales recovers automatically, eligible plugins suspended by that outage resume.
+
+
+## Rotate connector keys
+
+To replace one provider token, the owner opens Settings, finds Connectors and
+chooses **Rotate token**. The previous reference stops working immediately.
+Revoke the old token at the provider too. Disconnect before changing an origin.
+
+To replace the vault root, stop connector traffic, disconnect existing entries,
+replace `WEFT_VAULT_KEY` on all web instances and recreate the app containers.
+Reconnect with fresh provider tokens. Each encrypted value records its key
+identifier. A different root cannot open old values. There is no automatic
+rewrap. Restore the matching key when restoring a database backup.
