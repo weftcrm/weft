@@ -1014,3 +1014,11 @@ The bell and the landing page linked from email omit task titles and customer de
 The owner enables each write separately. Read approval grants no write access. Settings ignores quarantined packages when warning about conflicting tool names. Internal writes apply immediately and support undo and restore in History. Higher-risk writes require a single confirmation in Weft within 15 minutes.
 
 **Reason:** A request must stay tied to the approval under which it was made. Disabling the plugin or losing integrity clears write approvals and changes the approval revision. Recovery and renewed approval cannot revive a pending request.
+
+## After-sales appointments come from scheduled cases
+
+**2026-12-21.** [Migration 0089_after_sales](../packages/core/migrations/0089_after_sales.sql) keeps the appointment and assignee on each delivery or support ticket. [Agenda](../apps/web/app/agenda/page.tsx) uses [afterSalesDay](../packages/core/src/after-sales.ts) to link directly to scheduled cases the assignee can still read. The query checks the enabled plugin, site, contact and any linked order.
+
+The [queue form](../apps/web/app/plugins/after-sales.tsx) sends the case history length as its version. The database rejects stale changes.
+
+**Reason:** Reassignment moves the appointment to the new assignee’s Agenda without copying an activity. A stale form cannot overwrite that change.
