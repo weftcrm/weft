@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { personalAccount, personalProviders } from "@weft/core";
+import { listConnectors, personalAccount, personalPrograms, personalProviders } from "@weft/core";
 import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { requestTranslator } from "../../../../i18n/request";
+import { isOwner } from "../../../../lib/auth";
 import { instanceCompanyId } from "../../../../lib/company";
 import { businessPool } from "../../../../lib/database";
+import { readPluginMenuView } from "../../../../lib/plugins-menu";
 import { refuseRestricted, requirePerson } from "../../../../lib/visitor";
 import { Room } from "../../../../ui/room";
 import { Submit } from "../../../../ui/submit";
@@ -43,6 +45,20 @@ export default async function PersonalPage({
       ...(await personalAccount(scope, provider, "status")),
     })),
   );
+  const extras = await Promise.all(
+    [
+      ["Orbio", "com.weft.orbio"],
+      ["Surplus", "com.weft.surplus"],
+    ].map(async ([name, id]) => {
+      const view = id ? await readPluginMenuView(scope.actor, id).catch(() => null) : null;
+      return { name, href: view?.publisher === "weft" ? "/plugins/" + view.pluginId : null };
+    }),
+  );
+  const hasConnectors =
+    (await isOwner(scope.actor)) &&
+    (await listConnectors(scope)
+      .then((items) => items.some((item) => item.enabled || item.reference))
+      .catch(() => false));
   return (
     <Room
       variant="editor"
@@ -57,8 +73,12 @@ export default async function PersonalPage({
       {result === "verified" && <p role="status">{t("personal.verified")}</p>}
       {result === "failed" && <p role="alert">{t("personal.failed")}</p>}
       {cards.map(({ provider, state }) => (
-        <section className="room__section" key={provider} aria-label={provider}>
-          <h2 className="room__heading">{provider}</h2>
+        <section
+          className="room__section"
+          key={provider}
+          aria-label={personalPrograms[provider].label}
+        >
+          <h2 className="room__heading">{personalPrograms[provider].label}</h2>
           {state === "connected" ? (
             <>
               <form action={change.bind(null, provider, "probe")}>
@@ -79,6 +99,25 @@ export default async function PersonalPage({
           )}
         </section>
       ))}
+      <section className="room__section">
+        <h2 className="room__heading">{t("personal.key")}</h2>
+        <p className="room__text">{t("personal.keyInfo")}</p>
+        {hasConnectors && <a href="/settings#settings-connectors">{t("vault.title")}</a>}
+      </section>
+      <section className="room__section">
+        <h2 className="room__heading">{t("personal.plugins")}</h2>
+        {extras.map(({ name, href }) => (
+          <p key={name} className="room__text">
+            {href ? (
+              <a href={href}>{name}</a>
+            ) : (
+              <>
+                {name} · {t("personal.missing")}
+              </>
+            )}
+          </p>
+        ))}
+      </section>
     </Room>
   );
 }

@@ -12,9 +12,9 @@ Apply [0099_conversation_attachments](../packages/core/migrations/0099_conversat
 
 ## Personal AI subscriptions
 
-Full web sessions can open `/settings/ai/personal`. The [installation contract](../docs/site/content/docs/team/personal-ai.mdx) separates the official Claude and Google executor from the approved OpenAI partner service. Neither service ships configured. Desktop use awaits the shell. No migration or MCP catalog change is required.
+Full web sessions can open `/settings/ai/personal`. The [installation contract](../docs/site/content/docs/team/personal-ai.mdx) uses one isolated executor for Claude Code, Antigravity CLI, Codex and Grok Build. The executor ships unconfigured. The provider registry supplies the commands. The page also points to the connector vault and visible Orbio and Surplus plugin views. Desktop use awaits the shell. No migration or MCP catalog change is required.
 
-The core unit suite runs synthetic CLI processes. The AI database test checks user isolation, impersonation, expiry and revocation. The sealed owner browser scenario starts a separate app with a loopback fixture to connect, ask a fixed question and disconnect. The default app shows all three providers unavailable. No real login is required.
+The core unit suite runs synthetic CLI processes. The AI database test checks user isolation, impersonation, expiry and revocation. The sealed owner browser scenario starts a separate app with a loopback fixture to connect, ask a fixed question and disconnect. The default app shows all four providers unavailable. No real login is required.
 
 ## Metered AI
 

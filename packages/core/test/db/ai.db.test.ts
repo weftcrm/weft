@@ -2,11 +2,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, it, vi } from "vitest";
 import { aiBudget, aiSettings, checkAiBudget, configureAi } from "../../src/ai/budget.ts";
-import {
-  type PersonalExecutor,
-  personalAccount,
-  personalProviders,
-} from "../../src/ai/personal.ts";
+import { type PersonalExecutor, personalAccount } from "../../src/ai/personal.ts";
 import {
   BUSINESS_ROLE,
   createOwner,
@@ -14,6 +10,7 @@ import {
   issueInstallCode,
   JOBS_ROLE,
   type PersonActor,
+  personalProviders,
   RUNTIME_ROLE,
   readNotifications,
   readRoles,
@@ -66,6 +63,7 @@ it("serializes AI reservations and accepts just one settlement even after shutdo
         loginOrigin: "https://example.test",
         async run(request, signal) {
           const { operation, directory, generation, limits } = request;
+          expect(request.version).toBe(1);
           expect(signal.aborted).toBe(false);
           expect(limits.memoryMiB).toBeGreaterThan(0);
           if (operation === "connect") directories.set(directory, randomUUID());
@@ -81,6 +79,20 @@ it("serializes AI reservations and accepts just one settlement even after shutdo
           };
         },
       };
+      const scope = { business, companyId: company, actor: owner };
+      expect(await personalAccount(scope, "OpenAI", "status", {})).toEqual({
+        state: "unavailable",
+      });
+      for (const login of [
+        "https://other.example.test/login/1234567890123456",
+        "https://example.test/login/1234567890123456?token=synthetic",
+      ]) {
+        expect(
+          await personalAccount(scope, "OpenAI", "connect", {
+            official: { ...executor, run: async () => ({ login }) },
+          }),
+        ).toEqual({ state: "failed" });
+      }
       for (const provider of personalProviders) {
         const account = (
           actor: PersonActor,
@@ -88,7 +100,6 @@ it("serializes AI reservations and accepts just one settlement even after shutdo
         ) =>
           personalAccount({ business, companyId: company, actor }, provider, action, {
             official: executor,
-            openaiPartner: executor,
           });
         expect(await account(owner, "connect")).toEqual({ state: "connected" });
         expect(await account(user, "status")).toEqual({ state: "available" });

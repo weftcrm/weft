@@ -1,25 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { spawn } from "node:child_process";
 import { isAbsolute } from "node:path";
-import type { personalProviders } from "./personal.ts";
+import { personalPrograms as commands, type PersonalProvider } from "./programs.ts";
 
 // The future shell supplies trusted executable paths and a private OS profile.
 // Never call this adapter from the web server or accept paths from a form.
-const commands = {
-  Claude: {
-    status: ["auth", "status"],
-    connect: ["auth", "login"],
-    disconnect: ["auth", "logout"],
-  },
-  Gemini: { status: ["login", "--status"], connect: ["login"], disconnect: ["logout"] },
-  OpenAI: { status: ["login", "status"], connect: ["login"], disconnect: ["logout"] },
-} as const;
-
-export function desktopAccount(
-  provider: (typeof personalProviders)[number],
-  executable: string,
-  profile: string,
-) {
+export function desktopAccount(provider: PersonalProvider, executable: string, profile: string) {
   if (!isAbsolute(executable) || !isAbsolute(profile)) throw new Error("desktop_path");
   const env: NodeJS.ProcessEnv = { HOME: profile, USERPROFILE: profile };
   for (const name of [

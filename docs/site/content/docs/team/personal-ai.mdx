@@ -5,20 +5,23 @@ description: Check availability, connect your own account, test the connection a
 
 # Personal AI subscriptions
 
-Open **Settings** and choose **Personal AI subscriptions**. Every signed-in team member with a full session sees Claude, Gemini and OpenAI. Each person connects their own account. The owner cannot use another person's subscription.
+Open **Settings** and choose **Personal AI subscriptions**. Every signed-in team member with a full session sees Claude, Gemini, ChatGPT and Grok. Each person connects their own account. The owner cannot use another person's subscription.
 
 Select **Connect** and complete sign-in with the provider when prompted. **Test connection** sends only a fixed request for the word OK. It sends no records and displays only the outcome. **Disconnect** ends the connection. An expired or revoked session must be connected again. This check uses no Weft credits, even with a zero limit. It adds no category restriction and grants no record, site or tool access.
 
 **Unavailable on this installation** means that the required service is missing or unavailable. Weft never switches to another provider or payment method. You can continue using Weft without AI.
 
+## Other ways to use AI
+
+**Your API key** describes direct billing by the provider. Owners with available connectors can open the connector vault. **Additional providers** links to Orbio and Surplus only when the corresponding Weft plugin menu is available to the current person. Installing a plugin and accepting its terms are separate from connecting a subscription.
+
 ## Installation contract
 
-Hosted and self-hosted web installations start with both integrations empty. No executor, OAuth partner registration or AI runtime ships with the web app. Configure only trusted services under the installation's control. Use the existing vault key and keep it stable. Rotation changes the directory identifiers, so disconnect accounts before rotation.
+Hosted and self-hosted web installations start with an empty executor configuration. Set `WEFT_AI_EXECUTOR_URL` and `WEFT_AI_EXECUTOR_KEY` only for a trusted isolated executor. Provisioning it is a separate deployment step. Keep the existing vault key stable. Rotation changes the directory identifiers, so disconnect accounts before rotation.
 
-- For Claude and Gemini, set `WEFT_AI_EXECUTOR_URL` and `WEFT_AI_EXECUTOR_KEY` for an isolated official-program executor. Provisioning it is a separate deployment step.
-- For OpenAI, set `WEFT_OPENAI_PARTNER_URL` and `WEFT_OPENAI_PARTNER_KEY` only for an approved partner integration. It must handle the registered OAuth callback, consent for plan use, PKCE, state, nonce, identity verification and revocation. Never use a local client's registration on a managed server.
+The shared registry in `packages/core/src/ai/programs.ts` defines each provider ID, program and login, status and logout arguments. The executor resolves those IDs locally. It must reject unknown IDs and never accept executable paths or commands from a request. Use the original programs with their own sign-in flows. Cloud logins may use documented remote sign-in modes, such as Grok device authentication. The settings page never sees credentials.
 
-Each endpoint accepts an authenticated JSON POST with a bearer service key over HTTPS (HTTP only on IPv4 loopback for local tests). The request carries `provider`, an opaque `directory` bound to company, person and provider, `operation` and `limits`. The service must enforce 30 seconds, 1024 MiB memory, 32 processes and 512 MiB disk per invocation. Use a private session directory and isolated keyring per identity. Never share credentials, expose host files or enable tools. The official program owns login. Keep partner tokens encrypted in the service vault, bound to that identity. Never return credentials or include them in logs, audit or exports.
+The endpoint accepts an authenticated JSON POST with a bearer service key over HTTPS (HTTP only on IPv4 loopback for local tests). The request carries `version` (1), `provider` (Claude, Gemini, OpenAI or Grok), an opaque `directory` bound to company, person and provider, `operation` and `limits`. The service must enforce 30 seconds, 1024 MiB memory, 32 processes and 512 MiB disk per invocation. Use a private session directory and isolated keyring per identity. Never share credentials, expose host files or enable tools. The official program owns login. Encrypt the session storage at rest without extracting tokens. Never return credentials or include them in logs, audit or exports.
 
 - `status` returns a state of `available`, `unavailable` or `connected`. Connected sessions include a unique non-secret `generation` that changes on reconnection.
 - `connect` returns connected after successful authentication or a same-origin `login` URL under `/login/` with a 16–128 character base64url attempt ID and no query or fragment for the service's interactive flow. Bind login to the initiating person, expire it after one use and return to the settings page. No provider tokens belong in URLs.
@@ -31,6 +34,8 @@ Reviewed 22 December 2026.
 
 - [Anthropic's Claude Code conditions](https://code.claude.com/docs/en/legal-and-compliance) require the original unmodified program, individual authentication and compliance with the applicable commercial terms for hosting. Do not intermediate usage or reuse Claude subscription credentials outside the official program.
 - [Google retired consumer Gemini CLI access](https://developers.google.com/gemini-code-assist/docs/deprecations/code-assist-individuals). Use [Antigravity CLI](https://antigravity.google/docs/cli/reference/). [Google's FAQ](https://antigravity.google/docs/faq/) allows unmodified headless use as a tool and prohibits pooling entitlements, extracting credentials and using the harness as a raw inference proxy.
-- [OpenAI's sign-in guide](https://developers.openai.com/siwc/quickstart) distinguishes identity from approved plan usage. The [open-source flow](https://developers.openai.com/siwc/token-sharing-open-source) requires a local callback and does not authorize a managed web service.
 
-The desktop adapters check installed Claude Code, Antigravity CLI and Codex executables and invoke their own login, status and logout commands. The desktop shell will provide trusted paths and private profiles. Use from the desktop app will arrive with that shell.
+- [Grok Build plans](https://docs.grok.com/build/agents-window/help/account-and-billing/pricing) include use under the individual subscription. The [official terminal guide](https://docs.grok.com/build/overview) documents local and remote login. The CLI's `grok whoami --help` describes account status. [Logout](https://docs.grok.com/build/cli/reference) clears cached credentials.
+- [Codex authentication](https://developers.openai.com/codex/auth/) supports signing in with ChatGPT. Use the official Codex CLI for both local and hosted execution.
+
+The desktop adapters check installed Claude Code, Antigravity CLI, Grok Build and Codex executables and invoke their own login, status and logout commands. The desktop shell will provide trusted paths and private profiles. Use from the desktop app will arrive with that shell.

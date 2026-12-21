@@ -5675,8 +5675,8 @@ async function checkPersonalAi(browser: Browser) {
     }
     let body = "";
     for await (const chunk of req) body += chunk;
-    const { directory, operation, generation, prompt } = JSON.parse(body);
-    if (!/^[a-f0-9]{64}$/.test(directory)) {
+    const { version, directory, operation, generation, prompt } = JSON.parse(body);
+    if (version !== 1 || !/^[a-f0-9]{64}$/.test(directory)) {
       res.writeHead(400).end();
       return;
     }
@@ -5774,7 +5774,20 @@ test("shows AI spend and disables metered requests without a provider", async ({
     await expect(page.getByRole("heading", { name: /Metered AI off/ })).toBeVisible();
     await expect(page.getByText(/Spent 5 · Reserved 0/)).toBeVisible();
     await page.goto("/settings/ai/personal");
-    await expect(page.getByText("Unavailable on this installation.")).toHaveCount(3);
+    for (const name of [
+      "Claude",
+      "Gemini",
+      "Grok",
+      "ChatGPT",
+      "Your API key",
+      "Additional providers",
+    ])
+      await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+    await expect(page.getByText("Orbio · Plugin unavailable")).toBeVisible();
+    await expect(page.getByText("Surplus · Plugin unavailable")).toBeVisible();
+    await expect(page.getByText("Unavailable on this installation.", { exact: true })).toHaveCount(
+      4,
+    );
     await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0);
   } finally {
     await Promise.all([context.close(), jobs.end()]);

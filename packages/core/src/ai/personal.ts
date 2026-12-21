@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { accountDirectory } from "../connectors/accounts.ts";
 import type { VaultScope } from "../connectors/vault.ts";
+import { personalProviders } from "./programs.ts";
 import { routeAi } from "./router.ts";
 
-export const personalProviders = ["Claude", "Gemini", "OpenAI"] as const;
 type Provider = (typeof personalProviders)[number];
 type Operation = "status" | "connect" | "disconnect" | "probe";
 type State = "available" | "connected" | "unavailable" | "verified" | "failed";
@@ -16,6 +16,7 @@ export interface PersonalResult {
  * isolate each directory, enforce limits and delete it on disconnect. A probe
  * must atomically match the live generation, including after logout/relogin. */
 export interface PersonalRequest {
+  version: 1;
   provider: Provider;
   directory: string;
   operation: Operation;
@@ -29,7 +30,6 @@ export interface PersonalExecutor {
 }
 export interface PersonalInstallation {
   official?: PersonalExecutor;
-  openaiPartner?: PersonalExecutor;
 }
 
 function service(endpoint?: string, secret?: string): PersonalExecutor | undefined {
@@ -69,11 +69,7 @@ export function personalInstallation(): PersonalInstallation {
     }
   };
   const official = configured(process.env.WEFT_AI_EXECUTOR_URL, process.env.WEFT_AI_EXECUTOR_KEY);
-  const openaiPartner = configured(
-    process.env.WEFT_OPENAI_PARTNER_URL,
-    process.env.WEFT_OPENAI_PARTNER_KEY,
-  );
-  return { ...(official && { official }), ...(openaiPartner && { openaiPartner }) };
+  return official ? { official } : {};
 }
 
 /** This settings check sends only a fixed challenge. No record lookup, tools,
@@ -89,7 +85,7 @@ export async function personalAccount(
     !["status", "connect", "disconnect", "probe"].includes(operation)
   )
     return { state: "failed" };
-  const executor = provider === "OpenAI" ? installation.openaiPartner : installation.official;
+  const executor = installation.official;
   if (!executor) return { state: "unavailable" };
   try {
     const directory = await accountDirectory(scope, provider);
@@ -98,6 +94,7 @@ export async function personalAccount(
     const call = async (action: Operation, generation?: string) => {
       const reply = await executor.run(
         {
+          version: 1,
           provider,
           directory,
           operation: action,
