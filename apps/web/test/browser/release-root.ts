@@ -48,6 +48,7 @@ const FINGERPRINTED = [
   "packages/core/migrations/0076_plugin_upgrade.sql",
   "packages/core/migrations/0077_private_assets.sql",
   "packages/core/migrations/0078_connectors.sql",
+  "packages/core/src/connectors/accounts.ts",
   "packages/core/src/connectors/vault.ts",
   "packages/core/src/connectors/dispatch.ts",
   "packages/core/migrations/0079_plugin_reads.sql",
@@ -120,11 +121,16 @@ export async function releaseRoot(source?: string): Promise<ReleaseRoot> {
     join(root, TARGET_KEY),
     `${JSON.stringify({ active: publicDer(publicKey).toString("base64"), retired: [] }, null, 2)}\n`,
   );
+  const fingerprint = await runnerFingerprint(root);
+  if (source && fingerprint !== (await runnerFingerprint(source))) {
+    await rm(root, { recursive: true, force: true });
+    throw new Error("The release fixture does not match the installed runner inputs");
+  }
   const report: BarrierReport = {
     schema: 1,
     environment: "target",
     commit: "a".repeat(40),
-    fingerprint: await runnerFingerprint(root),
+    fingerprint,
     host: {
       os: "Ubuntu 26.04 LTS",
       kernel: "7.0.0",
