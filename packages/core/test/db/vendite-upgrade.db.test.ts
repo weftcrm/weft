@@ -180,7 +180,7 @@ it("upgrades an enabled S34 Sales and restores it with its settings and both quo
     answer: "restored",
   });
   const after = await vendite();
-  expect(after).toMatchObject({ version: "0.2.0", state: "enabled" });
+  expect(after).toMatchObject({ version: "0.3.0", state: "enabled" });
   expect(pluginNeedsReleaseRestore(after)).toBe(false);
   expect(await setting("gate")).toBe("ready");
   expect(await setting("note")).toBe("kept");

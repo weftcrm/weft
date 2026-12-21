@@ -1,7 +1,7 @@
 {
   "format": 2,
   "id": "com.weft.vendite",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "publisher": "weft",
   "engines": {
     "weft": ">=0.1.0 <1.0.0"
@@ -47,6 +47,16 @@
         "resource": "sales.order",
         "fields": ["id", "quote_id", "contact_id", "title", "number", "revision"],
         "op": "read"
+      },
+      {
+        "resource": "sales.product",
+        "fields": ["id", "name"],
+        "op": "read"
+      },
+      {
+        "resource": "sales.deal",
+        "fields": ["id", "title"],
+        "op": "read"
       }
     ],
     "export": false,
@@ -57,13 +67,105 @@
       "id": "sales.products.list",
       "version": 1,
       "risk": "read",
-      "effects": []
+      "effects": [],
+      "mcp": {
+        "description": "List visible Sales products.",
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 16
+            }
+          }
+        },
+        "read": [
+          {
+            "resource": "sales.product",
+            "fields": ["id", "name"]
+          }
+        ],
+        "outputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "references": {
+              "type": "array",
+              "maxItems": 16,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "maxLength": 120
+                  },
+                  "name": {
+                    "type": "string",
+                    "maxLength": 2048
+                  }
+                },
+                "required": ["id", "name"]
+              }
+            }
+          },
+          "required": ["references"]
+        }
+      }
     },
     {
       "id": "sales.deals.list",
       "version": 1,
       "risk": "read",
-      "effects": []
+      "effects": [],
+      "mcp": {
+        "description": "List visible Sales deals.",
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 16
+            }
+          }
+        },
+        "read": [
+          {
+            "resource": "sales.deal",
+            "fields": ["id", "title"]
+          }
+        ],
+        "outputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "references": {
+              "type": "array",
+              "maxItems": 16,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "maxLength": 120
+                  },
+                  "title": {
+                    "type": "string",
+                    "maxLength": 2048
+                  }
+                },
+                "required": ["id", "title"]
+              }
+            }
+          },
+          "required": ["references"]
+        }
+      }
     },
     {
       "id": "sales.quotes.list",
@@ -201,14 +303,26 @@
       "kind": "declarative",
       "view": "./views/menu.json",
       "content": {
-        "title": { "en": "Sales", "it": "Vendite" },
+        "title": {
+          "en": "Sales",
+          "it": "Vendite"
+        },
         "messages": {
-          "en": { "off": "Sales stays off until this server has an approved barrier report." },
+          "en": {
+            "off": "Sales stays off until this server has an approved barrier report."
+          },
           "it": {
-            "off": "Vendite resta spento finché questo server non ha un rapporto di isolamento approvato."
+            "off": "Vendite resta spento finch\u00e9 questo server non ha un rapporto di isolamento approvato."
           }
         },
-        "blocks": [{ "component": "list", "label": "off", "items": [], "empty": "off" }]
+        "blocks": [
+          {
+            "component": "list",
+            "label": "off",
+            "items": [],
+            "empty": "off"
+          }
+        ]
       }
     }
   ]

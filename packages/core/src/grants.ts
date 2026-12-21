@@ -189,6 +189,8 @@ const WEB_PLUGINS = [
   "function weft.plugin_integrity_refuse(p_id text, p_publisher text, p_bad_package boolean): EXECUTE",
   "function weft.plugin_integrity_failures(): EXECUTE",
   "function weft.plugin_private_install(p_card text, p_enable boolean, p_manifest_text text, p_digests jsonb, p_publisher_key text, p_package_digest text, p_code_digest text, p_review_mode text, p_approval jsonb, p_consent_digest text): EXECUTE",
+  "function weft.plugin_read_settings(): EXECUTE",
+  "function weft.plugin_read_set(p_id uuid, p_digest text, p_action text, p_enabled boolean): EXECUTE",
   "function weft.plugin_private_for(p_plugin_id text): EXECUTE",
   "function weft.plugin_previous(p_id text): EXECUTE",
   "function weft.plugin_upgrade(p_id text, p_expected text, p_package jsonb): EXECUTE",
@@ -217,6 +219,8 @@ export const PLUGIN_GRANTS: Readonly<Record<string, readonly string[]>> = {
 };
 
 const ASSISTANT_READ = [
+  "function weft.assistant_private_reads(): EXECUTE",
+  "function weft.assistant_private_rows(p_installation uuid, p_manifest jsonb, p_action text, p_version integer, p_limit integer, p_ids uuid[]): EXECUTE",
   "function weft.assistant_plugin_installation(p_manifest jsonb): EXECUTE",
   "function weft.assistant_plugin_sales_rows(p_installation uuid, p_manifest jsonb, p_action text, p_version integer, p_limit integer, p_ids uuid[]): EXECUTE",
   "function weft.assistant_plugin_read(p_installation uuid, p_manifest jsonb, p_action text, p_version integer, p_contact uuid, p_fields text[]): EXECUTE",
@@ -713,7 +717,7 @@ export const READ_DEPENDENCIES = {
     "weft_meta.resource_fields",
   ],
   scope: ["weft.contacts", "weft.deals", "weft.quotes", "weft.records"],
-  switch: ["weft.companies"],
+  switch: ["weft.companies", "weft.private_plugin_packages"],
   proof: [
     "weft.assistant_connections",
     "weft.assistant_tokens",
@@ -754,7 +758,8 @@ export const READ_DEPENDENCIES = {
     "weft.order_revisions",
     "weft.person_appearance",
     "weft.plugin_contexts",
-    "weft.private_plugin_packages",
+    "weft.products",
+    "weft.plugin_data",
     "weft.push_devices",
     "weft.quote_line_facts",
     "weft.quote_line_kinds",

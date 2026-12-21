@@ -10,6 +10,7 @@ import { proveCredential } from "../../src/credentials.ts";
 import {
   acceptQuote,
   addQuoteLine,
+  createDeal,
   createOrder,
   createPriceList,
   createProduct,
@@ -74,6 +75,7 @@ try {
     assert.equal((await installOfficialPlugin(...viewer, id)).answer, "installed");
   }
   await selectRegime(...viewer, "it");
+  const deal = await createDeal(...viewer, f.contact, "Deal");
   const product = await createProduct(...viewer, "Item");
   const variant = await createVariant(...viewer, product, "Blue");
   const prices = await createPriceList(...viewer, "Price list", "EUR", false);
@@ -136,9 +138,9 @@ try {
   );
   assert.deepEqual(
     tools.map(({ tool }) => tool.name),
-    ["sales_quotes_list", "sales_orders_list"],
+    ["sales_products_list", "sales_deals_list", "sales_quotes_list", "sales_orders_list"],
   );
-  for (const [index, id] of [quote, order].entries()) {
+  for (const [index, id] of [product, deal, quote, order].entries()) {
     const response = await tools[index]?.call({ limit: 1 });
     assert.ok(response?.output, response?.error ?? "assistant_tool_result_missing");
     assert.equal(response.output.references?.length, 1);
@@ -148,4 +150,4 @@ try {
   await rm(files, { recursive: true, force: true });
   await db.drop();
 }
-console.log("target launcher and both assistant Sales lists verified");
+console.log("target launcher and all four assistant Sales lists verified");

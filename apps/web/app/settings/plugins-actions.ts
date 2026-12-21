@@ -7,6 +7,7 @@ import {
   installOfficialPlugin,
   installPlugin,
   restorePlugin,
+  setPluginRead,
   VENDITE_ID,
   venditeUserDisable,
 } from "@weft/core";
@@ -40,7 +41,18 @@ export async function submitPluginAction(form: FormData): Promise<void> {
   let issue: string | undefined;
   try {
     if (business !== undefined && companyId !== undefined) {
-      if (action === "enable" || action === "disable" || action === "uninstall") {
+      if (action === "read-on" || action === "read-off") {
+        await setPluginRead(
+          business,
+          companyId,
+          person,
+          String(form.get("installation")),
+          String(form.get("digest")),
+          String(form.get("action")),
+          action === "read-on",
+        );
+        answer = action === "read-on" ? "enabled" : "disabled";
+      } else if (action === "enable" || action === "disable" || action === "uninstall") {
         const id = form.get("plugin");
         if (typeof id !== "string" || id.length > 120) {
           answer = "invalid";
@@ -87,7 +99,13 @@ export async function submitPluginAction(form: FormData): Promise<void> {
       }
     }
   } catch (error) {
-    logEvent("plugins.failed", error);
+    if (
+      (action === "read-on" || action === "read-off") &&
+      error instanceof Error &&
+      error.message === "plugin_read_owner_required"
+    )
+      answer = "read_owner_required";
+    else logEvent("plugins.failed", error);
   }
   const query = new URLSearchParams({ pluginAnswer: answer });
   if (issue !== undefined) query.set("pluginIssue", issue);
