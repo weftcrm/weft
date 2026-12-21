@@ -482,6 +482,25 @@ The S60 scenario in [`owner.browser.test.ts`](../apps/web/test/browser/owner.bro
 - [Migration order](../packages/core/test/db/migrations.db.test.ts), [function grants](../packages/core/test/db/relations.db.test.ts), [row security and worker privileges](../packages/core/test/db/security.db.test.ts) and [registered actions](../packages/core/test/actions.test.ts) cover the schema and permissions.
 - The [plugin database](../packages/core/test/db/plugins.db.test.ts), [barrier](../packages/core/test/plugin-barrier.test.ts), [private runner](../packages/core/test/plugin-private-runner.test.ts) and [browser release](../apps/web/test/browser/release-root.ts) fixtures include migration 0092. The [owner browser test](../apps/web/test/browser/owner.browser.test.ts) saves a sequence, enrolls a contact, pauses and resumes between two messages, and checks the missing-channel warning.
 
+## Sequence temporal triggers (0094_sequence_temporal_triggers)
+
+- [Unit tests](../plugins/conversations/conversations.test.ts) check negative delays for `before_appointment`, optional `sendHourLocal` and alignment across spring-forward and fall-back transitions.
+- On PostgreSQL 18 and 19, [conversation tests](../packages/core/test/db/conversations.db.test.ts) cover automatic `before_appointment` and `after_activity` enrollment, local send times across DST and exclusion of internal tasks from reminders. They check recalculation after rescheduling, skipped expired steps, late workers stopping at appointment start, cancellation and loss of visibility. They also check deduplication after contact merges, concurrent workers, inert historical imports and text-free `sequence_lifecycle` audit metadata.
+- [Migration tests](../packages/core/test/db/migrations.db.test.ts) check that upgrades reconcile duplicates before enforcing uniqueness. [Security tests](../packages/core/test/db/security.db.test.ts) cover row-level security for `activity_completion_events`. [Action tests](../packages/core/test/actions.test.ts) check the enrollment, recalculation and stop actions.
+- The [runner gate](../packages/core/src/plugin-runner/gate.ts), [plugin database fixture](../packages/core/test/db/plugins.db.test.ts), [barrier tests](../packages/core/test/plugin-barrier.test.ts), [private runner tests](../packages/core/test/plugin-private-runner.test.ts) and [browser release fixture](../apps/web/test/browser/release-root.ts) include migration 0094.
+
+## Temporal sequence filters (0096_sequence_filters)
+
+- [Manifest tests](../packages/plugin-manifest/src/manifest.test.ts) reject undeclared types and lines, foreign plugin IDs and invalid filters. [Sequence tests](../plugins/conversations/conversations.test.ts) accept outcome filters for `after_activity` and reject them for reminders and manual sequences.
+- On PostgreSQL 18 and 19, [conversation tests](../packages/core/test/db/conversations.db.test.ts) check that reclassification switches between disjoint filters, stops mismatches and preserves unfiltered reminders. They also cover disabled plugins, cross-plugin access and site isolation.
+- [Migration order](../packages/core/test/db/migrations.db.test.ts), [function grants](../packages/core/test/db/relations.db.test.ts) and [action registration](../packages/core/test/actions.test.ts) cover migration 0096, `weft.plugin_anchor` and `core.plugin.anchor.changed@1`. The [plugin database](../packages/core/test/db/plugins.db.test.ts), [barrier](../packages/core/test/plugin-barrier.test.ts), [private runner](../packages/core/test/plugin-private-runner.test.ts) and [browser release](../apps/web/test/browser/release-root.ts) fixtures include `0096_sequence_filters.sql`.
+
+## Current site membership (0097_subject_sites)
+
+- On PostgreSQL 18 and 19, [grant tests](../packages/core/test/db/grants.db.test.ts) cover site assignment at creation and owner removal. [Conversation tests](../packages/core/test/db/conversations.db.test.ts) stop a threadless sequence after site loss. [Migration tests](../packages/core/test/db/migrations.db.test.ts) check the migration order.
+- [Plugin tests](../packages/core/test/db/plugins.db.test.ts) recheck private links, originals, chunks, both visibility modes and number access after site removal. [Write tests](../packages/core/test/db/plugin-writes.db.test.ts) invalidate pending confirmation and [MCP reads](../packages/mcp/test/reads.db.test.ts) hide files.
+- The [runner fingerprint](../packages/core/src/plugin-runner/gate.ts), [barrier tests](../packages/core/test/plugin-barrier.test.ts), [private runner tests](../packages/core/test/plugin-private-runner.test.ts) and [browser release fixture](../apps/web/test/browser/release-root.ts) include `0097_subject_sites.sql`.
+
 ## Not covered here
 
 ChatGPT, Grok and Claude are not part of this file's automated commands. Claude is not verified. Device results belong in [push-acceptance.md](./push-acceptance.md) and stay blank until a phone is tested.

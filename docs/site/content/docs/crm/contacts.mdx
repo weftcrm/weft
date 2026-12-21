@@ -87,7 +87,7 @@ A field your roles do not cover shows **Not visible to you**. A contact you cann
 
 Select **Only the assigned person** when adding a sensitive note. You must be assigned to that contact and allowed to read and update notes. Ordinary notes and activities still follow the existing site and field rules.
 
-For a record about several contacts, a reader needs field access for each contact. Restricted text also requires assignment to each one, even for an owner. A share alone does not count. After a merge, restricted text follows the current assignee of the surviving contact. Reassignment moves access immediately. Undo restores the original subjects and checks their current assignments. Undoing a merge never restores revoked permissions.
+For a record about several contacts, a reader needs field access for each contact. Restricted text also requires assignment to each one, even for an owner. A share alone does not count. After a merge, the surviving contact’s assignee can read restricted text from an absorbed contact only while they belong to both sites. Reassignment moves access immediately. Undo restores the original subjects and checks their current assignments. Undoing a merge never restores revoked permissions.
 
 An authorized reader can see the full text on the contact page. Search, general previews, agenda and assignment notices omit restricted text. Opening a notification checks current access again. Automatic intake can send a minimal duplicate warning to an operator without returning matches to the visitor.
 
@@ -272,11 +272,11 @@ Give each outcome a stable lowercase code and English and Italian labels. Select
 
 ## Private originals
 
-An imported original opens through a signed-in download link. You must be assigned to **every** contact on it and have permission to read files at each site. A new link replaces the previous one. Links last at most seven days. Opening the page removes the token from the address bar, so use the original link again after refreshing.
+An imported original opens through a signed-in download link. Even as an owner, you must belong to each contact’s site, be assigned to **every** contact on the original and have permission to read files at each site. A new link replaces the previous one. Links last at most seven days. Opening the page removes the token from the address bar, so use the original link again after refreshing.
 
 A missing, expired, revoked or inaccessible original returns the same “Not found” response. If the original requires consent, every contact must have [live consent evidence](/docs/developers/plugins#consent-evidence) bound to that original.
 
-Weft checks access before sending each 64 KiB chunk. Revoking access, replacing the link or letting it expire stops the rest of the download. Bytes already delivered cannot be recalled.
+Weft checks access before sending each 64 KiB chunk. Losing membership at any required site stops subsequent chunks. Revoking access, replacing the link or letting it expire also stops the download. Bytes already delivered cannot be recalled.
 
 Unknown binary formats download as `original.bin`. Ordinary uploads still accept only PDF, JPEG and PNG.
 
