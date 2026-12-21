@@ -2784,7 +2784,8 @@ test.describe("contacts in a real browser", () => {
           adapterKind: "private_assets",
           batchKey: "originals",
         });
-        const bytes = Buffer.from("%PDF-1.4\n% historical original\n");
+        const bytes = Buffer.alloc(8_650_752, 0x20);
+        bytes.write("%PDF-1.4\n% historical original\n");
         const original = await importAsset(businessPool, company, actor, assets, {
           sourceTable: "originals",
           sourceKey: "sample",
@@ -2861,7 +2862,7 @@ test.describe("contacts in a real browser", () => {
             if (phone) await button.tap();
             else await button.press("Enter");
             const downloaded = await pending;
-            expect(await readFile(await downloaded.path())).toEqual(bytes);
+            expect((await readFile(await downloaded.path())).equals(bytes)).toBe(true);
             await downloadPage.reload();
             await expect(button).toBeDisabled();
             await downloadPage.goto("/contacts");

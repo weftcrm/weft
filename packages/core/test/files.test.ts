@@ -372,5 +372,6 @@ it("keeps historical binaries opaque without broadening uploads", () => {
   expect(originalMediaType(opaque)).toBe("application/octet-stream");
   expect(originalMediaType(Buffer.from("%PDF-1.4"))).toBe("application/pdf");
   expect(() => originalMediaType(new Uint8Array())).toThrow("file_empty");
-  expect(() => originalMediaType(new Uint8Array(opaque.length + 1))).toThrow("file_too_big");
+  expect(originalMediaType(new Uint8Array(opaque.length + 1))).toBe("application/octet-stream");
+  expect(FILE_LIMITS.maxBytes).toBe(8_388_608);
 });
