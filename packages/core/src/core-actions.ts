@@ -2178,12 +2178,26 @@ const CORE = createActionRegistry([
   ...(
     [
       ["channel.saved", "select weft.conversation_channel_upsert($1,$2,$3,$4) as result"],
+      ["channel.toggled", "select weft.conversation_channel_set_active($1,$2,$3,$4) as result"],
       [
         "message.received",
         "select weft.conversation_message_receive($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) as result",
       ],
       ["message.sent", "select weft.conversation_message_send($1,$2,$3,$4,$5) as result"],
       ["template.saved", "select weft.conversation_template_save($1,$2,$3,$4,$5,$6,$7) as result"],
+      [
+        "sequence.saved",
+        "select weft.conversation_sequence_save($1,$2,$3,$4,$5,$6,$7,$8) as result",
+      ],
+      [
+        "sequence.enrolled",
+        "select weft.conversation_sequence_enroll($1,$2,$3,$4,$5,$6) as result",
+      ],
+      [
+        "sequence.changed",
+        "select weft.conversation_sequence_enrollment_change($1,$2,$3,$4,$5) as result",
+      ],
+      ["wait_rule.saved", "select weft.conversation_wait_rule_save($1,$2,$3) as result"],
     ] as const
   ).map(
     ([event, sql]): ActionDef<readonly unknown[]> => ({

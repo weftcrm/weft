@@ -6,9 +6,14 @@ import {
   type ChannelKind,
   classifyMessageText,
   type DeliveryStatus,
+  type EnrollmentState,
   isChannelKind,
+  isEnrollmentState,
   normalizeLineKey,
+  type SequenceStepInput,
+  type SequenceTrigger,
   type ThreadState,
+  validateSequenceInput,
 } from "@weft/plugin-conversations";
 import type pg from "pg";
 import type { PersonActor } from "../actions.ts";
@@ -110,6 +115,112 @@ export async function importConversation(
     );
     const answer = result.rows[0]?.answer;
     if (!answer) throw new Error("Missing conversation import receipt");
+    return answer;
+  });
+}
+
+export interface ConversationSequenceImport {
+  readonly sourceTable: string;
+  readonly sourceKey: string;
+  readonly sequenceSlug: string;
+  readonly sequenceName: string;
+  readonly triggerKind?: SequenceTrigger;
+  readonly channelKind: ChannelKind;
+  readonly lineKey: string;
+  readonly steps: readonly SequenceStepInput[];
+  readonly contactId: string;
+  readonly threadId?: string;
+  readonly authorId?: string;
+  readonly state?: EnrollmentState;
+  readonly currentStep?: number;
+  readonly nextDueAt?: string | null;
+  readonly lastSentAt?: string | null;
+  readonly uncertainStep?: number | null;
+  readonly enrolledAt?: string;
+}
+
+export type ConversationSequenceImportReceipt =
+  | {
+      readonly outcome: "applied";
+      readonly targetId: string;
+      readonly sequenceId: string;
+      readonly receiptId: string;
+    }
+  | { readonly outcome: "skipped"; readonly targetId: string; readonly receiptId: string }
+  | { readonly outcome: "conflict" };
+
+export async function importConversationSequence(
+  pool: pg.Pool,
+  company: string,
+  person: PersonActor,
+  session: ImportSessionCredentials,
+  input: ConversationSequenceImport,
+): Promise<ConversationSequenceImportReceipt> {
+  const checked = validateSequenceInput({
+    slug: input.sequenceSlug,
+    name: input.sequenceName,
+    ...(input.triggerKind ? { triggerKind: input.triggerKind } : {}),
+    channelKind: input.channelKind,
+    lineKey: input.lineKey,
+    steps: input.steps,
+  });
+  const state = input.state ?? "paused";
+  if (!isEnrollmentState(state)) {
+    throw new ImportInputError("state", "unsupported enrollment state");
+  }
+  const currentStep = input.currentStep ?? 1;
+  if (!Number.isSafeInteger(currentStep) || currentStep < 1 || currentStep > checked.steps.length) {
+    throw new ImportInputError("currentStep", "currentStep out of range");
+  }
+  if (
+    input.uncertainStep != null &&
+    (!Number.isSafeInteger(input.uncertainStep) ||
+      input.uncertainStep < 1 ||
+      input.uncertainStep > checked.steps.length)
+  ) {
+    throw new ImportInputError("uncertainStep", "uncertainStep out of range");
+  }
+  if (input.nextDueAt != null && !Number.isFinite(Date.parse(input.nextDueAt))) {
+    throw new ImportInputError("nextDueAt", "expected ISO timestamp");
+  }
+  if (input.lastSentAt != null && !Number.isFinite(Date.parse(input.lastSentAt))) {
+    throw new ImportInputError("lastSentAt", "expected ISO timestamp");
+  }
+  if (input.enrolledAt != null && !Number.isFinite(Date.parse(input.enrolledAt))) {
+    throw new ImportInputError("enrolledAt", "expected ISO timestamp");
+  }
+  const row = {
+    sequenceSlug: checked.slug,
+    sequenceName: checked.name,
+    triggerKind: checked.triggerKind,
+    channelKind: checked.channelKind,
+    lineKey: checked.lineKey,
+    steps: checked.steps,
+    contactId: validateImportUuid(input.contactId, "contactId"),
+    ...(input.threadId ? { threadId: validateImportUuid(input.threadId, "threadId") } : {}),
+    ...(input.authorId ? { authorId: validateImportUuid(input.authorId, "authorId") } : {}),
+    state,
+    currentStep,
+    ...(input.nextDueAt ? { nextDueAt: input.nextDueAt } : {}),
+    ...(input.lastSentAt ? { lastSentAt: input.lastSentAt } : {}),
+    ...(input.uncertainStep != null ? { uncertainStep: input.uncertainStep } : {}),
+    ...(input.enrolledAt ? { enrolledAt: input.enrolledAt } : {}),
+  };
+
+  return asViewer(pool, company, person, async (client) => {
+    const result = await client.query<{ answer: ConversationSequenceImportReceipt }>(
+      "select weft.import_conversation_sequence($1,$2,$3,$4,$5,$6) as answer",
+      [
+        validateImportUuid(session.sessionId, "sessionId"),
+        hashImportToken(session.token),
+        session.batchKey,
+        validateSourceTable(input.sourceTable),
+        validateSourceKey(input.sourceKey),
+        JSON.stringify(row),
+      ],
+    );
+    const answer = result.rows[0]?.answer;
+    if (!answer) throw new Error("Missing conversation sequence import receipt");
     return answer;
   });
 }

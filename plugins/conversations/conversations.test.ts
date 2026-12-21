@@ -7,18 +7,25 @@ import {
   CONVERSATIONS_CHANNEL_CAPABILITY,
   CONVERSATIONS_ID,
   classifyMessageText,
+  computeNextStepDueAt,
   DEFAULT_QUICK_REPLIES,
   DEFAULT_SIMULATED_CHANNELS,
+  DEFAULT_UNANSWERED_MINUTES,
+  evaluateUnansweredWaits,
   extractTemplateVariables,
   filterRepliesForChannel,
   filterThreads,
   normalizeLineKey,
   renderTemplate,
+  SequenceValidationError,
   SimulatedChannelAdapter,
+  SimulatedSequenceRunner,
   sanitizeChannelResponse,
+  sequenceStepClientKey,
   sortThreads,
   TemplateInputError,
   validateChannelIdentity,
+  validateSequenceInput,
   validateTemplateInput,
 } from "./src/index.ts";
 
@@ -187,5 +194,175 @@ describe("conversations plugin contract (S83)", () => {
     ];
     expect(filterThreads(threads, { lineKey: "support" }).map((t) => t.id)).toEqual(["t2"]);
     expect(sortThreads(threads).map((t) => t.id)).toEqual(["t2", "t1"]);
+  });
+});
+
+describe("conversations sequences and wait rules (S94)", () => {
+  it("validates sequence definitions, UTC clock alignment, and deterministic client keys", () => {
+    const seq = validateSequenceInput({
+      slug: "post_visit_followup",
+      name: "Post-visit follow-up",
+      triggerKind: "after_activity",
+      channelKind: "simulated",
+      lineKey: "sales",
+      steps: [
+        { delayMinutes: 0, body: "Thanks for visiting us today.", sendHourUtc: "09:00Z" },
+        { delayMinutes: 1440, body: "Do you have any questions about your quote?" },
+      ],
+    });
+    expect(seq.steps).toHaveLength(2);
+    expect(seq.steps[0]?.stepOrder).toBe(1);
+    expect(seq.steps[1]?.stepOrder).toBe(2);
+
+    // Aligns to 09:00Z on the next UTC day when already past 09:00Z.
+    expect(computeNextStepDueAt("2026-12-21T10:30:00.000Z", 0, "09:00Z")).toBe(
+      "2026-12-22T09:00:00.000Z",
+    );
+    // Aligns to 16:00Z on the same UTC day when before 16:00Z (appointment reminder).
+    expect(computeNextStepDueAt("2026-12-21T10:30:00.000Z", 0, "16:00Z")).toBe(
+      "2026-12-21T16:00:00.000Z",
+    );
+
+    expect(sequenceStepClientKey("enr_1001", 2)).toBe("seq:enr_1001:step:2");
+    expect(() =>
+      validateSequenceInput({
+        slug: "BAD SLUG",
+        name: "Invalid",
+        channelKind: "simulated",
+        lineKey: "sales",
+        steps: [{ delayMinutes: 0, body: "Hi" }],
+      }),
+    ).toThrow(SequenceValidationError);
+    expect(() =>
+      validateSequenceInput({
+        slug: "bad_clock",
+        name: "Bad clock",
+        channelKind: "simulated",
+        lineKey: "sales",
+        steps: [{ delayMinutes: 0, body: "Hi", sendHourUtc: "25:00Z" }],
+      }),
+    ).toThrow(SequenceValidationError);
+  });
+
+  it("delivers steps on a simulated channel, resumes from the next step after pause, and stops on reply", async () => {
+    const salesChannel = DEFAULT_SIMULATED_CHANNELS.find((c) => c.lineKey === "sales");
+    if (!salesChannel) throw new Error("Expected simulated sales channel");
+    const adapter = new SimulatedChannelAdapter(salesChannel);
+    const runner = new SimulatedSequenceRunner();
+
+    const seq = runner.registerSequence({
+      slug: "welcome_steps",
+      name: "Welcome steps",
+      triggerKind: "manual",
+      channelKind: "simulated",
+      lineKey: "sales",
+      steps: [
+        { delayMinutes: 0, body: "Step 1: welcome." },
+        { delayMinutes: 30, body: "Step 2: checking in." },
+        { delayMinutes: 60, body: "Step 3: final follow-up." },
+      ],
+    });
+    const enr = runner.enroll({
+      sequenceId: seq.id!,
+      contactId: "contact-1",
+      threadId: "thread-1",
+      nowIso: "2026-12-21T10:00:00.000Z",
+    });
+
+    // Step 1 sends through the simulated channel.
+    const pass1 = await runner.runDue("2026-12-21T10:00:00.000Z", [adapter]);
+    expect(pass1).toHaveLength(1);
+    expect(pass1[0]?.outcome).toBe("sent");
+    expect(pass1[0]?.stepOrder).toBe(1);
+    expect(adapter.sentCount()).toBe(1);
+    expect(runner.getEnrollment(enr.id)?.currentStep).toBe(2);
+
+    // Pause prevents step 2 from sending when due.
+    runner.pause(enr.id);
+    const passPaused = await runner.runDue("2026-12-21T10:45:00.000Z", [adapter]);
+    expect(passPaused).toEqual([]);
+    expect(adapter.sentCount()).toBe(1);
+
+    // Resume continues from step 2 without re-sending step 1.
+    runner.resume(enr.id, "2026-12-21T11:00:00.000Z");
+    const pass2 = await runner.runDue("2026-12-21T11:30:00.000Z", [adapter]);
+    expect(pass2).toHaveLength(1);
+    expect(pass2[0]?.outcome).toBe("sent");
+    expect(pass2[0]?.stepOrder).toBe(2);
+    expect(adapter.sentCount()).toBe(2);
+    expect(runner.getEnrollment(enr.id)?.currentStep).toBe(3);
+
+    // Inbound reply immediately stops the sequence before step 3.
+    const stopped = runner.recordInboundReply({
+      contactId: "contact-1",
+      threadId: "thread-1",
+      atIso: "2026-12-21T11:45:00.000Z",
+    });
+    expect(stopped).toEqual([enr.id]);
+    expect(runner.getEnrollment(enr.id)?.state).toBe("stopped_reply");
+
+    const passAfterReply = await runner.runDue("2026-12-21T13:00:00.000Z", [adapter]);
+    expect(passAfterReply).toEqual([]);
+    expect(adapter.sentCount()).toBe(2);
+  });
+
+  it("refuses to send when the channel is absent and alerts an operator once per unanswered wait without text", async () => {
+    const runner = new SimulatedSequenceRunner();
+    const seq = runner.registerSequence({
+      slug: "reminder_no_channel",
+      name: "Appointment reminder",
+      triggerKind: "before_appointment",
+      channelKind: "whatsapp_web",
+      lineKey: "sales",
+      steps: [{ delayMinutes: 0, body: "Reminder for tomorrow." }],
+    });
+    const enr = runner.enroll({
+      sequenceId: seq.id!,
+      contactId: "contact-2",
+      nowIso: "2026-12-21T16:00:00.000Z",
+    });
+
+    // No whatsapp_web:sales adapter available -> nothing sent, channel_missing recorded.
+    const missing = await runner.runDue("2026-12-21T16:00:00.000Z", []);
+    expect(missing).toEqual([{ enrollmentId: enr.id, outcome: "channel_missing" }]);
+    expect(runner.getEnrollment(enr.id)?.lastError).toBe("channel_missing");
+
+    // Unanswered wait check (F36): alerts once after 10 minutes with only link + count.
+    const waitingThreads = [
+      {
+        id: "thread-wait-1",
+        state: "open" as const,
+        awaitingReply: true,
+        lastMessageAt: "2026-12-21T10:00:00.000Z",
+      },
+      {
+        id: "thread-fresh-2",
+        state: "open" as const,
+        awaitingReply: true,
+        lastMessageAt: "2026-12-21T10:05:00.000Z",
+      },
+    ];
+    expect(DEFAULT_UNANSWERED_MINUTES).toBe(10);
+    const firstCheck = runner.checkUnanswered(waitingThreads, "2026-12-21T10:10:00.000Z");
+    expect(firstCheck).toHaveLength(1);
+    expect(firstCheck[0]?.threadId).toBe("thread-wait-1");
+    expect(firstCheck[0]?.alert).toEqual({
+      threadId: "thread-wait-1",
+      unreadCount: 1,
+      href: "/plugins/com.weft.conversations?thread=thread-wait-1",
+    });
+    expect(Object.keys(firstCheck[0]!.alert).sort()).toEqual(["href", "threadId", "unreadCount"]);
+
+    // Second sweep 10 minutes later does NOT duplicate the alert for the same wait.
+    const secondCheck = runner.checkUnanswered(waitingThreads, "2026-12-21T10:20:00.000Z");
+    expect(secondCheck).toEqual([
+      expect.objectContaining({ threadId: "thread-fresh-2", waitMinutes: 15 }),
+    ]);
+
+    // Pure helper verifies no duplicate when already alerted for the same timestamp.
+    const already = new Map([["thread-wait-1", "2026-12-21T10:00:00.000Z"]]);
+    expect(
+      evaluateUnansweredWaits(waitingThreads, "2026-12-21T10:10:00.000Z", 10, already),
+    ).toEqual([]);
   });
 });

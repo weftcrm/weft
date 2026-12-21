@@ -24,6 +24,15 @@ Every message is classified locally from its origin and label without calling an
 
 Reusable templates and quick replies are shared across channels and support single-pass `{{variable_name}}` interpolation. Channel-specific approval workflows remain in the respective channel plugins.
 
+## Sequences and wait rules
+
+Migration `0091_conversation_sequences` adds multi-step sequences (`manual`, `after_activity`, and `before_appointment`), pause/resume enrollments, channel availability guards, and unanswered-message wait alerts:
+
+- **Simulated channel and missing-channel guard**: Sequence steps send through the active channel line declared on the sequence (including simulated lines). When the channel is absent or inactive, nothing is sent and the enrollment records `channel_missing`.
+- **Pause, resume, and stop-on-reply**: Pausing holds pending steps; resuming continues from the next step without re-sending earlier steps. Any inbound reply on the thread or contact immediately stops active or paused enrollments (`stopped_reply`), serialized in PostgreSQL against concurrent step execution.
+- **Live author permissions**: Every automated send re-checks that the enrollment author is still active and authorized on the contact's live site and notes grant; otherwise the enrollment stops (`stopped_access`).
+- **Unanswered message alerts**: The background worker sweeps open threads waiting for a reply past the configured threshold (default 10 minutes) and emits at most one text-free operator alert (thread link and count only) per wait period, re-checking live visibility on read.
+
 ## Historical archive import
 
-Migration `0090_conversations` adds `weft.import_conversation` under the controlled S60 import session contract (`adapterKind: "conversations"`). Replaying an unchanged row skips idempotently, changed payloads return `conflict`, original authors and timestamps are preserved, uncertain/health text is marked restricted locally, and zero alerts or outbound effects are emitted. No MCP assistant tools are added.
+Migration `0090_conversations` adds `weft.import_conversation` under the controlled S60 import session contract (`adapterKind: "conversations"`), and `0091_conversation_sequences` adds `weft.import_conversation_sequence` (`adapterKind: "conversation_sequences"`). Replaying an unchanged row skips idempotently, changed payloads return `conflict`, original authors and timestamps are preserved, uncertain/health text is marked restricted locally, imported enrollments resume from their next allowed step while blocking uncertain steps until reconciled, and zero alerts or outbound effects are emitted. No MCP assistant tools are added.

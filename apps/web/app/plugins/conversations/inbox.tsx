@@ -3,12 +3,26 @@ import { randomUUID } from "node:crypto";
 import {
   CONVERSATIONS_ID,
   type ConversationAlertRow,
+  type ConversationChannelRow,
+  type ConversationEnrollmentRow,
+  type ConversationSequenceRow,
   type ConversationThreadDetail,
+  type ConversationWaitRule,
   DEFAULT_QUICK_REPLIES,
   DEFAULT_SIMULATED_CHANNELS,
 } from "@weft/core";
 import type { Translate } from "../../../i18n/translate";
-import { saveTemplateAction, sendReplyAction, simulateInboundAction } from "./actions";
+import {
+  changeEnrollmentAction,
+  enrollSequenceAction,
+  runSequencesAction,
+  saveSequenceAction,
+  saveTemplateAction,
+  saveWaitRuleAction,
+  sendReplyAction,
+  simulateInboundAction,
+  toggleChannelAction,
+} from "./actions";
 
 interface ThreadRow {
   readonly id: string;
@@ -44,7 +58,23 @@ function channelLabelFor(t: Translate, kind: string, lineKey: string, fallback: 
 }
 
 export type ConversationsNotice =
-  "received" | "sent" | "deduplicated" | "template_saved" | "invalid" | "error" | "unavailable";
+  | "received"
+  | "sent"
+  | "deduplicated"
+  | "template_saved"
+  | "sequence_saved"
+  | "sequence_enrolled"
+  | "sequence_paused"
+  | "sequence_resumed"
+  | "sequence_canceled"
+  | "sequence_sent"
+  | "sequence_idle"
+  | "channel_missing"
+  | "channel_updated"
+  | "wait_rule_saved"
+  | "invalid"
+  | "error"
+  | "unavailable";
 
 export function ConversationsInbox({
   t,
@@ -52,6 +82,10 @@ export function ConversationsInbox({
   selected,
   alerts,
   templates,
+  channels = [],
+  sequences = [],
+  enrollments = [],
+  waitRule = { unansweredMinutes: 10, enabled: true },
   activeChannel,
   notice,
 }: {
@@ -60,6 +94,10 @@ export function ConversationsInbox({
   selected: ConversationThreadDetail | null;
   alerts: readonly ConversationAlertRow[];
   templates: readonly TemplateRow[];
+  channels?: readonly ConversationChannelRow[];
+  sequences?: readonly ConversationSequenceRow[];
+  enrollments?: readonly ConversationEnrollmentRow[];
+  waitRule?: ConversationWaitRule;
   activeChannel: string;
   notice?: ConversationsNotice | undefined;
 }) {
@@ -290,6 +328,255 @@ export function ConversationsInbox({
           </label>
           <button type="submit" className="button">
             {t("conversations.templates.submit")}
+          </button>
+        </form>
+      </section>
+
+      <section
+        aria-label={t("conversations.sequences.heading")}
+        data-testid="conversations-sequences"
+      >
+        <h2>{t("conversations.sequences.heading")}</h2>
+
+        {sequences.length === 0 ? (
+          <p>{t("conversations.sequences.empty")}</p>
+        ) : (
+          <ul className="room__list" data-testid="conversations-sequences-list">
+            {sequences.map((seq) => (
+              <li key={seq.id}>
+                <strong>
+                  <bdi>{seq.name}</bdi>
+                </strong>{" "}
+                (<code>{seq.slug}</code> ·{" "}
+                {channelLabelFor(
+                  t,
+                  seq.channelKind,
+                  seq.lineKey,
+                  `${seq.channelKind}:${seq.lineKey}`,
+                )}{" "}
+                · {t("conversations.sequences.stepsCount", { count: String(seq.steps.length) })})
+              </li>
+            ))}
+          </ul>
+        )}
+
+        <form
+          className="form"
+          action={saveSequenceAction}
+          data-testid="conversations-sequence-form"
+        >
+          <label>
+            {t("conversations.sequences.slug")}
+            <input className="field__input" type="text" name="slug" required />
+          </label>
+          <label>
+            {t("conversations.sequences.name")}
+            <input className="field__input" type="text" name="name" required />
+          </label>
+          <label>
+            {t("conversations.sequences.trigger")}
+            <select className="field__input" name="triggerKind" defaultValue="manual">
+              <option value="manual">{t("conversations.sequences.trigger.manual")}</option>
+              <option value="after_activity">
+                {t("conversations.sequences.trigger.after_activity")}
+              </option>
+              <option value="before_appointment">
+                {t("conversations.sequences.trigger.before_appointment")}
+              </option>
+            </select>
+          </label>
+          <label>
+            {t("conversations.simulate.channel")}
+            <select className="field__input" name="channelLine" defaultValue="simulated:sales">
+              <option value="simulated:sales">{t("conversations.channel.sales")}</option>
+              <option value="simulated:support">{t("conversations.channel.support")}</option>
+              <option value="email:default">{t("conversations.channel.email")}</option>
+              <option value="whatsapp_web:sales">whatsapp_web:sales</option>
+            </select>
+          </label>
+          <label>
+            {t("conversations.sequences.step1Body")}
+            <textarea className="field__input" name="step1Body" rows={2} required />
+          </label>
+          <label>
+            {t("conversations.sequences.step1Delay")}
+            <input
+              className="field__input"
+              type="number"
+              name="step1Delay"
+              min={0}
+              defaultValue={0}
+            />
+          </label>
+          <label>
+            {t("conversations.sequences.step2Body")}
+            <textarea className="field__input" name="step2Body" rows={2} />
+          </label>
+          <label>
+            {t("conversations.sequences.step2Delay")}
+            <input
+              className="field__input"
+              type="number"
+              name="step2Delay"
+              min={0}
+              defaultValue={30}
+            />
+          </label>
+          <button type="submit" className="button">
+            {t("conversations.sequences.submit")}
+          </button>
+        </form>
+
+        <h3>{t("conversations.enrollments.heading")}</h3>
+        {enrollments.length === 0 ? (
+          <p>{t("conversations.enrollments.empty")}</p>
+        ) : (
+          <ul className="room__list" data-testid="conversations-enrollments-list">
+            {enrollments.map((enr) => (
+              <li key={enr.id} data-testid={`enrollment-${enr.id}`}>
+                <p>
+                  <strong>
+                    <bdi>{enr.sequenceName}</bdi>
+                  </strong>{" "}
+                  · <bdi>{enr.contactName}</bdi> ·{" "}
+                  <span>{t(`conversations.enrollments.state.${enr.state}`)}</span> ·{" "}
+                  <span>
+                    {t("conversations.enrollments.step", {
+                      current: String(enr.currentStep),
+                      total: String(enr.totalSteps),
+                    })}
+                  </span>
+                </p>
+                {enr.lastError === "channel_missing" ? (
+                  <p
+                    className="form__notice"
+                    role="status"
+                    data-testid="enrollment-channel-missing"
+                  >
+                    {t("conversations.notice.channel_missing")}
+                  </p>
+                ) : null}
+                <div className="form form--inline">
+                  {enr.state === "active" ? (
+                    <form action={changeEnrollmentAction}>
+                      <input type="hidden" name="enrollmentId" value={enr.id} />
+                      <input type="hidden" name="expectedRevision" value={enr.revision} />
+                      <input type="hidden" name="op" value="pause" />
+                      <button type="submit" className="button">
+                        {t("conversations.enrollments.pause")}
+                      </button>
+                    </form>
+                  ) : null}
+                  {enr.state === "paused" || enr.state === "stopped_channel" ? (
+                    <form action={changeEnrollmentAction}>
+                      <input type="hidden" name="enrollmentId" value={enr.id} />
+                      <input type="hidden" name="expectedRevision" value={enr.revision} />
+                      <input type="hidden" name="op" value="resume" />
+                      <button type="submit" className="button">
+                        {t("conversations.enrollments.resume")}
+                      </button>
+                    </form>
+                  ) : null}
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+
+        {sequences.length > 0 ? (
+          <form
+            className="form"
+            action={enrollSequenceAction}
+            data-testid="conversations-enroll-form"
+          >
+            <label>
+              {t("conversations.enrollments.sequence")}
+              <select className="field__input" name="sequenceId" required>
+                {sequences.map((seq) => (
+                  <option key={seq.id} value={seq.id}>
+                    {seq.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              {t("conversations.simulate.contactId")}
+              <input className="field__input" type="text" name="contactId" required />
+            </label>
+            <button type="submit" className="button">
+              {t("conversations.enrollments.submit")}
+            </button>
+          </form>
+        ) : null}
+
+        <form
+          className="form"
+          action={runSequencesAction}
+          data-testid="conversations-run-sequences"
+        >
+          <button type="submit" className="button">
+            {t("conversations.sequences.runDue")}
+          </button>
+        </form>
+
+        {channels.length > 0 ? (
+          <div data-testid="conversations-channels-list">
+            <h3>{t("conversations.channels.heading")}</h3>
+            <ul className="room__list">
+              {channels.map((ch) => (
+                <li key={ch.id}>
+                  <span>
+                    {channelLabelFor(t, ch.kind, ch.lineKey, ch.label)} (
+                    {ch.active
+                      ? t("conversations.channels.active")
+                      : t("conversations.channels.inactive")}
+                    )
+                  </span>
+                  <form action={toggleChannelAction} className="form form--inline">
+                    <input type="hidden" name="channelLine" value={`${ch.kind}:${ch.lineKey}`} />
+                    <input type="hidden" name="active" value={ch.active ? "false" : "true"} />
+                    <button type="submit" className="button">
+                      {ch.active
+                        ? t("conversations.channels.disable")
+                        : t("conversations.channels.enable")}
+                    </button>
+                  </form>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+
+        <h3>{t("conversations.waitRule.heading")}</h3>
+        <form
+          className="form"
+          action={saveWaitRuleAction}
+          data-testid="conversations-wait-rule-form"
+        >
+          <label>
+            {t("conversations.waitRule.minutes")}
+            <input
+              className="field__input"
+              type="number"
+              name="unansweredMinutes"
+              min={1}
+              max={10080}
+              defaultValue={waitRule.unansweredMinutes}
+            />
+          </label>
+          <label>
+            {t("conversations.waitRule.status")}
+            <select
+              className="field__input"
+              name="enabled"
+              defaultValue={waitRule.enabled ? "true" : "false"}
+            >
+              <option value="true">{t("conversations.channels.active")}</option>
+              <option value="false">{t("conversations.channels.inactive")}</option>
+            </select>
+          </label>
+          <button type="submit" className="button">
+            {t("conversations.waitRule.submit")}
           </button>
         </form>
       </section>

@@ -5431,9 +5431,52 @@ test("runs simulated email and two messaging lines with text-free alerts in Conv
     await expectAt(page, /notice=template_saved/);
     await expect(page.getByTestId("conversations-templates-list")).toContainText("Conferma rapida");
 
+    // S94: Create a sequence on a missing channel (whatsapp_web:sales), enroll contact,
+    // verify missing channel blocks sending, and verify pause & resume from next step.
+    const contactId = contact.slice("/contacts/".length);
+    const seqForm = page.getByTestId("conversations-sequence-form");
+    await seqForm.getByLabel("Identificativo sequenza").fill("promemoria_browser");
+    await seqForm.getByLabel("Nome sequenza").fill("Promemoria visita");
+    await seqForm.getByLabel("Canale e linea").selectOption("whatsapp_web:sales");
+    await seqForm.getByLabel("Messaggio passo 1").fill("Promemoria automatico passo 1.");
+    await seqForm.getByLabel("Attesa passo 1 (minuti)").fill("0");
+    await seqForm
+      .getByLabel("Messaggio passo 2 (facoltativo)")
+      .fill("Promemoria automatico passo 2.");
+    await seqForm.getByRole("button", { name: "Salva sequenza" }).click();
+    await expectAt(page, /notice=sequence_saved/);
+    await expect(page.getByTestId("conversations-sequences-list")).toContainText(
+      "Promemoria visita",
+    );
+
+    const enrollForm = page.getByTestId("conversations-enroll-form");
+    await enrollForm.getByLabel("ID contatto").fill(contactId);
+    await enrollForm.getByRole("button", { name: "Iscrivi contatto" }).click();
+    await expectAt(page, /notice=sequence_enrolled/);
+    const enrollmentsList = page.getByTestId("conversations-enrollments-list");
+    await expect(enrollmentsList).toContainText("Promemoria visita");
+    await expect(enrollmentsList).toContainText("Attiva");
+
+    // Running due steps with missing channel sends nothing and reports channel unavailable.
+    await page.getByTestId("conversations-run-sequences").getByRole("button").click();
+    await expectAt(page, /notice=channel_missing/);
+    await expect(page.getByTestId("conversations-notice")).toContainText(
+      "Canale non disponibile — nessun invio.",
+    );
+    await expect(page.getByTestId("enrollment-channel-missing")).toBeVisible();
+
+    // Pause and resume the enrollment via keyboard/click.
+    await enrollmentsList.getByRole("button", { name: "Metti in pausa" }).click();
+    await expectAt(page, /notice=sequence_paused/);
+    await expect(enrollmentsList).toContainText("In pausa");
+    await enrollmentsList.getByRole("button", { name: "Riprendi" }).click();
+    await expectAt(page, /notice=sequence_resumed/);
+    await expect(enrollmentsList).toContainText("Attiva");
+
     // Phone width check in Italian.
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(page.getByTestId("conversations-inbox")).toBeVisible();
+    await expect(page.getByTestId("conversations-sequences")).toBeVisible();
 
     // Disable plugin and verify inbox is no longer served.
     await page.goto("/settings");

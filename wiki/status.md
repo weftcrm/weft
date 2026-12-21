@@ -139,7 +139,7 @@ The UI refresh foundation is on `main` (pull request 61): a side menu that follo
 
 ## Next
 
-The public install pages name upgrades through S47. Pending migrations now run through `0090_conversations`. `0064` replaces `weft.contact_directory_for` so one directory query resolves contact read grants once and then matches those scopes on each row. `0065` adds `weft.companies.grant_generation`. The counter moves when a tenant permission or a record's visibility changes. A company name change and an ordinary contact edit do not move it. `0066` adds `weft.assistant_plugin_installation` and `weft.assistant_plugin_sales_rows`. The catalogue describes permissions and confirmation classes. A delegated write that needs confirmation is issued by `weft.assistant_request`. `weft.request_confirmation` is no longer granted to `weft_assistant`. `weft.team_effect` still checks the reserved step. Migrations 0055, 0056 and 0058 still have no slice number in the code or in a merged pull request title. Assistants start disabled on a new installation.
+The public install pages name upgrades through S47. Pending migrations now run through `0091_conversation_sequences`. `0064` replaces `weft.contact_directory_for` so one directory query resolves contact read grants once and then matches those scopes on each row. `0065` adds `weft.companies.grant_generation`. The counter moves when a tenant permission or a record's visibility changes. A company name change and an ordinary contact edit do not move it. `0066` adds `weft.assistant_plugin_installation` and `weft.assistant_plugin_sales_rows`. The catalogue describes permissions and confirmation classes. A delegated write that needs confirmation is issued by `weft.assistant_request`. `weft.request_confirmation` is no longer granted to `weft_assistant`. `weft.team_effect` still checks the reserved step. Migrations 0055, 0056 and 0058 still have no slice number in the code or in a merged pull request title. Assistants start disabled on a new installation.
 
 - **MCP reads** are on `main`. [`packages/mcp`](../packages/mcp) is a separate process. [`0059_assistant_reads.sql`](../packages/core/migrations/0059_assistant_reads.sql) admits a request when the person has fewer than 240 hits in one minute and the connection has fewer than 120 hits in one minute and fewer than 2,000 hits in one hour. `tools/list` returns twenty core read tools plus `confirmation_result` while Sales is off. A write credential also lists twelve ordinary changes and five confirmation requests. Compose runs the process as `weft_assistant` and the edge proxies `POST /mcp`. See [Decisions](./decisions.md#mcp-reads) and [Testing](./testing.md#mcp-reads).
 - **MCP writes** are on `main`. [`0060_assistant_writes.sql`](../packages/core/migrations/0060_assistant_writes.sql) grants `weft.assistant_write` only to `weft_assistant`. One person shares 30 writes in one minute and 10 of one bucket in ten minutes. [`operations.ts`](../packages/mcp/src/operations.ts) runs the twelve core ordinary tools at once. The five core confirmation tools return a review link. An echoed `requestState` only polls `weft.confirmation_result`. See [Decisions](./decisions.md#mcp-writes).
@@ -218,5 +218,17 @@ are added.
 
 Run the `plugins/conversations` unit tests, `packages/core/test/db/conversations.db.test.ts` on PostgreSQL 18 and 19,
 and the owner browser suite to verify simulated email and two messaging lines, text-free alerts, templates, and disabling.
+
+### Conversation sequences and wait rules (S94)
+
+Migration [0091](../packages/core/migrations/0091_conversation_sequences.sql) extends Conversations with multi-step
+sequences (`manual`, `after_activity`, `before_appointment`), enrollment pause/resume from the next step,
+stop-on-reply serialized against concurrent step execution, live author permission checks, missing/inactive channel
+refusal, 10-minute text-free unanswered wait alerts in `work`, and S60 historical sequence imports
+(`weft.import_conversation_sequence`). No assistant MCP tools are added.
+
+Run `plugins/conversations` unit tests, `packages/core/test/db/conversations.db.test.ts` on PostgreSQL 18 and 19,
+and the owner browser suite to verify pause/resume, missing-channel refusal, concurrent reply serialization,
+text-free unanswered alerts, and S60 sequence import.
 
 Update this page in the pull request that merges a slice. Back to the [Overview](./overview.md).

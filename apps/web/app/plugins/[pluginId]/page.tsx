@@ -5,10 +5,14 @@ import {
   AFTER_SALES,
   CONVERSATIONS_ID,
   listConversationAlerts,
+  listConversationChannels,
+  listConversationEnrollments,
+  listConversationSequences,
   listConversationTemplates,
   listConversationThreads,
   readCallsToday,
   readConversationThread,
+  readConversationWaitRule,
 } from "@weft/core";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
@@ -78,6 +82,10 @@ export default async function PluginMenuPage({
     selected: Awaited<ReturnType<typeof readConversationThread>>;
     alerts: Awaited<ReturnType<typeof listConversationAlerts>>;
     templates: Awaited<ReturnType<typeof listConversationTemplates>>;
+    channels: Awaited<ReturnType<typeof listConversationChannels>>;
+    sequences: Awaited<ReturnType<typeof listConversationSequences>>;
+    enrollments: Awaited<ReturnType<typeof listConversationEnrollments>>;
+    waitRule: Awaited<ReturnType<typeof readConversationWaitRule>>;
     activeChannel: string;
     notice: ConversationsNotice | undefined;
   } | null = null;
@@ -98,27 +106,46 @@ export default async function PluginMenuPage({
       "sent",
       "deduplicated",
       "template_saved",
+      "sequence_saved",
+      "sequence_enrolled",
+      "sequence_paused",
+      "sequence_resumed",
+      "sequence_canceled",
+      "sequence_sent",
+      "sequence_idle",
+      "channel_missing",
+      "channel_updated",
+      "wait_rule_saved",
       "invalid",
       "error",
       "unavailable",
     ];
     const validNotice = validNotices.find((item) => item === noticeParam);
-    const [threadsPage, selected, alerts, templates] = await Promise.all([
-      listConversationThreads(pool, company, person, {
-        ...(kind ? { kind } : {}),
-        ...(lineKeyRaw ? { lineKey: lineKeyRaw } : {}),
-      }),
-      threadParam
-        ? readConversationThread(pool, company, person, threadParam)
-        : Promise.resolve(null),
-      listConversationAlerts(pool, company, person),
-      listConversationTemplates(pool, company, person),
-    ]);
+    const [threadsPage, selected, alerts, templates, channels, sequences, enrollments, waitRule] =
+      await Promise.all([
+        listConversationThreads(pool, company, person, {
+          ...(kind ? { kind } : {}),
+          ...(lineKeyRaw ? { lineKey: lineKeyRaw } : {}),
+        }),
+        threadParam
+          ? readConversationThread(pool, company, person, threadParam)
+          : Promise.resolve(null),
+        listConversationAlerts(pool, company, person),
+        listConversationTemplates(pool, company, person),
+        listConversationChannels(pool, company, person),
+        listConversationSequences(pool, company, person),
+        listConversationEnrollments(pool, company, person),
+        readConversationWaitRule(pool, company, person),
+      ]);
     convData = {
       threads: threadsPage.rows,
       selected,
       alerts,
       templates,
+      channels,
+      sequences,
+      enrollments,
+      waitRule,
       activeChannel: kind && lineKeyRaw ? `${kind}:${lineKeyRaw}` : "all",
       notice: validNotice,
     };
@@ -146,6 +173,10 @@ export default async function PluginMenuPage({
               selected={convData.selected}
               alerts={convData.alerts}
               templates={convData.templates}
+              channels={convData.channels}
+              sequences={convData.sequences}
+              enrollments={convData.enrollments}
+              waitRule={convData.waitRule}
               activeChannel={convData.activeChannel}
               notice={convData.notice}
             />

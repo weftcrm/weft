@@ -1,0 +1,34 @@
+{
+  "title": {
+    "en": "Sequences and wait rules",
+    "it": "Sequenze e attese"
+  },
+  "messages": {
+    "en": {
+      "empty": "No conversation sequences yet.",
+      "sequences": "Sequences",
+      "enrollments": "Active enrollments",
+      "pause": "Pause",
+      "resume": "Resume",
+      "channelMissing": "Channel unavailable — nothing sent",
+      "unansweredRule": "Unanswered message alert (every 10 minutes)"
+    },
+    "it": {
+      "empty": "Nessuna sequenza configurata.",
+      "sequences": "Sequenze",
+      "enrollments": "Iscrizioni attive",
+      "pause": "Metti in pausa",
+      "resume": "Riprendi",
+      "channelMissing": "Canale non disponibile — nessun invio",
+      "unansweredRule": "Avviso messaggi senza risposta (ogni 10 minuti)"
+    }
+  },
+  "blocks": [
+    {
+      "component": "list",
+      "label": "sequences",
+      "items": [],
+      "empty": "empty"
+    }
+  ]
+}
