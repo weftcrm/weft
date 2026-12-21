@@ -412,6 +412,21 @@ The S60 scenario in [`owner.browser.test.ts`](../apps/web/test/browser/owner.bro
 - [Sealed browser tests](../apps/web/test/browser/owner.browser.test.ts) check Italian and English labels. At 390 px they tap Connect offline, check the failure message, reconnect with Enter, verify the token is absent from the HTML, rotate it and disconnect.
 - The [browser release fixture](../apps/web/test/browser/release-root.ts) includes `packages/core/migrations/0078_connectors.sql`, `packages/core/migrations/0079_plugin_reads.sql`, `packages/core/src/connectors/vault.ts` and `packages/core/src/connectors/dispatch.ts` in the runner fingerprint inputs.
 
+## S78, signed webhooks and uncertain deliveries
+
+- [Route tests](../apps/web/test/connector-route.test.ts) check refusal before body reads and a redacted failure log. [Connector tests](../packages/core/test/connectors.test.ts) check exact signed bytes, changed actions and event IDs, stale timestamps, body limits and the edge read timeout.
+- [Database tests](../packages/core/test/db/plugins.db.test.ts) check deduplication across rotation, a single transport attempt after a lost response and owner verification. [Migration tests](../packages/core/test/db/migrations.db.test.ts) include `0083_inbox`. [Grant tests](../packages/core/test/db/relations.db.test.ts) cover inbound and effect functions, [security tests](../packages/core/test/db/security.db.test.ts) cover row-level security on the three new tables and [web acceptance tests](../apps/web/test/db/acceptance.db.test.tsx) list `/api/connectors` among the route handlers.
+- [Sealed browser tests](../apps/web/test/browser/owner.browser.test.ts) check one-time secret display, empty acceptance and duplicate responses, early edge refusal, disconnection and closing an uncertain delivery.
+- The [browser release root](../apps/web/test/browser/release-root.ts), [runner gate](../packages/core/src/plugin-runner/gate.ts), [barrier tests](../packages/core/test/plugin-barrier.test.ts) and [private runner tests](../packages/core/test/plugin-private-runner.test.ts) include `0083_inbox.sql`, `packages/core/src/connectors/inbound.ts` and `packages/core/src/connectors/effects.ts` in the runner fingerprint inputs.
+
+## S74, historical sales revisions
+
+- [Print tests](../packages/core/test/sales-history.test.ts) check frozen side details and historical rounding differences. They reject invalid rates, VAT settings and inconsistent totals.
+- [Database tests](../packages/core/test/db/plugins.db.test.ts) on PostgreSQL 18 and 19 cover standalone orders, evidence for quote links, replay, conflicts and the gross gap. They check immutability, consent restrictions, contact merges and loss of field or site access.
+- [Browser tests](../apps/web/test/browser/owner.browser.test.ts) preview the newer revision at 390 and 1440 px. The touch test widens to 820 px to filter by number. At 820 and 1440 px both paths check the older revision’s side details, total and PDF download name.
+- The [runner gate](../packages/core/src/plugin-runner/gate.ts), [browser release root](../apps/web/test/browser/release-root.ts), [barrier tests](../packages/core/test/plugin-barrier.test.ts) and [private runner tests](../packages/core/test/plugin-private-runner.test.ts) include `0082_line_extensions.sql` in the runner fingerprint inputs.
+- [Migration tests](../packages/core/test/db/migrations.db.test.ts) include `0082_line_extensions` in the expected migration order. [Security tests](../packages/core/test/db/security.db.test.ts) include `sales_revisions` in the row-level security checks.
+
 ## S69, private originals
 
 - [Database tests](../packages/core/test/db/plugins.db.test.ts) check identical replay, changed input, digest mismatch, consent refusal and denial for an unassigned owner. Losing one of two sites blocks the download. Restoring access works until revocation, which also prevents new links.

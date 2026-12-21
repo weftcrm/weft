@@ -18,12 +18,19 @@ import {
   reviseOrder,
 } from "../src/quotes.ts";
 import { setPersonRoles, setPersonSites } from "../src/team.ts";
-import { catalogue, confirmed, exclusions, followPaths, ordinary } from "../src/tools/catalogue.ts";
+import {
+  catalogue,
+  confirmed,
+  exclusions,
+  followPaths,
+  ordinary,
+  pluginWrites,
+} from "../src/tools/catalogue.ts";
 import { encodePage, pageSize, readCursor, signCursor } from "../src/tools/cursor.ts";
 import { renderTools, toolsPage } from "../src/tools/docs.ts";
 
 it("covers every action version, web submission and generated reference row", () => {
-  const refs = [...ordinary, ...confirmed]
+  const refs = [...ordinary, ...confirmed, ...pluginWrites]
     .map((row) => row.action)
     .concat(exclusions.flatMap((group) => group.actions));
   expect(refs.sort()).toEqual(CORE_ACTIONS.map((a) => a.ref).sort());

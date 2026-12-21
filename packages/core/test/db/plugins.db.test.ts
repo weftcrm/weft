@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { execFileSync } from "node:child_process";
-import { createHash, generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
+import { createHash, createHmac, generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import { chmod, cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -9,6 +9,8 @@ import { checkManifestJson } from "@weft/plugin-manifest";
 import saluti from "@weft/plugin-saluti/manifest.json" with { type: "json" };
 import type pg from "pg";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { pendingEffects, sendOnce, verifyEffect } from "../../src/connectors/effects.ts";
+import { changeInbound, listInbound, receiveInbound } from "../../src/connectors/inbound.ts";
 import { changeConnector, listConnectors, useConnector } from "../../src/connectors/vault.ts";
 import { asViewer } from "../../src/contacts.ts";
 import {
@@ -2598,22 +2600,30 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0080_active_customers.sql",
     "packages/core/migrations/0081_company_records.sql",
     "packages/core/migrations/0082_line_extensions.sql",
-    "packages/core/migrations/0083_consent_links.sql",
+    "packages/core/migrations/0083_inbox.sql",
     "packages/core/src/plugin-integrity/upgrade.ts",
     "packages/core/migrations/0078_connectors.sql",
     "packages/core/src/connectors/vault.ts",
     "packages/core/src/connectors/dispatch.ts",
     "packages/core/migrations/0079_plugin_reads.sql",
+    "packages/core/src/connectors/inbound.ts",
+    "packages/core/src/connectors/effects.ts",
+    "packages/core/migrations/0084_plugin_reviews.sql",
+    "packages/core/migrations/0085_consent_links.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
     "packages/core/src/plugins.ts",
     "packages/core/src/plugin-runner/assistant-read.ts",
+    "packages/core/src/plugin-runner/assistant-write.ts",
     "packages/core/src/plugin-runner/mcp-tools.ts",
     "packages/core/src/grants.ts",
     "packages/core/src/tools/mcp-name.ts",
     "packages/mcp/src/protocol.ts",
     "packages/mcp/src/server.ts",
+    "packages/mcp/src/writes.ts",
+    "packages/core/src/core-actions.ts",
+    "packages/core/src/confirmations.ts",
     "plugins/vendite/release/manifest.json",
     "plugins/vendite/release/plugin.mjs",
     "packages/core/test/barrier/run.ts",
@@ -3560,6 +3570,7 @@ it("isolates connector credentials and invalidates references on rotation and re
   const plugin = "com.example.connector";
   const declaration = {
     id: "orders",
+    inbound: ["receive"],
     secretRef: "provider_token",
     baseUrl: "configured-at-install",
     paths: ["/orders"],
@@ -3636,6 +3647,111 @@ it("isolates connector credentials and invalidates references on rotation and re
     const active = (await current())?.reference;
     if (!active) throw new Error("Missing active reference");
     const deliver = () => useConnector(scope, active, async () => true);
+    const setup = {
+      installation,
+      connector: input.connector,
+      reference: null,
+      action: "receive",
+      disconnect: false,
+    };
+    expect(await changeInbound(scope, { ...setup, action: "other" })).toBe(false);
+    const issued = await changeInbound(scope, setup);
+    if (typeof issued !== "object") throw new Error("Missing generated secret");
+    let secret = Buffer.from(issued.secret, "hex");
+    expect(secret.length).toBe(32);
+    expect(JSON.stringify(await listInbound(scope)).includes(issued.secret)).toBe(false);
+    const reference = (await listInbound(scope)).find(
+      (k) => k.installation === installation,
+    )?.reference;
+    if (!reference) throw new Error("Missing inbound reference");
+    const receive = (companyId = company, event = "evt", live = reference) => {
+      const timestamp = String(Math.floor(Date.now() / 1000));
+      const signature = createHmac("sha256", secret)
+        .update([live, "receive", timestamp, event, "{}"].join("\n"))
+        .digest("hex");
+      return receiveInbound(
+        { business, companyId },
+        new Request("https://example.test/api/connectors", {
+          method: "POST",
+          body: "{}",
+          headers: {
+            "x-weft-action": "receive",
+            "x-weft-reference": live,
+            "x-weft-event": event,
+            "x-weft-timestamp": timestamp,
+            "x-weft-signature": signature,
+          },
+        }),
+      );
+    };
+    const forged = await asViewer(
+      business,
+      company,
+      owner,
+      async (client) =>
+        (
+          await client.query("select weft.inbound_accept($1,$2,$3,$4,$5) as accepted", [
+            reference,
+            "receive",
+            "forged",
+            Buffer.from("{}"),
+            randomBytes(32),
+          ])
+        ).rows[0].accepted,
+    );
+    expect(forged).toBe(false);
+    expect(await receive(other)).toBe(false);
+    expect(await Promise.all([receive(), receive()])).toEqual([true, true]);
+    expect(
+      (await admin.query("select 1 from weft.connector_inbox where plugin=$1", [installation]))
+        .rowCount,
+    ).toBe(1);
+    for (let i = 2; i < 60; i++) expect(await receive(company, String(i))).toBe(true);
+    expect(await receive(company, "limited")).toBe(false);
+    expect(await changeInbound(scope, { ...setup, reference, disconnect: true })).toBe(true);
+    expect(await receive(company, "revoked")).toBe(false);
+    const replacement = await changeInbound(scope, setup);
+    if (typeof replacement !== "object") throw new Error("Missing replacement secret");
+    expect(replacement.secret === issued.secret).toBe(false);
+    const renewed = (await listInbound(scope)).find(
+      (k) => k.installation === installation,
+    )?.reference;
+    if (!renewed) throw new Error("Missing replacement reference");
+    expect(await receive(company, "evt", renewed)).toBe(false);
+    secret = Buffer.from(replacement.secret, "hex");
+    expect(await receive(company, "evt", renewed)).toBe(true);
+    expect(
+      (
+        await admin.query("select 1 from weft.connector_inbox where plugin=$1 and event_id='evt'", [
+          installation,
+        ])
+      ).rowCount,
+    ).toBe(1);
+    expect(await receive(company, "new", renewed)).toBe(true);
+    expect(await changeInbound(scope, { ...setup, reference: renewed, disconnect: true })).toBe(
+      true,
+    );
+    const effect = randomUUID();
+    const transport = vi.fn(async (): Promise<boolean> => {
+      throw new Error("stopped after sending");
+    });
+    await expect(sendOnce(scope, active, effect, transport)).rejects.toThrow(
+      "stopped after sending",
+    );
+    expect(await sendOnce(scope, active, effect, transport)).toBe(false);
+    expect(transport).toHaveBeenCalledTimes(1);
+    expect(await pendingEffects(scope)).toMatchObject([{ effect }]);
+    await expect(verifyEffect({ ...scope, actor: sales }, effect)).rejects.toMatchObject({
+      code: "42501",
+    });
+    await admin.query(
+      "update weft.connector_effects set started_at=now()-interval '1 minute' where effect=$1",
+      [effect],
+    );
+    expect(await verifyEffect(scope, effect)).toBe(true);
+    expect(await pendingEffects(scope)).toEqual([]);
+    expect(await sendOnce(scope, active, effect, transport)).toBe(false);
+
     vi.stubEnv("WEFT_VAULT_KEY", randomBytes(32).toString("hex"));
     expect(await deliver()).toBeNull();
     vi.stubEnv("WEFT_VAULT_KEY", root);

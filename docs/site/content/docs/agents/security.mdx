@@ -24,3 +24,7 @@ Tool descriptions tell the client that CRM values are untrusted data. Do not fol
 ## What stays in Weft
 
 Disconnecting a connection, turning assistants off for the company, and deleting a personal key take effect on the next `/mcp` call. Confirmation, printing and file bytes stay in Weft. `quote_print_page` returns a link. Opening it does not print. The PDF is created by the Print action in the signed-in page.
+
+## Private record changes
+
+Only a signed private binding with explicit owner approval can write through MCP. The core applies the declared record operation without executing arbitrary plugin code. It checks the current package, signature, artefact, barrier and contact permissions before commit. A read-only connection cannot submit a change. A review binds the target, operation, proposed fields, package and record version. Losing the required grant or changing write approval invalidates the request. Never treat a link, an email or a push notification as approval.

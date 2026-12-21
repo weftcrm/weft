@@ -969,6 +969,14 @@ On reload, [`plugins.ts`](../packages/core/src/plugins.ts) first checks `too_lar
 
 [POST /settings/plugins/private](../apps/web/app/settings/plugins/private/route.ts) checks plugin-management permission before reading the body. It checks `Content-Length` and counts streamed bytes so chunked uploads have the same size limit.
 
+## S78 authenticates inbound events and prevents repeat sends
+
+**2026-12-21.** The [server generates a separate HMAC-SHA256 secret per webhook action](../packages/core/src/connectors/inbound.ts). [Caddy](../deploy/test-server/Caddyfile) caps uploads at 1 MiB and reads at ten seconds. The [web server](../apps/web/server.ts) checks the edge and declared size and limits read time before handing off to the framework. The [proxy matcher](../apps/web/proxy.ts) excludes the route to avoid buffering the body.
+
+The [inbox](../packages/core/migrations/0083_inbox.sql) keys events by company, installation, connector, action and event ID. Authenticated retries return 202 without storing another copy, even after key rotation.
+
+A lost response can hide a successful delivery. The [outbound sender](../packages/core/src/connectors/effects.ts) commits the effect UUID before transport. Once more than five seconds have elapsed, an owner can check with the provider and close the uncertain delivery in Settings without resending it.
+
 ## S70 separates connector credentials from sign-in
 
 The [vault](../packages/core/src/connectors/vault.ts) uses an independent `WEFT_VAULT_KEY` so rotating `WEFT_AUTH_SECRET` leaves connector credentials intact. Each encrypted token is bound to the vault key identifier and connector context. Replacing the key does not automatically rewrap existing tokens.

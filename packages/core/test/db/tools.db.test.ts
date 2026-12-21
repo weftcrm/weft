@@ -28,7 +28,13 @@ import {
 } from "../../src/index.ts";
 import * as gate from "../../src/plugin-runner/gate.ts";
 import { createTestDatabase, openFullSession, type TestDatabase } from "../../src/testing.ts";
-import { confirmed, exclusions, followPaths, ordinary } from "../../src/tools/catalogue.ts";
+import {
+  confirmed,
+  exclusions,
+  followPaths,
+  ordinary,
+  pluginWrites,
+} from "../../src/tools/catalogue.ts";
 
 let db: TestDatabase;
 let f: Awaited<ReturnType<typeof assistantFixture>>;
@@ -46,6 +52,7 @@ it("matches every SQL admission class and every versioned follow path independen
     "select action_id||'@'||action_version as action,assistant from weft_meta.actions",
   );
   const expected = [
+    ...pluginWrites,
     ...ordinary.map(({ action }) => ({ action, assistant: "exposed" })),
     ...confirmed.map(({ action }) => ({ action, assistant: "confirmable" })),
     ...exclusions.flatMap((group) =>
@@ -58,7 +65,7 @@ it("matches every SQL admission class and every versioned follow path independen
     "select tool as name,action_id||'@'||action_version as action from weft_meta.assistant_reviews order by tool",
   );
   expect(reviewable.rows).toEqual(
-    confirmed
+    [...confirmed, { name: "plugin.review", action: "core.plugin.record.reviewed@1" }]
       .map(({ name, action }) => ({ name, action }))
       .sort((a, b) => a.name.localeCompare(b.name)),
   );

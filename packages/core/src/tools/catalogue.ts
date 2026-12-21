@@ -694,6 +694,11 @@ function exclude(reason: string, refs: string, forms = "", variants: string[] = 
     forms: forms ? forms.split(" ") : [],
   };
 }
+// These admission classes back dynamic names, never standalone tools.
+export const pluginWrites = [
+  { action: "core.plugin.record.applied@1", assistant: "exposed" },
+  { action: "core.plugin.record.reviewed@1", assistant: "confirmable" },
+];
 export const exclusions = [
   exclude(
     "Installation, sign-in, passwords, recovery and account protection stay in Weft.",
@@ -712,9 +717,9 @@ export const exclusions = [
     "applyThemeAction authoriseDiskCapAction settings/audit setLocale decideAction openAction markReadAction markAllReadAction savePreferencesAction enablePushAction removePushAction assistantAction oauth/consent oauth/keys",
   ),
   exclude(
-    "Manage plugins and their bindings in Settings. Plugin writes and individual record requests are outside this catalogue.",
-    "plugin.automation_changed plugin.bound plugin.connector_changed plugin.data.created plugin.disabled plugin.enabled plugin.installed plugin.integrity_mismatch plugin.purged plugin.read_disabled plugin.read_enabled plugin.record.created plugin.record.reverted plugin.record.updated plugin.restored plugin.suspended plugin.uninstalled",
-    "contacts/[id]/plugin-records installRegimeAction plugins/[pluginId]/actions settings/plugins/private submitPluginAction tryVendite vendite/action",
+    "Manage plugins and their bindings in Settings. Only signed, owner-enabled record bindings offer dynamic writes.",
+    "plugin.automation_changed plugin.bound plugin.connector_changed plugin.data.created plugin.disabled plugin.enabled plugin.installed plugin.integrity_mismatch plugin.purged plugin.read_disabled plugin.read_enabled plugin.write_enabled plugin.write_disabled plugin.record.reversed plugin.record.created plugin.record.reverted plugin.record.updated plugin.restored plugin.suspended plugin.uninstalled",
+    "api/connectors saveConnector contacts/[id]/plugin-records installRegimeAction plugins/[pluginId]/actions settings/plugins/private submitPluginAction tryVendite vendite/action",
   ),
   exclude(
     "Use the contact form for duplicate checks on unsaved details. Configure statuses, fields and indexes in Weft.",
