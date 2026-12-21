@@ -388,7 +388,55 @@ function orderAction(
   };
 }
 
+export interface PaymentCall {
+  item: string;
+  request: string;
+  data: unknown;
+}
+
+function paymentAction(
+  id: "core.payment.recorded" | "core.bank_account.added" | "core.bank_account.archived",
+): ActionDef<PaymentCall, string> {
+  const movement = id === "core.payment.recorded";
+  const target = movement ? "quote" : "company";
+  return {
+    id,
+    version: 1,
+    target,
+    allow: {
+      system: [],
+      grant: {
+        resource: target,
+        operation: "update",
+        fields: [movement ? "lines" : "bank_accounts"],
+      },
+    },
+    undo: {
+      kind: "none",
+      reason: "Payments require explicit reversals and bank accounts are archived.",
+    },
+    content: KEEP,
+    statements: { post: "select weft.post_payment($1,$2,$3,$4) as receipt" },
+    async run(data, call) {
+      await requireSalesBarrier();
+      const { item, request, data: entry } = call.input;
+      const result = await data.run<{ receipt: string[] }>("post", [
+        call.callId,
+        item,
+        request,
+        entry,
+      ]);
+      const [output, ...previous] = result.rows[0]?.receipt ?? [];
+      if (!output) throw new Error("Missing payment receipt");
+      return { output, content: { previous } };
+    },
+  };
+}
+
 export const QUOTE_ACTIONS = Object.freeze([
+  paymentAction("core.payment.recorded"),
+  paymentAction("core.bank_account.added"),
+  paymentAction("core.bank_account.archived"),
   orderAction("core.order.created"),
   orderAction("core.order.revised"),
   QUOTE_ACCEPTED_ACTION,

@@ -753,9 +753,9 @@ export const exclusions = [
     "createPriceListAction createProductAction createVariantAction checkRegimeAction createDealStageAction renameDealStageAction moveDealStageAction",
   ),
   exclude(
-    "Enter discounts in Weft, including on new order lines. Use Weft for quote revisions, signed acceptance, printing, PDF downloads, print settings and line kind registration.",
-    "catalog.print_settings_changed quote.accepted quote.printed quote.revised quote_line_kind.registered",
-    "changePrintSettingsAction printQuoteAction reviseQuoteAction vendite/quotes/print vendite/quotes/[id]/accept",
+    "Enter discounts in Weft, including on new order lines. Use Weft for quote revisions, signed acceptance, printing, PDF downloads, print settings, bank accounts, payments and line kind registration.",
+    "bank_account.added bank_account.archived payment.recorded catalog.print_settings_changed quote.accepted quote.printed quote.revised quote_line_kind.registered",
+    "paymentAction changePrintSettingsAction printQuoteAction reviseQuoteAction vendite/quotes/print vendite/quotes/[id]/accept",
     ["quote.create.discounted", "quote.line_add.discounted", "order.revise.discounted"],
   ),
   exclude(
