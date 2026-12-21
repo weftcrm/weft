@@ -43,7 +43,6 @@ export async function simulateInboundAction(form: FormData): Promise<void> {
   const body = field(form, "body");
   if (!body) redirect(`${INBOX_PATH}?notice=invalid`);
 
-  let threadId = "";
   try {
     const externalId = field(form, "externalId");
     const peerName = field(form, "peerName");
@@ -51,7 +50,7 @@ export async function simulateInboundAction(form: FormData): Promise<void> {
     const peerPhone = field(form, "peerPhone");
     const subject = field(form, "subject");
     const contactId = field(form, "contactId");
-    const result = await receiveConversationMessage(pool, companyId, person, {
+    await receiveConversationMessage(pool, companyId, person, {
       kind,
       lineKey,
       ...(externalId ? { externalId } : {}),
@@ -63,12 +62,12 @@ export async function simulateInboundAction(form: FormData): Promise<void> {
       ...(contactId ? { contactId } : {}),
       label: "uncertain",
     });
-    threadId = result.threadId;
   } catch (error) {
     logEvent("plugins.unavailable", error);
     redirect(`${INBOX_PATH}?notice=error`);
   }
-  redirect(`${INBOX_PATH}?thread=${encodeURIComponent(threadId)}&notice=received`);
+  // Opening the thread marks its alert read. Leave it unread until the operator opens it.
+  redirect(`${INBOX_PATH}?notice=received`);
 }
 
 export async function sendReplyAction(form: FormData): Promise<void> {

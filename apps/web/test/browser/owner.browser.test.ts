@@ -5291,6 +5291,10 @@ test("runs simulated email and two messaging lines with text-free alerts in Conv
     await simForm.getByRole("button", { name: "Ricevi messaggio simulato" }).click();
     await expectAt(page, /notice=received/);
 
+    const alerts = page.getByTestId("conversations-alerts");
+    await expect(alerts).not.toContainText("Segreto cliente email");
+    await alerts.getByRole("link").click();
+    await expectAt(page, /thread=/);
     const thread = new URL(page.url()).searchParams.get("thread");
     await expect(page.getByTestId("conversations-messages")).toContainText("Riservato");
     await page.goto(`${contact}#contact-plugins`);
@@ -5306,6 +5310,7 @@ test("runs simulated email and two messaging lines with text-free alerts in Conv
     await simForm.getByRole("button", { name: "Ricevi messaggio simulato" }).click();
     await expectAt(page, /notice=received/);
 
+    await expect(alerts.getByRole("link")).toHaveCount(1);
     // 3) Simulated Support line message
     await simForm.getByLabel("Canale e linea").selectOption("simulated:support");
     await simForm.getByLabel("Nome mittente").fill("Sara Neri");
@@ -5313,10 +5318,10 @@ test("runs simulated email and two messaging lines with text-free alerts in Conv
     await simForm.getByRole("button", { name: "Ricevi messaggio simulato" }).click();
     await expectAt(page, /notice=received/);
 
+    await expect(alerts.getByRole("link")).toHaveCount(2);
     // Verify service alerts contain only count and link, never customer text.
     await page.goto(path);
-    const alerts = page.getByTestId("conversations-alerts");
-    await expect(alerts).toBeVisible();
+    await expect(alerts.getByRole("link")).toHaveCount(2);
     await expect(alerts).not.toContainText("Segreto cliente email");
     await expect(alerts).not.toContainText("Richiesta su linea Vendite");
     await expect(alerts).not.toContainText("Richiesta su linea Assistenza");
