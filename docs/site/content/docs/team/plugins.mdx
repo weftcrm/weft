@@ -122,11 +122,16 @@ Before installing, Settings shows the publisher identity and key fingerprint, th
 
 If the package includes executable code (`plugin.mjs`), Weft stores the verified bundle by SHA-256 digest in an external artefact directory outside the checkout (`WEFT_PLUGIN_ARTEFACT_STORE`) and re-verifies the host barrier, stored `manifest.json` bytes against `package_digest`, approval, and code digest on every load and enable. A tampered artefact or drifted manifest is refused, quarantined to **Disabled**, and recorded in the audit log. When this server has no approved host isolation report, a private code plugin installs **Disabled** and stays off until the barrier report is ready. Contact tabs, signed form actions and contact creation use the target runner on Linux. New activations enforce a 7-day approval window and refuse version downgrades while an installation is retained; already-installed plugins keep running offline across reviewer key rotation. To revoke trust in an already-installed private plugin, disable or remove it in Settings or remove the publisher’s key from `WEFT_PRIVATE_PLUGIN_KEYS` (which quarantines the plugin on the next load).
 
-## Control assistant access to private lists
+## Control assistant access to private lists and record changes
 
-Every MCP read starts off. In **Settings → Plugins**, review the resource and fields shown for each declared list. Only the company owner can allow or revoke each read. If two enabled operations share the same `plugin_*` name, Settings shows a warning and MCP hides both. Turn one off to remove the conflict.
+In **Settings → Plugins**, only the company owner can turn on each read or write declared by a signed private package. All start off. Allowing a list never grants write access.
 
-Disabling a plugin preserves your choices. Uninstalling clears them, even if you reinstall the same package. A change to the package digest also clears them, including on rollback. Review the lists again before restoring access.
+- For a list, check the resource and fields the assistant can read.
+- For a write, check the operation, resource, record key and risk. Enable the plugin before allowing the write. The assistant needs an editing connection. Internal changes apply immediately. [Higher-risk changes](/docs/agents/security#private-record-changes) require confirmation in Weft.
+
+If two enabled operations share a `plugin_*` name, Settings warns you and MCP hides both. Turn one off to remove the conflict. Settings ignores quarantined packages when checking for conflicts.
+
+Disabling the plugin preserves read approvals. Disabling it or losing integrity clears write approvals and invalidates pending confirmations. After recovery, enable each write again and request any pending changes again. Uninstalling or changing the package digest clears both read and write approvals, even on reinstall or rollback.
 
 ## Update or restore a signed private plugin
 

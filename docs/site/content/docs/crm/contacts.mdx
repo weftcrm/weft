@@ -270,7 +270,11 @@ Give each outcome a stable lowercase code and English and Italian labels. Select
 
 An imported original opens through a signed-in download link. You must be assigned to **every** contact on it and have permission to read files at each site. A new link replaces the previous one. Links last at most seven days. Opening the page removes the token from the address bar, so use the original link again after refreshing.
 
-A missing, expired, revoked or inaccessible original returns the same “Not found” response. Files requiring consent stay unavailable until consent checks are supported. Unknown binary formats download as `original.bin`. Ordinary uploads still accept only PDF, JPEG and PNG.
+A missing, expired, revoked or inaccessible original returns the same “Not found” response. If the original requires consent, every contact must have [live consent evidence](/docs/developers/plugins#consent-evidence) bound to that original.
+
+Weft checks access before sending each 64 KiB chunk. Revoking access, replacing the link or letting it expire stops the rest of the download. Bytes already delivered cannot be recalled.
+
+Unknown binary formats download as `original.bin`. Ordinary uploads still accept only PDF, JPEG and PNG.
 
 ## Calls today
 
