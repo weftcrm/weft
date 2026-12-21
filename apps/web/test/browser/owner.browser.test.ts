@@ -97,6 +97,7 @@ import {
   readRoles,
   recordInstallation,
   resetLinkKey,
+  revokeAsset,
   runOnce,
   setPersonRoles,
   setPersonSites,
@@ -7938,4 +7939,226 @@ test("shows publisher and permissions for a signed private package and refuses a
     await rm(dir, { recursive: true, force: true });
     await rm(store, { recursive: true, force: true });
   }
+});
+
+test("renders declarative 3D model viewer with rotation, accessible static view, disable and revocation checks (S109)", async ({
+  browser,
+  baseURL,
+}) => {
+  test.setTimeout(120_000);
+  const pluginId = "com.example.modelview";
+  const card = {
+    format: 2,
+    id: pluginId,
+    version: "1.0.0",
+    publisher: "example",
+    engines: { weft: ">=0.1.0 <2.0.0" },
+    requiresCapabilities: {},
+    providesCapabilities: {},
+    data: { adds: { recordTypes: [], lineKinds: [] }, grants: [], export: false, search: [] },
+    actions: [],
+    ui: [
+      {
+        slot: "contact.detail.tab",
+        kind: "declarative",
+        view: "./views/model.json",
+        content: {
+          title: { en: "3D Model", it: "Modello 3D" },
+          messages: {
+            en: {
+              title: "Sample 3D object",
+              desc: "Static description of the 3D tetrahedron model.",
+              empty: "No 3D model is available.",
+            },
+            it: {
+              title: "Oggetto 3D di esempio",
+              desc: "Descrizione statica del modello 3D tetraedro.",
+              empty: "Nessun modello 3D disponibile.",
+            },
+          },
+          blocks: [
+            {
+              component: "model",
+              label: "title",
+              description: "desc",
+              empty: "empty",
+              format: "obj",
+            },
+          ],
+        },
+      },
+    ],
+  };
+
+  const context = await ownerContext(browser, baseURL);
+  const manager = await context.newPage();
+  const page = await context.newPage();
+  const errors = pageErrors(page);
+  const runtimeUrl = process.env.WEFT_DATABASE_URL;
+  const businessUrl = process.env.WEFT_BUSINESS_DATABASE_URL;
+  const company = process.env.WEFT_COMPANY_ID;
+  if (!runtimeUrl || !businessUrl || !company) {
+    throw new Error("missing database env for S109 browser test");
+  }
+  const runtimePool = createPool(runtimeUrl);
+  const businessPool = createPool(businessUrl, { role: BUSINESS_ROLE });
+  let bodyFailed = false;
+  let cleanupError: unknown;
+  try {
+    // 1. Install the declarative plugin with a 3D model block.
+    await manager.goto("/settings");
+    const plugins = manager.getByRole("region", { name: "Plugin", exact: true });
+    await plugins.locator('input[type="file"][name="manifest"]').setInputFiles({
+      name: "manifest.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(card)),
+    });
+    await plugins.getByRole("button", { name: "Installa plugin" }).click();
+    await expectAt(manager, /pluginAnswer=installed/);
+
+    // 2. Create a contact for Marco and attach a private 3D OBJ asset via S69 import.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/contacts/new");
+    await page.getByLabel("Tipo").selectOption({ label: "Persona" });
+    await page.getByLabel("Nome").fill("Elena Modello");
+    await page.getByLabel("Provenienza").selectOption({ label: "Passaparola" });
+    await page.getByRole("button", { name: "Aggiungi contatto" }).click();
+    await expectAt(page, /\/contacts\/[0-9a-f-]+$/);
+    const contactId = page.url().split("/").pop() ?? "";
+
+    const cookies = await context.cookies();
+    const sessionCookie = cookies.find((c) => c.name === "weft.session_token")?.value ?? "";
+    const token = decodeURIComponent(sessionCookie).split(".")[0] ?? "";
+    const marcoId = await withCompany(runtimePool, company, async (client) => {
+      const res = await client.query<{ id: string }>(
+        "select id from weft_auth.users where email = $1 limit 1",
+        [EMAIL],
+      );
+      return res.rows[0]?.id;
+    });
+    if (!marcoId || !token) throw new Error("missing owner session for S109");
+
+    const actor: PersonActor = {
+      kind: "user",
+      id: marcoId,
+      credential: { kind: "web", session: token },
+    };
+    const objBytes = Buffer.from(
+      "v 0 0 0\nv 2 0 0\nv 0 2 0\nv 0 0 2\nf 1 2 3\nf 1 2 4\nf 2 3 4\nf 1 3 4\n",
+      "utf8",
+    );
+    const session = await openImportSession(businessPool, company, actor, {
+      source: "legacy_models_browser",
+      adapterKind: "private_assets",
+      batchKey: "browser-s109",
+    });
+    const imported = await importAsset(businessPool, company, actor, session, {
+      sourceTable: "models",
+      sourceKey: "tetrahedron-1",
+      authorId: marcoId,
+      createdAt: "2026-12-20T10:00:00.000Z",
+      subjects: [contactId],
+      purpose: "operational",
+      displayName: "tetrahedron.obj",
+      sha256: createHash("sha256").update(objBytes).digest("hex"),
+      bytes: objBytes,
+    });
+    await closeImportSession(businessPool, company, actor, session, "completed");
+    if (imported.outcome !== "applied") throw new Error("expected applied model asset");
+    const assetId = imported.targetId;
+
+    // 3. Reload contact page, open the plugin tab, rotate 3D model and toggle static accessible view.
+    await page.reload();
+    const tab = page.getByRole("tab", { name: /Modello 3D/ });
+    await expect(tab).toBeVisible();
+    await tab.click();
+
+    const viewer = page.locator("[data-model-viewer]");
+    await expect(viewer).toBeVisible();
+    await expect(viewer).toHaveAttribute("data-format", "obj");
+    await expect(viewer).toHaveAttribute("data-view-mode", "interactive");
+    await expect(viewer).toHaveAttribute("data-yaw", "30");
+    await expect(viewer).toHaveAttribute("data-pitch", "-18");
+
+    const canvas = viewer.locator("canvas");
+    await expect(canvas).toBeVisible();
+
+    // Rotate via toolbar button and keyboard.
+    await viewer.getByRole("button", { name: "Ruota a destra" }).click();
+    await expect(viewer).toHaveAttribute("data-yaw", "45");
+    await canvas.focus();
+    await canvas.press("ArrowUp");
+    await expect(viewer).toHaveAttribute("data-pitch", "-33");
+
+    // Switch to accessible static view and check SVG + figcaption + axe-core.
+    await viewer.getByRole("button", { name: "Vista statica" }).click();
+    await expect(viewer).toHaveAttribute("data-view-mode", "static");
+    await expect(viewer.locator("figure svg[role='img']")).toBeVisible();
+    await expect(viewer.locator("figure figcaption")).toContainText(
+      "Descrizione statica del modello 3D tetraedro.",
+    );
+    await expectAccessible(page, "model-viewer-static");
+
+    // Check 390 px phone viewport.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(viewer.locator("figure svg[role='img']")).toBeVisible();
+    await page.setViewportSize({ width: 1440, height: 900 });
+
+    // 4. Revoke the private asset and verify it never reopens after navigating back or reloading.
+    expect(await revokeAsset(businessPool, company, actor, assetId)).toBe(true);
+    await page.goto("/contacts");
+    await page.goBack();
+    await expect(page.getByRole("tab", { name: /Modello 3D/ })).toBeVisible();
+    await page.getByRole("tab", { name: /Modello 3D/ }).click();
+    await expect(page.locator("[data-model-viewer]")).toContainText(
+      "Nessun modello 3D disponibile.",
+    );
+
+    // 5. Disable the plugin and verify the tab disappears and direct POST returns 404.
+    await manager.goto("/settings");
+    const pluginRow = manager
+      .getByRole("region", { name: "Plugin", exact: true })
+      .locator("li")
+      .filter({ hasText: pluginId });
+    await pluginRow.getByRole("button", { name: "Disattiva" }).click();
+    await expectAt(manager, /pluginAnswer=disabled/);
+
+    await page.reload();
+    await expect(page.getByRole("tab", { name: /Modello 3D/ })).toHaveCount(0);
+    const direct = await page.evaluate(
+      async ({ id, plugin }) => {
+        const res = await fetch("/files/model", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ assetId: id, format: "obj", pluginId: plugin }),
+        });
+        return res.status;
+      },
+      { id: assetId, plugin: pluginId },
+    );
+    expect(direct).toBe(404);
+    expectNoPageErrors(errors);
+  } catch (error) {
+    bodyFailed = true;
+    throw error;
+  } finally {
+    try {
+      await manager.goto("/settings");
+      const pluginRow = manager
+        .getByRole("region", { name: "Plugin", exact: true })
+        .locator("li")
+        .filter({ hasText: pluginId });
+      if ((await pluginRow.count()) > 0) {
+        await pluginRow.getByRole("button", { name: "Rimuovi" }).click();
+        await expectAt(manager, /pluginAnswer=removed/);
+      }
+    } catch (error) {
+      cleanupError = error;
+    } finally {
+      await runtimePool.end();
+      await businessPool.end();
+      await context.close();
+    }
+  }
+  if (!bodyFailed && cleanupError) throw cleanupError;
 });

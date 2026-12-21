@@ -4,6 +4,7 @@ import {
   CONTACT_SLOTS,
   CONVERSATIONS_ID,
   issuePluginContext,
+  listContactPrivateAssets,
   listConversationThreads,
   loadOfficialPlugin,
   loadPrivatePlugin,
@@ -101,6 +102,17 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
           return [{ resource: record.resource, recordKey: record.key }];
         });
         if (editors.length) tab = { ...tab, ...{ editors } };
+        if (tab.content.blocks.some((block) => block.component === "model" && !block.assetId)) {
+          const assets = await listContactPrivateAssets(pool, company, person, id);
+          const modelAssets: Record<number, string> = {};
+          for (const [blockIndex, block] of tab.content.blocks.entries()) {
+            if (block.component !== "model" || block.assetId) continue;
+            const suffix = `.${block.format}`;
+            const match = assets.find((asset) => asset.displayName.toLowerCase().endsWith(suffix));
+            if (match) modelAssets[blockIndex] = match.id;
+          }
+          if (Object.keys(modelAssets).length > 0) tab = { ...tab, ...{ modelAssets } };
+        }
         // Executable views require a live contact context.
         const executable = verified?.digest !== undefined;
         if (!executable && (tab.pluginId !== SALUTI.id || publisher !== SALUTI.publisher))

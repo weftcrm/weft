@@ -12,6 +12,11 @@ Apply [0098](../packages/core/migrations/0098_ai_budget.sql) and refresh the Lin
 
 Run the core AI unit and database tests for routing, competing reservations, duplicate settlement and the alert interval. The sealed owner browser test uses a synthetic charge without a provider and turns metered AI off.
 
+## Declarative 3D model viewer
+
+Apply [0100_model_viewer_assets](../packages/core/migrations/0100_model_viewer_assets.sql), restart the web app and refresh the Linux barrier report.
+`@weft/plugin-ui` adds the declarative `model` building block (`glb`, `obj`, `ply`, `stl`) with translation keys for `label`, `description` and `empty`, and an optional private asset UUID. The core parses and bounds geometry (`8 MiB`, `100,000` vertices/triangles/points, finite coordinates, no HTML/SVG or external URIs) and serves parsed geometry through `POST /files/model` without mutating capability links. Every read delegates to `weft.asset_visible` (enforcing site membership on every subject, assignment, file grant, non-revocation and live consent evidence) and checks that the declaring plugin is enabled. The core viewer provides pointer, touch and keyboard rotation, an accessible static SVG projection with `figcaption`, and clears loaded geometry on `pagehide`/`pageshow` so revoked private assets never reopen. No MCP tools were added.
+
 ## Site checks for linked records
 
 Apply [0097_subject_sites](../packages/core/migrations/0097_subject_sites.sql) and refresh the Linux barrier report. Assign existing sites explicitly, including for owners. Creating a site in Team assigns it to its creator. Sequence enrollment and dispatch check the author’s current site. Private originals, contact attachments, linked plugin records, their numbers, subject history, conversations and after-sales access recheck site membership. Removing a site blocks previously issued private links on the next request, including the next chunk.

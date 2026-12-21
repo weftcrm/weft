@@ -225,6 +225,7 @@ function checkViewContent(view: ManifestView, path: string): ManifestIssue | und
     if (!parseBlock(block).ok) return { code: "value", path: blockPath };
     const keys = [block.label];
     if (block.component === "list") keys.push(block.empty);
+    if (block.component === "model") keys.push(block.description, block.empty);
     if (block.component === "field") {
       if (fieldNames.has(block.name)) return { code: "duplicate", path: `${blockPath}.name` };
       fieldNames.add(block.name);

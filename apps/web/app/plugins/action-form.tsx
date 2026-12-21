@@ -24,12 +24,14 @@ export function PluginViewBlocks({
   contactId,
   content,
   locale,
+  modelAssets,
 }: {
   pluginId: string;
   slot: ViewSlot;
   contactId?: string;
   content: ViewContent;
   locale: Locale;
+  modelAssets?: Readonly<Record<number, string>> | undefined;
 }) {
   const t = translator(locale);
   const errorId = `${useId()}-error`;
@@ -54,8 +56,10 @@ export function PluginViewBlocks({
     }
   }, [feedback]);
 
+  const viewerContext = { pluginId, locale, resolvedAssets: modelAssets };
+
   if (!hasInteractiveAction(content.blocks)) {
-    return <Blocks blocks={content.blocks} t={viewText} passive />;
+    return <Blocks blocks={content.blocks} t={viewText} passive viewerContext={viewerContext} />;
   }
 
   async function handleAction(action: PluginActionRef, values: Record<string, string>) {
@@ -142,6 +146,7 @@ export function PluginViewBlocks({
         invalidField={feedback.kind === "error" ? feedback.field : undefined}
         errorId={feedback.kind === "error" && feedback.field ? errorId : undefined}
         formRef={formRef}
+        viewerContext={viewerContext}
         onAction={(action, values) => {
           void handleAction(action, values);
         }}

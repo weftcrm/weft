@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // How the core draws each plugin-ui building block.
-import type { Block, PluginActionRef } from "@weft/plugin-ui";
+import { MODEL_FORMATS as CORE_MODEL_FORMATS, MODEL_LIMITS as CORE_MODEL_LIMITS } from "@weft/core";
+import {
+  type Block,
+  type PluginActionRef,
+  MODEL_FORMATS as UI_MODEL_FORMATS,
+  MODEL_LIMITS as UI_MODEL_LIMITS,
+} from "@weft/plugin-ui";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { type MessageKey, translator } from "../i18n/translate";
@@ -195,5 +201,22 @@ describe("building blocks drawn by the core", () => {
     expect(pendingInvalidHtml).toContain('aria-busy="true"');
     // The active submit button stays focusable (no native disabled attribute).
     expect(pendingInvalidHtml).not.toMatch(/type="submit"[^>]*disabled=""/);
+  });
+
+  it("draws a declarative 3D model block with accessible empty state and static description", () => {
+    expect(CORE_MODEL_FORMATS).toEqual(UI_MODEL_FORMATS);
+    expect(CORE_MODEL_LIMITS).toEqual(UI_MODEL_LIMITS);
+    const modelBlock: Block<MessageKey> = {
+      component: "model",
+      label: "contacts.list",
+      description: "settings.language.hint",
+      empty: "contacts.empty",
+      format: "obj",
+    };
+    const html = draw(modelBlock);
+    expect(html).toContain('data-model-viewer=""');
+    expect(html).toContain('data-format="obj"');
+    expect(html).toContain("Contatti");
+    expect(html).toContain("Ancora nessun contatto.");
   });
 });

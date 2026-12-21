@@ -740,7 +740,7 @@ export const exclusions = [
   exclude(
     "Upload, download, remove or share files and revoke links in Weft.",
     "contact.file_added contact.file_removed contact.file_capability_created contact.file_capability_revoked",
-    "contacts/[id]/files files/c/download openAttachmentAction removeFileAction createFileLinkAction revokeFileCapabilityAction",
+    "contacts/[id]/files files/c/download files/model openAttachmentAction removeFileAction createFileLinkAction revokeFileCapabilityAction",
   ),
   exclude(
     "Use Weft to change record definitions, records and record links.",

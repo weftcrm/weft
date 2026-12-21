@@ -1,0 +1,183 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { describe, expect, it } from "vitest";
+import {
+  MODEL_FORMATS,
+  MODEL_LIMITS,
+  ModelInputError,
+  parseModelBytes,
+} from "../src/model-assets.ts";
+
+function buildGlb(doc: object, bin: Uint8Array): Uint8Array {
+  const jsonRaw = new TextEncoder().encode(JSON.stringify(doc));
+  const jsonPad = (4 - (jsonRaw.byteLength % 4)) % 4;
+  const jsonChunk = new Uint8Array(jsonRaw.byteLength + jsonPad);
+  jsonChunk.set(jsonRaw);
+  jsonChunk.fill(0x20, jsonRaw.byteLength);
+
+  const binPad = (4 - (bin.byteLength % 4)) % 4;
+  const binChunk = new Uint8Array(bin.byteLength + binPad);
+  binChunk.set(bin);
+
+  const totalLength = 12 + 8 + jsonChunk.byteLength + 8 + binChunk.byteLength;
+  const out = new Uint8Array(totalLength);
+  const view = new DataView(out.buffer);
+  view.setUint32(0, 0x46546c67, true); // "glTF"
+  view.setUint32(4, 2, true);
+  view.setUint32(8, totalLength, true);
+
+  let offset = 12;
+  view.setUint32(offset, jsonChunk.byteLength, true);
+  view.setUint32(offset + 4, 0x4e4f534a, true); // "JSON"
+  offset += 8;
+  out.set(jsonChunk, offset);
+  offset += jsonChunk.byteLength;
+
+  view.setUint32(offset, binChunk.byteLength, true);
+  view.setUint32(offset + 4, 0x004e4942, true); // "BIN\0"
+  offset += 8;
+  out.set(binChunk, offset);
+  return out;
+}
+
+function buildBinaryStl(triangles: number[][][]): Uint8Array {
+  const out = new Uint8Array(84 + triangles.length * 50);
+  const view = new DataView(out.buffer);
+  view.setUint32(80, triangles.length, true);
+  let offset = 84;
+  for (const tri of triangles) {
+    offset += 12; // normal
+    for (const vertex of tri) {
+      view.setFloat32(offset, vertex[0] ?? 0, true);
+      view.setFloat32(offset + 4, vertex[1] ?? 0, true);
+      view.setFloat32(offset + 8, vertex[2] ?? 0, true);
+      offset += 12;
+    }
+    offset += 2; // attribute byte count
+  }
+  return out;
+}
+
+describe("3D model formats and limits (S109)", () => {
+  it("keeps formats and limits aligned between core and plugin-ui", () => {
+    expect(MODEL_FORMATS).toEqual(["glb", "obj", "ply", "stl"]);
+    expect(MODEL_LIMITS).toEqual({
+      maxBytes: 8_388_608,
+      maxVertices: 100_000,
+      maxTriangles: 100_000,
+      maxPoints: 100_000,
+    });
+  });
+
+  it("parses OBJ, ASCII/binary STL, ASCII PLY and GLB 2.0 meshes and point clouds", () => {
+    const obj = new TextEncoder().encode(
+      "# tetrahedron\nv 0 0 0\nv 2 0 0\nv 0 2 0\nv 0 0 2\nf 1 2 3\nf 1 2 4\nf 2 3 4\nf 1 3 4\n",
+    );
+    const parsedObj = parseModelBytes(obj, "obj");
+    expect(parsedObj.format).toBe("obj");
+    expect(parsedObj.vertexCount).toBe(4);
+    expect(parsedObj.triangleCount).toBe(4);
+    expect(parsedObj.isPointCloud).toBe(false);
+    expect(parsedObj.bounds).toEqual({ min: [0, 0, 0], max: [2, 2, 2] });
+
+    const objCloud = new TextEncoder().encode("v 0 0 0\nv 1 2 3\nv -1 0 1\n");
+    const parsedCloud = parseModelBytes(objCloud, "obj");
+    expect(parsedCloud.vertexCount).toBe(3);
+    expect(parsedCloud.triangleCount).toBe(0);
+    expect(parsedCloud.isPointCloud).toBe(true);
+
+    const asciiStl = new TextEncoder().encode(
+      "solid tri\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid tri\n",
+    );
+    const parsedAsciiStl = parseModelBytes(asciiStl, "stl");
+    expect(parsedAsciiStl.format).toBe("stl");
+    expect(parsedAsciiStl.triangleCount).toBe(1);
+    expect(parsedAsciiStl.vertexCount).toBe(3);
+
+    const binStl = buildBinaryStl([
+      [
+        [0, 0, 0],
+        [1, 0, 0],
+        [0, 1, 0],
+      ],
+    ]);
+    const parsedBinStl = parseModelBytes(binStl, "stl");
+    expect(parsedBinStl.format).toBe("stl");
+    expect(parsedBinStl.triangleCount).toBe(1);
+
+    const ply = new TextEncoder().encode(
+      "ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nelement face 1\nproperty list uchar int vertex_indices\nend_header\n0 0 0\n1 0 0\n0 1 0\n3 0 1 2\n",
+    );
+    const parsedPly = parseModelBytes(ply, "ply");
+    expect(parsedPly.format).toBe("ply");
+    expect(parsedPly.vertexCount).toBe(3);
+    expect(parsedPly.triangleCount).toBe(1);
+
+    const floats = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]);
+    const indices = new Uint16Array([0, 1, 2]);
+    const bin = new Uint8Array(floats.byteLength + indices.byteLength);
+    bin.set(new Uint8Array(floats.buffer), 0);
+    bin.set(new Uint8Array(indices.buffer), floats.byteLength);
+    const glb = buildGlb(
+      {
+        asset: { version: "2.0" },
+        buffers: [{ byteLength: bin.byteLength }],
+        bufferViews: [
+          { buffer: 0, byteOffset: 0, byteLength: floats.byteLength },
+          { buffer: 0, byteOffset: floats.byteLength, byteLength: indices.byteLength },
+        ],
+        accessors: [
+          { bufferView: 0, componentType: 5126, count: 3, type: "VEC3" },
+          { bufferView: 1, componentType: 5123, count: 3, type: "SCALAR" },
+        ],
+        meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }],
+      },
+      bin,
+    );
+    const parsedGlb = parseModelBytes(glb, "glb");
+    expect(parsedGlb.format).toBe("glb");
+    expect(parsedGlb.vertexCount).toBe(3);
+    expect(parsedGlb.triangleCount).toBe(1);
+  });
+
+  it("refuses empty, oversized, over-limit, malformed and unsafe 3D inputs", () => {
+    expect(() => parseModelBytes(new Uint8Array(0), "obj")).toThrowError(
+      new ModelInputError("empty"),
+    );
+    expect(() => parseModelBytes(new Uint8Array(MODEL_LIMITS.maxBytes + 1), "obj")).toThrowError(
+      new ModelInputError("too_big"),
+    );
+    expect(() => parseModelBytes(new TextEncoder().encode("v 0 0 0"), "fbx" as never)).toThrowError(
+      new ModelInputError("format"),
+    );
+
+    for (const payload of [
+      "<html><body>bad</body></html>",
+      "<svg onload=alert(1)></svg>",
+      "<script>alert(1)</script>",
+      "<?xml version='1.0'?><root/>",
+    ]) {
+      expect(() => parseModelBytes(new TextEncoder().encode(payload), "obj")).toThrowError(
+        new ModelInputError("unsafe"),
+      );
+    }
+
+    // GLB with external URI is refused as unsafe.
+    const unsafeGlb = buildGlb(
+      {
+        asset: { version: "2.0" },
+        buffers: [{ byteLength: 12, uri: "https://example.com/model.bin" }],
+      },
+      new Uint8Array(12),
+    );
+    expect(() => parseModelBytes(unsafeGlb, "glb")).toThrowError(new ModelInputError("unsafe"));
+
+    // Non-finite coordinate is refused as malformed.
+    expect(() => parseModelBytes(new TextEncoder().encode("v NaN 0 0\n"), "obj")).toThrowError(
+      new ModelInputError("malformed"),
+    );
+
+    // Exceeding vertex count limit is refused as limits.
+    const overLimit = new TextEncoder().encode("v 0 0 0\n".repeat(MODEL_LIMITS.maxVertices + 1));
+    expect(() => parseModelBytes(overLimit, "obj")).toThrowError(new ModelInputError("limits"));
+  });
+});

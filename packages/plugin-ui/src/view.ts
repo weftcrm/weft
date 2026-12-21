@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: MIT
-import { BLOCK_COMPONENTS, type Block, PLUGIN_ACTION_REF_PATTERN } from "./blocks.ts";
+import {
+  BLOCK_COMPONENTS,
+  type Block,
+  MODEL_FORMATS,
+  PLUGIN_ACTION_REF_PATTERN,
+} from "./blocks.ts";
 import { MARK, SPACE, VISIBLE } from "./view-characters.ts";
 
 /** Slot names are assigned by the core and shared with its manifest validator. */
@@ -19,8 +24,17 @@ export interface ViewContent {
 
 export const VIEW_LIMITS = Object.freeze({ blocks: 8, entries: 8, text: 256, messages: 64 });
 
+/** Byte and geometry bounds enforced by the core 3D model viewer. */
+export const MODEL_LIMITS = Object.freeze({
+  maxBytes: 8_388_608,
+  maxVertices: 100_000,
+  maxTriangles: 100_000,
+  maxPoints: 100_000,
+});
+
 export const VIEW_SLOT_SCHEMA = { enum: VIEW_SLOTS } as const;
 export const VIEW_COMPONENT_SCHEMA = { enum: BLOCK_COMPONENTS } as const;
+export const MODEL_FORMAT_SCHEMA = { enum: MODEL_FORMATS } as const;
 
 // Bound each run of marks, including variation selectors, and require visible text.
 const visibleText = `(?![\\s\\S]*${MARK}{4})(?=[\\s\\S]*${VISIBLE})(?:${VISIBLE}|${MARK}|${SPACE})+`;
@@ -90,6 +104,23 @@ const fieldSchema = {
     [...fieldRequired, "options"],
   ),
 } as const;
+const uuid = {
+  type: "string",
+  minLength: 36,
+  maxLength: 36,
+  pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![\\s\\S])",
+} as const;
+const model = object(
+  {
+    component: { const: "model" },
+    label: key,
+    description: key,
+    empty: key,
+    format: MODEL_FORMAT_SCHEMA,
+    assetId: uuid,
+  },
+  ["component", "label", "description", "empty", "format"],
+);
 const block = {
   type: "object",
   properties: { component: VIEW_COMPONENT_SCHEMA },
@@ -102,7 +133,13 @@ const block = {
     if: { properties: { component: { const: "list" } }, required: ["component"] },
     // biome-ignore lint/suspicious/noThenProperty: JSON Schema conditional keyword.
     then: list,
-    else: fieldSchema,
+    else: {
+      type: "object",
+      if: { properties: { component: { const: "field" } }, required: ["component"] },
+      // biome-ignore lint/suspicious/noThenProperty: JSON Schema conditional keyword.
+      then: fieldSchema,
+      else: model,
+    },
   },
 } as const;
 const catalog = {

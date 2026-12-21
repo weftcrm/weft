@@ -8,6 +8,9 @@ import {
   isPluginActionRef,
   type ListBlock,
   type ListItem,
+  MODEL_FORMATS,
+  type ModelBlock,
+  type ModelFormat,
   type PluginActionRef,
 } from "./blocks.ts";
 
@@ -19,6 +22,9 @@ const TRANSLATION_KEY = /^[a-z][a-zA-Z0-9]*(?:\.[a-zA-Z0-9]+)*$/;
 
 /** A form name: a lower-case letter, then lower-case letters, digits or `_`. */
 const FIELD_NAME = /^[a-z][a-z0-9_]*$/;
+
+/** Canonical lowercase UUID for an optional private asset reference. */
+const ASSET_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 export type ParseResult =
   | { readonly ok: true; readonly block: Block }
@@ -51,8 +57,45 @@ function readBlock(input: unknown, path: string, errors: string[]): Block | unde
   if (component === "button") return readButton(input, path, errors);
   if (component === "list") return readList(input, path, errors);
   if (component === "field") return readField(input, path, errors);
+  if (component === "model") return readModel(input, path, errors);
   errors.push(`${path}.component: must be one of ${BLOCK_COMPONENTS.join(", ")}`);
   return undefined;
+}
+
+function readModel(props: Props, path: string, errors: string[]): ModelBlock {
+  allowOnly(
+    props,
+    ["component", "label", "description", "empty", "format", "assetId"],
+    path,
+    errors,
+  );
+  const label = readKey(props, "label", path, errors);
+  const description = readKey(props, "description", path, errors);
+  const empty = readKey(props, "empty", path, errors);
+  const rawFormat = own(props, "format");
+  let format: ModelFormat = "glb";
+  if (typeof rawFormat === "string" && (MODEL_FORMATS as readonly string[]).includes(rawFormat)) {
+    format = rawFormat as ModelFormat;
+  } else {
+    errors.push(`${path}.format: must be one of ${MODEL_FORMATS.join(", ")}`);
+  }
+  const rawAssetId = own(props, "assetId");
+  let assetId: string | undefined;
+  if (rawAssetId !== undefined) {
+    if (typeof rawAssetId === "string" && ASSET_UUID.test(rawAssetId)) {
+      assetId = rawAssetId;
+    } else {
+      errors.push(`${path}.assetId: must be a lowercase UUID`);
+    }
+  }
+  return {
+    component: "model",
+    label,
+    description,
+    empty,
+    format,
+    ...(assetId !== undefined ? { assetId } : {}),
+  };
 }
 
 function readButton(props: Props, path: string, errors: string[]): ButtonBlock {

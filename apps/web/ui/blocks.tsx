@@ -1,8 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The core's drawing of the plugin-ui building blocks. Blocks are data; the
 // look comes only from the core's stylesheet (app/globals.css).
-import type { Block, ButtonBlock, FieldBlock, ListBlock, PluginActionRef } from "@weft/plugin-ui";
+import type {
+  Block,
+  ButtonBlock,
+  FieldBlock,
+  ListBlock,
+  ModelBlock,
+  PluginActionRef,
+} from "@weft/plugin-ui";
 import { type FormEvent, type RefObject, useId } from "react";
+import type { Locale } from "../i18n/locale";
+import { ModelViewer } from "./model-viewer";
+
+export type BlockViewerContext = {
+  readonly pluginId?: string | undefined;
+  readonly locale: Locale;
+  readonly resolvedAssets?: Readonly<Record<number, string>> | undefined;
+};
 
 type BlockInteraction = {
   readonly disabled?: boolean | undefined;
@@ -17,6 +32,8 @@ type Props<B, K extends string> = {
   t: (key: K) => string;
   passive?: boolean | undefined;
   interaction?: BlockInteraction | undefined;
+  viewerContext?: BlockViewerContext | undefined;
+  blockIndex?: number | undefined;
 };
 
 export function hasInteractiveAction(blocks: readonly Block[]): boolean {
@@ -28,11 +45,13 @@ export function Blocks<K extends string>({
   t,
   passive,
   interaction,
+  viewerContext,
 }: {
   blocks: readonly Block<K>[];
   t: (key: K) => string;
   passive?: boolean | undefined;
   interaction?: BlockInteraction | undefined;
+  viewerContext?: BlockViewerContext | undefined;
 }) {
   return blocks.map((block, index) => (
     <BlockView
@@ -43,6 +62,8 @@ export function Blocks<K extends string>({
       t={t}
       passive={passive ?? false}
       interaction={interaction}
+      viewerContext={viewerContext}
+      blockIndex={index}
     />
   ));
 }
@@ -55,6 +76,7 @@ export function InteractiveBlocks<K extends string>({
   invalidField,
   errorId,
   formRef,
+  viewerContext,
   onAction,
 }: {
   blocks: readonly Block<K>[];
@@ -64,6 +86,7 @@ export function InteractiveBlocks<K extends string>({
   invalidField?: string | undefined;
   errorId?: string | undefined;
   formRef?: RefObject<HTMLFormElement | null> | undefined;
+  viewerContext?: BlockViewerContext | undefined;
   onAction: (action: PluginActionRef, values: Record<string, string>) => void;
 }) {
   const fieldNames = blocks.flatMap((block) => (block.component === "field" ? [block.name] : []));
@@ -93,6 +116,7 @@ export function InteractiveBlocks<K extends string>({
         blocks={blocks}
         t={t}
         passive={false}
+        viewerContext={viewerContext}
         interaction={{
           // Keep controls focusable during pending submissions so keyboard users
           // never lose their position; handleSubmit/onInvoke guard against re-entry.
@@ -115,6 +139,8 @@ export function BlockView<K extends string>({
   t,
   passive,
   interaction,
+  viewerContext,
+  blockIndex,
 }: Props<Block<K>, K>) {
   switch (block.component) {
     case "button":
@@ -125,11 +151,37 @@ export function BlockView<K extends string>({
       return <ListView block={block} t={t} passive={passive ?? false} />;
     case "field":
       return <FieldView block={block} t={t} passive={passive ?? false} interaction={interaction} />;
+    case "model":
+      return (
+        <ModelBlockView block={block} t={t} viewerContext={viewerContext} blockIndex={blockIndex} />
+      );
     default: {
       const unknownBlock: never = block;
       throw new Error(`unknown building block: ${JSON.stringify(unknownBlock)}`);
     }
   }
+}
+
+function ModelBlockView<K extends string>({
+  block,
+  t,
+  viewerContext,
+  blockIndex,
+}: Props<ModelBlock<K>, K>) {
+  const resolved =
+    block.assetId ??
+    (blockIndex !== undefined ? viewerContext?.resolvedAssets?.[blockIndex] : undefined);
+  return (
+    <ModelViewer
+      label={t(block.label)}
+      description={t(block.description)}
+      empty={t(block.empty)}
+      format={block.format}
+      assetId={resolved}
+      pluginId={viewerContext?.pluginId}
+      locale={viewerContext?.locale ?? "en"}
+    />
+  );
 }
 
 function ButtonView<K extends string>({
