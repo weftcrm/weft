@@ -28,6 +28,7 @@ import {
   encodePrivateTrustConfig,
   hashImportToken,
   importAsset,
+  importPayment,
   importSalesRevision,
   importSubjectRecord,
   inspectPrivatePluginPackage,
@@ -58,6 +59,7 @@ import {
   projectPluginEventForDispatch,
   RUNTIME_ROLE,
   readContact,
+  readPayments,
   readPluginRecord,
   readRoles,
   readSalesRevision,
@@ -2613,6 +2615,7 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0085_consent_links.sql",
     "packages/core/migrations/0086_plugin_numbers.sql",
     "packages/core/migrations/0087_import_dates.sql",
+    "packages/core/migrations/0088_payments.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -4394,6 +4397,43 @@ it("imports independent order revisions once and rechecks both sites for every c
   expect(await readSalesRevision(business, company, sales, hidden.targetId)).toBeNull();
   await closeImportSession(business, company, owner, session, "completed");
   await expect(apply(input)).rejects.toThrow();
+  const payments = await openImportSession(business, company, owner, {
+    source: "sales_test",
+    adapterKind: "payments",
+    batchKey: "bank",
+  });
+  const meta = { sourceTable: "ledger", authorId: sales.id, createdAt: input.createdAt };
+  const bank = await importPayment(business, company, owner, payments, {
+    ...meta,
+    sourceKey: "bank",
+    kind: "account",
+    details: "Test bank",
+    archived: true,
+  });
+  if (bank.outcome !== "applied") throw new Error("Missing bank");
+  const deposit = {
+    ...meta,
+    sourceKey: "deposit",
+    kind: "receipt",
+    amount: "500",
+    revision: result.targetId,
+    account: bank.targetId,
+  } as const;
+  const applyPayment = (row: Parameters<typeof importPayment>[4]) =>
+    importPayment(business, company, owner, payments, row);
+  expect((await applyPayment(deposit)).outcome).toBe("applied");
+  expect((await applyPayment(deposit)).outcome).toBe("skipped");
+  expect((await applyPayment({ ...deposit, amount: "1" })).outcome).toBe("conflict");
+  await applyPayment({ ...deposit, sourceKey: "void", kind: "void" });
+  await applyPayment({ ...deposit, sourceKey: "reverse", kind: "reversal", amount: "50" });
+  expect(await readPayments(business, company, sales, result.targetId)).toMatchObject({
+    latest: second.targetId,
+    editable: false,
+    net: "450",
+    accounts: [{ active: false }],
+  });
+  await closeImportSession(business, company, owner, payments, "completed");
+  await expect(applyPayment(deposit)).rejects.toThrow();
   const read = () => readSalesRevision(business, company, sales, result.targetId);
   expect((await read())?.document).toEqual(input.document);
   expect((await readSalesRevision(business, company, sales, second.targetId))?.document).toEqual(

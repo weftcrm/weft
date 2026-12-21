@@ -33,6 +33,7 @@ import {
   createQuote,
   createSite,
   createVariant,
+  downloadPaymentCopy,
   FileStoreError,
   installOfficialPlugin,
   installPlugin,
@@ -53,6 +54,7 @@ import {
   PrintSettingsInputError,
   performAction,
   pluginSlot,
+  postPayment,
   printQuote,
   QuoteDeniedError,
   QuoteInputError,
@@ -65,6 +67,7 @@ import {
   readContactStatus,
   readContactStatuses,
   readOrder,
+  readPayments,
   readPrintedText,
   readPrintSettings,
   readQuoteDocument,
@@ -1018,6 +1021,39 @@ describe("signed quote", () => {
       body: CHAIR,
     };
     await addQuoteLine(business, id, giulia, quote, item);
+    const key = randomUUID();
+    const deposit = {
+      kind: "receipt",
+      amount: "2000",
+      account: null,
+      revision: quote,
+      confirmed: true,
+    } as const;
+    const receive = () => postPayment(business, id, giulia, quote, key, deposit);
+    const [a, b] = await Promise.all([receive(), receive()]);
+    expect(a).toBe(b);
+    await expect(
+      postPayment(business, id, giulia, quote, key, { ...deposit, amount: "1" }),
+    ).rejects.toThrow();
+    await expect(
+      postPayment(business, id, giulia, quote, randomUUID(), { ...deposit, amount: "21600" }),
+    ).rejects.toThrow();
+    await expect(
+      postPayment(business, id, giulia, quote, randomUUID(), { ...deposit, confirmed: false }),
+    ).rejects.toThrow();
+    const account = { kind: "account", details: "Sample bank", confirmed: true } as const;
+    await expect(postPayment(business, id, giulia, quote, randomUUID(), account)).rejects.toThrow();
+    const bank = await postPayment(business, id, first.owner, quote, randomUUID(), account);
+    if (!bank) throw new Error("Missing bank");
+    expect(
+      (await downloadPaymentCopy(business, id, giulia, quote, bank, "it"))?.byteSize,
+    ).toBeGreaterThan(0);
+    const ledger = () => readPayments(business, id, giulia, quote);
+    expect(await ledger()).toMatchObject({
+      total: "21600",
+      net: "2000",
+      events: [{ revision: quote }],
+    });
     const create = () => createOrder(business, id, giulia, quote);
     await expect(create()).rejects.toBeInstanceOf(QuoteInputError);
     await accept(quote);
@@ -1095,6 +1131,28 @@ describe("signed quote", () => {
       document: { totals: { payableMinor: 22500n } },
     });
     expect(current?.document?.lines[1]?.body).toBe("Cushion");
+    expect(await ledger()).toMatchObject({
+      latest: revision,
+      total: "22500",
+      net: "2000",
+      events: [{ revision: quote }],
+    });
+    await expect(receive()).rejects.toThrow();
+    await expect(
+      postPayment(business, id, giulia, quote, randomUUID(), {
+        ...deposit,
+        revision,
+        kind: "reversal",
+        amount: "2001",
+      }),
+    ).rejects.toThrow();
+    await postPayment(business, id, giulia, quote, randomUUID(), {
+      ...deposit,
+      revision,
+      kind: "reversal",
+      amount: "500",
+    });
+    expect(await ledger()).toMatchObject({ net: "1500" });
     const listed = (actor: PersonActor) =>
       asViewer(
         business,

@@ -24,6 +24,7 @@ import { asViewer } from "./contacts.ts";
 import { performAction } from "./core-actions.ts";
 import { FileStoreError, fileRoot, openStoredObject, storeObjectBytes } from "./files.ts";
 import type { SalesRevision } from "./import/sales.ts";
+import { readPayments } from "./payments.ts";
 import {
   assertPrintable,
   loadPrintFonts,
@@ -273,6 +274,9 @@ function printMoney(document: ReturnType<typeof quoteDocumentOf>): PrintMoney | 
 export function printInputOf(source: unknown, language: PrintLanguage): PrintInput {
   const row = source as PrintSource;
   if (row.status === "accepted") throw new QuoteInputError("use the signed sheet");
+  return documentPrintInput(row, language);
+}
+function documentPrintInput(row: PrintSource, language: PrintLanguage): PrintInput {
   const document = quoteDocumentOf(row.document);
   return {
     language,
@@ -699,4 +703,42 @@ export async function downloadSalesCopy(
     byteSize: bytes.length,
     fileName: row.kind + "-copy-r" + input.revision + ".pdf",
   };
+}
+
+/** Separate A4 copy. Never reserve or replace a stored print or a signed sheet. */
+export async function downloadPaymentCopy(
+  pool: pg.Pool,
+  company: string,
+  actor: PersonActor,
+  item: string,
+  account: string,
+  language: PrintLanguage,
+) {
+  const view = await readPayments(pool, company, actor, item);
+  const selected = view?.accounts.find((a) => a.id === account && a.active);
+  if (!view || !selected) return undefined;
+  const history = view.historical
+    ? await readSalesRevision(pool, company, actor, view.latest)
+    : null;
+  if (view.historical && !history) return undefined;
+  const input = history
+    ? salesPrintInput(history, language)
+    : documentPrintInput(view.source as PrintSource, language);
+  const [base, fonts] = await Promise.all([loadPrintTemplate(), loadPrintFonts()]);
+  const template = {
+    ...base,
+    labels: {
+      en: { ...base.labels.en, title: "Payment copy" },
+      it: { ...base.labels.it, title: "Copia per pagamento" },
+    },
+  };
+  const copy = {
+    ...input,
+    terms: [input.terms, language === "it" ? "Conto bancario" : "Bank account", selected.details]
+      .filter(Boolean)
+      .join("\n"),
+  };
+  assertPrintable(printCoverage(fonts), template, copy);
+  const { bytes } = await renderQuotePdf(template, fonts, copy);
+  return { body: new Uint8Array(bytes), byteSize: bytes.length, fileName: "payment-copy.pdf" };
 }

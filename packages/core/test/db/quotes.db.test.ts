@@ -34,6 +34,7 @@ import {
   mergeContacts,
   type PersonActor,
   performAction,
+  postPayment,
   QuoteDeniedError,
   QuoteInputError,
   QuoteSalesOffError,
@@ -42,10 +43,12 @@ import {
   quoteWritesOpen,
   RUNTIME_ROLE,
   readContactMerges,
+  readPayments,
   readQuoteDocument,
   readRecordHistory,
   readRoles,
   removeQuoteLine,
+  reviseQuote,
   selectRegime,
   setPersonRoles,
   setPersonSites,
@@ -1040,6 +1043,40 @@ const chair = (
     discountBps,
     category,
   });
+
+it("retains the deposit as credit on a cheaper revision until an explicit reversal", async () => {
+  const first = await draftMoney();
+  await chair(first);
+  const receipt = {
+    kind: "receipt",
+    amount: "1001",
+    confirmed: true,
+    account: null,
+    revision: first,
+  } as const;
+  await postPayment(business, companyId, giulia, first, randomUUID(), receipt);
+  const next = await reviseQuote(business, companyId, giulia, first);
+  const line = (await documentOf(next))?.lines[0];
+  if (!line) throw new Error("Missing copied line");
+  await removeQuoteLine(business, companyId, giulia, next, line.id);
+  expect(await readPayments(business, companyId, giulia, first)).toMatchObject({
+    total: "0",
+    net: "1001",
+    latest: next,
+  });
+  await expect(
+    postPayment(business, companyId, giulia, next, randomUUID(), { ...receipt, revision: next }),
+  ).rejects.toThrow();
+  await postPayment(business, companyId, giulia, next, randomUUID(), {
+    ...receipt,
+    revision: next,
+    kind: "reversal",
+  });
+  expect(await readPayments(business, companyId, giulia, next)).toMatchObject({
+    total: "0",
+    net: "0",
+  });
+});
 
 it("freezes the document rule and applies each discount at its selected step", async () => {
   expect(await quoteRule(business, companyId, owner, null)).toBe("before_tax");
