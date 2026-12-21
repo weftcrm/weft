@@ -143,7 +143,8 @@ createServer((request, response) => {
     response.once("close", () => clearTimeout(timeout));
   }
   const consent = /^\/oauth\/(consent|keys)\/?$/.test(pathname);
-  if (consent || FILE_ROUTE.test(pathname)) {
+  const webhook = /^\/api\/connectors\/?$/.test(pathname);
+  if (webhook || consent || FILE_ROUTE.test(pathname)) {
     const headers = new Headers();
     const sent = request.headers[EDGE_HEADER];
     if (typeof sent === "string") headers.set(EDGE_HEADER, sent);
@@ -151,6 +152,7 @@ createServer((request, response) => {
     try {
       if (!throughEdge(headers, edgeSecret())) status = 403;
       else if (request.method !== "POST") status = 405;
+      else if (webhook && Number(request.headers["content-length"]) > 1024 * 1024) status = 413;
       else if (consent && Number(request.headers["content-length"]) > 4096) status = 413;
     } catch {
       status = 503;
@@ -164,11 +166,14 @@ createServer((request, response) => {
   }
   // Bound slow uploads before the framework can buffer a copy. Once the body
   // is complete, the normal database deadlines govern the response.
-  if ((consent || confirmation) && !request.complete) {
-    const timeout = setTimeout(() => {
-      if (request.complete || response.headersSent) return;
-      response.writeHead(408, { "cache-control": "no-store", connection: "close" }).end();
-    }, 2000);
+  if ((webhook || consent || confirmation) && !request.complete) {
+    const timeout = setTimeout(
+      () => {
+        if (request.complete || response.headersSent) return;
+        response.writeHead(408, { "cache-control": "no-store", connection: "close" }).end();
+      },
+      webhook ? 10000 : 2000,
+    );
     const clear = () => clearTimeout(timeout);
     request.once("end", clear);
     response.once("close", clear);

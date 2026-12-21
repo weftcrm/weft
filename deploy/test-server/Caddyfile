@@ -46,6 +46,13 @@
 		}
 	}
 	encode zstd gzip
+	@webhook path /api/connectors
+	timeouts @webhook {
+		read_timeout 10s
+	}
+	request_body @webhook {
+		max_size 1048576
+	}
 	@limited path /mcp /oauth/* /confirm/*
 	timeouts @limited {
 		read_timeout 30s

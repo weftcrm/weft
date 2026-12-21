@@ -23,6 +23,7 @@ export const LOG_EVENTS = [
   "appearance.failed",
   "appearance.unavailable",
   "catalog.failed",
+  "connectors.unavailable",
   "contacts.failed",
   "contacts.session-unavailable",
   "contacts.unavailable",
