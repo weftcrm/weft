@@ -3,7 +3,12 @@
 // signed in and able to read the contact, and the link must be live. Every
 // refusal is the same answer as a file that is not there. The body is an
 // attachment of a type Weft sniffed, never one the browser sent.
-import { attachmentHeaders, fileRoot, openContactFileDownload } from "@weft/core";
+import {
+  attachmentHeaders,
+  fileRoot,
+  openAssetDownload,
+  openContactFileDownload,
+} from "@weft/core";
 import type { NextRequest } from "next/server";
 import { sameOrigin } from "../../../../lib/access";
 import { AuthConfigError, authSettings } from "../../../../lib/auth";
@@ -106,17 +111,20 @@ export async function POST(request: NextRequest): Promise<Response> {
   const token = form.get("token") ?? "";
 
   try {
-    const opened = await openContactFileDownload(
-      pool,
-      companyId,
-      actor,
-      contact,
-      file,
-      token,
-      fileRoot(),
-    );
+    const opened =
+      contact === "private"
+        ? await openAssetDownload(pool, companyId, actor, file, token)
+        : await openContactFileDownload(pool, companyId, actor, contact, file, token, fileRoot());
     if (opened === undefined) return missing();
-    const headers = attachmentHeaders(opened.mediaType, opened.displayName);
+    const headers =
+      opened.mediaType === "application/octet-stream"
+        ? {
+            "content-type": opened.mediaType,
+            "content-disposition": 'attachment; filename="original.bin"',
+            "cache-control": "no-store",
+            "x-content-type-options": "nosniff",
+          }
+        : attachmentHeaders(opened.mediaType, opened.displayName);
     return new Response(opened.body, {
       status: 200,
       headers: {
