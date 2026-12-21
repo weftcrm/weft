@@ -15,6 +15,7 @@ import { migrate } from "./migrate.ts";
 import { loadShippedMigrations } from "./migration-files.ts";
 import { MIGRATOR_ROLE, provisionDatabase, provisionRoles, type WeftRole } from "./roles.ts";
 
+export { fixtureCredential } from "./assistant-demo.ts";
 export {
   mailText,
   type ReceivedMail,

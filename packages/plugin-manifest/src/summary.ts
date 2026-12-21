@@ -432,6 +432,12 @@ function declarations(source: SummarySource, lang: SummaryLang): string[] {
         ? `Azione ${reference}. Rischio dichiarato: ${risk}.`
         : `Action ${reference}. Declared risk: ${risk}.`,
     );
+    if (action.record?.mcp)
+      sentences.push(
+        lang === "it"
+          ? `Scrittura MCP facoltativa: ${reference}.`
+          : `Optional MCP write: ${reference}.`,
+      );
     if (action.mcp) {
       sentences.push(
         lang === "it"

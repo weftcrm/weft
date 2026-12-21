@@ -288,3 +288,72 @@ it("keeps the core tool when a plugin tool takes its name", async () => {
     error.mockRestore();
   }
 });
+
+it("keeps dynamic write bindings server-side and out of read-only listings", async () => {
+  const { pluginPlan } = await import("../src/writes.ts");
+  const name = "plugin_shelf_add";
+  const binding = {
+    installation: "fixture",
+    digest: "digest",
+    revision: "revision",
+    action: "shelf.add",
+    op: "create" as const,
+    review: true,
+  };
+  const args = { contact: "00000000-0000-4000-8000-000000000001", label: "Box", value: "First" };
+  const tool = {
+    name,
+    description: "Add a shelf.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        contact: { type: "string", format: "uuid" },
+        label: { type: "string", minLength: 1, maxLength: 256 },
+        value: { type: "string", minLength: 1, maxLength: 256 },
+      },
+      additionalProperties: false,
+      required: Object.keys(args),
+    },
+    annotations: { readOnlyHint: false, openWorldHint: false, destructiveHint: false },
+  };
+  const plugins = async () => [
+    { binding, tool, call: async () => ({ error: "plugin_unavailable" as const }) },
+  ];
+  const submit = vi.fn(async () => JSON.stringify({ status: "pending" }));
+  const list = async (level: "read" | "write") =>
+    JSON.stringify(
+      (
+        await dispatch(
+          { "mcp-protocol-version": "2025-11-25" },
+          { jsonrpc: "2.0", method: "tools/list", id: 1 },
+          level,
+          submit,
+          undefined,
+          plugins,
+        )
+      ).body,
+    );
+  expect(await list("read")).not.toContain(name);
+  expect(await list("write")).toContain(name);
+  expect(await list("write")).not.toContain("installation");
+  const call = (level: "read" | "write") =>
+    dispatch(
+      { ...headers, "mcp-name": name },
+      { ...request, params: { ...request.params, name, arguments: args } },
+      level,
+      submit,
+      undefined,
+      plugins,
+    );
+  expect((await call("read")).status).toBe(403);
+  expect(submit).not.toHaveBeenCalled();
+  expect((await call("write")).status).toBe(200);
+  expect(submit).toHaveBeenCalledWith(name, args, undefined, binding);
+  expect(pluginPlan(binding, args)).toMatchObject({
+    kind: "confirm",
+    request: { target: args.contact, action: "core.plugin.record.reviewed" },
+  });
+  expect(pluginPlan({ ...binding, review: false }, args).kind).toBe("write");
+  expect(() => pluginPlan(binding, { ...args, review: false })).toThrow();
+  expect(() => pluginPlan({ ...binding, op: "update" }, args)).toThrow();
+});

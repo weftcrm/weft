@@ -262,6 +262,31 @@ export default async function ReviewPage({ params }: { params: Promise<{ id: str
           </p>
         </>
       )}
+      {view.pluginWrite && (
+        <section style={{ overflowWrap: "anywhere" }}>
+          <p>
+            {view.pluginWrite.plugin_id} · {view.pluginWrite.action}
+          </p>
+          <p>
+            {t("settings.plugins.write.scope", {
+              op: view.pluginWrite.op,
+              resource: view.pluginWrite.resource,
+              key: view.pluginWrite.record_key,
+              risk: view.pluginWrite.risk,
+            })}
+          </p>
+          <p>
+            <bdi>{view.pluginWrite.contactName}</bdi> {view.target}
+          </p>
+          <pre style={{ whiteSpace: "pre-wrap" }}>
+            {JSON.stringify(
+              { label: view.pluginWrite.label, value: view.pluginWrite.value },
+              null,
+              2,
+            )}
+          </pre>
+        </section>
+      )}
       {view.contacts.length > 0 && (
         <ol className="review-contacts">
           {view.contacts.map((c, index) => (

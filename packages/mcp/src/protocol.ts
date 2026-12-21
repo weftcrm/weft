@@ -16,6 +16,7 @@ import {
   isPluginMcpTool,
   PLUGIN_MCP_TOOL_KEYS,
   type pluginMcpTools,
+  type WriteBinding,
 } from "@weft/core/plugin-mcp-tools";
 import { operations } from "./operations.ts";
 import { BadInput, notice, tools } from "./reads.ts";
@@ -64,7 +65,12 @@ export async function dispatch(
   headers: IncomingHttpHeaders,
   body: unknown,
   level: "read" | "write",
-  call: (name: string, args: unknown, state: unknown) => Promise<string | Prompt>,
+  call: (
+    name: string,
+    args: unknown,
+    state: unknown,
+    binding?: WriteBinding,
+  ) => Promise<string | Prompt>,
   salesAccess: (
     includeWrites: boolean,
     listing: boolean,
@@ -189,16 +195,19 @@ export async function dispatch(
     return success({
       tools: [
         ...(level === "write" ? [...reads, ...writes] : reads).filter(available).map(expose),
-        ...plugins.map(({ tool }) => tool),
+        ...plugins
+          .filter(({ tool }) => level === "write" || tool.annotations.readOnlyHint)
+          .map(({ tool }) => tool),
       ],
       ...(current ? cache : {}),
     });
   if (method !== "tools/call" && method !== "tools/list")
     return fail(current ? 404 : 200, Code.MethodNotFound, "Method not found");
   if (typeof requested === "string" && method === "tools/call") {
-    const write = writes.some((t) => t.name === name && available(t));
-    if (level === "read" && write) return { status: 403, scope: true };
     const plugin = plugins.find(({ tool }) => tool.name === requested);
+    const binding = plugin && "binding" in plugin ? plugin.binding : undefined;
+    const write = !!binding || writes.some((t) => t.name === name && available(t));
+    if (level === "read" && write) return { status: 403, scope: true };
     if (write || plugin || reads.some((t) => t.name === name && available(t))) {
       const content = (data: object) => [
         { type: "text", text: JSON.stringify({ notice, ...data }) },
@@ -210,18 +219,19 @@ export async function dispatch(
           (params?.inputResponses !== undefined && state === undefined)
         )
           throw new BadInput();
-        if (plugin) {
+        if (plugin && !binding) {
           const result = await plugin.call(params?.arguments === undefined ? {} : params.arguments);
           if (result.error === "invalid_arguments") throw new BadInput();
           if (result.error)
             return success({ isError: true, content: content({ error: result.error }) });
           return success({ content: content(result.output) });
         }
-        if (name === undefined) throw new BadInput();
+        if (name === undefined && !binding) throw new BadInput();
         const answer = await call(
-          name,
+          name ?? requested,
           params?.arguments === undefined ? {} : params.arguments,
           state,
+          ...(binding ? ([binding] as const) : ([] as const)),
         );
         if (typeof answer === "string")
           return success({ content: [{ type: "text", text: answer }] });

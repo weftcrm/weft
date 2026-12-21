@@ -5,6 +5,7 @@ import type { ReviewRequest } from "../../src/confirmations.ts";
 import { asViewer } from "../../src/contacts.ts";
 
 const tools = {
+  "core.plugin.record.reviewed": "plugin.review",
   "core.contact.status_changed_many": "contact.status_bulk",
   "core.contact.merged": "contact.merge",
   "core.contact.unmerged": "contact.unmerge",

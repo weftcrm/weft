@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Only the MCP process needs these registry entry points. The OAuth
 // back-channel continues to import the transport-only module.
+
 export type { PersonActor } from "./actions.ts";
 export {
   ACTIVITY_KINDS,
@@ -26,6 +27,7 @@ export {
   ContactInputError,
   createContact,
 } from "./contacts.ts";
+export { performAction as performPluginAction } from "./core-actions.ts";
 export { createDeal, DealDeniedError, DealInputError, moveDeal } from "./deals.ts";
 export { FileInputError } from "./file-limits.ts";
 export { restoreContactFile } from "./files.ts";

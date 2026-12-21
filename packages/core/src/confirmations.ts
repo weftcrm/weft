@@ -25,6 +25,7 @@ export type OrderChange =
     };
 
 export type ReviewRequest =
+  | { action: "core.plugin.record.reviewed"; target: string; input: Record<string, unknown> }
   | { action: "core.quote_line.removed"; target: string; input: { lineId: string } }
   | {
       action: "core.catalog.price_set";
@@ -61,6 +62,17 @@ export interface ConfirmationView {
   action: ReviewRequest["action"];
   target: string;
   contacts: { id: string; name: string; status: Pick<ContactStatus, "label" | "readyKey"> }[];
+  pluginWrite?: {
+    contactName?: string | null;
+    plugin_id: string;
+    action: string;
+    resource: string;
+    record_key: string;
+    op: string;
+    risk: string;
+    label: string;
+    value: string;
+  };
   destination: Pick<ContactStatus, "label" | "readyKey"> | null;
   title?: string;
   number?: string;
@@ -162,13 +174,14 @@ export async function executeConfirmation(
     via: "mcp",
     action: `${action}@1`,
     target: {
-      kind: action.startsWith("core.contact.")
-        ? "contact"
-        : action.startsWith("core.person.")
-          ? "user"
-          : action.startsWith("core.catalog.")
-            ? "catalog"
-            : "quote",
+      kind:
+        action.startsWith("core.contact.") || action === "core.plugin.record.reviewed"
+          ? "contact"
+          : action.startsWith("core.person.")
+            ? "user"
+            : action.startsWith("core.catalog.")
+              ? "catalog"
+              : "quote",
       id: target,
     },
   });

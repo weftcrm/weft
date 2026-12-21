@@ -462,8 +462,10 @@ export {
   pluginReadSettings,
   pluginSlot,
   pluginSlotCards,
+  pluginToolSettings,
   restorePlugin,
   setPluginRead,
+  setPluginWrite,
   sweepPlugins,
 } from "./plugins.ts";
 export {

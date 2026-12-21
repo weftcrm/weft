@@ -940,6 +940,47 @@ export async function sweepPlugins(jobs: pg.Pool, companyId: string): Promise<nu
   });
 }
 
+export function pluginToolSettings(pool: pg.Pool, company: string, actor: PersonActor) {
+  return asViewer(
+    pool,
+    company,
+    actor,
+    async (client) =>
+      (
+        await client.query<{
+          installation: string;
+          plugin_id: string;
+          digest: string;
+          action: string;
+          enabled: boolean;
+          resource: string;
+          fields: string[];
+          op?: string;
+          risk?: string;
+          active?: boolean;
+        }>("select * from weft.plugin_tool_settings()")
+      ).rows,
+  );
+}
+export function setPluginWrite(
+  pool: pg.Pool,
+  company: string,
+  actor: PersonActor,
+  installation: string,
+  digest: string,
+  action: string,
+  enabled: boolean,
+) {
+  return asViewer(pool, company, actor, async (client) => {
+    await client.query("select weft.plugin_write_set($1,$2,$3,$4)", [
+      installation,
+      digest,
+      action,
+      enabled,
+    ]);
+  });
+}
+
 export function pluginReadSettings(pool: pg.Pool, company: string, actor: PersonActor) {
   return asViewer(
     pool,

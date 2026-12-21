@@ -69,7 +69,7 @@ function parse(field: Field, value: unknown): string | string[] | number {
   return value;
 }
 
-type Plan =
+export type Plan =
   | { kind: "read"; confirmation: string }
   | {
       kind: "write";

@@ -90,6 +90,7 @@ const SHIPPED = [
   "0081_company_records",
   "0082_line_extensions",
   "0083_inbox",
+  "0084_plugin_reviews",
 ];
 
 const databases: TestDatabase[] = [];

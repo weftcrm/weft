@@ -213,6 +213,7 @@ export const MANIFEST_SCHEMA = freezeTree({
             required: ["resource", "op", "key"],
             properties: {
               resource: pluginDotted,
+              mcp: { const: true },
               op: { enum: ["create", "update", "undo", "read"] },
               key: text("^[a-z][a-z0-9_]{0,62}$", 63),
             },
