@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 export { type RecordPolicy, recordPolicy, restrictedText } from "./authorize.ts";
 export { importSubjectRecord, type SubjectImport } from "./import/subjects.ts";
+export { importTeamRecord, type TeamReceipt, type TeamRecord } from "./import/team.ts";
 
 // @weft/core: what the app uses at run time. Admin operations (provisioning and
 // migrations) are in "@weft/core/admin"; the database test harness is in
@@ -482,6 +483,8 @@ export { type DatabaseStatus, readDatabaseStatus } from "./status.ts";
 export {
   type Bundle,
   bundlesOffer,
+  type CustomRole,
+  createCustomRole,
   createPerson,
   createSite,
   deactivatePerson,
@@ -495,6 +498,7 @@ export {
   readBundles,
   readRoleRequirements,
   readRoles,
+  readRoleTemplates,
   readSites,
   readTeam,
   readTeamAccess,

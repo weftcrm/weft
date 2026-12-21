@@ -702,8 +702,8 @@ export const exclusions = [
   ),
   exclude(
     "Create people and sites, change account state, reset verification and manage role policies in Settings. Changes to your own roles or sites require the web app.",
-    "site.created person.created person.deactivated person.reactivated person.second_factor_reset role.second_factor_set assistant.revoked",
-    "addPerson addSite deactivateAction reactivateAction resetSecondFactorAction setRequirementAction",
+    "site.created role.created person.created person.deactivated person.reactivated person.second_factor_reset role.second_factor_set assistant.revoked",
+    "addPerson addRole addSite deactivateAction reactivateAction resetSecondFactorAction setRequirementAction",
     ["person.roles_set.self", "person.sites_set.self"],
   ),
   exclude(
@@ -755,7 +755,7 @@ export const exclusions = [
   ),
   exclude(
     "Controlled historical import sessions and migration adapters are administrative CLI operations and are never exposed to external assistants.",
-    "import.session_opened import.session_closed import.session_revoked contact.imported contact.import_conflict credential.imported",
+    "import.session_opened import.session_closed import.session_revoked contact.imported contact.import_conflict credential.imported person.imported role.imported site.imported",
     "",
   ),
 ];

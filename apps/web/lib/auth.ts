@@ -300,7 +300,7 @@ const MAX_EMAIL_LENGTH = 320;
  * bcrypt hash (cost 04..12) cannot be distinguished from an unknown address or
  * a native scrypt account by response timing (S64).
  */
-export const SIGN_IN_FAILURE_FLOOR_MS = 300;
+export const SIGN_IN_FAILURE_FLOOR_MS = 500;
 
 /**
  * What the hook before each sign-in call read, by the call's own context
@@ -319,6 +319,7 @@ const signInCalls = new WeakMap<
     password: string | undefined;
     holder: CredentialHolder | undefined;
     startedAt: number;
+    stale?: boolean;
   }
 >();
 
@@ -550,6 +551,7 @@ export function createAuth(
                 expectedHashSha256: holder.importedHashSha256,
                 newHash,
               });
+              if (outcome === "stale") callState.stale = true;
               if (outcome !== "upgraded" && outcome !== "already_upgraded") {
                 throw wrongPassword();
               }
@@ -613,7 +615,7 @@ export function createAuth(
         if (read?.email === undefined || !isAPIError(returned)) return;
         if ((returned.body as { code?: unknown } | undefined)?.code !== WRONG_PASSWORD) return;
         // A deactivated person's refusal counts for nobody (S11): never locked or mailed.
-        const holder = read.holder?.deactivated === true ? undefined : read.holder;
+        const holder = read.stale || read.holder?.deactivated === true ? undefined : read.holder;
         await recordSignInFailure(pool, companyOf(), read.email, holder);
         // Pad refused sign-ins to a constant floor so imported bcrypt hashes
         // (cost 04..12) cannot be distinguished from unknown addresses or

@@ -71,6 +71,7 @@ import type {
   ImportSessionOpenInput,
   ImportSessionRevokeInput,
 } from "./import/session.ts";
+import type { TeamParameters, TeamReceipt } from "./import/team.ts";
 import type {
   FailureInput,
   FailureOutput,
@@ -84,6 +85,7 @@ import type { ResetCompletedInput, ResetRequestedInput } from "./password-reset.
 import { QUOTE_ACTIONS } from "./quote-actions.ts";
 import { salesBarrierReady } from "./quote-gate.ts";
 import { RECORD_ACTIONS } from "./record-actions.ts";
+import type { CustomRole } from "./team.ts";
 import type {
   CodeRefusedInput,
   CodeRefusedOutput,
@@ -1916,7 +1918,53 @@ const CREDENTIAL_IMPORTED: ActionDef<
   },
 };
 
+const ROLE_CREATED: ActionDef<CustomRole> = {
+  id: "core.role.created",
+  version: 1,
+  target: "role",
+  allow: {
+    system: [],
+    grant: { resource: "role", operation: "create", fields: ["name", "grants"] },
+  },
+  undo: { kind: "none", reason: "An assigned role may already protect access." },
+  statements: { create_role: "select weft.team_create_role($1,$2,$3)" },
+  async run(data, call) {
+    await data.run("create_role", [call.callId, call.target.id, JSON.stringify(call.input)]);
+    return {};
+  },
+};
+
+function teamImport(
+  kind: "role" | "site" | "person",
+  fields: string[],
+): ActionDef<TeamParameters, TeamReceipt> {
+  const target = kind === "person" ? "user" : kind;
+  return {
+    id: `core.${kind}.imported`,
+    version: 1,
+    target,
+    allow: { system: [], grant: { resource: target, operation: "create", fields } },
+    undo: { kind: "none", reason: "Historical access changes require explicit reconciliation." },
+    statements: { apply: "select weft.import_team($1,$2,$3,$4,$5,$6,$7,$8,$9) as result" },
+    async run(data, call) {
+      const output = (
+        await data.run<{ result: TeamReceipt }>("apply", [
+          call.callId,
+          call.target.id,
+          ...call.input,
+        ])
+      ).rows[0]?.result;
+      if (!output) throw new Error("Missing team receipt");
+      return { output };
+    },
+  };
+}
+
 const CORE = createActionRegistry([
+  ROLE_CREATED,
+  teamImport("role", ["name", "grants"]),
+  teamImport("site", ["name"]),
+  teamImport("person", ["name", "email"]),
   INSTALLED,
   IMPORT_SESSION_OPENED,
   IMPORT_SESSION_CLOSED,
