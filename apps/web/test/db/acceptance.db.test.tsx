@@ -61,6 +61,7 @@ import {
   unlockAction,
 } from "../../app/settings/actions";
 import { POST as searchActorAudit } from "../../app/settings/audit/route";
+import AutomationPage from "../../app/settings/automation/page";
 import SettingsPage from "../../app/settings/page";
 import TwoFactorPage from "../../app/two-factor/page";
 import { POST as acceptQuote } from "../../app/vendite/quotes/[id]/accept/route";
@@ -367,6 +368,16 @@ afterEach(() => {
 
 // The tests run in order: each starts where the one before ended.
 describe("auth acceptance gate on the web", () => {
+  it("only opens the automation list for the owner", async () => {
+    const props = { searchParams: Promise.resolve({}) };
+    as(cookies.marco);
+    expectHolds(renderToStaticMarkup(await SettingsPage(props)), "/settings/automation");
+    expectHolds(renderToStaticMarkup(await AutomationPage(props)), "No rules yet.");
+    as(await signIn(GIULIA));
+    expectLacks(renderToStaticMarkup(await SettingsPage(props)), "/settings/automation");
+    await expectEnds(AutomationPage(props), { notFound: true });
+  });
+
   it("hides the sales checklist and refuses reads and saves until explicitly enabled", async () => {
     const path = "/settings/acceptance";
     const props = { searchParams: Promise.resolve({}) };
@@ -499,6 +510,7 @@ describe("auth acceptance gate on the web", () => {
       "/settings",
       "/settings/acceptance",
       "/settings/appearance",
+      "/settings/automation",
       "/setup",
       "/sign-in",
       "/stato",

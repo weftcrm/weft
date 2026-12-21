@@ -36,6 +36,7 @@
 // claimed again.
 import { randomUUID } from "node:crypto";
 import type pg from "pg";
+import { runAutomation } from "./automation/engine.ts";
 import { holdConnection, withCompany } from "./context.ts";
 import { sweepStoredFiles } from "./files.ts";
 import {
@@ -355,6 +356,14 @@ export async function runOnce(
   await sweepAssistants(pool, companyId);
   await sweepNotifications(pool, companyId);
   await sweepPlugins(pool, companyId);
+  if (!options.stopAfterClaim) {
+    try {
+      await runAutomation(pool, companyId);
+    } catch (error) {
+      if (transientWorkerError(error)) throw error;
+      console.error("weft worker: automation could not finish");
+    }
+  }
   // File bytes past their retention window (S23). Its own transaction, and a
   // no-op until migration 0024 is applied. One file that cannot be deleted
   // must not stop the jobs of this pass.
