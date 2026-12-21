@@ -9,11 +9,12 @@ create table weft.conversation_attachments (
   company_id uuid not null,
   message_id uuid not null,
   position integer not null check (position>0),
-  asset_id uuid not null,
+  -- Each private original belongs to exactly one message.
+  id uuid not null,
   primary key (company_id,message_id,position),
-  unique (company_id,asset_id),
+  unique (company_id,id),
   foreign key (company_id,message_id) references weft.conversation_messages(company_id,id),
-  foreign key (company_id,asset_id) references weft.private_assets(company_id,id)
+  foreign key (company_id,id) references weft.private_assets(company_id,id)
 );
 alter table weft.conversation_attachments enable row level security;
 alter table weft.conversation_attachments force row level security;
@@ -37,7 +38,7 @@ begin
     select from weft.conversation_attachments x
     join weft.conversation_messages m on (m.company_id,m.id)=(x.company_id,x.message_id)
     join weft.conversation_threads t on (t.company_id,t.id)=(m.company_id,m.thread_id)
-    where x.company_id=weft.require_company() and x.asset_id=p_asset
+    where x.company_id=weft.require_company() and x.id=p_asset
       and (weft.conversations_enabled() and weft.conversation_thread_visible(viewer,t)
         and weft.conversation_message_visible(viewer,t.contact_id,m.id)) is not true
   ) then return false; end if;
@@ -100,7 +101,7 @@ begin
       'attachments', coalesce((
         select jsonb_agg(jsonb_build_object('id',a.id,'displayName',a.display_name) order by x.position)
         from weft.conversation_attachments x join weft.private_assets a
-          on (a.company_id,a.id)=(x.company_id,x.asset_id)
+          on (a.company_id,a.id)=(x.company_id,x.id)
         where x.company_id=tenant and x.message_id=m.id and weft.asset_visible(a.id)
       ),'[]'::jsonb),
       'attachmentFileId', m.attachment_file_id,
@@ -382,7 +383,7 @@ begin
     if result->>'outcome' <> 'applied' then
       raise exception 'attachment source conflict' using errcode='P1098';
     end if;
-    insert into weft.conversation_attachments(company_id,message_id,position,asset_id)
+    insert into weft.conversation_attachments(company_id,message_id,position,id)
       values(tenant,v_msg_id,pos,(result->>'targetId')::uuid);
   end loop;
 
