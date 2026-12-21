@@ -5,7 +5,7 @@ As of 2026-12-16, the public install pages name the upgrade span through S47. Th
 ## Sales payments
 
 Apply [0088_payments](../packages/core/migrations/0088_payments.sql), restart the web app and refresh the barrier report.
-[Payments](../docs/site/content/docs/sales/quotes.mdx#payments-and-bank-accounts) share a ledger across revisions and order conversion. The web app checks confirmation, edit access and outstanding amounts. Owners maintain bank details. A payment copy leaves the original intact.
+[Payments](../docs/site/content/docs/sales/quotes.mdx#payments-and-bank-accounts) share a ledger across revisions and order conversion. The web app checks confirmation, edit access and outstanding amounts. Cancellation converts net receipts into customer credit until explicitly reversed. Payment actions target the original quote. Owner changes to bank accounts target the company and keep bank details out of audit facts. A payment copy leaves the original intact.
 The quote, print and plugin database tests cover credits, retries and [historical imports](../docs/site/content/docs/self-hosting/historical-import.mdx#payments). The browser quote scenario covers a deposit, a separate PDF and settlement. No new MCP tool.
 
 ## Plugin number series

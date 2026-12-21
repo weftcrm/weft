@@ -1032,12 +1032,33 @@ describe("signed quote", () => {
     const receive = () => postPayment(business, id, giulia, quote, key, deposit);
     const [a, b] = await Promise.all([receive(), receive()]);
     expect(a).toBe(b);
+    const facts = async () =>
+      (
+        await admin.query(
+          `select f.actor_name,f.outcome,c.body from weft.audit_facts f left join weft.audit_content c on c.fact_id=f.id where f.target_id=$1 and f.action_id='core.payment.recorded' order by f.occurred_at`,
+          [quote],
+        )
+      ).rows;
+    expect(await facts()).toEqual([
+      {
+        actor_name: giulia.id,
+        outcome: "succeeded",
+        body: { previous: ["receipt", "2000", quote] },
+      },
+    ]);
+    expect(
+      (await readRecordHistory(business, id, giulia, "quote", quote, null))?.rows.some(
+        (row) => row.action === "core.payment.recorded",
+      ),
+    ).toBe(true);
     await expect(
       postPayment(business, id, giulia, quote, key, { ...deposit, amount: "1" }),
     ).rejects.toThrow();
     await expect(
       postPayment(business, id, giulia, quote, randomUUID(), { ...deposit, amount: "21600" }),
     ).rejects.toThrow();
+    expect(await facts()).toHaveLength(2);
+    expect((await facts())[1]).toEqual({ actor_name: giulia.id, outcome: "failed", body: null });
     await expect(
       postPayment(business, id, giulia, quote, randomUUID(), { ...deposit, confirmed: false }),
     ).rejects.toThrow();
@@ -1052,8 +1073,31 @@ describe("signed quote", () => {
     expect(await ledger()).toMatchObject({
       total: "21600",
       net: "2000",
-      events: [{ revision: quote }],
+      events: [
+        {
+          revision: quote,
+          author: "Giulia",
+          revisionNumber: 1,
+          number: expect.stringMatching(/^PRV-/),
+        },
+      ],
     });
+    await postPayment(business, id, first.owner, quote, randomUUID(), {
+      kind: "archive",
+      account: bank,
+      confirmed: true,
+    });
+    const accountFacts = await admin.query(
+      `select f.action_id,f.actor_name,c.body from weft.audit_facts f join weft.audit_content c on c.fact_id=f.id where f.target_id=$1 and f.action_id like 'core.bank_account.%' order by f.action_id`,
+      [id],
+    );
+    expect(accountFacts.rows).toEqual(
+      ["core.bank_account.added", "core.bank_account.archived"].map((action_id) => ({
+        action_id,
+        actor_name: first.owner.id,
+        body: { previous: [bank] },
+      })),
+    );
     const create = () => createOrder(business, id, giulia, quote);
     await expect(create()).rejects.toBeInstanceOf(QuoteInputError);
     await accept(quote);
@@ -1137,7 +1181,7 @@ describe("signed quote", () => {
       net: "2000",
       events: [{ revision: quote }],
     });
-    await expect(receive()).rejects.toThrow();
+    expect(await receive()).toBe(a);
     await expect(
       postPayment(business, id, giulia, quote, randomUUID(), {
         ...deposit,

@@ -101,7 +101,9 @@ export function Payments({
               ) : null}
               <small>
                 {" "}
-                · {t("payment.revision")} {e.revision}
+                · {t("payment.revision")} {e.number} ·{" "}
+                {t("quotes.revision.label", { n: String(e.revisionNumber) })}{" "}
+                {e.author ? ` · ${e.author}` : null}
               </small>
             </li>
           );

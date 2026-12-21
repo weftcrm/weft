@@ -4403,6 +4403,17 @@ it("imports independent order revisions once and rechecks both sites for every c
     batchKey: "bank",
   });
   const meta = { sourceTable: "ledger", authorId: sales.id, createdAt: input.createdAt };
+  for (const archived of ["yes", null, 1]) {
+    await expect(
+      importPayment(business, company, owner, payments, {
+        ...meta,
+        sourceKey: "invalid-archive",
+        kind: "account",
+        details: "Sample",
+        archived: archived as unknown as boolean,
+      }),
+    ).rejects.toThrow("invalid account");
+  }
   const bank = await importPayment(business, company, owner, payments, {
     ...meta,
     sourceKey: "bank",

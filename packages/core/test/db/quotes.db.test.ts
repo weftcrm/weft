@@ -7,6 +7,7 @@ import {
   addQuoteLine,
   BUSINESS_ROLE,
   ContactInputError,
+  cancelQuote,
   changePlugin,
   changeQuoteRule,
   createContact,
@@ -1044,6 +1045,43 @@ const chair = (
     category,
   });
 
+it("credits the entire net on an annulled quote and permits only explicit reversals", async () => {
+  const quote = await draftMoney();
+  await chair(quote);
+  const item = {
+    kind: "receipt",
+    amount: "2500",
+    account: null,
+    revision: quote,
+    confirmed: true,
+  } as const;
+  const key = randomUUID();
+  const id = await postPayment(business, companyId, giulia, quote, key, item);
+  await cancelQuote(business, companyId, giulia, quote);
+  expect(await postPayment(business, companyId, giulia, quote, key, item)).toBe(id);
+  expect(await readPayments(business, companyId, giulia, quote)).toMatchObject({
+    total: "0",
+    net: "2500",
+    editable: true,
+  });
+  await expect(
+    postPayment(business, companyId, giulia, quote, randomUUID(), item),
+  ).rejects.toThrow();
+  const reverse = (amount: string) =>
+    postPayment(business, companyId, giulia, quote, randomUUID(), {
+      ...item,
+      kind: "reversal",
+      amount,
+    });
+  await reverse("101");
+  await expect(reverse("2400")).rejects.toThrow();
+  await reverse("2399");
+  expect(await readPayments(business, companyId, giulia, quote)).toMatchObject({
+    total: "0",
+    net: "0",
+  });
+});
+
 it("retains the deposit as credit on a cheaper revision until an explicit reversal", async () => {
   const first = await draftMoney();
   await chair(first);
@@ -1054,8 +1092,10 @@ it("retains the deposit as credit on a cheaper revision until an explicit revers
     account: null,
     revision: first,
   } as const;
-  await postPayment(business, companyId, giulia, first, randomUUID(), receipt);
+  const key = randomUUID();
+  const saved = await postPayment(business, companyId, giulia, first, key, receipt);
   const next = await reviseQuote(business, companyId, giulia, first);
+  expect(await postPayment(business, companyId, giulia, first, key, receipt)).toBe(saved);
   const line = (await documentOf(next))?.lines[0];
   if (!line) throw new Error("Missing copied line");
   await removeQuoteLine(business, companyId, giulia, next, line.id);

@@ -597,12 +597,12 @@ describe("disk budget on a database installed before it", () => {
         [company],
       );
       expect(fields.rows.map((row) => [row.operation, [...row.fields].sort()])).toEqual([
-        ["read", ["acceptance", "disk_cap", "import", "lockout"]],
-        ["update", ["acceptance", "disk_cap", "import", "lockout"]],
+        ["read", ["acceptance", "bank_accounts", "disk_cap", "import", "lockout"]],
+        ["update", ["acceptance", "bank_accounts", "disk_cap", "import", "lockout"]],
       ]);
       const others = await observer.query<{ n: number }>(
         `select count(*)::integer as n from weft.role_grants g join weft.roles r on r.id = g.role_id
-          where r.ready_key <> 'owner' and g.fields && array['disk_cap', 'acceptance', 'import']`,
+          where r.ready_key <> 'owner' and g.fields && array['disk_cap', 'acceptance', 'import', 'bank_accounts']`,
       );
       expect(others.rows[0]?.n).toBe(0);
     } finally {

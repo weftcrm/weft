@@ -93,6 +93,7 @@ import {
 } from "./authorize.ts";
 import { COMPANY_SETTING, withCompany } from "./context.ts";
 import { type Credential, proveCredential } from "./credentials.ts";
+import type { PaymentCall } from "./quote-actions.ts";
 
 /** A call that was denied. It ran nothing and left no fact. */
 export class ActionDeniedError extends Error {
@@ -634,6 +635,15 @@ export function createActionRegistry(definitions: readonly ActionDef[]): ActionR
     }
   }
 
+  // Thrown only before the opening transaction commits. Rolling back that
+  // transaction removes the duplicate attempt without recording a second fact.
+  class PaymentReplay extends Error {
+    readonly eventId: string;
+    constructor(eventId: string) {
+      super("Payment already recorded");
+      this.eventId = eventId;
+    }
+  }
   async function perform<Output = unknown>(pool: pg.Pool, request: ActionRequest): Promise<Output> {
     // Read once, so what is decided on is what runs and what the fact says.
     const {
@@ -688,6 +698,21 @@ export function createActionRegistry(definitions: readonly ActionDef[]): ActionR
               ATTEMPT_OWNER,
               ATTEMPT_LEASE_SECONDS,
             ]);
+            if (
+              [
+                "core.payment.recorded",
+                "core.bank_account.added",
+                "core.bank_account.archived",
+              ].includes(checked.info.id)
+            ) {
+              const entry = input as PaymentCall;
+              const result = await client.query<{ saved: string | null }>(
+                "select weft.claim_payment($1,$2,$3,$4) as saved",
+                [call.id, entry.item, entry.request, entry.data],
+              );
+              const saved = result.rows[0]?.saved;
+              if (saved) throw new PaymentReplay(saved);
+            }
             return;
           }
           await client.query(
@@ -774,6 +799,7 @@ export function createActionRegistry(definitions: readonly ActionDef[]): ActionR
     } catch (error) {
       const call = state.call;
       // Denied, or failed before the attempt committed: nothing ran, so there is no fact.
+      if (call === undefined && error instanceof PaymentReplay) return error.eventId as Output;
       if (call === undefined) throw error;
       const recorded = await recordFailure(pool, companyId, call);
       // The commit happened and only its answer was lost: the call was carried out.
