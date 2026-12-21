@@ -460,6 +460,13 @@ The S60 scenario in [`owner.browser.test.ts`](../apps/web/test/browser/owner.bro
 - [Owner browser tests](../apps/web/test/browser/owner.browser.test.ts) check the disabled write control on a signed package, then enable a write using a fixture. The review email omits the proposed value. The page shows it and lets the owner decline. Reopening the link offers no confirmation button.
 - The [runner fingerprint](../packages/core/src/plugin-runner/gate.ts) includes [0084_plugin_reviews.sql](../packages/core/migrations/0084_plugin_reviews.sql). The [plugin database](../packages/core/test/db/plugins.db.test.ts), [barrier](../packages/core/test/plugin-barrier.test.ts), [private runner](../packages/core/test/plugin-private-runner.test.ts) and [browser release root](../apps/web/test/browser/release-root.ts) fixtures include the migration.
 
+## After-sales (0089_after_sales)
+
+- [Plugin tests](../plugins/after-sales/operations.test.ts) check which actions each case state allows, match the bilingual queue to the manifest and verify that it declares no assistant actions.
+- [Database tests](../packages/core/test/db/plugins.db.test.ts) cover import replay and conflicts, stale changes, invalid local times, reassignment without rescheduling, Agenda visibility, merge and undo, and audit records. [Migration tests](../packages/core/test/db/migrations.db.test.ts) include `0089_after_sales` in the expected sequence.
+- [Barrier tests](../packages/core/test/plugin-barrier.test.ts) check that changing the migration invalidates the runner fingerprint. The [private runner fixture](../packages/core/test/plugin-private-runner.test.ts) includes the same SQL file.
+- The [owner browser test](../apps/web/test/browser/owner.browser.test.ts) assigns and schedules a ticket, resolves it on a phone-sized screen, checks history and the English closed queue, then disables the plugin and checks that the case disappears.
+
 ## Not covered here
 
 ChatGPT, Grok and Claude are not part of this file's automated commands. Claude is not verified. Device results belong in [push-acceptance.md](./push-acceptance.md) and stay blank until a phone is tested.
