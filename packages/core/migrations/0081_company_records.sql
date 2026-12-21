@@ -57,17 +57,30 @@ language sql stable set search_path='' as $$
 $$;
 revoke all on function weft.company_declared(jsonb,text,text,text[]) from public;
 
--- A single complete, currently accessible link suffices. Never combine grants
--- across links. An absorbed contact cannot confer access through its old site.
-create function weft.company_link(viewer uuid,item uuid,writing boolean) returns uuid
-language sql stable set search_path='' as $$
-  select c.id from weft.record_subjects s join weft.contacts c
-    on c.company_id=s.company_id and c.id=s.subject_id
-  where s.company_id=weft.require_company() and s.kind='plugin' and s.record_id=item
-    and c.merged_into is null and (not s.restricted or c.assignee=viewer)
+create function weft.company_contact_allowed(viewer uuid,c weft.contacts,restricted boolean,writing boolean)
+returns boolean language sql stable set search_path='' as $$
+  select (not restricted or c.assignee=viewer)
     and 'notes'=any(weft.visible_fields(viewer,'contact',c.id,array[c.site_id],c.assignee))
     and (not writing or weft.grant_covers(viewer,'contact','update',array['notes'],c.id,array[c.site_id],c.assignee))
-  order by c.id limit 1
+$$;
+revoke all on function weft.company_contact_allowed(uuid,weft.contacts,boolean,boolean) from public;
+
+-- Keep the original subject for unmerge. Every hop of one path must pass
+-- the notes, site and assignment checks before its survivor can confer access.
+create function weft.company_link(viewer uuid,item uuid,writing boolean) returns uuid
+language sql stable set search_path='' as $$
+  with recursive links(id,restricted) as (
+    select s.subject_id,s.restricted from weft.record_subjects s
+      where s.company_id=weft.require_company() and s.kind='plugin' and s.record_id=item
+    union
+    select c.merged_into,l.restricted from links l join weft.contacts c on c.id=l.id
+      where c.company_id=weft.require_company() and c.merged_into is not null
+        and weft.company_contact_allowed(viewer,c,l.restricted,writing)
+  )
+  select c.id from links l join weft.contacts c on c.id=l.id
+    where c.company_id=weft.require_company() and c.merged_into is null
+      and weft.company_contact_allowed(viewer,c,l.restricted,writing)
+    order by c.id limit 1
 $$;
 revoke all on function weft.company_link(uuid,uuid,boolean) from public;
 
@@ -85,7 +98,7 @@ declare
   fact uuid := gen_random_uuid();
   action_name text;
 begin
-  perform weft.lock_team(tenant);
+  if p_op <> 'read' then perform weft.lock_team(tenant); end if;
   viewer := weft.require_web_credential();
   select * into card from weft.plugins p where p.company_id=tenant and p.plugin_id=p_plugin and p.state='enabled' for share;
   if not found or ((card.manifest#>'{data,adds,companyRecordTypes}') ? p_resource) is not true then
@@ -98,7 +111,9 @@ begin
   end if;
   if p_op='read' and p_read is not null then
     needed := p_read;
-    if cardinality(needed) not between 1 and 4 or not needed <@ array['record_key','version','label','value']
+    if cardinality(needed) not between 1 and 4 or array_ndims(needed)<>1 or array_lower(needed,1)<>1
+      or (select count(distinct f) from unnest(needed) f)<>cardinality(needed)
+      or not needed <@ array['record_key','version','label','value']
       then return '{"status":"invalid"}'; end if;
   elsif p_op in ('create','update') and jsonb_typeof(p_fields)='object' then
     needed := array(select jsonb_object_keys(p_fields));
@@ -108,6 +123,12 @@ begin
       if p_version is not null or cardinality(needed)<>3 or not needed <@ array['label','value','policy']
         then return '{"status":"invalid"}'; end if;
       needed := array['record_key','label','value'];
+      -- A write-only grant must not double as an existence probe.
+      if not exists (select from jsonb_array_elements(card.manifest#>'{data,grants}') g
+          where g->>'resource'=p_resource and g->>'op'='read'
+            and (g->'fields') ?| array['record_key','label','value','version']) then
+        return '{"status":"denied"}';
+      end if;
     elsif p_version is null or p_version<1 or cardinality(needed)=0 or not needed <@ array['label','value']
       then return '{"status":"invalid"}'; end if;
   else return '{"status":"invalid"}';
@@ -117,16 +138,19 @@ begin
     where id=ctx.id and calls_used<16 and expires_at>clock_timestamp();
   if not found then return '{"status":"budget_exceeded"}'; end if;
 
+  if p_op='read' then
+    select d.* into item from weft.plugin_company_records d where d.company_id=tenant and d.plugin=card.id
+      and d.resource=p_resource and d.record_key=p_key and weft.company_link(viewer,d.id,false) is not null;
+    if not found then return '{"status":"denied"}'; end if;
+    return jsonb_build_object('status','ok','record',
+      (select jsonb_object_agg(key,value) from jsonb_each(to_jsonb(item)) where key=any(needed)));
+  end if;
   select * into item from weft.plugin_company_records d where d.company_id=tenant and d.plugin=card.id
     and d.resource=p_resource and d.record_key=p_key for update;
   if found then
-    linked := weft.company_link(viewer,item.id,p_op<>'read');
+    linked := weft.company_link(viewer,item.id,true);
     if linked is null then return '{"status":"denied"}'; end if;
     if p_op='create' then return '{"status":"record_exists"}'; end if;
-    if p_op='read' then
-      return jsonb_build_object('status','ok','record',
-        (select jsonb_object_agg(key,value) from jsonb_each(to_jsonb(item)) where key=any(needed)));
-    end if;
     if item.version<>p_version then
       return jsonb_build_object('status','version_conflict','current_version',item.version);
     end if;
@@ -250,4 +274,31 @@ begin
     values(tenant,sess.id,sess.source,p_source_table,p_source_key,p_version,digest,item_kind,item,
       'applied',sess.batch_key,author,instant) returning id into receipt;
   return jsonb_build_object('outcome','applied','targetId',item,'receiptId',receipt);
+end $$;
+
+create or replace function weft.review_record(p_kind text, p_id uuid, p_reason text)
+returns void language plpgsql volatile security definer set search_path = '' as $$
+declare
+  tenant uuid := weft.require_company();
+  viewer uuid := weft.require_web_credential();
+begin
+  perform weft.lock_team(tenant);
+  if not exists (select from weft.record_subjects s where s.company_id = tenant
+        and s.kind = p_kind and s.record_id = p_id and s.restricted)
+    or not weft.subjects_visible(viewer,p_kind,p_id,true)
+    or (p_kind = 'record' and not ('data' = any(weft.contract_fields(viewer,'record',p_id))))
+    or (p_kind = 'plugin' and not exists (
+      select from weft.plugin_data d join weft.plugins p on p.company_id=d.company_id and p.id=d.plugin
+       where d.company_id=tenant and d.id=p_id and p.state='enabled'
+      union all
+      select from weft.plugin_company_records d join weft.plugins p on p.company_id=d.company_id and p.id=d.plugin
+       where d.company_id=tenant and d.id=p_id and p.state='enabled'))
+    or (p_kind = 'activity' and not exists (select from weft.activities where id=p_id))
+    or (p_kind = 'note' and not exists (select from weft.notes where id=p_id)) then
+    raise exception 'review denied' using errcode = '42501';
+  end if;
+  insert into weft.record_reviews(company_id,kind,record_id,reviewer,reason)
+    values (tenant,p_kind,p_id,viewer,p_reason);
+  update weft.record_subjects set restricted=false
+    where company_id=tenant and kind=p_kind and record_id=p_id;
 end $$;

@@ -546,6 +546,15 @@ describe("paged reads, versioned writes, and call budget", () => {
         code: "grant",
       });
       const policy = { subjects: ["11111111-1111-4111-8111-111111111111"] };
+      const blind = createTestHarness({
+        manifest: {
+          ...manifest,
+          data: { ...manifest.data, grants: manifest.data.grants.filter((g) => g.op !== "read") },
+        },
+      });
+      await expect(
+        blind.run((c) => c.writeRecord(resource, "create", fields, undefined, { policy })),
+      ).rejects.toMatchObject({ code: "grant" });
       await expect(
         client.writeRecord(resource, "create", fields, undefined, { policy }),
       ).resolves.toMatchObject({ policy });

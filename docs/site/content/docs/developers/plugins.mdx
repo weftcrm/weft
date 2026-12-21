@@ -477,7 +477,11 @@ await client.writeRecord(resource, "update", { value: { count: 2 } }, "box", {
 });
 ```
 
-Creation requires write access to every proposed subject, including the context contact. Omit the idempotency key. A repeat returns `record_exists` to an authorized writer. Reads and updates check the authenticated person's current notes permissions, site and assignment on at least one stored link. Restricted text requires assignment on that link. The caller cannot replace links during update. Missing and inaccessible keys both return `denied`. On `version_conflict`, read again before deciding whether to retry.
+Creation requires a read grant on at least one supported field, a create grant and write access to every proposed subject, including the context contact. Omit the idempotency key. A repeat returns `record_exists` only to an authorized writer. Choose an unpredictable key such as a random UUID. Never derive it from personal data. An exclusive create can succeed on a free key and return `denied` on an inaccessible key, so anyone allowed to create can infer a collision.
+
+Reads and updates check the authenticated person's current notes permissions, site and assignment on at least one stored link. Restricted text requires assignment on that link. Missing and inaccessible keys both return `denied` for reads and updates. On `version_conflict`, read again before deciding whether to retry.
+
+Links stay fixed at creation. After a contact merge, each step from the original contact through the survivor must pass the checks for that link. Unmerge restores the original path without rolling back edits. To release restricted text, call `reviewRecord` with kind `plugin`, the record UUID and a reason. Review requires an enabled installation and write access with assignment across all subjects. It removes only the assignment restriction.
 
 Private code uses the same records context. Listing, undo, search and MCP access are unavailable for these records. Audit facts omit keys, labels and values. For history use the same `subject_records` session and `importSubjectRecord` with `kind: "plugin"`. A second source claiming an existing key returns `conflict`. Restoration within retention preserves the shared version. Purge removes it.
 
