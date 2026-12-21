@@ -4,6 +4,7 @@
 // stop-on-reply, resume-from-next-step, missing-channel refusal, idempotent
 // step client keys, and text-free operator alerts.
 
+import { isSequenceTriggerFilter, type SequenceTriggerFilter } from "@weft/plugin-manifest";
 import {
   type ChannelAdapter,
   type ChannelKind,
@@ -39,6 +40,7 @@ export const STOP_REASONS = Object.freeze([
   "activity_completed",
   "contact_not_visible",
   "contact_merged",
+  "filter_mismatch",
   "appointment_passed",
   "steps_expired",
   "duplicate_enrollment",
@@ -82,6 +84,7 @@ export interface SequenceStep {
 export interface SequenceDefinitionInput {
   readonly slug: string;
   readonly name: string;
+  readonly triggerFilter?: SequenceTriggerFilter;
   readonly triggerKind?: SequenceTrigger;
   readonly channelKind: ChannelKind;
   readonly lineKey: string;
@@ -93,6 +96,7 @@ export interface SequenceDefinition {
   readonly id?: string;
   readonly slug: string;
   readonly name: string;
+  readonly triggerFilter?: SequenceTriggerFilter;
   readonly triggerKind: SequenceTrigger;
   readonly channelKind: ChannelKind;
   readonly lineKey: string;
@@ -152,6 +156,12 @@ export function validateSequenceInput(input: SequenceDefinitionInput): SequenceD
     throw new SequenceValidationError("invalid_name", "Sequence name must be 1..120 characters.");
   }
   const triggerKind = input.triggerKind ?? "manual";
+  if (
+    input.triggerFilter !== undefined &&
+    !isSequenceTriggerFilter(triggerKind, input.triggerFilter)
+  ) {
+    throw new SequenceValidationError("invalid_trigger", "Invalid temporal trigger filter.");
+  }
   if (!isSequenceTrigger(triggerKind)) {
     throw new SequenceValidationError("invalid_trigger", "Unsupported sequence trigger kind.");
   }
@@ -232,6 +242,7 @@ export function validateSequenceInput(input: SequenceDefinitionInput): SequenceD
     slug,
     name,
     triggerKind,
+    ...(input.triggerFilter ? { triggerFilter: Object.freeze({ ...input.triggerFilter }) } : {}),
     channelKind: input.channelKind,
     lineKey,
     steps: Object.freeze(steps),

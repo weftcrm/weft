@@ -102,6 +102,7 @@ const SHIPPED = [
   "0093_company_scope",
   "0094_sequence_temporal_triggers",
   "0095_number_reservation",
+  "0096_sequence_filters",
 ];
 
 const databases: TestDatabase[] = [];

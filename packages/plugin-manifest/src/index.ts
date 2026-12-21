@@ -33,6 +33,11 @@ export {
 } from "./names.ts";
 export { readMcpValue } from "./plain.ts";
 export { MANIFEST_FORMAT_VERSION, MANIFEST_SCHEMA } from "./schema.ts";
+export {
+  isSequenceTriggerFilter,
+  type SequenceTriggerFilter,
+  type TemporalTrigger,
+} from "./sequence.ts";
 export { SUMMARY_LANGS, type SummaryLang, summarize } from "./summary.ts";
 export {
   type CheckResult,

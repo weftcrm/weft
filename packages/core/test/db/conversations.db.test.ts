@@ -31,6 +31,7 @@ import {
   installOfficialPlugin,
   installPlugin,
   issueInstallCode,
+  issuePluginContext,
   JOBS_ROLE,
   listConversationAlerts,
   listConversationEnrollments,
@@ -54,6 +55,7 @@ import {
   setConversationChannelActive,
   setPersonRoles,
   setPersonSites,
+  setPluginAnchor,
   unmergeContacts,
   withCompany,
 } from "../../src/index.ts";
@@ -2173,6 +2175,155 @@ describe("conversations on PostgreSQL (S83)", () => {
     }
     const postImportRun = await runConversationSequences(jobs, COMPANY, "2026-12-21T10:00:00.000Z");
     expect(postImportRun.sent).toBe(0);
+  });
+
+  it("filters temporal events, reclassifies appointments and preserves site scope (S97x)", async () => {
+    const plugin = "com.example.visits";
+    const card = {
+      format: 2,
+      id: plugin,
+      version: "1.0.0",
+      publisher: "example",
+      engines: { weft: ">=0.1.0 <1.0.0" },
+      requiresCapabilities: {},
+      providesCapabilities: {},
+      actions: [],
+      ui: [],
+      data: {
+        grants: [],
+        export: false,
+        search: [],
+        adds: { sequenceTypes: ["consult", "repair"], sequenceLines: ["north", "south"] },
+      },
+    };
+    expect(await installPlugin(business, COMPANY, owner, JSON.stringify(card))).toEqual({
+      answer: "installed",
+    });
+    const contactId = await createContact(business, COMPANY, giulia, {
+      name: "Temporal filters",
+      siteId: milanoSiteId,
+      source: "walk_in",
+      kind: "person",
+    });
+    const base = {
+      name: "Visits",
+      triggerKind: "before_appointment",
+      channelKind: "simulated",
+      lineKey: "sales",
+      steps: [{ delayMinutes: -60, body: "Visit" }],
+    } as const;
+    const definitions = [
+      { ...base, slug: "visits_all" },
+      {
+        ...base,
+        slug: "visits_consult",
+        triggerFilter: { kind: "meeting", plugin, type: "consult", line: "north" },
+      },
+      {
+        ...base,
+        slug: "visits_repair",
+        triggerFilter: { kind: "meeting", plugin, type: "repair", line: "north" },
+      },
+      {
+        ...base,
+        slug: "visits_done",
+        triggerKind: "after_activity",
+        steps: [{ delayMinutes: 0, body: "Done" }],
+        triggerFilter: { kind: "task", outcome: "completed" },
+      },
+      {
+        ...base,
+        slug: "visits_other",
+        triggerKind: "after_activity",
+        steps: [{ delayMinutes: 0, body: "Other" }],
+        triggerFilter: { kind: "task", outcome: "resolved" },
+      },
+    ] as const;
+    const ids: string[] = [];
+    for (const definition of definitions)
+      ids.push((await saveConversationSequence(business, COMPANY, owner, definition)).id);
+    const rows = async () =>
+      (await listConversationEnrollments(business, COMPANY, giulia, { contactId })).filter((row) =>
+        ids.includes(row.sequenceId),
+      );
+    const active = async () =>
+      (await rows())
+        .filter((row) => row.state === "active")
+        .map((row) => row.sequenceId)
+        .sort();
+    try {
+      expect(
+        (await listConversationSequences(business, COMPANY, owner)).find((row) => row.id === ids[1])
+          ?.triggerFilter,
+      ).toEqual(definitions[1].triggerFilter);
+      await addContactActivity(business, COMPANY, giulia, contactId, {
+        kind: "meeting",
+        title: "Visit",
+        localTime: "2054-03-30T10:00",
+        assignee: null,
+      });
+      const id = (await rows())[0]!.activityId!;
+      expect(await active()).toEqual([ids[0]]);
+      const target = {
+        companyId: COMPANY,
+        actor: giulia,
+        pluginId: plugin,
+        operation: "core.plugin.records@1",
+        targetId: contactId,
+      } as const;
+      const token = await issuePluginContext(business, target);
+      expect(token).toBeTruthy();
+      const classify = (type: string, line: string) =>
+        setPluginAnchor(business, target, token!, { source: "activity", id, type, line });
+      expect(await classify("unknown", "north")).toBe(false);
+      expect(
+        await setPluginAnchor(business, { ...target, pluginId: CONVERSATIONS_ID }, token!, {
+          source: "activity",
+          id,
+          type: "consult",
+        }),
+      ).toBe(false);
+      expect(await classify("consult", "south")).toBe(true);
+      expect(await active()).toEqual([ids[0]]);
+      expect(await classify("consult", "north")).toBe(true);
+      expect(await active()).toEqual([ids[0], ids[1]].sort());
+      expect(await listConversationEnrollments(business, COMPANY, luca, { contactId })).toEqual([]);
+      expect(await classify("repair", "north")).toBe(true);
+      expect(await active()).toEqual([ids[0], ids[2]].sort());
+      expect((await rows()).find((row) => row.sequenceId === ids[1])).toMatchObject({
+        state: "stopped_activity",
+        stopReason: "filter_mismatch",
+        nextDueAt: null,
+      });
+      await moveMeeting(id, "2054-03-31T08:00:00Z");
+      expect((await rows()).find((row) => row.sequenceId === ids[2])?.nextDueAt).toBe(
+        "2054-03-31T07:00:00.000Z",
+      );
+      expect(await changePlugin(business, COMPANY, owner, "disable", plugin)).toEqual({
+        answer: "disabled",
+      });
+      await moveMeeting(id, "2054-04-01T08:00:00Z");
+      expect(await active()).toEqual([ids[0]]);
+      expect(await classify("consult", "north")).toBe(false);
+      await addContactActivity(business, COMPANY, giulia, contactId, {
+        kind: "task",
+        title: "Task",
+        localTime: "2054-03-30T10:00",
+        assignee: giulia.id,
+      });
+      const task = (await readContactActivities(business, COMPANY, giulia, contactId))!.rows.find(
+        (a) => a.kind === "task",
+      )!;
+      await changeContactTask(business, COMPANY, giulia, contactId, {
+        operation: "complete",
+        task: task.id,
+        revision: task.revision!,
+      });
+      expect(await active()).toEqual([ids[0], ids[3]].sort());
+    } finally {
+      for (const { slug } of definitions)
+        await saveConversationSequence(business, COMPANY, owner, { ...base, slug, active: false });
+    }
   });
 
   it("suspends channel consumers and rejects admission without the provider", async () => {

@@ -2165,6 +2165,20 @@ const CORE = createActionRegistry([
     },
   },
   {
+    id: "core.plugin.anchor.changed",
+    version: 1,
+    target: "contact",
+    allow: {
+      system: [],
+      grant: { resource: "contact", operation: "update", fields: ["activities"] },
+    },
+    content: { keepDays: 365 },
+    undo: { kind: "none", reason: "Replace anchor metadata through the plugin context." },
+    async run() {
+      throw new Error("use the plugin anchor entry point");
+    },
+  },
+  {
     id: "core.plugin.number.assigned",
     version: 1,
     target: "contact",
@@ -2209,7 +2223,7 @@ const CORE = createActionRegistry([
       ["template.saved", "select weft.conversation_template_save($1,$2,$3,$4,$5,$6,$7) as result"],
       [
         "sequence.saved",
-        "select weft.conversation_sequence_save($1,$2,$3,$4,$5,$6,$7,$8) as result",
+        "select weft.conversation_sequence_save($1,$2,$3,$4,$5,$6,$7,$8,$9) as result",
       ],
       [
         "sequence.enrolled",
