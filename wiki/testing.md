@@ -405,6 +405,12 @@ The S60 scenario in [`owner.browser.test.ts`](../apps/web/test/browser/owner.bro
 - [reads.db.test.ts](../packages/mcp/test/reads.db.test.ts) checks both delegated clients. A joint note appears in contact detail only, then disappears when the second contact is reassigned. The first contact stays visible. MCP exposes neither import nor review tools.
 - [notifications.test.tsx](../apps/web/test/notifications.test.tsx) checks that even the contact placeholder is absent. [owner.browser.test.ts](../apps/web/test/browser/owner.browser.test.ts) exercises restricted note search, previews, the cross-site warning and reload. It opens assignment notices and checks that the bell omits contact names and task titles.
 
+## S69, private originals
+
+- [Database tests](../packages/core/test/db/plugins.db.test.ts) check identical replay, changed input, digest mismatch, consent refusal and denial for an unassigned owner. Losing one of two sites blocks the download. Restoring access works until revocation, which also prevents new links.
+- [Sealed browser tests](../apps/web/test/browser/owner.browser.test.ts) compare downloaded bytes using Enter at 1440 px in Italian and touch at 390 px in English. They check fragment removal, a disabled button after reload, HTTP 404 after expiry and no reusable token after Back, including when the page returns from the back-forward cache.
+- [File tests](../packages/core/test/files.test.ts) check `originalMediaType` for PDF, opaque binaries, empty input and the 8 MiB limit without relaxing ordinary uploads. The [runner fingerprint](../packages/core/src/plugin-runner/gate.ts) includes `0077_private_assets.sql`. The [barrier](../packages/core/test/plugin-barrier.test.ts) and [private runner](../packages/core/test/plugin-private-runner.test.ts) fixtures include that migration.
+
 ## S65, signed upgrades and bound actions
 
 - [Upgrade tests](../packages/core/test/plugin-upgrade.test.ts) cover partial, caret and bounded engine ranges, declared additive steps and preservation of existing grants and action bindings.

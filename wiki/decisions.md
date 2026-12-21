@@ -969,6 +969,10 @@ On reload, [`plugins.ts`](../packages/core/src/plugins.ts) first checks `too_lar
 
 [POST /settings/plugins/private](../apps/web/app/settings/plugins/private/route.ts) checks plugin-management permission before reading the body. It checks `Content-Length` and counts streamed bytes so chunked uploads have the same size limit.
 
+## S69 keeps private originals with their receipts
+
+[Migration 0077](../packages/core/migrations/0077_private_assets.sql) stores immutable imported bytes in PostgreSQL so the original, subject links and receipt commit together. Revocation clears access and retains the bytes. A live link alone is insufficient. Every download checks the web session, assignment and current file permissions for every subject. Without a separate consent ledger, `weft.asset_visible` blocks consent-dependent originals. The [download route](../apps/web/app/files/c/download/route.ts) serves opaque binaries as `original.bin` with content sniffing disabled.
+
 ## S67 applies the same custom role limits in Settings and team import
 
 [Migration 0074](../packages/core/migrations/0074_team_import.sql) lets an owner create custom roles. PostgreSQL checks each permission group against one ready grant from Site manager, Sales, Warehouse or Read only. The resource and operation must match and that grant must cover every requested field. Custom roles cannot grant role assignment or changes to two-step sign-in policy.

@@ -58,6 +58,14 @@ When migrating users from an earlier system, Weft never accepts plaintext passwo
 - **Concurrency and reset precedence:** `weft_auth.upgrade_imported_password` locks the user row `FOR UPDATE`. Two concurrent valid sign-ins serialize so the first upgrades to native `scrypt` and the second preserves that hash; a concurrent password reset bumps `credential_version` and always prevails over an in-flight sign-in upgrade. Locked or deactivated accounts never upgrade their hash while locked.
 - **Legacy 72-byte bcrypt limit & PostgreSQL logging:** `bcryptjs` evaluates the first 72 UTF-8 bytes of a password (matching legacy bcrypt behavior), whereas native `scrypt` hashes the full password; any user who mistypes trailing characters beyond byte 72 on their first sign-in can recover with password reset. Keep PostgreSQL's default `log_parameter_max_length_on_error = 0` so password hash parameters passed to `import_set_password_hash` are never written to database error logs.
 
+## Private originals
+
+Stop the app before applying `0077_private_assets`. Restart with the updated `weft_business` grants for `weft.import_asset`, `weft.asset_link`, `weft.asset_revoke` and `weft.asset_download`.
+
+Open a version 1 `private_assets` session and call `importAsset` in `packages/core/src/import/assets.ts`. Supply the source table and key, original author and timestamp, subject IDs, purpose (`operational` or `consent`), display name, bytes and SHA-256 digest. The adapter verifies the digest. `originalMediaType` accepts nonempty files up to 8 MiB, including opaque binaries. PostgreSQL commits the original bytes, subject links and receipt together. Include the bytes in database capacity estimates and backups. Identical replay returns `skipped`. Changed input for the same source entry returns `conflict`.
+
+`issueAssetLink` issues links only for operational originals. Each download requires a web session, a live link, assignment to every subject and current `files` read permission for each. Unknown binary formats download as `original.bin`. An owner can call `revokeAsset` to block access without deleting the bytes. `weft.asset_visible` blocks consent-dependent originals. Assistants cannot import or download private originals.
+
 ## Contact timeline
 
 Open a version 1 session with adapter kind `timeline`. Use `importAgenda` for activities and `importStatusChange` for status transitions. Supply source table and key, contact ID, original author and a timestamp with offset. Repeat an identical row to retrieve the same receipt. Changed input returns a conflict.
