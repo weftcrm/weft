@@ -61,8 +61,10 @@ async function decide(ref: string, revision: string | null, terms: string, data:
   redirect(ok ? "/settings/ai?saved=1" : "/settings/ai?refused=1");
 }
 
-async function OrbioPanel({ load }: { load: boolean }) {
-  const { pool, company, person } = await access();
+async function renderOrbio(
+  { pool, company, person }: Awaited<ReturnType<typeof access>>,
+  load: boolean,
+) {
   const options = await orbioOptions(
     { business: pool, companyId: company, actor: person },
     load,
@@ -216,7 +218,7 @@ export default async function AiPage({
           <Submit primary label={t("ai.save")} />
         </form>
       </section>
-      <OrbioPanel load={query.catalog === "1"} />
+      {await renderOrbio({ pool, company, person }, query.catalog === "1")}
     </Room>
   );
 }
