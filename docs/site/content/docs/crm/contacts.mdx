@@ -259,3 +259,9 @@ Open **Files** when you can read the field `files` on that contact. **Owner**, *
 Choose **Create a download link**. The link appears once. Copy it then: it is not shown again, and it works for 7 days. Opening it downloads the file. The link does not let anyone skip sign-in, and it needs that same `files` read. **Revoke the link** makes that download answer as if the file were missing. An expired link does the same.
 
 **Remove the file** hides it. **Undo** in record history puts it back while the saved contents still match and 365 days have not passed since the removal. After that, the `retain` command and each pass of `work` remove the file. They delete its bytes only when no other file still uses them. A file larger than 8 MB or an 11th file on the contact is refused.
+
+## Outcomes and deadlines
+
+In Settings, open Contact statuses and expand **Activity outcomes and status deadlines**. Owners can set a default number of days for each status or sub-status. Leave it empty for no default. Days are 24-hour periods. A manual UTC deadline on a status change takes precedence. Later edits to the default leave existing dates intact.
+
+Give each outcome a stable lowercase code and English and Italian labels. Select an active outcome when scheduling an activity or task. Clear **Active** to retire a code while keeping earlier entries readable. After editing a setting, choose **Restore previous setting** to restore its preceding revision. Reload before retrying if someone else changed it first. Task due dates remain independent.

@@ -377,6 +377,13 @@ function Status({
             defaultValue={view.statusId}
             options={statusOptions(t, statuses)}
           />
+          <Input
+            name="deadline"
+            label={t("agenda.deadline")}
+            type="datetime-local"
+            autoComplete="off"
+            required={false}
+          />
           <Submit label={t("contacts.status.submit")} />
         </form>
       ) : null}
@@ -396,6 +403,16 @@ function Status({
                   date: time.format(change.changedAt),
                 },
               )}
+              {change.imported ? ` · ${t("agenda.imported")}` : null}
+              {change.deadline ? (
+                <>
+                  {" "}
+                  · {t("agenda.due")}{" "}
+                  <time dateTime={change.deadline.toISOString()}>
+                    {time.format(change.deadline)}
+                  </time>
+                </>
+              ) : null}
             </li>
           ))}
         </ul>

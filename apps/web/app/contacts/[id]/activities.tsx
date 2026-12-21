@@ -102,6 +102,26 @@ export function Activities({
                   { value: "meeting", label: t("activities.kind.meeting") },
                 ]}
               />
+              {view.options?.some((o) => o.active) ? (
+                <Select
+                  name="outcome"
+                  required={false}
+                  label={t("agenda.outcome")}
+                  options={[
+                    { value: "", label: "—" },
+                    ...view.options.flatMap((o) =>
+                      o.code && o.active
+                        ? [
+                            {
+                              value: o.code,
+                              label: (locale.startsWith("it") ? o.it : o.en) ?? o.code,
+                            },
+                          ]
+                        : [],
+                    ),
+                  ]}
+                />
+              ) : null}
               <ActivityFields t={t} zone={view.timeZone} />
               <Submit label={t("activities.schedule")} />
             </form>
@@ -138,6 +158,26 @@ export function Activities({
                   label: person.name ?? t("contacts.hidden"),
                 }))}
               />
+              {view.options?.some((o) => o.active) ? (
+                <Select
+                  name="outcome"
+                  required={false}
+                  label={t("agenda.outcome")}
+                  options={[
+                    { value: "", label: "—" },
+                    ...view.options.flatMap((o) =>
+                      o.code && o.active
+                        ? [
+                            {
+                              value: o.code,
+                              label: (locale.startsWith("it") ? o.it : o.en) ?? o.code,
+                            },
+                          ]
+                        : [],
+                    ),
+                  ]}
+                />
+              ) : null}
               <ActivityFields t={t} zone={view.timeZone} task />
               <Submit label={t("activities.task")} />
             </form>
