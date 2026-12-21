@@ -221,6 +221,8 @@ describe("row-level security", () => {
       "ai_alerts",
       "ai_budget",
       "ai_changes",
+      "ai_provider_decisions",
+      "ai_provider_usage",
       "ai_reservations",
       "asset_import_limits",
       "assistant_confirmation_nonces",
