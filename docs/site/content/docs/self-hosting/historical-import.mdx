@@ -72,9 +72,15 @@ Open a version 1 `private_assets` session and call `importAsset` in `packages/co
 
 ## Contact timeline
 
+Stop the app and workers before applying `0087_import_dates`. Restart them together with the updated business grant inventory and rebuild the Linux barrier report.
+
+Pass the resolved team status UUID as `statusId` to `importContact` or each `importContactBatch` row. Unknown and foreign IDs reject the row. Omitting it keeps the first open status for new contacts and preserves the current status on updates. Supplying it writes the snapshot directly, without a transition, automation, notification or new status deadline. A changed snapshot follows the existing local edit conflict rules. Identical replay adds no audit fact.
+
 Open a version 1 session with adapter kind `timeline`. Use `importAgenda` for activities and `importStatusChange` for status transitions. Supply source table and key, contact ID, original author and a timestamp with offset. Repeat an identical row to retrieve the same receipt. Changed input returns a conflict.
 
-Activities require a subject policy, assigned user, completion flag, absolute start at minute precision and IANA time zone. Unknown outcome codes start inactive with the code as both labels. The owner can translate and activate them in Settings. Imported tasks send no assignment notification. A transition stores its original time, previous and next statuses and optional absolute deadline. An omitted deadline uses the destination status default. Loading history leaves the live status unchanged and emits no rule event. These import functions are unavailable to assistants.
+Activities require a subject policy, assigned user and completion flag. Pass `startsAt` with an offset at minute precision and an IANA `timeZone` for a timed activity. For an all-day task use `startsOn` alone or include an inclusive `endsOn` on or after the first date. Omit both timed fields. Weft keeps the dates and schedules the start in the team time zone. Either form accepts an independent `deadlineDate` stored as `deadline_date`. Use `YYYY-MM-DD` for all three date fields. For example, `{ startsOn: "2026-03-28", endsOn: "2026-03-30", deadlineDate: "2026-04-02" }` covers three calendar days across a clock change in Europe/Rome.
+
+Unknown outcome codes start inactive with the code as both labels. The owner can translate and activate them in Settings. Imported tasks send no assignment notification. A transition stores its original time, previous and next statuses and optional absolute deadline. An omitted deadline uses the destination status default. Loading history leaves the live status unchanged and emits no rule event. These import functions are unavailable to assistants.
 
 ## Historical quotes and orders
 

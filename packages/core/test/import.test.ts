@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import bcrypt from "bcryptjs";
 import { describe, expect, it } from "vitest";
+import { validateAgendaDates } from "../src/import/agenda.ts";
 import {
   assertImportTargetAllowed,
   BCRYPT_COST_BOUNDS,
@@ -30,6 +31,21 @@ import {
 import { catalogue } from "../src/tools/catalogue.ts";
 
 describe("controlled historical import validation (S60)", () => {
+  it("checks calendar dates without including source values in errors", () => {
+    validateAgendaDates({
+      startsOn: "2024-02-29",
+      endsOn: "2024-02-29",
+      deadlineDate: "2024-03-01",
+    });
+    for (const deadlineDate of ["2023-02-29", "2024-02-29T00:00Z", "private"]) {
+      expect(() => validateAgendaDates({ deadlineDate })).toThrow(/expected a calendar date/);
+      expect(() => validateAgendaDates({ deadlineDate })).not.toThrow(deadlineDate);
+    }
+    expect(() => validateAgendaDates({ startsOn: "2024-02-29", endsOn: "2024-02-28" })).toThrow(
+      ImportInputError,
+    );
+  });
+
   it("validates adapter and transform versions and refuses malformed or out-of-range values", () => {
     expect(validateImportVersion(1)).toBe(1);
     expect(validateImportVersion(IMPORT_ADAPTER_VERSION, { min: 1, max: 1 })).toBe(1);

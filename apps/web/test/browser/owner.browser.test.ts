@@ -91,6 +91,7 @@ import {
   openImportSession,
   type PersonActor,
   passwordResetJobs,
+  readContactStatuses,
   readPrintedText,
   readRoles,
   recordInstallation,
@@ -2733,7 +2734,12 @@ test.describe("contacts in a real browser", () => {
           batchKey: "batch-browser-s60",
         });
         try {
+          const customer = (await readContactStatuses(businessPool, company, actor)).find(
+            (s) => s.type === "customer",
+          );
+          if (!customer) throw new Error("Missing customer status");
           const applied = await importContact(businessPool, company, actor, session, {
+            statusId: customer.id,
             sourceTable: "contacts",
             sourceKey: "s60-browser-1",
             kind: "person",
@@ -2886,6 +2892,7 @@ test.describe("contacts in a real browser", () => {
         await page.setViewportSize(viewport);
         await page.goto(`/contacts/${importedContactId}`);
         await expect(page.getByRole("heading", { level: 1 })).toHaveText("Chiara Importata");
+        await expect(page.locator("#open-status .badge")).toHaveText("Cliente");
         await page.getByRole("tab", { name: "Storico" }).click();
         const history = page.getByTestId("history-entries");
         const importedRow = history.locator('li[data-imported="true"]');
@@ -2928,6 +2935,7 @@ test.describe("contacts in a real browser", () => {
         const enPage = await enContext.newPage();
         const enErrors = pageErrors(enPage);
         await enPage.goto(`/contacts/${importedContactId}`);
+        await expect(enPage.locator("#open-status .badge")).toHaveText("Customer");
         await enPage.getByRole("tab", { name: "History" }).click();
         const enImported = enPage
           .getByTestId("history-entries")

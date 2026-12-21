@@ -81,6 +81,9 @@ export interface Activity {
   readonly title: string;
   readonly assigneeName: string | null;
   readonly localTime: string;
+  readonly deadlineDate?: string;
+  readonly startsOn?: string;
+  readonly endsOn?: string;
   readonly startsAt: string;
   readonly timeZone: string;
   readonly revision?: string;
