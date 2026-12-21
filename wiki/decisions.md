@@ -1044,3 +1044,11 @@ The `sequence_lifecycle` system actor records enrollment, recalculation and stop
 **2026-12-21.** [Migration 0096](../packages/core/migrations/0096_sequence_filters.sql) freezes `triggerFilter` at enrollment so later definition edits cannot change which appointments qualify. Moving or reclassifying an appointment rechecks the frozen filter. A mismatch stops the enrollment with `filter_mismatch`.
 
 [`setPluginAnchor`](../packages/core/src/plugin-context.ts) requires a live `core.plugin.records@1` context for the contact and plugin. One plugin cannot overwrite another’s classification. Disabling a plugin preserves its stored keys but excludes them from matching. This reuses the existing context without adding an RPC method or MCP tool.
+
+## Current site membership for linked subjects (0097_subject_sites)
+
+**2026-12-21.** [Migration 0097](../packages/core/migrations/0097_subject_sites.sql) checks current membership at every linked subject’s site independently of field grants, even for owners. This prevents a broad grant or a saved link from bypassing a site removal. Private originals require the check when issuing and validating links, reading the original and serving each chunk. It also covers ordinary attachments and consent binding.
+
+Both plugin visibility modes require every linked site when linking records, reading or assigning numbers and reusing SDK contexts. Delegated plugin reads, confirmation and undo also check membership. Subject history checks every contact along a merge path. Linked conversations and after-sales queues require current site access. Sequence enrollment and dispatch check the author’s membership even without a thread.
+
+Team assigns a new site to its creator in the creation transaction. Owners can remove themselves. Existing site assignments stay unchanged.
