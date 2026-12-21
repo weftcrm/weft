@@ -50,6 +50,7 @@ import {
   type PersonActor,
   readDiskBudget,
   removeContactFile,
+  setPersonSites,
 } from "@weft/core";
 import { openFullSession, type TestDatabase } from "@weft/core/testing";
 import { hashPassword } from "better-auth/crypto";
@@ -452,6 +453,7 @@ async function main(): Promise<void> {
     ok("cross-volume publish and periodic cleanup work with scoped app storage");
 
     const archive = await createSite(business, COMPANY, owner, "Archivio");
+    await setPersonSites(business, COMPANY, owner, ownerId, [archive]);
     const contact = await createContact(business, COMPANY, owner, {
       kind: "person",
       name: "Cliente",
