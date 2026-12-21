@@ -94,7 +94,8 @@ const SHIPPED = [
   "0085_consent_links",
   "0086_plugin_numbers",
   "0087_import_dates",
-  "0088_after_sales",
+  "0088_payments",
+  "0089_after_sales",
 ];
 
 const databases: TestDatabase[] = [];

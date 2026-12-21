@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { listSalesRevisions, readSalesRevision, salesPrintInput } from "@weft/core";
+
+import { listSalesRevisions, readPayments, readSalesRevision, salesPrintInput } from "@weft/core";
 import type { Metadata } from "next";
 import { requestLocale, requestTranslator } from "../../../i18n/request";
 import type { MessageKey } from "../../../i18n/translate";
@@ -13,6 +14,7 @@ import { Submit } from "../../../ui/submit";
 import { viewer } from "../../contacts/read";
 import { createQuoteAction } from "./actions";
 import { quotesWhenReady } from "./available";
+import { Payments } from "./payments";
 import { DocumentDiscount } from "./section";
 import { QuoteTable } from "./view";
 
@@ -125,6 +127,8 @@ export default async function QuotesPage({
   const selected = history.find((item) => item.id === one(query?.history));
   const revision =
     ready && selected ? await readSalesRevision(pool, companyId, person, selected.id) : null;
+  const payments =
+    ready && selected && revision ? await readPayments(pool, companyId, person, selected.id) : null;
   const preview = revision ? salesPrintInput(revision, locale) : null;
   const key: MessageKey | undefined = code ? `quotes.notice.${code}` : undefined;
   const bad =
@@ -237,6 +241,7 @@ export default async function QuotesPage({
                   </strong>
                 </p>
               ) : null}
+              <Payments view={payments} item={selected.id} t={t} locale={locale} writable={false} />
               <form action="/vendite/quotes/print" method="post">
                 <input type="hidden" name="history" value={selected.id} />
                 <button type="submit">{t("quotes.history.copy")}</button>

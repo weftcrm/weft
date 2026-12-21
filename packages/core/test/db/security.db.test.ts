@@ -277,6 +277,7 @@ describe("row-level security", () => {
       "oauth_requests",
       "order_revisions",
       "outbox",
+      "payment_events",
       "person_appearance",
       "pings",
       "plugin_company_records",

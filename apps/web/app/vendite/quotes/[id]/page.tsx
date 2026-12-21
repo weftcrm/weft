@@ -11,6 +11,7 @@ import {
   quotePrintGlyphs,
   quotePrintRow,
   readOrder,
+  readPayments,
   signedSheet,
 } from "@weft/core";
 import type { Metadata } from "next";
@@ -33,6 +34,7 @@ import {
   reviseQuoteAction,
 } from "../actions";
 import { quoteDraftWhenReady } from "../available";
+import { Payments } from "../payments";
 import { QuoteLines, quoteLabel } from "../view";
 
 export const dynamic = "force-dynamic";
@@ -132,6 +134,7 @@ export default async function QuoteEditorPage({
     );
   }
   const { quote, document, kinds, writable, revisions } = draft;
+  const payments = await readPayments(pool, companyId, person, id);
   const incomplete = !document.totals ? "no_totals" : document.lines.length === 0 ? "empty" : null;
   const latest = revisions[revisions.length - 1];
   const requestedOrder = one(query?.order);
@@ -203,6 +206,15 @@ export default async function QuoteEditorPage({
           <a href={`/contacts/${quote.contactId}`}>{quote.contactName}</a>
           <span>{t("quotes.revision.label", { n: String(order.revision) })}</span>
         </p>
+        <Payments
+          view={payments}
+          item={id}
+          order={order.id}
+          t={t}
+          locale={locale}
+          writable={writable}
+          saved={one(query?.payment) === "saved"}
+        />
         <PrintView label={t("sales.printView")} />
         {order.revisions.length > 1 ? (
           <nav className="quote-revisions" aria-label={t("quotes.revision.list")}>
@@ -308,6 +320,14 @@ export default async function QuoteEditorPage({
         document={document}
         kinds={kinds.filter((kind) => kind.itemRef === "text" || prices.length > 0)}
         prices={prices}
+      />
+      <Payments
+        view={payments}
+        item={id}
+        t={t}
+        locale={locale}
+        writable={writable}
+        saved={one(query?.payment) === "saved"}
       />
       {sheet ? (
         <section className="room__section" data-signed-sheet={sheet.sha256}>

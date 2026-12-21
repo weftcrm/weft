@@ -748,6 +748,7 @@ export {
   validateSourceKey,
   validateSourceTable,
 } from "./import/map.ts";
+export { importPayment } from "./import/payments.ts";
 export { importSalesRevision, type LineExtension, type SalesRevision } from "./import/sales.ts";
 export {
   assertImportTargetAllowed,
@@ -829,6 +830,14 @@ export {
   templateProblem,
 } from "./numbering.ts";
 export {
+  instalments,
+  type PaymentInput,
+  type PaymentView,
+  paymentBalance,
+  postPayment,
+  readPayments,
+} from "./payments.ts";
+export {
   formatDate as formatPrintDate,
   formatMoney as formatPrintMoney,
   loadPrintFonts,
@@ -848,6 +857,7 @@ export { acceptQuote, openSignedSheet, signedSheet } from "./quote-acceptance.ts
 export { QuoteSalesOffError, salesBarrierReady } from "./quote-gate.ts";
 export {
   changePrintSettings,
+  downloadPaymentCopy,
   downloadSalesCopy,
   listQuotePrints,
   openQuotePrintDownload,
