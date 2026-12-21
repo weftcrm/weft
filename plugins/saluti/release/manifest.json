@@ -1,7 +1,7 @@
 {
   "format": 2,
   "id": "com.example.saluti",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "publisher": "example",
   "engines": {
     "weft": ">=0.1.0 <1.0.0"
@@ -13,7 +13,11 @@
       "recordTypes": ["saluti.greeting"]
     },
     "grants": [
-      { "resource": "core.contact", "op": "read", "fields": ["name", "contact_id"] },
+      {
+        "resource": "core.contact",
+        "op": "read",
+        "fields": ["name", "contact_id"]
+      },
       {
         "resource": "saluti.greeting",
         "op": "read",
@@ -39,6 +43,50 @@
       "version": 1,
       "risk": "read",
       "effects": []
+    },
+    {
+      "id": "saluti.greeting.read",
+      "version": 1,
+      "risk": "read",
+      "effects": ["records.read"],
+      "record": {
+        "resource": "saluti.greeting",
+        "key": "greeting",
+        "op": "read"
+      }
+    },
+    {
+      "id": "saluti.greeting.create",
+      "version": 1,
+      "risk": "internal_write",
+      "effects": ["records.write"],
+      "record": {
+        "resource": "saluti.greeting",
+        "key": "greeting",
+        "op": "create"
+      }
+    },
+    {
+      "id": "saluti.greeting.update",
+      "version": 1,
+      "risk": "internal_write",
+      "effects": ["records.write"],
+      "record": {
+        "resource": "saluti.greeting",
+        "key": "greeting",
+        "op": "update"
+      }
+    },
+    {
+      "id": "saluti.greeting.undo",
+      "version": 1,
+      "risk": "internal_write",
+      "effects": ["records.write"],
+      "record": {
+        "resource": "saluti.greeting",
+        "key": "greeting",
+        "op": "undo"
+      }
     }
   ],
   "events": {
@@ -63,12 +111,26 @@
       "kind": "declarative",
       "view": "./views/greeting.json",
       "content": {
-        "title": { "en": "Greetings", "it": "Saluti" },
-        "messages": {
-          "en": { "greeting": "Hello from Saluti!" },
-          "it": { "greeting": "Ciao da Saluti!" }
+        "title": {
+          "en": "Greetings",
+          "it": "Saluti"
         },
-        "blocks": [{ "component": "list", "label": "greeting", "items": [], "empty": "greeting" }]
+        "messages": {
+          "en": {
+            "greeting": "Hello from Saluti!"
+          },
+          "it": {
+            "greeting": "Ciao da Saluti!"
+          }
+        },
+        "blocks": [
+          {
+            "component": "list",
+            "label": "greeting",
+            "items": [],
+            "empty": "greeting"
+          }
+        ]
       }
     }
   ],

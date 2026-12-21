@@ -5,6 +5,7 @@
 import { isDeepStrictEqual } from "node:util";
 import {
   loadOfficialPlugin,
+  loadPrivatePlugin,
   logPluginReloadRefusal,
   type PersonActor,
   pluginSlotCards,
@@ -26,13 +27,22 @@ export interface PluginMenuView {
   readonly pluginId: string;
   readonly publisher: string;
   readonly content: ViewContent;
+  readonly actionPackage?: string;
 }
 
-const loadMenuViewsFor = cache(async (actor: PersonActor): Promise<readonly PluginMenuView[]> => {
+function loadMenuViewsFor(actor: PersonActor) {
+  return actor.credential.kind === "web"
+    ? cachedMenu(actor.id, actor.credential.session)
+    : loadViews(actor);
+}
+const cachedMenu = cache((id: string, session: string) =>
+  loadViews({ kind: "user", id, credential: { kind: "web", session } }),
+);
+async function loadViews(actor: PersonActor): Promise<readonly PluginMenuView[]> {
   const pool = businessPool();
   const host = pluginHostPool();
   const companyId = instanceCompanyId();
-  if (!pool || companyId === undefined) return [];
+  if (!pool || !host || companyId === undefined) return [];
   const [slot] = MENU_SLOTS;
   const rows = await pluginSlotCards(pool, companyId, actor, slot, (refusal) => {
     logPluginReloadRefusal(
@@ -50,18 +60,29 @@ const loadMenuViewsFor = cache(async (actor: PersonActor): Promise<readonly Plug
   for (const { plugin_id, publisher, declaration } of candidates) {
     if (verified.length >= MAX_MENU_PLUGINS) break;
     if (!declaration.content) continue;
-    const official = await loadOfficialPlugin(host, companyId, plugin_id, publisher);
+    const official =
+      (await loadOfficialPlugin(host, companyId, plugin_id, publisher)) ??
+      (await loadPrivatePlugin(host, companyId, plugin_id, publisher));
     if (official && official.answer !== "verified") continue;
     if (official !== undefined) {
       const view = official.manifest.ui.find(({ slot: declared }) => declared === slot);
       if (!view?.content || !isDeepStrictEqual(declaration.content, view.content)) continue;
-      verified.push({ pluginId: plugin_id, publisher, content: view.content });
+      verified.push({
+        pluginId: plugin_id,
+        publisher,
+        content: view.content,
+        ...("packageDigest" in official &&
+        typeof official.packageDigest === "string" &&
+        official.digest
+          ? { actionPackage: official.packageDigest }
+          : {}),
+      });
       continue;
     }
     verified.push({ pluginId: plugin_id, publisher, content: declaration.content });
   }
   return verified;
-});
+}
 
 export async function pluginMenuShell(locale: Locale): Promise<readonly ShellSection[]> {
   const actor = await viewer();

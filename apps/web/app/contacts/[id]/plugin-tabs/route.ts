@@ -11,6 +11,7 @@ import {
   pluginSlotCards,
   projectPluginContact,
   releasePluginContext,
+  runHostedPlugin,
 } from "@weft/core";
 import { instanceCompanyId } from "../../../../lib/company";
 import { businessPool, pluginHostPool } from "../../../../lib/database";
@@ -41,6 +42,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
           : "plugin_slot.invalid",
       );
     });
+    if (!host) return Response.json([], { status: 503, headers: cacheHeaders });
     const tabs = rows.flatMap(({ plugin_id, publisher, declaration }) =>
       declaration.content
         ? [{ publisher, tab: { pluginId: plugin_id, content: declaration.content } }]
@@ -57,8 +59,39 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
           if (!view?.content || !isDeepStrictEqual(tab.content, view.content)) return null;
           tab = { ...tab, content: view.content };
         }
-        // Temporary host integration until S29 routes plugin calls.
-        if (tab.pluginId !== SALUTI.id || publisher !== SALUTI.publisher) return tab;
+        const actions = verified?.manifest.actions ?? [];
+        const editors = actions.flatMap(({ record }) => {
+          if (record?.op !== "read") return [];
+          if (
+            !["create", "update", "undo"].every((op) =>
+              actions.some(
+                (a) =>
+                  a.record?.resource === record.resource &&
+                  a.record.key === record.key &&
+                  a.record.op === op,
+              ),
+            )
+          )
+            return [];
+          if (
+            tab.content.blocks.some(
+              (block) =>
+                block.component === "button" &&
+                actions.some(
+                  (a) =>
+                    a.record?.resource === record.resource &&
+                    block.action === `${a.id}@${a.version}`,
+                ),
+            )
+          )
+            return [];
+          return [{ resource: record.resource, recordKey: record.key }];
+        });
+        if (editors.length) tab = { ...tab, ...{ editors } };
+        // Executable views require a live contact context.
+        const executable = verified?.digest !== undefined;
+        if (!executable && (tab.pluginId !== SALUTI.id || publisher !== SALUTI.publisher))
+          return tab;
         const target: PluginContextTarget = {
           companyId: company,
           actor: person,
@@ -71,11 +104,24 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
           if (error instanceof PluginContextContendedError) return error;
           throw error;
         });
+        if (executable && token === null) return null;
+        if (executable && token instanceof PluginContextContendedError)
+          return { pluginId: tab.pluginId, content: tab.content, busy: true };
         if (token instanceof PluginContextContendedError) {
           return { ...tab, saluti: { status: token.code } };
         }
         if (token === null) return { ...tab, saluti: { name: null, phoneDenied: true } };
         try {
+          if (executable) {
+            try {
+              return host && (await runHostedPlugin(pool, host, { target, token })) === "complete"
+                ? tab
+                : null;
+            } catch (error) {
+              logEvent("plugin_slot.runner-failed", error);
+              return null;
+            }
+          }
           const name = await projectPluginContact(pool, target, token, ["name"]);
           const phone = await projectPluginContact(pool, target, token, ["phone"]);
           return {

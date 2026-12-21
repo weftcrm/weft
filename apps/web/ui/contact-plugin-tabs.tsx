@@ -21,6 +21,8 @@ import { Slot } from "./slot";
 type PluginTab = {
   pluginId: string;
   content: ViewContent;
+  busy?: boolean;
+  editors?: readonly { resource: string; recordKey: string }[];
   saluti?: { status: "plugin_context_contended" } | { name: string | null; phoneDenied: boolean };
 };
 type SlotRead = "idle" | "loading" | "unavailable" | readonly PluginTab[];
@@ -33,12 +35,25 @@ type SalutiRecord = {
   version: number;
 };
 
-// Demonstration-only Saluti record editor for S62; to be replaced by the
-// declared plugin forms/modules of S63 and S65.
-function SalutiRecordEditor({ contactId, locale }: { contactId: string; locale: Locale }) {
+// Render a contact record editor only for the verified record bindings.
+function ContactRecordEditor({
+  contactId,
+  locale,
+  pluginId,
+  resource,
+  recordKey,
+  greeting,
+}: {
+  contactId: string;
+  locale: Locale;
+  pluginId: string;
+  resource: string;
+  recordKey: string;
+  greeting: boolean;
+}) {
   const t = translator(locale);
   const inputId = useId();
-  const recordKey = "greeting";
+
   const [label, setLabel] = useState("");
   const [version, setVersion] = useState<number | null>(null);
   const [lastUpdateFactId, setLastUpdateFactId] = useState<string | null>(null);
@@ -49,7 +64,7 @@ function SalutiRecordEditor({ contactId, locale }: { contactId: string; locale: 
     let active = true;
     const controller = new AbortController();
     void fetch(
-      `/contacts/${encodeURIComponent(contactId)}/plugin-records?plugin=com.example.saluti&resource=saluti.greeting&limit=20`,
+      `/contacts/${encodeURIComponent(contactId)}/plugin-records?plugin=${encodeURIComponent(pluginId)}&resource=${encodeURIComponent(resource)}&key=${encodeURIComponent(recordKey)}`,
       { cache: "no-store", redirect: "error", signal: controller.signal },
     )
       .then(async (reply) =>
@@ -71,7 +86,7 @@ function SalutiRecordEditor({ contactId, locale }: { contactId: string; locale: 
       active = false;
       controller.abort();
     };
-  }, [contactId]);
+  }, [contactId, pluginId, resource, recordKey]);
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -89,6 +104,8 @@ function SalutiRecordEditor({ contactId, locale }: { contactId: string; locale: 
           isUpdate
             ? {
                 op: "update",
+                pluginId,
+                resource,
                 recordKey,
                 label: trimmed,
                 value: trimmed,
@@ -96,6 +113,8 @@ function SalutiRecordEditor({ contactId, locale }: { contactId: string; locale: 
               }
             : {
                 op: "create",
+                pluginId,
+                resource,
                 recordKey,
                 label: trimmed,
                 value: trimmed,
@@ -112,7 +131,11 @@ function SalutiRecordEditor({ contactId, locale }: { contactId: string; locale: 
         setVersion(result.version);
         setLabel(trimmed);
         setLastUpdateFactId(isUpdate && typeof result.factId === "string" ? result.factId : null);
-        setNotice(t("contacts.slot.salutiRecordSaved", { version: String(result.version) }));
+        setNotice(
+          t(greeting ? "contacts.slot.salutiRecordSaved" : "contacts.slot.recordSaved", {
+            version: String(result.version),
+          }),
+        );
       } else if (
         result?.status === "version_conflict" &&
         typeof result.currentVersion === "number"
@@ -141,6 +164,8 @@ function SalutiRecordEditor({ contactId, locale }: { contactId: string; locale: 
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           op: "undo",
+          pluginId,
+          resource,
           recordKey,
           factId: lastUpdateFactId,
         }),
@@ -159,7 +184,11 @@ function SalutiRecordEditor({ contactId, locale }: { contactId: string; locale: 
         setVersion(result.version);
         setLabel(result.label);
         setLastUpdateFactId(null);
-        setNotice(t("contacts.slot.salutiRecordReverted", { version: String(result.version) }));
+        setNotice(
+          t(greeting ? "contacts.slot.salutiRecordReverted" : "contacts.slot.recordReverted", {
+            version: String(result.version),
+          }),
+        );
       } else if (
         result?.status === "version_conflict" &&
         typeof result.currentVersion === "number"
@@ -180,7 +209,9 @@ function SalutiRecordEditor({ contactId, locale }: { contactId: string; locale: 
   return (
     <form className="slot__record-form" onSubmit={(event) => void onSubmit(event)}>
       <div className="field">
-        <label htmlFor={inputId}>{t("contacts.slot.salutiRecordLabel")}</label>
+        <label htmlFor={inputId}>
+          {t(greeting ? "contacts.slot.salutiRecordLabel" : "contacts.slot.recordLabel")}
+        </label>
         <input
           id={inputId}
           name="salutiGreetingLabel"
@@ -195,7 +226,7 @@ function SalutiRecordEditor({ contactId, locale }: { contactId: string; locale: 
       ) : null}
       <div>
         <button className="button" type="submit" disabled={busy || label.trim().length === 0}>
-          {t("contacts.slot.salutiRecordSave")}
+          {t(greeting ? "contacts.slot.salutiRecordSave" : "contacts.slot.recordSave")}
         </button>
         {lastUpdateFactId !== null ? (
           <button className="button" type="button" disabled={busy} onClick={() => void onUndo()}>
@@ -283,7 +314,7 @@ function ContactTabs({
           </button>
         ))}
       </div>
-      {views.map(({ pluginId, content, saluti }, index) => (
+      {views.map(({ pluginId, content, saluti, editors, busy }, index) => (
         <div
           className="slot__panel"
           key={pluginId}
@@ -295,7 +326,9 @@ function ContactTabs({
           tabIndex={0}
         >
           <p className="slot__empty">{t("contacts.slot.attribution", { plugin: pluginId })}</p>
-          {selected === index ? (
+          {selected === index && busy ? (
+            <p role="status">{t("contacts.slot.pluginBusy")}</p>
+          ) : selected === index ? (
             <div className="slot__blocks">
               <PluginViewBlocks
                 pluginId={pluginId}
@@ -304,6 +337,17 @@ function ContactTabs({
                 content={content}
                 locale={locale}
               />
+              {editors?.map(({ resource, recordKey }) => (
+                <ContactRecordEditor
+                  key={resource + ":" + recordKey}
+                  contactId={contactId}
+                  locale={locale}
+                  pluginId={pluginId}
+                  resource={resource}
+                  recordKey={recordKey}
+                  greeting={!!saluti}
+                />
+              ))}
               {saluti && "status" in saluti ? (
                 <p>{t("contacts.slot.salutiTryAgain")}</p>
               ) : saluti ? (
@@ -314,7 +358,6 @@ function ContactTabs({
                       : t("contacts.slot.salutiName", { name: saluti.name })}
                   </p>
                   {saluti.phoneDenied ? <p>{t("contacts.slot.salutiPhoneDenied")}</p> : null}
-                  <SalutiRecordEditor contactId={contactId} locale={locale} />
                 </>
               ) : null}
             </div>

@@ -33,6 +33,7 @@ import {
   readContactSites,
   removeContactFile,
   revokeContactFileCapability,
+  runHostedPlugin,
   setContactRelation,
   setContactStatus,
   taskChangeInput,
@@ -40,6 +41,7 @@ import {
 } from "@weft/core";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
+import { after } from "next/server";
 import type pg from "pg";
 import { requestTranslator } from "../../i18n/request";
 import { instanceCompanyId } from "../../lib/company";
@@ -63,7 +65,7 @@ import {
   readNoteForm,
   readRelationForm,
 } from "../../lib/contacts";
-import { businessPool } from "../../lib/database";
+import { businessPool, pluginHostPool } from "../../lib/database";
 import { contactFileError, fileId } from "../../lib/files";
 import { logEvent } from "../../lib/log";
 import { refuseRestricted, requirePerson } from "../../lib/visitor";
@@ -159,7 +161,22 @@ export async function createContactAction(form: FormData): Promise<void> {
   let created: string | undefined;
   let error: ContactError = "failed";
   try {
-    created = await createContact(who.pool, who.companyId, who.actor, read.value);
+    created = await createContact(who.pool, who.companyId, who.actor, read.value, (fact) => {
+      if (!process.env.WEFT_PLUGIN_ARTEFACT_STORE) return;
+      after(async () => {
+        try {
+          const jobs = pluginHostPool();
+          if (
+            jobs &&
+            (await runHostedPlugin(who.pool, jobs, { companyId: who.companyId, fact })) !==
+              "complete"
+          )
+            logEvent("plugin_event.failed");
+        } catch (error) {
+          logEvent("plugin_event.failed", error);
+        }
+      });
+    });
   } catch (caught) {
     error = refusal(caught);
   }

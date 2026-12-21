@@ -24,6 +24,7 @@ import {
 } from "../plugin-integrity/index.ts";
 import { sweepOfficialPluginStages } from "../plugin-integrity/stages.ts";
 import { loadOfficialPlugin, loadPrivatePlugin, type PrivatePluginOptions } from "../plugins.ts";
+import { repositoryRoot } from "../repository-root.ts";
 import { DIGEST } from "./linux.ts";
 import { object, RunnerError, request, TOKEN, UUID } from "./protocol.ts";
 import {
@@ -76,6 +77,52 @@ export async function startEngineeringPluginRunner(
   return startPluginRunner(config.artefacts, config.artefactStore, pools, () =>
     startEngineeringSupervisor(config),
   );
+}
+
+type PrivateAction = {
+  companyId: string;
+  pluginId: string;
+  actor: PersonActor;
+  operation: string;
+  packageDigest: string;
+  values: Readonly<Record<string, string>>;
+};
+
+/** Contact, action and event hosts share the target gate. No development fallback. */
+export async function runHostedPlugin(
+  business: pg.Pool,
+  jobs: pg.Pool,
+  work:
+    | { target: PluginContextTarget; token: string }
+    | { companyId: string; fact: string }
+    | PrivateAction,
+) {
+  const store = process.env.WEFT_PLUGIN_ARTEFACT_STORE;
+  if (!store) return "unavailable";
+  if (
+    "fact" in work &&
+    !(await projectPluginEventForDispatch(jobs, work.companyId, work.fact)).length
+  )
+    return "complete";
+  const runner = await startTargetPluginRunner(
+    { releaseRoot: repositoryRoot(), artefactStore: store, artefacts: {} },
+    { business, jobs },
+  );
+  try {
+    if ("target" in work) return await runner.runContact(work.target, work.token);
+    if ("operation" in work)
+      return await runner.runDeclaredAction(
+        work.companyId,
+        work.pluginId,
+        work.operation,
+        work.actor,
+        work,
+      );
+    const results = await runner.dispatchFact(work.companyId, work.fact);
+    return results.every((r) => r.outcome === "complete") ? "complete" : "failed";
+  } finally {
+    await runner.close();
+  }
 }
 
 export async function startTargetPluginRunner(
@@ -151,6 +198,7 @@ async function startPluginRunner(
         ...privateOptions,
         store: artefactStore,
       }));
+    if (!verified && !cards.has(pluginId)) return INTEGRITY_REFUSAL;
     if (verified && verified.answer !== "verified") return verified.answer;
     if (verified !== undefined && verified.digest !== work.digest) return INTEGRITY_REFUSAL;
     const outcome = await supervisor.run(work);
@@ -259,7 +307,7 @@ async function startPluginRunner(
       });
     },
     async runPluginRecords(target: PluginContextTarget, token: string): Promise<string> {
-      const card = cards.get(target.pluginId);
+      const card = await resolveCard(target.companyId, target.pluginId, target.publisher);
       if (
         !card ||
         target.operation !== "core.plugin.records@1" ||
@@ -549,25 +597,38 @@ async function startPluginRunner(
       pluginId: string,
       operation: unknown,
       actor?: PersonActor,
+      submission?: Pick<PrivateAction, "packageDigest" | "values">,
     ): Promise<string> {
       const card = await resolveCard(company, pluginId);
       if (!card || !UUID.test(company)) return "invalid";
       const token = randomBytes(32).toString("hex");
-      let denial = "invalid";
+      const official = officialPlugin(pluginId, card.publisher);
+      if (submission && (official || !actor || typeof operation !== "string")) return "invalid";
+      let denial = submission ? "complete" : "invalid";
       const known = new Set([
         "sales.products.list@1",
         "sales.deals.list@1",
         "sales.quotes.list@1",
         "sales.orders.list@1",
       ]);
-      const liveSql = officialPlugin(pluginId, card.publisher)
+      const liveSql = official
         ? "select (count(*) > 0) as result from weft.plugin_integrity_live($1, $2)"
-        : "select (count(*) > 0) as result from weft.plugin_private_live($1, $2)";
+        : submission
+          ? `select exists (
+               select from weft.plugin_private_live($1, $2) p,
+                 lateral jsonb_array_elements(p.manifest->'actions') a
+               where p.package_digest = $3 and p.code_digest = $4
+                 and (a->>'id') || '@' || (a->>'version') = $5
+                 and not (a ? 'record')
+             ) as result`
+          : "select (count(*) > 0) as result from weft.plugin_private_live($1, $2)";
       const current = async (signal: AbortSignal) => {
         const live = await eventQuery<boolean>(
           company,
           liveSql,
-          [pluginId, card.publisher],
+          submission
+            ? [pluginId, card.publisher, submission.packageDigest, card.digest, operation]
+            : [pluginId, card.publisher],
           signal,
         );
         return live === true;
@@ -578,21 +639,23 @@ async function startPluginRunner(
         token,
         current,
         async start(emit, signal) {
-          const live = await eventQuery<boolean>(
-            company,
-            liveSql,
-            [pluginId, card.publisher],
-            signal,
-          );
-          if (live !== true) throw new RunnerError("context_denied");
-          emit({ operation });
+          if (!(await current(signal))) throw new RunnerError("context_denied");
+          emit(submission ? { operation, values: submission.values } : { operation });
         },
         async call(raw, signal) {
           const call = request(raw, token);
           if (!(await current(signal))) throw new RunnerError("context_denied");
+          if (submission) {
+            // No host calls are granted by the form submission itself.
+            denial = "denied";
+            return denied(call);
+          }
           const ref = call.method === "actions.call" ? call.params.ref : undefined;
           const knownRef =
-            typeof ref === "string" && Buffer.byteLength(ref) <= 120 && known.has(ref);
+            officialPlugin(pluginId, card.publisher) !== undefined &&
+            typeof ref === "string" &&
+            Buffer.byteLength(ref) <= 120 &&
+            known.has(ref);
           if (
             knownRef &&
             (ref === "sales.quotes.list@1" || ref === "sales.orders.list@1") &&

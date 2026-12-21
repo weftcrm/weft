@@ -1251,7 +1251,7 @@ const CONTACT_CREATED: ActionDef<ContactCreation> = {
       email,
       phone,
     ]);
-    return {};
+    return { output: call.callId };
   },
 };
 

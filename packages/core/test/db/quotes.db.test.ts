@@ -450,6 +450,7 @@ it("refuses a line kind whose capability the provider does not declare", async (
     data: { adds: { lineKinds: unknown[] }; grants: { fields?: string[] }[] };
   };
   raw.id = "com.example.badkind";
+  Object.assign(raw, { engines: { weft: "^0.1.0" } });
   raw.providesCapabilities = {};
   const quoted = raw.data.grants[2];
   if (quoted === undefined) throw new Error("the fixture grant is missing");

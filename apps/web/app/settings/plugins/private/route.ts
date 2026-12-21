@@ -77,7 +77,8 @@ export async function POST(request: NextRequest): Promise<Response> {
       return json({ ok: false, answer: "unavailable" }, 503);
     }
     // Require plugin-management permission before buffering any upload bytes.
-    if ((await listPlugins(business, companyId, person)) === null) {
+    const installed = await listPlugins(business, companyId, person, { comparePermissions: true });
+    if (installed === null) {
       return new Response(null, { status: 403, headers: PRIVATE });
     }
 
@@ -114,7 +115,11 @@ export async function POST(request: NextRequest): Promise<Response> {
 
     if (operation === "inspect") {
       const trust = await configuredPrivateTrustConfig();
-      const result = inspectPrivatePluginPackage(text, companyId, trust, locale);
+      const result = inspectPrivatePluginPackage(text, companyId, trust, locale, {
+        previous: (id) =>
+          installed.find((p) => p.plugin_id === id && p.state !== "uninstalled_retained")
+            ?.privatePackage?.comparisonManifest,
+      });
       if (!result.ok) {
         if (result.answer === "manifest") {
           const first = result.refusal.issues[0];
@@ -126,7 +131,13 @@ export async function POST(request: NextRequest): Promise<Response> {
         }
         return json({ ok: false, answer: result.answer });
       }
-      return json({ ok: true, preview: result.preview });
+      const current = installed.find(
+        (p) =>
+          p.plugin_id === result.preview.pluginId &&
+          p.privatePackage &&
+          p.state !== "uninstalled_retained",
+      );
+      return json({ ok: true, preview: { ...result.preview, currentVersion: current?.version } });
     }
 
     if (operation === "install") {

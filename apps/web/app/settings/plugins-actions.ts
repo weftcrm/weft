@@ -6,6 +6,7 @@ import {
   changePlugin,
   installOfficialPlugin,
   installPlugin,
+  restorePlugin,
   VENDITE_ID,
   venditeUserDisable,
 } from "@weft/core";
@@ -48,6 +49,16 @@ export async function submitPluginAction(form: FormData): Promise<void> {
         } else {
           answer = (await changePlugin(business, companyId, person, action, id)).answer;
         }
+      } else if (action === "restoreVersion") {
+        answer = (
+          await restorePlugin(
+            business,
+            companyId,
+            person,
+            String(form.get("plugin")),
+            String(form.get("digest")),
+          )
+        ).answer;
       } else if (action === "bind") {
         answer = await bindSalesProvider(
           business,

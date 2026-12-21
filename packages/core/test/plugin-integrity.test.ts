@@ -56,7 +56,7 @@ afterEach(async () => {
 it("rebuilds the official manifest exactly and hashes all listed bytes in path order", async () => {
   expect(await generateRelease(root)).toBe(await readFile(compiled, "utf8"));
   expect(saluti.files).toEqual({
-    "manifest.json": "2f12cc7934c79e425ad452aae8cfee86253da7b2ed44a31f1c98439ec36db91b",
+    "manifest.json": "7685eeeda9521ee8f8c27b42616d9245b26e8c7ca060abaad0db4e53b7d73917",
   });
   const extra = "hello\n";
   await mkdir(join(release, "content"));
@@ -173,7 +173,7 @@ it("verifies offline and hands the runner only the copied bundle", async () => {
   try {
     await writeFile(source, code);
     expect(await copyOfficialPlugin(plugin, store)).toMatchObject({
-      manifest: { id: "com.example.saluti", version: "1.2.0", publisher: "example" },
+      manifest: { id: "com.example.saluti", version: "1.3.0", publisher: "example" },
       digest,
     });
     expect((await readdir(store)).sort()).toEqual([launch.split("/").at(-1), `${digest}.mjs`]);

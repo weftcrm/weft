@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { checkManifestJson } from "@weft/plugin-manifest";
+import saluti from "@weft/plugin-saluti/manifest.json" with { type: "json" };
+import { expect, it } from "vitest";
+import { additiveUpgrade, supportsEngine, validSteps } from "../src/plugin-integrity/upgrade.ts";
+
+it("matches partial, caret and bounded plugin engine versions", () => {
+  for (const range of ["0", "0.1", "0.1.0", "^0.1", "^0.1.0", ">=0.1.0 <1.0.0", ">0.0.1 <=0.1.0"])
+    expect(supportsEngine(range), range).toBe(true);
+  for (const range of ["1", "0.2", "^0.0.1", "^0.0", "^1", ">0.1.0 <1.0.0", ">=0.0.1 <0.1.0"])
+    expect(supportsEngine(range), range).toBe(false);
+});
+it("only accepts additions declared by the card and preserves stable bindings", () => {
+  const checked = checkManifestJson(
+    JSON.stringify({ ...saluti, migrations: { kind: "declarative", steps: "./steps.json" } }),
+  );
+  if (!checked.ok) throw Error("invalid card");
+  const card = checked.manifest;
+  expect(
+    validSteps(
+      card,
+      Buffer.from('[{"op":"addField","resource":"saluti.greeting","field":"label"}]'),
+    ),
+  ).toBe(true);
+  for (const text of [
+    "[]",
+    "bad",
+    '[{"op":"drop","resource":"saluti.greeting"}]',
+    '[{"op":"addField","resource":"saluti.greeting","field":"other"}]',
+  ])
+    expect(validSteps(card, Buffer.from(text))).toBe(false);
+  expect(additiveUpgrade(card, { ...card, data: { ...card.data, grants: [] } })).toBe(false);
+  expect(additiveUpgrade(card, { ...card, actions: [] })).toBe(false);
+  expect(
+    additiveUpgrade(card, {
+      ...card,
+      data: {
+        ...card.data,
+        adds: { ...card.data.adds, recordTypes: [...card.data.adds.recordTypes, "example.notes"] },
+      },
+    }),
+  ).toBe(true);
+});

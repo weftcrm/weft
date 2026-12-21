@@ -6,6 +6,7 @@ import { isAbsolute } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
   type CheckResult,
+  checkManifest,
   checkManifestJson,
   isPluginId,
   MAX_MANIFEST_BYTES,
@@ -18,6 +19,8 @@ import { keyFingerprint, publicDer, type ReportKeys } from "../plugin-runner/rep
 import { taxPackDeclaresCode } from "../tax-content.ts";
 import { officialPlugin } from "./index.ts";
 import { MAX_FILES, MAX_PACKAGE_BYTES, MAX_PATH_BYTES, validSegment } from "./package.ts";
+
+import { validSteps } from "./upgrade.ts";
 
 export const MAX_PRIVATE_PACKAGE_BYTES = 2 * 1024 * 1024;
 export const MAX_TRUST_CONFIG_BYTES = 64 * 1024;
@@ -32,7 +35,7 @@ const ENTRY = "plugin.mjs";
 export type PrivateReviewMode = "automatic" | "manual";
 
 export interface PrivateTrustConfig {
-  readonly reviewers: ReportKeys;
+  readonly reviewers: ReportKeys & { readonly revoked?: readonly KeyObject[] };
   readonly publishers: Readonly<Record<string, readonly KeyObject[]>>;
 }
 
@@ -82,6 +85,7 @@ export type PrivateVerificationCode =
   | "private_company_mismatch"
   | "private_identity_mismatch"
   | "consent_required"
+  | "migration_invalid"
   | "content_refused";
 
 export interface VerifiedPrivatePackage {
@@ -122,6 +126,7 @@ export interface PrivatePackagePreview {
   readonly expiresAt: string;
   readonly consentDigest: string;
   readonly permissions: string;
+  readonly changedPermissions?: string;
 }
 
 export type PrivateInspectionResult =
@@ -241,7 +246,10 @@ export function parsePrivateTrustConfig(text: string): PrivateTrustConfig {
     throw new Error("Invalid private trust config");
   }
   const { reviewers, publishers } = parsed;
-  if (!isPlainObject(reviewers) || !exactKeys(reviewers, ["active", "retired"])) {
+  if (
+    !isPlainObject(reviewers) ||
+    !exactKeys(reviewers, ["active", "retired", ...("revoked" in reviewers ? ["revoked"] : [])])
+  ) {
     throw new Error("Invalid reviewer keys");
   }
   if (!Array.isArray(reviewers.retired) || reviewers.retired.length > 12) {
@@ -249,7 +257,11 @@ export function parsePrivateTrustConfig(text: string): PrivateTrustConfig {
   }
   const active = parseEd25519PublicKey(reviewers.active);
   const retired = reviewers.retired.map(parseEd25519PublicKey);
-  const reviewerKeys = [active, ...retired];
+  const withdrawn = "revoked" in reviewers ? reviewers.revoked : [];
+  if (!Array.isArray(withdrawn) || withdrawn.length > 128)
+    throw new Error("Invalid revoked reviewer keys");
+  const revoked = withdrawn.map(parseEd25519PublicKey);
+  const reviewerKeys = [active, ...retired, ...revoked];
   if (new Set(reviewerKeys.map(keyFingerprint)).size !== reviewerKeys.length) {
     throw new Error("Duplicate reviewer key");
   }
@@ -273,7 +285,11 @@ export function parsePrivateTrustConfig(text: string): PrivateTrustConfig {
     publisherMap[name] = Object.freeze(keys);
   }
   return Object.freeze({
-    reviewers: Object.freeze({ active, retired: Object.freeze(retired) }),
+    reviewers: Object.freeze({
+      active,
+      retired: Object.freeze(retired),
+      revoked: Object.freeze(revoked),
+    }),
     publishers: Object.freeze(publisherMap),
   });
 }
@@ -313,6 +329,7 @@ export async function configuredPrivateTrustConfig(): Promise<PrivateTrustConfig
 /** Serialize a trust config to JSON for configuration and tests. */
 export function encodePrivateTrustConfig(input: {
   readonly reviewerActive: KeyObject;
+  readonly reviewerRevoked?: readonly KeyObject[];
   readonly reviewerRetired?: readonly KeyObject[];
   readonly publishers: Readonly<Record<string, readonly KeyObject[]>>;
 }): string {
@@ -324,6 +341,9 @@ export function encodePrivateTrustConfig(input: {
     {
       reviewers: {
         active: publicDer(input.reviewerActive).toString("base64"),
+        ...(input.reviewerRevoked
+          ? { revoked: input.reviewerRevoked.map((key) => publicDer(key).toString("base64")) }
+          : {}),
         retired: (input.reviewerRetired ?? []).map((key) => publicDer(key).toString("base64")),
       },
       publishers,
@@ -549,6 +569,8 @@ export function verifyStoredPrivateApproval(
   const typedApproval = approval as unknown as PrivatePackageApproval;
 
   // Verify reviewer key and signature first so unsigned claims are always rejected.
+  if (trust.reviewers.revoked?.some((key) => keyFingerprint(key) === reviewerKey))
+    return { ok: false, answer: "private_approval_invalid" };
   const isActiveReviewer = keyFingerprint(trust.reviewers.active) === reviewerKey;
   const reviewer = isActiveReviewer
     ? trust.reviewers.active
@@ -727,6 +749,13 @@ export function verifyPrivatePluginPackage(
   if (!checked.ok) return { ok: false, answer: "manifest", refusal: checked };
   const manifest = checked.manifest;
 
+  const path = manifest.migrations?.steps.replace(/^\.\//, "");
+  const steps =
+    path && Object.hasOwn(parsed.files, path)
+      ? Buffer.from(parsed.files[path] as string, "base64")
+      : undefined;
+  if (!validSteps(manifest, steps)) return { ok: false, answer: "migration_invalid" };
+
   // Private packages cannot impersonate compiled official plugins or ship tax-pack code.
   if (officialPlugin(manifest.id) !== undefined) {
     return { ok: false, answer: "private_identity_mismatch" };
@@ -841,10 +870,15 @@ export function inspectPrivatePluginPackage(
   companyId: string,
   trust: PrivateTrustConfig | null,
   locale: SummaryLang,
-  options: { readonly now?: Date | undefined } = {},
+  options: {
+    readonly now?: Date | undefined;
+    readonly previous?: (id: string) => PluginManifest | undefined;
+  } = {},
 ): PrivateInspectionResult {
   const verified = verifyPrivatePluginPackage(rawJson, companyId, trust, options);
   if (!verified.ok) return verified;
+  const previous = options.previous?.(verified.manifest.id);
+  const checked = previous && checkManifest(previous);
   return {
     ok: true,
     preview: {
@@ -860,6 +894,9 @@ export function inspectPrivatePluginPackage(
       expiresAt: verified.approval.approval.expiresAt,
       consentDigest: verified.consentDigest,
       permissions: summarize(verified.manifest, locale),
+      ...(checked?.ok
+        ? { changedPermissions: summarize(verified.manifest, locale, checked.manifest) }
+        : {}),
     },
   };
 }
