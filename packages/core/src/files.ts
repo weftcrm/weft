@@ -22,6 +22,7 @@ import { Readable } from "node:stream";
 import type pg from "pg";
 import type { PersonActor } from "./actions.ts";
 import { ActionDeniedError, ActionFailedError } from "./audit.ts";
+import { asViewer } from "./contacts.ts";
 import { withCompany } from "./context.ts";
 import { performAction } from "./core-actions.ts";
 import { proveCredential } from "./credentials.ts";
@@ -34,6 +35,7 @@ import {
   type FileMediaType,
   type FileProblem,
   mediaTypeOf,
+  originalMediaType,
 } from "./file-limits.ts";
 import {
   FILE_ADDED,
@@ -1234,3 +1236,66 @@ export async function sweepStoredFiles(
 }
 
 export type { FileProblem };
+
+export async function issueAssetLink(
+  pool: pg.Pool,
+  company: string,
+  person: PersonActor,
+  asset: string,
+  seconds = FILE_LIMITS.capabilityDays * 86400,
+) {
+  const { token, hash } = newCapabilityToken();
+  return asViewer(pool, company, person, async (client) => {
+    const result = await client.query<{ allowed: boolean }>(
+      "select weft.asset_link($1,$2,$3) as allowed",
+      [requireUuid(asset), hash, seconds],
+    );
+    return result.rows[0]?.allowed ? `/files/c?contact=private&file=${asset}#${token}` : undefined;
+  });
+}
+
+export async function revokeAsset(
+  pool: pg.Pool,
+  company: string,
+  person: PersonActor,
+  asset: string,
+) {
+  return asViewer(pool, company, person, async (client) => {
+    const result = await client.query<{ revoked: boolean }>(
+      "select weft.asset_revoke($1) as revoked",
+      [requireUuid(asset)],
+    );
+    return result.rows[0]?.revoked === true;
+  });
+}
+
+export async function openAssetDownload(
+  pool: pg.Pool,
+  company: string,
+  person: PersonActor,
+  asset: string,
+  token: string,
+) {
+  if (!requireUuid(asset) || !TOKEN.test(token)) return undefined;
+  return asViewer(pool, company, person, async (client) => {
+    const result = await client.query<{
+      original: Buffer;
+      fingerprint: Buffer;
+      display_name: string;
+      media_type: string;
+    }>("select * from weft.asset_download($1,$2)", [asset, capabilityTokenHash(token)]);
+    const row = result.rows[0];
+    if (
+      !row ||
+      !createHash("sha256").update(row.original).digest().equals(row.fingerprint) ||
+      originalMediaType(row.original) !== row.media_type
+    )
+      return undefined;
+    return {
+      body: new Uint8Array(row.original),
+      byteSize: row.original.length,
+      displayName: row.display_name,
+      mediaType: row.media_type,
+    };
+  });
+}
