@@ -123,6 +123,59 @@ describe("checkManifest", () => {
     expect(nested.issues).toEqual(result.issues);
   });
 
+  it("keeps consent revocable even when the proof is immutable", () => {
+    const proof = "shared.proof",
+      state = "shared.state";
+    const check = (immutable: boolean) =>
+      checkManifest(
+        card({
+          data: {
+            adds: { companyRecordTypes: [proof, state] },
+            search: [],
+            export: false,
+            grants: [],
+            companySchemas: {
+              [proof]: { immutable: true },
+              [state]: {
+                immutable,
+                publicFields: { use: "text", ref: "text", withdrawn: "boolean" },
+              },
+            },
+            consentEvidence: {
+              proof,
+              state,
+              purposes: ["archive"],
+              fields: { purpose: "use", proofRef: "ref", revoked: "withdrawn" },
+            },
+          },
+        }),
+      );
+    expect(check(false).ok).toBe(true);
+    expect(check(true)).toMatchObject({
+      ok: false,
+      issues: [{ code: "reference", path: "manifest.data.consentEvidence" }],
+    });
+  });
+
+  it("restricts link grants to the subject of a company record", () => {
+    const check = (resource: string, fields: string[], immutable: unknown = true) =>
+      checkManifest(
+        card({
+          data: {
+            adds: { companyRecordTypes: ["shared.proof"] },
+            companySchemas: { "shared.proof": { immutable } },
+            grants: [{ resource, op: "link", fields }],
+            export: false,
+            search: [],
+          },
+        }),
+      );
+    expect(check("shared.proof", ["subject"]).ok).toBe(true);
+    expect(check("shared.proof", ["subject"], "true").ok).toBe(false);
+    expect(check("shared.proof", ["value"]).ok).toBe(false);
+    expect(check("core.contact", ["subject"]).ok).toBe(false);
+  });
+
   it("keeps one grant per operation", () => {
     const twice = checkManifest(
       card({

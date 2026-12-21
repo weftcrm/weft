@@ -608,9 +608,13 @@ describe("paged reads, versioned writes, and call budget", () => {
         grants: [
           ...shelfManifest.data.grants,
           { resource: proof, op: "read", fields: ["version"] },
+          { resource: proof, op: "update", fields: ["value"] },
+          { resource: proof, op: "link", fields: ["subject"] },
+          { resource: state, op: "link", fields: ["subject"] },
         ],
         adds: { companyRecordTypes: [state, proof] },
         companySchemas: {
+          [proof]: { immutable: true },
           [state]: {
             visibility: "all",
             publicFields: { use: "text", ref: "text", withdrawn: "boolean", when: "timestamp" },
@@ -633,6 +637,11 @@ describe("paged reads, versioned writes, and call budget", () => {
       ).toThrow();
     }
     await createTestHarness({ manifest, handle: (req) => req.params }).run(async (client) => {
+      await expect(
+        client.writeRecord(proof, "update", { value: "replacement" }, "paper", {
+          expectedVersion: 1,
+        }),
+      ).rejects.toThrow();
       for (const op of ["link", "unlink", "bindAsset"] as const) {
         const payload =
           op === "bindAsset"

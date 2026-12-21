@@ -40,7 +40,7 @@ export interface FieldGrant {
 
 export interface FileGrant {
   readonly resource: "core.file";
-  readonly op: ManifestOp;
+  readonly op: Exclude<ManifestOp, "link">;
   readonly scope: "own_plugin";
 }
 
@@ -105,6 +105,7 @@ export interface PluginManifest {
       Record<
         string,
         {
+          readonly immutable?: boolean;
           readonly visibility?: "any" | "all";
           readonly publicFields?: Readonly<Record<string, "text" | "boolean" | "timestamp">>;
         }
@@ -294,6 +295,7 @@ function checkLinks(manifest: PluginManifest): ManifestIssue | undefined {
     if (
       !adds.companyRecordTypes?.includes(evidence.proof) ||
       evidence.state === evidence.proof ||
+      companySchemas?.[evidence.state]?.immutable === true ||
       purpose === proofRef ||
       fields?.[purpose] !== "text" ||
       fields[proofRef] !== "text" ||
@@ -304,6 +306,13 @@ function checkLinks(manifest: PluginManifest): ManifestIssue | undefined {
   }
   const readable = new Set(manifest.data.adds.recordTypes);
   for (const [index, grant] of manifest.data.grants.entries()) {
+    if (
+      grant.op === "link" &&
+      (!adds.companyRecordTypes?.includes(grant.resource) ||
+        grant.fields.length !== 1 ||
+        grant.fields[0] !== "subject")
+    )
+      return { code: "reference", path: `manifest.data.grants[${index}]` };
     if (grant.op === "read") readable.add(grant.resource);
     if ("fields" in grant) {
       const problem = checkFields(grant.fields, `manifest.data.grants[${index}].fields`);

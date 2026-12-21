@@ -25,6 +25,7 @@ import {
   ImportVersionError,
   importContact,
   importContactBatch,
+  importStatusChange,
   issueInstallCode,
   JOBS_ROLE,
   listImportReceipts,
@@ -32,6 +33,8 @@ import {
   performAction,
   RUNTIME_ROLE,
   readContact,
+  readContactStatus,
+  readContactStatuses,
   readImportReceipt,
   readImportResumePoint,
   readImportSession,
@@ -737,7 +740,12 @@ describe("controlled historical import on PostgreSQL (S60)", () => {
     let importedContactId = "";
     try {
       // Importer is Marco (owner), original historical author is Giulia (different person).
-      const applied = await importContact(business, COMPANY, owner, session, {
+      const statuses = await readContactStatuses(business, COMPANY, owner);
+      const customer = statuses.find((s) => s.type === "customer");
+      const lost = statuses.find((s) => s.type === "lost");
+      if (!customer || !lost) throw new Error("Missing statuses");
+      const row = {
+        statusId: customer.id,
         sourceTable: "contacts",
         sourceKey: "silent-1",
         kind: "person",
@@ -747,9 +755,34 @@ describe("controlled historical import on PostgreSQL (S60)", () => {
         createdById: giulia.id,
         createdAt: historicalDate,
         email: "sara.conti@example.test",
-      });
+      } as const;
+      // Allow a second team only in this disposable database.
+      await admin.query("drop index weft.companies_one_company");
+      await admin.query("insert into weft.companies(id,name) values ($1,'Other')", [OTHER_COMPANY]);
+      const other = await admin.query(
+        "select id from weft.contact_statuses where company_id=$1 limit 1",
+        [OTHER_COMPANY],
+      );
+      for (const statusId of [other.rows[0].id, randomUUID()]) {
+        await expect(
+          importContact(business, COMPANY, owner, session, { ...row, statusId }),
+        ).rejects.toThrow("unknown contact status");
+      }
+      const applied = await importContact(business, COMPANY, owner, session, row);
       expect(applied.outcome).toBe("applied");
       importedContactId = applied.targetId;
+      const readStatus = () => readContactStatus(business, COMPANY, owner, importedContactId);
+      expect(await readStatus()).toMatchObject({ statusId: customer.id, history: [] });
+      const changed = { ...row, statusId: lost.id };
+      const updated = await importContact(business, COMPANY, owner, session, changed);
+      expect(updated.outcome).toBe("updated");
+      const facts = await countTable("weft.audit_facts");
+      expect(await importContact(business, COMPANY, owner, session, changed)).toEqual({
+        ...updated,
+        outcome: "skipped",
+      });
+      expect(await countTable("weft.audit_facts")).toBe(facts);
+      expect(await readStatus()).toMatchObject({ statusId: lost.id, history: [] });
 
       const receipt = await readImportReceipt(
         business,
@@ -774,6 +807,32 @@ describe("controlled historical import on PostgreSQL (S60)", () => {
     } finally {
       await closeImportSession(business, COMPANY, owner, session, "completed");
     }
+
+    const timeline = await openImportSession(business, COMPANY, owner, {
+      source: "legacy_silent",
+      adapterKind: "timeline",
+      batchKey: "history",
+    });
+    const current = await readContactStatus(business, COMPANY, owner, importedContactId);
+    const previous = (await readContactStatuses(business, COMPANY, owner)).find(
+      (s) => s.type === "open",
+    );
+    if (!current || !previous) throw new Error("Missing status");
+    await importStatusChange(business, COMPANY, owner, timeline, {
+      kind: "status_change",
+      sourceTable: "changes",
+      sourceKey: "previous",
+      contactId: importedContactId,
+      authorId: giulia.id,
+      createdAt: historicalDate,
+      fromStatus: current.statusId,
+      toStatus: previous.id,
+    });
+    await closeImportSession(business, COMPANY, owner, timeline, "completed");
+    expect(await readContactStatus(business, COMPANY, owner, importedContactId)).toMatchObject({
+      statusId: current.statusId,
+      history: [{ imported: true, toStatusId: previous.id }],
+    });
 
     const after = {
       outbox: await countTable("weft.outbox"),

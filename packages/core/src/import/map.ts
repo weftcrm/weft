@@ -129,6 +129,7 @@ export interface ImportContactRecord {
   readonly createdById: string;
   readonly createdAt?: string | null;
   readonly email?: string | null;
+  readonly statusId?: string;
   readonly phone?: string | null;
 }
 
@@ -150,6 +151,7 @@ export interface ImportContactActionInput {
   readonly createdById: string;
   readonly createdAt: string | null;
   readonly email: string | null;
+  readonly statusId: string | null;
   readonly phone: string | null;
 }
 
@@ -293,6 +295,8 @@ function mapImportError(error: unknown): never {
     if (pgError.message?.includes("import_version_downgrade")) {
       throw new ImportVersionError("downgrade", "transform version cannot decrease");
     }
+    if (pgError.message === "import_invalid_status")
+      throw new ImportInputError("statusId", "unknown contact status");
     throw new ImportInputError("record", pgError.message ?? "invalid import data");
   }
   throw error;
@@ -479,7 +483,10 @@ export async function importContact(
     throw new ImportInputError("phone", "invalid phone number");
   }
 
+  const statusId =
+    record.statusId === undefined ? null : validateImportUuid(record.statusId, "statusId");
   const fingerprint = fingerprintImportRecord({
+    ...(statusId === null ? {} : { statusId }),
     kind: record.kind,
     name,
     source,
@@ -634,6 +641,7 @@ export async function importContact(
           createdAt,
           email,
           phone,
+          statusId,
         } satisfies ImportContactActionInput,
       });
       return {

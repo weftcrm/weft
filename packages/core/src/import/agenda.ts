@@ -5,7 +5,12 @@ import type { ActivityKind } from "../activities.ts";
 import { type RecordPolicy, recordPolicy } from "../authorize.ts";
 import { asViewer } from "../contacts.ts";
 import { validateSourceKey, validateSourceTable } from "./map.ts";
-import { hashImportToken, type ImportSessionCredentials, validateImportUuid } from "./session.ts";
+import {
+  hashImportToken,
+  ImportInputError,
+  type ImportSessionCredentials,
+  validateImportUuid,
+} from "./session.ts";
 export interface TimelineSource {
   sourceTable: string;
   sourceKey: string;
@@ -19,13 +24,36 @@ export type AgendaImport = TimelineSource & {
   title: string;
   assignee: string;
   completed: boolean;
-  startsAt: string;
-  timeZone: string;
+  deadlineDate?: string;
   outcome?: string;
   policy: RecordPolicy;
-};
+} & (
+    | { startsAt: string; timeZone: string; startsOn?: never; endsOn?: never }
+    | { startsOn: string; endsOn?: string; startsAt?: never; timeZone?: never }
+  );
 type Result =
   { outcome: "applied" | "skipped"; targetId: string; receiptId: string } | { outcome: "conflict" };
+
+export function validateAgendaDates(
+  input: Pick<AgendaImport, "startsOn" | "endsOn" | "deadlineDate">,
+): void {
+  for (const field of ["startsOn", "endsOn", "deadlineDate"] as const) {
+    const date = input[field];
+    if (date === undefined) continue;
+    if (
+      typeof date !== "string" ||
+      !/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(date) ||
+      !Number.isFinite(Date.parse(date)) ||
+      new Date(date).toISOString().slice(0, 10) !== date ||
+      date.startsWith("0000")
+    ) {
+      throw new ImportInputError(field, "expected a calendar date");
+    }
+  }
+  if (input.endsOn !== undefined && (!input.startsOn || input.endsOn < input.startsOn)) {
+    throw new ImportInputError("endsOn", "expected a date on or after startsOn");
+  }
+}
 
 /** An insert-only historical adapter. Changed input never overwrites a reviewed record. */
 export async function importAgenda(
@@ -35,6 +63,7 @@ export async function importAgenda(
   session: ImportSessionCredentials,
   input: AgendaImport,
 ): Promise<Result> {
+  validateAgendaDates(input);
   return applyTimeline(pool, company, person, session, {
     ...input,
     policy: recordPolicy(input.policy, input.contactId),

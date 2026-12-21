@@ -223,7 +223,11 @@ async function startPluginRunner(
           publisher: string;
           version: string;
           manifest?: {
-            data?: { adds?: { companyRecordTypes?: readonly string[] } };
+            data?: {
+              adds?: { companyRecordTypes?: readonly string[] };
+              companySchemas?: Record<string, { immutable?: boolean }>;
+              grants?: readonly { resource: string; op: string; fields?: readonly string[] }[];
+            };
             actions?: readonly { calls?: readonly string[] }[];
           };
         }>(`select * from weft.${fn}($1, $2, $3, $4, $5, $6)`, [
@@ -448,6 +452,20 @@ async function startPluginRunner(
               ((op === "create" && !call.params.policy) || idempotencyKey !== undefined)
             )
               return denied(call, "invalid");
+            const data = liveManifest?.data;
+            if (
+              (op === "link" || op === "unlink") &&
+              !data?.grants?.some(
+                (g) => g.resource === resource && g.op === "link" && g.fields?.includes("subject"),
+              )
+            )
+              return denied(call);
+            if (
+              op === "update" &&
+              data?.companySchemas?.[resource]?.immutable &&
+              Object.hasOwn(fields, "value")
+            )
+              return denied(call);
             const rawFields = fields as Record<string, unknown>;
             let recordKey: unknown;
             let writeFields: Record<string, unknown>;

@@ -1831,7 +1831,7 @@ const CONTACT_IMPORTED: ActionDef<
   },
   statements: {
     apply:
-      "select weft.import_apply_contact($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) as result",
+      "select weft.import_apply_contact($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) as result",
   },
   async run(data, call) {
     const i = call.input;
@@ -1861,6 +1861,7 @@ const CONTACT_IMPORTED: ActionDef<
       i.createdAt,
       i.email,
       i.phone,
+      i.statusId,
     ]);
     const out = res.rows[0]?.result;
     if (!out) throw new Error("contact import returned no receipt");

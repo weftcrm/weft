@@ -69,7 +69,7 @@ export const IMPORT_GRANTS: readonly string[] = [
   "function weft.import_receipt_lookup(p_session uuid, p_token_hash bytea, p_source_table text, p_source_key text): EXECUTE",
   "function weft.import_resume_point(p_session uuid, p_token_hash bytea, p_source_table text): EXECUTE",
   "function weft.import_receipts_list(p_session uuid, p_token_hash bytea, p_source_table text, p_after uuid, p_limit integer): EXECUTE",
-  "function weft.import_apply_contact(p_call uuid, p_session uuid, p_token_hash bytea, p_source_table text, p_source_key text, p_transform_version integer, p_fingerprint bytea, p_batch_key text, p_target_id uuid, p_kind text, p_name text, p_source text, p_address text, p_site uuid, p_assignee uuid, p_created_by uuid, p_created_at timestamp with time zone, p_email text, p_phone text): EXECUTE",
+  "function weft.import_apply_contact(p_call uuid, p_session uuid, p_token_hash bytea, p_source_table text, p_source_key text, p_transform_version integer, p_fingerprint bytea, p_batch_key text, p_target_id uuid, p_kind text, p_name text, p_source text, p_address text, p_site uuid, p_assignee uuid, p_created_by uuid, p_created_at timestamp with time zone, p_email text, p_phone text, p_status_id uuid): EXECUTE",
   "function weft.import_record_contact_conflict(p_call uuid, p_session uuid, p_token_hash bytea, p_source_table text, p_source_key text, p_batch_key text): EXECUTE",
   "function weft.import_set_password_hash(p_call uuid, p_session uuid, p_token_hash bytea, p_source_table text, p_source_key text, p_transform_version integer, p_batch_key text, p_user_id uuid, p_password_hash text): EXECUTE",
 ];

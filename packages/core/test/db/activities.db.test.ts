@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { loadShippedMigrations, migrate } from "../../src/admin.ts";
+import { applyTimeline } from "../../src/import/agenda.ts";
 import {
   ACTIVE_CUSTOMERS,
   ActionDeniedError,
@@ -1125,6 +1126,7 @@ it("keeps historical deadlines and outcomes scoped without replaying notificatio
     assignee: giulia.id,
     completed: true,
     startsAt: "2019-10-27T01:30:00Z",
+    deadlineDate: "2019-10-31",
     timeZone: "Europe/Rome",
     outcome: "reached",
     policy: { subjects: [contactId] },
@@ -1144,10 +1146,62 @@ it("keeps historical deadlines and outcomes scoped without replaying notificatio
     imported: true,
     originalAuthorName: "Giulia",
     localTime: "2019-10-27T02:30",
+    deadlineDate: "2019-10-31",
     outcome: { code: "reached" },
   });
   expect((await activities(owner, contactId))?.rows).toEqual([]);
   expect(await activities(luca, contactId)).toBeNull();
+  const { startsAt: _instant, timeZone: _zone, ...shared } = row;
+  // Exercise the SQL boundary independently of the SDK calendar check.
+  for (const endsOn of ["2019-03-30", "2019-02-29", "private"]) {
+    await expect(
+      applyTimeline(business, company, owner, session, {
+        ...shared,
+        sourceKey: "invalid-range",
+        startsOn: "2019-03-31",
+        endsOn,
+      }),
+    ).rejects.toThrow(/^invalid timeline import$/);
+  }
+  expect(
+    (await admin.query("select from weft.import_records where source_key='invalid-range'"))
+      .rowCount,
+  ).toBe(0);
+  for (const [zone, utc, endsOn] of [
+    ["Europe/Rome", "2019-03-30T23:00:00Z", "2019-04-02"],
+    ["America/New_York", "2019-03-31T04:00:00Z", undefined],
+  ] as const) {
+    await admin.query("update weft.companies set time_zone=$1 where id=$2", [zone, company]);
+    try {
+      const day = {
+        ...shared,
+        sourceKey: endsOn ? "range" : "single",
+        startsOn: "2019-03-31",
+        ...(endsOn ? { endsOn } : {}),
+      };
+      const applyDay = (deadlineDate = day.deadlineDate) =>
+        importAgenda(business, company, owner, session, { ...day, deadlineDate });
+      const result = await applyDay();
+      if (result.outcome !== "applied") throw new Error("Expected insert");
+      expect(await applyDay()).toEqual({ ...result, outcome: "skipped" });
+      expect(await applyDay("2019-04-03")).toEqual({ outcome: "conflict" });
+      expect(
+        (await activities(giulia, contactId))?.rows.find((x) => x.id === result.targetId),
+      ).toMatchObject({
+        startsAt: utc,
+        timeZone: zone,
+        startsOn: day.startsOn,
+        endsOn: endsOn ?? day.startsOn,
+        deadlineDate: day.deadlineDate,
+      });
+      expect(
+        (await admin.query("select from weft.notifications where subject_id=$1", [result.targetId]))
+          .rowCount,
+      ).toBe(0);
+    } finally {
+      await admin.query("update weft.companies set time_zone='Europe/Rome' where id=$1", [company]);
+    }
+  }
   const option = (await readAgendaOptions(business, company, owner)).find(
     (x) => x.code === "reached",
   );

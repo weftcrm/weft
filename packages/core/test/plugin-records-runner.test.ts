@@ -13,7 +13,11 @@ const state = vi.hoisted(() => ({
   manifest: {
     actions: [{ id: "bottega.shelf.undo", version: 1, calls: ["core.plugin.record.reverted@1"] }],
   } as {
-    data?: { adds: { companyRecordTypes: string[] } };
+    data?: {
+      adds: { companyRecordTypes: string[] };
+      companySchemas?: Record<string, { immutable: boolean }>;
+      grants?: { resource: string; op: string; fields: string[] }[];
+    };
     actions?: { id: string; version: number; calls?: string[] }[];
   },
   calls: [] as { id: string; method: string; params: Record<string, unknown> }[],
@@ -345,9 +349,36 @@ it("dispatches paged list, read, versioned write, conflict, manifest-gated rever
     },
   }));
   expect(await runner.runPluginRecords(target, token)).toBe("complete");
+  expect(state.replies.slice(0, 2)).toMatchObject([
+    { ok: false, error: { code: "denied" } },
+    { ok: false, error: { code: "denied" } },
+  ]);
+  state.replies = [];
+  state.manifest.data = {
+    adds: { companyRecordTypes: [create.resource] },
+    companySchemas: { [create.resource]: { immutable: true } },
+    grants: [{ resource: create.resource, op: "link", fields: ["subject"] }],
+  };
+  expect(await runner.runPluginRecords(target, token)).toBe("complete");
   expect(state.replies).toMatchObject(
     state.calls.map(() => ({ ok: true, result: { status: "saved" } })),
   );
+  state.replies = [];
+  state.calls = [
+    {
+      id: "immutable",
+      method: "records.write",
+      params: {
+        resource: create.resource,
+        op: "update",
+        recordId: "r1",
+        expectedVersion: 1,
+        fields: { value: "changed" },
+      },
+    },
+  ];
+  expect(await runner.runPluginRecords(target, token)).toBe("complete");
+  expect(state.replies).toMatchObject([{ ok: false, error: { code: "denied" } }]);
   // Refuses revert when manifest does not declare core.plugin.record.reverted@1 in actions[].calls.
   state.replies = [];
   state.manifest = { actions: [] };

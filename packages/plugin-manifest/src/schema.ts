@@ -132,6 +132,7 @@ export const MANIFEST_SCHEMA = freezeTree({
             type: "object",
             additionalProperties: false,
             properties: {
+              immutable: { type: "boolean" },
               visibility: { enum: ["any", "all"] },
               publicFields: {
                 type: "object",
@@ -221,7 +222,7 @@ export const MANIFEST_SCHEMA = freezeTree({
               required: ["resource", "op", "scope"],
               properties: {
                 resource: { const: "core.file" },
-                op: operation,
+                op: { enum: MANIFEST_OPS.filter((op) => op !== "link") },
                 scope: { const: "own_plugin" },
               },
             },
