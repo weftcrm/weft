@@ -133,7 +133,25 @@ accepts a manifest up to 64 KiB in UTF-8. Version and publisher are part of
 the audit for every transition. Publish a stable reverse-DNS plugin ID and
 keep the same publisher identifier across releases. The publisher field is
 the manifest identifier supplied by the administrator on third-party cards.
-Third-party publisher authentication belongs to general signing.
+A standalone third-party manifest does not authenticate its publisher. Signed private packages authenticate registered publishers for a specific installation. General public third-party signing is separate.
+
+### Signed private plugin packages
+
+Ship one UTF-8 JSON object with `schema: 1` and `kind: "weft.private_plugin_package"`. Include these fields:
+
+- `manifest` is the format 2 manifest as text. It must match the decoded `manifest.json` in the package.
+- `inventory` lists the relative paths in sorted order. Use forward slashes and ASCII letters, digits, dots, underscores or hyphens. Avoid case collisions. The `files` and `digests` maps must have exactly the same paths.
+- `files` holds canonical Base64 content. Each `digests` value is the lowercase hexadecimal SHA-256 of the decoded bytes. `packageDigest` is the SHA-256 of the compact JSON digest map with keys sorted by path.
+- `publisherSignature` contains the registered key fingerprint (`key`) and Base64 Ed25519 `signature`. The publisher signs the schema, kind, plugin ID, publisher, version, package digest and code digest. The code digest is the digest of `plugin.mjs`, or `null` without code.
+- `approval` contains the reviewer's `reviewerKey`, `signature` and signed `approval` object. The review binds the target company ID, plugin identity, publisher key, version and digests to a review mode (`automatic` or `manual`) and UTC issue and expiry times.
+
+The JSON package is limited to 2 MiB, including Base64 overhead. The inventory allows up to 256 files with paths up to 240 bytes. Decoded limits are 64 KiB for the manifest, 1 MiB per other file and 16 MiB in total. The smaller JSON limit still applies.
+
+Weft verifies both signatures offline using [the server trust file](/docs/self-hosting/install#signed-private-plugin-packages). Installation requires the active reviewer key and an approval valid for at most seven days. Expiry alone does not disable an installed package. There is no public transparency log or developer-mode bypass.
+
+In **Settings → Plugins**, inspect the package and confirm its permissions. The same-origin multipart endpoint `POST /settings/plugins/private` checks plugin-management permission before reading the upload. It limits the full request to 2 MiB plus 64 KiB, including multipart framing. Installation requires the matching consent digest.
+
+A nonempty `plugin.mjs` requires `WEFT_PLUGIN_ARTEFACT_STORE`, an external content-addressed directory outside the checkout. Without a ready isolation barrier, code packages install disabled. The target runner can verify and execute private bundles in tests. Production dispatch of installed private code plugins is planned for S65.
 
 ### Official release integrity
 

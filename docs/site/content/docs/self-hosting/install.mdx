@@ -83,6 +83,26 @@ Without `WEFT_AUTH_SECRET` and `WEFT_BASE_URL`, nobody can sign in.
 
 - `WEFT_FILE_ROOT`: the object directory. It must be an absolute path and must not contain a `..` segment. Any other value is refused, and the message names no path. When the setting is missing or empty, Weft uses `/var/lib/weft/files` when that path is a directory, and otherwise a directory named `weft-files` under the system temporary directory. Give the app, `work` and `retain` the same directory. The app reads this setting through the same rule as those two commands.
 
+### Signed private plugin packages
+
+Set `WEFT_PRIVATE_PLUGIN_KEYS` to the absolute path of a regular UTF-8 JSON file, at most 64 KiB. The file itself cannot be a symbolic link. It supplies the public keys Weft trusts for offline verification. Replace the placeholders below with canonical Base64 encodings of Ed25519 public keys in DER SubjectPublicKeyInfo format.
+
+```json
+{
+  "reviewers": {
+    "active": "REVIEWER_PUBLIC_KEY",
+    "retired": []
+  },
+  "publishers": {
+    "publisher-id": ["PUBLISHER_PUBLIC_KEY"]
+  }
+}
+```
+
+Keep these exact fields. The active reviewer key verifies new installations. Up to 12 retired keys can verify existing installations. All reviewer keys must be distinct. Register up to 256 publisher IDs matching `^[a-z][a-z0-9-]{0,62}$`, each with one to eight distinct public keys. Removing a publisher key also affects installed packages signed with it.
+
+For signed private packages containing `plugin.mjs`, set `WEFT_PLUGIN_ARTEFACT_STORE` to an existing, writable directory outside the checkout. Use an absolute path. Weft stores bundles by SHA-256 digest. See [signed private plugin packages](/docs/developers/plugins#signed-private-plugin-packages).
+
 ## Set up the database
 
 From the repository:

@@ -961,6 +961,14 @@ On reload, [`plugins.ts`](../packages/core/src/plugins.ts) first checks `too_lar
 
 **Reason:** a stored card from an earlier release or a tampered row must not bypass current format-2 validation when extensions reload, and refusing it must neither hide the installation from administrators nor leak card contents into logs.
 
+## S61 binds private plugin approval to the company and package
+
+[Offline verification](../packages/core/src/plugin-integrity/private.ts) requires an Ed25519 publisher signature and a signed review approval for the target company. The activation window lasts at most seven days. Installed packages can keep running offline after expiry. There is no public transparency log or developer-mode bypass.
+
+[Migration 0073](../packages/core/migrations/0073_private_plugin_packages.sql) makes `weft.plugin_install` refuse any ID governed by a private package for that company. No caller-settable PostgreSQL setting can override it. On every private load and enable, [the plugin service](../packages/core/src/plugins.ts) calls `verifyStoredManifestBinding` to recompute the SHA-256 of `manifest.json` from `manifest_text` and `package_digest` from `digests`. It compares the parsed manifest with both stored copies. Code bundles live in a content-addressed store outside the checkout (`WEFT_PLUGIN_ARTEFACT_STORE`).
+
+[POST /settings/plugins/private](../apps/web/app/settings/plugins/private/route.ts) checks plugin-management permission before reading the body. It checks `Content-Length` and counts streamed bytes so chunked uploads have the same size limit.
+
 ## S64 upgrades imported credentials at sign-in
 
 [Migration 0071](../packages/core/migrations/0071_import_credentials.sql) tracks import and upgrade state in `weft_auth.imported_credentials`. Password hashes stay out of audit and import tables. [Credential verification](../packages/core/src/import/credentials.ts) uses `bcryptjs` for pre-existing bcrypt hashes at costs `04`–`12` to bound verification work.
