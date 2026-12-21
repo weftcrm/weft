@@ -4157,6 +4157,7 @@ test("renders bilingual contact tabs with keyboard access and drops Saluti on ca
       isDeepStrictEqual(salutiTab, {
         pluginId: saluti.id,
         content: view.content,
+        editors: [{ resource: "saluti.greeting", recordKey: "greeting" }],
         saluti: { name: "Contatto Saluti", phoneDenied: true },
       }),
       "Saluti's slot contains exactly the name and phone refusal",
@@ -4183,6 +4184,8 @@ test("renders bilingual contact tabs with keyboard access and drops Saluti on ca
       data: {
         op: "create",
         recordKey: "greeting",
+        pluginId: saluti.id,
+        resource: "saluti.greeting",
         label: "Nested",
         value: { nested: true },
       },
@@ -4202,6 +4205,8 @@ test("renders bilingual contact tabs with keyboard access and drops Saluti on ca
       data: {
         op: "update",
         recordKey: "greeting",
+        pluginId: saluti.id,
+        resource: "saluti.greeting",
         label: "Modifica concorrente",
         value: "Modifica concorrente",
         expectedVersion: 2,
@@ -4771,7 +4776,9 @@ test("submits interactive plugin forms and menu views with keyboard, error handl
     await page.keyboard.press("Tab");
     await expect(submitButton).toBeFocused();
     await page.keyboard.press("Enter");
-    await expect(panel.getByRole("status")).toHaveText("Salvato (simulazione).");
+    await expect(panel.getByRole("alert")).toHaveText(
+      "Azione non disponibile. Il plugin non contiene codice per eseguirla.",
+    );
     await expect(submitButton).toBeFocused();
 
     // Server field validation links aria-invalid + aria-describedby and moves focus to the field.
@@ -4797,7 +4804,7 @@ test("submits interactive plugin forms and menu views with keyboard, error handl
     await expect(noteInput).toHaveValue("Ripiano A");
     await expect(submitButton).toBeFocused();
 
-    // Open the plugin's app.menu entry from the sidebar and verify a11y + simulated save.
+    // Open the plugin's app.menu entry from the sidebar and verify a11y and missing code feedback.
     const menuLink = page
       .locator(".shell__menu")
       .getByRole("link", { name: "Scaffale", exact: true });
@@ -4807,7 +4814,9 @@ test("submits interactive plugin forms and menu views with keyboard, error handl
     await expectAccessible(page, "interactive plugin menu page in Italian");
     await page.getByLabel("Nota scaffale").fill("Voce menu");
     await page.getByRole("button", { name: "Salva scaffale", exact: true }).click();
-    await expect(page.locator("main").getByRole("status")).toHaveText("Salvato (simulazione).");
+    await expect(page.locator("main").getByRole("alert")).toHaveText(
+      "Azione non disponibile. Il plugin non contiene codice per eseguirla.",
+    );
 
     // Disable the plugin while the page is open, then submit: refuses cleanly.
     const pluginRow = plugins.locator("li").filter({ hasText: pluginId });
@@ -4840,7 +4849,9 @@ test("submits interactive plugin forms and menu views with keyboard, error handl
     await expectAccessible(page, "interactive plugin menu page in English at 390 px");
     await page.getByLabel("Shelf note").fill("Phone entry");
     await page.getByRole("button", { name: "Save shelf", exact: true }).click();
-    await expect(page.locator("main").getByRole("status")).toHaveText("Saved (simulated).");
+    await expect(page.locator("main").getByRole("alert")).toHaveText(
+      "Action unavailable. This plugin has no code to run it.",
+    );
 
     const englishPlugins = manager.getByRole("region", { name: "Plugins", exact: true });
     const englishRow = englishPlugins.locator("li").filter({ hasText: pluginId });
@@ -6892,6 +6903,62 @@ test("shows publisher and permissions for a signed private package and refuses a
     await expect(row.getByText("Version 1.0.0 · Publisher bottega")).toBeVisible();
     await expect(row.getByText(/Private review \(manual\)/)).toBeVisible();
     await expect(row.getByText("Disabled", { exact: true })).toBeVisible();
+    const updateId = "com.example.bottega.notes";
+    for (const version of ["1.0.0", "1.1.0"]) {
+      const pkg = createPrivatePluginPackage({
+        companyId: company,
+        files: {
+          "manifest.json": JSON.stringify({
+            ...saluti,
+            id: updateId,
+            data: {
+              ...saluti.data,
+              grants: saluti.data.grants.map((grant) =>
+                version === "1.0.0" && grant.resource === "core.contact"
+                  ? { ...grant, fields: ["name"] }
+                  : grant,
+              ),
+            },
+            publisher: "bottega",
+            version,
+          }),
+        },
+        publisherPrivateKey: publisherKeys.privateKey,
+        reviewerPrivateKey: reviewerKeys.privateKey,
+      });
+      await privateInput.setInputFiles({
+        name: "notes.json",
+        mimeType: "application/json",
+        buffer: Buffer.from(JSON.stringify(pkg)),
+      });
+      await plugins.getByRole("button", { name: "Review private package" }).click();
+      const review = plugins.locator(`[data-private-preview="${updateId}"]`);
+      if (version === "1.1.0") {
+        await expect(review.getByText(/This replaces version 1.0.0/)).toBeVisible();
+        const changes = review
+          .locator("p")
+          .filter({ hasText: "New or changed permissions and declarations" });
+        await expect(changes).toContainText("name");
+        await expect(changes).not.toContainText("saluti.greeting.preview");
+      }
+      await review.locator("input[name=consent]").check();
+      await review.getByRole("button", { name: "Install private plugin" }).click();
+      await expect(
+        plugins
+          .locator("li")
+          .filter({ hasText: updateId })
+          .getByText(`Version ${version} · Publisher bottega`),
+      ).toBeVisible();
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await plugins.getByRole("button", { name: "Restore version 1.0.0" }).press("Enter");
+    await expectAt(page, /pluginAnswer=restored/);
+    await expect(
+      plugins
+        .locator("li")
+        .filter({ hasText: updateId })
+        .getByText("Version 1.0.0 · Publisher bottega"),
+    ).toBeVisible();
 
     for (const viewport of [
       { width: 1440, height: 1000 },

@@ -201,6 +201,16 @@ export const MANIFEST_SCHEMA = freezeTree({
             uniqueItems: true,
             items: { enum: [...EFFECTS] },
           },
+          record: {
+            type: "object",
+            additionalProperties: false,
+            required: ["resource", "op", "key"],
+            properties: {
+              resource: pluginDotted,
+              op: { enum: ["create", "update", "undo", "read"] },
+              key: text("^[a-z][a-z0-9_]{0,62}$", 63),
+            },
+          },
           mcp: mcpCardSchema,
           calls: {
             type: "array",

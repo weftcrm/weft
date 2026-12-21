@@ -3,14 +3,19 @@
 // Checks origin, full session, two-site contact visibility, live enabled plugin
 // declaration in PostgreSQL, official package integrity, declared action
 // reference and field values.
-// Runner execution (S62) and role/risk-based action authorization integrate here
-// in S65; until then validated requests return an explicit simulated acceptance.
+// Record bindings use the record host. Other actions require signed private code.
 import { isDeepStrictEqual } from "node:util";
 import {
+  issuePluginContext,
   loadOfficialPlugin,
+  loadPrivatePlugin,
   logPluginReloadRefusal,
+  type PluginContextTarget,
   pluginDeclarations,
   pluginSlotCards,
+  releasePluginContext,
+  runHostedPlugin,
+  writePluginRecord,
 } from "@weft/core";
 import { isPluginId } from "@weft/plugin-manifest";
 import {
@@ -149,7 +154,13 @@ export async function POST(
   const { pluginId } = await params;
   if (!isPluginId(pluginId)) return json({ status: "invalid" }, 400);
 
-  const rawBody = await readBoundedText(request, MAX_BODY);
+  let rawBody: string | null;
+  try {
+    rawBody = await readBoundedText(request, MAX_BODY);
+  } catch (error) {
+    logEvent("plugins.unavailable", error);
+    return json({ status: "invalid" }, 400);
+  }
   if (rawBody === null) return json({ status: "invalid" }, 400);
 
   let parsed: unknown;
@@ -189,17 +200,20 @@ export async function POST(
   const pool = businessPool();
   const host = pluginHostPool();
   const companyId = instanceCompanyId();
-  if (!pool || companyId === undefined) {
+  if (!pool || !host || companyId === undefined) {
     return json({ status: "unavailable" }, 503);
   }
 
   try {
     let content: ViewContent;
+    let actionPackage: string | undefined;
+    let publisher: string | undefined;
     if (validSlot === "app.menu") {
       // Align with the sidebar menu and /plugins/[pluginId] (excludes Vendite and enforces the 8-plugin cap).
       const menuView = await readPluginMenuView(person, pluginId);
       if (!menuView) return json({ status: "plugin_disabled" }, 409);
       content = menuView.content;
+      actionPackage = menuView.actionPackage;
     } else {
       if (!(await canReadContactFor(person, contactId as string))) {
         return json({ status: "not_found" }, 404);
@@ -217,7 +231,10 @@ export async function POST(
         return json({ status: "plugin_disabled" }, 409);
       }
       content = matched.declaration.content;
-      const official = await loadOfficialPlugin(host, companyId, pluginId, matched.publisher);
+      const official =
+        (await loadOfficialPlugin(host, companyId, pluginId, matched.publisher)) ??
+        (await loadPrivatePlugin(host, companyId, pluginId, matched.publisher));
+      if (official?.answer === "verified") publisher = matched.publisher;
       if (official && official.answer !== "verified") {
         return json({ status: "plugin_disabled" }, 409);
       }
@@ -227,6 +244,12 @@ export async function POST(
           return json({ status: "plugin_disabled" }, 409);
         }
         content = view.content;
+        if (
+          "packageDigest" in official &&
+          typeof official.packageDigest === "string" &&
+          official.digest
+        )
+          actionPackage = official.packageDigest;
       }
     }
 
@@ -266,7 +289,58 @@ export async function POST(
       );
     }
 
-    return json({ status: "accepted", pluginId, action, simulated: true }, 200);
+    const record = declaredActions.find((a) => `${a.id}@${a.version}` === action)?.record;
+    if (record) {
+      if (
+        !publisher ||
+        typeof contactId !== "string" ||
+        !button.submit ||
+        (record.op !== "create" && record.op !== "update")
+      )
+        return json({ status: "denied" }, 403);
+      const { version, ...values } = rawValues;
+      const target: PluginContextTarget = {
+        companyId,
+        pluginId,
+        publisher,
+        actor: person,
+        operation: "core.plugin.records@1",
+        targetId: contactId,
+      };
+      const token = await issuePluginContext(pool, target);
+      if (!token) return json({ status: "denied" }, 403);
+      try {
+        const result = await writePluginRecord(pool, target, token, {
+          resource: record.resource,
+          recordKey: record.key,
+          op: record.op,
+          fields: values,
+          ...(record.op === "update" ? { expectedVersion: Number(version) } : {}),
+        });
+        if (result.status === "saved")
+          return json({ status: "accepted", version: result.version, simulated: false }, 200);
+        return json(
+          result,
+          result.status === "version_conflict" || result.status === "record_exists" ? 409 : 403,
+        );
+      } finally {
+        await releasePluginContext(pool, target, token);
+      }
+    }
+    if (!actionPackage) return json({ status: "action_unavailable", reason: "no_code" }, 422);
+    const outcome = await runHostedPlugin(pool, host, {
+      companyId,
+      pluginId,
+      actor: person,
+      operation: action,
+      packageDigest: actionPackage,
+      values: rawValues as Record<string, string>,
+    });
+    if (outcome === "complete")
+      return json({ status: "accepted", pluginId, action, simulated: false }, 200);
+    if (outcome === "context_denied") return json({ status: "plugin_disabled" }, 409);
+    if (outcome === "denied" || outcome === "invalid") return json({ status: "denied" }, 403);
+    return json({ status: "unavailable" }, 503);
   } catch (error) {
     logEvent("plugins.unavailable", error);
     return json({ status: "unavailable" }, 503);

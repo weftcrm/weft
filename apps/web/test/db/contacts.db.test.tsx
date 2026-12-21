@@ -21,14 +21,22 @@
 // The people and the company are fictional; addresses use example.test. The
 // assertions hand the matcher booleans, counts and fixed labels, never a page,
 // a cookie or a session (test/secret-matchers.ts).
-import { randomBytes, randomUUID } from "node:crypto";
+import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
   BUSINESS_ROLE,
   createOwner,
   createPool,
+  createPrivatePluginPackage,
+  encodePrivateTrustConfig,
+  inspectPrivatePluginPackage,
+  installPrivatePlugin,
   issueInstallCode,
   JOBS_ROLE,
+  parsePrivateTrustConfig,
   RUNTIME_ROLE,
   recordInstallation,
   totpCode,
@@ -56,6 +64,7 @@ import {
   unmergeAction,
 } from "../../app/contacts/actions";
 import NewContactPage from "../../app/contacts/new/page";
+import { viewer } from "../../app/contacts/read";
 import { POST as pluginAction } from "../../app/plugins/[pluginId]/actions/route";
 import {
   addPerson,
@@ -71,7 +80,12 @@ import SettingsPage from "../../app/settings/page";
 import { submitPluginAction } from "../../app/settings/plugins-actions";
 import { POST as enrolForm } from "../../app/two-factor/enrol/route";
 import TwoFactorPage from "../../app/two-factor/page";
-import { closeBusinessPool, closePluginHostPool, closeRuntimePool } from "../../lib/database";
+import {
+  businessPool,
+  closeBusinessPool,
+  closePluginHostPool,
+  closeRuntimePool,
+} from "../../lib/database";
 import { pluginMenuShell } from "../../lib/plugins-menu";
 import { ForbiddenError } from "../../lib/visitor";
 import { fakeRequest, resetFakeRequest } from "../fake-request";
@@ -1417,6 +1431,7 @@ function lookupPluginTabs(cookie: string | undefined, id = anna) {
 const salutiTab = {
   pluginId: saluti.id,
   content: saluti.ui[0]?.content,
+  editors: [{ resource: "saluti.greeting", recordKey: "greeting" }],
   saluti: { name: "Anna", phoneDenied: true },
 };
 
@@ -1778,40 +1793,25 @@ it("submits interactive plugin forms on contact tabs and menu views, enforces tw
       action: actionRef,
       values: { shelf_note: "Top row", priority: "high" },
     });
-    expect(tabOk.status).toBe(200);
+    expect(tabOk.status).toBe(422);
     expect(tabOk.headers.get("cache-control")).toBe("private, no-store");
-    expect(await tabOk.json()).toEqual({
-      status: "accepted",
-      pluginId,
-      action: actionRef,
-      simulated: true,
-    });
+    expect(await tabOk.json()).toEqual({ status: "action_unavailable", reason: "no_code" });
 
     const menuOk = await postAction(full.giulia, {
       slot: "app.menu",
       action: actionRef,
       values: { shelf_note: "Menu entry", priority: "normal" },
     });
-    expect(menuOk.status).toBe(200);
-    expect(await menuOk.json()).toEqual({
-      status: "accepted",
-      pluginId,
-      action: actionRef,
-      simulated: true,
-    });
+    expect(menuOk.status).toBe(422);
+    expect(await menuOk.json()).toEqual({ status: "action_unavailable", reason: "no_code" });
 
     const pingOk = await postAction(full.giulia, {
       slot: "app.menu",
       action: pingRef,
       values: {},
     });
-    expect(pingOk.status).toBe(200);
-    expect(await pingOk.json()).toEqual({
-      status: "accepted",
-      pluginId,
-      action: pingRef,
-      simulated: true,
-    });
+    expect(pingOk.status).toBe(422);
+    expect(await pingOk.json()).toEqual({ status: "action_unavailable", reason: "no_code" });
 
     // Non-submit button rejects non-empty values.
     const pingWithValues = await postAction(full.giulia, {
@@ -2019,5 +2019,116 @@ it("submits interactive plugin forms on contact tabs and menu views, enforces tw
     await expectEnds(submitPluginAction(form({ operation: "uninstall", plugin: pluginId })), {
       redirect: "/settings?pluginAnswer=uninstalled#settings-plugins",
     });
+  }
+});
+
+it("persists a signed contact form only at the declared key and quarantines a revoked review", async () => {
+  const publisher = generateKeyPairSync("ed25519"),
+    reviewer = generateKeyPairSync("ed25519");
+  const dir = await mkdtemp(join(tmpdir(), "weft-form-"));
+  const trustPath = join(dir, "trust.json");
+  const pluginId = "com.example.bottega.form";
+  const action = "bottega.note.save@1";
+  const content = {
+    title: { en: "Note", it: "Nota" },
+    messages: {
+      en: { label: "Label", value: "Value", save: "Save" },
+      it: { label: "Nome", value: "Valore", save: "Salva" },
+    },
+    blocks: [
+      { component: "field", input: "text", name: "label", label: "label", required: true },
+      { component: "field", input: "text", name: "value", label: "value", required: true },
+      { component: "button", label: "save", submit: true, action },
+    ],
+  };
+  const manifest = {
+    ...saluti,
+    id: pluginId,
+    publisher: "bottega",
+    actions: [
+      {
+        id: "bottega.note.save",
+        version: 1,
+        risk: "internal_write",
+        effects: ["records.write"],
+        record: { resource: "saluti.greeting", key: "note", op: "create" },
+      },
+    ],
+    ui: ["contact.detail.tab", "app.menu"].map((slot) => ({
+      slot,
+      kind: "declarative",
+      view: "./views/note.json",
+      content,
+    })),
+  };
+  const publishers = { bottega: [publisher.publicKey] };
+  const trustJson = encodePrivateTrustConfig({ reviewerActive: reviewer.publicKey, publishers });
+  const raw = JSON.stringify(
+    createPrivatePluginPackage({
+      companyId: company,
+      files: { "manifest.json": JSON.stringify(manifest) },
+      publisherPrivateKey: publisher.privateKey,
+      reviewerPrivateKey: reviewer.privateKey,
+    }),
+  );
+  const trust = parsePrivateTrustConfig(trustJson);
+  const preview = inspectPrivatePluginPackage(raw, company, trust, "en");
+  if (!preview.ok) throw Error(preview.answer);
+  const post = (cookie: string | undefined) => {
+    as(cookie);
+    return pluginAction(
+      new Request(`${BASE}/plugins/${pluginId}/actions`, {
+        method: "POST",
+        headers: { origin: BASE, "content-type": "application/json", cookie: cookie ?? "" },
+        body: JSON.stringify({
+          slot: "contact.detail.tab",
+          contactId: anna,
+          action,
+          values: { label: "Example", value: "First" },
+        }),
+      }),
+      { params: Promise.resolve({ pluginId }) },
+    );
+  };
+  try {
+    await writeFile(trustPath, trustJson);
+    vi.stubEnv("WEFT_PRIVATE_PLUGIN_KEYS", trustPath);
+    as(full.marco);
+    const owner = await viewer(),
+      pool = businessPool();
+    if (!owner || !pool) throw Error("missing manager");
+    expect(
+      await installPrivatePlugin(pool, company, owner, raw, preview.preview.consentDigest, {
+        trust,
+      }),
+    ).toEqual({ answer: "installed" });
+    expect((await post(full.luca)).status).toBe(404);
+    expect(await (await post(full.giulia)).json()).toEqual({
+      status: "accepted",
+      version: 1,
+      simulated: false,
+    });
+    expect(
+      (
+        await admin.query(
+          "select record_key,label from weft.plugin_data d join weft.plugins p on p.id=d.plugin where p.plugin_id=$1",
+          [pluginId],
+        )
+      ).rows,
+    ).toEqual([{ record_key: "note", label: "Example" }]);
+    expect(await pluginMenuShell("en")).toHaveLength(1);
+    await writeFile(
+      trustPath,
+      encodePrivateTrustConfig({
+        reviewerActive: generateKeyPairSync("ed25519").publicKey,
+        reviewerRevoked: [reviewer.publicKey],
+        publishers,
+      }),
+    );
+    expect(await pluginMenuShell("en")).toEqual([]);
+    expect((await post(full.giulia)).status).toBe(409);
+  } finally {
+    vi.unstubAllEnvs();
+    await rm(dir, { recursive: true, force: true });
   }
 });

@@ -364,7 +364,27 @@ export function renderCheckedSummary(manifest: PluginManifest): Record<SummaryLa
 }
 
 /** One paragraph. Each fact is its own sentence. */
-export function summarize(source: SummarySource, lang: SummaryLang): string {
+export function summarize(
+  source: SummarySource,
+  lang: SummaryLang,
+  previous?: SummarySource,
+): string {
+  const sentences = declarations(source, lang);
+  if (previous) {
+    const existing = new Set(declarations(previous, lang));
+    return sentences.filter((line) => !existing.has(line)).join(" ");
+  }
+  const manifest = source as PluginManifest;
+  const identity = `${declared(manifest.id)} (${declared(manifest.version)})`;
+  const publisher = declared(manifest.publisher);
+  const header =
+    lang === "it"
+      ? `Il plugin ${identity} dichiara come editore ${publisher}. Il manifesto dichiara quanto segue.`
+      : `Plugin ${identity} lists ${publisher} as its publisher. The manifest declares the following.`;
+  return [header, ...sentences].join(" ");
+}
+
+function declarations(source: SummarySource, lang: SummaryLang): string[] {
   if (!checked.has(source)) throw new TypeError("Use checkManifest before summarizing a manifest.");
   const manifest = source as PluginManifest;
   const sentences: string[] = [];
@@ -486,11 +506,5 @@ export function summarize(source: SummarySource, lang: SummaryLang): string {
         : `Provides the capabilities ${capabilities(provides)}.`,
     );
   }
-  const identity = `${declared(manifest.id)} (${declared(manifest.version)})`;
-  const publisher = declared(manifest.publisher);
-  const header =
-    lang === "it"
-      ? `Il plugin ${identity} dichiara come editore ${publisher}. Il manifesto dichiara quanto segue.`
-      : `Plugin ${identity} lists ${publisher} as its publisher. The manifest declares the following.`;
-  return [header, ...sentences].join(" ");
+  return sentences;
 }

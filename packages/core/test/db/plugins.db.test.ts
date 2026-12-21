@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { execFileSync } from "node:child_process";
 import { createHash, generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import { chmod, cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -48,6 +49,7 @@ import {
   readPluginRecord,
   readRoles,
   releasePluginContext,
+  restorePlugin,
   searchAuditActor,
   setPersonRoles,
   setPersonSites,
@@ -63,8 +65,10 @@ import {
   writeArtefact,
 } from "../../src/plugin-runner/artefact-store.ts";
 import { runnerFingerprint, TARGET_REPORT } from "../../src/plugin-runner/gate.ts";
+import { startTargetPluginRunner } from "../../src/plugin-runner/index.ts";
 import { TARGET_KEY } from "../../src/plugin-runner/report-key.ts";
 import { REPORT_PROBES } from "../../src/plugin-runner/report-probes.ts";
+import * as supervisor from "../../src/plugin-runner/supervisor.ts";
 import {
   TARGET_BASE,
   TARGET_DEADLINES,
@@ -888,6 +892,16 @@ it("refuses missing sales capabilities and a conflicting official card", async (
   const bottega = checkManifestJson(bottegaJson);
   if (!bottega.ok) throw new Error("Invalid fixture: bottega");
   expect(await installPlugin(business, company, owner, bottegaJson)).toEqual({
+    answer: "engine_mismatch",
+  });
+  expect(
+    await installPlugin(
+      business,
+      company,
+      owner,
+      JSON.stringify({ ...JSON.parse(bottegaJson), engines: saluti.engines }),
+    ),
+  ).toEqual({
     answer: "capability_missing",
   });
   const saved = await admin.query(
@@ -1646,6 +1660,7 @@ it("caps each person independently and issues without the team lock", async () =
   await releasePluginContext(business, target, last);
   expect(await projectPluginContact(business, target, last, ["name"])).toEqual(denied);
   await needToken(target);
+  await admin.query("delete from weft.plugin_contexts where company_id = $1", [company]);
 });
 
 it("audits the official refusal and disables an altered load without removing data", async () => {
@@ -1815,7 +1830,7 @@ it("restores a previous official card through retention without reporting tamper
   expect(await install()).toEqual({ answer: "restored" });
   expect(await loadOfficialPlugin(jobs, tenant, id, saluti.publisher)).toMatchObject({
     answer: "verified",
-    manifest: { version: "1.2.0" },
+    manifest: { version: "1.3.0" },
   });
   expect(
     (await admin.query("select label from weft.plugin_data where plugin = $1", [target])).rows,
@@ -2560,6 +2575,8 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0073_private_plugin_packages.sql",
     "packages/core/migrations/0074_team_import.sql",
     "packages/core/migrations/0075_activity_outcomes.sql",
+    "packages/core/migrations/0076_plugin_upgrade.sql",
+    "packages/core/src/plugin-integrity/upgrade.ts",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -2645,7 +2662,9 @@ it("installs a signed private code plugin disabled when the barrier is absent an
     version: "1.0.0",
     publisher: "bottega",
   });
-  const codeSource = "export function handle() { return { ok: true }; }\n";
+  const codeSource = `import {readFileSync} from "node:fs";
+const input = JSON.parse(readFileSync(0, "utf8"));
+process.stdout.write(input.values ? input.operation + ":" + input.values.label : "signed fixture ran");`;
   const codePkg = createPrivatePluginPackage({
     companyId: company,
     files: { "manifest.json": codeManifest, "plugin.mjs": codeSource },
@@ -2794,6 +2813,91 @@ it("installs a signed private code plugin disabled when the barrier is absent an
       answer: "verified",
       digest: codePreview.preview.codeDigest,
     });
+    // Replace only the Linux launcher transport. Execute the exact signed test
+    // bundle in a child process after the real DB, barrier and digest checks.
+    const target: PluginContextTarget = {
+      actor: owner,
+      companyId: company,
+      pluginId: codePluginId,
+      publisher: "bottega",
+      operation: "core.contact.read@1",
+      targetId: await contextContact(),
+    };
+    const token = await needToken(target);
+    let output = "";
+    let submitted: unknown;
+    let refuseCall = false;
+    const launch = vi.spyOn(supervisor, "startTargetSupervisor").mockResolvedValue({
+      async run(work: supervisor.SupervisedWork) {
+        await work.start((input) => {
+          submitted = input;
+        }, AbortSignal.timeout(1000));
+        if (refuseCall) {
+          expect(
+            await work.call(
+              {
+                id: "test",
+                method: "actions.call",
+                token: work.token,
+                params: { ref: "sales.orders.list@1", input: {} },
+              },
+              AbortSignal.timeout(1000),
+            ),
+          ).toMatchObject({ ok: false });
+        }
+        const path = join(store, work.digest + ".mjs");
+        expect(await readFile(path, "utf8")).toBe(codeSource);
+        output = execFileSync(process.execPath, [path], {
+          input: JSON.stringify(submitted),
+          encoding: "utf8",
+          env: {},
+          timeout: 3000,
+        });
+        return "complete" as const;
+      },
+      async close() {},
+    });
+    try {
+      const runner = await startTargetPluginRunner(
+        { releaseRoot: readyRoot, artefactStore: store, artefacts: {}, privateOptions: { trust } },
+        { business, jobs },
+      );
+      try {
+        expect(await runner.runContact(target, token)).toBe("complete");
+        expect(submitted).toMatchObject({ operation: target.operation });
+        expect(output).toBe("signed fixture ran");
+        output = "";
+        const operation = "saluti.greeting.preview@1";
+        const form = {
+          packageDigest: codePreview.preview.packageDigest,
+          values: { label: "Hello" },
+        };
+        expect(await runner.runDeclaredAction(company, codePluginId, operation, owner, form)).toBe(
+          "complete",
+        );
+        expect(submitted).toEqual({ operation, values: form.values });
+        expect(output).toBe("saluti.greeting.preview@1:Hello");
+        refuseCall = true;
+        expect(await runner.runDeclaredAction(company, codePluginId, operation, owner, form)).toBe(
+          "denied",
+        );
+        await expect(
+          runner.runDeclaredAction(company, codePluginId, "unknown.action@1", owner, form),
+        ).rejects.toMatchObject({ code: "context_denied" });
+        await expect(
+          runner.runDeclaredAction(company, codePluginId, operation, owner, {
+            ...form,
+            packageDigest: "0".repeat(64),
+          }),
+        ).rejects.toMatchObject({ code: "context_denied" });
+      } finally {
+        await runner.close();
+      }
+      expect(output).toBe("saluti.greeting.preview@1:Hello");
+    } finally {
+      launch.mockRestore();
+      await releasePluginContext(business, target, token);
+    }
     // Another tenant cannot load this company's private plugin.
     expect(
       await loadPrivatePlugin(jobs, other, codePluginId, "bottega", {
@@ -2806,7 +2910,7 @@ it("installs a signed private code plugin disabled when the barrier is absent an
     // Tamper the stored artefact on disk: loadPrivatePlugin must quarantine and disable it.
     const bundlePath = join(store, `${codePreview.preview.codeDigest}.mjs`);
     await chmod(bundlePath, 0o644);
-    await writeFile(bundlePath, codeSource.replace("true", "false"));
+    await writeFile(bundlePath, codeSource.replace("signed fixture ran", "altered"));
     expect(
       await loadPrivatePlugin(jobs, company, codePluginId, "bottega", {
         trust,
@@ -3028,4 +3132,123 @@ it("installs a signed private code plugin disabled when the barrier is absent an
     await rm(trustDir, { recursive: true, force: true });
     await rm(readyRoot, { recursive: true, force: true });
   }
+});
+
+it("rolls back interrupted signed upgrades and preserves records across upgrade and restore", async () => {
+  const publisher = generateKeyPairSync("ed25519"),
+    rotated = generateKeyPairSync("ed25519"),
+    reviewer = generateKeyPairSync("ed25519");
+  const trust = parsePrivateTrustConfig(
+    encodePrivateTrustConfig({
+      reviewerActive: reviewer.publicKey,
+      publishers: { bottega: [publisher.publicKey, rotated.publicKey] },
+    }),
+  );
+  const pluginId = "com.example.bottega.upgrade";
+  const install = async (version: string) => {
+    const manifest = { ...saluti, id: pluginId, publisher: "bottega", version };
+    const raw = JSON.stringify(
+      createPrivatePluginPackage({
+        companyId: company,
+        files: { "manifest.json": JSON.stringify(manifest) },
+        publisherPrivateKey: version === "1.0.0" ? publisher.privateKey : rotated.privateKey,
+        reviewerPrivateKey: reviewer.privateKey,
+      }),
+    );
+    const preview = inspectPrivatePluginPackage(raw, company, trust, "en");
+    if (!preview.ok) throw Error(preview.answer);
+    return installPrivatePlugin(business, company, owner, raw, preview.preview.consentDigest, {
+      trust,
+    });
+  };
+  const current = async () =>
+    (await listPlugins(business, company, owner))?.find((p) => p.plugin_id === pluginId);
+  expect(await install("1.0.0")).toEqual({ answer: "installed" });
+  const target: PluginContextTarget = {
+    actor: owner,
+    companyId: company,
+    pluginId,
+    publisher: "bottega",
+    operation: "core.plugin.records@1",
+    targetId: await contextContact(),
+  };
+  const token = await needToken(target);
+  expect(
+    await writePluginRecord(business, target, token, {
+      op: "create",
+      resource: "saluti.greeting",
+      recordKey: "greeting",
+      fields: { label: "Hello", value: "World" },
+    }),
+  ).toMatchObject({ status: "saved" });
+  await releasePluginContext(business, target, token);
+  await admin.query(`create function weft.interrupt_upgrade() returns trigger language plpgsql as $$ begin raise exception 'interrupted'; end $$;
+ create trigger interrupt_upgrade before update of manifest on weft.plugins for each row when (new.plugin_id='com.example.bottega.upgrade') execute function weft.interrupt_upgrade()`);
+  try {
+    await expect(install("1.1.0")).rejects.toThrow("interrupted");
+  } finally {
+    await admin.query(
+      "drop trigger interrupt_upgrade on weft.plugins; drop function weft.interrupt_upgrade()",
+    );
+  }
+  expect((await current())?.version).toBe("1.0.0");
+  const previousKey = (await current())?.privatePackage?.publisher_key;
+  expect(await install("1.1.0")).toEqual({ answer: "upgraded" });
+  expect((await current())?.privatePackage?.publisher_key).not.toBe(previousKey);
+  expect(await loadPrivatePlugin(jobs, company, pluginId, "bottega", { trust })).toMatchObject({
+    answer: "verified",
+  });
+  expect(await install("1.0.0")).toEqual({ answer: "version_not_newer" });
+  expect(
+    (
+      await admin.query(
+        `select f.id from weft.audit_facts f join weft.plugins p on p.id=f.target_id
+    where p.company_id=$1 and p.plugin_id=$2 and f.action_id='core.plugin.installed' and f.outcome='failed'`,
+        [company, pluginId],
+      )
+    ).rowCount,
+  ).toBe(1);
+  const info = (await current())?.privatePackage;
+  expect(info?.previousVersion).toBe("1.0.0");
+  if (!info) throw Error("missing backup");
+  const revoked = parsePrivateTrustConfig(
+    encodePrivateTrustConfig({
+      reviewerActive: generateKeyPairSync("ed25519").publicKey,
+      reviewerRevoked: [reviewer.publicKey],
+      publishers: { bottega: [publisher.publicKey] },
+    }),
+  );
+  expect(
+    await restorePlugin(business, company, owner, pluginId, info.package_digest, {
+      trust: revoked,
+    }),
+  ).toEqual({ answer: "private_approval_invalid" });
+  expect((await current())?.version).toBe("1.1.0");
+  const retired = parsePrivateTrustConfig(
+    encodePrivateTrustConfig({
+      reviewerActive: generateKeyPairSync("ed25519").publicKey,
+      reviewerRetired: [reviewer.publicKey],
+      publishers: { bottega: [publisher.publicKey, rotated.publicKey] },
+    }),
+  );
+  expect(
+    await restorePlugin(business, company, owner, pluginId, info.package_digest, {
+      trust: retired,
+    }),
+  ).toEqual({ answer: "restored" });
+  expect((await current())?.version).toBe("1.0.0");
+  expect((await current())?.privatePackage?.publisher_key).toBe(previousKey);
+  const next = await needToken(target);
+  expect(
+    await readPluginRecord(business, target, next, "saluti.greeting", "greeting", [
+      "label",
+      "value",
+      "version",
+    ]),
+  ).toMatchObject({ status: "ok", record: { label: "Hello", value: "World", version: 1 } });
+  await releasePluginContext(business, target, next);
+  expect(await loadPrivatePlugin(jobs, company, pluginId, "bottega", { trust: revoked })).toEqual({
+    answer: "integrity_mismatch",
+  });
+  expect((await current())?.state).toBe("disabled");
 });

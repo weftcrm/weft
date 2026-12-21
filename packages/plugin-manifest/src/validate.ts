@@ -50,6 +50,11 @@ export interface ManifestAction {
   readonly id: string;
   readonly version: number;
   readonly risk: Risk;
+  readonly record?: {
+    readonly resource: string;
+    readonly op: "create" | "update" | "undo" | "read";
+    readonly key: string;
+  };
   readonly effects: readonly EffectName[];
   readonly mcp?: McpCard;
   readonly calls: readonly string[];
@@ -274,6 +279,19 @@ function checkLinks(manifest: PluginManifest): ManifestIssue | undefined {
 
 function checkRules(manifest: PluginManifest): ManifestIssue | undefined {
   for (const [index, action] of manifest.actions.entries()) {
+    if (action.record) {
+      const { op } = action.record;
+      // The record broker checks live resource and field grants on every call.
+      if (
+        action.mcp ||
+        action.calls?.length ||
+        action.effects.length !== 1 ||
+        (op === "read"
+          ? action.effects[0] !== "records.read" || action.risk !== "read"
+          : action.effects[0] !== "records.write" || action.risk !== "internal_write")
+      )
+        return { code: "value", path: `manifest.actions[${index}].record` };
+    }
     if (action.mcp) {
       const path = `manifest.actions[${index}].mcp`;
       if (action.risk !== "read" || action.effects.length || action.calls.length) {
