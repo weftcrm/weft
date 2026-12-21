@@ -1033,7 +1033,7 @@ The [queue form](../apps/web/app/plugins/after-sales.tsx) sends the case history
 
 ## Automatic sequence enrollment and local send times
 
-**2026-12-21.** [Migration 0094_sequence_temporal_triggers](../packages/core/migrations/0094_sequence_temporal_triggers.sql) automatically enrolls each appointment once per `before_appointment` sequence. Delays must be negative. For `after_activity`, delays are non-negative and each contact can have one active or paused enrollment per sequence. Contact merges keep the most advanced enrollment to prevent duplicate sends.
+**2026-12-21.** [Migration 0094_sequence_temporal_triggers](../packages/core/migrations/0094_sequence_temporal_triggers.sql) automatically enrolls each appointment once per `before_appointment` sequence. Delays must be zero or negative (down to -525600 minutes). For `after_activity`, delays are non-negative and each contact can have one active or paused enrollment per sequence. Contact merges keep the most advanced enrollment to prevent duplicate sends.
 
 Optional `sendHourLocal` uses the activity’s IANA time zone when available, then the contact’s site, then the company default. UTC applies only when configured. The scheduler skips nonexistent local times and considers both occurrences of a repeated hour. It picks the latest match at or before the delayed instant for reminders and the earliest match at or after it for follow-ups.
 

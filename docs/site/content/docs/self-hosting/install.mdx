@@ -259,7 +259,8 @@ new successful status changes or activity completions and processes them in orde
 The creator is responsible until reassignment. Each run checks the current account,
 site, assignment and access to read and update contact notes. Status rules also require
 read access to status. Activity rules require read access to activities. Loss of access,
-a changed or disabled plugin, a record conflict or a storage refusal pauses the rule. After storage recovers, the owner must resume the rule manually.
+a changed or disabled plugin, a record conflict or a storage refusal pauses the rule.
+After storage recovers, the owner must resume the rule manually.
 A failed write rolls back and pauses that rule. The worker continues with other work.
 
 The audit log records who reassigned the rule. The worker records each successful write
