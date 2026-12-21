@@ -527,6 +527,7 @@ describe("auth acceptance gate on the web", () => {
     ]);
     expect(handlers).toEqual([
       "/api/auth/[...all]",
+      "/api/connectors",
       "/appearance",
       "/contacts/[id]/files",
       "/contacts/[id]/plugin-records",

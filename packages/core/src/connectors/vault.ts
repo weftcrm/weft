@@ -16,7 +16,7 @@ export interface VaultScope {
   actor: PersonActor;
 }
 
-function vaultKeys() {
+export function vaultKeys() {
   const raw = process.env.WEFT_VAULT_KEY;
   if (!raw || !/^[0-9a-f]{64}$/i.test(raw)) throw new Error("WEFT_VAULT_KEY");
   const derive = (purpose: string, size: number) =>
@@ -48,7 +48,11 @@ interface Row {
   sealed: Buffer | null;
   enabled: boolean;
 }
-async function cards(client: pg.PoolClient, installation: string | null, reference: string | null) {
+export async function cards(
+  client: pg.PoolClient,
+  installation: string | null,
+  reference: string | null,
+) {
   const result = await client.query<Row>("select * from weft.connector_cards($1,$2)", [
     installation,
     reference,

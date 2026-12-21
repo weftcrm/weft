@@ -283,6 +283,7 @@ export const MANIFEST_SCHEMA = freezeTree({
             items: text(CONNECTOR_PATH, MAX_NAME_LENGTH),
           },
           secretRef: simple,
+          inbound: { type: "array", minItems: 1, maxItems: 32, uniqueItems: true, items: simple },
           maxBodyKb: { type: "integer", minimum: 1, maximum: 1024 },
         },
       },

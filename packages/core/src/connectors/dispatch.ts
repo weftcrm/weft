@@ -29,7 +29,10 @@ export function publicAddress(ip: string) {
   return isIPv4(ip) && !blocked.check(ip);
 }
 
+import { sendOnce } from "./effects.ts";
+
 interface Delivery {
+  effect: string;
   method: ManifestConnector["methods"][number];
   path: string;
   body?: string;
@@ -72,31 +75,38 @@ export async function dispatchConnector(scope: VaultScope, reference: string, in
           (body !== undefined && Buffer.byteLength(body) > 1024 * live.maxBodyKb)
         )
           return false;
-        return new Promise<boolean>((resolve) => {
-          const req = request(
-            {
-              hostname: address,
-              servername: url.hostname,
-              port: url.port || 443,
-              path,
-              method,
-              agent: false,
-              signal,
-              headers: {
-                host: url.host,
-                authorization: "Bearer " + token,
-                ...(body === undefined ? {} : { "content-type": "application/json" }),
-              },
-            },
-            (res) => {
-              const status = res.statusCode ?? 0;
-              res.destroy();
-              resolve(status >= 200 && status < 300);
-            },
-          );
-          req.on("error", () => resolve(false));
-          req.end(body);
-        });
+        return sendOnce(
+          scope,
+          reference,
+          input.effect,
+          () =>
+            new Promise<boolean>((resolve) => {
+              const req = request(
+                {
+                  hostname: address,
+                  servername: url.hostname,
+                  port: url.port || 443,
+                  path,
+                  method,
+                  agent: false,
+                  signal,
+                  headers: {
+                    host: url.host,
+                    "idempotency-key": input.effect,
+                    authorization: "Bearer " + token,
+                    ...(body === undefined ? {} : { "content-type": "application/json" }),
+                  },
+                },
+                (res) => {
+                  const status = res.statusCode ?? 0;
+                  res.destroy();
+                  resolve(status >= 200 && status < 300);
+                },
+              );
+              req.on("error", () => resolve(false));
+              req.end(body);
+            }),
+        );
       })) ?? false
     );
   } catch (error) {

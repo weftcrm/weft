@@ -102,7 +102,8 @@ export const config = {
   // Better Auth checks the edge itself (lib/auth.ts). The file upload and the
   // download form are excluded too: the proxy copies a request body before
   // this function runs, and those routes check the edge themselves.
+  // Signed webhooks also verify the edge before consuming the stream.
   matcher: [
-    "/((?!api/auth/|contacts/[^/]+/files$|vendite/quotes/[^/]+/accept$|files/c/download$).*)",
+    "/((?!api/auth/|api/connectors$|contacts/[^/]+/files$|vendite/quotes/[^/]+/accept$|files/c/download$).*)",
   ],
 };
