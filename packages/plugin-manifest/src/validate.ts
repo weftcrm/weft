@@ -51,6 +51,7 @@ export interface ManifestAction {
   readonly version: number;
   readonly risk: Risk;
   readonly record?: {
+    readonly mcp?: true;
     readonly resource: string;
     readonly op: "create" | "update" | "undo" | "read";
     readonly key: string;
@@ -80,6 +81,7 @@ export interface ManifestConnector {
   readonly methods: readonly HttpMethod[];
   readonly paths: readonly string[];
   readonly secretRef: string;
+  readonly inbound?: readonly string[];
   readonly maxBodyKb: number;
 }
 
@@ -99,6 +101,26 @@ export interface PluginManifest {
   readonly requiresCapabilities: Readonly<Partial<Record<CapabilityName, string>>>;
   readonly providesCapabilities: Readonly<Partial<Record<CapabilityName, string>>>;
   readonly data: {
+    readonly companySchemas?: Readonly<
+      Record<
+        string,
+        {
+          readonly visibility?: "any" | "all";
+          readonly publicFields?: Readonly<Record<string, "text" | "boolean" | "timestamp">>;
+        }
+      >
+    >;
+    readonly consentEvidence?: {
+      readonly proof: string;
+      readonly state: string;
+      readonly purposes: readonly string[];
+      readonly fields: {
+        readonly purpose: string;
+        readonly proofRef: string;
+        readonly revoked: string;
+        readonly revokedAt?: string;
+      };
+    };
     readonly adds: {
       readonly numberSeries?: readonly string[];
       readonly companyRecordTypes?: readonly string[];
@@ -263,6 +285,23 @@ function checkLinks(manifest: PluginManifest): ManifestIssue | undefined {
     if (manifest.data.adds.recordTypes.includes(type) || manifest.data.search.includes(type))
       return { code: "reference", path: `manifest.data.adds.companyRecordTypes[${index}]` };
   }
+  const { companySchemas, consentEvidence: evidence, adds } = manifest.data;
+  if (Object.keys(companySchemas ?? {}).some((type) => !adds.companyRecordTypes?.includes(type)))
+    return { code: "reference", path: "manifest.data.companySchemas" };
+  if (evidence) {
+    const fields = companySchemas?.[evidence.state]?.publicFields;
+    const { purpose, proofRef, revoked, revokedAt } = evidence.fields;
+    if (
+      !adds.companyRecordTypes?.includes(evidence.proof) ||
+      evidence.state === evidence.proof ||
+      purpose === proofRef ||
+      fields?.[purpose] !== "text" ||
+      fields[proofRef] !== "text" ||
+      fields[revoked] !== "boolean" ||
+      (revokedAt !== undefined && fields[revokedAt] !== "timestamp")
+    )
+      return { code: "reference", path: "manifest.data.consentEvidence" };
+  }
   const readable = new Set(manifest.data.adds.recordTypes);
   for (const [index, grant] of manifest.data.grants.entries()) {
     if (grant.op === "read") readable.add(grant.resource);
@@ -287,7 +326,15 @@ function checkRules(manifest: PluginManifest): ManifestIssue | undefined {
   const exposed = new Set<string>();
   for (const [index, action] of manifest.actions.entries()) {
     if (action.record) {
-      const { op } = action.record;
+      const { op, mcp } = action.record;
+      if (
+        mcp &&
+        ((op !== "create" && op !== "update") ||
+          action.risk === "read" ||
+          action.id.length > 57 ||
+          !registerMcpName(exposed, action.id))
+      )
+        return { code: "value", path: `manifest.actions[${index}].record` };
       // The record broker checks live resource and field grants on every call.
       if (
         action.mcp ||
@@ -295,7 +342,7 @@ function checkRules(manifest: PluginManifest): ManifestIssue | undefined {
         action.effects.length !== 1 ||
         (op === "read"
           ? action.effects[0] !== "records.read" || action.risk !== "read"
-          : action.effects[0] !== "records.write" || action.risk !== "internal_write")
+          : action.effects[0] !== "records.write" || (!mcp && action.risk !== "internal_write"))
       )
         return { code: "value", path: `manifest.actions[${index}].record` };
     }

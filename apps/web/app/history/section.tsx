@@ -108,6 +108,13 @@ export function HistorySection({
                       )}
                     </>
                   )}
+                  {!fact.canUndo &&
+                    fact.outcome === "succeeded" &&
+                    [
+                      "core.plugin.record.applied",
+                      "core.plugin.record.reviewed",
+                      "core.plugin.record.reversed",
+                    ].includes(fact.action) && <div>{t("history.pluginConflict")}</div>}
                   {fact.outcome === "failed" ? ` · ${t("history.failed")}` : null}
                   {fact.actorName && fact.assistantLabel && fact.confirmedAt && (
                     <div>

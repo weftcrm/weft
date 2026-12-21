@@ -124,6 +124,51 @@ export const MANIFEST_SCHEMA = freezeTree({
       additionalProperties: false,
       required: ["grants", "export", "search"],
       properties: {
+        companySchemas: {
+          type: "object",
+          maxProperties: 64,
+          propertyNames: pluginDotted,
+          additionalProperties: {
+            type: "object",
+            additionalProperties: false,
+            properties: {
+              visibility: { enum: ["any", "all"] },
+              publicFields: {
+                type: "object",
+                maxProperties: 64,
+                propertyNames: text("^[a-zA-Z][a-zA-Z0-9_]*$", 64),
+                additionalProperties: { enum: ["text", "boolean", "timestamp"] },
+              },
+            },
+          },
+        },
+        consentEvidence: {
+          type: "object",
+          additionalProperties: false,
+          required: ["proof", "state", "purposes", "fields"],
+          properties: {
+            proof: pluginDotted,
+            state: pluginDotted,
+            purposes: {
+              type: "array",
+              minItems: 1,
+              maxItems: 64,
+              uniqueItems: true,
+              items: text("^[a-z][a-z0-9_.-]*$", 64),
+            },
+            fields: {
+              type: "object",
+              additionalProperties: false,
+              required: ["purpose", "proofRef", "revoked"],
+              properties: {
+                purpose: text("^[a-zA-Z][a-zA-Z0-9_]*$", 64),
+                proofRef: text("^[a-zA-Z][a-zA-Z0-9_]*$", 64),
+                revoked: text("^[a-zA-Z][a-zA-Z0-9_]*$", 64),
+                revokedAt: text("^[a-zA-Z][a-zA-Z0-9_]*$", 64),
+              },
+            },
+          },
+        },
         adds: {
           type: "object",
           additionalProperties: false,
@@ -220,6 +265,7 @@ export const MANIFEST_SCHEMA = freezeTree({
             required: ["resource", "op", "key"],
             properties: {
               resource: pluginDotted,
+              mcp: { const: true },
               op: { enum: ["create", "update", "undo", "read"] },
               key: text("^[a-z][a-z0-9_]{0,62}$", 63),
             },
@@ -290,6 +336,7 @@ export const MANIFEST_SCHEMA = freezeTree({
             items: text(CONNECTOR_PATH, MAX_NAME_LENGTH),
           },
           secretRef: simple,
+          inbound: { type: "array", minItems: 1, maxItems: 32, uniqueItems: true, items: simple },
           maxBodyKb: { type: "integer", minimum: 1, maximum: 1024 },
         },
       },

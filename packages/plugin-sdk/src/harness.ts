@@ -90,6 +90,29 @@ function granted(manifest: PluginManifest, request: RpcRequest): boolean {
     )
   )
     return false;
+  if (params.op === "link" || params.op === "unlink" || params.op === "bindAsset") {
+    const evidence = manifest.data.consentEvidence;
+    return (
+      !!company &&
+      (params.op !== "bindAsset" ||
+        (evidence?.state === resource &&
+          manifest.data.grants.some(
+            (g) =>
+              g.resource === evidence.proof &&
+              g.op === "read" &&
+              "fields" in g &&
+              g.fields.includes("version"),
+          ) &&
+          evidence.purposes.includes((params.fields as { purpose: string }).purpose))) &&
+      manifest.data.grants.some(
+        (g) =>
+          g.resource === resource &&
+          g.op === "update" &&
+          "fields" in g &&
+          g.fields.includes("value"),
+      )
+    );
+  }
   const op = request.method === "records.read" ? "read" : params.op;
   const fields = Array.isArray(params.fields)
     ? params.fields

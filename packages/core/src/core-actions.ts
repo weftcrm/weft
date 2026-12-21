@@ -2064,6 +2064,8 @@ const CORE = createActionRegistry([
   ...(
     [
       "read_enabled",
+      "write_enabled",
+      "write_disabled",
       "read_disabled",
       "automation_changed",
       "connector_changed",
@@ -2180,6 +2182,46 @@ const CORE = createActionRegistry([
       throw new Error("use the plugin context record undo entry point");
     },
   },
+  ...(["applied", "reviewed", "reversed"] as const).map(
+    (suffix): ActionDef<{ fact: string }> => ({
+      id: `core.plugin.record.${suffix}`,
+      version: 1,
+      target: "contact",
+      allow: { system: [], grant: { resource: "contact", operation: "update", fields: ["notes"] } },
+      content: { keepDays: 365 },
+      undo: { kind: "inverse", action: "core.plugin.record.reversed@1" },
+      statements: {
+        save:
+          suffix === "reversed"
+            ? "select weft.plugin_assistant_reverse($1,$2,$3) as body"
+            : "select weft.plugin_assistant_apply($1,$2,$3,$4) as body",
+      },
+      async run(data, call) {
+        const result = await data.run<{ body: Record<string, unknown> }>(
+          "save",
+          suffix === "reversed"
+            ? [call.callId, call.target.id, call.input.fact]
+            : [
+                call.callId,
+                `core.plugin.record.${suffix}`,
+                call.target.id,
+                JSON.stringify(call.input),
+              ],
+        );
+        const body = result.rows[0]?.body;
+        if (suffix !== "reversed") {
+          const { verifyWrite } = await import("./plugin-runner/assistant-write.ts");
+          await verifyWrite(body?.package as Parameters<typeof verifyWrite>[0]);
+        }
+        const content = body?.receipt;
+        if (typeof content !== "string") throw new Error("Missing record receipt");
+        return {
+          content: { previous: [content] },
+          output: { version: JSON.parse(content).version, fact: call.callId },
+        };
+      },
+    }),
+  ),
   ...APPEARANCE_ACTIONS,
   ...CATALOG_ACTIONS,
   ...DEAL_ACTIONS,

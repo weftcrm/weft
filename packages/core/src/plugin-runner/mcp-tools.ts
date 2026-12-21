@@ -5,35 +5,18 @@ import { access, lstat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { type PluginManifest, readMcpValue } from "@weft/plugin-manifest";
 import type pg from "pg";
-import {
-  copyOfficialPlugin,
-  integrityUnavailable,
-  officialPlugin,
-} from "../plugin-integrity/index.ts";
-import {
-  configuredPrivateTrustConfig,
-  verifyStoredManifestBinding,
-  verifyStoredPrivateApproval,
-} from "../plugin-integrity/private.ts";
+import { copyOfficialPlugin, officialPlugin } from "../plugin-integrity/index.ts";
 import { repositoryRoot } from "../repository-root.ts";
 import { mcpToolName, mcpToolNames } from "../tools/mcp-name.ts";
-import { verifyStoredArtefact } from "./artefact-store.ts";
+import { type ApprovedRead, verifyPrivate, writeTool } from "./assistant-write.ts";
+
+export type { WriteBinding } from "./assistant-write.ts";
+
 import { type AssistantTransaction, runAssistantRead } from "./assistant-read.ts";
 import { MCP_LAUNCHER_SOCKET } from "./launcher-protocol.ts";
 import { RunnerError } from "./protocol.ts";
 import { startTargetSupervisor, targetLauncherReady } from "./supervisor.ts";
 
-type ApprovedRead = {
-  installation: string;
-  action: string;
-  manifest: PluginManifest;
-  manifest_text: string;
-  digests: unknown;
-  publisher_key: string;
-  package_digest: string;
-  code_digest: string;
-  approval: unknown;
-};
 // Filter names before transferring manifests to the runner. Resolve ambiguity
 // before verification so an invalid package cannot silently redirect a call.
 async function approved(transaction: AssistantTransaction, requested?: string) {
@@ -44,58 +27,13 @@ async function approved(transaction: AssistantTransaction, requested?: string) {
         await client.query<ApprovedRead>(
           `select * from (
         select r.*, count(*) over (partition by replace(action,'.','_')) as matches
-        from weft.assistant_private_reads() r
+        from (select *,null::uuid as revision from weft.assistant_private_reads() union all select * from weft.assistant_private_writes()) r
         where $1::text is null or 'plugin_' || replace(action,'.','_') = $1
       ) candidates where matches=1`,
           [requested],
         )
       ).rows,
   );
-}
-async function verifyPrivate(row: ApprovedRead, company: string, store: string, root: string) {
-  let phase = "trust";
-  try {
-    const trust = await configuredPrivateTrustConfig();
-    if (!trust) throw new RunnerError("context_denied");
-    phase = "manifest";
-    const { manifest, code_digest: bundleDigest, package_digest: digest } = row;
-    if (
-      !verifyStoredManifestBinding({
-        storedManifest: manifest,
-        verifiedManifest: manifest,
-        manifestText: row.manifest_text,
-        digests: row.digests,
-        packageDigest: digest,
-        codeDigest: bundleDigest,
-      })
-    )
-      throw new RunnerError("context_denied");
-    phase = "approval";
-    if (
-      !verifyStoredPrivateApproval(
-        row.approval,
-        {
-          companyId: company,
-          pluginId: manifest.id,
-          publisher: manifest.publisher,
-          version: manifest.version,
-          publisherKey: row.publisher_key,
-          packageDigest: digest,
-          codeDigest: bundleDigest,
-        },
-        trust,
-        { mode: "runtime" },
-      ).ok
-    )
-      throw new RunnerError("context_denied");
-    phase = "artefact";
-    await verifyStoredArtefact(store, bundleDigest, root);
-    return { digest, bundleDigest, manifest: JSON.stringify(manifest) };
-  } catch {
-    // Do not log the signed document, filesystem path or exception text.
-    integrityUnavailable(`private_mcp_${phase} installation=${row.installation}`);
-    throw new RunnerError("context_denied");
-  }
 }
 const names = new Set([
   "sales.quotes.list",
@@ -168,7 +106,7 @@ export function pluginMcpTools(
       if (!verified.get(row.installation)) continue;
       candidates.push({ installation: row.installation, manifest: row.manifest, privateRow: row });
     }
-    const catalogue = candidates.flatMap(({ installation, manifest, privateRow }) =>
+    const reads = candidates.flatMap(({ installation, manifest, privateRow }) =>
       manifest.actions.flatMap(({ id, version, mcp, risk, effects, calls }) => {
         const { id: plugin, publisher } = manifest;
 
@@ -282,6 +220,10 @@ export function pluginMcpTools(
         ];
       }),
     );
+    const writes = candidates.flatMap(({ privateRow }) =>
+      privateRow?.revision ? writeTool(privateRow) : [],
+    );
+    const catalogue = [...reads, ...writes];
     const counts = new Map<string, number>();
     for (const { tool } of catalogue) counts.set(tool.name, (counts.get(tool.name) ?? 0) + 1);
     return catalogue.filter(({ tool }) => counts.get(tool.name) === 1);

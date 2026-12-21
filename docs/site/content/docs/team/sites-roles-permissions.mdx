@@ -91,4 +91,4 @@ Weft uses permissions in two ways.
 
 A person with no role has no permission: they see no company data and can change none.
 
-**Records about several contacts.** To read a field, you need access to it for every contact the record concerns. After a merge, Weft checks both the original contacts and the surviving contact. To read [restricted text](/docs/crm/contacts#restricted-text), you must also be assigned to each of them. This applies to owners too. A share alone does not count.
+**Records about several contacts.** To read a field, you need access to it for every contact the record concerns. For [restricted text](/docs/crm/contacts#restricted-text), you must also be assigned to each contact. A merged contact uses the current assignment and field permissions of its survivor until the merge is undone. This applies to owners too. A share alone does not count.

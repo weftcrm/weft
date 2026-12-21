@@ -72,7 +72,7 @@ The manifest check is syntactic. A DNS name can resolve to a private or loopback
 
 In Settings, the owner connects an enabled installation to the declared origin or enters one for `configured-at-install`. Verify the displayed origin before entering a Bearer token. Rotation keeps that origin and replaces the opaque reference. Disconnect to change the origin. Successful changes record the actor, installation, connector name and operation in history. The audit entry contains neither the token nor its reference. Disabling blocks use, and uninstalling or replacing the manifest removes stored credentials.
 
-The manifest's `secretRef` names a slot, never a credential. The core binds each encrypted token to the company, installation, connector, slot, origin, reference and key identifier. Its internal dispatcher checks an owner web session, the current reference, the method, the literal route and the body limit. It releases the database connection before DNS and checks the live reference again after resolution. Revocation blocks new requests but cannot recall a request already authorized. Bodies must be JSON. The dispatcher injects authorization itself, makes one attempt with a five-second timeout and returns only success or failure. A timeout can leave the outcome unknown. Check the provider before retrying. No plugin RPC or assistant tool grants access to the vault.
+The manifest's `secretRef` names a slot, never a credential. The core binds each encrypted token to the company, installation, connector, slot, origin, reference and key identifier. Its internal dispatcher checks an owner web session, the current reference, the method, the literal route and the body limit. It releases the database connection before DNS and checks the live reference again after resolution. Revocation blocks new requests but cannot recall a request already authorized. Bodies must be JSON. The dispatcher injects authorization itself, makes one attempt with a five-second timeout and returns only success or failure. A timeout can leave the outcome unknown. Check the provider before marking an uncertain effect verified. No plugin RPC or assistant tool grants access to the vault.
 
 ### Schedules
 
@@ -130,6 +130,22 @@ Sales 0.3.0 declares four version 1 actions in `plugins/vendite/release/manifest
 For a signed private list, declare one owned record type, no effects and no calls. Close the input schema to all but an optional integer `limit` from 1 to 16. Use a closed output object containing only a `references` array. Call `records.list` with empty parameters and return selected IDs as references. The host replaces dots in the action ID with underscores and prefixes it with `plugin_`. The company owner must enable each read in Settings. See [Plugin lists](/docs/agents/tools#plugin-lists) for field and naming rules.
 
 A change to grants, credentials, installation, release or barrier can withdraw a result before release.
+
+## Private assistant writes
+
+Add an explicit opt-in to a signed contact record action. For example, declare the following action alongside a record type and a create grant for `record_key`, `label` and `value`.
+
+```json
+{
+  "id": "shelf.add",
+  "version": 1,
+  "risk": "internal_write",
+  "effects": ["records.write"],
+  "record": { "resource": "shelf.item", "key": "item", "op": "create", "mcp": true }
+}
+```
+
+Only `create` and `update` qualify. The latter requires a grant for both fields and the expected version. The core supplies the operation and key, checks the signed artefact and applies the change without running a plugin handler. Use the actual risk category. Every category above `internal_write` requires confirmation. The owner must turn on each tool in Settings. See [calls and refusals](/docs/agents/tools#plugin-writes).
 
 ## Lifecycle
 
@@ -510,9 +526,41 @@ Creation requires a read grant on at least one supported field, a create grant a
 
 Reads and updates check the authenticated person's current notes permissions, site and assignment on at least one stored link. Restricted text requires assignment on that link. Missing and inaccessible keys both return `denied` for reads and updates. On `version_conflict`, read again before deciding whether to retry.
 
-Links stay fixed at creation. After a contact merge, each step from the original contact through the survivor must pass the checks for that link. Unmerge restores the original path without rolling back edits. To release restricted text, call `reviewRecord` with kind `plugin`, the record UUID and a reason. Review requires an enabled installation and write access with assignment across all subjects. It removes only the assignment restriction.
+Use `client.writeRecord(resource, "link", { subject: contactId }, key, { expectedVersion })` or `"unlink"`. Both require the resource update grant on `value`, write access to the named contact and a writable active link. Each successful change advances the version and records a fact. The final link cannot be removed. Ended links remain in history and confer no access.
+
+Set `data.companySchemas[resource].visibility` to `"all"` for joint reads. Updates, link changes and asset bindings also require visibility of every active contact in this mode. To unlink an absorbed contact, supply its original ID. Weft checks write access on the survivor. The default `"any"` requires one visible active contact. Restricted text follows the current assignee and field grants of the survivor after a merge. Undo restores the original contacts without rolling back edits. To release restricted text, call `reviewRecord` with kind `plugin`, the record UUID and a reason. Review requires an enabled installation and write access with assignment across all subjects. It removes only the assignment restriction.
 
 Private code uses the same records context. Listing, undo, search and MCP access are unavailable for these records. Audit facts omit keys, labels and values. For history use the same `subject_records` session and `importSubjectRecord` with `kind: "plugin"`. A second source claiming an existing key returns `conflict`. Restoration within retention preserves the shared version. Purge removes it.
+
+## Consent evidence
+
+Declare two company record types and these entries inside `data`. Public fields name typed properties of the state record's `value` that Weft can check. They do not expose the record to assistants. Installation rejects missing, private or incorrectly typed mappings. The optional `revokedAt` must be absent or null for a live decision.
+
+```json
+{
+  "companySchemas": {
+    "sample.state": {
+      "publicFields": { "use": "text", "ref": "text", "withdrawn": "boolean", "when": "timestamp" }
+    }
+  },
+  "consentEvidence": {
+    "proof": "sample.proof",
+    "state": "sample.state",
+    "purposes": ["archive"],
+    "fields": { "purpose": "use", "proofRef": "ref", "revoked": "withdrawn", "revokedAt": "when" }
+  }
+}
+```
+
+For each subject of a `consent` original, link both records to that subject. Store the proof key in `ref`, the declared purpose in `use` and a boolean in `withdrawn`. Grant read on the proof version and update on the state value. Use the records context with file access and assignment across all subjects.
+
+```ts
+await client.writeRecord("sample.state", "bindAsset", {
+  subject: contactId, asset: originalId, proof: proofKey, proofVersion, purpose: "archive"
+}, stateKey, { expectedVersion: stateVersion });
+```
+
+Binding pins both versions without editing either record. The first binding fixes the purpose. A different purpose is refused. Every binding invalidates previous download links. Any edit or link change on either record invalidates its binding. A revoked decision cannot be reopened. A new valid decision requires a fresh binding. Disabled installations and merged file subjects fail closed. Link issuance and each download chunk check all subjects again. Rotating a link or letting it expire interrupts an active download at the next chunk.
 
 ## Signed upgrades and record bindings
 
@@ -540,3 +588,37 @@ A contact form can bind a submit button to this action on a verified package.
 ```
 
 Use fields named `label` and `value`. For `update`, include the expected `version`. Declare grants separately for each operation. A matching set of `read`, `create`, `update` and `undo` bindings without a custom button supplies the built-in record editor. Use risk `read` with `records.read` for reads. The other three use `internal_write` with `records.write`. The broker checks the current contact and site permissions on every operation. These actions are unavailable through MCP.
+
+## Signed inbound webhooks
+
+A connector may declare `"inbound": ["receive"]` with up to 32 distinct action names.
+Each starts off. When the owner activates or rotates an action in Settings, Weft generates
+a random 32-byte secret and shows it once as 64 lowercase hex characters. Give the sender this secret
+and the displayed reference over a secure channel. Keep the Bearer token separate.
+
+POST raw bytes to `/api/connectors` using these headers.
+
+- `X-Weft-Reference` holds the lowercase UUID shown in Settings.
+- `X-Weft-Action` holds the exact declared name.
+- `X-Weft-Timestamp` holds Unix seconds within five minutes of server time.
+- `X-Weft-Event` holds a stable ID of 1–128 ASCII letters, digits, periods, underscores, colons or hyphens.
+- `X-Weft-Signature` holds lowercase hex HMAC-SHA256 with the decoded key. Join the four preceding values in order with LF, append one LF and then the original body bytes.
+
+The service identity may only append to that company's inbox for the bound installation,
+connector and action. The endpoint accepts at most 60 attempts per rolling minute per
+reference, with a nonempty body up to `maxBodyKb` KiB. An empty 202 confirms storage.
+An authenticated retry with the same event ID also gets an empty 202. Only the first
+delivery is stored, even across credential rotation. No action runs inline.
+
+Caddy caps this endpoint at 1 MiB and ten seconds per read. An unknown reference
+is rejected before reading the body, so response times can differ. Each well-formed
+unknown reference still requires a database lookup. Apply traffic limits upstream.
+The inbox currently has no consumer or automatic expiry. Include raw payloads in
+storage planning and protect backups. Purging the installation removes its inbox
+and effect records.
+
+For outbound dispatch, supply one stable company-wide UUID in `effect`. Weft sends it
+as `Idempotency-Key`. A preflight failure before reservation permits another attempt
+with the same key. Weft commits an uncertain entry before transport and marks it sent
+on a 2xx response. A lost reply or crash leaves the entry for owner review in Settings.
+After five seconds the owner can close it after checking the provider. The key stays reserved until plugin purge.

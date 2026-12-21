@@ -148,7 +148,7 @@ export function endpoint(
           h,
           body,
           identity.level,
-          (tool, args, state) =>
+          (tool, args, state, binding) =>
             !tools.some((t) => t.name === tool)
               ? runOperation(
                   pool,
@@ -158,6 +158,7 @@ export function endpoint(
                   tool,
                   args,
                   state,
+                  binding,
                 )
               : transaction((client) =>
                   readTool(client, { ...identity, company, issuer, key }, tool, args),

@@ -432,7 +432,11 @@ async function startPluginRunner(
             const { resource, op, fields, recordId, expectedVersion, idempotencyKey } = call.params;
             if (
               typeof resource !== "string" ||
-              (op !== "create" && op !== "update") ||
+              (op !== "create" &&
+                op !== "update" &&
+                op !== "link" &&
+                op !== "unlink" &&
+                op !== "bindAsset") ||
               fields === null ||
               typeof fields !== "object" ||
               Array.isArray(fields)

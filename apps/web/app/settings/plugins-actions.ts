@@ -9,6 +9,7 @@ import {
   installPlugin,
   restorePlugin,
   setPluginRead,
+  setPluginWrite,
   VENDITE_ID,
   venditeUserDisable,
 } from "@weft/core";
@@ -42,17 +43,22 @@ export async function submitPluginAction(form: FormData): Promise<void> {
   let issue: string | undefined;
   try {
     if (business !== undefined && companyId !== undefined) {
-      if (action === "read-on" || action === "read-off") {
-        await setPluginRead(
+      if (
+        action === "read-on" ||
+        action === "read-off" ||
+        action === "write-on" ||
+        action === "write-off"
+      ) {
+        await (action.startsWith("write-") ? setPluginWrite : setPluginRead)(
           business,
           companyId,
           person,
           String(form.get("installation")),
           String(form.get("digest")),
           String(form.get("action")),
-          action === "read-on",
+          action.endsWith("-on"),
         );
-        answer = action === "read-on" ? "enabled" : "disabled";
+        answer = action.endsWith("-on") ? "enabled" : "disabled";
       } else if (action === "enable" || action === "disable" || action === "uninstall") {
         const id = form.get("plugin");
         if (typeof id !== "string" || id.length > 120) {
@@ -104,7 +110,10 @@ export async function submitPluginAction(form: FormData): Promise<void> {
     }
   } catch (error) {
     if (
-      (action === "read-on" || action === "read-off") &&
+      (action === "read-on" ||
+        action === "read-off" ||
+        action === "write-on" ||
+        action === "write-off") &&
       error instanceof Error &&
       error.message === "plugin_read_owner_required"
     )

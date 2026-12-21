@@ -357,7 +357,7 @@ process refuses those grants on its next database connection.
 
 For each upgrade from S35 through S47, stop the app, `work` and `retain`
 before running `pnpm db:provision` and then `pnpm db:migrate`. Provisioning creates `weft_assistant` when that login is missing. `pnpm db:migrate` applies pending migrations in order,
-from `0044_quote_money` through `0083_plugin_numbers`. Migration `0067` lets
+from `0044_quote_money` through `0086_plugin_numbers`. Migration `0067` lets
 the host validate the full installed plugin card at reload and does not
 rewrite existing cards. For S39 to S40, `0048_orders`
 grants three new functions to `weft_business`. Old processes refuse those
@@ -393,11 +393,15 @@ After migration 49, deal and catalog changes require a ready isolation report an
 ## Rotate connector keys
 
 To replace one provider token, the owner opens Settings, finds Connectors and
-chooses **Rotate token**. The previous reference stops working immediately.
+chooses **Rotate token**. The previous reference stops authorizing new requests immediately.
+A request already authorized may complete up to five seconds after rotation.
+Rotate inbound webhook secrets separately and update the sender with the new reference.
 Revoke the old token at the provider too. Disconnect before changing an origin.
 
 To replace the vault root, stop connector traffic, disconnect existing entries,
 replace `WEFT_VAULT_KEY` on all web instances and recreate the app containers.
-Reconnect with fresh provider tokens. Each encrypted value records its key
+Reconnect with fresh provider tokens. Reactivate each inbound action and copy
+its new secret and reference to the sender. Webhooks still bound to the previous
+root return 403. Each encrypted value records its key
 identifier. A different root cannot open old values. There is no automatic
 rewrap. Restore the matching key when restoring a database backup.

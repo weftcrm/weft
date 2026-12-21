@@ -40,6 +40,11 @@ export function supportsEngine(range: string) {
 export function additiveUpgrade(before: PluginManifest, after: PluginManifest) {
   return (
     before.id === after.id &&
+    (!before.data.consentEvidence ||
+      isDeepStrictEqual(before.data.consentEvidence, after.data.consentEvidence)) &&
+    Object.entries(before.data.companySchemas ?? {}).every(([key, schema]) =>
+      isDeepStrictEqual(schema, after.data.companySchemas?.[key]),
+    ) &&
     before.publisher === after.publisher &&
     isDeepStrictEqual(before.providesCapabilities, after.providesCapabilities) &&
     before.data.adds.recordTypes.every((type) => after.data.adds.recordTypes.includes(type)) &&

@@ -485,7 +485,7 @@ export async function writePluginRecord(
   target: PluginContextTarget,
   token: string,
   options: {
-    readonly op: "create" | "update";
+    readonly op: "create" | "update" | "link" | "unlink" | "bindAsset";
     readonly resource: string;
     readonly recordKey: string;
     readonly fields: Readonly<Record<string, unknown>>;
@@ -500,20 +500,43 @@ export async function writePluginRecord(
     !hash ||
     !validTarget(target) ||
     target.operation !== PLUGIN_RECORDS ||
-    (options.op !== "create" && options.op !== "update") ||
+    (options.op !== "create" &&
+      options.op !== "update" &&
+      options.op !== "link" &&
+      options.op !== "unlink" &&
+      options.op !== "bindAsset") ||
     !isDottedName(options.resource) ||
     !isRecordKey(options.recordKey) ||
     options.fields === null ||
     typeof options.fields !== "object" ||
     Array.isArray(options.fields) ||
     (options.op === "create" && options.expectedVersion !== undefined) ||
-    (options.op === "update" && !isPositiveVersion(options.expectedVersion)) ||
+    (options.op !== "create" && !isPositiveVersion(options.expectedVersion)) ||
     (options.idempotencyKey !== undefined && !isUuid(options.idempotencyKey))
   ) {
     return { status: "invalid" };
   }
   const keys = Object.keys(options.fields);
-  if (keys.length < 1 || keys.some((key) => key !== "label" && key !== "value")) {
+  if (options.op === "link" || options.op === "unlink" || options.op === "bindAsset") {
+    const f = options.fields;
+    if (
+      options.policy ||
+      options.idempotencyKey ||
+      typeof f.subject !== "string" ||
+      !isUuid(f.subject) ||
+      (options.op === "bindAsset"
+        ? keys.length !== 5 ||
+          typeof f.asset !== "string" ||
+          !isUuid(f.asset) ||
+          typeof f.proof !== "string" ||
+          !isRecordKey(f.proof) ||
+          !isPositiveVersion(f.proofVersion) ||
+          typeof f.purpose !== "string" ||
+          !/^[a-z][a-z0-9_.-]{0,63}$/.test(f.purpose)
+        : keys.length !== 1)
+    )
+      return { status: "invalid" };
+  } else if (keys.length < 1 || keys.some((key) => key !== "label" && key !== "value")) {
     return { status: "invalid" };
   }
   let raw: {

@@ -58,7 +58,10 @@ export async function runnerFingerprint(root: string): Promise<string> {
           "packages/core/migrations/0080_active_customers.sql",
           "packages/core/migrations/0081_company_records.sql",
           "packages/core/migrations/0082_line_extensions.sql",
-          "packages/core/migrations/0083_plugin_numbers.sql",
+          "packages/core/migrations/0083_inbox.sql",
+          "packages/core/migrations/0084_plugin_reviews.sql",
+          "packages/core/migrations/0085_consent_links.sql",
+          "packages/core/migrations/0086_plugin_numbers.sql",
         ]) {
           const present = await lstat(join(root, migration)).then(
             () => true,
@@ -74,6 +77,11 @@ export async function runnerFingerprint(root: string): Promise<string> {
         await add("packages/core/migrations/0076_plugin_upgrade.sql");
       if (path === "packages/core/src/plugin-integrity/private.ts")
         await add("packages/core/migrations/0073_private_plugin_packages.sql");
+      if (path === "packages/core/src/plugin-runner/assistant-write.ts") {
+        await add("packages/mcp/src/writes.ts");
+        await add("packages/core/src/core-actions.ts");
+        await add("packages/core/src/confirmations.ts");
+      }
       if (path === "packages/core/src/plugin-runner/assistant-read.ts")
         await add("packages/core/migrations/0065_plugin_assistant_read.sql");
       if (path === "packages/core/src/plugin-runner/mcp-tools.ts") {

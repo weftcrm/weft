@@ -463,8 +463,10 @@ export {
   pluginReadSettings,
   pluginSlot,
   pluginSlotCards,
+  pluginToolSettings,
   restorePlugin,
   setPluginRead,
+  setPluginWrite,
   sweepPlugins,
 } from "./plugins.ts";
 export {
@@ -645,6 +647,8 @@ export {
   reviewConfirmation,
 } from "./confirmations.ts";
 export { dispatchConnector } from "./connectors/dispatch.ts";
+export { pendingEffects, verifyEffect } from "./connectors/effects.ts";
+export { changeInbound, listInbound, receiveInbound } from "./connectors/inbound.ts";
 export { changeConnector, listConnectors } from "./connectors/vault.ts";
 export {
   type ContactCustomSettings,

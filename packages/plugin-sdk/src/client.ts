@@ -42,7 +42,7 @@ export interface PluginClient {
   readRecord(resource: string, recordId: string, fields: readonly string[]): Promise<unknown>;
   writeRecord(
     resource: string,
-    op: "create" | "update",
+    op: "create" | "update" | "link" | "unlink" | "bindAsset",
     fields: Readonly<Record<string, unknown>>,
     recordId?: string,
     options?: WriteRecordOptions,

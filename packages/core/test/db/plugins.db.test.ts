@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { execFileSync } from "node:child_process";
-import { createHash, generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
+import { createHash, createHmac, generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import { chmod, cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -9,6 +9,8 @@ import { checkManifestJson } from "@weft/plugin-manifest";
 import saluti from "@weft/plugin-saluti/manifest.json" with { type: "json" };
 import type pg from "pg";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { pendingEffects, sendOnce, verifyEffect } from "../../src/connectors/effects.ts";
+import { changeInbound, listInbound, receiveInbound } from "../../src/connectors/inbound.ts";
 import { changeConnector, listConnectors, useConnector } from "../../src/connectors/vault.ts";
 import { asViewer } from "../../src/contacts.ts";
 import {
@@ -2599,22 +2601,31 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0080_active_customers.sql",
     "packages/core/migrations/0081_company_records.sql",
     "packages/core/migrations/0082_line_extensions.sql",
-    "packages/core/migrations/0083_plugin_numbers.sql",
+    "packages/core/migrations/0083_inbox.sql",
     "packages/core/src/plugin-integrity/upgrade.ts",
     "packages/core/migrations/0078_connectors.sql",
     "packages/core/src/connectors/vault.ts",
     "packages/core/src/connectors/dispatch.ts",
     "packages/core/migrations/0079_plugin_reads.sql",
+    "packages/core/src/connectors/inbound.ts",
+    "packages/core/src/connectors/effects.ts",
+    "packages/core/migrations/0084_plugin_reviews.sql",
+    "packages/core/migrations/0085_consent_links.sql",
+    "packages/core/migrations/0086_plugin_numbers.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
     "packages/core/src/plugins.ts",
     "packages/core/src/plugin-runner/assistant-read.ts",
+    "packages/core/src/plugin-runner/assistant-write.ts",
     "packages/core/src/plugin-runner/mcp-tools.ts",
     "packages/core/src/grants.ts",
     "packages/core/src/tools/mcp-name.ts",
     "packages/mcp/src/protocol.ts",
     "packages/mcp/src/server.ts",
+    "packages/mcp/src/writes.ts",
+    "packages/core/src/core-actions.ts",
+    "packages/core/src/confirmations.ts",
     "plugins/vendite/release/manifest.json",
     "plugins/vendite/release/plugin.mjs",
     "packages/core/test/barrier/run.ts",
@@ -3332,7 +3343,7 @@ it("imports immutable private assets and checks both sites, assignment, purpose 
     adapterKind: "private_assets",
     batchKey: "batch",
   });
-  const bytes = Buffer.from([0, 255, 1, 2]);
+  const bytes = Buffer.alloc(70000, 0xff);
   const input = {
     sourceTable: "originals",
     sourceKey: "original",
@@ -3361,17 +3372,234 @@ it("imports immutable private assets and checks both sites, assignment, purpose 
   await closeImportSession(business, company, owner, session, "completed");
   await expect(apply(input)).rejects.toThrow();
   expect(await issueAssetLink(business, company, sales, blocked.targetId)).toBeUndefined();
+  const pluginId = "com.example.evidence";
+  const proof = "shared.proof",
+    state = "shared.state";
+  const card = {
+    ...saluti,
+    id: pluginId,
+    actions: [],
+    ui: [],
+    jobs: [],
+    data: {
+      adds: { companyRecordTypes: [proof, state] },
+      search: [],
+      export: false,
+      companySchemas: {
+        [state]: {
+          visibility: "all",
+          publicFields: { use: "text", ref: "text", withdrawn: "boolean", when: "timestamp" },
+        },
+      },
+      consentEvidence: {
+        proof,
+        state,
+        purposes: ["archive", "other"],
+        fields: { purpose: "use", proofRef: "ref", revoked: "withdrawn", revokedAt: "when" },
+      },
+      grants: [proof, state].flatMap((resource) =>
+        saluti.data.grants
+          .filter((g) => g.resource === "saluti.greeting")
+          .map((g) => ({ ...g, resource })),
+      ),
+    },
+  };
+  expect(await installPlugin(business, company, owner, JSON.stringify(card))).toEqual({
+    answer: "installed",
+  });
+  await perform("enable", pluginId);
+  const target: PluginContextTarget = {
+    companyId: company,
+    actor: sales,
+    pluginId,
+    publisher: saluti.publisher,
+    operation: "core.plugin.records@1",
+    targetId: subjects[0] as string,
+  };
+  const shape = async (field: string) =>
+    (
+      await admin.query(
+        "select weft.plugin_card_shape(jsonb_set(manifest,'{data,consentEvidence,fields,revoked}',to_jsonb($2::text))) as accepted from weft.plugins where plugin_id=$1 and company_id=$3",
+        [pluginId, field, company],
+      )
+    ).rows[0].accepted;
+  expect(await shape("withdrawn")).toBe(true);
+  for (const field of ["private", "use"]) expect(await shape(field)).toBe(false);
+  const newContext = async () => {
+    const token = await issuePluginContext(business, target);
+    if (!token) throw new Error("Missing context");
+    return token;
+  };
+  let bearer = await newContext();
+  const write = (opts: Parameters<typeof writePluginRecord>[3]) =>
+    writePluginRecord(business, target, bearer, opts);
+  const value = { use: "archive", ref: "document", withdrawn: false, when: null };
+  for (const [resource, recordKey] of [
+    [proof, "document"],
+    [state, "decision"],
+  ] as const) {
+    expect(
+      await write({
+        op: "create",
+        resource,
+        recordKey,
+        fields: { label: "Example", value: resource === proof ? "private" : value },
+        policy: { subjects },
+      }),
+    ).toMatchObject({ status: "saved" });
+  }
+  const asset = blocked.targetId;
+  const bind = (subject: string, expectedVersion = 1, purpose = "archive", proofVersion = 1) =>
+    write({
+      op: "bindAsset",
+      resource: state,
+      recordKey: "decision",
+      expectedVersion,
+      fields: { subject, asset, proof: "document", proofVersion, purpose },
+    });
+  const issue = () => issueAssetLink(business, company, sales, asset);
+  expect(await bind(target.targetId, 1, "other")).toEqual({ status: "denied" });
+  expect(await bind(target.targetId)).toMatchObject({ status: "saved" });
+  expect(await issue()).toBeUndefined();
+  expect(await bind(subjects[1] as string)).toMatchObject({ status: "saved" });
+  const old = (await issue())?.split("#")[1];
+  if (!old) throw new Error("Missing link");
+  const open = (token: string) => openAssetDownload(business, company, sales, asset, token);
+  const snapshot = async () =>
+    (
+      await admin.query("select consent_purpose,bindings from weft.private_assets where id=$1", [
+        asset,
+      ])
+    ).rows[0];
+  const before = await snapshot();
+  expect(before.consent_purpose).toBe("archive");
+  expect(Object.keys(before.bindings)).toHaveLength(2);
+  expect(
+    await write({
+      op: "create",
+      resource: state,
+      recordKey: "alternative",
+      fields: { label: "Alternative", value: { ...value, use: "other" } },
+      policy: { subjects },
+    }),
+  ).toMatchObject({ status: "saved" });
+  expect(
+    await write({
+      op: "bindAsset",
+      resource: state,
+      recordKey: "alternative",
+      expectedVersion: 1,
+      fields: {
+        subject: target.targetId,
+        asset,
+        proof: "document",
+        proofVersion: 1,
+        purpose: "other",
+      },
+    }),
+  ).toEqual({ status: "denied" });
+  expect(await snapshot()).toEqual(before);
+  expect(await open(old)).toBeDefined();
+  const [racing, revision] = await Promise.all([
+    issue(),
+    write({
+      op: "update",
+      resource: proof,
+      recordKey: "document",
+      fields: { label: "Revised" },
+      expectedVersion: 1,
+    }),
+  ]);
+  expect(revision).toMatchObject({ status: "saved" });
+  if (racing)
+    expect(
+      await openAssetDownload(business, company, sales, asset, racing.split("#")[1] as string),
+    ).toBeUndefined();
+  expect(await issue()).toBeUndefined();
+  expect(await bind(target.targetId)).toEqual({ status: "denied" });
+  for (const subject of subjects)
+    expect(await bind(subject, 1, "archive", 2)).toMatchObject({ status: "saved" });
+  const extra = await createContact(business, company, sales, {
+    kind: "person",
+    name: "Additional contact",
+    siteId: first,
+  });
+  let proofVersion = 2;
+  let stateVersion = 1;
+  for (const resource of [proof, state]) {
+    bearer = await newContext();
+    for (const op of ["link", "unlink"] as const) {
+      const token = (await issue())?.split("#")[1];
+      if (!token) throw new Error("Missing link");
+      const expectedVersion = resource === proof ? proofVersion++ : stateVersion++;
+      expect(
+        await write({
+          op,
+          resource,
+          recordKey: resource === proof ? "document" : "decision",
+          fields: { subject: extra },
+          expectedVersion,
+        }),
+      ).toMatchObject({ status: "saved", version: expectedVersion + 1 });
+      expect(await open(token)).toBeUndefined();
+      expect(await issue()).toBeUndefined();
+      for (const subject of subjects)
+        expect(await bind(subject, stateVersion, "archive", proofVersion)).toMatchObject({
+          status: "saved",
+        });
+    }
+  }
+  const survivor = await createContact(business, company, sales, {
+    kind: "person",
+    name: "Current contact",
+    siteId: first,
+  });
+  const prior = (await issue())?.split("#")[1];
+  if (!prior) throw new Error("Missing link");
+  await mergeContacts(business, company, owner, survivor, target.targetId);
+  expect(await open(prior)).toBeUndefined();
+  expect(await issue()).toBeUndefined();
+  await unmergeContacts(business, company, owner, survivor, target.targetId);
+  bearer = await newContext();
+  const rotated = (await issue())?.split("#")[1];
+  const live = (await issue())?.split("#")[1];
+  if (!live || !rotated) throw new Error("Missing link");
+  expect(await open(rotated)).toBeUndefined();
+  expect(await open(old)).toBeUndefined();
+  const stream = (await open(live))?.body.getReader();
+  expect((await stream?.read())?.value?.byteLength).toBe(65536);
+  const update = (withdrawn: boolean, expectedVersion: number) =>
+    write({
+      op: "update",
+      resource: state,
+      recordKey: "decision",
+      fields: { value: { ...value, withdrawn } },
+      expectedVersion,
+    });
+  expect(await update(true, stateVersion)).toMatchObject({ status: "saved" });
+  await expect(stream?.read()).rejects.toThrow();
+  expect(await open(live)).toBeUndefined();
+  expect(await issue()).toBeUndefined();
+  expect(await bind(target.targetId, stateVersion + 1, "archive", proofVersion)).toEqual({
+    status: "denied",
+  });
+  expect(await update(false, stateVersion + 1)).toEqual({ status: "denied" });
   const id = result.targetId;
   const link = await issueAssetLink(business, company, sales, id);
   const token = link?.split("#")[1];
   if (!token) throw new Error("Missing download");
   const read = () => openAssetDownload(business, company, sales, id, token);
-  expect((await read())?.body).toEqual(new Uint8Array(bytes));
+  expect(Buffer.from(await new Response((await read())?.body).arrayBuffer()).equals(bytes)).toBe(
+    true,
+  );
   expect(await openAssetDownload(business, company, owner, id, token)).toBeUndefined();
   await setPersonSites(business, company, owner, sales.id, [first]);
   expect(await read()).toBeUndefined();
   await setPersonSites(business, company, owner, sales.id, [first, second]);
   expect(await read()).toBeDefined();
+  await admin.query("update weft.contacts set assignee=$1 where id=$2", [owner.id, subjects[0]]);
+  expect(await read()).toBeUndefined();
+  await admin.query("update weft.contacts set assignee=$1 where id=$2", [sales.id, subjects[0]]);
   expect(await revokeAsset(business, company, owner, id)).toBe(true);
   expect(await read()).toBeUndefined();
   expect(await issueAssetLink(business, company, sales, id)).toBeUndefined();
@@ -3381,6 +3609,7 @@ it("isolates connector credentials and invalidates references on rotation and re
   const plugin = "com.example.connector";
   const declaration = {
     id: "orders",
+    inbound: ["receive"],
     secretRef: "provider_token",
     baseUrl: "configured-at-install",
     paths: ["/orders"],
@@ -3457,6 +3686,111 @@ it("isolates connector credentials and invalidates references on rotation and re
     const active = (await current())?.reference;
     if (!active) throw new Error("Missing active reference");
     const deliver = () => useConnector(scope, active, async () => true);
+    const setup = {
+      installation,
+      connector: input.connector,
+      reference: null,
+      action: "receive",
+      disconnect: false,
+    };
+    expect(await changeInbound(scope, { ...setup, action: "other" })).toBe(false);
+    const issued = await changeInbound(scope, setup);
+    if (typeof issued !== "object") throw new Error("Missing generated secret");
+    let secret = Buffer.from(issued.secret, "hex");
+    expect(secret.length).toBe(32);
+    expect(JSON.stringify(await listInbound(scope)).includes(issued.secret)).toBe(false);
+    const reference = (await listInbound(scope)).find(
+      (k) => k.installation === installation,
+    )?.reference;
+    if (!reference) throw new Error("Missing inbound reference");
+    const receive = (companyId = company, event = "evt", live = reference) => {
+      const timestamp = String(Math.floor(Date.now() / 1000));
+      const signature = createHmac("sha256", secret)
+        .update([live, "receive", timestamp, event, "{}"].join("\n"))
+        .digest("hex");
+      return receiveInbound(
+        { business, companyId },
+        new Request("https://example.test/api/connectors", {
+          method: "POST",
+          body: "{}",
+          headers: {
+            "x-weft-action": "receive",
+            "x-weft-reference": live,
+            "x-weft-event": event,
+            "x-weft-timestamp": timestamp,
+            "x-weft-signature": signature,
+          },
+        }),
+      );
+    };
+    const forged = await asViewer(
+      business,
+      company,
+      owner,
+      async (client) =>
+        (
+          await client.query("select weft.inbound_accept($1,$2,$3,$4,$5) as accepted", [
+            reference,
+            "receive",
+            "forged",
+            Buffer.from("{}"),
+            randomBytes(32),
+          ])
+        ).rows[0].accepted,
+    );
+    expect(forged).toBe(false);
+    expect(await receive(other)).toBe(false);
+    expect(await Promise.all([receive(), receive()])).toEqual([true, true]);
+    expect(
+      (await admin.query("select 1 from weft.connector_inbox where plugin=$1", [installation]))
+        .rowCount,
+    ).toBe(1);
+    for (let i = 2; i < 60; i++) expect(await receive(company, String(i))).toBe(true);
+    expect(await receive(company, "limited")).toBe(false);
+    expect(await changeInbound(scope, { ...setup, reference, disconnect: true })).toBe(true);
+    expect(await receive(company, "revoked")).toBe(false);
+    const replacement = await changeInbound(scope, setup);
+    if (typeof replacement !== "object") throw new Error("Missing replacement secret");
+    expect(replacement.secret === issued.secret).toBe(false);
+    const renewed = (await listInbound(scope)).find(
+      (k) => k.installation === installation,
+    )?.reference;
+    if (!renewed) throw new Error("Missing replacement reference");
+    expect(await receive(company, "evt", renewed)).toBe(false);
+    secret = Buffer.from(replacement.secret, "hex");
+    expect(await receive(company, "evt", renewed)).toBe(true);
+    expect(
+      (
+        await admin.query("select 1 from weft.connector_inbox where plugin=$1 and event_id='evt'", [
+          installation,
+        ])
+      ).rowCount,
+    ).toBe(1);
+    expect(await receive(company, "new", renewed)).toBe(true);
+    expect(await changeInbound(scope, { ...setup, reference: renewed, disconnect: true })).toBe(
+      true,
+    );
+    const effect = randomUUID();
+    const transport = vi.fn(async (): Promise<boolean> => {
+      throw new Error("stopped after sending");
+    });
+    await expect(sendOnce(scope, active, effect, transport)).rejects.toThrow(
+      "stopped after sending",
+    );
+    expect(await sendOnce(scope, active, effect, transport)).toBe(false);
+    expect(transport).toHaveBeenCalledTimes(1);
+    expect(await pendingEffects(scope)).toMatchObject([{ effect }]);
+    await expect(verifyEffect({ ...scope, actor: sales }, effect)).rejects.toMatchObject({
+      code: "42501",
+    });
+    await admin.query(
+      "update weft.connector_effects set started_at=now()-interval '1 minute' where effect=$1",
+      [effect],
+    );
+    expect(await verifyEffect(scope, effect)).toBe(true);
+    expect(await pendingEffects(scope)).toEqual([]);
+    expect(await sendOnce(scope, active, effect, transport)).toBe(false);
+
     vi.stubEnv("WEFT_VAULT_KEY", randomBytes(32).toString("hex"));
     expect(await deliver()).toBeNull();
     vi.stubEnv("WEFT_VAULT_KEY", root);
@@ -3512,14 +3846,21 @@ it("shares one company record across contacts and protects concurrent writes and
     ui: [],
     jobs: [],
     data: {
-      adds: { companyRecordTypes: [resource, "shared.blind"], numberSeries: ["ticket"] },
+      adds: {
+        companyRecordTypes: [resource, "shared.blind", "shared.joint"],
+        numberSeries: ["ticket"],
+      },
+      companySchemas: { "shared.joint": { visibility: "all" } },
       search: [],
       export: false,
       grants: [
         { resource: "shared.blind", op: "create", fields: ["record_key", "label", "value"] },
         ...saluti.data.grants
           .filter((g) => g.resource === "saluti.greeting")
-          .map((g) => ({ ...g, resource })),
+          .flatMap((g) => [
+            { ...g, resource },
+            { ...g, resource: "shared.joint" },
+          ]),
       ],
     },
   });
@@ -3564,6 +3905,21 @@ it("shares one company record across contacts and protects concurrent writes and
           idempotencyKey,
           ...(assign ? { resource, recordId: "open" } : {}),
         }),
+      joint: () => readPluginRecord(pool, target, token, "shared.joint", "links", ["version"]),
+      change: (
+        op: "link" | "unlink",
+        subject: string,
+        expectedVersion: number,
+        type = resource,
+        key = "links",
+      ) =>
+        writePluginRecord(pool, target, token, {
+          op,
+          resource: type,
+          recordKey: key,
+          fields: { subject },
+          expectedVersion,
+        }),
       malformed: (fields: string) =>
         asViewer(pool, company, viewer, async (client) => {
           const result = await client.query(
@@ -3596,10 +3952,10 @@ it("shares one company record across contacts and protects concurrent writes and
         readPluginRecord(pool, target, token, resource, key, ["value", "version"], {
           statementTimeoutMs: 1500,
         }),
-      update: (key = recordKey) =>
+      update: (key = recordKey, type = resource) =>
         writePluginRecord(pool, target, token, {
           op: "update",
-          resource,
+          resource: type,
           recordKey: key,
           expectedVersion: 1,
           fields: { value: "Edited marker" },
@@ -3686,6 +4042,37 @@ it("shares one company record across contacts and protects concurrent writes and
   expect(await westView.create("open", [remote], true)).toEqual({ status: "denied" });
   expect(await (await context(masked, a)).read("open")).toEqual({ status: "denied" });
 
+  const changes = await context(sales, a);
+  expect(await changes.create("links", [a, b], true, "shared.joint")).toMatchObject({
+    status: "saved",
+  });
+  expect(await northView.joint()).toEqual({ status: "denied" });
+  expect(await changes.joint()).toMatchObject({ status: "ok" });
+  const neighbor = await createContact(business, company, sales, {
+    kind: "person",
+    name: "Nearby",
+    siteId: south,
+  });
+  expect(await southView.update("links", "shared.joint")).toEqual({ status: "denied" });
+  expect(await southView.change("unlink", b, 1, "shared.joint")).toEqual({ status: "denied" });
+  expect(await southView.change("link", neighbor, 1, "shared.joint")).toEqual({ status: "denied" });
+  expect(await southView.change("unlink", b, 2, "shared.joint")).toEqual({ status: "denied" });
+  expect(await changes.change("unlink", b, 1, "shared.joint")).toMatchObject({ status: "saved" });
+  expect(await northView.joint()).toMatchObject({ status: "ok" });
+  expect(await southView.joint()).toEqual({ status: "denied" });
+  expect(await changes.create("links", [a], true)).toMatchObject({ status: "saved" });
+  expect(await changes.change("unlink", a, 1)).toEqual({ status: "denied" });
+  expect(await changes.change("link", remote, 1)).toEqual({ status: "denied" });
+  expect(await northView.change("link", b, 1)).toEqual({ status: "denied" });
+  const concurrent = await Promise.all([changes.change("link", b, 1), second.change("link", b, 1)]);
+  expect(concurrent.map((r) => r.status).sort()).toEqual(["saved", "version_conflict"]);
+  expect(await southView.read("links")).toMatchObject({ status: "ok" });
+  expect(await changes.change("unlink", b, 2)).toMatchObject({ status: "saved", version: 3 });
+  expect(await southView.read("links")).toEqual({ status: "denied" });
+  expect(await changes.change("link", b, 3)).toMatchObject({ status: "saved", version: 4 });
+  expect(await changes.change("unlink", a, 4)).toMatchObject({ status: "saved", version: 5 });
+  expect(await northView.read("links")).toEqual({ status: "denied" });
+  expect(await changes.change("unlink", b, 5)).toEqual({ status: "denied" });
   // Keep the link on the original contact even after the survivor edits the record.
   const absorbed = await createContact(business, company, sales, {
     kind: "person",
@@ -3708,6 +4095,60 @@ it("shares one company record across contacts and protects concurrent writes and
   await unmergeContacts(business, company, owner, survivor, absorbed);
   expect(await (await context(sales, absorbed)).read("merged")).toEqual(shared);
 
+  const history = await openImportSession(business, company, owner, {
+    source: "history",
+    adapterKind: "subject_records",
+    batchKey: "history",
+  });
+  const note = await importSubjectRecord(business, company, owner, history, {
+    kind: "note",
+    sourceTable: "archive",
+    sourceKey: "entry",
+    authorId: sales.id,
+    contactId: absorbed,
+    createdAt: "2019-10-10T10:00:00Z",
+    policy: { subjects: [absorbed] },
+    body: "Example history",
+  });
+  expect(note.outcome).toBe("applied");
+  await closeImportSession(business, company, owner, history, "completed");
+  const notes = async (actor: WebActor, id: string) =>
+    (await readContact(business, company, actor, id))?.notes ?? [];
+  const assign = async (actor: WebActor) =>
+    admin.query("update weft.contacts set assignee=$1 where id=$2", [actor.id, survivor]);
+  const historyView = await context(sales, a);
+  expect(await historyView.create("prior", [a, absorbed])).toMatchObject({ status: "saved" });
+  await assign(owner);
+  await mergeContacts(business, company, owner, survivor, absorbed);
+  expect(await historyView.change("unlink", absorbed, 1, resource, "prior")).toEqual({
+    status: "denied",
+  });
+  expect(await notes(owner, survivor)).toHaveLength(1);
+  expect(await notes(sales, survivor)).toHaveLength(0);
+  await assign(sales);
+  expect(await historyView.change("unlink", absorbed, 1, resource, "prior")).toMatchObject({
+    status: "saved",
+  });
+  const archived = await admin.query(
+    "select id from weft.plugin_company_records where company_id=$1 and record_key='prior'",
+    [company],
+  );
+  const priorId = archived.rows[0].id;
+  await reviewRecord(business, company, sales, "plugin", priorId, "Checked active contacts");
+  expect(
+    (
+      await admin.query(
+        "select restricted from weft.record_subjects where record_id=$1 and ended_at is not null",
+        [priorId],
+      )
+    ).rows,
+  ).toEqual([{ restricted: true }]);
+  expect(await notes(owner, survivor)).toHaveLength(0);
+  expect(await notes(sales, survivor)).toHaveLength(1);
+  await assign(owner);
+  await unmergeContacts(business, company, owner, survivor, absorbed);
+  expect(await notes(owner, absorbed)).toHaveLength(0);
+  expect(await notes(sales, absorbed)).toHaveLength(1);
   const session = await openImportSession(business, company, owner, {
     source: "sample",
     adapterKind: "subject_records",
@@ -3753,6 +4194,7 @@ it("shares one company record across contacts and protects concurrent writes and
     record: { value: fields.value, version: 1 },
   });
   expect(await second.read()).toEqual({ status: "denied" });
+  expect(await changes.change("link", a, 5)).toEqual({ status: "denied" });
   await perform("uninstall", pluginId);
   expect(await first.read()).toEqual({ status: "denied" });
   expect(await installPlugin(business, company, owner, card)).toEqual({ answer: "restored" });
