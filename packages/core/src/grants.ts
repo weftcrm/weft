@@ -194,7 +194,7 @@ const WEB_PLUGINS = [
   "function weft.conversation_sequence_receipt(p_message uuid, p_receipt text): EXECUTE",
   "function weft.conversation_sequences_run_now(): EXECUTE",
   "function weft.import_conversation(p_session uuid, p_token_hash bytea, p_batch_key text, p_source_table text, p_source_key text, p_row jsonb): EXECUTE",
-  "function weft.import_conversation(p_session uuid, p_token_hash bytea, p_batch_key text, p_source_table text, p_source_key text, p_row jsonb, p_originals bytea[]): EXECUTE",
+  "function weft.import_conversation_attachment(p_session uuid, p_token_hash bytea, p_batch_key text, p_source_table text, p_source_key text, p_row jsonb, p_bytes bytea): EXECUTE",
   "function weft.import_conversation_sequence(p_session uuid, p_token_hash bytea, p_batch_key text, p_source_table text, p_source_key text, p_row jsonb): EXECUTE",
   "function weft.automation_change(op text, definition jsonb, rule_id uuid, expected uuid, assignee uuid): EXECUTE",
   "function weft.ai_settings(): EXECUTE",

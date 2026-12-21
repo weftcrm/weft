@@ -18,7 +18,7 @@ import {
 import type pg from "pg";
 import type { PersonActor } from "../actions.ts";
 import { asViewer } from "../contacts.ts";
-import { type AssetImport, handleOriginalError, prepareOriginal } from "./assets.ts";
+import { type AssetImport, handleOriginalError, writeOriginal } from "./assets.ts";
 import { validateSourceKey, validateSourceTable } from "./map.ts";
 import {
   hashImportToken,
@@ -61,6 +61,9 @@ export type ConversationImportReceipt =
   | { readonly outcome: "skipped"; readonly targetId: string; readonly receiptId: string }
   | { readonly outcome: "conflict" };
 
+// Throw through asViewer so even an ordinary conflict rolls back earlier files.
+class ConversationConflict extends Error {}
+
 export async function importConversation(
   pool: pg.Pool,
   company: string,
@@ -72,10 +75,10 @@ export async function importConversation(
     throw new ImportInputError("channelKind", "unsupported channel kind");
   }
   const lineKey = normalizeLineKey(input.lineKey);
-  const originals = (input.attachments ?? []).map(prepareOriginal);
+  const originals = input.attachments ?? [];
   if (
     typeof input.body !== "string" ||
-    (!input.body.trim() && !originals.length) ||
+    (!input.body.length && !originals.length) ||
     input.body.length > 10_000
   ) {
     throw new ImportInputError("body", "expected text or attachments, at most 10000 characters");
@@ -103,37 +106,41 @@ export async function importConversation(
     ...(input.peerPhone ? { peerPhone: input.peerPhone } : {}),
     ...(input.subject ? { subject: input.subject } : {}),
     body: input.body,
-    ...(originals.length
-      ? {
-          attachments: originals.map(({ sourceTable, sourceKey, row }) => ({
-            sourceTable,
-            sourceKey,
-            row,
-          })),
-        }
-      : {}),
     sentAt: input.sentAt,
     origin: classification.origin,
     label: classification.label,
   };
 
   return asViewer(pool, company, person, async (client) => {
+    const attachments = [];
+    for (const original of originals) {
+      const { answer, metadata } = await writeOriginal(client, session, original, "conversations");
+      if (answer.outcome === "conflict") throw new ConversationConflict();
+      attachments.push(metadata);
+    }
     const result = await client.query<{ answer: ConversationImportReceipt }>(
-      "select weft.import_conversation($1,$2,$3,$4,$5,$6,$7) as answer",
+      "select weft.import_conversation($1,$2,$3,$4,$5,$6) as answer",
       [
         validateImportUuid(session.sessionId, "sessionId"),
         hashImportToken(session.token),
         session.batchKey,
         validateSourceTable(input.sourceTable),
         validateSourceKey(input.sourceKey),
-        JSON.stringify(row),
-        originals.map((original) => original.bytes),
+        JSON.stringify(attachments.length ? { ...row, attachments } : row),
       ],
     );
     const answer = result.rows[0]?.answer;
     if (!answer) throw new Error("Missing conversation import receipt");
+    if (answer.outcome === "conflict") throw new ConversationConflict();
     return answer;
-  }).catch(handleOriginalError);
+  }).catch((error: unknown): ConversationImportReceipt => {
+    if (
+      error instanceof ConversationConflict ||
+      (error instanceof Error && "code" in error && error.code === "P1098")
+    )
+      return { outcome: "conflict" };
+    return handleOriginalError(error);
+  });
 }
 
 export interface ConversationSequenceImport {

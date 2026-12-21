@@ -8,6 +8,7 @@ import { SimulatedChannelAdapter } from "@weft/plugin-conversations";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { asViewer } from "../../src/contacts.ts";
+import { writeOriginal } from "../../src/import/assets.ts";
 import { hashImportToken } from "../../src/import/session.ts";
 import {
   AFTER_SALES,
@@ -453,6 +454,45 @@ describe("conversations on PostgreSQL (S83)", () => {
       );
     }
   });
+  it("skips a pre-0099 whitespace-only receipt but rejects new blank messages", async () => {
+    const session = await openImportSession(business, COMPANY, owner, {
+      source: "legacy_blank",
+      adapterKind: "conversations",
+      batchKey: "legacy",
+    });
+    const row = {
+      channelKind: "email" as const,
+      lineKey: "default",
+      direction: "inbound" as const,
+      body: "   ",
+      sentAt: "2024-01-01T10:00:00Z",
+    };
+    const apply = () =>
+      importConversation(business, COMPANY, owner, session, {
+        ...row,
+        sourceTable: "mail",
+        sourceKey: "blank",
+      });
+    await expect(apply()).rejects.toThrow(/text or attachments/);
+    // Seed the exact version-one receipt that the old importer would have stored.
+    const targetId = randomUUID();
+    await admin.query(
+      `insert into weft.import_records(company_id,session_id,source,source_table,source_key,
+      transform_version,fingerprint,target_kind,target_id,outcome,batch_key,original_created_at)
+      values ($1,$2,'legacy_blank','mail','blank',1,sha256(convert_to($3::jsonb::text,'UTF8')),
+      'conversation_message',$4,'applied','legacy',$5)`,
+      [
+        COMPANY,
+        session.sessionId,
+        JSON.stringify({ ...row, threadState: "archived", origin: "email", label: "uncertain" }),
+        targetId,
+        row.sentAt,
+      ],
+    );
+    expect(await apply()).toMatchObject({ outcome: "skipped", targetId });
+    await closeImportSession(business, COMPANY, owner, session, "completed");
+  });
+
   it("publishes historical attachments atomically and checks the thread on outstanding links", async () => {
     const create = (name: string) =>
       createContact(business, COMPANY, giulia, {
@@ -490,6 +530,12 @@ describe("conversations on PostgreSQL (S83)", () => {
     };
     const apply = (attachments: (typeof file)[]) =>
       importConversation(business, COMPANY, owner, session, { ...row, attachments });
+    // A caller cannot commit just the first file, even outside the kit.
+    await expect(
+      asViewer(business, COMPANY, owner, (client) =>
+        writeOriginal(client, session, file, "conversations"),
+      ),
+    ).rejects.toThrow("unlinked conversation attachment");
     await expect(apply([])).rejects.toThrow(/text or attachments/);
     await expect(apply([{ ...file, sha256: "0".repeat(64) }])).rejects.toThrow("file_malformed");
     await expect(apply([{ ...file, bytes: Buffer.alloc(0) }])).rejects.toThrow("file_empty");
@@ -501,6 +547,9 @@ describe("conversations on PostgreSQL (S83)", () => {
         { ...second, bytes: large, sha256: createHash("sha256").update(large).digest("hex") },
       ]),
     ).rejects.toThrow("file_too_big");
+    await expect(apply([file, { ...second, sha256: "0".repeat(64) }])).rejects.toThrow(
+      "file_malformed",
+    );
     expect(await apply([file, file])).toEqual({ outcome: "conflict" });
     const records = async () =>
       (
@@ -521,6 +570,7 @@ describe("conversations on PostgreSQL (S83)", () => {
       outcome: "skipped",
       targetId: result.targetId,
     });
+    expect(await apply([{ ...file, sourceKey: "new-file" }])).toEqual({ outcome: "conflict" });
     expect(await apply([second, file])).toEqual({ outcome: "conflict" });
     expect(await records()).toEqual(before);
     await closeImportSession(business, COMPANY, owner, session, "completed");

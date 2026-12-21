@@ -237,14 +237,42 @@ language sql volatile security definer set search_path='' as $$
   select weft.import_original('private_assets',$1,$2,$3,$4,$5,$6,$7)
 $$;
 
+-- Binary originals arrive in separate statements on the same connection.
+-- An incomplete batch must not publish standalone assets, even on direct SQL.
+create function weft.require_conversation_attachment() returns trigger
+language plpgsql security definer set search_path='' as $$
+begin
+  if new.company_id is distinct from weft.require_company() then
+    raise exception 'invalid attachment tenant' using errcode='42501';
+  end if;
+  if exists(select from weft.import_sessions s where s.company_id=new.company_id
+      and s.id=new.session_id and s.adapter_kind='conversations')
+    and not exists(select from weft.conversation_attachments a
+      where a.company_id=new.company_id and a.id=new.target_id) then
+    raise exception 'unlinked conversation attachment' using errcode='23514';
+  end if;
+  return null;
+end $$;
+revoke all on function weft.require_conversation_attachment() from public;
+create constraint trigger conversation_attachment_required after insert on weft.import_records
+  deferrable initially deferred for each row when (new.target_kind='asset')
+  execute function weft.require_conversation_attachment();
+
+create function weft.import_conversation_attachment(p_session uuid,p_token_hash bytea,p_batch_key text,
+  p_source_table text,p_source_key text,p_row jsonb,p_bytes bytea) returns jsonb
+language sql volatile security definer set search_path='' as $$
+  select weft.import_original('conversations',$1,$2,$3,$4,$5,$6,$7)
+$$;
+revoke all on function weft.import_conversation_attachment(uuid,bytea,text,text,text,jsonb,bytea) from public;
+grant execute on function weft.import_conversation_attachment(uuid,bytea,text,text,text,jsonb,bytea) to weft_business;
+
 create or replace function weft.import_conversation(
   p_session uuid,
   p_token_hash bytea,
   p_batch_key text,
   p_source_table text,
   p_source_key text,
-  p_row jsonb,
-  p_originals bytea[]
+  p_row jsonb
 ) returns jsonb language plpgsql volatile security definer set search_path = '' as $$
 declare
   tenant uuid := weft.require_company();
@@ -272,17 +300,14 @@ declare
   receipt uuid;
   attachments jsonb := coalesce(p_row->'attachments','[]'::jsonb);
   attachment jsonb;
-  result jsonb;
+  original_id uuid;
   pos integer := 0;
 begin
   perform weft.require_web_credential();
   perform weft.lock_team(tenant);
   sess := weft.import_require_open_session(p_session, p_token_hash, 'conversations', p_batch_key);
-  if jsonb_typeof(attachments)<>'array' or cardinality(p_originals) is distinct from jsonb_array_length(attachments) then
+  if jsonb_typeof(attachments)<>'array' then
     raise exception 'missing conversation attachment' using errcode='22023';
-  end if;
-  if coalesce(body_val,'') ~ '^[[:space:]]*$' and attachments='[]' then
-    raise exception 'message requires text or attachments' using errcode='22023';
   end if;
   if p_batch_key is null or sess.adapter_version <> 1
     or kind_val not in ('email','whatsapp_business','whatsapp_web','simulated')
@@ -296,14 +321,6 @@ begin
     raise exception 'invalid historical conversation row' using errcode = '22023';
   end if;
 
-  -- Check even a skipped replay against the bytes presented this time.
-  for attachment in select value from jsonb_array_elements(attachments) loop
-    pos := pos + 1;
-    if p_originals[pos] is null or encode(sha256(p_originals[pos]),'hex') is distinct from attachment->'row'->>'sha256' then
-      raise exception 'invalid attachment fingerprint' using errcode='22023';
-    end if;
-  end loop;
-
   select * into prior from weft.import_records r
     where r.company_id = tenant
       and r.source = sess.source
@@ -315,6 +332,11 @@ begin
       return jsonb_build_object('outcome', 'skipped', 'targetId', prior.target_id, 'receiptId', prior.id);
     end if;
     return jsonb_build_object('outcome', 'conflict');
+  end if;
+
+  -- Prior versions accepted whitespace-only bodies. Preserve exact replays.
+  if coalesce(body_val,'') ~ '^[[:space:]]*$' and attachments='[]' then
+    raise exception 'message requires text or attachments' using errcode='22023';
   end if;
 
   is_restricted := label_val <> 'operational'
@@ -375,16 +397,19 @@ begin
     );
   end if;
 
-  pos := 0;
   for attachment in select value from jsonb_array_elements(attachments) loop
     pos := pos + 1;
-    result := weft.import_original('conversations',p_session,p_token_hash,p_batch_key,
-      attachment->>'sourceTable',attachment->>'sourceKey',attachment->'row',p_originals[pos]);
-    if result->>'outcome' <> 'applied' then
+    select r.target_id into original_id from weft.import_records r
+      where r.company_id=tenant and r.source=sess.source and r.session_id=sess.id
+        and r.source_table=attachment->>'sourceTable' and r.source_key=attachment->>'sourceKey'
+        and r.target_kind='asset' and r.transform_version=1
+        and r.fingerprint=sha256(convert_to((attachment->'row')::text,'UTF8'));
+    if not found or exists(select from weft.conversation_attachments a
+        where a.company_id=tenant and a.id=original_id) then
       raise exception 'attachment source conflict' using errcode='P1098';
     end if;
     insert into weft.conversation_attachments(company_id,message_id,position,id)
-      values(tenant,v_msg_id,pos,(result->>'targetId')::uuid);
+      values(tenant,v_msg_id,pos,original_id);
   end loop;
 
   insert into weft.import_records(
@@ -403,15 +428,4 @@ begin
     'threadId', v_thread_id,
     'receiptId', receipt
   );
-exception when sqlstate 'P1098' then
-  return '{"outcome":"conflict"}';
 end $$;
-
-revoke all on function weft.import_conversation(uuid,bytea,text,text,text,jsonb,bytea[]) from public;
-grant execute on function weft.import_conversation(uuid,bytea,text,text,text,jsonb,bytea[]) to weft_business;
-
-create or replace function weft.import_conversation(p_session uuid,p_token_hash bytea,p_batch_key text,
-  p_source_table text,p_source_key text,p_row jsonb) returns jsonb
-language sql volatile security definer set search_path='' as $$
-  select weft.import_conversation($1,$2,$3,$4,$5,$6,'{}'::bytea[])
-$$;
