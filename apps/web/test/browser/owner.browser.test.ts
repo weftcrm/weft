@@ -5729,7 +5729,6 @@ test("Giulia drafts a quote for Anna with two chairs while Sales is on", async (
   const context = await browser.newContext({
     baseURL: `http://127.0.0.1:${READY_PORT}`,
     locale: "it-IT",
-    hasTouch: true,
   });
   const act = { timeout: 15_000 };
   try {
@@ -5855,50 +5854,6 @@ test("Giulia drafts a quote for Anna with two chairs while Sales is on", async (
       await page.goto(link.href);
       await page.reload();
       await expect(page.locator("[data-quote-prints]")).toBeVisible();
-      await expect(page.locator("[data-quote-print]")).toHaveCount(0);
-    });
-    await test.step("deposit, payment copy and settlement", async () => {
-      const owner = await ownerContext(browser, `http://127.0.0.1:${READY_PORT}`);
-      try {
-        const admin = await owner.newPage();
-        await admin.setViewportSize({ width: 1440, height: 900 });
-        await admin.goto(page.url());
-        const manage = admin.locator("#payments details");
-        await manage.locator("summary").press("Enter", act);
-        await manage.locator('input[name="details"]').fill("Sample Bank 123", act);
-        await manage.getByRole("checkbox").check(act);
-        await manage.getByRole("button").click(act);
-        await expect(admin.locator("[data-bank-copy]")).toBeVisible();
-      } finally {
-        await owner.close();
-      }
-      const viewport = page.viewportSize();
-      await page.setViewportSize({ width: 390, height: 844 });
-      await page.reload();
-      const section = page.locator("#payments");
-      await expect(section.locator("details")).toHaveCount(0);
-      const receive = async (amount: string) => {
-        const form = section.locator("[data-movement]");
-        await form.locator('input[name="amount"]').fill(amount, act);
-        await form.getByRole("checkbox").check(act);
-        await form.getByRole("button").tap(act);
-      };
-      await receive("16,00");
-      await expect(section).toContainText("Residuo 200,00 EUR");
-      await page.setViewportSize({ width: 768, height: 1024 });
-      const copy = section.locator("[data-bank-copy]");
-      await copy.locator("select").selectOption({ label: "Sample Bank 123" });
-      const pending = page.waitForEvent("download", { timeout: 15000 });
-      await copy.getByRole("button").click(act);
-      const stream = await (await pending).createReadStream();
-      const chunks: Buffer[] = [];
-      for await (const chunk of stream) chunks.push(Buffer.from(chunk));
-      expect(printedText(Buffer.concat(chunks), await loadPrintFonts())).toContain(
-        "Sample Bank 123",
-      );
-      await receive("200");
-      await expect(section).toContainText("Residuo 0,00 EUR");
-      if (viewport) await page.setViewportSize(viewport);
       await expect(page.locator("[data-quote-print]")).toHaveCount(0);
     });
     await test.step("quote-print", async () => {
@@ -6639,7 +6594,7 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
   const baseURL = `http://127.0.0.1:${READY_PORT}`;
   const open = () => browser.newPage({ baseURL, locale: "it-IT" });
   const admin = await open();
-  const page = await open();
+  const page = await browser.newPage({ baseURL, locale: "it-IT", hasTouch: true });
   const luca = await open();
   const errors = [admin, page, luca].map(pageErrors);
   let app: ChildProcess | undefined;
@@ -6713,6 +6668,42 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
         await expect(page.locator("[data-quote-totals]")).toContainText("180,00 EUR");
         return new URL(page.url()).pathname;
       });
+    await test.step("deposit, payment copy and settlement", async () => {
+      await admin.setViewportSize({ width: 1440, height: 900 });
+      await admin.goto(quote);
+      const manage = admin.locator("#payments details");
+      await manage.locator("summary").press("Enter");
+      await manage.locator('input[name="details"]').fill("Sample Bank 123");
+      await manage.getByRole("checkbox").check();
+      await manage.getByRole("button").click();
+      await expect(admin.locator("[data-bank-copy]")).toBeVisible();
+      const viewport = page.viewportSize();
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto(quote);
+      const section = page.locator("#payments");
+      await expect(section.locator("details")).toHaveCount(0);
+      const receive = async (amount: string) => {
+        const form = section.locator("[data-movement]");
+        await form.locator('input[name="amount"]').fill(amount);
+        await form.getByRole("checkbox").check();
+        await form.getByRole("button").tap();
+      };
+      await receive("16,00");
+      await expect(section).toContainText("Residuo 164,00 EUR");
+      await page.setViewportSize({ width: 768, height: 1024 });
+      const copy = section.locator("[data-bank-copy]");
+      await copy.locator("select").selectOption({ label: "Sample Bank 123" });
+      const bytes = await downloaded(copy.getByRole("button"));
+      expect(
+        readPrintedText(bytes, await loadPrintFonts())
+          .runs.map((run) => run.text)
+          .join("\n"),
+      ).toContain("Sample Bank 123");
+      await receive("164");
+      await expect(section).toContainText("Residuo 0,00 EUR");
+      if (viewport) await page.setViewportSize(viewport);
+      await expect(page.locator("[data-quote-print]")).toHaveCount(0);
+    });
     const { pdf, signed } =
       await test.step("5. Giulia prints and accepts with the signed sheet", async () => {
         await page.getByRole("button", { name: "Stampa PDF" }).click();
