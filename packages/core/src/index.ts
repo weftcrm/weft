@@ -3,9 +3,38 @@
 export { ACTIVE_CUSTOMERS, readCallsToday } from "./active-customers.ts";
 export { type AgendaOption, configureAgenda, readAgendaOptions } from "./activities.ts";
 export { type RecordPolicy, recordPolicy, restrictedText } from "./authorize.ts";
+export {
+  CONVERSATIONS_ID,
+  type ConversationAlertRow,
+  type ConversationChannelRow,
+  type ConversationMessageRow,
+  type ConversationThreadDetail,
+  type CrossSiteDuplicateNotice,
+  DEFAULT_QUICK_REPLIES,
+  DEFAULT_SIMULATED_CHANNELS,
+  ensureDefaultConversationChannels,
+  extractTemplateVariables,
+  listConversationAlerts,
+  listConversationChannels,
+  listConversationTemplates,
+  listConversationThreads,
+  type ReceiveMessageInput,
+  type ReceiveMessageResult,
+  readConversationThread,
+  receiveConversationMessage,
+  renderTemplate,
+  type SendMessageResult,
+  saveConversationTemplate,
+  sendConversationReply,
+} from "./conversations.ts";
 export { type AgendaImport, importAgenda } from "./import/agenda.ts";
 export { type AssetImport, importAsset } from "./import/assets.ts";
 export { importStatusChange, type StatusImport } from "./import/contacts.ts";
+export {
+  type ConversationImport,
+  type ConversationImportReceipt,
+  importConversation,
+} from "./import/conversations.ts";
 export { importSubjectRecord, type SubjectImport } from "./import/subjects.ts";
 export { importTeamRecord, type TeamReceipt, type TeamRecord } from "./import/team.ts";
 

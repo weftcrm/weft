@@ -121,7 +121,7 @@ The UI refresh foundation is on `main` (pull request 61): a side menu that follo
 
 ## Next
 
-The public install pages name upgrades through S47. Pending migrations now run through `0087_import_dates`. `0064` replaces `weft.contact_directory_for` so one directory query resolves contact read grants once and then matches those scopes on each row. `0065` adds `weft.companies.grant_generation`. The counter moves when a tenant permission or a record's visibility changes. A company name change and an ordinary contact edit do not move it. `0066` adds `weft.assistant_plugin_installation` and `weft.assistant_plugin_sales_rows`. The catalogue describes permissions and confirmation classes. A delegated write that needs confirmation is issued by `weft.assistant_request`. `weft.request_confirmation` is no longer granted to `weft_assistant`. `weft.team_effect` still checks the reserved step. Migrations 0055, 0056 and 0058 still have no slice number in the code or in a merged pull request title. Assistants start disabled on a new installation.
+The public install pages name upgrades through S47. Pending migrations now run through `0088_conversations`. `0064` replaces `weft.contact_directory_for` so one directory query resolves contact read grants once and then matches those scopes on each row. `0065` adds `weft.companies.grant_generation`. The counter moves when a tenant permission or a record's visibility changes. A company name change and an ordinary contact edit do not move it. `0066` adds `weft.assistant_plugin_installation` and `weft.assistant_plugin_sales_rows`. The catalogue describes permissions and confirmation classes. A delegated write that needs confirmation is issued by `weft.assistant_request`. `weft.request_confirmation` is no longer granted to `weft_assistant`. `weft.team_effect` still checks the reserved step. Migrations 0055, 0056 and 0058 still have no slice number in the code or in a merged pull request title. Assistants start disabled on a new installation.
 
 - **MCP reads** are on `main`. [`packages/mcp`](../packages/mcp) is a separate process. [`0059_assistant_reads.sql`](../packages/core/migrations/0059_assistant_reads.sql) admits a request when the person has fewer than 240 hits in one minute and the connection has fewer than 120 hits in one minute and fewer than 2,000 hits in one hour. `tools/list` returns twenty core read tools plus `confirmation_result` while Sales is off. A write credential also lists twelve ordinary changes and five confirmation requests. Compose runs the process as `weft_assistant` and the edge proxies `POST /mcp`. See [Decisions](./decisions.md#mcp-reads) and [Testing](./testing.md#mcp-reads).
 - **MCP writes** are on `main`. [`0060_assistant_writes.sql`](../packages/core/migrations/0060_assistant_writes.sql) grants `weft.assistant_write` only to `weft_assistant`. One person shares 30 writes in one minute and 10 of one bucket in ten minutes. [`operations.ts`](../packages/mcp/src/operations.ts) runs the twelve core ordinary tools at once. The five core confirmation tools return a review link. An echoed `requestState` only polls `weft.confirmation_result`. See [Decisions](./decisions.md#mcp-writes).
@@ -181,5 +181,24 @@ or dialing. No assistant tools are added.
 Run the plugin unit tests, the activities database suite and the owner browser suite
 to check ordering, the UTC boundary, repeat runs, site changes, keyboard and touch,
 back navigation, reload and disabling.
+
+### Conversations (S83)
+
+Install **Conversations** (`com.weft.conversations`) independently in Settings. Its bilingual menu opens
+`/plugins/com.weft.conversations` and adds a contact detail tab. `@weft/plugin-manifest` registers the
+`conversations.channel` capability (`^1`) for downstream channel plugins and summarizes it in English and Italian.
+Migration [0088](../packages/core/migrations/0088_conversations.sql) adds tenant-scoped tables for channels/lines,
+threads, messages, shared templates and quick replies, and text-free service alerts, extends `weft.record_subjects`
+with `conversation_message`, and adds the S60 `conversations` historical archive import (`weft.import_conversation`).
+
+List views omit message body previews. Uncertain and health text is classified locally as restricted and visible
+only to the assignee until reclassified with a recorded reason via `weft.review_record`. Service alerts carry only
+unread counts and thread links, rechecking live contact visibility on read so site moves hide alerts immediately.
+Unlinked inbound messages surface only the minimal cross-site duplicate notice (site and assignee). Outbound replies
+enforce `client_key` idempotency. Historical imports emit zero alerts or outbound effects. No assistant MCP tools
+are added.
+
+Run the `plugins/conversations` unit tests, `packages/core/test/db/conversations.db.test.ts` on PostgreSQL 18 and 19,
+and the owner browser suite to verify simulated email and two messaging lines, text-free alerts, templates, and disabling.
 
 Update this page in the pull request that merges a slice. Back to the [Overview](./overview.md).

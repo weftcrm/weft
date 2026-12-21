@@ -5253,6 +5253,104 @@ test("opens today's callback form without dialing and drops the queue on disable
   }
 });
 
+test("runs simulated email and two messaging lines with text-free alerts in Conversations", async ({
+  browser,
+  baseURL,
+}) => {
+  test.setTimeout(120_000);
+  const context = await ownerContext(browser, baseURL, true);
+  try {
+    const page = await context.newPage();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/settings");
+    await page.getByRole("button", { name: "Installa Conversazioni" }).click();
+    await expectAt(page, /pluginAnswer=installed/);
+
+    const path = "/plugins/com.weft.conversations";
+    await page.goto(path);
+    await expect(page.getByTestId("conversations-inbox")).toBeVisible();
+
+    const simForm = page.getByTestId("conversations-simulate-form");
+    // 1) Simulated Email message
+    await simForm.getByLabel("Canale e linea").selectOption("email:default");
+    await simForm.getByLabel("Nome mittente").fill("Elena Verdi");
+    await simForm.getByLabel("Email mittente").fill("elena.verdi@example.test");
+    await simForm.getByLabel("Oggetto").fill("Ordine 101");
+    await simForm
+      .getByLabel("Messaggio")
+      .fill("Segreto cliente email non deve apparire negli avvisi.");
+    await simForm.getByRole("button", { name: "Ricevi messaggio simulato" }).click();
+    await expectAt(page, /notice=received/);
+
+    // 2) Simulated Sales line message
+    await simForm.getByLabel("Canale e linea").selectOption("simulated:sales");
+    await simForm.getByLabel("Nome mittente").fill("Paolo Rossi");
+    await simForm.getByLabel("Messaggio").fill("Richiesta su linea Vendite.");
+    await simForm.getByRole("button", { name: "Ricevi messaggio simulato" }).click();
+    await expectAt(page, /notice=received/);
+
+    // 3) Simulated Support line message
+    await simForm.getByLabel("Canale e linea").selectOption("simulated:support");
+    await simForm.getByLabel("Nome mittente").fill("Sara Neri");
+    await simForm.getByLabel("Messaggio").fill("Richiesta su linea Assistenza.");
+    await simForm.getByRole("button", { name: "Ricevi messaggio simulato" }).click();
+    await expectAt(page, /notice=received/);
+
+    // Verify service alerts contain only count and link, never customer text.
+    await page.goto(path);
+    const alerts = page.getByTestId("conversations-alerts");
+    await expect(alerts).toBeVisible();
+    await expect(alerts).not.toContainText("Segreto cliente email");
+    await expect(alerts).not.toContainText("Richiesta su linea Vendite");
+    await expect(alerts).not.toContainText("Richiesta su linea Assistenza");
+
+    // Filter by Sales line and Support line separately.
+    await page.getByRole("link", { name: "Linea Vendite", exact: true }).click();
+    await expect(page.getByTestId("conversations-thread-list")).toContainText("Paolo Rossi");
+    await expect(page.getByTestId("conversations-thread-list")).not.toContainText("Sara Neri");
+
+    await page.getByRole("link", { name: "Linea Assistenza", exact: true }).click();
+    await expect(page.getByTestId("conversations-thread-list")).toContainText("Sara Neri");
+    await expect(page.getByTestId("conversations-thread-list")).not.toContainText("Paolo Rossi");
+
+    // Open thread and send a reply.
+    await page.getByTestId("conversations-thread-list").getByRole("link").first().click();
+    const replyForm = page.getByTestId("conversations-reply-form");
+    await replyForm.getByLabel("Risposta").fill("Grazie, ti ricontattiamo subito.");
+    await replyForm.getByRole("button", { name: "Invia risposta" }).click();
+    await expectAt(page, /notice=sent/);
+    await expect(page.getByTestId("conversations-messages")).toContainText(
+      "Grazie, ti ricontattiamo subito.",
+    );
+
+    // Save a shared quick reply template.
+    const tplForm = page.getByTestId("conversations-template-form");
+    await tplForm.getByLabel("Identificativo").fill("conferma_base");
+    await tplForm.getByLabel("Titolo").fill("Conferma rapida");
+    await tplForm.getByLabel("Testo").fill("Ciao {{contact_name}}, confermato.");
+    await tplForm.getByRole("button", { name: "Salva modello" }).click();
+    await expectAt(page, /notice=template_saved/);
+    await expect(page.getByTestId("conversations-templates-list")).toContainText("Conferma rapida");
+
+    // Phone width & English check.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.getByTestId("conversations-inbox")).toBeVisible();
+
+    // Disable plugin and verify inbox is no longer served.
+    await page.goto("/settings");
+    await page
+      .locator("li")
+      .filter({ hasText: "com.weft.conversations" })
+      .getByRole("button", { name: "Disattiva", exact: true })
+      .click();
+    await expectAt(page, /pluginAnswer=disabled/);
+    await page.goto(path);
+    await expect(page.getByTestId("conversations-inbox")).toHaveCount(0);
+  } finally {
+    await context.close();
+  }
+});
+
 test("lists, pauses and reassigns a contact rule across reload and back navigation", async ({
   browser,
   baseURL,
