@@ -56,6 +56,16 @@ export async function importTeamRecord(
   const table = validateSourceTable(record.sourceTable);
   const key = validateSourceKey(record.sourceKey);
   const { kind, name, createdAt } = record;
+  if (record.kind === "role") {
+    if (typeof record.required !== "boolean")
+      throw new ImportInputError("required", "expected a boolean");
+    if (
+      !Array.isArray(record.bundles) ||
+      !record.bundles.length ||
+      record.bundles.some((b) => !Array.isArray(b.fields) || !b.fields.length)
+    )
+      throw new ImportInputError("bundles", "select at least one permission per bundle");
+  }
   const base = { kind, name: name.trim(), createdAt };
   const row =
     record.kind === "person"
@@ -85,7 +95,7 @@ export async function importTeamRecord(
       const prior = await readImportReceipt(pool, companyId, actor, session, table, key);
       const id = prior?.targetId ?? randomUUID();
       try {
-        if (prior) {
+        if (prior || kind === "person" || kind === "role") {
           const replay = await asViewer(
             pool,
             companyId,
@@ -113,6 +123,12 @@ export async function importTeamRecord(
           message?: string;
           code?: string;
         };
+        if (
+          cause.message === "team_address_taken" ||
+          (cause.code === "23505" &&
+            (cause as { constraint?: string }).constraint === "users_email_key")
+        )
+          throw new ImportInputError("email", "address already in use");
         if (cause.code === "42501")
           throw new ImportSessionError(
             cause.message === "import_session_closed" ? "closed" : "refused",

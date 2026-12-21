@@ -143,6 +143,14 @@ function requiredMembers(schema: McpObject<unknown>): boolean {
   return schema.required?.every((key) => Object.hasOwn(schema.properties, key)) ?? true;
 }
 
+/** MCP dispatch flattens dots, so distinct action IDs can share one public name. */
+export function registerMcpName(names: Set<string>, id: string): boolean {
+  const name = id.replaceAll(".", "_");
+  if (names.has(name) || !/^[a-zA-Z0-9_-]{1,64}$/.test(name)) return false;
+  names.add(name);
+  return true;
+}
+
 export function validMcpCard(card: McpCard): boolean {
   if (!requiredMembers(card.inputSchema) || !requiredMembers(card.outputSchema)) return false;
   if (!Object.values(card.inputSchema.properties).every(scalarBounds)) return false;

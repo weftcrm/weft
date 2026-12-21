@@ -85,6 +85,7 @@ const SHIPPED = [
   "0076_plugin_upgrade",
   "0077_private_assets",
   "0078_connectors",
+  "0079_plugin_reads",
 ];
 
 const databases: TestDatabase[] = [];

@@ -67,10 +67,7 @@ if (line !== null) {
   if (start && start.type === "start" && token.length > 0 && token.length <= 200) {
     const operation = start.input?.operation;
     const code = deny(operation);
-    if (
-      start.result === true &&
-      (operation === "sales.quotes.list@1" || operation === "sales.orders.list@1")
-    ) {
+    if (start.result === true && ACTIONS.has(operation)) {
       write({ id: "vendite-1", token, method: "records.list", params: {} });
       const reply = JSON.parse((await readLine()) ?? "null");
       if (reply?.id === "vendite-1" && reply.ok === true && Array.isArray(reply.result)) {

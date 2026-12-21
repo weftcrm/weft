@@ -49,6 +49,8 @@ it("refuses a plugin tool that would take a core tool name", () => {
   expect([...pluginMcpToolNames(core, PLUGIN_MCP_TOOL_KEYS).keys()]).toEqual([
     "sales_quotes_list",
     "sales_orders_list",
+    "sales_products_list",
+    "sales_deals_list",
   ]);
   for (const key of ["site.list", "site_list", "quote.create"])
     expect(() => pluginMcpToolNames(core, [key]), key).toThrow(/takes the core tool name/);

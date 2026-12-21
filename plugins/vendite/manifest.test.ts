@@ -88,10 +88,12 @@ it("Vendite denies an action of 120 bytes and one past that limit", async () => 
   expect(pastLines.some((line) => JSON.stringify(line).includes("actions.call"))).toBe(false);
 });
 
-it("declares two read-only MCP tools with bounded schemas and summarizes their read sets", () => {
+it("declares four read-only MCP tools with bounded schemas and summarizes their read sets", () => {
   const checked = checkManifestJson(manifest);
   if (!checked.ok) throw new Error(checked.errors.join("\n"));
   expect(checked.manifest.actions.filter((action) => action.mcp).map(({ id }) => id)).toEqual([
+    "sales.products.list",
+    "sales.deals.list",
     "sales.quotes.list",
     "sales.orders.list",
   ]);
@@ -99,6 +101,12 @@ it("declares two read-only MCP tools with bounded schemas and summarizes their r
     'Offers assistants the read-only tool "sales.quotes.list@1"',
   );
   expect(checked.summary.it).toContain('lo strumento di sola lettura "sales.orders.list@1"');
+  const collision = JSON.parse(manifest);
+  collision.actions[0].id = "sales.quotes_list";
+  expect(checkManifestJson(JSON.stringify(collision)).ok).toBe(false);
+  const open = JSON.parse(manifest);
+  open.actions[0].mcp.outputSchema.properties.references.items.additionalProperties = true;
+  expect(checkManifestJson(JSON.stringify(open)).ok).toBe(false);
   for (const invalid of [
     (action: Record<string, unknown>, _input: Record<string, unknown>) => {
       action.risk = "internal_write";

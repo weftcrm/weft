@@ -58,6 +58,10 @@ When migrating users from an earlier system, Weft never accepts plaintext passwo
 - **Concurrency and reset precedence:** `weft_auth.upgrade_imported_password` locks the user row `FOR UPDATE`. Two concurrent valid sign-ins serialize so the first upgrades to native `scrypt` and the second preserves that hash; a concurrent password reset bumps `credential_version` and always prevails over an in-flight sign-in upgrade. Locked or deactivated accounts never upgrade their hash while locked.
 - **Legacy 72-byte bcrypt limit & PostgreSQL logging:** `bcryptjs` evaluates the first 72 UTF-8 bytes of a password (matching legacy bcrypt behavior), whereas native `scrypt` hashes the full password; any user who mistypes trailing characters beyond byte 72 on their first sign-in can recover with password reset. Keep PostgreSQL's default `log_parameter_max_length_on_error = 0` so password hash parameters passed to `import_set_password_hash` are never written to database error logs.
 
+Custom roles need at least one permission. Each bundle needs fields and each role needs an explicit boolean second-factor requirement. A replay that changes that requirement returns `conflict` without applying the row. Use the role control in Settings (`core.role.second_factor_set`) to change it explicitly. An address already assigned to a different account is invalid input.
+
+Additional imported owners must enroll their second factor on first sign-in. As for the first owner, their session stays restricted to enrollment until they finish. Keep an active enrolled owner throughout the import.
+
 ## Private originals
 
 Stop the app before applying `0077_private_assets`. Restart with the updated `weft_business` grants for `weft.import_asset`, `weft.asset_link`, `weft.asset_revoke` and `weft.asset_download`.

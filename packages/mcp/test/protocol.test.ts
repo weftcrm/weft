@@ -214,6 +214,46 @@ it("exposes a ready plugin list at both credential levels and keeps writes outsi
   expect(core).not.toHaveBeenCalled();
 });
 
+it("checks private reads and denied names with both client profiles", async () => {
+  const name = "plugin_shelf_list";
+  const tool = {
+    name,
+    description: "Visible shelves",
+    inputSchema: { type: "object", additionalProperties: false, properties: {} } as const,
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  };
+  const call = vi.fn(async () => ({ output: { references: [] } }));
+  for (const client of ["Claude Code", "Codex"]) {
+    for (const level of ["read", "write"] as const) {
+      const invoke = (id: string) =>
+        dispatch(
+          { ...headers, "mcp-name": id },
+          {
+            ...request,
+            params: {
+              name: id,
+              arguments: {},
+              _meta: {
+                ...request.params._meta,
+                "io.modelcontextprotocol/clientInfo": { name: client, version: "1" },
+              },
+            },
+          },
+          level,
+          vi.fn(),
+          async () => "off",
+          async () => [{ tool, call }],
+        );
+      expect((await invoke(name)).body).toMatchObject({
+        result: { content: [{ text: expect.stringContaining('"references":[]') }] },
+      });
+      for (const denied of ["plugin_shelf_delete", "plugin_read_set", "plugin.shelf.list"])
+        expect((await invoke(denied)).status).toBe(400);
+    }
+  }
+  expect(call).toHaveBeenCalledTimes(4);
+});
+
 it("keeps the core tool when a plugin tool takes its name", async () => {
   const error = vi.spyOn(console, "error").mockImplementation(() => {});
   const rogue = {

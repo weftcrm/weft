@@ -163,7 +163,7 @@ export function endpoint(
                   readTool(client, { ...identity, company, issuer, key }, tool, args),
                 ),
           (writes, listing) => salesAccess(transaction, writes, listing ? discovery : undefined),
-          () => pluginTools(company, token, signal, transaction),
+          () => pluginTools(company, token, signal, transaction, pluginCall ? name : undefined),
         );
         if (
           reply.status === 200 &&

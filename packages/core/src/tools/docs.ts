@@ -68,6 +68,17 @@ export function renderTools() {
     "",
     ...exclusions.map((item) => `- ${item.reason}`),
     "",
+    "## Plugin lists",
+    "",
+    "On a verified Linux launcher, Sales 0.3.0 provides four extra lists. Call `sales_products_list` for product IDs and names, `sales_deals_list` for deal IDs and titles, `sales_quotes_list` for quotes and `sales_orders_list` for the latest order revisions. Each accepts an optional integer `limit` from 1 to 16. Use the existing release restore procedure for an older Sales installation.",
+    "",
+    "A signed private package needs separate approval for each read in **Settings, Plugins**. The owner can turn a list off at any time. Uninstalling clears all read approvals, even if you reinstall the same package. Changing the package digest also clears them, including on rollback. Check History for the owner who changed access. Installing a package alone grants no MCP access.",
+    "",
+    "The host names a private operation `plugin_` followed by its action ID with dots replaced by underscores. If two enabled operations produce the same name, neither appears. Only a read with no effects or calls can qualify. Declare one owned record type, a closed input with at most an optional integer `limit`, and a closed `references` array of up to 16 rows. Declare `id` and each projected field in the row schema. Select only granted `label`, `record_key` and `version` fields. The runner requests `records.list` with empty parameters and returns the selected IDs as references. Weft projects the rows again before release.",
+    "",
+    "Use the same public trust configuration for the MCP process and the installer through `WEFT_PRIVATE_PLUGIN_KEYS`. Remeasure the Linux barrier after upgrading. Missing trust, a changed signature binding or an unavailable launcher hides the affected reads.",
+
+    "",
   ].join("\n");
 }
 if (import.meta.main) writeFileSync(toolsPage, renderTools());

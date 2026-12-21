@@ -7,6 +7,7 @@ import {
   PLUGIN_ANSWERS,
   type PluginInstallation,
   pluginNeedsReleaseRestore,
+  pluginReadSettings,
   salesOptions,
   VENDITE_ID,
 } from "@weft/core";
@@ -34,7 +35,15 @@ export async function readPluginsFor(person: PersonActor) {
       listPluginIntegrityFailures(pool, companyId, person),
       targetBarrierStatus(resolve(process.cwd(), "../..")),
     ]);
-    return { plugins, failures, barrier, sales };
+    return {
+      plugins,
+      failures,
+      barrier,
+      sales,
+      reads: plugins.some((p) => p.privatePackage)
+        ? await pluginReadSettings(pool, companyId, person)
+        : [],
+    };
   } catch (error) {
     logEvent("plugins.unavailable", error);
     return null;
@@ -63,6 +72,7 @@ export function PluginsSection({
   locale,
   plugins,
   sales = [],
+  reads = [],
   failures,
   barrier,
   answer,
@@ -70,6 +80,7 @@ export function PluginsSection({
 }: {
   t: Translate;
   locale: Locale;
+  reads?: Awaited<ReturnType<typeof pluginReadSettings>>;
   sales?: Awaited<ReturnType<typeof salesOptions>>;
   plugins: readonly PluginInstallation[];
   failures: readonly string[];
@@ -78,7 +89,15 @@ export function PluginsSection({
   issue: unknown;
 }) {
   const feedback = (
-    [...PLUGIN_ANSWERS, "barrier", "bound", "incompatible", "manifest", "unavailable"] as const
+    [
+      ...PLUGIN_ANSWERS,
+      "read_owner_required",
+      "barrier",
+      "bound",
+      "incompatible",
+      "manifest",
+      "unavailable",
+    ] as const
   ).find((code) => code === answer);
   const done = [
     "bound",
@@ -95,6 +114,13 @@ export function PluginsSection({
     timeStyle: "short",
     timeZone: "UTC",
   });
+  const active = new Set(plugins.filter((p) => p.state === "enabled").map((p) => p.plugin_id));
+  const names = new Map<string, number>();
+  for (const read of reads) {
+    if (!read.enabled || !active.has(read.plugin_id)) continue;
+    const name = read.action.replaceAll(".", "_");
+    names.set(name, (names.get(name) ?? 0) + 1);
+  }
   const hasSaluti = plugins.some((plugin) => plugin.plugin_id === SALUTI.id);
   return (
     <section className="room__section" aria-labelledby="settings-plugins">
@@ -180,6 +206,36 @@ export function PluginsSection({
                   </form>
                 ) : null}
                 <p>{t(`settings.plugins.state.${plugin.state}`)}</p>
+                {reads
+                  .filter((r) => r.plugin_id === plugin.plugin_id)
+                  .map((r) => (
+                    <form key={r.action} className="form" action={submitPluginAction}>
+                      {r.enabled &&
+                      active.has(r.plugin_id) &&
+                      (names.get(r.action.replaceAll(".", "_")) ?? 0) > 1 ? (
+                        <FormError text={t("settings.plugins.read.ambiguous")} />
+                      ) : null}
+                      <input type="hidden" name="installation" value={r.installation} />
+                      <input type="hidden" name="digest" value={r.digest} />
+                      <input type="hidden" name="action" value={r.action} />
+                      <p>
+                        {t("settings.plugins.read.scope", {
+                          resource: r.resource,
+                          fields: r.fields.join(", "),
+                        })}
+                      </p>
+                      <button
+                        className="button"
+                        type="submit"
+                        name="operation"
+                        value={r.enabled ? "read-off" : "read-on"}
+                      >
+                        {t(r.enabled ? "settings.plugins.read.off" : "settings.plugins.read.on", {
+                          name: "plugin_" + r.action.replaceAll(".", "_"),
+                        })}
+                      </button>
+                    </form>
+                  ))}
                 {plugin.manifestIssue ? (
                   <FormError
                     text={t("settings.plugins.manifest_invalid", {

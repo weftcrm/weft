@@ -515,6 +515,21 @@ it("installs, disables, removes and restores Saluti in bilingual Settings", asyn
     redirect: "/settings?pluginAnswer=denied#settings-plugins",
   });
 
+  await expectEnds(
+    submitPluginAction(
+      form([
+        ["operation", "read-on"],
+        ["installation", randomUUID()],
+        ["action", "shelf.list"],
+        ["digest", "0".repeat(64)],
+      ]),
+    ),
+    {
+      redirect: "/settings?pluginAnswer=read_owner_required#settings-plugins",
+    },
+  );
+  expectHolds(await page("it", "read_owner_required", full.luca), "Solo un titolare");
+  expectHolds(await page("en", "read_owner_required", full.luca), "Only an owner signed in");
   for (const [operation, answer, locale, expected] of [
     ["saluti", "installed", "it", "Plugin installato e attivato."],
     ["disable", "disabled", "en", "Plugin disabled. Queued jobs were cancelled."],

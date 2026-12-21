@@ -393,12 +393,18 @@ export default async function SettingsPage({
             <AssistantPolicy settings={assistants} t={t} answer={query.assistants} />
           )}
           {overview && person && plugins && (await renderConnectors(person, locale))}
+          {plugins === null && person && query.pluginAnswer === "read_owner_required" ? (
+            <div id="settings-plugins">
+              <FormError text={t("settings.plugins.answer.read_owner_required")} />
+            </div>
+          ) : null}
           {plugins === null ? null : (
             <PluginsSection
               t={t}
               locale={locale}
               plugins={plugins.plugins}
               sales={plugins.sales}
+              reads={plugins.reads}
               failures={plugins.failures}
               barrier={plugins.barrier}
               answer={query.pluginAnswer}

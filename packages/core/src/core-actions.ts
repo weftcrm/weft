@@ -2063,6 +2063,8 @@ const CORE = createActionRegistry([
   // after the change. A restore records the version it installs.
   ...(
     [
+      "read_enabled",
+      "read_disabled",
       "automation_changed",
       "connector_changed",
       "bound",

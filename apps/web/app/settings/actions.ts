@@ -84,6 +84,7 @@ import {
   readPersonChoice,
   readPersonForm,
   readRequirementForm,
+  readRoleForm,
   readSiteForm,
   readUnlockForm,
   type TeamDone,
@@ -213,13 +214,13 @@ async function answer(done: TeamDone, work: () => Promise<unknown>): Promise<nev
 
 export async function addRole(form: FormData): Promise<void> {
   const { pool, companyId, actor } = await caller();
-  const read = readSiteForm(form);
+  const read = readRoleForm(form);
   if (!read.ok) return backToTeam({ error: read.error });
   const templates = await readRoleTemplates(pool, companyId, actor);
   if (!templates.length) return backToTeam({ error: "denied" });
   const bundles: Bundle[] = [];
   for (const template of templates) {
-    const key = JSON.stringify(template);
+    const key = [template.resource, template.operation, ...template.fields].join(".");
     const fields = template.fields.filter((field) => form.getAll(key).includes(field));
     if (!fields.length) continue;
     const scope = form.get("scope" + key);
@@ -227,6 +228,7 @@ export async function addRole(form: FormData): Promise<void> {
       return backToTeam({ error: "choice" });
     bundles.push({ ...template, fields, scope });
   }
+  if (!bundles.length) return backToTeam({ error: "permissions" });
   return answer("role", () =>
     createCustomRole(pool, companyId, actor, {
       name: read.value.name,
