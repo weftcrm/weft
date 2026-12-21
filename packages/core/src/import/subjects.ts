@@ -59,3 +59,33 @@ export async function importSubjectRecord(
     return answer;
   });
 }
+
+/** Raise the native counter without assigning a historical slot to a record. */
+export async function reservePluginNumber(
+  pool: pg.Pool,
+  company: string,
+  person: PersonActor,
+  session: ImportSessionCredentials,
+  pluginId: string,
+  series: string,
+  number: number,
+): Promise<number> {
+  if (!Number.isSafeInteger(number) || number < 1)
+    throw new RangeError("Invalid historical number");
+  return asViewer(pool, company, person, async (client) => {
+    const result = await client.query<{ maximum: string }>(
+      "select weft.reserve_plugin_number($1,$2,$3,$4,$5,$6) as maximum",
+      [
+        validateImportUuid(session.sessionId, "sessionId"),
+        hashImportToken(session.token),
+        session.batchKey,
+        pluginId,
+        series,
+        number,
+      ],
+    );
+    const row = result.rows[0];
+    if (!row) throw new Error("Missing number reservation");
+    return Number(row.maximum);
+  });
+}

@@ -7,6 +7,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./import": "./src/import.ts",
     "./testing": "./src/harness.ts"
   },
   "files": [

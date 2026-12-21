@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { checkManifestJson } from "@weft/plugin-manifest";
 import saluti from "@weft/plugin-saluti/manifest.json" with { type: "json" };
+import { reserveHistoricalNumbers } from "@weft/plugin-sdk/import";
 import type pg from "pg";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { pendingEffects, sendOnce, verifyEffect } from "../../src/connectors/effects.ts";
@@ -69,6 +70,7 @@ import {
   readRoles,
   readSalesRevision,
   releasePluginContext,
+  reservePluginNumber,
   restorePlugin,
   reviewRecord,
   revokeAsset,
@@ -2628,6 +2630,7 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0092_conversation_sequences.sql",
     "packages/core/migrations/0093_company_scope.sql",
     "packages/core/migrations/0094_sequence_temporal_triggers.sql",
+    "packages/core/migrations/0095_number_reservation.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -4952,6 +4955,41 @@ it("numbers plugin records atomically across sites and isolates tenants and plug
     adapterKind: "subject_records",
     batchKey: "numbers",
   });
+  const reserve = reservePluginNumber.bind(null, business, company, owner, session);
+  await expect(
+    reservePluginNumber(business, company, sales, session, pluginId, series, 100),
+  ).rejects.toMatchObject({ code: "42501" });
+  await expect(reserve(pluginId, "missing", 100)).rejects.toMatchObject({ code: "42501" });
+  await expect(
+    reservePluginNumber(
+      business,
+      company,
+      owner,
+      { ...session, batchKey: "wrong" },
+      pluginId,
+      series,
+      100,
+    ),
+  ).rejects.toThrow();
+  expect(await reserveHistoricalNumbers(reserve, pluginId, series, [7, 84, 12])).toBe(84);
+  expect(await reserve(pluginId, series, 84)).toBe(84);
+  expect(await reserve(pluginId, series, 7)).toBe(84);
+  const reservations = await admin.query(
+    `select c.body from weft.audit_facts f join weft.audit_content c on c.fact_id=f.id
+     where f.company_id=$1 and f.action_id='core.plugin.number.reserved'`,
+    [company],
+  );
+  expect(reservations.rows).toEqual([
+    {
+      body: {
+        installation: expect.any(String),
+        counter: expect.any(String),
+        session: session.sessionId,
+        previous: 0,
+        number: 84,
+      },
+    },
+  ]);
   const historical = randomUUID();
   const row = {
     sourceTable: "archive",
@@ -4991,6 +5029,7 @@ it("numbers plugin records atomically across sites and isolates tenants and plug
     }),
   ).rejects.toThrow();
   await closeImportSession(business, company, owner, session, "completed");
+  await expect(reserve(pluginId, series, 100)).rejects.toMatchObject({ code: "42501" });
   const read = async (params: Record<string, string>, t = target) =>
     pluginNumber(business, t, await needToken(t), false, { series, ...params });
   expect(await read({ idempotencyKey: historical })).toEqual({ status: "ok", number: 84 });
@@ -5030,6 +5069,25 @@ it("numbers plugin records atomically across sites and isolates tenants and plug
   expect(retries).toEqual(Array(12).fill({ status: "ok", number: 85 }));
   expect(await assign("first", randomUUID())).toEqual({ status: "denied" });
   expect(await assign("first", key, target, "ticket")).toEqual({ status: "ok", number: 1 });
+  const raceSession = await openImportSession(business, company, owner, {
+    source: "sample",
+    adapterKind: "subject_records",
+    batchKey: "race",
+  });
+  const [maximum, native] = await Promise.all([
+    reservePluginNumber(business, company, owner, raceSession, pluginId, "ticket", 50),
+    assign("low", randomUUID(), target, "ticket"),
+  ]);
+  expect(maximum).toBe(50);
+  expect([
+    { status: "ok", number: 2 },
+    { status: "ok", number: 51 },
+  ]).toContainEqual(native);
+  expect(await assign("historic", randomUUID(), target, "ticket")).toEqual({
+    status: "ok",
+    number: native.status === "ok" && native.number === 51 ? 52 : 51,
+  });
+  await closeImportSession(business, company, owner, raceSession, "completed");
   expect(await assign("first", key, target, "missing")).toEqual({ status: "denied" });
   const siteId = await createSite(business, company, owner, "Second numbers");
   const second = {
