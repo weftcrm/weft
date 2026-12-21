@@ -22,6 +22,7 @@ type PluginTab = {
   pluginId: string;
   content: ViewContent;
   busy?: boolean;
+  threads?: readonly { id: string; channelLabel: string; lastMessageAt: string }[];
   editors?: readonly { resource: string; recordKey: string }[];
   saluti?: { status: "plugin_context_contended" } | { name: string | null; phoneDenied: boolean };
 };
@@ -314,7 +315,7 @@ function ContactTabs({
           </button>
         ))}
       </div>
-      {views.map(({ pluginId, content, saluti, editors, busy }, index) => (
+      {views.map(({ pluginId, content, saluti, editors, busy, threads }, index) => (
         <div
           className="slot__panel"
           key={pluginId}
@@ -330,13 +331,28 @@ function ContactTabs({
             <p role="status">{t("contacts.slot.pluginBusy")}</p>
           ) : selected === index ? (
             <div className="slot__blocks">
-              <PluginViewBlocks
-                pluginId={pluginId}
-                slot={slot}
-                contactId={contactId}
-                content={content}
-                locale={locale}
-              />
+              {threads?.length ? (
+                <ul className="room__list">
+                  {threads.map((thread) => (
+                    <li key={thread.id}>
+                      <a href={`/plugins/${pluginId}?thread=${thread.id}`}>
+                        {thread.channelLabel} ·{" "}
+                        <time dateTime={thread.lastMessageAt}>
+                          {new Date(thread.lastMessageAt).toLocaleString(locale)}
+                        </time>
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <PluginViewBlocks
+                  pluginId={pluginId}
+                  slot={slot}
+                  contactId={contactId}
+                  content={content}
+                  locale={locale}
+                />
+              )}
               {editors?.map(({ resource, recordKey }) => (
                 <ContactRecordEditor
                   key={resource + ":" + recordKey}

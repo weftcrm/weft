@@ -1,0 +1,38 @@
+{
+  "title": {
+    "en": "Conversations",
+    "it": "Conversazioni"
+  },
+  "messages": {
+    "en": {
+      "empty": "No conversations yet.",
+      "inbox": "Inbox",
+      "reply": "Send reply",
+      "templates": "Templates and quick replies",
+      "alerts": "New messages waiting",
+      "allChannels": "All channels",
+      "email": "Email",
+      "salesLine": "Sales line",
+      "supportLine": "Support line"
+    },
+    "it": {
+      "empty": "Nessuna conversazione.",
+      "inbox": "Casella",
+      "reply": "Invia risposta",
+      "templates": "Modelli e risposte rapide",
+      "alerts": "Nuovi messaggi in attesa",
+      "allChannels": "Tutti i canali",
+      "email": "Email",
+      "salesLine": "Linea Vendite",
+      "supportLine": "Linea Assistenza"
+    }
+  },
+  "blocks": [
+    {
+      "component": "list",
+      "label": "inbox",
+      "items": [],
+      "empty": "empty"
+    }
+  ]
+}

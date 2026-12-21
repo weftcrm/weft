@@ -23,6 +23,16 @@ export const OFFICIAL_RELEASE = [
     }
   },
   {
+    "id": "com.weft.conversations",
+    "publisher": "weft",
+    "version": "0.1.0",
+    "folder": "conversations",
+    "digest": "67444f625c4fbfb0eb0a1526d4dbc99fc76cdf9c7dd21317de66034d024bc5f9",
+    "files": {
+      "manifest.json": "6c56ce90adf2fde7c14cd0ffa485b40b71f2a08f96110c3dc787211c81814068"
+    }
+  },
+  {
     "id": "com.example.saluti",
     "publisher": "example",
     "version": "1.3.0",

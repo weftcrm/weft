@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import {
   ACTIVE_CUSTOMERS,
   AFTER_SALES,
+  CONVERSATIONS_ID,
   listPluginIntegrityFailures,
   listPlugins,
   type PersonActor,
@@ -174,6 +175,13 @@ export function PluginsSection({
         <form action={submitPluginAction}>
           <button type="submit" className="button" name="operation" value="active-customers">
             {t("settings.plugins.activeCustomers.install")}
+          </button>
+        </form>
+      )}
+      {plugins.some((plugin) => plugin.plugin_id === CONVERSATIONS_ID) ? null : (
+        <form action={submitPluginAction}>
+          <button type="submit" className="button" name="operation" value="conversations">
+            {t("settings.plugins.conversations.install")}
           </button>
         </form>
       )}
