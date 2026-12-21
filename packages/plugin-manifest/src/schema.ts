@@ -1,12 +1,6 @@
 // SPDX-License-Identifier: MIT
 
 import { VIEW_CONTENT_SCHEMA, VIEW_SLOT_SCHEMA } from "@weft/plugin-ui";
-/**
- * JSON Schema 2020-12 for manifest format 2.
- * The validator walks these same rules. Identity across array members (such
- * as one grant per resource and operation) is checked after the JSON shape.
- * Nothing fetches this document or follows any of the paths it admits.
- */
 import { mcpCardSchema } from "./mcp-schema.ts";
 import {
   ACTION_REF_PATTERN,
@@ -25,6 +19,13 @@ import {
   SEMVER_PATTERN,
   VERSION_RANGE_PATTERN,
 } from "./names.ts";
+/**
+ * JSON Schema 2020-12 for manifest format 2.
+ * The validator walks these same rules. Identity across array members (such
+ * as one grant per resource and operation) is checked after the JSON shape.
+ * Nothing fetches this document or follows any of the paths it admits.
+ */
+import { ANCHOR_KINDS } from "./sequence.ts";
 import { MANIFEST_TIME_ZONES, TZDATA_VERSION } from "./time-zones.ts";
 
 export const MANIFEST_FORMAT_VERSION = 2 as const;
@@ -51,6 +52,14 @@ function text(pattern: string, maxLength: number, minLength = 1) {
 
 const dotted = text(DOTTED_NAME.source, MAX_NAME_LENGTH, 3);
 const pluginDotted = text(DOTTED_NAME.source.replace("^", "^(?!core\\.)"), MAX_NAME_LENGTH, 3);
+const anchorKey = text("^[a-z][a-z0-9_.-]{0,63}$", 64);
+const anchorKeys = {
+  type: "array",
+  minItems: 1,
+  maxItems: 64,
+  uniqueItems: true,
+  items: anchorKey,
+} as const;
 const simple = text(SIMPLE, 63);
 const relativeFile = text(RELATIVE_FILE, MAX_NAME_LENGTH, 3);
 const version = { type: "integer", minimum: 1, maximum: MAX_ACTION_VERSION } as const;
@@ -175,6 +184,8 @@ export const MANIFEST_SCHEMA = freezeTree({
           type: "object",
           additionalProperties: false,
           properties: {
+            sequenceTypes: anchorKeys,
+            sequenceLines: anchorKeys,
             numberSeries: {
               type: "array",
               minItems: 1,
@@ -340,6 +351,31 @@ export const MANIFEST_SCHEMA = freezeTree({
           secretRef: simple,
           inbound: { type: "array", minItems: 1, maxItems: 32, uniqueItems: true, items: simple },
           maxBodyKb: { type: "integer", minimum: 1, maximum: 1024 },
+        },
+      },
+    },
+    sequenceTriggers: {
+      type: "array",
+      minItems: 1,
+      maxItems: 64,
+      uniqueItems: true,
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["triggerKind"],
+        properties: {
+          triggerKind: { enum: ["before_appointment", "after_activity"] },
+          triggerFilter: {
+            type: "object",
+            additionalProperties: false,
+            properties: {
+              kind: { enum: ANCHOR_KINDS },
+              plugin: text(PLUGIN_ID.source, MAX_NAME_LENGTH),
+              type: anchorKey,
+              line: anchorKey,
+              outcome: anchorKey,
+            },
+          },
         },
       },
     },

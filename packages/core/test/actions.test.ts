@@ -350,6 +350,7 @@ describe("action registry", () => {
       "core.person.sites_set@1",
       "core.plugin.after_sales.changed@1",
       "core.plugin.after_sales.created@1",
+      "core.plugin.anchor.changed@1",
       "core.plugin.automation_changed@1",
       "core.plugin.bound@1",
       "core.plugin.company_record.created@1",

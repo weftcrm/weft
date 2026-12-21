@@ -840,3 +840,39 @@ it("links view button actions to declared plugin actions and rejects duplicate f
     ]);
   }
 });
+
+it("checks temporal filters against the declaring plugin namespace", () => {
+  const plugin = "com.weft.vendite";
+  const valid = { kind: "meeting", plugin, type: "repair", line: "north" };
+  const check = (triggerFilter: unknown, triggerKind = "before_appointment") =>
+    checkStoredManifest(
+      card({
+        data: {
+          grants: [],
+          export: false,
+          search: [],
+          adds: { sequenceTypes: ["repair"], sequenceLines: ["north"] },
+        },
+        actions: [],
+        events: {},
+        ui: [],
+        sequenceTriggers: [{ triggerKind, triggerFilter }],
+      }),
+    ).ok;
+  expect(check(valid)).toBe(true);
+  expect(check({ kind: "ticket", outcome: "resolved" }, "after_activity")).toBe(true);
+  for (const filter of [
+    {},
+    null,
+    { kind: "unknown" },
+    { kind: "task" },
+    { outcome: "resolved" },
+    { type: "repair" },
+    { ...valid, type: "other" },
+    { ...valid, line: "south" },
+    { ...valid, plugin: "com.example.other" },
+    { ...valid, extra: true },
+  ])
+    expect(check(filter)).toBe(false);
+  expect(check(valid, "manual")).toBe(false);
+});
