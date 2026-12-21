@@ -99,7 +99,7 @@ Set `WEFT_PRIVATE_PLUGIN_KEYS` to the absolute path of a regular UTF-8 JSON file
 }
 ```
 
-Keep these exact fields. The active reviewer key verifies new installations. Up to 12 retired keys can verify existing installations. All reviewer keys must be distinct. Register up to 256 publisher IDs matching `^[a-z][a-z0-9-]{0,62}$`, each with one to eight distinct public keys. Removing a publisher key also affects installed packages signed with it.
+The optional `reviewers.revoked` array accepts up to 128 withdrawn keys. Packages approved by a revoked key fail verification. The active reviewer key verifies new installations. Up to 12 retired keys can verify existing installations. All reviewer keys must be distinct. Register up to 256 publisher IDs matching `^[a-z][a-z0-9-]{0,62}$`, each with one to eight distinct public keys. Removing a publisher key also affects installed packages signed with it.
 
 For signed private packages containing `plugin.mjs`, set `WEFT_PLUGIN_ARTEFACT_STORE` to an existing, writable directory outside the checkout. Use an absolute path. Weft stores bundles by SHA-256 digest. See [signed private plugin packages](/docs/developers/plugins#signed-private-plugin-packages).
 

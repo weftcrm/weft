@@ -41,7 +41,7 @@ A small valid card, for an example plugin of Bottega Esempio:
   "id": "com.example.bottega",
   "version": "1.0.0",
   "publisher": "example",
-  "engines": { "weft": ">=1.2.0 <2.0.0" },
+  "engines": { "weft": ">=0.1.0 <1.0.0" },
   "requiresCapabilities": { "sales.quotes": "^1", "sales.orders": "^1" },
   "providesCapabilities": {},
   "data": {
@@ -151,7 +151,7 @@ Weft verifies both signatures offline using [the server trust file](/docs/self-h
 
 In **Settings → Plugins**, inspect the package and confirm its permissions. The same-origin multipart endpoint `POST /settings/plugins/private` checks plugin-management permission before reading the upload. It limits the full request to 2 MiB plus 64 KiB, including multipart framing. Installation requires the matching consent digest.
 
-A nonempty `plugin.mjs` requires `WEFT_PLUGIN_ARTEFACT_STORE`, an external content-addressed directory outside the checkout. Without a ready isolation barrier, code packages install disabled. The target runner can verify and execute private bundles in tests. Production dispatch of installed private code plugins is planned for S65.
+A nonempty `plugin.mjs` requires `WEFT_PLUGIN_ARTEFACT_STORE`, an external content-addressed directory outside the checkout. Without a ready isolation barrier, code packages install disabled. Signed code actions run through the target runner. An unbound action without code returns HTTP 422 with `action_unavailable` and reason `no_code`.
 
 ### Official release integrity
 
