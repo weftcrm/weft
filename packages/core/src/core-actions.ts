@@ -2228,6 +2228,22 @@ const CORE = createActionRegistry([
       },
     }),
   ),
+  ...["created", "updated"].map(
+    (event): ActionDef<readonly unknown[]> => ({
+      id: `core.plugin.company_record.${event}`,
+      version: 1,
+      target: "user",
+      allow: {
+        system: [],
+        grant: { resource: "user", operation: "read", fields: ["name"] },
+      },
+      content: { keepDays: 365 },
+      undo: { kind: "none", reason: "Company records are versioned by their installation." },
+      async run() {
+        throw new Error("use the plugin context record write entry point");
+      },
+    }),
+  ),
   {
     id: "core.plugin.record.created",
     version: 1,

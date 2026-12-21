@@ -349,6 +349,8 @@ describe("action registry", () => {
       "core.plugin.after_sales.created@1",
       "core.plugin.automation_changed@1",
       "core.plugin.bound@1",
+      "core.plugin.company_record.created@1",
+      "core.plugin.company_record.updated@1",
       "core.plugin.connector_changed@1",
       "core.plugin.data.created@1",
       "core.plugin.disabled@1",

@@ -106,6 +106,7 @@ export interface PluginManifest {
         string,
         {
           readonly immutable?: boolean;
+          readonly scope?: "company";
           readonly visibility?: "any" | "all";
           readonly publicFields?: Readonly<Record<string, "text" | "boolean" | "timestamp">>;
         }
@@ -289,6 +290,16 @@ function checkLinks(manifest: PluginManifest): ManifestIssue | undefined {
   const { companySchemas, consentEvidence: evidence, adds } = manifest.data;
   if (Object.keys(companySchemas ?? {}).some((type) => !adds.companyRecordTypes?.includes(type)))
     return { code: "reference", path: "manifest.data.companySchemas" };
+  for (const [type, schema] of Object.entries(companySchemas ?? {})) {
+    if (
+      schema.scope === "company" &&
+      (schema.visibility !== undefined ||
+        schema.publicFields !== undefined ||
+        evidence?.proof === type ||
+        evidence?.state === type)
+    )
+      return { code: "reference", path: "manifest.data.companySchemas" };
+  }
   if (evidence) {
     const fields = companySchemas?.[evidence.state]?.publicFields;
     const { purpose, proofRef, revoked, revokedAt } = evidence.fields;
@@ -306,6 +317,13 @@ function checkLinks(manifest: PluginManifest): ManifestIssue | undefined {
   }
   const readable = new Set(manifest.data.adds.recordTypes);
   for (const [index, grant] of manifest.data.grants.entries()) {
+    if (
+      companySchemas?.[grant.resource]?.scope === "company" &&
+      (!["read", "create", "update"].includes(grant.op) ||
+        !("fields" in grant) ||
+        grant.fields.some((field) => !["label", "value", "record_key", "version"].includes(field)))
+    )
+      return { code: "reference", path: `manifest.data.grants[${index}]` };
     if (
       grant.op === "link" &&
       (!adds.companyRecordTypes?.includes(grant.resource) ||

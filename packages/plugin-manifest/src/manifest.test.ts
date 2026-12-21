@@ -157,6 +157,26 @@ describe("checkManifest", () => {
     });
   });
 
+  it("keeps company scope separate from subject fields and visibility", () => {
+    const resource = "prices.list";
+    const check = (extra: object = {}, op = "read", fields = ["label"]) =>
+      checkManifest(
+        card({
+          data: {
+            adds: { companyRecordTypes: [resource] },
+            companySchemas: { [resource]: { scope: "company", ...extra } },
+            grants: [{ resource, op, fields }],
+            export: false,
+            search: [],
+          },
+        }),
+      ).ok;
+    expect(check()).toBe(true);
+    for (const visibility of ["any", "all"]) expect(check({ visibility })).toBe(false);
+    expect(check({ publicFields: { contactId: "text" } })).toBe(false);
+    expect(check({}, "link", ["subject"])).toBe(false);
+    expect(check({}, "read", ["contact_id"])).toBe(false);
+  });
   it("restricts link grants to the subject of a company record", () => {
     const check = (resource: string, fields: string[], immutable: unknown = true) =>
       checkManifest(

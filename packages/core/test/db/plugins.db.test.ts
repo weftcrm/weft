@@ -2626,6 +2626,7 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0090_conversations.sql",
     "packages/core/migrations/0091_asset_import.sql",
     "packages/core/migrations/0092_conversation_sequences.sql",
+    "packages/core/migrations/0093_company_scope.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -5084,3 +5085,130 @@ it("numbers plugin records atomically across sites and isolates tenants and plug
       number: expect.any(Number),
     });
 }, 30000);
+
+it("enforces company scope without contacts across writes, imports and pages", async () => {
+  const pluginId = "com.example.prices";
+  const resource = "prices.list";
+  const denied = "prices.hidden";
+  const fixed = "prices.fixed";
+  const manifest = {
+    ...saluti,
+    id: pluginId,
+    actions: [],
+    ui: [],
+    jobs: [],
+    data: {
+      adds: { companyRecordTypes: [resource, denied, fixed] },
+      companySchemas: {
+        [resource]: { scope: "company" },
+        [fixed]: { scope: "company", immutable: true },
+        [denied]: { scope: "company" },
+      },
+      search: [],
+      export: false,
+      grants: saluti.data.grants
+        .filter((g) => g.resource === "saluti.greeting")
+        .flatMap((g) => [
+          { ...g, resource },
+          { ...g, resource: fixed },
+        ]),
+    },
+  };
+  expect(await installPlugin(business, company, owner, JSON.stringify(manifest))).toEqual({
+    answer: "installed",
+  });
+  await perform("enable", pluginId);
+  const target: PluginContextTarget = {
+    companyId: company,
+    actor: owner,
+    pluginId,
+    publisher: saluti.publisher,
+    operation: "core.plugin.records@1",
+    targetId: company,
+  };
+  const token = await issuePluginContext(business, target);
+  if (!token) throw new Error("Missing company context");
+  const fields = { label: "List", value: { price: 10 } };
+  const create = (resource: string) =>
+    writePluginRecord(business, target, token, {
+      resource,
+      op: "create",
+      recordKey: "main",
+      fields,
+    });
+  expect(await create(denied)).toEqual({ status: "denied" });
+  expect(await create(resource)).toMatchObject({ status: "saved", version: 1 });
+  expect(await create(fixed)).toMatchObject({ status: "saved" });
+  const update = (resource: string) =>
+    writePluginRecord(business, target, token, {
+      resource,
+      op: "update",
+      recordKey: "main",
+      fields: { value: 20 },
+      expectedVersion: 1,
+    });
+  expect(await update(fixed)).toEqual({ status: "denied" });
+  expect(await update(resource)).toMatchObject({ status: "saved", version: 2 });
+  expect(await update(resource)).toMatchObject({ status: "version_conflict" });
+  expect(
+    await readPluginRecord(business, target, token, resource, "main", ["version", "value"]),
+  ).toEqual({ status: "ok", record: { version: 2, value: 20 } });
+  expect(await readPluginRecord(business, target, token, denied, "main", ["value"])).toEqual({
+    status: "denied",
+  });
+  const session = await openImportSession(business, company, owner, {
+    source: "prices",
+    adapterKind: "subject_records",
+    batchKey: "lists",
+  });
+  const apply = (key: string, type = resource) =>
+    importSubjectRecord(business, company, owner, session, {
+      kind: "plugin",
+      sourceTable: "lists",
+      sourceKey: key,
+      pluginId,
+      resource: type,
+      recordKey: key,
+      authorId: owner.id,
+      createdAt: "2020-01-01T00:00:00Z",
+      ...fields,
+    });
+  await expect(apply("blocked", denied)).rejects.toMatchObject({ code: "42501" });
+  for (let i = 0; i < 65; i++) expect((await apply(`list${i}`)).outcome).toBe("applied");
+  expect((await apply("list0")).outcome).toBe("skipped");
+  const page = (cursor?: string) =>
+    listPluginRecords(business, target, token, {
+      resource,
+      fields: ["record_key"],
+      limit: 50,
+      ...(cursor ? { cursor } : {}),
+    });
+  const first = await page();
+  if (first.status !== "ok" || !first.nextCursor) throw new Error("Missing page");
+  const second = await page(first.nextCursor);
+  if (second.status !== "ok") throw new Error("Missing second page");
+  expect(second.nextCursor).toBeNull();
+  expect(new Set([...first.items, ...second.items].map((r) => r.record_key)).size).toBe(66);
+  expect(
+    (
+      await admin.query(
+        "select from weft.record_subjects s join weft.plugin_company_records d on d.id=s.record_id where d.resource=$1",
+        [resource],
+      )
+    ).rowCount,
+  ).toBe(0);
+  expect(
+    (
+      await admin.query(
+        "select from weft.audit_facts where target_kind='user' and target_id=$1 and action_id='core.plugin.company_record.updated'",
+        [owner.id],
+      )
+    ).rowCount,
+  ).toBe(1);
+  await expect(
+    admin.query(
+      "update weft.plugins set manifest=manifest #- '{data,companySchemas,prices.list}' where company_id=$1 and plugin_id=$2",
+      [company, pluginId],
+    ),
+  ).rejects.toMatchObject({ code: "23514" });
+});

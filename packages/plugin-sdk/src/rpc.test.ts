@@ -552,6 +552,33 @@ describe("paged reads, versioned writes, and call budget", () => {
     });
   });
 
+  it("creates and pages company data without a subject policy", async () => {
+    const resource = "bottega.shelf";
+    const manifest = {
+      ...shelfManifest,
+      data: {
+        ...shelfManifest.data,
+        adds: { companyRecordTypes: [resource] },
+        companySchemas: { [resource]: { scope: "company" } },
+        search: [],
+      },
+    };
+    const harness = createTestHarness({ manifest, handle: (req) => req.params });
+    await harness.run(async (client) => {
+      const fields = { record_key: "box", label: "Box", value: 1 };
+      await expect(client.writeRecord(resource, "create", fields)).resolves.toMatchObject({
+        fields,
+      });
+      await expect(
+        client.listRecords({ resource, fields: ["label"], cursor: "box" }),
+      ).resolves.toMatchObject({ cursor: "box" });
+      await expect(
+        client.writeRecord(resource, "create", fields, undefined, {
+          policy: { subjects: ["11111111-1111-4111-8111-111111111111"] },
+        }),
+      ).rejects.toMatchObject({ code: "grant" });
+    });
+  });
   it("uses the same keyed RPC for company types and refuses ambiguous scope", async () => {
     const resource = "bottega.shelf";
     const adds = { companyRecordTypes: [resource] };
