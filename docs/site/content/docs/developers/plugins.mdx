@@ -535,7 +535,7 @@ Binding pins both versions without editing either record. The first binding fixe
 
 ## Signed upgrades and record bindings
 
-Weft checks `engines.weft` against the plugin contract version `0.1.0` on installation, update and restoration. An upgrade requires a higher three-part version, the same plugin and publisher identity, a trusted signing key for that publisher, fresh company approval and explicit permission consent. Keep existing record types, granted record fields, line definitions, capabilities provided and versioned record bindings stable.
+Weft checks `engines.weft` against the plugin contract version `0.1.0` on installation, update and restoration. An upgrade requires a higher three-part version, the same plugin and publisher identity, a trusted signing key for that publisher, fresh company approval and explicit permission consent. Keep existing record types, granted record fields, line definitions, capabilities provided and versioned record bindings stable. Leave existing `data.companySchemas` entries and any existing `data.consentEvidence` declaration unchanged.
 
 A signed package can point `migrations.steps` at a UTF-8 JSON file containing 1–128 additions. Each resource must appear in `data.adds.recordTypes` and every field must appear in its grants. The card supplies the new declarations. Weft never executes migration scripts or rewrites old rows. Missing files, unknown operations and extra properties fail validation.
 

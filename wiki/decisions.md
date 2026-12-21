@@ -985,7 +985,7 @@ The [HTTPS dispatcher](../packages/core/src/connectors/dispatch.ts) releases the
 
 ## S69 keeps private originals with their receipts
 
-[Migration 0077](../packages/core/migrations/0077_private_assets.sql) stores immutable imported bytes in PostgreSQL so the original, subject links and receipt commit together. Revocation clears access and retains the bytes. A live link alone is insufficient. Every download checks the web session, assignment and current file permissions for every subject. Without a separate consent ledger, `weft.asset_visible` blocks consent-dependent originals. The [download route](../apps/web/app/files/c/download/route.ts) serves opaque binaries as `original.bin` with content sniffing disabled.
+[Migration 0077](../packages/core/migrations/0077_private_assets.sql) stores immutable imported bytes in PostgreSQL so the original, subject links and receipt commit together. Revocation clears access and retains the bytes. A live link alone is insufficient. Every download checks the web session, assignment and current file permissions for every subject. Since [migration 0085](../packages/core/migrations/0085_consent_links.sql), `weft.asset_visible` requires live consent evidence bound to the asset for every subject of a consent-dependent original. The [download route](../apps/web/app/files/c/download/route.ts) serves opaque binaries as `original.bin` with content sniffing disabled.
 
 ## S67 applies the same custom role limits in Settings and team import
 
@@ -1006,3 +1006,11 @@ On first valid sign-in, `weft_auth.upgrade_imported_password` locks the user and
 [Migration 0070_record_subjects](../packages/core/migrations/0070_record_subjects.sql) stores subject links and classification separately so a value edit cannot drop a subject. Reads check current field grants for every original contact and every merge survivor. Text is restricted unless its origin is a known operational source and its label is operational. Restricted text also requires assignment to every subject, even for owners. A share cannot replace assignment.
 
 The bell and the landing page linked from email omit task titles and customer details. `reviewRecord` requires the assignments, field grants and a nonblank reason. It records the reviewer and reason and lifts only the assignment requirement. The `subject_records` adapter commits the row, subject links and receipt together without granting access to restricted text.
+
+## S80 — Bind private MCP writes to signed record operations
+
+**2026-12-21.** [Migration 0084_plugin_reviews](../packages/core/migrations/0084_plugin_reviews.sql) limits each signed `record.mcp` write to creating or updating a specific record for one contact. The core applies the declared operation directly without running plugin handlers. Form-bound resources and records linked to subjects are excluded.
+
+The owner enables each write separately. Read approval grants no write access. Settings ignores quarantined packages when warning about conflicting tool names. Internal writes apply immediately and support undo and restore in History. Higher-risk writes require a single confirmation in Weft within 15 minutes.
+
+**Reason:** A request must stay tied to the approval under which it was made. Disabling the plugin or losing integrity clears write approvals and changes the approval revision. Recovery and renewed approval cannot revive a pending request.
