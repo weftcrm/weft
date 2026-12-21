@@ -94,14 +94,14 @@ create policy conversation_wait_rules_company on weft.conversation_wait_rules
   using (company_id = weft.current_company_id()) with check (company_id = weft.current_company_id());
 
 insert into weft_meta.actions(
-  action_id, action_version, target_kind, allow_system, keep_days,
+  action_id, action_version, target_kind, allow_system,
   grant_resource, grant_operation, grant_fields, changes_team
 ) values
-  ('core.conversations.sequence.saved', 1, 'user', '{}', 365, 'user', 'read', '{name}', true),
-  ('core.conversations.sequence.enrolled', 1, 'user', '{}', 365, 'user', 'read', '{name}', true),
-  ('core.conversations.sequence.changed', 1, 'user', '{}', 365, 'user', 'read', '{name}', true),
-  ('core.conversations.channel.toggled', 1, 'user', '{}', 365, 'user', 'read', '{name}', true),
-  ('core.conversations.wait_rule.saved', 1, 'user', '{}', 365, 'user', 'read', '{name}', true);
+  ('core.conversations.sequence.saved', 1, 'user', '{}', 'user', 'read', '{name}', true),
+  ('core.conversations.sequence.enrolled', 1, 'user', '{}', 'user', 'read', '{name}', true),
+  ('core.conversations.sequence.changed', 1, 'user', '{}', 'user', 'read', '{name}', true),
+  ('core.conversations.channel.toggled', 1, 'user', '{}', 'user', 'read', '{name}', true),
+  ('core.conversations.wait_rule.saved', 1, 'user', '{}', 'user', 'read', '{name}', true);
 
 -- Pure UTC due timestamp calculation (never depends on session time zone or DST).
 create function weft.conversation_sequence_next_due(
