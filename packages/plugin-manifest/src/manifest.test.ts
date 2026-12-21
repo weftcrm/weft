@@ -123,6 +123,25 @@ describe("checkManifest", () => {
     expect(nested.issues).toEqual(result.issues);
   });
 
+  it("restricts link grants to the subject of a company record", () => {
+    const check = (resource: string, fields: string[], immutable: unknown = true) =>
+      checkManifest(
+        card({
+          data: {
+            adds: { companyRecordTypes: ["shared.proof"] },
+            companySchemas: { "shared.proof": { immutable } },
+            grants: [{ resource, op: "link", fields }],
+            export: false,
+            search: [],
+          },
+        }),
+      );
+    expect(check("shared.proof", ["subject"]).ok).toBe(true);
+    expect(check("shared.proof", ["subject"], "true").ok).toBe(false);
+    expect(check("shared.proof", ["value"]).ok).toBe(false);
+    expect(check("core.contact", ["subject"]).ok).toBe(false);
+  });
+
   it("keeps one grant per operation", () => {
     const twice = checkManifest(
       card({

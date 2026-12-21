@@ -107,9 +107,9 @@ function granted(manifest: PluginManifest, request: RpcRequest): boolean {
       manifest.data.grants.some(
         (g) =>
           g.resource === resource &&
-          g.op === "update" &&
+          g.op === (params.op === "bindAsset" ? "update" : "link") &&
           "fields" in g &&
-          g.fields.includes("value"),
+          g.fields.includes(params.op === "bindAsset" ? "value" : "subject"),
       )
     );
   }
@@ -117,6 +117,13 @@ function granted(manifest: PluginManifest, request: RpcRequest): boolean {
   const fields = Array.isArray(params.fields)
     ? params.fields
     : Object.keys(params.fields as object);
+  if (
+    op === "update" &&
+    company &&
+    manifest.data.companySchemas?.[resource]?.immutable &&
+    fields.includes("value")
+  )
+    return false;
   return manifest.data.grants.some(
     (grant) =>
       grant.resource === resource &&

@@ -3387,6 +3387,7 @@ it("imports immutable private assets and checks both sites, assignment, purpose 
       search: [],
       export: false,
       companySchemas: {
+        [proof]: { immutable: true },
         [state]: {
           visibility: "all",
           publicFields: { use: "text", ref: "text", withdrawn: "boolean", when: "timestamp" },
@@ -3398,11 +3399,16 @@ it("imports immutable private assets and checks both sites, assignment, purpose 
         purposes: ["archive", "other"],
         fields: { purpose: "use", proofRef: "ref", revoked: "withdrawn", revokedAt: "when" },
       },
-      grants: [proof, state].flatMap((resource) =>
-        saluti.data.grants
+      grants: [proof, state].flatMap((resource) => [
+        ...saluti.data.grants
           .filter((g) => g.resource === "saluti.greeting")
-          .map((g) => ({ ...g, resource })),
-      ),
+          .map((g) => ({
+            ...g,
+            resource,
+            ...(resource === proof && g.op === "update" ? { fields: ["label"] } : {}),
+          })),
+        { resource, op: "link", fields: ["subject"] },
+      ]),
     },
   };
   expect(await installPlugin(business, company, owner, JSON.stringify(card))).toEqual({
@@ -3449,6 +3455,15 @@ it("imports immutable private assets and checks both sites, assignment, purpose 
       }),
     ).toMatchObject({ status: "saved" });
   }
+  const rewriteProof = (expectedVersion: number) =>
+    write({
+      op: "update",
+      resource: proof,
+      recordKey: "document",
+      fields: { value: "replacement" },
+      expectedVersion,
+    });
+  expect(await rewriteProof(1)).toEqual({ status: "denied" });
   const asset = blocked.targetId;
   const bind = (subject: string, expectedVersion = 1, purpose = "archive", proofVersion = 1) =>
     write({
@@ -3578,6 +3593,7 @@ it("imports immutable private assets and checks both sites, assignment, purpose 
       expectedVersion,
     });
   expect(await update(true, stateVersion)).toMatchObject({ status: "saved" });
+  expect(await rewriteProof(proofVersion)).toEqual({ status: "denied" });
   await expect(stream?.read()).rejects.toThrow();
   expect(await open(live)).toBeUndefined();
   expect(await issue()).toBeUndefined();
@@ -3848,19 +3864,25 @@ it("shares one company record across contacts and protects concurrent writes and
     jobs: [],
     data: {
       adds: {
-        companyRecordTypes: [resource, "shared.blind", "shared.joint"],
         numberSeries: ["ticket"],
+        companyRecordTypes: [resource, "shared.blind", "shared.joint", "shared.fixed"],
       },
-      companySchemas: { "shared.joint": { visibility: "all" } },
+      companySchemas: {
+        "shared.joint": { visibility: "all" },
+        "shared.fixed": { immutable: true },
+      },
       search: [],
       export: false,
       grants: [
+        { resource, op: "link", fields: ["subject"] },
+        { resource: "shared.joint", op: "link", fields: ["subject"] },
         { resource: "shared.blind", op: "create", fields: ["record_key", "label", "value"] },
         ...saluti.data.grants
           .filter((g) => g.resource === "saluti.greeting")
           .flatMap((g) => [
             { ...g, resource },
             { ...g, resource: "shared.joint" },
+            { ...g, resource: "shared.fixed" },
           ]),
       ],
     },
@@ -4058,6 +4080,14 @@ it("shares one company record across contacts and protects concurrent writes and
   expect(await southView.change("unlink", b, 1, "shared.joint")).toEqual({ status: "denied" });
   expect(await southView.change("link", neighbor, 1, "shared.joint")).toEqual({ status: "denied" });
   expect(await southView.change("unlink", b, 2, "shared.joint")).toEqual({ status: "denied" });
+  const fixed = await context(sales, a);
+  expect(await fixed.create("links", [a, b], true, "shared.fixed")).toMatchObject({
+    status: "saved",
+  });
+  // An update grant neither overrides immutable values nor permits changes to contacts.
+  expect(await fixed.update("links", "shared.fixed")).toEqual({ status: "denied" });
+  expect(await fixed.change("unlink", b, 1, "shared.fixed")).toEqual({ status: "denied" });
+  expect(await fixed.change("link", neighbor, 1, "shared.fixed")).toEqual({ status: "denied" });
   expect(await changes.change("unlink", b, 1, "shared.joint")).toMatchObject({ status: "saved" });
   expect(await northView.joint()).toMatchObject({ status: "ok" });
   expect(await southView.joint()).toEqual({ status: "denied" });

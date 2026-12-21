@@ -75,7 +75,7 @@ export const PROVIDED_VERSION_PATTERN = `^${PARTIAL}$`;
 /** `^1`, `1.0.0`, or two comparators such as `>=1.2.0 <2.0.0`. No `*`. */
 export const VERSION_RANGE_PATTERN = `^(?:\\^?${PARTIAL}|${LOWER_BOUND} ${UPPER_BOUND})$`;
 
-export const MANIFEST_OPS = ["read", "create", "update", "delete"] as const;
+export const MANIFEST_OPS = ["read", "create", "update", "delete", "link"] as const;
 export type ManifestOp = (typeof MANIFEST_OPS)[number];
 
 export const RISKS = [

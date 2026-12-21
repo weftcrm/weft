@@ -321,3 +321,220 @@ exception
   when data_exception or integrity_constraint_violation then
     raise exception 'invalid timeline import' using errcode='22023';
 end $$;
+
+-- A company record may grant subject changes independently of value edits.
+create or replace function weft.plugin_card_shape(p_card jsonb) returns boolean language plpgsql immutable set search_path='' as $$
+declare
+  schemas jsonb := p_card#>'{data,companySchemas}';
+  types jsonb := p_card#>'{data,adds,companyRecordTypes}';
+  evidence jsonb := p_card#>'{data,consentEvidence}';
+  names jsonb := evidence->'fields';
+  fields jsonb := schemas->(evidence->>'state')->'publicFields';
+begin
+  if weft.company_card_shape(p_card) is not true then return false; end if;
+  if exists(select from jsonb_each(schemas) s where (types ? s.key) is not true
+    or coalesce(s.value->>'visibility','any') not in ('any','all')) then return false; end if;
+  if exists(select from jsonb_each(schemas) s where s.value ? 'immutable'
+    and jsonb_typeof(s.value->'immutable') is distinct from 'boolean') then return false; end if;
+  if exists(select from jsonb_array_elements(p_card#>'{data,grants}') g
+    where g->>'op'='link' and ((types ? (g->>'resource')) is not true
+      or g->'fields' is distinct from '["subject"]'::jsonb)) then return false; end if;
+  if evidence is null then return true; end if;
+  if jsonb_typeof(fields) is distinct from 'object' or jsonb_typeof(names) is distinct from 'object'
+    or exists(select from jsonb_each(names) n where jsonb_typeof(n.value)<>'string'
+      or n.key not in ('purpose','proofRef','revoked','revokedAt'))
+    then return false; end if;
+  return (types ? (evidence->>'proof') and types ? (evidence->>'state')
+    and evidence->>'proof'<>evidence->>'state'
+    and jsonb_array_length(evidence->'purposes') between 1 and 64
+    and not exists(select from jsonb_array_elements(evidence->'purposes') v
+      where jsonb_typeof(v)<>'string' or v#>>'{}' !~ '^[a-z][a-z0-9_.-]{0,63}$')
+    and names->>'purpose'<>names->>'proofRef'
+    and fields->>(names->>'purpose')='text' and fields->>(names->>'proofRef')='text'
+    and fields->>(names->>'revoked')='boolean'
+    and (not names ? 'revokedAt' or fields->>(names->>'revokedAt')='timestamp')) is true;
+exception when data_exception then return false;
+end $$;
+
+create or replace function weft.plugin_records_declared(p_card jsonb) returns boolean
+language sql stable set search_path='' as $$
+  select exists (select from jsonb_array_elements(p_card#>'{data,grants}') g
+    where ((p_card#>'{data,adds,recordTypes}') ? (g->>'resource')
+        or (p_card#>'{data,adds,companyRecordTypes}') ? (g->>'resource'))
+      and g->>'op' in ('read','create','update','link') and jsonb_typeof(g->'fields')='array')
+$$;
+
+create or replace function weft.company_record(p_token bytea,p_plugin text,p_target uuid,p_op text,p_resource text,
+  p_key text,p_read text[],p_fields jsonb,p_version integer,p_receipt uuid) returns jsonb
+language plpgsql volatile set search_path='' as $$
+declare
+  tenant uuid := weft.require_company();
+  viewer uuid;
+  ctx weft.plugin_contexts%rowtype;
+  card weft.plugins%rowtype;
+  item weft.plugin_company_records%rowtype;
+  needed text[];
+  linked uuid;
+  fact uuid := gen_random_uuid();
+  action_name text;
+  subject uuid;
+  active weft.record_subjects%rowtype;
+  evidence jsonb;
+  binding jsonb;
+  asset_id uuid;
+  purpose_name text;
+  mapping jsonb;
+begin
+  if p_op <> 'read' then perform weft.lock_team(tenant); end if;
+  viewer := weft.require_web_credential();
+  select * into card from weft.plugins p where p.company_id=tenant and p.plugin_id=p_plugin and p.state='enabled' for share;
+  if not found or ((card.manifest#>'{data,adds,companyRecordTypes}') ? p_resource) is not true then
+    return '{"status":"denied"}';
+  end if;
+  ctx := weft.plugin_context_for(p_token,viewer,p_plugin,'core.plugin.records@1',p_target,clock_timestamp());
+  if ctx.id is null then return '{"status":"denied"}'; end if;
+  if (p_key ~ '^[a-z0-9][a-z0-9_-]{0,62}$') is not true or p_receipt is not null then
+    return '{"status":"invalid"}';
+  end if;
+  if p_op='read' and p_read is not null then
+    needed := p_read;
+    if cardinality(needed) not between 1 and 4 or array_ndims(needed)<>1 or array_lower(needed,1)<>1
+      or (select count(distinct f) from unnest(needed) f)<>cardinality(needed)
+      or not needed <@ array['record_key','version','label','value']
+      then return '{"status":"invalid"}'; end if;
+  elsif p_op in ('link','unlink','bindAsset') then
+    if p_version is null or p_version<1 or jsonb_typeof(p_fields) is distinct from 'object'
+      or (p_fields->>'subject' ~* '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$') is not true
+      then return '{"status":"invalid"}'; end if;
+    subject := (p_fields->>'subject')::uuid;
+    needed := case when p_op='bindAsset' then array['value'] else array['subject'] end;
+  elsif p_op in ('create','update') and jsonb_typeof(p_fields)='object' then
+    needed := array(select jsonb_object_keys(p_fields));
+    if (p_fields ? 'label' and (jsonb_typeof(p_fields->'label')<>'string' or octet_length(p_fields->>'label') not between 1 and 256))
+      or pg_column_size(p_fields->'value')>16384 then return '{"status":"invalid"}'; end if;
+    if p_op='create' then
+      if p_version is not null or cardinality(needed)<>3 or not needed <@ array['label','value','policy']
+        then return '{"status":"invalid"}'; end if;
+      needed := array['record_key','label','value'];
+      -- A write-only grant must not double as an existence probe.
+      if not exists (select from jsonb_array_elements(card.manifest#>'{data,grants}') g
+          where g->>'resource'=p_resource and g->>'op'='read'
+            and (g->'fields') ?| array['record_key','label','value','version']) then
+        return '{"status":"denied"}';
+      end if;
+    elsif p_version is null or p_version<1 or cardinality(needed)=0 or not needed <@ array['label','value']
+      then return '{"status":"invalid"}'; end if;
+  else return '{"status":"invalid"}';
+  end if;
+  -- Refuse before record lookup, even with an explicit update grant.
+  if p_op='update' and p_fields ? 'value'
+    and card.manifest->'data'->'companySchemas'->p_resource->'immutable'='true'::jsonb
+    then return '{"status":"denied"}'; end if;
+  if weft.company_declared(card.manifest,p_resource,
+    case p_op when 'unlink' then 'link' when 'bindAsset' then 'update' else p_op end,needed) is not true
+    then return '{"status":"denied"}'; end if;
+  update weft.plugin_contexts set calls_used=calls_used+1
+    where id=ctx.id and calls_used<16 and expires_at>clock_timestamp();
+  if not found then return '{"status":"budget_exceeded"}'; end if;
+
+  if p_op='read' then
+    select d.* into item from weft.plugin_company_records d where d.company_id=tenant and d.plugin=card.id
+      and d.resource=p_resource and d.record_key=p_key and weft.company_link(viewer,d.id,false) is not null;
+    if not found then return '{"status":"denied"}'; end if;
+    return jsonb_build_object('status','ok','record',
+      (select jsonb_object_agg(key,value) from jsonb_each(to_jsonb(item)) where key=any(needed)));
+  end if;
+  select * into item from weft.plugin_company_records d where d.company_id=tenant and d.plugin=card.id
+    and d.resource=p_resource and d.record_key=p_key for update;
+  if found then
+    linked := weft.company_link(viewer,item.id,true);
+    -- Joint visibility also gates writes, before disclosing a version.
+    if linked is null or (card.manifest->'data'->'companySchemas'->p_resource->>'visibility'='all'
+        and weft.company_link(viewer,item.id,false) is null) then return '{"status":"denied"}'; end if;
+    if p_op='create' then return '{"status":"record_exists"}'; end if;
+    evidence := card.manifest#>'{data,consentEvidence}';
+    mapping := evidence->'fields';
+    if subject is not null then
+      select * into active from weft.record_subjects s where s.company_id=tenant and s.kind='plugin'
+        and s.record_id=item.id and s.ended_at is null
+        and (p_op='link' or s.subject_id=subject) order by s.restricted desc limit 1;
+      -- End the original link, checking the current survivor for an unlink.
+      if not found or not exists(
+        with recursive targets(id) as (
+          select subject
+          union
+          select c.merged_into from targets t join weft.contacts c on c.id=t.id
+            where p_op='unlink' and c.company_id=tenant and c.merged_into is not null
+        )
+        select from targets t join weft.contacts c on c.id=t.id
+          where c.company_id=tenant and c.merged_into is null
+            and weft.company_contact_allowed(viewer,c,active.restricted,true))
+        then return '{"status":"denied"}'; end if;
+    end if;
+    if item.version<>p_version then
+      return jsonb_build_object('status','version_conflict','current_version',item.version);
+    end if;
+    action_name := 'core.plugin.record.updated';
+    if p_op='bindAsset' then
+      purpose_name := p_fields->>'purpose';
+      if (item.resource=evidence->>'state' and (evidence->'purposes') ? purpose_name
+          and weft.company_declared(card.manifest,evidence->>'proof','read',array['version'])
+          and p_fields->>'asset' ~* '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$') is not true
+        then return '{"status":"denied"}'; end if;
+      asset_id := (p_fields->>'asset')::uuid;
+      select jsonb_build_object('proof',d.id,'proofVersion',d.version,'state',item.id,'version',item.version)
+        into binding from weft.plugin_company_records d where d.company_id=tenant and d.plugin=card.id
+          and d.resource=evidence->>'proof' and d.record_key=p_fields->>'proof'
+          and to_jsonb(d.version)=p_fields->'proofVersion' and weft.company_link(viewer,d.id,false) is not null;
+      if not found or not weft.valid_evidence(subject,purpose_name,binding) then return '{"status":"denied"}'; end if;
+      update weft.private_assets a set consent_purpose=purpose_name,link_hash=null,expires_at=null,
+        bindings=bindings || jsonb_build_object(subject::text,binding)
+        where a.company_id=tenant and a.id=asset_id and a.purpose='consent' and a.revoked_at is null
+          and (a.consent_purpose is null or a.consent_purpose=purpose_name)
+          and exists(select from weft.record_subjects s where s.company_id=tenant and s.kind='asset'
+            and s.record_id=a.id and s.subject_id=subject)
+          and not exists(select from weft.record_subjects s join weft.contacts c on c.id=s.subject_id
+            where s.company_id=tenant and s.kind='asset' and s.record_id=a.id
+              and (c.merged_into is not null or c.assignee is distinct from viewer or
+                ('files'=any(weft.visible_fields(viewer,'contact',c.id,array[c.site_id],c.assignee))) is not true));
+      if not found then return '{"status":"denied"}'; end if;
+    else
+      if p_op='link' then
+        if 64<=(select count(*) from weft.record_subjects where company_id=tenant and kind='plugin'
+          and record_id=item.id and ended_at is null) then return '{"status":"denied"}'; end if;
+        insert into weft.record_subjects(company_id,kind,record_id,subject_id,origin,label,restricted)
+          values(tenant,'plugin',item.id,subject,active.origin,active.label,active.restricted) on conflict do nothing;
+        if not found then return '{"status":"denied"}'; end if;
+      elsif p_op='unlink' then
+        if not exists(select from weft.record_subjects where company_id=tenant and kind='plugin'
+          and record_id=item.id and subject_id<>subject and ended_at is null) then return '{"status":"denied"}'; end if;
+        update weft.record_subjects set ended_at=clock_timestamp() where id=active.id;
+      else
+        -- Revocation is terminal for this state record, including after rebinding.
+        if item.resource=evidence->>'state' and p_fields ? 'value' and
+          (item.value->(mapping->>'revoked')='true'::jsonb or
+           coalesce(item.value->(mapping->>'revokedAt'),'null')<>'null') then return '{"status":"denied"}'; end if;
+      end if;
+      update weft.plugin_company_records set
+        label=case when p_op='update' then coalesce(p_fields->>'label',item.label) else item.label end,
+        value=case when p_op='update' then coalesce(p_fields->'value',item.value) else item.value end,
+        version=item.version+1 where id=item.id returning * into item;
+    end if;
+  elsif p_op='create' then
+    begin
+      insert into weft.plugin_company_records(company_id,plugin,resource,record_key,label,value)
+        values(tenant,card.id,p_resource,p_key,p_fields->>'label',p_fields->'value') returning * into item;
+      perform weft.bind_subjects('plugin',item.id,ctx.target,p_fields->'policy');
+    exception when data_exception or insufficient_privilege or unique_violation then
+      return '{"status":"denied"}';
+    end;
+    linked := ctx.target;
+    action_name := 'core.plugin.record.created';
+  else return '{"status":"denied"}';
+  end if;
+  perform weft.open_action_attempt(fact,'user',viewer::text,'web',action_name,1,'contact',linked,'plugin_actions',30);
+  perform weft.write_action_fact(fact,'succeeded','user',viewer::text,'web',action_name,1,'contact',linked,
+    jsonb_build_object('operation',p_op,'installation',card.id,'record_id',item.id,'version',item.version));
+  perform weft.close_attempt_row(fact);
+  return jsonb_build_object('status','saved','record_key',p_key,'version',item.version,'fact_id',fact);
+end $$;

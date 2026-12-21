@@ -526,7 +526,9 @@ Creation requires a read grant on at least one supported field, a create grant a
 
 Reads and updates check the authenticated person's current notes permissions, site and assignment on at least one stored link. Restricted text requires assignment on that link. Missing and inaccessible keys both return `denied` for reads and updates. On `version_conflict`, read again before deciding whether to retry.
 
-Use `client.writeRecord(resource, "link", { subject: contactId }, key, { expectedVersion })` or `"unlink"`. Both require the resource update grant on `value`, write access to the named contact and a writable active link. Each successful change advances the version and records a fact. The final link cannot be removed. Ended links remain in history and confer no access.
+Use `client.writeRecord(resource, "link", { subject: contactId }, key, { expectedVersion })` or `"unlink"`. Both require a dedicated grant such as `{ "resource": "bottega.shelf", "op": "link", "fields": ["subject"] }`, write access to the named contact and a writable active link. Each successful change advances the version and records a fact. The final link cannot be removed. Ended links remain in history and confer no access.
+
+After migration `0087_import_dates`, existing plugins that change links must declare the new grant. An `update` grant on `value` alone no longer permits either link operation. Set `data.companySchemas[resource].immutable` to `true` to prevent changes to the stored `value` after creation, even with an explicit update grant. A separate label update remains possible with the corresponding grant.
 
 Set `data.companySchemas[resource].visibility` to `"all"` for joint reads. Updates, link changes and asset bindings also require visibility of every active contact in this mode. To unlink an absorbed contact, supply its original ID. Weft checks write access on the survivor. The default `"any"` requires one visible active contact. Restricted text follows the current assignee and field grants of the survivor after a merge. Undo restores the original contacts without rolling back edits. To release restricted text, call `reviewRecord` with kind `plugin`, the record UUID and a reason. Review requires an enabled installation and write access with assignment across all subjects. It removes only the assignment restriction.
 
@@ -539,6 +541,7 @@ Declare two company record types and these entries inside `data`. Public fields 
 ```json
 {
   "companySchemas": {
+    "sample.proof": { "immutable": true },
     "sample.state": {
       "publicFields": { "use": "text", "ref": "text", "withdrawn": "boolean", "when": "timestamp" }
     }
@@ -552,7 +555,7 @@ Declare two company record types and these entries inside `data`. Public fields 
 }
 ```
 
-For each subject of a `consent` original, link both records to that subject. Store the proof key in `ref`, the declared purpose in `use` and a boolean in `withdrawn`. Grant read on the proof version and update on the state value. Use the records context with file access and assignment across all subjects.
+For each subject of a `consent` original, link both records to that subject. Store the proof key in `ref`, the declared purpose in `use` and a boolean in `withdrawn`. Grant read on the proof version and update on the state value for binding and revocation. Grant `link` on `subject` for each type whose links can change. Use the records context with file access and assignment across all subjects.
 
 ```ts
 await client.writeRecord("sample.state", "bindAsset", {

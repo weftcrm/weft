@@ -47,7 +47,7 @@ export interface SummarySource {
 
 type SummaryGrant =
   | { readonly resource: string; readonly op: ManifestOp; readonly fields: readonly string[] }
-  | { readonly op: ManifestOp; readonly scope: "own_plugin" };
+  | { readonly op: Exclude<ManifestOp, "link">; readonly scope: "own_plugin" };
 
 export const SUMMARY_LANGS = ["it", "en"] as const;
 export type SummaryLang = (typeof SUMMARY_LANGS)[number];
@@ -98,12 +98,12 @@ const FIELDS: Record<SummaryLang, Record<string, string>> = {
   },
 };
 
-const VERB: Record<SummaryLang, Record<ManifestOp, string>> = {
+const VERB: Record<SummaryLang, Record<Exclude<ManifestOp, "link">, string>> = {
   it: { read: "Legge", create: "Crea", update: "Scrive", delete: "Cancella" },
   en: { read: "Reads the", create: "Creates the", update: "Writes the", delete: "Deletes the" },
 };
 
-const FILE_SENTENCE: Record<SummaryLang, Record<ManifestOp, string>> = {
+const FILE_SENTENCE: Record<SummaryLang, Record<Exclude<ManifestOp, "link">, string>> = {
   it: {
     read: "Legge i file del plugin.",
     create: "Crea file del plugin.",
@@ -159,6 +159,10 @@ function fieldLabels(fields: readonly string[], lang: SummaryLang, articles = fa
 
 function grantSentence(grant: SummaryGrant, lang: SummaryLang): string {
   if ("scope" in grant) return FILE_SENTENCE[lang][grant.op];
+  if (grant.op === "link")
+    return lang === "it"
+      ? `Collega e scollega i contatti dai record di ${declared(grant.resource)}.`
+      : `Links and unlinks contacts for ${declared(grant.resource)} records.`;
   const fields = joinList(fieldLabels(grant.fields, lang), lang);
   const target = partitive(lang, grant.resource);
   if (grant.op === "create" || grant.op === "delete") {

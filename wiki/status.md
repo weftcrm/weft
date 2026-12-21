@@ -14,6 +14,8 @@ The SDK harness checks series declarations and lookup parameters. The MCP catalo
 
 [0087_import_dates](../packages/core/migrations/0087_import_dates.sql) sets a team-validated current status directly on imported contacts. Historical transitions remain separate. Tasks accept a date-only deadline and inclusive all-day ranges in the team time zone. See [historical import](../docs/site/content/docs/self-hosting/historical-import.mdx) for replay and upgrade instructions. Run the import and activity database suites and the owner browser scenario. Rebuild the Linux barrier report after the migration.
 
+Company record links now require a dedicated `link` grant on `subject`. Existing plugins that change links must add this grant. A type with `immutable: true` retains its original value even after revocation. Bindings and revocation still use the state record. See [company records](../docs/site/content/docs/developers/plugins.mdx#company-records).
+
 ## Plugin write access
 
 [0084_plugin_reviews](../packages/core/migrations/0084_plugin_reviews.sql) adds separately enabled private record writes. The signed binding fixes the operation, key and resource. See [agent examples](../docs/site/content/docs/agents/tools.mdx#plugin-writes). History checks identity and version before undo and refuses restore over an occupied key. The removed record stays in expiring audit content. Disabling a plugin or losing integrity clears write approvals and invalidates pending confirmations, even after reactivation. Uninstall clears read and write settings under the uninstall fact. Settings ignore quarantined packages when checking duplicate names.
