@@ -1073,7 +1073,15 @@ describe("scope", () => {
       siteIds: null,
       hidden: ["active", "email", "lock", "roles", "second_factor", "sites"],
     });
-    expect(byId.get(marco.id)?.email).toBeNull();
+    expect(byId.get(marco.id)?.email).toBe("marco@bottega-esempio.example");
+    const previous = await heldSites(marco.id);
+    try {
+      await setPersonSites(business, COMPANY, marco, marco.id, [sites.milano]);
+      const updated = await readTeam(business, COMPANY, manager);
+      expect(updated.find((member) => member.id === marco.id)?.email).toBeNull();
+    } finally {
+      await setPersonSites(business, COMPANY, marco, marco.id, previous);
+    }
   });
 });
 
@@ -1193,6 +1201,15 @@ describe("team actions", () => {
       "select actor_name from weft.audit_facts where action_id = 'core.site.created' and outcome = 'succeeded' order by occurred_at",
     );
     expect(created.rows.map((row) => row.actor_name)).toEqual([marco.id, marco.id]);
+  });
+
+  it("assigns each new site to its creator and lets the owner give it up", async () => {
+    const before = await heldSites(marco.id);
+    const added = await createSite(business, COMPANY, marco, "New branch");
+    expect(await heldSites(marco.id)).toEqual([...before, added].sort());
+    expect(await heldSites(giulia.id)).not.toContain(added);
+    await setPersonSites(business, COMPANY, marco, marco.id, before);
+    expect(await heldSites(marco.id)).toEqual(before);
   });
 
   it("are denied to a salesperson before anything runs, with no fact", async () => {

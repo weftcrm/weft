@@ -2632,6 +2632,7 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0094_sequence_temporal_triggers.sql",
     "packages/core/migrations/0095_number_reservation.sql",
     "packages/core/migrations/0096_sequence_filters.sql",
+    "packages/core/migrations/0097_subject_sites.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -3812,6 +3813,38 @@ it("imports immutable private assets and checks both sites, assignment, purpose 
   await admin.query("update weft.contacts set assignee=$1 where id=$2", [owner.id, subjects[0]]);
   expect(await read()).toBeUndefined();
   await admin.query("update weft.contacts set assignee=$1 where id=$2", [sales.id, subjects[0]]);
+  await admin.query("update weft.contacts set assignee=$1 where id=any($2::uuid[])", [
+    owner.id,
+    subjects,
+  ]);
+  const issued = (await issueAssetLink(business, company, owner, id))?.split("#")[1];
+  if (!issued) throw new Error("Missing owner download");
+  const check = () =>
+    asViewer(
+      business,
+      company,
+      owner,
+      async (client) =>
+        (
+          await client.query(
+            `select weft.asset_authorized($1,$2) as authorized,
+         exists(select from weft.asset_download($1,$2)) as original,
+         exists(select from weft.asset_chunk($1,$2,null)) as headers,
+         exists(select from weft.asset_chunk($1,$2,65536)) as tail`,
+            [id, createHash("sha256").update(issued).digest()],
+          )
+        ).rows[0],
+    );
+  const allowed = { authorized: true, original: true, headers: true, tail: true };
+  const hidden = { authorized: false, original: false, headers: false, tail: false };
+  expect(await check()).toEqual(allowed);
+  await setPersonSites(business, company, owner, owner.id, [first]);
+  expect(await check()).toEqual(hidden);
+  expect(await issueAssetLink(business, company, owner, id)).toBeUndefined();
+  await setPersonSites(business, company, owner, owner.id, [first, second]);
+  expect(await check()).toEqual(allowed);
+  await admin.query("update weft.private_assets set expires_at=now() where id=$1", [id]);
+  expect(await check()).toEqual(hidden);
   expect(await revokeAsset(business, company, owner, id)).toBe(true);
   expect(await read()).toBeUndefined();
   expect(await issueAssetLink(business, company, sales, id)).toBeUndefined();
@@ -4093,6 +4126,7 @@ it("shares one company record across contacts and protects concurrent writes and
   await perform("enable", pluginId);
   const north = await createSite(business, company, owner, "Shared north");
   const south = await createSite(business, company, owner, "Shared south");
+  await setPersonSites(business, company, owner, owner.id, [north, south]);
   await setPersonSites(business, company, owner, sales.id, [north, south]);
   const a = await createContact(business, company, sales, {
     kind: "person",
@@ -4254,14 +4288,16 @@ it("shares one company record across contacts and protects concurrent writes and
   const original = { status: "ok", record: { value: fields.value, version: 1 } };
   const ticket = randomUUID();
   expect(await northView.number(true, ticket)).toEqual({ status: "denied" });
-  expect(await southView.number(true, ticket)).toEqual({ status: "ok", number: 1 });
-  expect(await northView.number(false, ticket)).toEqual({ status: "ok", number: 1 });
+  expect(await southView.number(true, ticket)).toEqual({ status: "denied" });
+  expect(await first.number(true, ticket)).toEqual({ status: "ok", number: 1 });
+  expect(await northView.number(false, ticket)).toEqual({ status: "denied" });
   expect(await westView.number(false, ticket)).toEqual({ status: "denied" });
-  expect(await northView.read("open")).toEqual(original);
+  expect(await northView.read("open")).toEqual({ status: "denied" });
   expect(await northView.update("open")).toEqual({ status: "denied" });
-  expect(await southView.read("open")).toEqual(original);
-  expect(await southView.update("open")).toMatchObject({ status: "saved" });
-  expect(await northView.read("open")).toEqual(shared);
+  expect(await southView.read("open")).toEqual({ status: "denied" });
+  expect(await southView.update("open")).toEqual({ status: "denied" });
+  expect(await second.update("open")).toMatchObject({ status: "saved" });
+  expect(await second.read("open")).toEqual(shared);
   expect(await westView.read("open")).toEqual({ status: "denied" });
   expect(await westView.update("open")).toEqual({ status: "denied" });
   expect(await westView.create("open", [remote], true)).toEqual({ status: "denied" });
@@ -4273,6 +4309,19 @@ it("shares one company record across contacts and protects concurrent writes and
   });
   expect(await northView.joint()).toEqual({ status: "denied" });
   expect(await changes.joint()).toMatchObject({ status: "ok" });
+  // Reuse a context on a retained site. Both visibility modes require every site.
+  const ownerView = await context(owner, c);
+  expect(await ownerView.read("open")).toEqual(shared);
+  expect(await ownerView.joint()).toMatchObject({ status: "ok" });
+  expect(await ownerView.number(false, ticket)).toEqual({ status: "ok", number: 1 });
+  await setPersonSites(business, company, owner, owner.id, [north]);
+  expect(await ownerView.read("open")).toEqual({ status: "denied" });
+  expect(await ownerView.joint()).toEqual({ status: "denied" });
+  expect(await ownerView.number(false, ticket)).toEqual({ status: "denied" });
+  expect(await ownerView.change("unlink", a, 2, resource, "open")).toEqual({ status: "denied" });
+  expect(await ownerView.create("cross", [c, b], true)).toEqual({ status: "denied" });
+  await setPersonSites(business, company, owner, owner.id, [north, south]);
+  expect(await ownerView.read("open")).toEqual(shared);
   const neighbor = await createContact(business, company, sales, {
     kind: "person",
     name: "Nearby",
@@ -4322,7 +4371,7 @@ it("shares one company record across contacts and protects concurrent writes and
   expect(await northView.change("link", b, 1)).toEqual({ status: "denied" });
   const concurrent = await Promise.all([changes.change("link", b, 1), second.change("link", b, 1)]);
   expect(concurrent.map((r) => r.status).sort()).toEqual(["saved", "version_conflict"]);
-  expect(await southView.read("links")).toMatchObject({ status: "ok" });
+  expect(await southView.read("links")).toEqual({ status: "denied" });
   expect(await changes.change("unlink", b, 2)).toMatchObject({ status: "saved", version: 3 });
   expect(await southView.read("links")).toEqual({ status: "denied" });
   expect(await changes.change("link", b, 3)).toMatchObject({ status: "saved", version: 4 });
@@ -4442,15 +4491,13 @@ it("shares one company record across contacts and protects concurrent writes and
     imported.targetId,
     "Verified operational text",
   );
-  expect(await northView.read("historic")).toEqual(original);
+  expect(await northView.read("historic")).toEqual({ status: "denied" });
   expect(await westView.read("historic")).toEqual({ status: "denied" });
   await setPersonSites(business, company, owner, sales.id, [north]);
-  expect(await first.read("historic")).toEqual({
-    status: "ok",
-    record: { value: fields.value, version: 1 },
-  });
+  expect(await first.read("historic")).toEqual({ status: "denied" });
   expect(await second.read()).toEqual({ status: "denied" });
   expect(await changes.change("link", a, 5)).toEqual({ status: "denied" });
+  await setPersonSites(business, company, owner, sales.id, [north, south]);
   await perform("uninstall", pluginId);
   expect(await first.read()).toEqual({ status: "denied" });
   expect(await installPlugin(business, company, owner, card)).toEqual({ answer: "restored" });
@@ -4467,6 +4514,7 @@ it("imports independent order revisions once and rechecks both sites for every c
   const sites = await Promise.all(
     ["West sales", "East sales"].map((name) => createSite(business, company, owner, name)),
   );
+  await setPersonSites(business, company, owner, owner.id, []);
   await setPersonSites(business, company, owner, sales.id, sites);
   const subjects = await Promise.all(
     sites.map((siteId) =>
@@ -4739,6 +4787,7 @@ it("imports independent order revisions once and rechecks both sites for every c
   expect(await listSalesRevisions(business, company, sales, absorbed)).toEqual([]);
   await unmergeContacts(business, company, owner, survivor, absorbed);
   expect(await day()).toMatchObject([{ id: follow, name: siteId }]);
+  await setPersonSites(business, company, owner, owner.id, [siteId]);
   await changeAfterSales(business, company, owner, {
     id: follow,
     op: "assign",
