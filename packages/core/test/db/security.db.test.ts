@@ -216,6 +216,7 @@ describe("row-level security", () => {
       "activities",
       "after_sales",
       "agenda_settings",
+      "asset_import_limits",
       "assistant_confirmation_nonces",
       "assistant_confirmation_steps",
       "assistant_confirmations",

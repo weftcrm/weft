@@ -1277,61 +1277,37 @@ export async function openAssetDownload(
   token: string,
 ) {
   if (!requireUuid(asset) || !TOKEN.test(token)) return undefined;
-  return asViewer(pool, company, person, async (client) => {
-    const result = await client.query<{
-      original: Buffer;
-      fingerprint: Buffer;
-      display_name: string;
-      media_type: string;
-    }>("select * from weft.asset_download($1,$2)", [asset, capabilityTokenHash(token)]);
-    const row = result.rows[0];
-    if (
-      !row ||
-      !createHash("sha256").update(row.original).digest().equals(row.fingerprint) ||
-      originalMediaType(row.original) !== row.media_type
-    )
-      return undefined;
-    return {
-      body: assetStream(pool, company, person, asset, capabilityTokenHash(token), row.original),
-      byteSize: row.original.length,
-      displayName: row.display_name,
-      mediaType: row.media_type,
-    };
-  });
-}
-
-// A fresh transaction per pull sees committed revocations even after headers
-// have gone out. No queued chunk can bypass the next authorization check.
-function assetStream(
-  pool: pg.Pool,
-  company: string,
-  person: PersonActor,
-  asset: string,
-  hash: Buffer,
-  bytes: Buffer,
-) {
+  const hash = capabilityTokenHash(token);
+  const read = (offset: number | null) =>
+    asViewer(
+      pool,
+      company,
+      person,
+      async (client) =>
+        (
+          await client.query<{
+            chunk: Buffer;
+            byte_size: number;
+            display_name: string;
+            media_type: string;
+          }>("select * from weft.asset_chunk($1,$2,$3)", [asset, hash, offset])
+        ).rows[0],
+    );
+  const row = await read(null);
+  if (!row || originalMediaType(row.chunk) !== row.media_type) return undefined;
+  // A fresh transaction per pull sees committed revocations even after headers
+  // have gone out. No queued chunk can bypass the next authorization check.
   let offset = 0;
-  return new ReadableStream<Uint8Array<ArrayBuffer>>(
+  const body = new ReadableStream<Uint8Array<ArrayBuffer>>(
     {
       async pull(controller) {
         try {
-          const allowed = await asViewer(
-            pool,
-            company,
-            person,
-            async (client) =>
-              (
-                await client.query<{ allowed: boolean }>(
-                  "select weft.asset_authorized($1,$2) as allowed",
-                  [asset, hash],
-                )
-              ).rows[0]?.allowed,
-          );
-          if (!allowed) throw new FileStoreError();
-          const end = Math.min(offset + 65536, bytes.length);
-          controller.enqueue(new Uint8Array(bytes.subarray(offset, end)));
-          offset = end;
-          if (offset === bytes.length) controller.close();
+          const part = await read(offset);
+          if (!part || part.chunk.length !== Math.min(65536, row.byte_size - offset))
+            throw new FileStoreError();
+          controller.enqueue(new Uint8Array(part.chunk));
+          offset += part.chunk.length;
+          if (offset === row.byte_size) controller.close();
         } catch {
           controller.error(new FileStoreError());
         }
@@ -1339,4 +1315,10 @@ function assetStream(
     },
     { highWaterMark: 0 },
   );
+  return {
+    body,
+    byteSize: row.byte_size,
+    displayName: row.display_name,
+    mediaType: row.media_type,
+  };
 }

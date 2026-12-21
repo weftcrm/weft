@@ -11,7 +11,7 @@ export {
 } from "./after-sales.ts";
 export { type RecordPolicy, recordPolicy, restrictedText } from "./authorize.ts";
 export { type AgendaImport, importAgenda } from "./import/agenda.ts";
-export { type AssetImport, importAsset } from "./import/assets.ts";
+export { type AssetImport, importAsset, setAssetImportLimit } from "./import/assets.ts";
 export { importStatusChange, type StatusImport } from "./import/contacts.ts";
 export { importSubjectRecord, type SubjectImport } from "./import/subjects.ts";
 export { importTeamRecord, type TeamReceipt, type TeamRecord } from "./import/team.ts";
