@@ -1403,6 +1403,8 @@
   "conversations.enrollments.state.stopped_channel": "Fermata (canale assente)",
   "conversations.enrollments.state.stopped_manual": "Fermata",
   "conversations.enrollments.state.stopped_access": "Fermata (permessi cambiati)",
+  "conversations.enrollments.state.stopped_activity": "Fermata (attività modificata)",
+  "conversations.enrollments.state.stopped_duplicate": "Fermata (duplicato unito)",
   "conversations.channels.heading": "Canali configurati",
   "conversations.channels.active": "Attivo",
   "conversations.channels.inactive": "Disattivo",

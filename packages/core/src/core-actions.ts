@@ -2244,6 +2244,26 @@ const CORE = createActionRegistry([
       },
     }),
   ),
+  ...(
+    [
+      ["sequence.recalculated", "Sequence due timestamps are recalculated by the core lifecycle."],
+      ["sequence.stopped", "Sequence enrollments are stopped by the core lifecycle."],
+    ] as const
+  ).map(
+    ([event, reason]): ActionDef<readonly unknown[]> => ({
+      id: `core.conversations.${event}`,
+      version: 1,
+      target: "contact",
+      allow: {
+        system: [],
+        grant: { resource: "contact", operation: "update", fields: ["notes"] },
+      },
+      undo: { kind: "none", reason },
+      async run() {
+        throw new Error("use the conversations lifecycle entry point");
+      },
+    }),
+  ),
   {
     id: "core.plugin.record.created",
     version: 1,

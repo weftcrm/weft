@@ -11,6 +11,7 @@ import {
   DEFAULT_SIMULATED_CHANNELS,
   type DeliveryStatus,
   type EnrollmentState,
+  type EnrollmentStopReason,
   isChannelKind,
   normalizeLineKey,
   type SequenceDefinition,
@@ -32,6 +33,7 @@ import { performAction } from "./core-actions.ts";
 
 export {
   CONVERSATIONS_ID,
+  computeStepDueAtLocal,
   DEFAULT_QUICK_REPLIES,
   DEFAULT_SIMULATED_CHANNELS,
   DEFAULT_UNANSWERED_MINUTES,
@@ -422,7 +424,12 @@ export interface ConversationEnrollmentRow {
   readonly threadId: string | null;
   readonly channelKind: ChannelKind;
   readonly lineKey: string;
+  readonly triggerKind: SequenceTrigger;
+  readonly activityId: string | null;
+  readonly afterSalesId: string | null;
+  readonly anchorAt: string | null;
   readonly state: EnrollmentState;
+  readonly stopReason: EnrollmentStopReason | null;
   readonly currentStep: number;
   readonly totalSteps: number;
   readonly nextDueAt: string | null;
@@ -446,6 +453,8 @@ export interface ConversationSequenceRunSummary {
   readonly stoppedReply: number;
   readonly channelMissing: number;
   readonly stoppedAccess: number;
+  readonly stoppedActivity?: number;
+  readonly stoppedDuplicate?: number;
   readonly uncertainBlocked: number;
   readonly unansweredAlerted: number;
 }
@@ -480,7 +489,6 @@ export async function saveConversationSequence(
   input: SequenceDefinitionInput,
 ): Promise<{ id: string; sequence: SequenceDefinition }> {
   const checked = validateSequenceInput(input);
-  if (checked.triggerKind !== "manual") throw new RangeError("Only manual sequences are supported");
   const id = await performAction<string>(pool, {
     companyId: company,
     actor,
@@ -626,7 +634,12 @@ export async function listConversationEnrollments(
       thread_id: string | null;
       channel_kind: ChannelKind;
       line_key: string;
+      trigger_kind: SequenceTrigger;
+      activity_id: string | null;
+      after_sales_id: string | null;
+      anchor_at: Date | null;
       state: EnrollmentState;
+      stop_reason: EnrollmentStopReason | null;
       current_step: number;
       total_steps: number;
       next_due_at: Date | null;
@@ -644,7 +657,12 @@ export async function listConversationEnrollments(
       threadId: row.thread_id,
       channelKind: row.channel_kind,
       lineKey: row.line_key,
+      triggerKind: row.trigger_kind,
+      activityId: row.activity_id,
+      afterSalesId: row.after_sales_id,
+      anchorAt: row.anchor_at ? row.anchor_at.toISOString() : null,
       state: row.state,
+      stopReason: row.stop_reason,
       currentStep: row.current_step,
       totalSteps: row.total_steps,
       nextDueAt: row.next_due_at ? row.next_due_at.toISOString() : null,

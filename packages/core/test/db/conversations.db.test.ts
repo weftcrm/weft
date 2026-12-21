@@ -10,8 +10,12 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { asViewer } from "../../src/contacts.ts";
 import { hashImportToken } from "../../src/import/session.ts";
 import {
+  AFTER_SALES,
+  addContactActivity,
   BUSINESS_ROLE,
   CONVERSATIONS_ID,
+  changeAfterSales,
+  changeContactTask,
   changeConversationEnrollment,
   changePlugin,
   closeImportSession,
@@ -35,6 +39,7 @@ import {
   mergeContacts,
   openImportSession,
   RUNTIME_ROLE,
+  readContactActivities,
   readConversationThread,
   readConversationWaitRule,
   readRoles,
@@ -1152,14 +1157,29 @@ describe("conversations on PostgreSQL (S83)", () => {
     );
   });
 
-  it("deduplicates concurrent and reconnected retries of one form intent", async () => {
+  it("deduplicates concurrent and reconnected retries of one form intent and enforces R1 per contact", async () => {
     const { enroll, input } = await setup("intent");
     const [a, b] = await Promise.all([enroll(), enroll()]);
     expect.soft(b).toBe(a);
     expect.soft(await enroll()).toBe(a);
+    // R1: a different intent for the same contact and sequence is rejected while active.
+    await expect(
+      enrollConversationSequence(business, COMPANY, giulia, {
+        ...input,
+        intentId: randomUUID(),
+      }),
+    ).rejects.toThrow(/already enrolled/i);
+    // Another contact can still enroll in the same sequence.
+    const otherContact = await createContact(business, COMPANY, giulia, {
+      name: "Second Intent Contact",
+      siteId: milanoSiteId,
+      source: "walk_in",
+      kind: "person",
+    });
     expect(
       await enrollConversationSequence(business, COMPANY, giulia, {
         ...input,
+        contactId: otherContact,
         intentId: randomUUID(),
       }),
     ).not.toBe(a);
@@ -1233,13 +1253,21 @@ describe("conversations on PostgreSQL (S83)", () => {
     expect(rows).toEqual([{ external_id: expect.stringMatching(/^sim:/), outcome: "succeeded" }]);
   });
 
-  it("rejects temporal triggers and activity binding for manual enrollment", async () => {
+  it("rejects activity binding and temporal sequences for manual enrollment while accepting temporal definitions", async () => {
     const { definition, input } = await setup("manual_only");
+    const temporal = await saveConversationSequence(business, COMPANY, owner, {
+      ...definition,
+      slug: "temporal_manual_guard",
+      triggerKind: "before_appointment",
+      steps: [{ delayMinutes: -60, body: "Before appointment reminder." }],
+      active: false,
+    });
+    expect(temporal.sequence.triggerKind).toBe("before_appointment");
     await expect
       .soft(
-        saveConversationSequence(business, COMPANY, owner, {
-          ...definition,
-          triggerKind: "before_appointment",
+        enrollConversationSequence(business, COMPANY, giulia, {
+          ...input,
+          sequenceId: temporal.id,
         }),
       )
       .rejects.toThrow(/manual/i);
@@ -1478,16 +1506,431 @@ describe("conversations on PostgreSQL (S83)", () => {
 
   it("advances past fifty unavailable enrollments", async () => {
     const blocked = await setup("unavailable", "absent");
-    for (let i = 0; i < 51; i++)
+    for (let i = 0; i < 51; i++) {
+      const cId = await createContact(business, COMPANY, giulia, {
+        name: `Unavailable ${i}`,
+        siteId: milanoSiteId,
+        source: "walk_in",
+        kind: "person",
+      });
       await enrollConversationSequence(business, COMPANY, giulia, {
-        ...blocked.input,
+        sequenceId: blocked.input.sequenceId,
+        contactId: cId,
         intentId: randomUUID(),
       });
+    }
     const { enroll, run, list } = await setup("fair");
     await enroll();
     await run();
     await run();
     expect((await list())[0]?.currentStep).toBe(2);
+  });
+
+  it("auto-enrolls before_appointment and after_activity with team time-zone DST, recalculates on reschedule, and audits without text (S97w)", async () => {
+    const jobs = database.pool(JOBS_ROLE);
+    await ensureDefaultConversationChannels(business, COMPANY, owner);
+    const contactId = await createContact(business, COMPANY, giulia, {
+      name: "Dario Temporal",
+      siteId: milanoSiteId,
+      source: "walk_in",
+      kind: "person",
+    });
+
+    const beforeSeq = await saveConversationSequence(business, COMPANY, owner, {
+      slug: "s97w_before_appt",
+      name: "Appointment reminders",
+      triggerKind: "before_appointment",
+      channelKind: "simulated",
+      lineKey: "sales",
+      steps: [
+        { delayMinutes: -1440, body: "Secret reminder 24h before.", sendHourLocal: "16:00" },
+        { delayMinutes: -120, body: "Secret reminder 2h before." },
+      ],
+    });
+    const afterSeq = await saveConversationSequence(business, COMPANY, owner, {
+      slug: "s97w_after_act",
+      name: "Post-activity follow-up",
+      triggerKind: "after_activity",
+      channelKind: "simulated",
+      lineKey: "sales",
+      steps: [{ delayMinutes: 60, body: "Secret post-activity check-in.", sendHourLocal: "09:00" }],
+    });
+
+    try {
+      // Schedule a task on 2026-03-30 10:00 Europe/Rome (CEST, +02:00 => 08:00Z).
+      // Step 1: -1440m => 2026-03-29 10:00 CEST; latest 16:00 <= that is 2026-03-28 16:00 CET = 15:00Z.
+      await addContactActivity(business, COMPANY, giulia, contactId, {
+        kind: "task",
+        title: "Consultation",
+        localTime: "2026-03-30T10:00",
+        assignee: giulia.id,
+      });
+      const activities = await readContactActivities(business, COMPANY, giulia, contactId);
+      const task = activities?.rows[0];
+      expect(task).toBeDefined();
+
+      const enrs1 = await listConversationEnrollments(business, COMPANY, giulia, { contactId });
+      const beforeEnr = enrs1.find((e) => e.sequenceId === beforeSeq.id);
+      expect(beforeEnr).toBeDefined();
+      expect(beforeEnr?.triggerKind).toBe("before_appointment");
+      expect(beforeEnr?.activityId).toBe(task!.id);
+      expect(beforeEnr?.state).toBe("active");
+      expect(beforeEnr?.nextDueAt).toBe("2026-03-28T15:00:00.000Z");
+
+      // Send step 1; step 2 becomes due 2h before appointment (2026-03-30T06:00Z).
+      const send1 = await runConversationSequences(jobs, COMPANY, "2026-03-28T15:05:00.000Z");
+      expect(send1.sent).toBe(1);
+      const afterStep1 = (
+        await listConversationEnrollments(business, COMPANY, giulia, { contactId })
+      ).find((e) => e.id === beforeEnr!.id);
+      expect(afterStep1?.currentStep).toBe(2);
+      expect(afterStep1?.nextDueAt).toBe("2026-03-30T06:00:00.000Z");
+
+      // Reschedule task to 2026-03-31 10:00 CEST => step 2 recalculates to 2026-03-31T06:00Z.
+      await changeContactTask(business, COMPANY, giulia, contactId, {
+        operation: "edit",
+        task: task!.id,
+        revision: task!.revision!,
+        title: "Consultation moved",
+        localTime: "2026-03-31T10:00",
+      });
+      const afterMove = (
+        await listConversationEnrollments(business, COMPANY, giulia, { contactId })
+      ).find((e) => e.id === beforeEnr!.id);
+      expect(afterMove?.currentStep).toBe(2);
+      expect(afterMove?.nextDueAt).toBe("2026-03-31T06:00:00.000Z");
+      expect(afterMove?.anchorAt).toBe("2026-03-31T08:00:00.000Z");
+
+      // Running at the old due time does NOT send step 2 early.
+      const earlyRun = await runConversationSequences(jobs, COMPANY, "2026-03-30T06:05:00.000Z");
+      expect(earlyRun.sent).toBe(0);
+
+      // Complete the task -> stops before_appointment (activity_completed) and auto-enrolls after_activity.
+      const updatedActs = await readContactActivities(business, COMPANY, giulia, contactId);
+      const movedTask = updatedActs?.rows.find((a) => a.id === task?.id);
+      if (!movedTask?.revision) throw new Error("Expected rescheduled task");
+      await changeContactTask(business, COMPANY, giulia, contactId, {
+        operation: "complete",
+        task: movedTask.id,
+        revision: movedTask.revision,
+      });
+
+      const afterComplete = await listConversationEnrollments(business, COMPANY, giulia, {
+        contactId,
+      });
+      expect(afterComplete.find((e) => e.id === beforeEnr!.id)).toMatchObject({
+        state: "stopped_activity",
+        stopReason: "activity_completed",
+        nextDueAt: null,
+      });
+      const afterEnr = afterComplete.find((e) => e.sequenceId === afterSeq.id);
+      expect(afterEnr).toBeDefined();
+      expect(afterEnr?.triggerKind).toBe("after_activity");
+      expect(afterEnr?.activityId).toBe(task!.id);
+      expect(afterEnr?.state).toBe("active");
+
+      // Deliver the after_activity step at its scheduled local send time.
+      const afterSend = await runConversationSequences(jobs, COMPANY, afterEnr!.nextDueAt!);
+      expect(afterSend.sent).toBeGreaterThanOrEqual(1);
+      const afterDelivered = (
+        await listConversationEnrollments(business, COMPANY, giulia, { contactId })
+      ).find((e) => e.id === afterEnr!.id);
+      expect(afterDelivered?.state).toBe("completed");
+      const threadAfter = await readConversationThread(
+        business,
+        COMPANY,
+        giulia,
+        afterDelivered!.threadId!,
+      );
+      expect(threadAfter?.messages.some((m) => m.body === "Secret post-activity check-in.")).toBe(
+        true,
+      );
+
+      // Verify DST fall-back (2026-10-25 Europe/Rome) directly in SQL function.
+      const dstChecks = await admin.query<{ before_due: Date; after_due: Date }>(
+        `select
+           weft.conversation_sequence_due('2026-10-25T01:00:00Z'::timestamptz, 0, '02:30', null, 'Europe/Rome', 'before') as before_due,
+           weft.conversation_sequence_due('2026-10-24T20:00:00Z'::timestamptz, 60, '09:00', null, 'Europe/Rome', 'after') as after_due`,
+      );
+      expect(dstChecks.rows[0]?.before_due.toISOString()).toBe("2026-10-25T00:30:00.000Z");
+      expect(dstChecks.rows[0]?.after_due.toISOString()).toBe("2026-10-25T08:00:00.000Z");
+
+      // Verify audit facts for enrolled, recalculated, and stopped with ZERO message text.
+      const audit = await admin.query<{ action_id: string; body: unknown }>(
+        `select f.action_id, c.body
+           from weft.audit_facts f
+           left join weft.audit_content c on c.fact_id = f.id
+          where f.company_id = $1
+            and f.action_id in (
+              'core.conversations.sequence.enrolled',
+              'core.conversations.sequence.recalculated',
+              'core.conversations.sequence.stopped'
+            )
+            and (f.target_id = $2 or f.target_id = $3)`,
+        [COMPANY, contactId, giulia.id],
+      );
+      const actions = new Set(audit.rows.map((r) => r.action_id));
+      expect(actions.has("core.conversations.sequence.enrolled")).toBe(true);
+      expect(actions.has("core.conversations.sequence.recalculated")).toBe(true);
+      expect(actions.has("core.conversations.sequence.stopped")).toBe(true);
+      expect(audit.rows.every((r) => r.body === null)).toBe(true);
+    } finally {
+      await saveConversationSequence(business, COMPANY, owner, {
+        slug: "s97w_before_appt",
+        name: "Appointment reminders",
+        triggerKind: "before_appointment",
+        channelKind: "simulated",
+        lineKey: "sales",
+        steps: [{ delayMinutes: -60, body: "Disabled." }],
+        active: false,
+      });
+      await saveConversationSequence(business, COMPANY, owner, {
+        slug: "s97w_after_act",
+        name: "Post-activity follow-up",
+        triggerKind: "after_activity",
+        channelKind: "simulated",
+        lineKey: "sales",
+        steps: [{ delayMinutes: 60, body: "Disabled." }],
+        active: false,
+      });
+    }
+  });
+
+  it("stops on task deletion, after-sales cancellation, and contact visibility loss, and supports after-sales rescheduling (S97w)", async () => {
+    const jobs = database.pool(JOBS_ROLE);
+    await ensureDefaultConversationChannels(business, COMPANY, owner);
+    await installOfficialPlugin(business, COMPANY, owner, AFTER_SALES);
+
+    const contactId = await createContact(business, COMPANY, giulia, {
+      name: "Marta Cancel",
+      siteId: milanoSiteId,
+      source: "walk_in",
+      kind: "person",
+    });
+    const seq = await saveConversationSequence(business, COMPANY, owner, {
+      slug: "s97w_cancel_seq",
+      name: "Cancel test reminder",
+      triggerKind: "before_appointment",
+      channelKind: "simulated",
+      lineKey: "sales",
+      steps: [{ delayMinutes: -60, body: "Reminder before slot." }],
+    });
+
+    try {
+      // 1. Task deletion stops with activity_cancelled.
+      await addContactActivity(business, COMPANY, giulia, contactId, {
+        kind: "task",
+        title: "To be cancelled",
+        localTime: "2026-12-28T15:00",
+        assignee: giulia.id,
+      });
+      const task = (await readContactActivities(business, COMPANY, giulia, contactId))!.rows[0]!;
+      const beforeDel = (
+        await listConversationEnrollments(business, COMPANY, giulia, { contactId })
+      ).find((e) => e.sequenceId === seq.id && e.activityId === task.id);
+      expect(beforeDel?.state).toBe("active");
+
+      await changeContactTask(business, COMPANY, giulia, contactId, {
+        operation: "delete",
+        task: task.id,
+        revision: task.revision!,
+      });
+      expect(
+        (await listConversationEnrollments(business, COMPANY, giulia, { contactId })).find(
+          (e) => e.id === beforeDel!.id,
+        ),
+      ).toMatchObject({ state: "stopped_activity", stopReason: "activity_cancelled" });
+
+      // 2. After-sales appointment: schedule -> reschedule -> cancel.
+      const ticketId = await changeAfterSales(business, COMPANY, giulia, {
+        op: "create",
+        kind: "ticket",
+        contact: contactId,
+        detail: "Support visit",
+      });
+      expect(ticketId).toBeTruthy();
+      await changeAfterSales(business, COMPANY, giulia, {
+        op: "assign",
+        id: ticketId!,
+        version: 1,
+        assignee: giulia.id,
+      });
+      await changeAfterSales(business, COMPANY, giulia, {
+        op: "schedule",
+        id: ticketId!,
+        version: 2,
+        local: "2026-12-29T10:00",
+      });
+      const asEnr = (
+        await listConversationEnrollments(business, COMPANY, giulia, { contactId })
+      ).find((e) => e.afterSalesId === ticketId);
+      expect(asEnr?.state).toBe("active");
+      expect(asEnr?.nextDueAt).toBe("2026-12-29T08:00:00.000Z");
+
+      await changeAfterSales(business, COMPANY, giulia, {
+        op: "schedule",
+        id: ticketId!,
+        version: 3,
+        local: "2026-12-30T11:00",
+      });
+      const asMoved = (
+        await listConversationEnrollments(business, COMPANY, giulia, { contactId })
+      ).find((e) => e.id === asEnr!.id);
+      expect(asMoved?.nextDueAt).toBe("2026-12-30T09:00:00.000Z");
+
+      await changeAfterSales(business, COMPANY, giulia, {
+        op: "cancel",
+        id: ticketId!,
+        version: 4,
+        reason: "Customer cancelled",
+        confirmed: true,
+      });
+      expect(
+        (await listConversationEnrollments(business, COMPANY, giulia, { contactId })).find(
+          (e) => e.id === asEnr!.id,
+        ),
+      ).toMatchObject({ state: "stopped_activity", stopReason: "appointment_cancelled" });
+
+      // 3. Contact visibility loss stops with contact_not_visible.
+      const lostContact = await createContact(business, COMPANY, giulia, {
+        name: "Moved Contact",
+        siteId: milanoSiteId,
+        source: "walk_in",
+        kind: "person",
+      });
+      await addContactActivity(business, COMPANY, giulia, lostContact, {
+        kind: "meeting",
+        title: "Showroom visit",
+        localTime: "2026-12-22T10:00",
+        assignee: null,
+      });
+      await admin.query("update weft.contacts set site_id = $1 where company_id = $2 and id = $3", [
+        torinoSiteId,
+        COMPANY,
+        lostContact,
+      ]);
+      const runLost = await runConversationSequences(jobs, COMPANY, "2026-12-22T09:00:00.000Z");
+      expect(runLost.sent).toBe(0);
+      const ownerView = await listConversationEnrollments(business, COMPANY, owner, {
+        contactId: lostContact,
+      });
+      expect(ownerView.find((e) => e.sequenceId === seq.id)).toMatchObject({
+        state: "stopped_access",
+        stopReason: "contact_not_visible",
+      });
+    } finally {
+      await saveConversationSequence(business, COMPANY, owner, {
+        slug: "s97w_cancel_seq",
+        name: "Cancel test reminder",
+        triggerKind: "before_appointment",
+        channelKind: "simulated",
+        lineKey: "sales",
+        steps: [{ delayMinutes: -60, body: "Disabled." }],
+        active: false,
+      });
+    }
+  });
+
+  it("prevents duplicate sends after contact merge (R1), under concurrent workers, and keeps imported temporal sequences inert (S97w)", async () => {
+    const jobs = database.pool(JOBS_ROLE);
+    await ensureDefaultConversationChannels(business, COMPANY, owner);
+
+    const survivor = await createContact(business, COMPANY, giulia, {
+      name: "Merge Survivor R1",
+      siteId: milanoSiteId,
+      source: "walk_in",
+      kind: "person",
+    });
+    const absorbed = await createContact(business, COMPANY, giulia, {
+      name: "Merge Absorbed R1",
+      siteId: milanoSiteId,
+      source: "walk_in",
+      kind: "person",
+    });
+
+    const seq = await saveConversationSequence(business, COMPANY, owner, {
+      slug: "s97w_merge_r1",
+      name: "Merge dedup sequence",
+      triggerKind: "manual",
+      channelKind: "simulated",
+      lineKey: "sales",
+      steps: [{ delayMinutes: 0, body: "Single delivery after merge." }],
+    });
+
+    const e1 = await enrollConversationSequence(business, COMPANY, giulia, {
+      sequenceId: seq.id,
+      contactId: survivor,
+      intentId: randomUUID(),
+      startAt: "2026-12-21T09:00:00.000Z",
+    });
+    const e2 = await enrollConversationSequence(business, COMPANY, giulia, {
+      sequenceId: seq.id,
+      contactId: absorbed,
+      intentId: randomUUID(),
+      startAt: "2026-12-21T09:00:00.000Z",
+    });
+
+    await mergeContacts(business, COMPANY, owner, survivor, absorbed);
+    const afterMerge = await listConversationEnrollments(business, COMPANY, giulia, {
+      contactId: survivor,
+    });
+    expect(afterMerge.find((e) => e.id === e1)?.state).toBe("active");
+    expect(afterMerge.find((e) => e.id === e2)).toMatchObject({
+      state: "stopped_duplicate",
+      stopReason: "contact_merged",
+    });
+
+    // Race 3 concurrent workers on the single remaining active enrollment.
+    const runs = await Promise.all([
+      runConversationSequences(jobs, COMPANY, "2026-12-21T09:05:00.000Z"),
+      runConversationSequences(jobs, COMPANY, "2026-12-21T09:05:00.000Z"),
+      runConversationSequences(jobs, COMPANY, "2026-12-21T09:05:00.000Z"),
+    ]);
+    expect(runs.reduce((sum, r) => sum + r.sent, 0)).toBe(1);
+
+    const threads = await listConversationThreads(business, COMPANY, giulia, {
+      contactId: survivor,
+    });
+    const detail = await readConversationThread(business, COMPANY, giulia, threads.rows[0]!.id);
+    expect(detail?.messages.filter((m) => m.body === "Single delivery after merge.")).toHaveLength(
+      1,
+    );
+
+    // Imported historical temporal sequence (before_appointment with negative delay) remains non-executable.
+    const session = await openImportSession(business, COMPANY, owner, {
+      source: "legacy-temporal",
+      adapterKind: "conversation_sequences",
+      adapterVersion: 1,
+      batchKey: "temporal-hist-1",
+    });
+    const imported = await importConversationSequence(business, COMPANY, owner, session, {
+      sourceTable: "sequence_enrollments",
+      sourceKey: "hist-before-1",
+      sequenceSlug: "hist_before_appt",
+      sequenceName: "Historical before appointment",
+      triggerKind: "before_appointment",
+      channelKind: "simulated",
+      lineKey: "sales",
+      steps: [{ delayMinutes: -1440, body: "Historical reminder.", sendHourLocal: "16:00" }],
+      contactId: survivor,
+      authorId: giulia.id,
+      state: "active",
+      nextDueAt: "2026-01-01T10:00:00.000Z",
+    });
+    await closeImportSession(business, COMPANY, owner, session, "completed");
+    expect(imported.outcome).toBe("applied");
+    if (imported.outcome === "applied") {
+      expect(
+        (
+          await changeConversationEnrollment(business, COMPANY, giulia, {
+            enrollmentId: imported.targetId,
+            op: "resume",
+          })
+        ).changed,
+      ).toBe(false);
+    }
+    const postImportRun = await runConversationSequences(jobs, COMPANY, "2026-12-21T10:00:00.000Z");
+    expect(postImportRun.sent).toBe(0);
   });
 
   it("suspends channel consumers and rejects admission without the provider", async () => {

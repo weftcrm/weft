@@ -100,6 +100,7 @@ const SHIPPED = [
   "0091_asset_import",
   "0092_conversation_sequences",
   "0093_company_scope",
+  "0094_sequence_temporal_triggers",
 ];
 
 const databases: TestDatabase[] = [];
