@@ -3,6 +3,8 @@
 -- the append-only audit, including historical numbers below the high-water mark.
 create table weft.plugin_counters (
   company_id uuid not null references weft.companies(id),
+  id uuid not null default gen_random_uuid(),
+  unique(company_id,id),
   plugin_id text not null,
   series text not null check (series ~ '^[a-z0-9][a-z0-9_-]{0,62}$'),
   last_number bigint not null check (last_number between 0 and 9007199254740991),
@@ -10,6 +12,8 @@ create table weft.plugin_counters (
 );
 create table weft.plugin_numbers (
   company_id uuid not null,
+  id uuid not null default gen_random_uuid(),
+  unique(company_id,id),
   plugin_id text not null,
   series text not null,
   number bigint not null check (number between 1 and 9007199254740991),
@@ -41,7 +45,7 @@ begin
   if ((card.manifest#>'{data,adds,numberSeries}') ? s) is not true then
     raise exception 'undeclared series' using errcode='42501';
   end if;
-  insert into weft.plugin_counters values(card.company_id,card.plugin_id,s,0) on conflict do nothing;
+  insert into weft.plugin_counters(company_id,plugin_id,series,last_number) values(card.company_id,card.plugin_id,s,0) on conflict do nothing;
   select last_number into strict n from weft.plugin_counters
     where company_id=card.company_id and plugin_id=card.plugin_id and series=s for update;
   select * into prior from weft.plugin_numbers where company_id=card.company_id
