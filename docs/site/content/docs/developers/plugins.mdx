@@ -15,7 +15,7 @@ Weft plugins are designed to add to the slots the core provides, never to change
 
 Today the three packages, `@weft/plugin-manifest`, `@weft/plugin-sdk` and `@weft/plugin-ui`, are workspace packages of the Weft repository, not yet published to npm, used from a checkout of it. The official Sales plugin, `plugins/vendite`, ships a format 2 card and a code entry. It declares the capabilities `sales.products@1`, `sales.deals@1`, `sales.quotes@1` and `sales.orders@1`. The actions are `sales.products.list@1`, `sales.deals.list@1`, `sales.quotes.list@1` and `sales.orders.list@1`. For `sales.quotes.list@1`, the runner returns the quotes the caller can read to the plugin. The HTTP response contains only the result code, `listed` on success. `sales.orders.list@1` lists the latest revision of each readable order. `sales.products.list@1` and `sales.deals.list@1` answer `vendite_not_ready`. Any other operation, including a capability name, answers `invalid`. If Sales is not in the menu slot, a known action answers `plugin_disabled`. If the slot is still active and the barrier report is not `barrier_ready`, the answer is that barrier code. The card requires `tax.regime` `^1`. Sales cannot be installed until a provider of that capability is present. Products, variants, price lists, deals and draft quotes are core records, not plugin actions. Vendite declares the record types `vendite.settings`, `vendite.quote` and `vendite.quote_line`. It declares the line kinds `vendite.product` (a price) and `vendite.note` (text), both for `sales.quotes` version `1`. A quote line names a price-list item by id, or stays as text when its kind is unknown or unavailable. Weft records the plugin that declared each line kind and the capability version, and offers or accepts that kind only while that plugin is enabled and its card still declares it at that version. The first plugin to declare a kind owns it, with its publisher: another plugin, or the same plugin ID from another publisher, that declares the same kind cannot be installed, restored or enabled. Another provider of `sales.quotes` adds kinds only. Quote changes stay open only while Vendite is enabled. An [order](/docs/sales/quotes#orders) comes from an accepted quote. The Italy pack `plugins/tax-it` and the San Marino pack `plugins/tax-sm` provide `tax.regime` version `1` and ship no actions. Their regime document is `content/regime.json`. The licence check admits a file under `plugins/*/content` only when it is inert and, if it is a purpose document, matches the registered schema `tax.regime@1` with purpose `tax-regime`. A generic list of records is refused. A document larger than 16,384 bytes is refused. Executable content, a shebang, a hidden file, or a package or build manifest in that folder is refused. The same schema is checked again when the pack is installed. The web app starts the target runner only after the barrier report is `barrier_ready`, the plugin is enabled, and the artefact store is set. Until then the menu stays hidden.
 
-A read-only assistant tool is an optional `mcp` object on an action. `packages/plugin-manifest/src/mcp-schema.ts` accepts it only when the description is 1 to 400 characters, the input and output schemas are closed, and `read` names one to eight resources with no duplicate resource. Each object is closed and has at most 16 properties. The install summary, in English and in Italian, names the tool and the fields it reads. The official Sales card in `plugins/vendite/release/manifest.json` declares `sales.quotes.list@1` and `sales.orders.list@1` this way. Each takes an optional `limit` from 1 to 16. Quotes read `id`, `contact_id`, `title` and `status`. Orders read `id`, `quote_id`, `contact_id`, `title`, `number` and `revision` of the latest revision. `sales.products.list` and `sales.deals.list` have no `mcp` object. MCP lists `sales_quotes_list` and `sales_orders_list` only on Linux, with an absolute artefact store, a writable launcher socket, a ready target launcher, and a verified enabled installation of that card. Otherwise the catalogue list is unchanged. A missing or invalid argument is rejected. The description says results can contain untrusted CRM data. Both tools are read-only. A change of grant, credential, installation, release or barrier withdraws the result. They are the only plugin tools in the catalogue, and only while those conditions hold. See [Assistant tool catalogue](/docs/agents/tools).
+A read-only assistant tool is an optional `mcp` object on an action. `packages/plugin-manifest/src/mcp-schema.ts` accepts it only when the description is 1 to 400 characters, the input and output schemas are closed, and `read` names one to eight resources with no duplicate resource. Each object is closed and has at most 16 properties. The install summary, in English and in Italian, names the tool and the fields it reads. See [Read-only tools for assistants](#read-only-tools-for-assistants) for Sales and signed private lists.
 
 ## Actions that change a contact
 
@@ -41,7 +41,7 @@ A small valid card, for an example plugin of Bottega Esempio:
   "id": "com.example.bottega",
   "version": "1.0.0",
   "publisher": "example",
-  "engines": { "weft": ">=1.2.0 <2.0.0" },
+  "engines": { "weft": ">=0.1.0 <1.0.0" },
   "requiresCapabilities": { "sales.quotes": "^1", "sales.orders": "^1" },
   "providesCapabilities": {},
   "data": {
@@ -125,9 +125,11 @@ An action can declare `mcp` only when `risk` is `read`, `effects` is empty and `
 
 `weft plugin check` explains the card in English and Italian. The summary names each read-only assistant tool. The SDK test harness selects one such action with `assistantAction` (`id@version`). `listRecords()` is the client call for the list the broker returns. It is not a write.
 
-The official Sales card uses this shape for `sales.quotes.list` and `sales.orders.list`, both version 1. Each input is `{ "limit": <integer 1..16> }` and nothing else. Quotes return `id`, `contact_id`, `title` and `status`. Orders return the latest visible revision with `id`, `quote_id`, `contact_id`, `title`, `number` and `revision`. No other Sales action declares `mcp`. Plugin writes and single-record plugin tools are not part of this contract.
+Sales 0.3.0 declares four version 1 actions in `plugins/vendite/release/manifest.json`. On Linux, MCP exposes `sales_products_list`, `sales_deals_list`, `sales_quotes_list` and `sales_orders_list` when the enabled official release, target launcher and signed barrier report pass verification. Each accepts an optional integer `limit` from 1 to 16. Products return `id` and `name`. Deals return `id` and `title`. Quotes return `id`, `contact_id`, `title` and `status`. Orders return the latest visible revision with `id`, `quote_id`, `contact_id`, `title`, `number` and `revision`.
 
-MCP exposes `sales_quotes_list` and `sales_orders_list` only through the target launcher, after the signed barrier report checks and the enabled official card matches. A company `grant_generation` change, or a change of installation, credential, release or barrier, fails the read closed before the result is released. The web runner's older `sales.quotes.list@1` and `sales.orders.list@1` actions are unchanged: the HTTP response of those web calls is still only the result code.
+For a signed private list, declare one owned record type, no effects and no calls. Close the input schema to all but an optional integer `limit` from 1 to 16. Use a closed output object containing only a `references` array. Call `records.list` with empty parameters and return selected IDs as references. The host replaces dots in the action ID with underscores and prefixes it with `plugin_`. The company owner must enable each read in Settings. See [Plugin lists](/docs/agents/tools#plugin-lists) for field and naming rules.
+
+A change to grants, credentials, installation, release or barrier can withdraw a result before release.
 
 ## Lifecycle
 
@@ -137,7 +139,25 @@ accepts a manifest up to 64 KiB in UTF-8. Version and publisher are part of
 the audit for every transition. Publish a stable reverse-DNS plugin ID and
 keep the same publisher identifier across releases. The publisher field is
 the manifest identifier supplied by the administrator on third-party cards.
-Third-party publisher authentication belongs to general signing.
+A standalone third-party manifest does not authenticate its publisher. Signed private packages authenticate registered publishers for a specific installation. General public third-party signing is separate.
+
+### Signed private plugin packages
+
+Ship one UTF-8 JSON object with `schema: 1` and `kind: "weft.private_plugin_package"`. Include these fields:
+
+- `manifest` is the format 2 manifest as text. It must match the decoded `manifest.json` in the package.
+- `inventory` lists the relative paths in sorted order. Use forward slashes and ASCII letters, digits, dots, underscores or hyphens. Avoid case collisions. The `files` and `digests` maps must have exactly the same paths.
+- `files` holds canonical Base64 content. Each `digests` value is the lowercase hexadecimal SHA-256 of the decoded bytes. `packageDigest` is the SHA-256 of the compact JSON digest map with keys sorted by path.
+- `publisherSignature` contains the registered key fingerprint (`key`) and Base64 Ed25519 `signature`. The publisher signs the schema, kind, plugin ID, publisher, version, package digest and code digest. The code digest is the digest of `plugin.mjs`, or `null` without code.
+- `approval` contains the reviewer's `reviewerKey`, `signature` and signed `approval` object. The review binds the target company ID, plugin identity, publisher key, version and digests to a review mode (`automatic` or `manual`) and UTC issue and expiry times.
+
+The JSON package is limited to 2 MiB, including Base64 overhead. The inventory allows up to 256 files with paths up to 240 bytes. Decoded limits are 64 KiB for the manifest, 1 MiB per other file and 16 MiB in total. The smaller JSON limit still applies.
+
+Weft verifies both signatures offline using [the server trust file](/docs/self-hosting/install#signed-private-plugin-packages). Installation requires the active reviewer key and an approval valid for at most seven days. Expiry alone does not disable an installed package. There is no public transparency log or developer-mode bypass.
+
+In **Settings → Plugins**, inspect the package and confirm its permissions. The same-origin multipart endpoint `POST /settings/plugins/private` checks plugin-management permission before reading the upload. It limits the full request to 2 MiB plus 64 KiB, including multipart framing. Installation requires the matching consent digest.
+
+A nonempty `plugin.mjs` requires `WEFT_PLUGIN_ARTEFACT_STORE`, an external content-addressed directory outside the checkout. Without a ready isolation barrier, code packages install disabled. Signed code actions run through the target runner. An unbound action without code returns HTTP 422 with `action_unavailable` and reason `no_code`.
 
 ### Official release integrity
 

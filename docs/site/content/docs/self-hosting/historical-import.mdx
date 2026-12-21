@@ -1,6 +1,6 @@
 ---
 title: Controlled historical import
-description: Isolated single-company import sessions on weft_business, persistent receipt ledger, idempotent replay and record history distinction.
+description: Import contacts, historical notes, plugin records and existing bcrypt password hashes. Learn how receipts, conflict handling and the first sign-in upgrade work.
 ---
 
 # Controlled historical import
@@ -9,23 +9,29 @@ Weft provides a controlled administrative import layer in `@weft/core` for movin
 
 ## Isolation and database role
 
-- Import sessions and adapters run on the existing **`weft_business`** database role (`WEFT_BUSINESS_DATABASE_URL`) through restricted `SECURITY DEFINER` functions. No new PostgreSQL role is added, so `pnpm db:provision` followed by `pnpm db:migrate` remains unchanged. `weft_runtime` remains reserved for initial setup before the first owner exists.
-- Every transaction re-verifies a proven owner session with completed second factor (`company:update:import` grant), the target company, the session token hash, the adapter kind, the batch key, and the expiration window (1 to 1440 minutes).
+- Import sessions and adapters run on the existing **`weft_business`** database role (`WEFT_BUSINESS_DATABASE_URL`) through restricted `SECURITY DEFINER` functions. No new PostgreSQL role is added, so `pnpm db:provision` followed by `pnpm db:migrate` remains unchanged. `weft_runtime` stays the sign-in and setup connection (Better Auth, the install code, the first owner and the second factor) and holds no import privilege.
+- `weft.import_require_owner()` accepts only a `web` session proof for an owner with completed second factor (`company:update:import` grant) in the current company. Contact writes (`weft.import_apply_contact` and `weft.import_record_contact_conflict`) also recheck, in every transaction, the session token hash, that the session is open and not expired, the adapter kind, and the batch key. Opening a session checks the validity window (1 to 1440 minutes). Closing checks the token and that the session is still open. Revoking checks only that the session is open, without the token. Reads (session, receipt lookup, resume point, receipt list) check the token.
 - At most one open session can exist per company at a time. An expired open session (`expires_at <= now()`) is automatically closed as `aborted` when a new session opens.
 - An owner can revoke an open session without holding the token via `revokeImportSession` (`core.import.session_revoked@1`).
 - Generic writes targeting authentication tables (`weft_auth.*`) are refused by both TypeScript validation and database constraints.
 - Assignees and historical authors are verified against `weft.user_roles` and `weft.user_sites` of the same `company_id`.
-- The `weft_runtime`, `weft_jobs`, and `weft_assistant` roles hold zero privileges on import functions. External assistants (MCP) have no access to import or migration operations.
+- The `weft_runtime`, `weft_jobs`, `weft_indexer`, and `weft_assistant` roles cannot call the administrative import functions in `weft`. The first-owner setup and password upgrade paths use separate functions on `weft_runtime`. External assistants (MCP) have no access to import or migration operations.
 
-## Idempotent replay, channel replacement, and atomic resume
+## Contact replay, channel replacement and atomic resume
 
-Every imported record is written together with its persistent receipt in `weft.import_records` inside one transaction (`(company_id, source, source_table, source_key)`):
+Each imported contact is written together with its persistent receipt in `weft.import_records` inside one transaction (`(company_id, source, source_table, source_key)`):
 
-- **Unchanged replay:** replaying a record with the same source key, transform version, and SHA-256 fingerprint performs zero domain writes, records no audit fact, and returns `skipped`.
+- **Unchanged replay:** replaying a record with the same source key, transform version, and SHA-256 fingerprint, when the stored receipt outcome is `applied` or `updated`, performs zero domain writes, records no audit fact, and returns `skipped`.
 - **Variation on unmodified target:** when the fingerprint changes and the destination record has not been edited interactively since import, allowed fields are updated and the receipt records `updated`. Because legacy single-field sources hold one email and one phone per contact, **updates replace existing email and phone channels** rather than appending duplicates.
-- **Conflict:** if the destination record was edited interactively after import (or merged/removed), the import refuses silent overwrite and records a distinct `core.contact.import_conflict@1` fact (never `core.contact.imported@1` as succeeded) for explicit reconciliation.
+- **Conflict:** if the fingerprint changed or the transform version increased and the destination record was edited interactively after import (or merged/removed), the import refuses silent overwrite and records a distinct `core.contact.import_conflict@1` fact (never `core.contact.imported@1` as succeeded) for explicit reconciliation. Both contact functions take a PostgreSQL transaction advisory lock (`pg_advisory_xact_lock`) for the source entry. If a conflict is already recorded, `P0006` tells the adapter to return `conflict` without adding another successful conflict fact, even across connections.
 - **Version downgrade:** a lower `transformVersion` than the stored receipt is refused.
-- **Resume:** `readImportResumePoint` returns the last committed receipt and outcome counts so interrupted runs resume cleanly from the last committed item.
+- **Resume:** `readImportResumePoint` returns the last committed receipt and outcome counts so the caller can resume an interrupted run after the last committed item; the import does not resume by itself.
+
+## Historical notes and contact-scoped plugin records
+
+Use the `subject_records` adapter with `importSubjectRecord` in `packages/core/src/import/subjects.ts`. Supply a subject policy that includes the linked contact. For a new plugin row, the plugin must be enabled and its manifest must declare create access to `label`, `value` and `record_key` for the resource.
+
+The row, subject links and receipt commit together. Retrying the same source entry with identical input returns `skipped`. Changed input returns `conflict` and leaves the existing row intact. Import authority alone gives no access to [restricted text](/docs/crm/contacts#restricted-text). Assistants cannot call this adapter.
 
 ## Zero outgoing events and history distinction
 
@@ -47,7 +53,7 @@ Stop older app and worker processes before applying `0074_team_import`. Restart 
 When migrating users from an earlier system, Weft never accepts plaintext passwords during import and never transfers sessions, API keys, OAuth tokens, TOTP secrets, or recovery codes:
 
 - **Recognized formats only:** `parseImportedPasswordHash` and `weft_auth.is_recognized_imported_hash` accept only standard 60-character bcrypt hashes (`$2a$`, `$2b$`, `$2y$`, cost `04`–`12`). Unrecognized formats, higher costs, and plaintext values are refused before touching the database.
-- **First owner vs team members:** the first owner uses the one-time install code path on `weft_runtime` (`createOwnerWithImportedPasswordHash`), allowed only before company initialization. Subsequent team members use the dedicated owner-only function on `weft_business` inside an open `credentials` import session (`importUserPasswordHash`, action `core.credential.imported@1`), which stores no password hash in audit logs or import receipts, refuses to downgrade an already-native scrypt credential, and invalidates prior sessions if a different bcrypt hash is reimported.
+- **First owner vs team members:** the first owner uses the one-time install code path on `weft_runtime` (`createOwnerWithImportedPasswordHash`, a library entry point), allowed only before company initialization. Subsequent team members use the dedicated owner-only function on `weft_business` inside an open `credentials` import session (`importUserPasswordHash`, action `core.credential.imported@1`), which stores no password hash in audit logs or import receipts, refuses to downgrade an already-native scrypt credential, and invalidates prior sessions if a different bcrypt hash is reimported.
 - **Atomic upgrade on first valid sign-in:** `apps/web/lib/auth.ts` verifies recognized bcrypt hashes with `bcryptjs` and atomically replaces the stored hash with Better Auth's native `scrypt` format via `weft_auth.upgrade_imported_password` on `weft_runtime`, pinning both `credential_version` and the SHA-256 of the verified hash. Refused sign-ins are padded to a constant minimum duration (`SIGN_IN_FAILURE_FLOOR_MS`, 500 ms). Measure refusal latency under load because a slow hash can exceed the floor. A stale credential after a concurrent reset does not count against the account.
 - **Concurrency and reset precedence:** `weft_auth.upgrade_imported_password` locks the user row `FOR UPDATE`. Two concurrent valid sign-ins serialize so the first upgrades to native `scrypt` and the second preserves that hash; a concurrent password reset bumps `credential_version` and always prevails over an in-flight sign-in upgrade. Locked or deactivated accounts never upgrade their hash while locked.
 - **Legacy 72-byte bcrypt limit & PostgreSQL logging:** `bcryptjs` evaluates the first 72 UTF-8 bytes of a password (matching legacy bcrypt behavior), whereas native `scrypt` hashes the full password; any user who mistypes trailing characters beyond byte 72 on their first sign-in can recover with password reset. Keep PostgreSQL's default `log_parameter_max_length_on_error = 0` so password hash parameters passed to `import_set_password_hash` are never written to database error logs.
@@ -55,6 +61,14 @@ When migrating users from an earlier system, Weft never accepts plaintext passwo
 Custom roles need at least one permission. Each bundle needs fields and each role needs an explicit boolean second-factor requirement. A replay that changes that requirement returns `conflict` without applying the row. Use the role control in Settings (`core.role.second_factor_set`) to change it explicitly. An address already assigned to a different account is invalid input.
 
 Additional imported owners must enroll their second factor on first sign-in. As for the first owner, their session stays restricted to enrollment until they finish. Keep an active enrolled owner throughout the import.
+
+## Private originals
+
+Stop the app before applying `0077_private_assets`. Restart with the updated `weft_business` grants for `weft.import_asset`, `weft.asset_link`, `weft.asset_revoke` and `weft.asset_download`.
+
+Open a version 1 `private_assets` session and call `importAsset` in `packages/core/src/import/assets.ts`. Supply the source table and key, original author and timestamp, subject IDs, purpose (`operational` or `consent`), display name, bytes and SHA-256 digest. The adapter verifies the digest. `originalMediaType` accepts nonempty files up to 8 MiB, including opaque binaries. PostgreSQL commits the original bytes, subject links and receipt together. Include the bytes in database capacity estimates and backups. Identical replay returns `skipped`. Changed input for the same source entry returns `conflict`.
+
+`issueAssetLink` issues links only for operational originals. Each download requires a web session, a live link, assignment to every subject and current `files` read permission for each. Unknown binary formats download as `original.bin`. An owner can call `revokeAsset` to block access without deleting the bytes. `weft.asset_visible` blocks consent-dependent originals. Assistants cannot import or download private originals.
 
 ## Contact timeline
 

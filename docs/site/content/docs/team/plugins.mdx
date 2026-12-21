@@ -9,12 +9,22 @@ Go to **Settings → Plugins** as the owner. Choose a manifest JSON file and sel
 **Install plugin**. Weft checks the file. A plugin that does not ship code is enabled if the check passes. An official plugin that ships code can install and stay **Disabled** while this server has no approved isolation report. Settings lists Saluti by name and every other plugin by its plugin ID, so Sales appears as `com.weft.vendite`.
 A rejected manifest leaves the installation unchanged.
 
+For the [Calls today](/docs/crm/contacts#calls-today) list, select **Install Active customers** in **Settings → Plugins**. This optional declarative plugin (`com.weft.active-customers`) comes with Weft. You do not need to upload a manifest.
+
 Try the lifecycle with **Install Saluti**. Saluti is a fictional example
 included with Weft.
 
 1. Select **Install Saluti**. Its status becomes **Enabled**. Open a contact
    and find **Greetings** (**Saluti** in Italian) under **From plugins**.
-   The tab shows the contact's name and a refusal for the phone field.
+   The tab shows the contact's name and a refusal for the phone field. It
+   also has a demo **Greeting note** editor (**Nota di saluto** in Italian):
+   **Save greeting** creates or updates the contact's greeting and shows its
+   version. If someone else updated it first, Weft refuses the stale update
+   and names the newer version; if someone else created it first, Weft
+   refuses the create and asks you to try again. The saved greeting is still
+   there after a reload. After an update in the same view, **Undo last
+   change** restores the previous greeting on the server. After
+   Saluti is disabled, the editor's requests are refused.
 2. Select **Disable**. The tab disappears the next time you open or return to
    the contact. Weft cancels queued jobs.
    The plugin's data stays saved. Select **Enable** to turn it on again.
@@ -71,6 +81,16 @@ localized invalid-manifest warning with the reason. Valid cards keep working
 without reinstallation; a slot still selects up to eight visible candidates
 before full validation.
 
+## Manage connector credentials
+
+As an owner, open **Settings**. Under **Connectors**, find the [connector declared by the enabled plugin](/docs/developers/plugins). If Settings shows `WEFT_VAULT_KEY`, ask the server administrator to [check the vault key](/docs/self-hosting/install#rotate-connector-keys) before continuing.
+
+1. For a connector marked `configured-at-install`, enter the **HTTPS origin**. Otherwise, check the origin shown. Enter the **Bearer token** and choose **Connect**.
+2. To replace the token for the same origin, enter the new token and choose **Rotate token**. The previous credential reference stops working.
+3. Choose **Disconnect** to remove the stored credential. You can disconnect even if the plugin is disabled.
+
+History records the operation and connector ID without the token or its credential reference.
+
 ## Change a Sales provider
 
 Open **Settings**, then **Plugins**. Before disabling or removing a provider, check the warning on its row. It lists every enabled plugin that will stop with it. Weft cancels their queued jobs. After a manual shutdown, any plugin manager can enable those plugins again once all their requirements are available. If an isolation report stops Sales automatically, automatic recovery also enables the plugins that outage suspended, provided they still meet their requirements. Previously disabled plugins stay off. Manually disabling a suspended plugin cancels its pending recovery. Manually enabling Sales or restoring it after removal clears pending recovery for its dependants. Enable each one you still need. Recovery appears in the audit and leaves cancelled jobs cancelled.
@@ -86,6 +106,12 @@ Open **Settings → Plugins** as the owner and select a signed private plugin pa
 Before installing, Settings shows the publisher identity and key fingerprint, the company review mode (automatic or manual), the package digest, and the plain-language permission summary in your language. Check the consent box to confirm the publisher and permissions for this company, then select **Install private plugin**.
 
 If the package includes executable code (`plugin.mjs`), Weft stores the verified bundle by SHA-256 digest in an external artefact directory outside the checkout (`WEFT_PLUGIN_ARTEFACT_STORE`) and re-verifies the host barrier, stored `manifest.json` bytes against `package_digest`, approval, and code digest on every load and enable. A tampered artefact or drifted manifest is refused, quarantined to **Disabled**, and recorded in the audit log. When this server has no approved host isolation report, a private code plugin installs **Disabled** and stays off until the barrier report is ready. Contact tabs, signed form actions and contact creation use the target runner on Linux. New activations enforce a 7-day approval window and refuse version downgrades while an installation is retained; already-installed plugins keep running offline across reviewer key rotation. To revoke trust in an already-installed private plugin, disable or remove it in Settings or remove the publisher’s key from `WEFT_PRIVATE_PLUGIN_KEYS` (which quarantines the plugin on the next load).
+
+## Control assistant access to private lists
+
+Every MCP read starts off. In **Settings → Plugins**, review the resource and fields shown for each declared list. Only the company owner can allow or revoke each read. If two enabled operations share the same `plugin_*` name, Settings shows a warning and MCP hides both. Turn one off to remove the conflict.
+
+Disabling a plugin preserves your choices. Uninstalling clears them, even if you reinstall the same package. A change to the package digest also clears them, including on rollback. Review the lists again before restoring access.
 
 ## Update or restore a signed private plugin
 
