@@ -100,3 +100,17 @@ An order can stand alone. To link it to an imported quote revision, supply its `
 A new revision returns `applied`. Replaying identical input for the same source, table and key returns `skipped`. Changed input returns `conflict` and leaves the original intact. For reconciliation, both applied and skipped receipts report `lineGrossGapMinor`, the sum of line gross amounts minus the document gross, or `null` without document prices. Keep the original totals even when rounding leaves a gap.
 
 Historical records are read-only. After a contact merge, look up history on the surviving contact. Lists, previews and copies require access to every subject and permission to read the title and lines. Consent-dependent records stay closed pending proof. PDF copies render on demand from the selected revision without storing a print action. No MCP tools expose this import or history.
+
+## After-sales cases
+
+Stop the app and workers, apply `0088_after_sales`, rebuild the Linux barrier
+report and restart. Install [After-sales](/docs/team/plugins#after-sales).
+Open an owner import session for `after_sales` version 1. Call `importAfterSales`
+with the source table and key, resolved site and contact IDs, kind (`delivery`
+or `ticket`), operational detail and chronological history. Supply the order
+revision ID for deliveries and optionally for tickets. Each history entry
+contains the original author ID, instant with offset and state, plus any
+assignee ID, appointment instant and reason. The last entry supplies the
+current state. Leave restricted material out of these operational fields.
+An identical replay skips, changed input conflicts, and the snapshot and
+receipt commit together without dispatching live actions.

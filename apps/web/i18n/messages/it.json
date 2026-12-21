@@ -1295,6 +1295,7 @@
   "settings.plugins.manifest_invalid": "Il manifesto installato non è valido. Weft non può caricarne le dichiarazioni. {issue}",
   "settings.plugins.state.disabled": "Disattivato",
   "settings.plugins.state.uninstalled_retained": "Rimosso. I dati sono conservati.",
+  "settings.plugins.afterSales.install": "Installa Post-vendita",
   "settings.plugins.activeCustomers.install": "Installa Clienti attivi",
   "settings.plugins.saluti.install": "Installa Saluti",
   "settings.plugins.saluti.restore": "Ripristina Saluti",

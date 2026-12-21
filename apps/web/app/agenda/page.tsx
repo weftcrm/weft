@@ -1,8 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { adjacentAgendaDay, agendaDay, contactRelationCursor } from "@weft/core";
+
+import {
+  AFTER_SALES,
+  adjacentAgendaDay,
+  afterSalesDay,
+  agendaDay,
+  contactRelationCursor,
+} from "@weft/core";
 import type { Metadata } from "next";
 import { requestLocale, requestTranslator } from "../../i18n/request";
 import { translator } from "../../i18n/translate";
+import { instanceCompanyId } from "../../lib/company";
+import { businessPool } from "../../lib/database";
+import { readPluginMenuView } from "../../lib/plugins-menu";
 import { ActivityList } from "../../ui/activity-list";
 import { DayField, DayPlan, dayTitle, Month, Week } from "../../ui/day";
 import { Icon } from "../../ui/icon";
@@ -28,6 +38,13 @@ export default async function AgendaPage({
     person === undefined
       ? undefined
       : await readAgendaFor(person, agendaDay(query?.day), contactRelationCursor(query?.after));
+  const plugin = person && agenda ? await readPluginMenuView(person, AFTER_SALES) : null;
+  const pool = businessPool(),
+    company = instanceCompanyId();
+  const cases =
+    plugin?.publisher === "weft" && person && agenda && pool && company
+      ? await afterSalesDay(pool, company, person, agenda.day)
+      : [];
   const previous = agenda === undefined ? null : adjacentAgendaDay(agenda.day, -1);
   const following = agenda === undefined ? null : adjacentAgendaDay(agenda.day, 1);
   return (
@@ -89,9 +106,16 @@ export default async function AgendaPage({
               <Icon name="tickbox" size={19} />
               {t("agenda.list")}
             </h2>
+            {cases.map((row) => (
+              <p key={row.id}>
+                <a href={`/plugins/${AFTER_SALES}#case-${row.id}`}>
+                  {row.local_time} · {plugin?.content.title[locale]} · <bdi>{row.name}</bdi>
+                </a>
+              </p>
+            ))}
             {agenda.rows.length ? (
               <DayPlan rows={agenda.rows} t={t} locale={locale} />
-            ) : (
+            ) : cases.length ? null : (
               <div className="empty">
                 <Icon name="calendar" size={28} />
                 <strong>{t("agenda.empty")}</strong>

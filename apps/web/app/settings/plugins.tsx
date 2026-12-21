@@ -2,6 +2,7 @@
 import { resolve } from "node:path";
 import {
   ACTIVE_CUSTOMERS,
+  AFTER_SALES,
   listPluginIntegrityFailures,
   listPlugins,
   type PersonActor,
@@ -162,6 +163,13 @@ export function PluginsSection({
         </button>
       </form>
       <PrivatePluginForm locale={locale} />
+      {plugins.some((plugin) => plugin.plugin_id === AFTER_SALES) ? null : (
+        <form action={submitPluginAction}>
+          <button type="submit" className="button" name="operation" value="after-sales">
+            {t("settings.plugins.afterSales.install")}
+          </button>
+        </form>
+      )}
       {plugins.some((plugin) => plugin.plugin_id === ACTIVE_CUSTOMERS) ? null : (
         <form action={submitPluginAction}>
           <button type="submit" className="button" name="operation" value="active-customers">
