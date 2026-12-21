@@ -475,6 +475,13 @@ The S60 scenario in [`owner.browser.test.ts`](../apps/web/test/browser/owner.bro
 - The [plugin database fixture](../packages/core/test/db/plugins.db.test.ts) and [private runner fixture](../packages/core/test/plugin-private-runner.test.ts) include the migration. [Barrier tests](../packages/core/test/plugin-barrier.test.ts) check that changing it invalidates the runner fingerprint.
 - The [owner browser test](../apps/web/test/browser/owner.browser.test.ts) checks line filters, alerts without message text, restricted messages, quick replies and the inbox after disabling Conversations.
 
+## Conversation sequences and unanswered waits (S94, 0092_conversation_sequences)
+
+- [Plugin tests](../plugins/conversations/conversations.test.ts) check UTC scheduling, deterministic step keys, simulated delivery, pause and resume, stopping on reply and one text-free alert per unanswered wait.
+- On PostgreSQL 18 and 19, [database tests](../packages/core/test/db/conversations.db.test.ts) race replies against dispatch, retry enrollment and interrupted sends, and verify frozen steps, missing lines and access after merges or site moves. They also check alert deduplication and historical imports with no outbound effects, including blocked uncertain steps and aborted sessions.
+- [Migration order](../packages/core/test/db/migrations.db.test.ts), [function grants](../packages/core/test/db/relations.db.test.ts), [row security and worker privileges](../packages/core/test/db/security.db.test.ts) and [registered actions](../packages/core/test/actions.test.ts) cover the schema and permissions.
+- The [plugin database](../packages/core/test/db/plugins.db.test.ts), [barrier](../packages/core/test/plugin-barrier.test.ts), [private runner](../packages/core/test/plugin-private-runner.test.ts) and [browser release](../apps/web/test/browser/release-root.ts) fixtures include migration 0092. The [owner browser test](../apps/web/test/browser/owner.browser.test.ts) saves a sequence, enrolls a contact, pauses and resumes between two messages, and checks the missing-channel warning.
+
 ## Not covered here
 
 ChatGPT, Grok and Claude are not part of this file's automated commands. Claude is not verified. Device results belong in [push-acceptance.md](./push-acceptance.md) and stay blank until a phone is tested.
