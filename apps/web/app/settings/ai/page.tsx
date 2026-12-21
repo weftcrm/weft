@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { aiSettings, configureAi } from "@weft/core";
+import { aiSettings, configureAi, configureOrbio, orbioOptions, orbioSettings } from "@weft/core";
 import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
-import { requestTranslator } from "../../../i18n/request";
+import { requestLocale, requestTranslator } from "../../../i18n/request";
 import { isOwner } from "../../../lib/auth";
 import { instanceCompanyId } from "../../../lib/company";
 import { businessPool } from "../../../lib/database";
@@ -44,10 +44,104 @@ async function save(revision: string | null, data: FormData) {
   redirect(saved ? "/settings/ai?saved=1" : "/settings/ai?refused=1");
 }
 
+async function decide(ref: string, revision: string | null, terms: string, data: FormData) {
+  "use server";
+  const { pool, company, person } = await access();
+  const [provider, id] = String(data.get("pair") ?? "").split(" ");
+  const selection = data.has("withdraw")
+    ? null
+    : { provider: provider ?? "", id: id ?? "", accepted: data.has("accept") };
+  const ok = await configureOrbio(
+    { business: pool, companyId: company, actor: person },
+    ref,
+    revision,
+    terms,
+    selection,
+  ).catch(() => false);
+  redirect(ok ? "/settings/ai?saved=1" : "/settings/ai?refused=1");
+}
+
+async function OrbioPanel({ load }: { load: boolean }) {
+  const { pool, company, person } = await access();
+  const options = await orbioOptions(
+    { business: pool, companyId: company, actor: person },
+    load,
+  ).catch(() => null);
+  if (!options) return null;
+  const { ref, decision, pairs } = options;
+  const labels = orbioSettings[await requestLocale()];
+  const terms = orbioSettings.terms;
+  return (
+    <section className="room__section">
+      <h2 className="room__heading">Orbio · Incognito</h2>
+      <p className="room__text">
+        {labels.notice} ({terms})
+      </p>
+      {!ref || !decision ? (
+        <p>{labels.missing}</p>
+      ) : (
+        <>
+          {decision.provider && decision.terms === terms ? (
+            <form action={decide.bind(null, ref, decision.revision, terms)}>
+              <p>
+                {decision.provider} · {decision.id}
+              </p>
+              {decision.usage?.input != null && (
+                <p>
+                  {labels.input} {decision.usage.input}
+                </p>
+              )}
+              {decision.usage?.output != null && (
+                <p>
+                  {labels.output} {decision.usage.output}
+                </p>
+              )}
+              <button className="button" type="submit" name="withdraw">
+                {labels.remove}
+              </button>
+            </form>
+          ) : (
+            <p>{labels.off}</p>
+          )}
+          <form method="get" action="/settings/ai">
+            <button className="button" type="submit" name="catalog" value="1">
+              {labels.load}
+            </button>
+          </form>
+          {pairs &&
+            (pairs.length === 0 ? (
+              <p role="alert">{labels.unavailable}</p>
+            ) : (
+              <form className="form" action={decide.bind(null, ref, decision.revision, terms)}>
+                <label className="field">
+                  {labels.choose}
+                  <select className="field__input" name="pair" required defaultValue="">
+                    <option value="" disabled>
+                      —
+                    </option>
+                    {pairs.map((p) => (
+                      <option key={p.provider + " " + p.id} value={p.provider + " " + p.id}>
+                        {p.provider} · {p.id}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  <input type="checkbox" required name="accept" /> {labels.accept}
+                </label>
+                <Submit primary label={labels.save} />
+              </form>
+            ))}
+        </>
+      )}
+    </section>
+  );
+}
+
 export default async function AiPage({
   searchParams,
 }: {
-  searchParams: Promise<{ refused?: string; saved?: string }>;
+  searchParams: Promise<{ refused?: string; saved?: string; catalog?: string }>;
 }) {
   const { pool, company, person } = await access();
   const t = await requestTranslator();
@@ -122,6 +216,7 @@ export default async function AiPage({
           <Submit primary label={t("ai.save")} />
         </form>
       </section>
+      <OrbioPanel load={query.catalog === "1"} />
     </Room>
   );
 }

@@ -15,6 +15,8 @@ export async function routeAi<T>(request: {
   health: boolean;
   /** Recheck sites, consents and any registered exception for this specific destination. */
   authorizeHealth?: (region: Region | "local") => Promise<boolean>;
+  /** A separate, live owner decision for a confidential own-key destination. */
+  authorizePrivateTransfer?: () => Promise<boolean>;
   selected?: Region;
   acknowledged?: boolean;
   /** Provider ID from the acknowledged settings revision. */
@@ -39,7 +41,9 @@ export async function routeAi<T>(request: {
       (region !== "EU" &&
         (region !== "US" ||
           acknowledged !== true ||
-          health ||
+          (health &&
+            (payment.kind !== "own-key" ||
+              (await request.authorizePrivateTransfer?.()) !== true)) ||
           !provider.id ||
           request.selectedProvider !== provider.id))
     )

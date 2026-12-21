@@ -110,6 +110,7 @@ const SHIPPED = [
   "0101_company_record_access",
   "0102_conversation_mail",
   "0103_personal_accounts",
+  "0104_ai_provider_consent",
 ];
 
 const databases: TestDatabase[] = [];

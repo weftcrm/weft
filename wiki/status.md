@@ -6,6 +6,12 @@ As of 2026-12-16, the public install pages name the upgrade span through S47. Th
 
 [Migration 0101](../packages/core/migrations/0101_company_record_access.sql) lets a company-scoped plugin type add `access: "owner"`. Active owners use web sessions and the existing owner import flow. The database checks each resource on mixed cards and protects retained rows across upgrades, rollback and reinstall. Refresh the runner report. See [records without subjects](../docs/site/content/docs/developers/plugins.mdx#records-without-subjects).
 
+## Orbio
+
+Apply [0104](../packages/core/migrations/0104_ai_provider_consent.sql) and refresh the Linux barrier report. The optional official plugin uses the owner’s vault key and a separate, versioned provider/model authorization at `/settings/ai`. Its connector accepts catalogue reads only. The server calls the pinned MIT Incognito SDK (0.1.0-alpha.10, SHA-512 in the lockfile) for encrypted inference. There is no account policy change, model fallback, resale or MCP tool. The owner sees the last reported token counts.
+
+Run the Orbio package tests, core AI and migration tests and sealed owner browser suite. The catalogue envelope is unverified live. Keep health requests disabled until a separate live synthetic check validates the catalogue and attestation. See [AI credits](../docs/site/content/docs/team/ai-credits.mdx).
+
 ## Archived message attachments
 
 Apply [0099_conversation_attachments](../packages/core/migrations/0099_conversation_attachments.sql) and refresh the Linux barrier report. The [trusted importer](../docs/site/content/docs/self-hosting/historical-import.mdx#conversations) accepts ordered private originals, including messages with only files. Message, files and receipts commit together. The inbox and outstanding download links check the thread, message and each original on every access. Plugin runtime permissions stay unchanged.

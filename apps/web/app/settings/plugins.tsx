@@ -6,6 +6,7 @@ import {
   CONVERSATIONS_ID,
   listPluginIntegrityFailures,
   listPlugins,
+  ORBIO,
   type PersonActor,
   PLUGIN_ANSWERS,
   type PluginInstallation,
@@ -168,6 +169,13 @@ export function PluginsSection({
         <form action={submitPluginAction}>
           <button type="submit" className="button" name="operation" value="after-sales">
             {t("settings.plugins.afterSales.install")}
+          </button>
+        </form>
+      )}
+      {plugins.some((plugin) => plugin.plugin_id === ORBIO) ? null : (
+        <form action={submitPluginAction}>
+          <button type="submit" className="button" name="operation" value="orbio">
+            {t("settings.plugins.orbio.install")}
           </button>
         </form>
       )}

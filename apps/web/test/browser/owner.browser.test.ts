@@ -5755,7 +5755,11 @@ test("shows AI spend and disables metered requests without a provider", async ({
     await page.setViewportSize({ width: 1440, height: 900 });
     await checkPersonalAi(browser);
     await page.goto("/settings");
+    await page.getByRole("button", { name: "Installa Orbio" }).press("Enter");
+    await expectAt(page, /pluginAnswer=installed/);
     await page.getByRole("link", { name: "Crediti AI", exact: true }).press("Enter");
+    await expect(page.getByText(/Aggiungi la chiave Orbio/)).toBeVisible();
+    await expect(page.getByText(/Carica modelli privati/)).toHaveCount(0);
     await expect(page.getByRole("heading", { name: /AI a consumo disattivata/ })).toBeVisible();
     await page.getByLabel("Limite mensile di crediti").fill("12");
     await page.getByLabel("Attiva AI a consumo").check();
@@ -5781,6 +5785,8 @@ test("shows AI spend and disables metered requests without a provider", async ({
     await page.goto("/settings/ai");
     await expect(page.getByRole("heading", { name: /Metered AI off/ })).toBeVisible();
     await expect(page.getByText(/Spent 5 · Reserved 0/)).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.getByText(/Add the Orbio key/)).toBeVisible();
     await page.goto("/settings/ai/personal");
     for (const name of [
       "Claude",
@@ -5791,7 +5797,7 @@ test("shows AI spend and disables metered requests without a provider", async ({
       "Additional providers",
     ])
       await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
-    await expect(page.getByText("Orbio · Plugin unavailable")).toBeVisible();
+    await expect(page.getByRole("link", { name: "Orbio", exact: true })).toHaveAttribute("href", "/settings/ai#orbio");
     await expect(page.getByText("Surplus · Plugin unavailable")).toBeVisible();
     await expect(page.getByText("Unavailable on this installation.", { exact: true })).toHaveCount(
       4,
