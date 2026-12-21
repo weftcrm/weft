@@ -985,7 +985,7 @@ The [HTTPS dispatcher](../packages/core/src/connectors/dispatch.ts) releases the
 
 ## S69 keeps private originals with their receipts
 
-[Migration 0077](../packages/core/migrations/0077_private_assets.sql) stores immutable imported bytes in PostgreSQL so the original, subject links and receipt commit together. Revocation clears access and retains the bytes. A live link alone is insufficient. Every download checks the web session, assignment and current file permissions for every subject. Without a separate consent ledger, `weft.asset_visible` blocks consent-dependent originals. The [download route](../apps/web/app/files/c/download/route.ts) serves opaque binaries as `original.bin` with content sniffing disabled.
+[Migration 0077](../packages/core/migrations/0077_private_assets.sql) stores immutable imported bytes in PostgreSQL so the original, subject links and receipt commit together. Revocation clears access and retains the bytes. A live link alone is insufficient. Every download checks the web session, assignment and current file permissions for every subject. Since [migration 0085](../packages/core/migrations/0085_consent_links.sql), `weft.asset_visible` requires live consent evidence bound to the asset for every subject of a consent-dependent original. The [download route](../apps/web/app/files/c/download/route.ts) serves opaque binaries as `original.bin` with content sniffing disabled.
 
 ## S67 applies the same custom role limits in Settings and team import
 
