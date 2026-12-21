@@ -18,6 +18,7 @@ import {
 import type pg from "pg";
 import type { PersonActor } from "../actions.ts";
 import { asViewer } from "../contacts.ts";
+import { type AssetImport, handleOriginalError, prepareOriginal } from "./assets.ts";
 import { validateSourceKey, validateSourceTable } from "./map.ts";
 import {
   hashImportToken,
@@ -44,6 +45,7 @@ export interface ConversationImport {
   readonly peerPhone?: string;
   readonly subject?: string;
   readonly body: string;
+  readonly attachments?: readonly AssetImport[];
   readonly sentAt: string;
   readonly origin?: string;
   readonly label?: string;
@@ -70,8 +72,13 @@ export async function importConversation(
     throw new ImportInputError("channelKind", "unsupported channel kind");
   }
   const lineKey = normalizeLineKey(input.lineKey);
-  if (typeof input.body !== "string" || input.body.length === 0 || input.body.length > 10_000) {
-    throw new ImportInputError("body", "expected 1..10000 characters");
+  const originals = (input.attachments ?? []).map(prepareOriginal);
+  if (
+    typeof input.body !== "string" ||
+    (!input.body.trim() && !originals.length) ||
+    input.body.length > 10_000
+  ) {
+    throw new ImportInputError("body", "expected text or attachments, at most 10000 characters");
   }
   if (!Number.isFinite(Date.parse(input.sentAt))) {
     throw new ImportInputError("sentAt", "expected an ISO timestamp");
@@ -96,6 +103,15 @@ export async function importConversation(
     ...(input.peerPhone ? { peerPhone: input.peerPhone } : {}),
     ...(input.subject ? { subject: input.subject } : {}),
     body: input.body,
+    ...(originals.length
+      ? {
+          attachments: originals.map(({ sourceTable, sourceKey, row }) => ({
+            sourceTable,
+            sourceKey,
+            row,
+          })),
+        }
+      : {}),
     sentAt: input.sentAt,
     origin: classification.origin,
     label: classification.label,
@@ -103,7 +119,7 @@ export async function importConversation(
 
   return asViewer(pool, company, person, async (client) => {
     const result = await client.query<{ answer: ConversationImportReceipt }>(
-      "select weft.import_conversation($1,$2,$3,$4,$5,$6) as answer",
+      "select weft.import_conversation($1,$2,$3,$4,$5,$6,$7) as answer",
       [
         validateImportUuid(session.sessionId, "sessionId"),
         hashImportToken(session.token),
@@ -111,12 +127,13 @@ export async function importConversation(
         validateSourceTable(input.sourceTable),
         validateSourceKey(input.sourceKey),
         JSON.stringify(row),
+        originals.map((original) => original.bytes),
       ],
     );
     const answer = result.rows[0]?.answer;
     if (!answer) throw new Error("Missing conversation import receipt");
     return answer;
-  });
+  }).catch(handleOriginalError);
 }
 
 export interface ConversationSequenceImport {

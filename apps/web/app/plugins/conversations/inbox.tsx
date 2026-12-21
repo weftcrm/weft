@@ -15,6 +15,7 @@ import type { Translate } from "../../../i18n/translate";
 import {
   changeEnrollmentAction,
   enrollSequenceAction,
+  openAttachmentAction,
   runSequencesAction,
   saveSequenceAction,
   saveTemplateAction,
@@ -226,9 +227,20 @@ export function ConversationsInbox({
                   · <span>{msg.deliveryStatus}</span>
                   {msg.restricted ? <span> · {t("conversations.message.restricted")}</span> : null}
                 </p>
-                <p>
-                  <bdi>{msg.body}</bdi>
-                </p>
+                {msg.body ? (
+                  <p>
+                    <bdi>{msg.body}</bdi>
+                  </p>
+                ) : null}
+                {msg.attachments.map((file) => (
+                  <form key={file.id} action={openAttachmentAction}>
+                    <input type="hidden" name="threadId" value={selected.id} />
+                    <input type="hidden" name="asset" value={file.id} />
+                    <button type="submit">
+                      {t("contacts.files.download.submit")} <bdi>{file.displayName}</bdi>
+                    </button>
+                  </form>
+                ))}
               </li>
             ))}
           </ol>

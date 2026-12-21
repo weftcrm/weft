@@ -55,3 +55,12 @@ With migration `0096_sequence_filters`, an owner can supply an optional `trigger
 - `kind` accepts `call`, `meeting`, `delivery` or `ticket`. Only `after_activity` also accepts `task` and the `outcome` field. Outcomes use the activity code, `completed` for a completed task, or the final case state.
 - `plugin`, `type` and `line` select [plugin classifications](/docs/developers/plugins#temporal-sequence-filters). The anchor line is independent of the outbound channel's `lineKey`.
 - Enrollments freeze the filter. Moving or reclassifying an appointment checks it again. A mismatch stops pending steps with reason `filter_mismatch`. Newly matching definitions can enroll on reclassification. The same sequence and appointment retain their single-enrollment limit.
+
+### Download archived attachments
+
+Open a thread and choose **Download** next to a filename, then confirm the
+download. A message can contain only files. Each name appears only while you
+can read the message and access the original. You need the relevant sites,
+assignment and file permissions for every file subject, plus valid consent
+when required. Losing access to the thread or restricted text also blocks
+existing links. The next download chunk checks these rules again.

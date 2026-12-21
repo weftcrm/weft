@@ -5,6 +5,8 @@ import {
   CONVERSATIONS_ID,
   changeConversationEnrollment,
   enrollConversationSequence,
+  issueAssetLink,
+  readConversationThread,
   receiveConversationMessage,
   renderTemplate,
   runConversationSequencesNow,
@@ -331,4 +333,19 @@ export async function saveWaitRuleAction(form: FormData): Promise<void> {
     redirect(`${INBOX_PATH}?notice=invalid`);
   }
   redirect(`${INBOX_PATH}?notice=wait_rule_saved`);
+}
+
+export async function openAttachmentAction(form: FormData): Promise<void> {
+  const request = await headers();
+  await refuseRestricted(request);
+  const person = await requirePerson(request);
+  const pool = businessPool();
+  const company = instanceCompanyId();
+  if (!pool || !company) redirect(`${INBOX_PATH}?notice=unavailable`);
+  const asset = field(form, "asset");
+  const thread = await readConversationThread(pool, company, person, field(form, "threadId"));
+  if (!thread?.messages.some((message) => message.attachments.some((file) => file.id === asset)))
+    redirect(`${INBOX_PATH}?notice=unavailable`);
+  const href = await issueAssetLink(pool, company, person, asset, 300);
+  redirect(href ?? `${INBOX_PATH}?notice=unavailable`);
 }

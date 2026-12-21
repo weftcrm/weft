@@ -62,6 +62,7 @@ export interface ConversationMessageRow {
   readonly deliveryStatus: DeliveryStatus;
   readonly body: string;
   readonly attachmentFileId: string | null;
+  readonly attachments: readonly { readonly id: string; readonly displayName: string }[];
   readonly origin: string;
   readonly label: string;
   readonly restricted: boolean;

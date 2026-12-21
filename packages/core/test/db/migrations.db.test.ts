@@ -105,6 +105,7 @@ const SHIPPED = [
   "0096_sequence_filters",
   "0097_subject_sites",
   "0098_ai_budget",
+  "0099_conversation_attachments",
 ];
 
 const databases: TestDatabase[] = [];

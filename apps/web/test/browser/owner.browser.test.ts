@@ -78,6 +78,7 @@ import {
   INDEXER_ROLE,
   importAsset,
   importContact,
+  importConversation,
   importSalesRevision,
   importUserPasswordHash,
   installPlugin,
@@ -5518,6 +5519,74 @@ test("runs simulated email and two messaging lines with text-free alerts in Conv
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(page.getByTestId("conversations-inbox")).toBeVisible();
     await expect(page.getByTestId("conversations-sequences")).toBeVisible();
+
+    const company = process.env.WEFT_COMPANY_ID;
+    const runtimeUrl = process.env.WEFT_DATABASE_URL;
+    const businessUrl = process.env.WEFT_BUSINESS_DATABASE_URL;
+    const cookie = await sessionToken(page);
+    const token = cookie ? decodeURIComponent(cookie).split(".")[0] : undefined;
+    if (!company || !runtimeUrl || !businessUrl || !token)
+      throw new Error("Missing browser import fixture");
+    const runtime = createPool(runtimeUrl);
+    const business = createPool(businessUrl, { role: BUSINESS_ROLE });
+    try {
+      const id = await withCompany(
+        runtime,
+        company,
+        async (client) =>
+          (
+            await client.query<{ id: string }>("select id from weft_auth.users where email=$1", [
+              EMAIL,
+            ])
+          ).rows[0]?.id,
+      );
+      if (!id) throw new Error("Missing owner");
+      const actor: PersonActor = { kind: "user", id, credential: { kind: "web", session: token } };
+      const session = await openImportSession(business, company, actor, {
+        source: "browser_mail",
+        adapterKind: "conversations",
+        batchKey: "archive",
+      });
+      const bytes = Buffer.from("%PDF-1.4 archive sample");
+      const sentAt = "2024-01-01T10:00:00Z";
+      const receipt = await importConversation(business, company, actor, session, {
+        sourceTable: "mail",
+        sourceKey: "1",
+        channelKind: "email",
+        lineKey: "default",
+        direction: "inbound",
+        contactId,
+        body: "",
+        sentAt,
+        attachments: [
+          {
+            sourceTable: "originals",
+            sourceKey: "1",
+            authorId: id,
+            createdAt: sentAt,
+            subjects: [contactId],
+            purpose: "operational",
+            displayName: "archive.pdf",
+            bytes,
+            sha256: createHash("sha256").update(bytes).digest("hex"),
+          },
+        ],
+      });
+      await closeImportSession(business, company, actor, session, "completed");
+      if (receipt.outcome !== "applied") throw new Error("Missing archived message");
+      await page.goto(`${path}?thread=${receipt.threadId}`);
+      await page
+        .getByTestId("conversations-messages")
+        .getByRole("button", { name: /archive\.pdf/ })
+        .tap();
+      const pending = page.waitForEvent("download");
+      await page.locator('form[action="/files/c/download"] button').tap();
+      const downloaded = await pending;
+      expect(downloaded.suggestedFilename()).toBe("archive.pdf");
+      expect(await readFile(await downloaded.path())).toEqual(bytes);
+    } finally {
+      await Promise.all([runtime.end(), business.end()]);
+    }
 
     // Disable plugin and verify inbox is no longer served.
     await page.goto("/settings");

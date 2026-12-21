@@ -442,6 +442,7 @@ it("keeps the S16 SQL contract and undoes a populated merge after upgrading from
       "function weft.conversation_wait_rule_read(): EXECUTE",
       "function weft.conversation_wait_rule_save(p_call uuid, p_unanswered_minutes integer, p_enabled boolean): EXECUTE",
       "function weft.import_conversation(p_session uuid, p_token_hash bytea, p_batch_key text, p_source_table text, p_source_key text, p_row jsonb): EXECUTE",
+      "function weft.import_conversation(p_session uuid, p_token_hash bytea, p_batch_key text, p_source_table text, p_source_key text, p_row jsonb, p_originals bytea[]): EXECUTE",
       "function weft.import_conversation_sequence(p_session uuid, p_token_hash bytea, p_batch_key text, p_source_table text, p_source_key text, p_row jsonb): EXECUTE",
       "function weft.plugin_change(p_operation text, p_plugin_id text): EXECUTE",
       "function weft.plugin_context_issue(p_hash bytea, p_plugin text, p_operation text, p_target uuid, p_parent bytea, p_caller text, p_publisher text): EXECUTE",
