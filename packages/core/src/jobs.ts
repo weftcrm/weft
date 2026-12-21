@@ -36,6 +36,7 @@
 // claimed again.
 import { randomUUID } from "node:crypto";
 import type pg from "pg";
+import { refreshCalls } from "./active-customers.ts";
 import { runAutomation } from "./automation/engine.ts";
 import { holdConnection, withCompany } from "./context.ts";
 import { sweepStoredFiles } from "./files.ts";
@@ -362,6 +363,12 @@ export async function runOnce(
     } catch (error) {
       if (transientWorkerError(error)) throw error;
       console.error("weft worker: automation could not finish");
+    }
+    try {
+      await refreshCalls(pool, companyId);
+    } catch (error) {
+      if (transientWorkerError(error)) throw error;
+      console.error("weft worker: call refresh could not finish");
     }
   }
   // File bytes past their retention window (S23). Its own transaction, and a

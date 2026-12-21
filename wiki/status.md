@@ -81,7 +81,7 @@ The UI refresh foundation is on `main` (pull request 61): a side menu that follo
 
 ## Next
 
-The public install pages name upgrades through S47. Pending migrations now run through `0079_plugin_reads`. `0064` replaces `weft.contact_directory_for` so one directory query resolves contact read grants once and then matches those scopes on each row. `0065` adds `weft.companies.grant_generation`. The counter moves when a tenant permission or a record's visibility changes. A company name change and an ordinary contact edit do not move it. `0066` adds `weft.assistant_plugin_installation` and `weft.assistant_plugin_sales_rows`. The catalogue describes permissions and confirmation classes. A delegated write that needs confirmation is issued by `weft.assistant_request`. `weft.request_confirmation` is no longer granted to `weft_assistant`. `weft.team_effect` still checks the reserved step. Migrations 0055, 0056 and 0058 still have no slice number in the code or in a merged pull request title. Assistants start disabled on a new installation.
+The public install pages name upgrades through S47. Pending migrations now run through `0080_active_customers`. `0064` replaces `weft.contact_directory_for` so one directory query resolves contact read grants once and then matches those scopes on each row. `0065` adds `weft.companies.grant_generation`. The counter moves when a tenant permission or a record's visibility changes. A company name change and an ordinary contact edit do not move it. `0066` adds `weft.assistant_plugin_installation` and `weft.assistant_plugin_sales_rows`. The catalogue describes permissions and confirmation classes. A delegated write that needs confirmation is issued by `weft.assistant_request`. `weft.request_confirmation` is no longer granted to `weft_assistant`. `weft.team_effect` still checks the reserved step. Migrations 0055, 0056 and 0058 still have no slice number in the code or in a merged pull request title. Assistants start disabled on a new installation.
 
 - **MCP reads** are on `main`. [`packages/mcp`](../packages/mcp) is a separate process. [`0059_assistant_reads.sql`](../packages/core/migrations/0059_assistant_reads.sql) admits a request when the person has fewer than 240 hits in one minute and the connection has fewer than 120 hits in one minute and fewer than 2,000 hits in one hour. `tools/list` returns twenty core read tools plus `confirmation_result` while Sales is off. A write credential also lists twelve ordinary changes and five confirmation requests. Compose runs the process as `weft_assistant` and the edge proxies `POST /mcp`. See [Decisions](./decisions.md#mcp-reads) and [Testing](./testing.md#mcp-reads).
 - **MCP writes** are on `main`. [`0060_assistant_writes.sql`](../packages/core/migrations/0060_assistant_writes.sql) grants `weft.assistant_write` only to `weft_assistant`. One person shares 30 writes in one minute and 10 of one bucket in ten minutes. [`operations.ts`](../packages/mcp/src/operations.ts) runs the twelve core ordinary tools at once. The five core confirmation tools return a review link. An echoed `requestState` only polls `weft.confirmation_result`. See [Decisions](./decisions.md#mcp-writes).
@@ -119,5 +119,27 @@ The public install pages name upgrades through S47. Pending migrations now run t
 ## Connector credentials
 
 Migration [0078](../packages/core/migrations/0078_connectors.sql) adds tenant-scoped encrypted Bearer tokens. The owner manages each declared connector in Settings. Rotation replaces the opaque reference. The history entry records only the operation and connector name alongside the actor and installation. The core releases the team lock before network I/O and checks the reference again after DNS. Removing a plugin or replacing its manifest forgets its keys. The core checks live declarations and pins a public IPv4 address for each HTTPS request. No new MCP tools. See [rotation](../docs/site/content/docs/self-hosting/install.mdx#rotate-connector-keys).
+
+### Active customers (S91)
+
+Install **Active customers** independently in Settings. Its bilingual menu opens
+`/plugins/com.weft.active-customers`. Migration [0080](../packages/core/migrations/0080_active_customers.sql)
+caches each contact’s latest outcome time by company. The first worker pass at or after 05:20 UTC
+rebuilds it once per UTC date, catching up on a late start that day. The core worker owns
+the schedule, so the manifest declares no separate job. Call changes invalidate the affected contacts, including
+both sides of a merge. Reads work before the first refresh and recheck plugin state,
+contact name and activity permissions, site, assignment and protected activity origins.
+
+For each contact, take the earliest visible call without an outcome strictly after the last call
+with an outcome across the whole contact, regardless of who can read that outcome.
+Show overdue calls oldest first, then today's calls using Agenda dates. A visible future call
+suppresses the fallback. A hidden open call has no effect. Contacts with no visible open call and a readable `in_contact`
+status (including children) come last. Pages contain up to 200 rows. Contact ID breaks ties. Activity text and the
+outcome author stay out of the list. **Call back** opens the call form without sending
+or dialing. No assistant tools are added.
+
+Run the plugin unit tests, the activities database suite and the owner browser suite
+to check ordering, the UTC boundary, repeat runs, site changes, keyboard and touch,
+back navigation, reload and disabling.
 
 Update this page in the pull request that merges a slice. Back to the [Overview](./overview.md).

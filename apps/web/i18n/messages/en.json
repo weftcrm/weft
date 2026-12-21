@@ -1271,6 +1271,7 @@
   "settings.plugins.manifest_invalid": "The installed manifest is invalid. Weft cannot load its declarations. {issue}",
   "settings.plugins.state.disabled": "Disabled",
   "settings.plugins.state.uninstalled_retained": "Removed. Data is retained.",
+  "settings.plugins.activeCustomers.install": "Install Active customers",
   "settings.plugins.saluti.install": "Install Saluti",
   "settings.plugins.saluti.restore": "Restore Saluti",
   "settings.plugins.vendite.restore": "Restore Sales",
