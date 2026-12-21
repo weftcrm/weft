@@ -8,6 +8,18 @@ Apply [0088_payments](../packages/core/migrations/0088_payments.sql), restart th
 [Payments](../docs/site/content/docs/sales/quotes.mdx#payments-and-bank-accounts) share a ledger across revisions and order conversion. The web app checks confirmation, edit access and outstanding amounts. Cancellation converts net receipts into customer credit until explicitly reversed. Payment actions target the original quote. Owner changes to bank accounts target the company and keep bank details out of audit facts. A payment copy leaves the original intact.
 The quote, print and plugin database tests cover credits, retries and [historical imports](../docs/site/content/docs/self-hosting/historical-import.mdx#payments). The browser quote scenario covers a deposit, a separate PDF and settlement. No new MCP tool.
 
+## After-sales
+
+[0089_after_sales](../packages/core/migrations/0089_after_sales.sql) adds an optional official
+[delivery and support queue](../docs/site/content/docs/team/plugins.mdx#after-sales) with personal agenda links.
+Stop app and workers for migration, rebuild the barrier report and restart.
+Run the plugin unit suite, the independent order revisions test in the core plugin DB suite
+and the owner browser ticket scenario. The `after_sales` v1 import session accepts
+order-linked deliveries and tickets with or without an order. No MCP tools change.
+The queue pages open and closed cases separately. Search joins only linked order subjects.
+Test merge and undo, reassignment without rescheduling, audit facts, history names,
+the 201-order picker fixture and permanent removal after retention expires.
+
 ## Plugin number series
 
 Apply [0086_plugin_numbers](../packages/core/migrations/0086_plugin_numbers.sql) before restarting the app and refreshing the runner report.
@@ -127,7 +139,7 @@ The UI refresh foundation is on `main` (pull request 61): a side menu that follo
 
 ## Next
 
-The public install pages name upgrades through S47. Pending migrations now run through `0088_payments`. `0064` replaces `weft.contact_directory_for` so one directory query resolves contact read grants once and then matches those scopes on each row. `0065` adds `weft.companies.grant_generation`. The counter moves when a tenant permission or a record's visibility changes. A company name change and an ordinary contact edit do not move it. `0066` adds `weft.assistant_plugin_installation` and `weft.assistant_plugin_sales_rows`. The catalogue describes permissions and confirmation classes. A delegated write that needs confirmation is issued by `weft.assistant_request`. `weft.request_confirmation` is no longer granted to `weft_assistant`. `weft.team_effect` still checks the reserved step. Migrations 0055, 0056 and 0058 still have no slice number in the code or in a merged pull request title. Assistants start disabled on a new installation.
+The public install pages name upgrades through S47. Pending migrations now run through `0089_after_sales`. `0064` replaces `weft.contact_directory_for` so one directory query resolves contact read grants once and then matches those scopes on each row. `0065` adds `weft.companies.grant_generation`. The counter moves when a tenant permission or a record's visibility changes. A company name change and an ordinary contact edit do not move it. `0066` adds `weft.assistant_plugin_installation` and `weft.assistant_plugin_sales_rows`. The catalogue describes permissions and confirmation classes. A delegated write that needs confirmation is issued by `weft.assistant_request`. `weft.request_confirmation` is no longer granted to `weft_assistant`. `weft.team_effect` still checks the reserved step. Migrations 0055, 0056 and 0058 still have no slice number in the code or in a merged pull request title. Assistants start disabled on a new installation.
 
 - **MCP reads** are on `main`. [`packages/mcp`](../packages/mcp) is a separate process. [`0059_assistant_reads.sql`](../packages/core/migrations/0059_assistant_reads.sql) admits a request when the person has fewer than 240 hits in one minute and the connection has fewer than 120 hits in one minute and fewer than 2,000 hits in one hour. `tools/list` returns twenty core read tools plus `confirmation_result` while Sales is off. A write credential also lists twelve ordinary changes and five confirmation requests. Compose runs the process as `weft_assistant` and the edge proxies `POST /mcp`. See [Decisions](./decisions.md#mcp-reads) and [Testing](./testing.md#mcp-reads).
 - **MCP writes** are on `main`. [`0060_assistant_writes.sql`](../packages/core/migrations/0060_assistant_writes.sql) grants `weft.assistant_write` only to `weft_assistant`. One person shares 30 writes in one minute and 10 of one bucket in ten minutes. [`operations.ts`](../packages/mcp/src/operations.ts) runs the twelve core ordinary tools at once. The five core confirmation tools return a review link. An echoed `requestState` only polls `weft.confirmation_result`. See [Decisions](./decisions.md#mcp-writes).

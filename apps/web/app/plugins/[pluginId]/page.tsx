@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { ACTIVE_CUSTOMERS, readCallsToday } from "@weft/core";
+
+import { ACTIVE_CUSTOMERS, AFTER_SALES, readCallsToday } from "@weft/core";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { requestLocale } from "../../../i18n/request";
@@ -9,6 +10,7 @@ import { businessPool } from "../../../lib/database";
 import { readPluginMenuView } from "../../../lib/plugins-menu";
 import { viewer } from "../../contacts/read";
 import { PluginViewBlocks } from "../action-form";
+import { Queue } from "../after-sales";
 
 export const dynamic = "force-dynamic";
 
@@ -29,7 +31,14 @@ export default async function PluginMenuPage({
   params,
   searchParams,
 }: {
-  searchParams: Promise<{ page?: string | string[] }>;
+  searchParams: Promise<{
+    failed?: string;
+    closed?: string;
+    q?: string;
+    pick?: string;
+    focus?: string;
+    page?: string | string[];
+  }>;
   params: Promise<{ pluginId: string }>;
 }) {
   const locale = await requestLocale();
@@ -43,7 +52,7 @@ export default async function PluginMenuPage({
   const pool = businessPool();
   const company = instanceCompanyId();
   if (active && (!pool || !company)) notFound();
-  const rawPage = active ? (await searchParams).page : undefined;
+  const rawPage = active || pluginId === AFTER_SALES ? (await searchParams).page : undefined;
   if (rawPage !== undefined && (typeof rawPage !== "string" || !/^[1-9]\d{0,6}$/.test(rawPage)))
     notFound();
   const page = Number(rawPage ?? 1);
@@ -63,7 +72,9 @@ export default async function PluginMenuPage({
       </header>
       <section className="card">
         <div className="slot__blocks">
-          {calls ? (
+          {pluginId === AFTER_SALES && view.publisher === "weft" ? (
+            <Queue messages={messages} locale={locale} page={page} query={await searchParams} />
+          ) : calls ? (
             calls.rows.length ? (
               <ol className="room__list">
                 {calls.rows.map((call) => (

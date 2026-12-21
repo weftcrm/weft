@@ -106,3 +106,17 @@ Historical records are read-only. After a contact merge, look up history on the 
 After migration `0088_payments`, open a version 1 `payments` session. Use `importPayment` with the original `authorId`, `createdAt`, `sourceTable` and `sourceKey`. Import each `account` with its printable `details` and optional `archived` flag. Keep the returned target ID.
 
 Import `receipt`, `void`, `plan` and `reversal` entries against the target `revision` from the sales import. Supply positive integer minor units as an `amount` string. Plans also take a `count`. Movements can reference an `account` target ID. Import receipts before reversals. Voided payments contribute zero. Replaying a source key returns the existing receipt or a conflict if the input changed. Historical orders remain read-only.
+
+## After-sales cases
+
+Stop the app and workers, apply `0089_after_sales`, rebuild the Linux barrier
+report and restart. Install [After-sales](/docs/team/plugins#after-sales).
+Open an owner import session for `after_sales` version 1. Call `importAfterSales`
+with the source table and key, resolved site and contact IDs, kind (`delivery`
+or `ticket`), operational detail and chronological history. Supply the order
+revision ID for deliveries and optionally for tickets. Each history entry
+contains the original author ID, instant with offset and state, plus any
+assignee ID, appointment instant and reason. The last entry supplies the
+current state. Leave restricted material out of these operational fields.
+An identical replay skips, changed input conflicts, and the snapshot and
+receipt commit together without dispatching live actions.

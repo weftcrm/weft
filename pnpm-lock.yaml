@@ -279,6 +279,9 @@ importers:
       '@weft/plugin-active-customers':
         specifier: workspace:*
         version: link:../../plugins/active-customers
+      '@weft/plugin-after-sales':
+        specifier: workspace:*
+        version: link:../../plugins/after-sales
       '@weft/plugin-manifest':
         specifier: workspace:*
         version: link:../plugin-manifest
@@ -411,6 +414,15 @@ importers:
         version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))
 
   plugins/active-customers:
+    devDependencies:
+      '@weft/plugin-manifest':
+        specifier: workspace:*
+        version: link:../../packages/plugin-manifest
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))
+
+  plugins/after-sales:
     devDependencies:
       '@weft/plugin-manifest':
         specifier: workspace:*

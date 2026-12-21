@@ -5176,6 +5176,83 @@ test("submits interactive plugin forms and menu views with keyboard, error handl
   if (!bodyFailed && cleanupError !== undefined) throw cleanupError;
 });
 
+test("assigns, schedules and resolves an after-sales ticket", async ({ browser, baseURL }) => {
+  test.setTimeout(120_000);
+  const context = await ownerContext(browser, baseURL, true);
+  try {
+    const page = await context.newPage();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/settings");
+    await page.getByRole("button", { name: "Installa Post-vendita" }).click();
+    await expectAt(page, /pluginAnswer=installed/);
+    await page.goto("/contacts/new");
+    await page.getByLabel("Tipo").selectOption({ label: "Persona" });
+    await page.getByLabel("Nome", { exact: true }).fill("Esempio Supporto");
+    await page.getByLabel("Telefono").fill("+390200000097");
+    await page.getByLabel("Sede").selectOption({ label: "Milano" });
+    await page.getByLabel("Provenienza").selectOption({ label: "Sito web" });
+    await page.getByRole("button", { name: "Aggiungi il contatto" }).click();
+    await expectAt(page, /done=created/);
+    const path = "/plugins/com.weft.after-sales";
+    await page.goto(path);
+    await page.getByLabel("Nome del contatto o numero ordine").fill("Esempio Supporto");
+    await page.getByRole("button", { name: "Cerca", exact: true }).click();
+    await page.locator("summary").filter({ hasText: "Ticket di assistenza" }).click();
+    const create = page.getByRole("form", { name: "Ticket di assistenza" });
+    await create.getByLabel("Contatto").selectOption({ label: "Esempio Supporto · Milano" });
+    await create.locator('[name="detail"]').fill("Verifica esempio");
+    await create.getByRole("button", { name: "Apri pratica" }).press("Enter");
+    await expect(page.getByLabel("Incaricato")).toBeVisible();
+    await page.getByLabel("Incaricato").selectOption({ label: "Marco" });
+    await page.getByRole("button", { name: "Assegna", exact: true }).click();
+    await page.getByLabel("Appuntamento").fill("2028-04-04T10:30");
+    await page.getByRole("button", { name: "Programma", exact: true }).click();
+    await expect(page.locator("main")).toContainText("10:30");
+    await page.goto("/contacts");
+    await page.goBack();
+    await expect(page.getByRole("form", { name: "Risolvi" })).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.reload();
+    const resolve = page.getByRole("form", { name: "Risolvi" });
+    await resolve.getByLabel("Motivo o soluzione").fill("Verificato");
+    await resolve.getByRole("button").tap();
+    await expect(page.locator("main")).toContainText("Risolto");
+    await page.locator("summary").filter({ hasText: "Cronologia" }).click();
+    const history = page.locator("main details ol");
+    await expect(history).toContainText("Marco");
+    await expect(history.locator("li").last()).toContainText(/Marco.*Marco/);
+    await expect(history).not.toContainText(/[a-f0-9]{8}-[a-f0-9]{4}-/);
+    const english = await browser.newContext({
+      baseURL: baseURL ?? ORIGIN,
+      extraHTTPHeaders: { "Accept-Language": "en-US" },
+      locale: "en-US",
+      viewport: { width: 390, height: 844 },
+    });
+    try {
+      await english.addCookies(
+        (await context.cookies()).filter((cookie) => cookie.name !== "weft_locale"),
+      );
+      const phone = await english.newPage();
+      await phone.goto(`${path}?closed=1`);
+      await expect(phone.locator("main")).toContainText("Resolved");
+    } finally {
+      await english.close();
+    }
+    await page.goto("/settings");
+    await page
+      .locator("li")
+      .filter({ hasText: "com.weft.after-sales" })
+      .getByRole("button", { name: "Disattiva", exact: true })
+      .click();
+    await expectAt(page, /pluginAnswer=disabled/);
+    await page.goto(path);
+
+    await expect(page.locator("main")).not.toContainText("Esempio Supporto");
+  } finally {
+    await context.close();
+  }
+});
+
 test("opens today's callback form without dialing and drops the queue on disable", async ({
   browser,
   baseURL,

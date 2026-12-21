@@ -14,7 +14,10 @@ import { changeInbound, listInbound, receiveInbound } from "../../src/connectors
 import { changeConnector, listConnectors, useConnector } from "../../src/connectors/vault.ts";
 import { asViewer } from "../../src/contacts.ts";
 import {
+  AFTER_SALES,
+  afterSalesDay,
   BUSINESS_ROLE,
+  changeAfterSales,
   changePlugin,
   checkIncomingDuplicates,
   closeImportSession,
@@ -27,6 +30,7 @@ import {
   downloadSalesCopy,
   encodePrivateTrustConfig,
   hashImportToken,
+  importAfterSales,
   importAsset,
   importPayment,
   importSalesRevision,
@@ -58,6 +62,7 @@ import {
   projectPluginEvent,
   projectPluginEventForDispatch,
   RUNTIME_ROLE,
+  readAfterSales,
   readContact,
   readPayments,
   readPluginRecord,
@@ -2616,6 +2621,7 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0086_plugin_numbers.sql",
     "packages/core/migrations/0087_import_dates.sql",
     "packages/core/migrations/0088_payments.sql",
+    "packages/core/migrations/0089_after_sales.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -4468,16 +4474,135 @@ it("imports independent order revisions once and rechecks both sites for every c
   const absorbed = subjects[0];
   const siteId = sites[0];
   if (!absorbed || !siteId) throw new Error("Missing subject");
+  const queue = () => readAfterSales(business, company, sales);
+  const change = (input: Record<string, unknown>) =>
+    changeAfterSales(business, company, sales, input);
+  await installOfficialPlugin(business, company, owner, AFTER_SALES);
+  const historical = await openImportSession(business, company, owner, {
+    source: "work_test",
+    adapterKind: "after_sales",
+    batchKey: "batch",
+  });
+  const snapshot = {
+    site: siteId,
+    contact: absorbed,
+    kind: "delivery" as const,
+    order: result.targetId,
+    detail: "Example Street 1",
+    history: [{ author: sales.id, at: "2020-02-01T10:00:00Z", state: "open" as const }],
+    sourceTable: "cases",
+    sourceKey: "1",
+  };
+  const load = (row: Parameters<typeof importAfterSales>[4]) =>
+    importAfterSales(business, company, owner, historical, row);
+  expect(await load(snapshot)).toMatchObject({ outcome: "applied" });
+  expect(await load(snapshot)).toMatchObject({ outcome: "skipped" });
+  expect(await load({ ...snapshot, detail: "Different" })).toEqual({ outcome: "conflict" });
+  const { order: _, ...ticket } = snapshot;
+  expect(await load({ ...ticket, sourceKey: "2", kind: "ticket" })).toMatchObject({
+    outcome: "applied",
+  });
+  await closeImportSession(business, company, owner, historical, "completed");
+  await expect(load(snapshot)).rejects.toThrow();
+  const delivery = (await queue()).cases.find((row) => row.kind === "delivery");
+  if (!delivery) throw new Error("Missing delivery");
+  expect(delivery.history).toMatchObject([
+    { author: "Giulia", state: "open", at: snapshot.history[0]?.at },
+  ]);
+  expect(delivery.people.some((person) => person.id === owner.id)).toBe(false);
+  await expect(
+    change({ id: delivery.id, op: "assign", assignee: owner.id, version: 1 }),
+  ).rejects.toThrow();
+  const move = (op: string, version: number, extra = {}) =>
+    change({ op, version, id: delivery.id, ...extra });
+  await move("assign", 1, { assignee: sales.id });
+  await expect(move("cancel", 1, { reason: "Stale", confirmed: true })).rejects.toThrow();
+  await expect(move("deliver", 2)).rejects.toThrow();
+  await expect(move("schedule", 2, { local: "2026-03-29T02:30" })).rejects.toThrow();
+  await move("schedule", 2, { local: "2026-03-29T10:30" });
+  const day = () => afterSalesDay(business, company, sales, "2026-03-29");
+  expect(await day()).toMatchObject([{ id: delivery.id, local_time: "10:30" }]);
+  await move("unschedule", 3);
+  expect(await day()).toEqual([]);
+  await move("schedule", 4, { local: "2026-03-29T11:30" });
+  await move("deliver", 5);
+  await expect(move("cancel", 6, { reason: "late", confirmed: true })).rejects.toThrow();
+  const id = (await queue()).cases.find((row) => row.kind === "ticket")?.id;
+  await change({ id, op: "assign", version: 1, assignee: sales.id });
+  await change({ id, op: "resolve", version: 2, reason: "Fixed" });
+  await expect(change({ id, op: "reopen", version: 3 })).rejects.toThrow();
+  await change({ id, op: "reopen", version: 3, reason: "Again" });
+  const failedTransitions = async () =>
+    (await facts(absorbed)).filter(
+      (row) => row.action_id === "core.plugin.after_sales.changed" && row.outcome === "failed",
+    );
+  const failures = (await failedTransitions()).length;
+  await expect(change({ id, op: "cancel", version: 4, reason: "Duplicate" })).rejects.toThrow();
+  expect(await failedTransitions()).toHaveLength(failures + 1);
+  await change({ id, op: "cancel", version: 4, reason: "Duplicate", confirmed: true });
+  await expect(change({ id, op: "reopen", version: 5, reason: "Again" })).rejects.toThrow();
   const survivor = await createContact(business, company, sales, {
     kind: "person",
     name: "Survivor",
     siteId,
   });
+  const follow = await change({
+    op: "create",
+    contact: absorbed,
+    kind: "ticket",
+    detail: "Follow",
+  });
   await mergeContacts(business, company, owner, survivor, absorbed);
+  expect((await queue()).cases).toMatchObject([{ id: follow, name: "Survivor" }]);
+  const closed = () => readAfterSales(business, company, sales, { closed: true });
+  expect((await closed()).cases.find((row) => row.id === delivery.id)?.name).toBe("Survivor");
+  await change({ id: follow, op: "assign", version: 1, assignee: sales.id });
+  await change({ id: follow, op: "schedule", version: 2, local: "2026-03-29T10:30" });
+  expect(await day()).toMatchObject([{ id: follow, name: "Survivor" }]);
   expect((await read())?.document).toEqual(input.document);
   expect(await listSalesRevisions(business, company, sales, survivor)).toHaveLength(4);
   expect(await listSalesRevisions(business, company, sales, absorbed)).toEqual([]);
   await unmergeContacts(business, company, owner, survivor, absorbed);
+  expect(await day()).toMatchObject([{ id: follow, name: siteId }]);
+  await changeAfterSales(business, company, owner, {
+    id: follow,
+    op: "assign",
+    version: 3,
+    assignee: owner.id,
+  });
+  expect(await day()).toEqual([]);
+  expect(await afterSalesDay(business, company, owner, "2026-03-29")).toMatchObject([
+    { id: follow, local_time: "10:30" },
+  ]);
+  const reassigned = (await readAfterSales(business, company, owner)).cases.find(
+    (row) => row.id === follow,
+  );
+  expect(reassigned?.history.at(-1)).toMatchObject({
+    author: "Marco",
+    assignee: "Marco",
+    state: "scheduled",
+  });
+  expect(reassigned?.history.at(-1)?.appointment).toEqual(reassigned?.history.at(-2)?.appointment);
+  const audit = await facts(absorbed);
+  expect(audit).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        action_id: "core.plugin.after_sales.created",
+        outcome: "succeeded",
+        body: expect.objectContaining({ operation: "create", version: 1 }),
+      }),
+      expect.objectContaining({
+        action_id: "core.plugin.after_sales.changed",
+        outcome: "succeeded",
+        body: expect.objectContaining({ operation: "assign", state: "scheduled", version: 4 }),
+      }),
+      expect.objectContaining({
+        action_id: "core.plugin.after_sales.changed",
+        outcome: "failed",
+        body: null,
+      }),
+    ]),
+  );
   expect(await listSalesRevisions(business, company, sales, survivor)).toEqual([]);
   expect(await listSalesRevisions(business, company, sales, absorbed)).toHaveLength(4);
   const grants = await admin.query<{ id: string }>(
@@ -4488,6 +4613,7 @@ it("imports independent order revisions once and rechecks both sites for every c
   );
   try {
     expect(grants.rows).toHaveLength(1);
+    expect((await closed()).cases.map((row) => row.kind)).toEqual(["ticket"]);
     expect(await read()).toBeNull();
   } finally {
     for (const grant of grants.rows)
@@ -4501,8 +4627,97 @@ it("imports independent order revisions once and rechecks both sites for every c
   await setPersonSites(business, company, owner, sales.id, sites.slice(0, 1));
   expect(await read()).toBeNull();
   expect(await listSalesRevisions(business, company, sales)).toEqual([]);
+  expect((await closed()).cases.map((row) => row.kind)).toEqual(["ticket"]);
+  await expect(
+    change({
+      op: "create",
+      contact: absorbed,
+      kind: "delivery",
+      order: result.targetId,
+      detail: "Example",
+    }),
+  ).rejects.toThrow();
   expect(await downloadSalesCopy(business, company, sales, result.targetId, "it")).toBeUndefined();
-});
+  await setPersonSites(business, company, owner, sales.id, sites.slice(1));
+  expect((await queue()).cases).toEqual([]);
+  await setPersonSites(business, company, owner, sales.id, sites);
+  const pending = await change({
+    op: "create",
+    contact: absorbed,
+    kind: "ticket",
+    detail: "Check",
+  });
+  // Hundreds of contacts and historical orders, only real subject pairs.
+  await admin.query(
+    `with people as (
+    insert into weft.contacts(company_id,id,kind,name,site_id,assignee,created_by)
+      select $1,gen_random_uuid(),'person','Picker '||n,$2,$3,$3 from generate_series(1,201) n returning id,name
+    ), orders as (
+      insert into weft.sales_revisions(company_id,id,kind,number,revision,payload)
+        select $1,gen_random_uuid(),'order',name,1,'{"purpose":"operational"}' from people returning id,number
+    )
+    insert into weft.record_subjects(company_id,kind,record_id,subject_id,origin,label,restricted)
+      select $1,'sales_revision',o.id,p.id,'sample','order',false from people p join orders o on o.number=p.name`,
+    [company, siteId, sales.id],
+  );
+  expect((await queue()).choices).toEqual([]);
+  const pick = (choicePage: number) =>
+    readAfterSales(business, company, sales, { search: "Picker", choicePage });
+  const firstPage = await pick(1);
+  expect(firstPage.choices).toHaveLength(50);
+  expect(firstPage.moreChoices).toBe(true);
+  expect(firstPage.choices.filter((row) => row.order)).toHaveLength(25);
+  expect((await pick(2)).choices[0]?.contact).not.toEqual(firstPage.choices[0]?.contact);
+  await admin.query(
+    `insert into weft.after_sales(company_id,contact_id,site_id,kind,detail,state,history)
+    select $1,$2,$3,'ticket','Sample','open','[]' from generate_series(1,25)`,
+    [company, absorbed, siteId],
+  );
+  expect((await queue()).cases).toHaveLength(25);
+  expect((await queue()).hasNext).toBe(true);
+  expect((await readAfterSales(business, company, sales, { page: 2 })).cases).toHaveLength(2);
+  const ownerCase = await changeAfterSales(business, company, owner, {
+    op: "create",
+    contact: await createContact(business, company, owner, {
+      kind: "person",
+      name: "Owner case",
+      siteId,
+    }),
+    kind: "ticket",
+    detail: "Check access",
+  });
+  const ownQueue = await readAfterSales(business, company, owner, { focus: ownerCase });
+  expect(ownQueue.cases[0]?.people.map((person) => person.id)).not.toContain(sales.id);
+  await expect(
+    changeAfterSales(business, company, owner, {
+      id: ownerCase,
+      op: "assign",
+      version: 1,
+      assignee: sales.id,
+    }),
+  ).rejects.toThrow();
+  await perform("disable", AFTER_SALES);
+  await expect(
+    change({ op: "assign", id: pending, version: 1, assignee: sales.id }),
+  ).rejects.toThrow();
+  expect((await queue()).cases).toEqual([]);
+  expect((await queue()).choices).toEqual([]);
+  await perform("uninstall", AFTER_SALES);
+  await expire(AFTER_SALES);
+  expect(await installOfficialPlugin(business, company, owner, AFTER_SALES)).toMatchObject({
+    answer: "installed",
+  });
+  expect((await queue()).cases).toEqual([]);
+  expect((await closed()).cases).toEqual([]);
+  expect(
+    (
+      await admin.query(
+        "select from weft.import_records where company_id=$1 and target_kind='after_sales'",
+        [company],
+      )
+    ).rowCount,
+  ).toBe(0);
+}, 30000);
 
 it("numbers plugin records atomically across sites and isolates tenants and plugins", async () => {
   await admin.query("delete from weft.plugin_contexts where company_id=$1", [company]);
