@@ -199,6 +199,10 @@ const WEB_PLUGINS = [
   "function weft.plugin_integrity_refuse(p_id text, p_publisher text, p_bad_package boolean): EXECUTE",
   "function weft.plugin_integrity_failures(): EXECUTE",
   "function weft.plugin_private_install(p_card text, p_enable boolean, p_manifest_text text, p_digests jsonb, p_publisher_key text, p_package_digest text, p_code_digest text, p_review_mode text, p_approval jsonb, p_consent_digest text): EXECUTE",
+  "function weft.plugin_tool_settings(): EXECUTE",
+  "function weft.plugin_write_set(p_id uuid, p_digest text, p_action text, p_enabled boolean): EXECUTE",
+  "function weft.plugin_assistant_apply(p_call uuid, p_action text, p_target uuid, p_input jsonb): EXECUTE",
+  "function weft.plugin_assistant_reverse(p_call uuid, p_target uuid, p_fact uuid): EXECUTE",
   "function weft.plugin_read_settings(): EXECUTE",
   "function weft.plugin_read_set(p_id uuid, p_digest text, p_action text, p_enabled boolean): EXECUTE",
   "function weft.plugin_private_for(p_plugin_id text): EXECUTE",
@@ -300,6 +304,8 @@ const ASSISTANT_READ = [
   "function weft.bind_assistant(p_token text): EXECUTE",
 ];
 const ASSISTANT_WRITE = [
+  "function weft.assistant_private_writes(): EXECUTE",
+  "function weft.plugin_assistant_apply(p_call uuid, p_action text, p_target uuid, p_input jsonb): EXECUTE",
   "function weft.assistant_request(p_tool text, p_action text, p_target uuid, p_input jsonb, p_key text): EXECUTE",
   "function weft.assistant_write(p_tool text, p_record uuid, p_fact uuid): EXECUTE",
   "function weft.admit_person_action(p_action_id text, p_action_version integer, p_target_kind text, p_target_id uuid): EXECUTE",

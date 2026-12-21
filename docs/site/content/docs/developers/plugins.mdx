@@ -131,6 +131,22 @@ For a signed private list, declare one owned record type, no effects and no call
 
 A change to grants, credentials, installation, release or barrier can withdraw a result before release.
 
+## Private assistant writes
+
+Add an explicit opt-in to a signed contact record action. For example, declare the following action alongside a record type and a create grant for `record_key`, `label` and `value`.
+
+```json
+{
+  "id": "shelf.add",
+  "version": 1,
+  "risk": "internal_write",
+  "effects": ["records.write"],
+  "record": { "resource": "shelf.item", "key": "item", "op": "create", "mcp": true }
+}
+```
+
+Only `create` and `update` qualify. The latter requires a grant for both fields and the expected version. The core supplies the operation and key, checks the signed artefact and applies the change without running a plugin handler. Use the actual risk category. Every category above `internal_write` requires confirmation. The owner must turn on each tool in Settings. See [calls and refusals](/docs/agents/tools#plugin-writes).
+
 ## Lifecycle
 
 The owner uploads a manifest in [Settings → Plugins](/docs/team/plugins). The

@@ -112,7 +112,7 @@ The page size defaults to 25 records and has a maximum of 100. A page may contai
 - Installation, sign-in, passwords, recovery and account protection stay in Weft.
 - Create people and sites, change account state, reset verification and manage role policies in Settings. Changes to your own roles or sites require the web app.
 - Administration, appearance, disk limits, assistant policy, audit searches, language, notifications and preferences stay in Weft.
-- Manage plugins and their bindings in Settings. Plugin writes and individual record requests are outside this catalogue.
+- Manage plugins and their bindings in Settings. Only signed, owner-enabled record bindings offer dynamic writes.
 - Use the contact form for duplicate checks on unsaved details. Configure statuses, fields and indexes in Weft.
 - Use Weft to delete tasks, clear custom values, remove relationships or undo changes that require confirmation.
 - Upload, download, remove or share files and revoke links in Weft.
@@ -127,6 +127,12 @@ On a verified Linux launcher, Sales 0.3.0 provides four extra lists. Call `sales
 
 A signed private package needs separate approval for each read in **Settings, Plugins**. The owner can turn a list off at any time. Uninstalling clears all read approvals, even if you reinstall the same package. Changing the package digest also clears them, including on rollback. Check History for the owner who changed access. Installing a package alone grants no MCP access.
 
-The host names a private operation `plugin_` followed by its action ID with dots replaced by underscores. If two enabled operations produce the same name, neither appears. Only a read with no effects or calls can qualify. Declare one owned record type, a closed input with at most an optional integer `limit`, and a closed `references` array of up to 16 rows. Declare `id` and each projected field in the row schema. Select only granted `label`, `record_key` and `version` fields. The runner requests `records.list` with empty parameters and returns the selected IDs as references. Weft projects the rows again before release.
+The host names a private operation `plugin_` followed by its action ID with dots replaced by underscores. If two enabled operations produce the same name, neither appears. Lists require a read with no effects or calls. Declare one owned record type, a closed input with at most an optional integer `limit`, and a closed `references` array of up to 16 rows. Declare `id` and each projected field in the row schema. Select only granted `label`, `record_key` and `version` fields. The runner requests `records.list` with empty parameters and returns the selected IDs as references. Weft projects the rows again before release.
+
+## Plugin writes
+
+A signed private action can set `record.mcp` to `true` for `create` or `update`. It must declare only `records.write`, no calls, and grants for label and value (also record_key on creation). The binding fixes the resource and key. Form-bound resources and records with subject policies are excluded. The owner enables each write separately. Package changes, uninstall, disabling the plugin and failed integrity checks clear write approvals and invalidate pending confirmations. After recovery the owner must enable each write again. History records the lifecycle event without separate implicit disable events.
+
+For example, call `plugin_shelf_add` with `{"contact":"00000000-0000-4000-8000-000000000001","label":"A","value":"First"}`. Each string must be 1–256 UTF-8 bytes. An update replaces both strings and requires `expectedVersion`. Internal writes run immediately. Higher risks return a review link. Confirm once in Weft within 15 minutes and check `confirmation_result`. A read-only connection gets 403, a missing contact permission denies the change, and a disabled name is unavailable. Undo in contact History while the record version matches. Restore requires a free key.
 
 Use the same public trust configuration for the MCP process and the installer through `WEFT_PRIVATE_PLUGIN_KEYS`. Remeasure the Linux barrier after upgrading. Missing trust, a changed signature binding or an unavailable launcher hides the affected reads.

@@ -67,10 +67,12 @@ import {
   changeAutomation,
   changePlugin,
   closeImportSession,
+  createContact,
   createOwnerWithImportedPasswordHash,
   createPerson,
   createPool,
   createPrivatePluginPackage,
+  createSite,
   deliverPendingEffects,
   encodePrivateTrustConfig,
   INDEXER_ROLE,
@@ -103,6 +105,7 @@ import {
 import { createOAuthBackchannel } from "@weft/core/assistants";
 import { targetBarrierStatus } from "@weft/core/plugin-barrier";
 import {
+  fixtureCredential,
   hashBcryptForTest,
   mailText,
   sampleSalesRevision,
@@ -111,6 +114,7 @@ import {
 } from "@weft/core/testing";
 import saluti from "@weft/plugin-saluti/manifest.json" with { type: "json" };
 import { PRESETS, themeVariables } from "@weft/theme";
+import pg from "pg";
 import { accessibilityFindings, expectAccessible, expectVisibleFocus } from "./a11y";
 import { type ReleaseRoot, releaseRoot } from "./release-root";
 import { expectAt, expectNoPageErrors, pageErrors } from "./safe-expect";
@@ -470,9 +474,12 @@ async function mailsFromWorker(to: string): Promise<number> {
 }
 
 /** As mailsFromWorker: the text of each mail `to` received. */
-async function mailTextsFromWorker(to: string): Promise<string[]> {
-  const url = process.env.WEFT_DATABASE_URL;
-  const company = process.env.WEFT_COMPANY_ID;
+async function mailTextsFromWorker(
+  to: string,
+  url = process.env.WEFT_DATABASE_URL,
+  company = process.env.WEFT_COMPANY_ID,
+  origin = ORIGIN,
+): Promise<string[]> {
   const secret = process.env.WEFT_AUTH_SECRET;
   if (!url || !company || !secret) {
     throw new Error("WEFT_DATABASE_URL, WEFT_COMPANY_ID and WEFT_AUTH_SECRET must be set");
@@ -497,7 +504,7 @@ async function mailTextsFromWorker(to: string): Promise<string[]> {
       {},
       // A notification email asks the database, on the delivery's own
       // connection, just before it leaves, whether and to whom it may go (S24).
-      ORIGIN,
+      origin,
     );
     while ((await runOnce(jobs, company, { handlers: worker.handlers })).claimed !== null) {
       // One job per pass, until none is left.
@@ -7165,36 +7172,38 @@ test("shows publisher and permissions for a signed private package and refuses a
     version: "1.0.0",
     publisher: "bottega",
     actions: saluti.actions.map((a) =>
-      a.id !== "saluti.greeting.preview"
-        ? a
-        : {
-            ...a,
-            mcp: {
-              description: "List visible labels.",
-              inputSchema: { type: "object", properties: {}, additionalProperties: false },
-              read: [{ resource: "saluti.greeting", fields: ["label"] }],
-              outputSchema: {
-                type: "object",
-                additionalProperties: false,
-                required: ["references"],
-                properties: {
-                  references: {
-                    type: "array",
-                    maxItems: 16,
-                    items: {
-                      type: "object",
-                      additionalProperties: false,
-                      required: ["id", "label"],
-                      properties: {
-                        id: { type: "string", maxLength: 36 },
-                        label: { type: "string", maxLength: 256 },
+      a.record?.op === "create"
+        ? { ...a, risk: "pricing", record: { ...a.record, mcp: true } }
+        : a.id !== "saluti.greeting.preview"
+          ? a
+          : {
+              ...a,
+              mcp: {
+                description: "List visible labels.",
+                inputSchema: { type: "object", properties: {}, additionalProperties: false },
+                read: [{ resource: "saluti.greeting", fields: ["label"] }],
+                outputSchema: {
+                  type: "object",
+                  additionalProperties: false,
+                  required: ["references"],
+                  properties: {
+                    references: {
+                      type: "array",
+                      maxItems: 16,
+                      items: {
+                        type: "object",
+                        additionalProperties: false,
+                        required: ["id", "label"],
+                        properties: {
+                          id: { type: "string", maxLength: 36 },
+                          label: { type: "string", maxLength: 256 },
+                        },
                       },
                     },
                   },
                 },
               },
             },
-          },
     ),
   });
   const codeSource = "export function handle() { return { ok: true }; }\n";
@@ -7296,6 +7305,11 @@ test("shows publisher and permissions for a signed private package and refuses a
       .click();
     await expect(enable).toBeVisible();
 
+    const allowWrite = row.getByRole("button", {
+      name: "Allow MCP writes with plugin_saluti_greeting_create",
+    });
+    await expect(allowWrite).toBeDisabled();
+
     const updateId = "com.example.bottega.notes";
     for (const version of ["1.0.0", "1.1.0"]) {
       const pkg = createPrivatePluginPackage({
@@ -7361,6 +7375,123 @@ test("shows publisher and permissions for a signed private package and refuses a
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
         true,
       );
+    }
+    // Seed a synthetic connection and device only in CI's isolated package
+    // fixture. No launcher is present here. Decline the request in the UI.
+    const adminUrl = new URL(database);
+    if (
+      !["localhost", "127.0.0.1"].includes(adminUrl.hostname) ||
+      adminUrl.password ||
+      adminUrl.pathname !== "/weft_private"
+    )
+      throw new Error("Missing isolated browser database");
+    adminUrl.username = "postgres";
+    const admin = new pg.Client({ connectionString: adminUrl.href });
+    const business = createPool(acceptanceDatabase("WEFT_BUSINESS_DATABASE_URL", "_private"), {
+      role: BUSINESS_ROLE,
+    });
+    await admin.connect();
+    try {
+      const session = decodeURIComponent((await sessionToken(page)) ?? "").split(".")[0] ?? "";
+      const user = (
+        await admin.query("select id from weft_auth.users where email=$1", [
+          "owner-private@example.test",
+        ])
+      ).rows[0].id;
+      const actor: PersonActor = { kind: "user", id: user, credential: { kind: "web", session } };
+      const siteId = await createSite(business, company, actor, "Demo");
+      const target = await createContact(business, company, actor, {
+        name: "Demo",
+        siteId,
+        source: "walk_in",
+        kind: "person",
+      });
+      await admin.query("update weft.companies set assistants_enabled=true where id=$1", [company]);
+      await admin.query(
+        "update weft.roles set assistants_allowed=true where company_id=$1 and ready_key='owner'",
+        [company],
+      );
+      await admin.query(
+        "update weft.plugins set state='enabled' where company_id=$1 and plugin_id=$2",
+        [company, pluginId],
+      );
+      await page.reload();
+      await allowWrite.press("Enter");
+      await expect(
+        row.getByRole("button", { name: "Turn off MCP writes for plugin_saluti_greeting_create" }),
+      ).toBeVisible();
+      await expect(enable).toBeVisible();
+
+      const { token } = await fixtureCredential(admin, company, user);
+      await admin.query(
+        `insert into weft.push_devices(company_id,person,session_id,label,locale,endpoint,p256dh,auth)
+      select $1,$2,id,'Phone','en','https://fcm.googleapis.com/example','B'||repeat('a',86),repeat('a',22) from weft_auth.sessions where token=$3`,
+        [company, user, session],
+      );
+      await admin.query("begin");
+      await admin.query("select set_config('weft.company_id',$1,true)", [company]);
+      await admin.query("set local role weft_assistant");
+      await admin.query("select weft.bind_assistant($1)", [token]);
+      const confirmation = (
+        await admin.query(
+          `select weft.assistant_request('plugin.review','core.plugin.record.reviewed',$1,
+        jsonb_build_object('installation',installation,'digest',package_digest,'revision',revision,'action',action,'label','Demo','value','New label'),null)->>'confirmation' as id
+        from weft.assistant_private_writes()`,
+          [target],
+        )
+      ).rows[0].id;
+      await admin.query("commit");
+      const pushId = (
+        await admin.query("select confirmation from weft.push_queue where confirmation=$1", [
+          confirmation,
+        ])
+      ).rows[0].confirmation;
+      const mail = await mailTextsFromWorker(
+        "owner-private@example.test",
+        database,
+        company,
+        origin,
+      );
+      const reviewUrl = origin + "/confirm/" + confirmation;
+      expect(mail.some((text) => text.includes(reviewUrl) && !text.includes("New label"))).toBe(
+        true,
+      );
+      await page.setExtraHTTPHeaders({ [CLIENT_IP_HEADER]: "192.0.2.31" });
+      await page.goto("/notifications");
+      await page
+        .locator(`a[href="/confirm/${confirmation}"]:visible`)
+        .first()
+        .click({ timeout: 5000 });
+      await expectAt(page, /\/confirm\//);
+      await expect(page.getByText("Confirm this plugin record change")).toBeVisible();
+      await expect(page.locator("pre")).toContainText("New label");
+      await page.setViewportSize({ width: 1440, height: 1000 });
+      await page.goto(reviewUrl);
+      await page.getByRole("button", { name: "Decline" }).click();
+      await expect(page.getByText("Request declined.")).toBeVisible();
+      // Exercise the shipped notification click handler without a push service.
+      const handler = await readFile(join(process.cwd(), "public/push.js"), "utf8");
+      const { runInNewContext } = await import("node:vm");
+      let link = "";
+      runInNewContext(handler, {
+        self: {
+          clients: {
+            openWindow: (url: string) => {
+              link = url;
+            },
+          },
+          addEventListener: (name: string, run: (event: unknown) => void) => {
+            if (name === "notificationclick")
+              run({ notification: { data: pushId, close() {} }, waitUntil() {} });
+          },
+        },
+      });
+      expect(link).toBe("/confirm/" + confirmation);
+      await page.goto(link);
+      await expect(page.getByRole("button", { name: "Confirm once" })).toHaveCount(0);
+    } finally {
+      await admin.end();
+      await business.end();
     }
     expectNoPageErrors(errors);
   } finally {

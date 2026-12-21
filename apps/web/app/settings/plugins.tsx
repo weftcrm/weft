@@ -8,7 +8,7 @@ import {
   PLUGIN_ANSWERS,
   type PluginInstallation,
   pluginNeedsReleaseRestore,
-  pluginReadSettings,
+  pluginToolSettings,
   salesOptions,
   VENDITE_ID,
 } from "@weft/core";
@@ -42,7 +42,7 @@ export async function readPluginsFor(person: PersonActor) {
       barrier,
       sales,
       reads: plugins.some((p) => p.privatePackage)
-        ? await pluginReadSettings(pool, companyId, person)
+        ? await pluginToolSettings(pool, companyId, person)
         : [],
     };
   } catch (error) {
@@ -81,7 +81,7 @@ export function PluginsSection({
 }: {
   t: Translate;
   locale: Locale;
-  reads?: Awaited<ReturnType<typeof pluginReadSettings>>;
+  reads?: Awaited<ReturnType<typeof pluginToolSettings>>;
   sales?: Awaited<ReturnType<typeof salesOptions>>;
   plugins: readonly PluginInstallation[];
   failures: readonly string[];
@@ -118,7 +118,7 @@ export function PluginsSection({
   const active = new Set(plugins.filter((p) => p.state === "enabled").map((p) => p.plugin_id));
   const names = new Map<string, number>();
   for (const read of reads) {
-    if (!read.enabled || !active.has(read.plugin_id)) continue;
+    if (read.active === false || !read.enabled || !active.has(read.plugin_id)) continue;
     const name = read.action.replaceAll(".", "_");
     names.set(name, (names.get(name) ?? 0) + 1);
   }
@@ -218,7 +218,8 @@ export function PluginsSection({
                   .filter((r) => r.plugin_id === plugin.plugin_id)
                   .map((r) => (
                     <form key={r.action} className="form" action={submitPluginAction}>
-                      {r.enabled &&
+                      {r.active !== false &&
+                      r.enabled &&
                       active.has(r.plugin_id) &&
                       (names.get(r.action.replaceAll(".", "_")) ?? 0) > 1 ? (
                         <FormError text={t("settings.plugins.read.ambiguous")} />
@@ -227,20 +228,45 @@ export function PluginsSection({
                       <input type="hidden" name="digest" value={r.digest} />
                       <input type="hidden" name="action" value={r.action} />
                       <p>
-                        {t("settings.plugins.read.scope", {
-                          resource: r.resource,
-                          fields: r.fields.join(", "),
-                        })}
+                        {r.op && r.op !== "read"
+                          ? t("settings.plugins.write.scope", {
+                              op: r.op,
+                              resource: r.resource,
+                              key: r.fields.join(", "),
+                              risk: r.risk ?? "",
+                            })
+                          : t("settings.plugins.read.scope", {
+                              resource: r.resource,
+                              fields: r.fields.join(", "),
+                            })}
                       </p>
                       <button
                         className="button"
                         type="submit"
                         name="operation"
-                        value={r.enabled ? "read-off" : "read-on"}
+                        disabled={r.op !== "read" && r.active === false && !r.enabled}
+                        value={
+                          r.op && r.op !== "read"
+                            ? r.enabled
+                              ? "write-off"
+                              : "write-on"
+                            : r.enabled
+                              ? "read-off"
+                              : "read-on"
+                        }
                       >
-                        {t(r.enabled ? "settings.plugins.read.off" : "settings.plugins.read.on", {
-                          name: "plugin_" + r.action.replaceAll(".", "_"),
-                        })}
+                        {t(
+                          r.enabled
+                            ? r.op && r.op !== "read"
+                              ? "settings.plugins.write.off"
+                              : "settings.plugins.read.off"
+                            : r.op && r.op !== "read"
+                              ? "settings.plugins.write.on"
+                              : "settings.plugins.read.on",
+                          {
+                            name: "plugin_" + r.action.replaceAll(".", "_"),
+                          },
+                        )}
                       </button>
                     </form>
                   ))}
