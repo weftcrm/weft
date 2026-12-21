@@ -29,6 +29,8 @@ Each imported contact is written together with its persistent receipt in `weft.i
 
 ## Historical notes and contact-scoped plugin records
 
+Before enabling native numbering, include excluded rows when computing the highest historical number for each plugin and series. Use the [owner-only reservation helper](/docs/developers/plugins#number-series) in an open `subject_records` session. A reservation leaves the numbers available for corrected historical rows. It cannot reclaim numbers already assigned.
+
 Use the `subject_records` adapter with `importSubjectRecord` in `packages/core/src/import/subjects.ts`. For records with subjects, supply a subject policy that includes the linked contact. For `scope: "company"` plugin rows, omit `contactId`, `policy` and `numbers`. Keep the author, creation time, source table and source key. Replaying identical input returns `skipped`. Changed input for that key returns `conflict`. For a new plugin row, the plugin must be enabled and its manifest must declare create access to `label`, `value` and `record_key` for the resource.
 
 The row, subject links and receipt commit together. Retrying the same source entry with identical input returns `skipped`. Changed input returns `conflict` and leaves the existing row intact. Import authority alone gives no access to [restricted text](/docs/crm/contacts#restricted-text). Assistants cannot call this adapter.
@@ -64,7 +66,7 @@ Additional imported owners must enroll their second factor on first sign-in. As 
 
 ## Private originals
 
-Stop the app before upgrading from `0077_private_assets` through `0094_sequence_temporal_triggers`. Restart with the updated business grants and refresh the runner report.
+Stop the app before upgrading from `0077_private_assets` through `0095_number_reservation`. Restart with the updated business grants and refresh the runner report.
 
 Open a version 1 `private_assets` session and call `importAsset` in `packages/core/src/import/assets.ts`. Supply the source table and key, original author and timestamp, subject IDs, purpose (`operational` or `consent`), display name, bytes and SHA-256 digest. The adapter verifies the digest. The company limit defaults to 64 MiB. An owner with import rights and two-factor authentication can call `setAssetImportLimit(pool, company, owner, bytes)`. Over-limit rows fail with `file_too_big` without truncation. Lowering the limit leaves existing downloads available and identical replays return `skipped`. Each limit change records the old and new byte counts in the company audit. Ordinary contact uploads retain their 8 MiB cap.
 
