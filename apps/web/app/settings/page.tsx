@@ -422,7 +422,7 @@ export default async function SettingsPage({
             </>
           )}
           {statuses === undefined ? null : (
-            <StatusesSection t={t} statuses={statuses} answer={query.statuses} />
+            <StatusesSection t={t} {...statuses} answer={query.statuses} />
           )}
           {history === null || historyId === null ? null : (
             <HistorySection

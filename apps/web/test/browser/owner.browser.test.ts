@@ -1334,6 +1334,7 @@ test.describe("contacts in a real browser", () => {
       status.getByText("Lo stato non è cambiato da quando il contatto è stato aggiunto."),
     ).toBeVisible();
 
+    await status.getByLabel("Scadenza manuale (UTC)").fill("2030-05-10T09:00");
     // The demo: Anna moves to "In contatto".
     await status.getByLabel("Nuovo stato").selectOption({ label: "In contatto" });
     await status.getByRole("button", { name: "Cambia lo stato" }).click();
@@ -1345,6 +1346,7 @@ test.describe("contacts in a real browser", () => {
       "Da Nuovo a In contatto, Giulia,",
     );
 
+    await expect(status.locator("time[datetime='2030-05-10T09:00:00.000Z']")).toHaveCount(1);
     // The list shows her status, and the filter by status finds her.
     await page.goto("/contacts");
     const row = page.locator(".list__item", {
@@ -1770,6 +1772,31 @@ test.describe("contacts in a real browser", () => {
     baseURL,
   }) => {
     test.setTimeout(120_000);
+    const settingsContext = await ownerContext(browser, baseURL);
+    try {
+      const settings = await settingsContext.newPage();
+      await settings.goto("/settings#statuses");
+      const draft = settings.getByTestId("outcome-new");
+      await settings
+        .getByText("Esiti delle attività e scadenze degli stati", { exact: true })
+        .click();
+      await draft.locator('[name="code"]').fill("answered");
+      await draft.locator('[name="it"]').fill("Risposto");
+      await draft.locator('[name="en"]').fill("Answered");
+      await draft.getByRole("button").click();
+      const entry = settings.getByTestId("outcome-answered");
+      await expect(entry).toBeAttached();
+      const details = entry.locator("..");
+      if (!(await entry.isVisible())) await details.locator("summary").click();
+      await entry.locator('[name="it"]').fill("Temporaneo");
+      await entry.getByRole("button", { name: "Salva impostazione" }).click();
+      await expect(entry.locator('[name="restore"]')).toBeAttached();
+      if (!(await entry.isVisible())) await details.locator("summary").click();
+      await entry.locator('[name="restore"]').click();
+      await expect(entry.locator('[name="it"]')).toHaveValue("Risposto");
+    } finally {
+      await settingsContext.close();
+    }
     await signInGiulia(page);
     await page.goto("/contacts");
     await page.getByRole("link", { name: "Anna", exact: true }).click();
@@ -1786,6 +1813,7 @@ test.describe("contacts in a real browser", () => {
     await page.keyboard.press("a");
     await expect(activity.getByLabel("Tipo di attività")).toBeFocused();
     await activity.getByLabel("Tipo di attività").selectOption("call");
+    await activity.getByLabel("Esito").selectOption("answered");
     await activity.getByLabel("Titolo").fill("Richiamare Anna");
     await activity.getByLabel("Data e ora").fill("2030-05-08T10:00");
     await expect(activity.getByRole("button", { name: "Programma attività" })).toBeEnabled();
@@ -1797,6 +1825,7 @@ test.describe("contacts in a real browser", () => {
       "2030-05-08T08:00:00Z",
     );
     await expect(contactActivities).toContainText("Europe/Rome");
+    await expect(contactActivities).toContainText("Risposto");
 
     await page.locator("summary").filter({ hasText: "Assegna compito" }).click();
     await page.getByLabel("Cerca per nome dell’assegnatario").fill("Luca");

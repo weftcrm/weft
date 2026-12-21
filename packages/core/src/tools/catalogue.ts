@@ -719,7 +719,7 @@ export const exclusions = [
   exclude(
     "Use the contact form for duplicate checks on unsaved details. Configure statuses, fields and indexes in Weft.",
     "contact_status.changed contact_status.created contact_status.moved contact_custom_type.fields_published contact_custom_type.index_requested",
-    "checkDuplicatesAction createStatusAction editStatusAction moveStatusAction publishContactFieldsAction requestContactIndexAction",
+    "agendaOptionAction checkDuplicatesAction createStatusAction editStatusAction moveStatusAction publishContactFieldsAction requestContactIndexAction",
   ),
   exclude(
     "Use Weft to delete tasks, clear custom values, remove relationships or undo changes that require confirmation.",

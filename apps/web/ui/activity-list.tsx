@@ -49,7 +49,15 @@ export function ActivityList({
           </span>
           <div className="timeline__body">
             <strong>{entry.title}</strong>
+            {entry.outcome ? (
+              <span> · {locale.startsWith("it") ? entry.outcome.it : entry.outcome.en}</span>
+            ) : null}
             <div className="timeline__meta">
+              {entry.imported ? (
+                <span>
+                  {t("agenda.imported")} · {entry.originalAuthorName ?? t("contacts.hidden")}
+                </span>
+              ) : null}
               {agenda ? (
                 <a data-row="" href={`/contacts/${entry.contactId}#activities`}>
                   {entry.contactName ?? t("contacts.hidden")}

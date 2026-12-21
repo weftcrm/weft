@@ -40,6 +40,7 @@ import {
   authoriseDiskCap,
   type Bundle,
   ContactStatusInputError,
+  configureAgenda,
   createContactStatus,
   createCustomRole,
   createPerson,
@@ -405,5 +406,33 @@ export async function moveStatusAction(form: FormData): Promise<void> {
     "moved",
     (pool, companyId, actor, { status, direction }) =>
       moveContactStatus(pool, companyId, actor, status, direction),
+  );
+}
+
+export async function agendaOptionAction(form: FormData): Promise<void> {
+  return statusChange(
+    form,
+    () => ({ ok: true, value: null }),
+    "configured",
+    async (pool, company, actor) => {
+      const field = (key: string) => String(form.get(key) ?? "").trim();
+      const revision = field("revision") || null;
+      const statusId = field("statusId") || null;
+      const code = field("code");
+      try {
+        await configureAgenda(
+          pool,
+          company,
+          actor,
+          form.has("restore")
+            ? { restore: true, code: code || null, statusId, revision }
+            : statusId
+              ? { statusId, days: field("days") ? Number(field("days")) : null, revision }
+              : { code, en: field("en"), it: field("it"), active: form.has("active"), revision },
+        );
+      } catch {
+        throw new ContactStatusInputError("status");
+      }
+    },
   );
 }

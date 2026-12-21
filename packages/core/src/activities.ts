@@ -16,7 +16,52 @@ export const ACTIVITY_TITLE_LIMIT = 200;
 export const ACTIVITY_KINDS = ["call", "meeting", "task"] as const;
 export type ActivityKind = (typeof ACTIVITY_KINDS)[number];
 
+export interface AgendaOption {
+  readonly revision: string;
+  readonly canRestore: boolean;
+  readonly code: string | null;
+  readonly statusId: string | null;
+  readonly en: string | null;
+  readonly it: string | null;
+  readonly days: number | null;
+  readonly active: boolean | null;
+}
+// During a rolling upgrade the contact card must also read pre-0075 schemas.
+async function hasAgendaOptions(client: pg.PoolClient): Promise<boolean> {
+  return (
+    await client.query(
+      "select pg_catalog.to_regprocedure('weft.agenda_options()') is not null as available",
+    )
+  ).rows[0].available;
+}
+export async function readAgendaOptions(
+  pool: pg.Pool,
+  company: string,
+  person: PersonActor,
+): Promise<AgendaOption[]> {
+  return asViewer(pool, company, person, async (client) =>
+    (await hasAgendaOptions(client))
+      ? (await client.query("select weft.agenda_options() as options")).rows[0].options
+      : [],
+  );
+}
+export async function configureAgenda(
+  pool: pg.Pool,
+  company: string,
+  person: PersonActor,
+  input: { revision: string | null } & (
+    | { code: string; en: string; it: string; active: boolean }
+    | { statusId: string; days: number | null }
+    | { restore: true; code: string | null; statusId: string | null }
+  ),
+) {
+  await asViewer(pool, company, person, async (client) => {
+    await client.query("select weft.agenda_configure($1)", [input]);
+  });
+}
+
 export interface ActivityInput {
+  readonly outcome?: string;
   readonly policy?: RecordPolicy;
   readonly kind: ActivityKind;
   readonly title: string;
@@ -25,6 +70,10 @@ export interface ActivityInput {
 }
 
 export interface Activity {
+  readonly imported?: boolean;
+  readonly originalAuthorName?: string | null;
+  readonly originalOccurredAt?: string;
+  readonly outcome?: { code: string; it: string; en: string };
   readonly id: string;
   readonly contactId: string;
   readonly contactName: string | null;
@@ -44,6 +93,7 @@ interface ActivityPage {
 }
 
 export interface ContactActivities extends ActivityPage {
+  readonly options?: AgendaOption[];
   readonly canAdd: boolean;
   readonly editableTasks: readonly string[];
   readonly timeZone: string | null;
@@ -87,6 +137,7 @@ export function adjacentAgendaDay(day: string, offset: -1 | 1): string | null {
 }
 
 export function activityInput(values: {
+  outcome?: unknown;
   kind: unknown;
   title: unknown;
   localTime: unknown;
@@ -100,7 +151,20 @@ export function activityInput(values: {
   if (kind === "task" ? assignee === null : values.assignee !== null) {
     throw new ActivityInputError("choice");
   }
-  return { kind, title: activityTitle(values.title), localTime: activityTime(localTime), assignee };
+  const outcome = values.outcome;
+  if (
+    outcome != null &&
+    outcome !== "" &&
+    (typeof outcome !== "string" || !/^[a-z][a-z0-9_.-]{0,63}$/.test(outcome))
+  )
+    throw new ActivityInputError("choice");
+  return {
+    ...(outcome ? { outcome } : {}),
+    kind,
+    title: activityTitle(values.title),
+    localTime: activityTime(localTime),
+    assignee,
+  };
 }
 
 function activityTitle(value: unknown): string {
@@ -258,10 +322,15 @@ export async function readContactActivities(
   if (contact === null) return null;
   return asViewer(pool, companyId, viewer, async (client) => {
     const result = await client.query<{ view: ContactActivities | null }>(
-      "select weft.contact_activities_for($1, $2, $3) as view",
+      (await hasAgendaOptions(client))
+        ? "select weft.contact_activities_for($1, $2, $3) || jsonb_build_object('options',weft.agenda_options()) as view"
+        : "select weft.contact_activities_for($1, $2, $3) as view",
       [contact, contactRelationCursor(after), contactRelationSearch(peoplePrefix)],
     );
-    return result.rows[0]?.view ?? null;
+    const view = result.rows[0]?.view;
+    if (!view) return null;
+    const { options, ...page } = view;
+    return options?.length ? view : page;
   });
 }
 

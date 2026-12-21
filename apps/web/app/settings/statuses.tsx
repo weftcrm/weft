@@ -7,12 +7,14 @@
 // what Weft does by type (a contact becoming a customer, D7) keeps working.
 // The forms are in actions.ts; the database checks every change again.
 import {
+  type AgendaOption,
   CONTACT_STATUS_COLOURS,
   CONTACT_STATUS_LIMITS,
   CONTACT_STATUS_TYPES,
   type ContactStatus,
   managesContactStatuses,
   type PersonActor,
+  readAgendaOptions,
   readContactStatuses,
   statusHue,
 } from "@weft/core";
@@ -28,18 +30,26 @@ import {
 import { businessPool } from "../../lib/database";
 import { errorKey } from "../../lib/forms";
 import { FormError, Input, Select } from "../../ui/input";
-import { createStatusAction, editStatusAction, moveStatusAction } from "./actions";
+import {
+  agendaOptionAction,
+  createStatusAction,
+  editStatusAction,
+  moveStatusAction,
+} from "./actions";
 
 /** The statuses as `person` may manage them, or undefined when their roles do not. */
 export async function readStatusesFor(
   person: PersonActor,
-): Promise<readonly ContactStatus[] | undefined> {
+): Promise<{ statuses: readonly ContactStatus[]; options: AgendaOption[] } | undefined> {
   const pool = businessPool();
   const companyId = instanceCompanyId();
   if (pool === undefined || companyId === undefined) return undefined;
   try {
     if (!(await managesContactStatuses(pool, companyId, person))) return undefined;
-    return await readContactStatuses(pool, companyId, person);
+    return {
+      statuses: await readContactStatuses(pool, companyId, person),
+      options: await readAgendaOptions(pool, companyId, person),
+    };
   } catch (error) {
     if ((error as { code?: unknown } | null)?.code === "42501") return undefined;
     throw error;
@@ -133,10 +143,12 @@ function StatusItem({
 export function StatusesSection({
   t,
   statuses,
+  options = [],
   answer,
 }: {
   t: Translate;
   statuses: readonly ContactStatus[];
+  options?: AgendaOption[];
   answer: unknown;
 }) {
   const done = errorKey(STATUS_DONE, answer);
@@ -167,6 +179,68 @@ export function StatusesSection({
             : t(`settings.statuses.error.${error}`, CONTACT_STATUS_LIMITS)
         }
       />
+      <details open={done === "configured" || undefined}>
+        <summary>{t("agenda.options")}</summary>
+        {statuses.map((status) => {
+          const option = options.find((o) => o.statusId === status.id);
+          return (
+            <form
+              className="form form--inline"
+              action={agendaOptionAction}
+              key={option?.revision ?? status.id}
+            >
+              <input type="hidden" name="statusId" value={status.id} />
+              <Input
+                name="days"
+                label={`${statusName(t, status)} · ${t("agenda.defaultDays")}`}
+                autoComplete="off"
+                type="number"
+                min={0}
+                max={36500}
+                required={false}
+                defaultValue={String(option?.days ?? "")}
+              />
+              <OptionButtons t={t} option={option} />
+            </form>
+          );
+        })}
+        {[...options.filter((o) => o.code), undefined].map((option) => (
+          <form
+            className="form form--inline"
+            key={option?.revision ?? "new"}
+            action={agendaOptionAction}
+            data-testid={`outcome-${option?.code ?? "new"}`}
+          >
+            {option?.code ? (
+              <>
+                <strong>{option.code}</strong>
+                <input type="hidden" name="code" value={option.code} />
+              </>
+            ) : (
+              <Input name="code" label={t("agenda.code")} maxLength={64} autoComplete="off" />
+            )}
+            <Input
+              name="en"
+              label={t("agenda.en")}
+              autoComplete="off"
+              maxLength={100}
+              defaultValue={option?.en ?? ""}
+            />
+            <Input
+              name="it"
+              label={t("agenda.it")}
+              autoComplete="off"
+              maxLength={100}
+              defaultValue={option?.it ?? ""}
+            />
+            <label>
+              <input type="checkbox" name="active" defaultChecked={option?.active ?? true} />
+              {t("agenda.active")}
+            </label>
+            <OptionButtons t={t} option={option} />
+          </form>
+        ))}
+      </details>
       <ul className="statuses">
         {statuses.map((status) => {
           const row = siblings(status);
@@ -220,5 +294,21 @@ export function StatusesSection({
         </button>
       </form>
     </section>
+  );
+}
+
+function OptionButtons({ t, option }: { t: Translate; option: AgendaOption | undefined }) {
+  return (
+    <>
+      <input type="hidden" name="revision" value={option?.revision ?? ""} />
+      <button className="button" type="submit">
+        {t("agenda.save")}
+      </button>
+      {option?.canRestore ? (
+        <button type="submit" className="button" formNoValidate name="restore">
+          {t("agenda.restore")}
+        </button>
+      ) : null}
+    </>
   );
 }

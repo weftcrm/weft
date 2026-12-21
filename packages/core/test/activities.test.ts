@@ -10,6 +10,11 @@ const call = {
 };
 
 it("validates activity kind, assignee, civil dates and the browser title limit", () => {
+  expect(activityInput({ ...call, outcome: "reached" }).outcome).toBe("reached");
+  expect(activityInput({ ...call, outcome: "" })).toEqual(call);
+  expect(() => activityInput({ ...call, outcome: "free text" })).toThrow(
+    new ActivityInputError("choice"),
+  );
   expect(activityInput({ ...call, title: "  Ri\tchiamare\u009f " })).toEqual(call);
   expect(activityInput({ ...call, title: "😀".repeat(100) }).title.length).toBe(200);
   expect(() => activityInput({ ...call, title: "😀".repeat(101) })).toThrow(

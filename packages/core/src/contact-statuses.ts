@@ -124,6 +124,8 @@ export interface ContactStatus {
 
 /** One change of the status of a contact. */
 export interface ContactStatusChange {
+  readonly deadline?: Date;
+  readonly imported?: boolean;
   readonly id: string;
   readonly fromStatusId: string;
   readonly toStatusId: string;
@@ -154,6 +156,7 @@ export interface NewContactStatus {
 
 /** The input of core.contact.status_changed@1. */
 export interface StatusChangeInput {
+  readonly deadline?: string | null;
   readonly statusId: string;
 }
 
@@ -366,6 +369,11 @@ export async function readContactStatus(
   if (typeof contactId !== "string" || !UUID.test(contactId)) return null;
   const id = contactId.toLowerCase();
   return asViewer(pool, companyId, viewer, async (client) => {
+    const deadlines = (
+      await client.query(
+        "select pg_catalog.to_regprocedure('weft.status_deadlines(uuid)') is not null as available",
+      )
+    ).rows[0].available;
     // One statement, so the status and its history are of one same moment:
     // both reads are stable, and see the snapshot of the statement.
     const found = await client.query<{
@@ -376,16 +384,19 @@ export async function readContactStatus(
       to_status: string;
       changed_by: string;
       changed_by_name: string | null;
+      deadline: Date | null;
+      imported: boolean;
       changed_at: Date;
       merged: boolean;
     }>(
       `select s.status_id, s.can_set, h.id as change_id, h.from_status, h.to_status,
-              h.changed_by, h.changed_by_name, h.changed_at, coalesce(o.merged, false) as merged
+              h.changed_by, h.changed_by_name, h.changed_at, ${deadlines ? "d.deadline,d.imported," : ""} coalesce(o.merged, false) as merged
          from weft.contact_status_for($1) s
          left join lateral weft.contact_status_changes_for($1) with ordinality
            as h (id, from_status, to_status, changed_by, changed_by_name, changed_at, n) on true
+         ${deadlines ? "left join weft.status_deadlines($1) d on d.id=h.id" : ""}
          left join weft.contact_status_origins_for($1) o on o.id = h.id
-        order by h.n`,
+        order by h.changed_at desc,h.n`,
       [id],
     );
     const first = found.rows[0];
@@ -402,6 +413,8 @@ export async function readContactStatus(
           changedById: change.changed_by,
           changedByName: change.changed_by_name,
           changedAt: change.changed_at,
+          ...(change.deadline ? { deadline: change.deadline } : {}),
+          ...(change.imported ? { imported: true } : {}),
           merged: change.merged,
         })),
     };
@@ -423,12 +436,18 @@ export async function setContactStatus(
   actor: PersonActor,
   contactId: string,
   statusId: string,
+  deadline?: string,
 ): Promise<boolean> {
   const contact = requireUuid(contactId, "contact");
   const status = requireUuid(statusId, "status");
   const statuses = await beforeCall(pool, companyId, actor, CONTACT_STATUS_CHANGED_REF, statusRows);
   if (!statuses.some((known) => known.id === status)) throw new ContactStatusInputError("status");
-  const input: StatusChangeInput = { statusId: status };
+  if (deadline && !Number.isFinite(Date.parse(deadline)))
+    throw new ContactStatusInputError("status");
+  const input: StatusChangeInput = {
+    statusId: status,
+    ...(deadline ? { deadline: new Date(deadline).toISOString() } : {}),
+  };
   const output = await performAction<StatusChangeOutput>(pool, {
     companyId,
     actor,

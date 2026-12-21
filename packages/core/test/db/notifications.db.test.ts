@@ -381,7 +381,12 @@ describe("rollout", () => {
 
     await migrate(migrator, migrations);
     await migrator.end();
-    expect(await triggers()).toEqual(["activities_forget_notifications", "activities_notify"]);
+    // Historical inserts stay silent. Later interactive reassignments still notify.
+    expect(await triggers()).toEqual([
+      "activities_forget_notifications",
+      "activities_notify",
+      "activities_reassign_notify",
+    ]);
     expect(await notificationsAvailable(business, company)).toBe(true);
     for (const role of [RUNTIME_ROLE, BUSINESS_ROLE, JOBS_ROLE] as const) {
       const client = await database.connect(role);
