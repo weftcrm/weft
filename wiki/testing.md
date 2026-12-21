@@ -453,6 +453,13 @@ The S60 scenario in [`owner.browser.test.ts`](../apps/web/test/browser/owner.bro
 - [Database tests](../packages/core/test/db/plugins.db.test.ts) cover consent, tenant isolation, disabled installation without a ready barrier, enablement, quarantine after tampering or publisher key removal, downgrade refusal and signed restoration. They check that a caller-set session variable cannot bypass the generic installer and that forged manifest bindings fail on load and enable.
 - [Browser tests](../apps/web/test/browser/owner.browser.test.ts) use `weft_private`. An altered file installs nothing. A valid package shows publisher, key fingerprint, review mode and permissions before consent and installation.
 
+## S80 — Signed private record writes over MCP
+
+- [Database tests](../packages/core/test/db/plugin-writes.db.test.ts) check that writes start off, require editing access and respect record versions. They exercise History undo and restore, expired requests, lost grants and two concurrent confirmations with only one success. After disablement or integrity loss, restoring the plugin and approving the action again leaves the old request invalid.
+- [Protocol tests](../packages/mcp/test/protocol.test.ts) check that read-only connections cannot list the write and get HTTP 403 when calling it. The server keeps the binding private, chooses immediate execution or review, and rejects a client review override or an update without a version.
+- [Owner browser tests](../apps/web/test/browser/owner.browser.test.ts) check the disabled write control on a signed package, then enable a write using a fixture. The review email omits the proposed label. The page shows it and lets the owner decline. Reopening the link offers no confirmation button.
+- The [runner fingerprint](../packages/core/src/plugin-runner/gate.ts) includes [0084_plugin_reviews.sql](../packages/core/migrations/0084_plugin_reviews.sql). The [plugin database](../packages/core/test/db/plugins.db.test.ts), [barrier](../packages/core/test/plugin-barrier.test.ts), [private runner](../packages/core/test/plugin-private-runner.test.ts) and [browser release root](../apps/web/test/browser/release-root.ts) fixtures include the migration.
+
 ## Not covered here
 
 ChatGPT, Grok and Claude are not part of this file's automated commands. Claude is not verified. Device results belong in [push-acceptance.md](./push-acceptance.md) and stay blank until a phone is tested.
