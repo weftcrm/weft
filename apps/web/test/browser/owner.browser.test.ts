@@ -8020,11 +8020,13 @@ test("renders declarative 3D model viewer with rotation, accessible static view,
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/contacts/new");
     await page.getByLabel("Tipo").selectOption({ label: "Persona" });
-    await page.getByLabel("Nome").fill("Elena Modello");
-    await page.getByLabel("Provenienza").selectOption({ label: "Passaparola" });
-    await page.getByRole("button", { name: "Aggiungi contatto" }).click();
-    await expectAt(page, /\/contacts\/[0-9a-f-]+$/);
-    const contactId = page.url().split("/").pop() ?? "";
+    await page.getByLabel("Nome", { exact: true }).fill("Elena Modello");
+    await page.getByLabel("Sede").selectOption({ label: "Milano" });
+    await page.getByLabel("Provenienza").selectOption({ label: "Sito web" });
+    await page.getByRole("button", { name: "Aggiungi il contatto" }).click();
+    await expectAt(page, new RegExp(`${CONTACT_PAGE.source}\\?done=created$`));
+    const contactPath = new URL(page.url()).pathname;
+    const contactId = contactPath.split("/").pop() ?? "";
 
     const cookies = await context.cookies();
     const sessionCookie = cookies.find((c) => c.name === "weft.session_token")?.value ?? "";
@@ -8068,8 +8070,8 @@ test("renders declarative 3D model viewer with rotation, accessible static view,
     const assetId = imported.targetId;
 
     // 3. Reload contact page, open the plugin tab, rotate 3D model and toggle static accessible view.
-    await page.reload();
-    const tab = page.getByRole("tab", { name: /Modello 3D/ });
+    await page.goto(contactPath);
+    const tab = page.getByRole("tab", { name: "Modello 3D", exact: true });
     await expect(tab).toBeVisible();
     await tab.click();
 
@@ -8108,8 +8110,8 @@ test("renders declarative 3D model viewer with rotation, accessible static view,
     expect(await revokeAsset(businessPool, company, actor, assetId)).toBe(true);
     await page.goto("/contacts");
     await page.goBack();
-    await expect(page.getByRole("tab", { name: /Modello 3D/ })).toBeVisible();
-    await page.getByRole("tab", { name: /Modello 3D/ }).click();
+    await expect(page.getByRole("tab", { name: "Modello 3D", exact: true })).toBeVisible();
+    await page.getByRole("tab", { name: "Modello 3D", exact: true }).click();
     await expect(page.locator("[data-model-viewer]")).toContainText(
       "Nessun modello 3D disponibile.",
     );
@@ -8120,11 +8122,11 @@ test("renders declarative 3D model viewer with rotation, accessible static view,
       .getByRole("region", { name: "Plugin", exact: true })
       .locator("li")
       .filter({ hasText: pluginId });
-    await pluginRow.getByRole("button", { name: "Disattiva" }).click();
+    await pluginRow.getByRole("button", { name: "Disattiva", exact: true }).click();
     await expectAt(manager, /pluginAnswer=disabled/);
 
-    await page.reload();
-    await expect(page.getByRole("tab", { name: /Modello 3D/ })).toHaveCount(0);
+    await page.goto(contactPath);
+    await expect(page.getByRole("tab", { name: "Modello 3D", exact: true })).toHaveCount(0);
     const direct = await page.evaluate(
       async ({ id, plugin }) => {
         const res = await fetch("/files/model", {
@@ -8149,8 +8151,8 @@ test("renders declarative 3D model viewer with rotation, accessible static view,
         .locator("li")
         .filter({ hasText: pluginId });
       if ((await pluginRow.count()) > 0) {
-        await pluginRow.getByRole("button", { name: "Rimuovi" }).click();
-        await expectAt(manager, /pluginAnswer=removed/);
+        await pluginRow.getByRole("button", { name: /Rimuovi|Remove/ }).click();
+        await expectAt(manager, /pluginAnswer=uninstalled/);
       }
     } catch (error) {
       cleanupError = error;

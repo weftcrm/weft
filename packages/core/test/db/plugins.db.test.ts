@@ -5442,6 +5442,10 @@ it("enforces company scope without contacts across writes, imports and pages", a
 });
 
 it("serves private 3D model assets with site checks and keeps revoked assets closed (S109)", async () => {
+  await admin.query(
+    "update weft.import_sessions set state='completed', closed_at=now() where company_id=$1 and state='open'",
+    [company],
+  );
   const first = await createSite(business, company, owner, "Milano");
   const second = await createSite(business, company, owner, "Torino");
   await setPersonSites(business, company, owner, sales.id, [first]);
