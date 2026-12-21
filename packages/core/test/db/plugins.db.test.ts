@@ -4625,6 +4625,26 @@ it("imports independent order revisions once and rechecks both sites for every c
   expect((await queue()).cases).toHaveLength(25);
   expect((await queue()).hasNext).toBe(true);
   expect((await readAfterSales(business, company, sales, { page: 2 })).cases).toHaveLength(2);
+  const ownerCase = await changeAfterSales(business, company, owner, {
+    op: "create",
+    contact: await createContact(business, company, owner, {
+      kind: "person",
+      name: "Owner case",
+      siteId,
+    }),
+    kind: "ticket",
+    detail: "Check access",
+  });
+  const ownQueue = await readAfterSales(business, company, owner, { focus: ownerCase });
+  expect(ownQueue.cases[0]?.people.map((person) => person.id)).not.toContain(sales.id);
+  await expect(
+    changeAfterSales(business, company, owner, {
+      id: ownerCase,
+      op: "assign",
+      version: 1,
+      assignee: sales.id,
+    }),
+  ).rejects.toThrow();
   await perform("disable", AFTER_SALES);
   await expect(
     change({ op: "assign", id: pending, version: 1, assignee: sales.id }),

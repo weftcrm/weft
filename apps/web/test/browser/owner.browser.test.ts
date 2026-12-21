@@ -5203,9 +5203,6 @@ test("assigns, schedules and resolves an after-sales ticket", async ({ browser, 
     await create.locator('[name="detail"]').fill("Verifica esempio");
     await create.getByRole("button", { name: "Apri pratica" }).press("Enter");
     await expect(page.getByLabel("Incaricato")).toBeVisible();
-    await expect(
-      page.getByLabel("Incaricato").getByRole("option", { name: "Giulia", exact: true }),
-    ).toHaveCount(0);
     await page.getByLabel("Incaricato").selectOption({ label: "Marco" });
     await page.getByRole("button", { name: "Assegna", exact: true }).click();
     await page.getByLabel("Appuntamento").fill("2028-04-04T10:30");
