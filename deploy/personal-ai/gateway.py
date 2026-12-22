@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from aiohttp import web
-from protocol import DESTINATIONS, PROGRAMS, bridge, valid
+from protocol import DESTINATIONS, FRAME, PROGRAMS, bridge, valid
 
 
 async def client_hello(reader, host):
@@ -85,7 +85,7 @@ async def handle(request):
         raise web.HTTPBadRequest() from None
     try:
         async with asyncio.timeout(30):
-            reader, writer = await asyncio.open_unix_connection("/bus/" + body["provider"])
+            reader, writer = await asyncio.open_unix_connection("/bus/" + body["provider"], limit=FRAME)
             try:
                 writer.write(json.dumps([body, attempt]).encode() + b"\n")
                 result = json.loads(await reader.readline())
@@ -95,7 +95,8 @@ async def handle(request):
                 result["login"] = origin + "/login/" + result["login"]
             return web.json_response(result, headers=headers)
     except Exception:
-        return web.json_response({"state": "unavailable"}, headers=headers)
+        state = "uncertain" if body["operation"] == "ask" else "unavailable"
+        return web.json_response({"state": state}, headers=headers)
 
 
 async def proxies(app):
@@ -123,8 +124,8 @@ if __name__ == "__main__":
     tls.load_cert_chain("/keys/server.crt", "/keys/server.key")
     tls.load_verify_locations("/keys/ca.crt")
     tls.verify_mode = ssl.CERT_REQUIRED
-    app = web.Application(client_max_size=8192, handler_args={"auto_decompress": False})
+    app = web.Application(client_max_size=FRAME, handler_args={"auto_decompress": False})
     app.cleanup_ctx.append(proxies)
     app.router.add_post("/v1", handle)
     app.router.add_post("/login/{attempt:[A-Za-z0-9_-]{32}}", handle)
-    web.run_app(app, host="0.0.0.0", port=8443, ssl_context=tls, access_log=None)
+    web.run_app(app, host="0.0.0.0", port=8443, ssl_context=tls, access_log=None, handler_cancellation=True)

@@ -58,7 +58,7 @@ The [inventory test](../packages/core/test/db/plugins.db.test.ts) requires a cla
 
 Each provider has two sign-in containers separate from short operations, so a sign-in lasting up to 15 minutes leaves status and disconnect available. A company can occupy one slot per provider. The default limits across providers are two sign-ins per company and six per installation. Deploy Weft and the executor together because [connect](../packages/core/src/ai/personal.ts) requires an opaque company HMAC to enforce those limits.
 
-Status saves refreshed credentials with the original activity time so polling cannot prolong retention. Only Claude passes the [registry](../packages/core/src/ai/programs.ts) checks for the fixed probe. Gemini, ChatGPT and Grok can connect, but questions remain disabled until tools can be reliably disabled.
+Questions run in dedicated containers (`QUESTION_SLOTS` per program, default two). Each person can run one question across programs. The default 21 containers have a combined memory ceiling of 21 GiB. Other people can check status, test and disconnect while questions run. Status saves refreshed credentials with the original activity time so polling cannot prolong retention. Only Claude passes the [registry](../packages/core/src/ai/programs.ts) checks for the fixed probe. Claude also accepts questions. ChatGPT and Grok require a successful installation check before accepting questions. Gemini remains connection-only.
 
 ## Licence split by path
 
