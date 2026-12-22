@@ -120,6 +120,7 @@ async function createReadyBarrierRoot() {
     "packages/core/migrations/0108_ai_provider_events.sql",
     "packages/core/migrations/0109_consent_requests.sql",
     "packages/core/migrations/0110_meta_leads.sql",
+    "packages/core/migrations/0111_knowledge.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",

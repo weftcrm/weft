@@ -43,6 +43,7 @@
 //   hands one to a matcher: addresses and the page's errors are checked with
 //   test/browser/safe-expect.ts, which prints neither, since the CI log keeps
 //   what a failing matcher prints.
+
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { createHash, createHmac, generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -96,6 +97,7 @@ import {
   openImportSession,
   type PersonActor,
   passwordResetJobs,
+  publicKnowledge,
   readContactStatuses,
   readPrintedText,
   readRoles,
@@ -127,6 +129,7 @@ import {
 import saluti from "@weft/plugin-saluti/manifest.json" with { type: "json" };
 import { PRESETS, themeVariables } from "@weft/theme";
 import pg from "pg";
+import { samplePdf } from "../../../../packages/core/test/knowledge-pdf-fixture.ts";
 import { accessibilityFindings, expectAccessible, expectVisibleFocus } from "./a11y";
 import { type ReleaseRoot, releaseRoot } from "./release-root";
 import { expectAt, expectNoPageErrors, pageErrors } from "./safe-expect";
@@ -1146,6 +1149,80 @@ async function signInGiulia(page: Page): Promise<void> {
 }
 
 test.describe("contacts in a real browser", () => {
+  test("finds a reviewed source without AI and retires the cited revision", async ({
+    browser,
+    baseURL,
+  }) => {
+    const context = await ownerContext(browser, baseURL, true);
+    try {
+      const page = await context.newPage();
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto("/knowledge");
+      const title = page.getByLabel("Titolo della fonte");
+      const body = page.getByLabel("Testo della fonte");
+      const confirm = page.getByLabel("Ho verificato testo e destinatari.");
+      const save = page.getByRole("button", { name: "Salva fonte interna" });
+      await title.fill("Guida ceramiche");
+      await body.fill("Bozza");
+      await expect(confirm).toHaveAttribute("required", "");
+      await expect(save).toBeDisabled();
+      await title.press("Enter");
+      await expectAt(page, /\/knowledge$/);
+      // Bypass browser validation to exercise the server's own refusal.
+      await save.evaluate((button) => {
+        if (!(button instanceof HTMLButtonElement) || !button.form) throw new Error("Missing form");
+        button.form.noValidate = true;
+        button.form.requestSubmit();
+      });
+      await expectAt(page, /\/knowledge\?error=1$/);
+      await page.goto("/knowledge");
+      await title.fill("Guida ceramiche");
+      await page.getByLabel("Lingua della fonte").selectOption("it");
+      await page
+        .getByLabel("PDF testuale")
+        .setInputFiles({ name: "guida.pdf", mimeType: "application/pdf", buffer: samplePdf() });
+      await page.getByRole("button", { name: "Sostituisci la bozza con il testo del PDF" }).click();
+      await expect(body).toHaveValue("Vasi sul ripiano rosso.");
+      await expect(save).toBeDisabled();
+      await confirm.check();
+      await body.fill("Vasi sul ripiano azzurro.");
+      await expect(confirm).not.toBeChecked();
+      await confirm.check();
+      await save.tap();
+      await expectAt(page, /\/knowledge\?ref=[a-f0-9-]+$/);
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.getByLabel("Parole da cercare").fill("azzurro");
+      await page.getByLabel("Parole da cercare").press("Enter");
+      await expectAt(page, /\/knowledge\?q=azzurro$/);
+      await expect(page.locator("blockquote")).toHaveText("Vasi sul ripiano azzurro.");
+      await expect(page.locator("article")).toContainText("Revisione");
+      await page.getByRole("link", { name: "Guida ceramiche" }).click();
+      const url = process.env.WEFT_BUSINESS_DATABASE_URL,
+        company = process.env.WEFT_COMPANY_ID;
+      if (!url || !company) throw new Error("Missing browser database");
+      const pool = createPool(url, { role: BUSINESS_ROLE });
+      try {
+        const search = () => publicKnowledge(pool, company, { query: "azzurro" });
+        expect(await search()).toEqual([]);
+        await page.getByLabel("Chi può leggerla?").selectOption("publish");
+        const publish = page.getByRole("button", { name: "Pubblica per tutti" });
+        await expect(publish).toBeDisabled();
+        await page.getByLabel("Ho verificato il testo e autorizzo").check();
+        await publish.click();
+        await expect(page.locator("article")).toContainText("Pubblica su siti e chat esterne");
+        expect((await search()).map((x) => x.body)).toEqual(["Vasi sul ripiano azzurro."]);
+      } finally {
+        await pool.end();
+      }
+      await page.getByLabel("So che i riferimenti").check();
+      await page.getByRole("button", { name: "Rimuovi fonte" }).click();
+      await expect(page.getByText("Fonte non disponibile o nessun risultato.")).toBeVisible();
+      await expect(page.locator("blockquote")).toHaveCount(0);
+    } finally {
+      await context.close();
+    }
+  });
+
   let giuliaState: StorageState | undefined;
 
   test.use({ locale: "it-IT" });

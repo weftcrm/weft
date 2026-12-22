@@ -292,6 +292,8 @@ describe("row-level security", () => {
       "index_builds",
       "install_codes",
       "jobs",
+      "knowledge_audit",
+      "knowledge_sources",
       "mail_oppositions",
       "mailboxes",
       "meta_apps",

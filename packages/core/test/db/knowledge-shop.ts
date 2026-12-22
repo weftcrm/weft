@@ -1,0 +1,132 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Title, source text and questions whose expected citation is this source.
+type Shelf = readonly [string, string, ...string[]][];
+export const shop: Record<"it" | "en", Shelf> = {
+  it: [
+    [
+      "Garanzia",
+      "I materassi hanno una garanzia di 10 anni contro i difetti di fabbrica.",
+      "materasso",
+      "garanzia del materasso",
+      "quanto dura la garanzia?",
+      "10 anni",
+      "Quali difetti copre la garanzia?",
+    ],
+    [
+      "Orari del negozio",
+      "A Forlì il negozio apre il lunedì alle nove. La domenica è chiuso.",
+      "forli",
+      "lunedi",
+      "Quando apre il negozio?",
+      "Siete aperti la domenica?",
+    ],
+    [
+      "Trasporto urbano",
+      "La consegna è gratuita in città. Fuori zona si paga un supplemento.",
+      "citta",
+      "consegna e gratuita",
+      "La consegna in città è inclusa?",
+      "Quanto costa il supplemento fuori zona?",
+    ],
+    [
+      "Misure disponibili",
+      "Il modello MT-160/A misura 160x190 cm. Disponibile anche su ordinazione.",
+      "160 x 190",
+      "mt160",
+      "160x190",
+      "MT-160",
+      "cm",
+      "Che misure ha il modello MT-160/A?",
+    ],
+    [
+      "Manutenzione",
+      "Perché ruotare il prodotto? Per distribuire il peso in modo uniforme.",
+      "perche",
+      "Come distribuire il peso?",
+      "Devo ruotare il prodotto?",
+    ],
+    [
+      "Pagamento rateale",
+      "Richiedi il finanziamento alla cassa. Sono previste sei rate.",
+      "Posso pagare a rate?",
+      "Dove posso richiedere il finanziamento?",
+    ],
+    [
+      "Ritiro usato",
+      "Ritiriamo il vecchio divano su prenotazione.",
+      "Come prenoto il ritiro del divano?",
+      "Ritirate anche il mio vecchio divano?",
+    ],
+    [
+      "Lavaggio",
+      "Lavare le fodere a trenta gradi senza candeggina.",
+      "A quanti gradi lavo la fodera?",
+      "Posso usare candeggina sulle fodere?",
+    ],
+    [
+      "Accessibilità",
+      "La sede di Cesena ha un ingresso senza gradini e un parcheggio riservato.",
+      "C’è un parcheggio riservato?",
+      "L’ingresso ha gradini?",
+    ],
+    [
+      "Buono regalo",
+      "I buoni regalo scadono dopo sei mesi.",
+      "Quando scade il buono regalo?",
+      "Quanti mesi vale il buono?",
+    ],
+    [
+      "Ritiro in sede",
+      "Il deposito di Faenza prepara gli ordini in due giorni.",
+      "Posso ritirare un ordine a Faenza?",
+      "Dov’è il deposito?",
+    ],
+    ["Caffe", "Il bar serve caffe al banco.", "Caffè"],
+  ],
+  en: [
+    [
+      "Returns",
+      "Mattresses can be returned within thirty days with the receipt.",
+      "mattress",
+      "can I return a mattress?",
+      "Do I need a receipt for returns?",
+      "How many days do I have to return it?",
+    ],
+    [
+      "Shipping",
+      "We ship orders to islands by ferry. Delivery takes five days.",
+      "Do you ship to the islands?",
+      "How long does delivery take?",
+    ],
+    [
+      "Assembly",
+      "Our team assembles wardrobes on site.",
+      "Can you assemble a wardrobe?",
+      "Is assembly available on site?",
+    ],
+    [
+      "Gift cards",
+      "Cards expire in six months and cannot be exchanged for cash.",
+      "When does my gift card expire?",
+      "Can I exchange a gift card for cash?",
+    ],
+    [
+      "Care instructions",
+      "Wash covers in cold water. Do not tumble dry.",
+      "How should I wash the cover?",
+      "Can I tumble dry it?",
+    ],
+    [
+      "Parking",
+      "Visitors park behind the store near the lift.",
+      "Where can visitors park?",
+      "Is the lift near the car park?",
+    ],
+    [
+      "Repairs",
+      "Replacement hinges are available from the repair desk.",
+      "Where can I get a replacement hinge?",
+      "Do you offer repairs?",
+    ],
+  ],
+};

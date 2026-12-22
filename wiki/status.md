@@ -2,6 +2,10 @@
 
 As of 2026-12-16, the public install pages name the upgrade span through S47. The work is split into slices, numbered S01 onwards. The current goal is the core plus a minimal Sales plugin.
 
+## Company knowledge
+
+Stop old processes before applying [0111](../packages/core/migrations/0111_knowledge.sql), then refresh the Linux barrier report. [Company knowledge](../docs/site/content/docs/team/knowledge.mdx) explains the separate visitor and staff searches, PDF reader and revision contract. Run the core knowledge unit and database tests and the owner browser suite. Check that removing a source retires its citation with AI off. The bilingual shop fixture requires at least 90% top-three accuracy separately for Italian and English. The sealed browser suite needs poppler-utils and util-linux to exercise PDF correction and explicit publication. The install workflow runs `packages/core/test/knowledge-pdf-linux.ts` in the built image with networking disabled.
+
 ## One-touch consent (#181)
 
 Apply [0109_consent_requests](../packages/core/migrations/0109_consent_requests.sql) and refresh the runner barrier report. On an assigned contact, [consent controls](../apps/web/app/contacts/[id]/consent.tsx) offer a signed-out tablet, QR code or single-use personal link. Operators can revoke pending links. Authorized viewers can download verified receipts.
