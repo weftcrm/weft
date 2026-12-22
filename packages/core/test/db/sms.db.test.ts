@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import pg from "pg";
 import { expect, it } from "vitest";
 import { asViewer } from "../../src/contacts.ts";
@@ -235,6 +236,31 @@ it("enforces SMS verification code security, oppositions, limits, spend cap, sig
         siteId: siteB,
         transport: okTransport,
       }),
+    ).toEqual({ ok: false, error: "contact_denied" });
+
+    // Even an owner with access to both sites cannot charge the wrong site.
+    const notice = {
+      templateKey: "service_ready",
+      targetRef: "service",
+      contactId,
+      siteId: siteB,
+      transport: okTransport,
+    };
+    expect(await sendSmsServiceNotice(ownerScope, notice)).toEqual({
+      ok: false,
+      error: "contact_denied",
+    });
+    expect(await sendSmsServiceNotice(staffAScope, { ...notice, siteId: siteA })).toEqual({
+      ok: false,
+      error: "contact_denied",
+    });
+    const ambiguous = await recipient("+393401200123");
+    await admin.query(
+      "insert into weft.contact_channels(company_id,contact_id,kind,value) values($1,$2,'phone','+393401200124')",
+      [company, ambiguous],
+    );
+    expect(
+      await sendSmsServiceNotice(ownerScope, { ...notice, siteId: siteA, contactId: ambiguous }),
     ).toEqual({ ok: false, error: "contact_denied" });
 
     // M6: Unapproved template refused
@@ -1261,3 +1287,37 @@ it("enforces per-phone, per-actor, per-site, and per-company SMS rate limits ind
     await database.drop();
   }
 });
+
+// A changed upstream function must not silently inject the rights handler twice.
+it("aborts SMS rights integration on ambiguous insertion points", async () => {
+  const migration = await readFile(
+    new URL("../../migrations/0113_sms.sql", import.meta.url),
+    "utf8",
+  );
+  const patch = migration.slice(migration.indexOf("do $migration$"));
+  const database = await createTestDatabase();
+  try {
+    const admin = await database.connect("admin");
+    for (const [fn, needle, error] of [
+      ["weft.person_request(uuid,text)", "'mailOppositions',array(", "missing export point"],
+      [
+        "weft.erase_subject(uuid)",
+        "perform weft.erase_calendar(p_subject);",
+        "missing erasure point",
+      ],
+    ] as const) {
+      const definition = (
+        await admin.query("select pg_get_functiondef($1::regprocedure) as body", [fn])
+      ).rows[0].body as string;
+      await admin.query("begin");
+      try {
+        await admin.query(definition.replace(needle, () => `/* ${needle} */ ${needle}`));
+        await expect(admin.query(patch)).rejects.toThrow(error);
+      } finally {
+        await admin.query("rollback");
+      }
+    }
+  } finally {
+    await database.drop();
+  }
+}, 90000);
