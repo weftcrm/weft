@@ -106,9 +106,27 @@ it("rechecks every sealed POST and blocks unexpected gateway paths", async () =>
     expect(transport).not.toHaveBeenCalled();
     await send(url, post);
     expect(transport).toHaveBeenCalledOnce();
-    expect(transport).toHaveBeenCalledWith(url, { ...post, redirect: "error" });
+    expect(transport).toHaveBeenCalledWith(url, {
+      ...post,
+      redirect: "error",
+      signal: expect.any(AbortSignal),
+    });
     expect(authorize).toHaveBeenCalledTimes(2);
   } finally {
     client.mockRestore();
   }
+});
+
+it("propagates cancellation to the active transport", async () => {
+  const controller = new AbortController();
+  const send = vi.fn<typeof fetch>(async () => {
+    controller.abort();
+    return Response.json({});
+  });
+  const probeText = "fixture";
+  await infer("synthetic", pair, probeText, async () => true, send, controller.signal).catch(
+    () => undefined,
+  );
+  expect(send).toHaveBeenCalledOnce();
+  expect(send.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
 });

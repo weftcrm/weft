@@ -89,3 +89,43 @@ it("routes one text question through metered and personal adapters without fallb
   await expect(askQuestion(adapter(false), request)).rejects.toThrow();
   expect(send).toHaveBeenCalledTimes(2);
 });
+
+it("abandons a late provider without retrying or accepting a late answer", async () => {
+  const authorize = vi.fn(async () => true);
+  let complete: (value: string) => void = () => {};
+  const late = new Promise<string>((resolve) => {
+    complete = resolve;
+  });
+  const adapter = vi.fn(async () => late);
+  const request = {
+    question: "Ask",
+    context: [],
+    maxOutputBytes: 128,
+    authorize,
+    signal: AbortSignal.timeout(30),
+  };
+  try {
+    await expect(askQuestion(adapter, request)).rejects.toMatchObject({ name: "TimeoutError" });
+  } finally {
+    complete("too late");
+  }
+  await late;
+  expect(adapter).toHaveBeenCalledOnce();
+  expect(authorize).toHaveBeenCalledOnce();
+}, 2000);
+
+it("strips controls and direction overrides and rejects unknown context kinds before dispatch", async () => {
+  const request = {
+    question: "Ask",
+    context: [],
+    maxOutputBytes: 128,
+    authorize: async () => true,
+    signal: AbortSignal.timeout(1000),
+  };
+  const adapter = vi.fn(async () => "A\u0000\u0007\u001b\u007f\u0085\u202e\u2066\u2069\u200f\n\tB");
+  await expect(askQuestion(adapter, request)).resolves.toBe("A\n\tB");
+  await expect(
+    askQuestion(adapter, { ...request, context: [{ kind: "action" as never, text: "delete" }] }),
+  ).rejects.toThrow("ai_policy");
+  expect(adapter).toHaveBeenCalledOnce();
+});

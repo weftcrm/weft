@@ -218,3 +218,17 @@ it("checks reasoning price changes and applies the higher output rate once", asy
   expect(estimate({ ...a, reasoning: 4 }, probe)).toBe(estimate(a, probe) + 2048);
   expect(() => prepare({ ...a, reasoning: 4 }, probe)).toThrow("ai_budget");
 });
+
+it("propagates cancellation to the active transport", async () => {
+  const controller = new AbortController();
+  const send = vi.fn<typeof fetch>(async () => {
+    controller.abort();
+    return Response.json({});
+  });
+  vi.stubGlobal("fetch", send);
+  await infer(key, a, probe, Date.now(), async () => true, controller.signal).catch(
+    () => undefined,
+  );
+  expect(send).toHaveBeenCalledOnce();
+  expect(send.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+});

@@ -83,12 +83,17 @@ revoke all on function weft.sweep_before_record_ai() from weft_jobs;
 create function weft.sweep_assistants() returns integer language plpgsql security definer set search_path='' as $$
 begin
   delete from weft.record_ai_turns where company_id=weft.require_company() and expires<=clock_timestamp();
+  delete from weft.record_ai_events e
+    where e.company_id=weft.require_company() and e.fact is null
+      and e.created < statement_timestamp()-make_interval(hours=>coalesce((
+        select hours from weft.record_ai_policy where company_id=weft.require_company() order by seq desc limit 1),24))
+      and not exists(select from weft.record_ai_turns t where t.company_id=e.company_id and t.id=e.id);
   return weft.sweep_before_record_ai();
 end $$;
 revoke all on function weft.sweep_assistants() from public;
 grant execute on function weft.sweep_assistants() to weft_jobs;
 
-create function weft.clear_record_ai() returns trigger language plpgsql set search_path='' as $$
+create function weft.clear_record_ai() returns trigger language plpgsql security definer set search_path='' as $$
 begin
   delete from weft.record_ai_turns t using weft.record_ai_events e
     where t.company_id=new.company_id and e.company_id=t.company_id and e.id=t.id and e.contact=new.id;
@@ -161,8 +166,6 @@ begin
         'received',left(version::jsonb->>'received',128)))::text;
       insert into weft.ai_provider_decisions(company_id,credential,terms,supplier,model)
         values(tenant,ref,version,d.supplier,d.model);
-    else
-      insert into weft.ai_provider_decisions(company_id,credential,terms) values(tenant,ref,d.terms);
     end if;
     return null;
   end if;
@@ -187,6 +190,17 @@ end $$;
 revoke all on function weft.record_ai_tokens(uuid,integer,integer) from public;
 grant execute on function weft.record_ai_tokens(uuid,integer,integer) to weft_business;
 
+-- Answers follow their own inputs, independent of unrelated team edits.
+-- A lost or modified quotation must not be redisclosed with the old answer.
+create function weft.record_ai_answer_scope(viewer uuid,contact uuid,policy uuid,kind text,texts jsonb,selected jsonb)
+returns text language sql immutable set search_path='' as $$
+  select case when count(item)=jsonb_array_length(selected)
+    then weft.history_digest(jsonb_build_array(viewer,contact,policy,kind,jsonb_agg(item order by pos))) end
+  from jsonb_array_elements_text(selected) with ordinality ids(id,pos)
+  join jsonb_array_elements(texts) available(item) on item->>'id'=ids.id
+$$;
+revoke all on function weft.record_ai_answer_scope(uuid,uuid,uuid,text,jsonb,jsonb) from public;
+
 -- One web credential, one current contact and its live projection. Only
 -- single-subject, ordinary texts can be individually selected for export.
 create function weft.record_ai(p_contact uuid, op text, data jsonb)
@@ -197,6 +211,14 @@ declare tenant uuid:=weft.require_company(); viewer uuid; c weft.contacts;
 begin
   perform weft.lock_team(tenant);
   viewer:=weft.require_web_credential();
+  -- A failed attempt can outlive the sender's access. Change only that
+  -- person's pending send, without reopening the contact or its payload.
+  if op='failed' then
+    update weft.record_ai_events set operation='failed'
+      where company_id=tenant and person=viewer and contact=p_contact
+        and operation='send' and id=(data->>'id')::uuid;
+    return jsonb_build_object('recorded',found);
+  end if;
   select * into c from weft.contacts where id=p_contact and company_id=tenant
     and merged_into is null and erased_at is null and site_id=any(weft.person_sites(viewer));
   if not found or not exists(select from weft.contact_for(p_contact)) then return null; end if;
@@ -204,38 +226,56 @@ begin
   select grant_generation into generation from weft.companies where id=tenant;
   can_call:='activities'=any(weft.visible_fields(viewer,'contact',c.id,array[c.site_id],c.assignee))
     and weft.grant_covers(viewer,'contact','update','{activities}',c.id,array[c.site_id],c.assignee);
+  -- Keep the recent picker bounded, but retain live quotations used by
+  -- the conversation when newer messages push them outside that window.
+  with recent_answers as (
+    select t.content->'selected' as selected
+    from weft.record_ai_events e join weft.record_ai_turns t using(company_id,id)
+    where e.company_id=tenant and e.person=viewer and e.contact=p_contact
+      and e.operation='answer' and t.expires>statement_timestamp()
+    order by e.created desc limit 10
+  ), quoted as (
+    select jsonb_array_elements_text(selected) as id from recent_answers
+  )
   select coalesce(jsonb_agg(jsonb_build_object('id',s.id,'text',s.body,'kind',s.kind) order by s.id),'[]') into texts
     from (
-      (select n.id,n.body,'note' kind from weft.contact_notes_for(p_contact) n
+      (select n.id,n.body,'note' kind,row_number() over(order by n.created_at desc,n.id) as pos from weft.contact_notes_for(p_contact) n
         where not exists(select from weft.record_subjects rs where rs.kind='note' and rs.record_id=n.id
           and (rs.subject_id<>p_contact or rs.label not in ('operational','private','restricted') or rs.ended_at is not null))
-        order by n.created_at desc,n.id limit 20)
+      )
       union all
-      (select m.id,m.body,case when m.origin='transcript' then 'transcript' else 'message' end
+      (select m.id,m.body,case when m.origin='transcript' then 'transcript' else 'message' end,
+         row_number() over(order by m.sent_at desc,m.id) as pos
        from weft.conversation_threads t join weft.conversation_messages m on t.id=m.thread_id and t.company_id=m.company_id
        where t.company_id=tenant and t.contact_id=p_contact and weft.conversations_enabled()
          and weft.conversation_thread_visible(viewer,t) and weft.conversation_message_visible(viewer,p_contact,m.id)
          and m.label in ('operational','private','restricted')
          and not exists(select from weft.record_subjects rs where rs.kind='conversation_message' and rs.record_id=m.id
           and (rs.subject_id<>p_contact or rs.label not in ('operational','private','restricted') or rs.ended_at is not null))
-       order by m.sent_at desc,m.id limit 20)
-    ) s;
+      )
+    ) s where s.pos<=20 or s.id::text in (select id from quoted);
   stamp:=weft.history_digest(jsonb_build_array(viewer,p_contact,c.site_id,c.assignee,c.status_id,(select xmin::text from weft.contacts where id=p_contact),
+    -- A committed direct request consumes this revision across all tabs.
+    (select count(*) from weft.record_ai_events e where e.company_id=tenant
+      and e.person=viewer and e.contact=p_contact and e.operation='request' and e.fact is not null),
     generation,policy.id,can_call,texts,(select coalesce(s.time_zone,b.time_zone) from weft.sites s
       join weft.companies b on b.id=s.company_id where s.id=c.site_id),
     (select jsonb_agg(d.id order by d.ordinal) from weft.ai_provider_decisions d where d.company_id=tenant)));
   if op='view' then
-    insert into weft.record_ai_events(company_id,person,contact,operation) values(tenant,viewer,p_contact,'view');
     return jsonb_build_object('stamp',stamp,'canCall',can_call,'texts',
       case when weft.record_ai_allowed(viewer) then texts else '[]'::jsonb end,'kind',c.kind,
       'suggested',(select to_char((clock_timestamp() at time zone coalesce(s.time_zone,b.time_zone))::date+1,'YYYY-MM-DD')||'T10:00'
         from weft.sites s join weft.companies b on b.id=s.company_id where s.id=c.site_id),
       'enabled',weft.record_ai_allowed(viewer),'hours',coalesce(policy.hours,24),
       'turns',(select coalesce(jsonb_agg(item),'[]') from (
-        select jsonb_build_object('id',e.id,'operation',e.operation,'content',t.content,'expires',t.expires) item
+        select case when e.operation='suggest' and t.scope<>stamp
+          then jsonb_build_object('id',e.id,'operation','stale','content',null,'expires',t.expires)
+          else jsonb_build_object('id',e.id,'operation',e.operation,'content',t.content,'expires',t.expires) end item
         from weft.record_ai_events e join weft.record_ai_turns t using(company_id,id)
         where e.company_id=tenant and e.person=viewer and e.contact=p_contact and not e.consumed
-          and t.expires>clock_timestamp() and t.scope=stamp
+          and t.expires>clock_timestamp()
+          and (e.operation='suggest' or (e.operation='answer' and weft.record_ai_allowed(viewer)
+            and t.scope=weft.record_ai_answer_scope(viewer,p_contact,policy.id,c.kind,texts,t.content->'selected')))
           and (t.content->>'source' is null or exists(select from weft.knowledge_staff(null,(t.content->>'source')::uuid,null)))
         order by e.created desc limit 10) recent));
   end if;
@@ -259,8 +299,12 @@ begin
     if op<>'suggest' then
       perform weft.contact_add_activity((data->>'fact')::uuid,p_contact,'call',payload->>'title',payload->>'time',null);
     end if;
-  elsif op in ('send','answer','failed') then
+  elsif op in ('send','answer') then
     if weft.record_ai_allowed(viewer) is not true then return null; end if;
+    if op='answer' then
+      stamp:=weft.record_ai_answer_scope(viewer,p_contact,policy.id,c.kind,texts,payload->'selected');
+      if stamp is null then return null; end if;
+    end if;
     destination:=(data->>'revision')::uuid;
     if destination is null or not exists(select from weft.record_ai_cards(null) a
        where (weft.record_ai_choice(a.reference,null,null)->>'revision')::uuid=destination) then return null; end if;

@@ -33,14 +33,15 @@ function connection(scope: VaultScope) {
   return providerConnection(scope, ORBIO, "orbio", origin);
 }
 type Decision = NonNullable<Awaited<ReturnType<typeof choice>>>;
-async function available(scope: VaultScope, ref: string, decision: Decision) {
-  const pairs = await useConnector(scope, ref, (_, __, key) => catalog(key));
+async function available(scope: VaultScope, ref: string, decision: Decision, signal?: AbortSignal) {
+  const pairs = await useConnector(scope, ref, (_, __, key) => catalog(key, fetch, signal));
   if (!pairs) throw new Error("ai_policy");
   if (
     decision.provider &&
     (decision.terms !== settings.terms ||
       !pairs.some((p) => p.provider === decision.provider && p.id === decision.id))
   ) {
+    if (scope.recordAi) throw Error("ai_unavailable");
     await choice(scope, ref, { revision: decision.revision, pair: null });
     throw new Error("ai_policy");
   }
@@ -113,6 +114,7 @@ export async function requestOrbio(
     | { health: true; input: HealthInput; prompt?: never }
   ),
   beforeSend: () => Promise<boolean> = async () => true,
+  signal?: AbortSignal,
 ) {
   request = structuredClone(request);
   if (typeof request.health !== "boolean" || (!request.health && request.input !== undefined))
@@ -132,7 +134,7 @@ export async function requestOrbio(
   const prompt = request.health
     ? await healthPrompt(scope, "orbio", request.input)
     : request.prompt;
-  const pair = (await available(scope, ref, decision)).find(
+  const pair = (await available(scope, ref, decision, signal)).find(
     (p) => p.provider === decision.provider && p.id === decision.id,
   );
   if (!pair) throw new Error("ai_policy");
@@ -157,6 +159,8 @@ export async function requestOrbio(
             prompt,
             async () =>
               (await current()) && (!request.health || (await health())) && (await beforeSend()),
+            fetch,
+            signal,
           ),
         );
         if (!value) throw new Error("ai_policy");

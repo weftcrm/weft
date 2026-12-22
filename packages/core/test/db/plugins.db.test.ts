@@ -6661,7 +6661,8 @@ it("inventories personal stores and the reason for each exclusion", async () => 
     "weft.quote_lines": "Quote export and contract review",
     "weft.quote_prints": "Staging and print metadata without original bytes",
     "weft.quotes": "quotes",
-    "weft.record_ai_events": "Staff audit metadata and opaque references only",
+    "weft.record_ai_events":
+      "Staff call attribution and opaque references. sweep_assistants expires metadata without a fact",
     "weft.record_ai_policy": "Staff access and retention settings",
     "weft.record_ai_turns":
       "clear_record_ai on contact erasure and merge, sweep_assistants on expiry",

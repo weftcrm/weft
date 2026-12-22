@@ -18,6 +18,7 @@ type Answer = {
   source: string | null;
 };
 type Turn = { id: string; expires: string } & (
+  | { operation: "stale"; content: null }
   | { operation: "suggest"; content: Call }
   | { operation: "answer"; content: Answer }
 );
@@ -82,6 +83,7 @@ async function destinations(scope: VaultScope) {
             limited,
             { revision, health: false, prompt: questionPrompt(request) },
             request.authorize,
+            request.signal,
           )
         ).text,
     });
@@ -97,6 +99,7 @@ async function destinations(scope: VaultScope) {
             limited,
             { revision, health: false, prompt: questionPrompt(request) },
             request.authorize,
+            request.signal,
           )
         ).text,
     });
@@ -198,12 +201,24 @@ export async function askRecord(
   const quote = await lookup();
   if (source && !quote) throw Error("assistant_changed");
   const context = selectedContext(view.texts, selected, view.kind, quote?.body);
-  const authorize = async () =>
-    !signal.aborted &&
-    (await event<View>(scope, contact, "view")).stamp === stamp &&
-    (!source || !!(await lookup())) &&
-    !signal.aborted;
-  await event(scope, contact, "send", { stamp, revision, values: { source } });
+  const authorize = async () => {
+    try {
+      return (
+        !signal.aborted &&
+        (await event<View>(scope, contact, "view")).stamp === stamp &&
+        (!source || !!(await lookup())) &&
+        !signal.aborted
+      );
+    } catch {
+      return false;
+    }
+  };
+  signal.throwIfAborted();
+  const send = await event<{ id: string }>(scope, contact, "send", {
+    stamp,
+    revision,
+    values: { source },
+  });
   try {
     const answer = await askQuestion(destination.ask, {
       question,
@@ -218,7 +233,7 @@ export async function askRecord(
       values: { question, selected, source, answer, provider: destination.label },
     });
   } catch {
-    await event(scope, contact, "failed", { stamp, revision }).catch(() => undefined);
+    await event(scope, contact, "failed", { id: send.id }).catch(() => undefined);
     throw Error("ai_unavailable");
   }
 }

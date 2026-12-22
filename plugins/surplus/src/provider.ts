@@ -63,12 +63,17 @@ async function read(response: Response, limit: number) {
   }
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
-export async function catalog() {
+function deadline(ms: number, signal?: AbortSignal) {
+  const timeout = AbortSignal.timeout(ms);
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
+}
+
+export async function catalog(signal?: AbortSignal) {
   try {
     const response = await fetch(origin + "/v1/prices", {
       cache: "no-store",
       redirect: "error",
-      signal: AbortSignal.timeout(10000),
+      signal: deadline(10000, signal),
     });
     if (!response.ok) throw Error();
     const data = await read(response, 4 * 1024 * 1024);
@@ -155,7 +160,12 @@ export function prepare(a: Approval, prompt: string) {
 }
 // A missing model may be verified against this request's own settlement record.
 // Never substitute an alias header, the submitted model or another completion.
-async function recordedModel(key: string, id: string | null, authorize: () => Promise<boolean>) {
+async function recordedModel(
+  key: string,
+  id: string | null,
+  authorize: () => Promise<boolean>,
+  signal?: AbortSignal,
+) {
   if (!id || !/^[A-Za-z0-9_-]{1,128}$/.test(id) || id.includes(key) || !(await authorize()))
     return null;
   const response = await fetch(origin + "/v1/requests/" + id, {
@@ -163,7 +173,7 @@ async function recordedModel(key: string, id: string | null, authorize: () => Pr
     headers: { Authorization: "Bearer " + key },
     redirect: "error",
     cache: "no-store",
-    signal: AbortSignal.timeout(10000),
+    signal: deadline(10000, signal),
   });
   if (!response.ok) {
     await response.body?.cancel().catch(() => undefined);
@@ -178,6 +188,7 @@ export async function infer(
   prompt: string,
   at: number,
   authorize: () => Promise<boolean>,
+  signal?: AbortSignal,
 ) {
   const { body, micro } = prepare(a, prompt);
   if (
@@ -194,7 +205,7 @@ export async function infer(
       body,
       headers: { "Content-Type": "application/json", Authorization: "Bearer " + key },
       redirect: "error",
-      signal: AbortSignal.timeout(120000),
+      signal: deadline(120000, signal),
     });
   } catch {
     throw Error("ai_unavailable");
@@ -220,7 +231,8 @@ export async function infer(
     if (data?.error || typeof text !== "string" || !text.trim() || text.includes(key))
       return reject;
     const model =
-      data.model ?? (await recordedModel(key, response.headers.get("x-request-id"), authorize));
+      data.model ??
+      (await recordedModel(key, response.headers.get("x-request-id"), authorize, signal));
     if (model !== a.id) return reject;
     return { ok: true as const, text, micro };
   } catch {

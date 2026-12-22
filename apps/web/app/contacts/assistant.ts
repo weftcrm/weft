@@ -67,11 +67,11 @@ export async function consult(contact: string, data: FormData) {
     const view = await recordAssistant(scope, contact);
     const turns = await Promise.all(
       view.turns.map(async (turn) => {
-        if (turn.operation === "suggest") return turn;
+        if (turn.operation !== "answer") return turn;
         const source = turn.content.source
           ? (await staffKnowledge(business, companyId, actor, { revision: turn.content.source }))[0]
           : null;
-        if (turn.content.source && !source) throw Error("assistant_changed");
+        if (turn.content.source && !source) return null;
         return {
           ...turn,
           title: source?.title,
@@ -79,7 +79,13 @@ export async function consult(contact: string, data: FormData) {
         };
       }),
     );
-    return { ...view, turns, sources, fact, undone: op === "undo" };
+    return {
+      ...view,
+      turns: turns.filter((t) => t !== null),
+      sources,
+      fact,
+      undone: op === "undo",
+    };
   } catch {
     return null;
   }

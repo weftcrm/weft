@@ -10,6 +10,7 @@ export function RecordAssistant({ contact, locale }: { contact: string; locale: 
   const t = (it: string, en: string) => (locale === "it" ? it : en);
   const [view, setView] = useState<View>();
   const [busy, setBusy] = useState(false);
+  const [uncertain, setUncertain] = useState(false);
   const version = useRef(0);
   const panel = useRef<HTMLDetailsElement>(null);
   const close = useCallback(() => {
@@ -39,6 +40,7 @@ export function RecordAssistant({ contact, locale }: { contact: string; locale: 
     data.set("stamp", view?.stamp ?? "");
     const result = await consult(contact, data).catch(() => null);
     if (seq === version.current) {
+      setUncertain(!result && data.get("op") === "ask");
       setView(result);
       setBusy(false);
     }
@@ -59,10 +61,15 @@ export function RecordAssistant({ contact, locale }: { contact: string; locale: 
         {busy && <p role="status">{t("In corso…", "Working…")}</p>}
         {view === null && (
           <p role="alert">
-            {t(
-              "Operazione non disponibile. La proposta può essere scaduta o i permessi o i dati possono essere cambiati. Riapri e verifica lo storico.",
-              "Unavailable. The suggestion may have expired or access or data may have changed. Reopen and check history.",
-            )}
+            {uncertain
+              ? t(
+                  "Risposta non disponibile. La richiesta potrebbe essere già stata addebitata. Nessun nuovo invio automatico.",
+                  "No answer available. The request may already have incurred a charge. Weft will not retry automatically.",
+                )
+              : t(
+                  "Operazione non disponibile. La proposta può essere scaduta o i permessi o i dati possono essere cambiati. Riapri e verifica lo storico.",
+                  "Unavailable. The suggestion may have expired or access or data may have changed. Reopen and check history.",
+                )}
           </p>
         )}
         {view && (
@@ -94,7 +101,14 @@ export function RecordAssistant({ contact, locale }: { contact: string; locale: 
               </form>
             )}
             {view.turns.map((turn) =>
-              turn.operation === "suggest" ? (
+              turn.operation === "stale" ? (
+                <p key={turn.id} role="status">
+                  {t(
+                    "Proposta non più valida. I permessi o i dati sono cambiati.",
+                    "Suggestion no longer valid. Access or data changed.",
+                  )}
+                </p>
+              ) : turn.operation === "suggest" ? (
                 <form key={turn.id} action={submit}>
                   <input type="hidden" name="id" value={turn.id} />
                   <strong>{t("Proposta · ora della sede", "Suggestion · site time")}</strong>
@@ -206,8 +220,8 @@ export function RecordAssistant({ contact, locale }: { contact: string; locale: 
                   </label>
                   <p>
                     {t(
-                      "Invii la domanda integrale, il tipo di contatto e solo i testi selezionati. Non inserire dati sanitari. Conversazione privata per",
-                      "You send the full question, contact type and only selected texts. Keep health data out. Private conversation for",
+                      "Invii la domanda integrale, il tipo di contatto, i testi selezionati e la fonte scelta. Non inserire dati sanitari. Conversazione privata per",
+                      "You send the full question, contact type, selected texts and the chosen source. Keep health data out. Private conversation for",
                     )}{" "}
                     {view.hours} h.
                   </p>
