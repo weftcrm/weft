@@ -1052,3 +1052,15 @@ The `sequence_lifecycle` system actor records enrollment, recalculation and stop
 Both plugin visibility modes require every linked site when linking records, reading or assigning numbers and reusing SDK contexts. Delegated plugin reads, confirmation and undo also check membership. Subject history checks every contact along a merge path. Linked conversations and after-sales queues require current site access. Sequence enrollment and dispatch check the author’s membership even without a thread.
 
 Team assigns a new site to its creator in the creation transaction. Owners can remove themselves. Existing site assignments stay unchanged.
+
+## Declarative 3D model viewer for private assets (0100_model_viewer_assets)
+
+**2026-12-22.** `model` is a core-rendered declarative block in `@weft/plugin-ui` ([`parse.ts`](../packages/plugin-ui/src/parse.ts), [`view.ts`](../packages/plugin-ui/src/view.ts)) rendered only in `contact.detail.tab` and omitted in `app.menu` views ([`blocks.tsx`](../apps/web/ui/blocks.tsx)). Plugins supply only declarative metadata (`label`, `description`, `empty`, `format` and optional lowercase UUID `assetId`) with no plugin CSS or JavaScript.
+
+[Migration 0100](../packages/core/migrations/0100_model_viewer_assets.sql) adds `weft.contact_private_assets(uuid)` and `weft.asset_view_chunk(uuid, uuid, integer)` for `weft_business`. Both delegate to `weft.asset_visible` on every call—enforcing web credentials, site membership on every subject, assignment, file field grants, non-revocation and live consent evidence—while verifying active `record_subjects` linkage and initial `sha256` integrity without touching existing download capability links.
+
+[`POST /files/model`](../apps/web/app/files/model/route.ts) checks same-origin headers, contact visibility, the live enabled plugin declaration and the resolved contact asset, reads 64 KiB chunks in separate transactions, and returns parsed, normalized geometry from [`model-assets.ts`](../packages/core/src/model-assets.ts) within hard bounds (`8 MiB`, `100,000` vertices, `100,000` triangles and `100,000` points) with `cache-control: private, no-store`, `x-content-type-options: nosniff` and `referrer-policy: no-referrer`. Raw bytes are never sent to the browser, and revoked, out-of-site, unconsented or disabled-plugin requests return identical 404 responses.
+
+The core viewer ([`model-viewer.tsx`](../apps/web/ui/model-viewer.tsx)) clears loaded geometry on `pagehide` and revalidates access on bfcache `pageshow` and `visibilitychange`, so revoked private assets never reopen from browser history or background tabs.
+
+**Reason:** Private 3D assets must stay behind the same subject, site and consent boundary as private downloads without exposing raw binaries, widening plugin execution, or invalidating existing download links.
