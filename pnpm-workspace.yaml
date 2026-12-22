@@ -7,3 +7,4 @@ packages:
 # requires the same physical module, and Better Auth's range already allows 1.4.9.
 overrides:
   better-call: "1.4.9"
+  undici: "7.30.5"

@@ -12,6 +12,14 @@ Apply [0104](../packages/core/migrations/0104_ai_provider_consent.sql) and refre
 
 Run the Orbio package tests, core AI and migration tests and sealed owner browser suite. The catalogue envelope is unverified live. Keep health requests disabled until a separate live synthetic check validates the catalogue and attestation. See [AI credits](../docs/site/content/docs/team/ai-credits.mdx).
 
+### Orbio dependency audit
+
+The workspace pins `undici@7.30.5` with SHA-512 integrity in the lockfile. This clears all 18 Undici advisories, including six high severity findings. Both `pnpm audit` and `pnpm audit --prod` still report one low severity finding, [GHSA-848j-6mx2-7j84](https://github.com/advisories/GHSA-848j-6mx2-7j84), for `elliptic@6.6.1` via `@phala/dcap-qvl@0.6.5`. No audit exclusions apply.
+
+We accept this single finding temporarily because no patched release is available and the installed verifier uses Elliptic only for public signature verification. In `@phala/dcap-qvl/src/crypto-compat.js`, the browser branch calls `keyFromPublic` and `key.verify`. The Node server uses `crypto.createVerify`. This integration never signs with Elliptic or passes it Weft private keys.
+
+Recheck the call path and advisory before enabling health data, which remains blocked. Remove the exception once a compatible update fixes or removes the dependency, both audits are clean and simulated attestation tests pass. Reassess immediately if the verifier starts using private keys or signing.
+
 ## Archived message attachments
 
 Apply [0099_conversation_attachments](../packages/core/migrations/0099_conversation_attachments.sql) and refresh the Linux barrier report. The [trusted importer](../docs/site/content/docs/self-hosting/historical-import.mdx#conversations) accepts ordered private originals, including messages with only files. Message, files and receipts commit together. The inbox and outstanding download links check the thread, message and each original on every access. Plugin runtime permissions stay unchanged.
