@@ -30,6 +30,7 @@ import {
   type ContactStatus,
   contactRelationCursor,
   contactRelationSearch,
+  personRights,
 } from "@weft/core";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
@@ -61,6 +62,7 @@ import { Room } from "../../../ui/room";
 import { Submit } from "../../../ui/submit";
 import { changePhoneAction } from "../../history/actions";
 import { HistorySection } from "../../history/section";
+import { erasePersonAction } from "../../records/actions";
 import { type ContactDealBundle, contactDealsWhenReady } from "../../vendite/deals/available";
 import { ContactDeals } from "../../vendite/deals/section";
 import { type ContactQuoteBundle, contactQuotesWhenReady } from "../../vendite/quotes/available";
@@ -799,6 +801,17 @@ export default async function ContactPage({
   const done = errorKey(CONTACT_DONE, query.done);
   const back = neighbours?.back ?? CONTACTS_PATH;
   const now = new Date();
+  const rights =
+    contact.kind === "person" &&
+    contact.assigneeId === person.id &&
+    pool &&
+    companyId &&
+    (await personRights(pool, companyId, person, contact.id, "check"));
+  const calendarCopies = rights && "calendarCopies" in rights ? rights.calendarCopies : 0;
+  const removedLinks =
+    typeof query.copies === "string" && /^[1-9]\d{0,9}$/.test(query.copies)
+      ? Number(query.copies)
+      : 0;
   const panels: RecordPanel[] = [
     {
       id: "overview",
@@ -817,6 +830,41 @@ export default async function ContactPage({
               ) : null}
               {contact.canNote ? (
                 <NoteForm locale={locale} contact={contact.id} back={back} />
+              ) : null}
+              {rights ? (
+                <section>
+                  {query.rights === "review" || query.rights === "erased" ? (
+                    <p role="status">
+                      {t(query.rights === "review" ? "rights.review" : "rights.erased")}{" "}
+                      {removedLinks > 0 && (
+                        <strong>{t("rights.calendarCopies", { count: removedLinks })} </strong>
+                      )}
+                      {query.rights === "review" && (
+                        <a href="/records#privacy">{t("rights.pending")}</a>
+                      )}
+                    </p>
+                  ) : null}
+                  <details open={query.rights !== undefined}>
+                    <summary>{t("rights.title")}</summary>
+                    <p>{t("rights.scope")}</p>
+                    <a className="button" download href={`/records/export?subject=${contact.id}`}>
+                      {t("rights.export")}
+                    </a>
+                    <form action={erasePersonAction} className="form">
+                      <input type="hidden" name="subject" value={contact.id} />
+                      {!!calendarCopies && (
+                        <p>{t("rights.calendarCopies", { count: calendarCopies })}</p>
+                      )}
+                      <label>
+                        <input required name="confirm" type="checkbox" value="yes" />{" "}
+                        {t("rights.confirm")}
+                      </label>
+                      <button className="button" type="submit">
+                        {t("rights.erase")}
+                      </button>
+                    </form>
+                  </details>
+                </section>
               ) : null}
               <ActivityFeed
                 locale={locale}

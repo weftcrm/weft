@@ -3,6 +3,7 @@ import {
   type ContractRecord,
   contactRelationCursor,
   listContractRecords,
+  openRights,
   type RecordTypesView,
   readContractRecord,
   readRecordTypes,
@@ -20,7 +21,7 @@ import { command } from "../../ui/page-commands";
 import { Room } from "../../ui/room";
 import { viewer } from "../contacts/read";
 import { HistorySection } from "../history/section";
-import { saveRecordAction } from "./actions";
+import { erasePersonAction, saveRecordAction } from "./actions";
 import { JsonEditor } from "./json-editor";
 
 export const dynamic = "force-dynamic";
@@ -256,6 +257,22 @@ export default async function RecordsRoom({ searchParams }: { searchParams: Prom
   const anchor = item?.id ?? chosen?.id;
   const history =
     anchor === undefined ? null : await historyFor(person, kind, anchor, query.historyAfter);
+  const requests =
+    recordId === null && typeId === null ? await openRights(pool, companyId, person) : [];
+  const labels: Record<string, string> = {
+    merge: t("rights.merge"),
+    quotes: t("rights.quotes"),
+    afterSales: t("rights.afterSales"),
+    sales_revision: t("rights.quotes"),
+    plugin: t("rights.plugin"),
+    automation: t("rights.automation"),
+    files: t("rights.files"),
+    asset: t("rights.files"),
+    note: t("rights.note"),
+    activity: t("rights.activity"),
+    conversation_message: t("rights.messages"),
+    record: t("rights.record"),
+  };
   const answer = errorKey(
     ["saved", "denied", "json", "schema", "name", "data", "limit", "non_additive"],
     query.answer,
@@ -284,6 +301,34 @@ export default async function RecordsRoom({ searchParams }: { searchParams: Prom
       title={item !== null ? t("records.record") : (chosen?.name ?? t("records.title"))}
       intro={item === null ? t("records.intro") : t("records.pinned", { number: item.version })}
     >
+      {requests.length > 0 && (
+        <section id="privacy">
+          <h2>{t("rights.pending")}</h2>
+          {requests.map(({ subject_id, modules, erasure, calendar_copies }) => (
+            <article key={subject_id}>
+              <Link href={`/contacts/${subject_id}`}>{subject_id}</Link>
+              <p>
+                {[...new Set(modules.map((key) => labels[key] ?? t("rights.record")))].join(", ") ||
+                  t("rights.clear")}
+              </p>
+              {calendar_copies > 0 && (
+                <p>{t("rights.calendarCopies", { count: calendar_copies })}</p>
+              )}
+              {erasure && (
+                <form action={erasePersonAction} className="form">
+                  <input type="hidden" name="subject" value={subject_id} />
+                  <input type="hidden" name="resolve" value="yes" />
+                  <label>
+                    <input type="checkbox" name="confirm" required value="yes" />
+                    {t("rights.confirm")}
+                  </label>
+                  <Submit>{t("rights.resolve")}</Submit>
+                </form>
+              )}
+            </article>
+          ))}
+        </section>
+      )}
       {answer === undefined ? null : (
         <p
           className={answer === "saved" ? "form__notice" : "form__error"}

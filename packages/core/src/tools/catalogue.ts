@@ -759,6 +759,11 @@ export const exclusions = [
     ["quote.create.discounted", "quote.line_add.discounted", "order.revise.discounted"],
   ),
   exclude(
+    "Use the web app for personal data requests and private original links, downloads and revocations.",
+    "asset.downloaded asset.linked asset.revoked contact.data_held contact.data_exported contact.data_erased",
+    "erasePersonAction",
+  ),
+  exclude(
     "Controlled historical import sessions and migration adapters are administrative CLI operations and are never exposed to external assistants.",
     "asset.import_limit_set plugin.number.reserved import.session_opened import.session_closed import.session_revoked contact.imported contact.import_conflict credential.imported person.imported role.imported site.imported",
     "",

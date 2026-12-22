@@ -6,6 +6,7 @@
 // insert, channel replacement on update, distinct conflict audit action,
 // original author and date in history, zero outgoing events/push/email/plugin
 // dispatches, and full role denial for runtime/jobs/assistant.
+
 import { randomUUID } from "node:crypto";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -52,6 +53,7 @@ import {
   type TestDatabase,
   type WebActor,
 } from "../../src/testing.ts";
+import { underErasureLock } from "./rights-lock.ts";
 
 let database: TestDatabase;
 let runtime: pg.Pool;
@@ -912,4 +914,33 @@ describe("controlled historical import on PostgreSQL (S60)", () => {
       }
     }
   });
+});
+
+it("locks the team before updating an existing imported contact", async () => {
+  const session = await openImportSession(business, COMPANY, owner, {
+    source: "lock_order",
+    adapterKind: "contacts",
+    batchKey: "batch",
+  });
+  try {
+    const row = {
+      sourceTable: "contacts",
+      sourceKey: "lock",
+      transformVersion: 1,
+      kind: "person" as const,
+      name: "Initial",
+      siteId: milanoSiteId,
+      assigneeId: owner.id,
+      createdById: owner.id,
+    };
+    const first = await importContact(business, COMPANY, owner, session, row);
+    if (first.outcome !== "applied") throw new Error("Missing contact");
+    expect(
+      await underErasureLock(admin, COMPANY, first.targetId, () =>
+        importContact(business, COMPANY, owner, session, { ...row, name: "Updated" }),
+      ),
+    ).toMatchObject({ outcome: "updated" });
+  } finally {
+    await closeImportSession(business, COMPANY, owner, session, "completed");
+  }
 });

@@ -1010,6 +1010,7 @@ export {
   type SubjectRecordKind,
   writeRecordContract,
 } from "./records.ts";
+export { openRights, personRights, rightsRegistry } from "./rights.ts";
 export { bindSalesProvider, resolveSalesProvider, salesOptions } from "./sales-bindings.ts";
 export { MONEY_CAP, RATE_CAP, rateBpsAt, taxLine } from "./tax.ts";
 export { officialTaxProviders } from "./tax-content.ts";

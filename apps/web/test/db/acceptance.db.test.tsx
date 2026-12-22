@@ -554,6 +554,7 @@ describe("auth acceptance gate on the web", () => {
       "/oauth/continue/[rid]",
       "/oauth/keys",
       "/plugins/[pluginId]/actions",
+      "/records/export",
       "/settings/audit",
       "/settings/plugins/private",
       "/sign-out",
@@ -881,6 +882,8 @@ describe("auth acceptance gate on the web", () => {
     }
   });
 
+  // Two real restarts and repeated password checks can exceed five seconds
+  // on a shared runner. Finish restoring both accounts before the next case.
   it("keeps sessions, closed sessions, deactivation and the lock count across a restart of the app", async () => {
     const giulia = await signIn(GIULIA);
     const luca = await signIn(LUCA);
@@ -919,7 +922,7 @@ describe("auth acceptance gate on the web", () => {
       redirect: "/settings?done=reactivated#team",
     });
     expect((await signInRoute(LUCA)).status).toBe(200);
-  });
+  }, 15_000);
 
   it("shares sessions, sign-out, deactivation and the lock count between two app instances, each with its own pool", async () => {
     const pools = [

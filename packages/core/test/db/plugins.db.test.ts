@@ -608,7 +608,7 @@ it("skips a locked expired row and installs cleanly if the sweep commits first",
     await sweeper.query("set local role weft_jobs");
     expect((await sweeper.query("select weft.sweep_plugins() as n")).rows).toEqual([{ n: 1 }]);
     reinstall = installPlugin(business, company, owner, card);
-    await waitingOn(await backend(sweeper), "transactionid");
+    await waitingOn(await backend(sweeper), "advisory");
     await sweeper.query("commit");
   } finally {
     await sweeper.query("rollback");
@@ -2663,6 +2663,7 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0104_ai_provider_consent.sql",
     "packages/core/migrations/0105_connector_responses.sql",
     "packages/core/migrations/0106_google_calendar.sql",
+    "packages/core/migrations/0107_person_rights.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -3639,6 +3640,7 @@ it("imports immutable private assets and checks both sites, assignment, purpose 
         proof,
         state,
         purposes: ["archive", "other"],
+        healthPurposes: ["archive"],
         fields: { purpose: "use", proofRef: "ref", revoked: "withdrawn", revokedAt: "when" },
       },
       grants: [proof, state].flatMap((resource) => [
@@ -3982,7 +3984,7 @@ it("imports immutable private assets and checks both sites, assignment, purpose 
     message: "subject denied",
   });
   expect(await open(prior)).toBeUndefined();
-  expect(await issue()).toBeUndefined();
+  expect(await issue()).toBeDefined();
   await unmergeContacts(business, company, owner, survivor, target.targetId);
   bearer = await newContext();
   const rotated = (await issue())?.split("#")[1];
@@ -4106,6 +4108,7 @@ it("imports immutable private assets and checks both sites, assignment, purpose 
     action = "figure",
     pool = business,
     signal = AbortSignal.timeout(5000),
+    people = subjects,
   ) =>
     dispatchResponse(
       { ...sender, business: pool },
@@ -4116,7 +4119,7 @@ it("imports immutable private assets and checks both sites, assignment, purpose 
         connector: "render",
         action,
         effect,
-        subjects: subjects.map((subject) => ({
+        subjects: people.map((subject) => ({
           subject,
           proof: "document",
           state: "decision",
@@ -4276,8 +4279,76 @@ it("imports immutable private assets and checks both sites, assignment, purpose 
   expect(await new Response(reportDownload?.body).text()).toBe(payload);
   media = "model/obj";
   payload = "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+  // A connector file uses the same subject bindings as an imported original.
+  const { underErasureLock } = await import("./rights-lock.ts");
+  const personalEffect = randomUUID();
+  const personal = (await underErasureLock(
+    admin,
+    company,
+    target.targetId,
+    () => call(personalEffect, "figure", business, undefined, [target.targetId]),
+    async () => {
+      expect(
+        (
+          await admin.query("select id from weft.plugins where id=$1 for update nowait", [
+            installation,
+          ])
+        ).rowCount,
+      ).toBe(1);
+    },
+  )) as { assetId: string };
+  expect(personal).toMatchObject({ assetId: expect.any(String) });
+  expect(
+    (
+      await admin.query(
+        "select sender,octet_length(authorization_hash) as size from weft.connector_effects where effect=$1",
+        [personalEffect],
+      )
+    ).rows,
+  ).toEqual([{ sender: sales.id, size: 32 }]);
+  const { personRights } = await import("../../src/rights.ts");
+  await admin.query("update weft.contacts set assignee=$1 where id=$2", [
+    owner.id,
+    target.targetId,
+  ]);
+  try {
+    const exported = await personRights(business, company, owner, target.targetId, "export");
+    expect(exported).toMatchObject({
+      review: true,
+      data: {
+        originals: expect.arrayContaining([
+          expect.objectContaining({
+            name: personal.assetId + ".obj",
+            bytes: Buffer.from(payload).toString("base64"),
+            receivedAt: expect.any(String),
+          }),
+        ]),
+      },
+    });
+    expect(JSON.stringify(exported)).not.toContain(savedId);
+    expect(JSON.stringify(exported)).not.toContain(personalEffect);
+    expect(JSON.stringify(exported)).not.toContain(sales.id);
+  } finally {
+    await admin.query("update weft.contacts set assignee=$1 where id=$2", [
+      sales.id,
+      target.targetId,
+    ]);
+  }
+  const single = await importAsset(business, company, owner, secondSession, {
+    ...input,
+    sourceKey: "individual",
+    subjects: [target.targetId],
+    purpose: "consent",
+    consent: currentEvidence,
+  });
+  if (single.outcome !== "applied") throw new Error("Missing individual original");
+  await expect(
+    admin.query("update weft.private_assets set display_name='changed' where id=$1", [
+      single.targetId,
+    ]),
+  ).rejects.toThrow("immutable original");
   const beforeRace = await counts();
-  expect(beforeRace.receipts).toBe("1");
+  expect(beforeRace.receipts).toBe("2");
   const race = () =>
     Promise.allSettled([atomic("race", currentEvidence), update(true, stateVersion)] as const);
   let outcomes: Awaited<ReturnType<typeof race>> | undefined;
@@ -4308,16 +4379,49 @@ it("imports immutable private assets and checks both sites, assignment, purpose 
   expect(withdrawal).toMatchObject({ status: "fulfilled", value: { status: "saved" } });
   expect(await renewed()).toBeUndefined();
   expect(await files()).toEqual([]);
+  expect(
+    (await admin.query("select from weft.private_assets where id=$1", [single.targetId])).rowCount,
+  ).toBe(0);
+  expect(
+    (
+      await admin.query("select operation from weft.person_rights where subject_id=$1", [
+        currentEvidence.state,
+      ])
+    ).rows,
+  ).toEqual([{ operation: 4 }]);
+  expect(
+    (await admin.query("select from weft.private_assets where id=$1", [personal.assetId])).rowCount,
+  ).toBe(0);
+  expect(
+    (
+      await admin.query("select from weft.record_subjects where kind='asset' and record_id=$1", [
+        personal.assetId,
+      ])
+    ).rowCount,
+  ).toBe(0);
+  expect(
+    (
+      await admin.query(
+        "select from weft.private_assets where id=$1 and revoked_at is not null and link_hash is null",
+        [savedId],
+      )
+    ).rowCount,
+  ).toBe(1);
+  expect(await connectorStatus(sender, installation, personalEffect)).toBe("sent");
   const committed = await counts();
   if (attempt.status === "fulfilled") {
     if (attempt.value.outcome !== "applied") throw new Error("Missing racing import");
     expect(await issueAssetLink(business, company, sales, attempt.value.targetId)).toBeUndefined();
-    expect(committed.receipts).toBe("2");
-    expect(Number(committed.assets)).toBe(Number(beforeRace.assets) + 1);
-    expect(Number(committed.subjects)).toBe(Number(beforeRace.subjects) + subjects.length);
+    expect(committed.receipts).toBe("3");
+    expect(Number(committed.assets)).toBe(Number(beforeRace.assets) - 1);
+    expect(Number(committed.subjects)).toBe(Number(beforeRace.subjects) + subjects.length - 2);
   } else {
     expect(attempt.reason).toMatchObject({ problem: "malformed" });
-    expect(committed).toEqual(beforeRace);
+    expect(committed).toEqual({
+      ...beforeRace,
+      assets: String(Number(beforeRace.assets) - 2),
+      subjects: String(Number(beforeRace.subjects) - 2),
+    });
   }
   await expect(
     atomic("revoked", { ...consent, proofVersion, version: stateVersion + 1 }),
@@ -4376,6 +4480,13 @@ it("imports immutable private assets and checks both sites, assignment, purpose 
     owner.id,
     subjects,
   ]);
+  const { openRights } = await import("../../src/rights.ts");
+  expect(await openRights(business, company, owner)).toContainEqual({
+    subject_id: target.targetId,
+    modules: ["asset"],
+    erasure: false,
+    calendar_copies: 0,
+  });
   const issued = (await issueAssetLink(business, company, owner, id))?.split("#")[1];
   if (!issued) throw new Error("Missing owner download");
   const check = () =>
@@ -4405,6 +4516,14 @@ it("imports immutable private assets and checks both sites, assignment, purpose 
   await admin.query("update weft.private_assets set expires_at=now() where id=$1", [id]);
   expect(await check()).toEqual(hidden);
   expect(await revokeAsset(business, company, owner, id)).toBe(true);
+  expect(
+    (
+      await admin.query(
+        "select distinct action_id from weft.audit_facts where target_id=$1 and action_id like 'core.asset.%' order by action_id",
+        [subjects[0]],
+      )
+    ).rows.map((row) => row.action_id),
+  ).toEqual(["core.asset.downloaded", "core.asset.linked", "core.asset.revoked"]);
   expect(await read()).toBeUndefined();
   expect(await issueAssetLink(business, company, sales, id)).toBeUndefined();
 });
@@ -6217,8 +6336,12 @@ it("serves private 3D model assets with site checks and keeps revoked assets clo
   ).toBeDefined();
   expect(await openAssetDownload(business, company, sales, assetId, token)).toBeDefined();
 
-  // Revoke the private asset: neither list nor viewer nor download can reopen it.
+  // The owner also needs assignment to revoke. Restore the original
+  // assignee afterward to isolate revocation from the visibility check.
+  expect(await revokeAsset(business, company, owner, assetId)).toBe(false);
+  await admin.query("update weft.contacts set assignee=$1 where id=$2", [owner.id, contactId]);
   expect(await revokeAsset(business, company, owner, assetId)).toBe(true);
+  await admin.query("update weft.contacts set assignee=$1 where id=$2", [sales.id, contactId]);
   expect(await listContactPrivateAssets(business, company, sales, contactId)).toEqual([]);
   expect(
     await openPrivateModelAsset(business, company, sales, contactId, assetId, "obj"),
@@ -6267,4 +6390,801 @@ it("serves private 3D model assets with site checks and keeps revoked assets clo
       (await listContactPrivateAssets(business, company, sales, contactId)).map((row) => row.id),
     ).toEqual([ids[2], newest, oldest, ids[1]]);
   }
+});
+
+it("exports only an assigned person and reapplies erasure before a restored copy opens", async () => {
+  const { personRights, coreStores } = await import("../../src/rights.ts");
+  const { replicateRights, replayRights } = await import("../../src/restore.ts");
+  const { addContactNote } = await import("../../src/contacts.ts");
+  const siteId = await createSite(business, company, owner, "Rights");
+  const subject = await createContact(business, company, owner, {
+    siteId,
+    kind: "person",
+    name: "Example",
+    phone: "1234567",
+  });
+  await addContactNote(business, company, owner, subject, "Private note");
+  const { changeContactPhone } = await import("../../src/index.ts");
+  const phone = (
+    await admin.query("select id from weft.contact_channels where contact_id=$1", [subject])
+  ).rows[0].id;
+  await changeContactPhone(business, company, owner, subject, phone, "+39 02 0000 0104");
+  const history = async () =>
+    (
+      await admin.query(
+        `select count(f.id)::int facts,count(b.id)::int bodies
+    from weft.audit_facts f left join weft.audit_content b on b.fact_id=f.id
+    where f.target_id=$1 and f.action_id='core.contact.phone_changed'`,
+        [subject],
+      )
+    ).rows[0];
+  expect(await history()).toEqual({ facts: 1, bodies: 1 });
+  const request = (operation: "export" | "erase") =>
+    personRights(business, company, owner, subject, operation);
+  expect(await personRights(business, company, sales, subject, "export")).toBeNull();
+  expect(await request("export")).toMatchObject({
+    review: false,
+    data: { notes: ["Private note"], contact: { name: "Example" } },
+  });
+  await setPersonSites(business, company, owner, owner.id, []);
+  expect(await request("export")).toBeNull();
+  expect(await request("erase")).toBeNull();
+  await setPersonSites(business, company, owner, owner.id, [siteId]);
+  expect(await request("erase")).toEqual({ review: false });
+  expect(await history()).toEqual({ facts: 1, bodies: 0 });
+  expect(await request("export")).toMatchObject({
+    data: { contact: { name: "—" }, notes: [], channels: [] },
+  });
+  const migrator = db.pool(MIGRATOR_ROLE);
+  let snapshot: Awaited<
+    ReturnType<import("../../src/restore.ts").RightsReplica["verifiedSnapshot"]>
+  > = null;
+  const replica: import("../../src/restore.ts").RightsReplica = {
+    async replicate(_, entries) {
+      snapshot = { entries, head: entries.length };
+    },
+    async verifiedSnapshot() {
+      return snapshot;
+    },
+  };
+  await expect(replayRights(migrator, company, replica, coreStores, new Map())).rejects.toThrow(
+    "unavailable",
+  );
+  await replicateRights(migrator, company, replica);
+  await admin.query("delete from weft.person_rights where subject_id=$1", [subject]);
+  await admin.query("alter table weft.contacts disable trigger rights_guard");
+  try {
+    await admin.query("update weft.contacts set name='Before',erased_at=null where id=$1", [
+      subject,
+    ]);
+  } finally {
+    await admin.query("alter table weft.contacts enable trigger rights_guard");
+  }
+  await expect(replayRights(migrator, company, replica, [], new Map())).rejects.toThrow(
+    "Missing rights handler",
+  );
+  await replayRights(migrator, company, replica, coreStores, new Map());
+  await replayRights(migrator, company, replica, coreStores, new Map());
+  expect(await request("export")).toMatchObject({ data: { contact: { name: "—" } } });
+});
+
+it("holds an inseparable family note and never exports it to either subject", async () => {
+  const { personRights, addContactNote } = await import("../../src/index.ts");
+  const siteId = await createSite(business, company, owner, "Family");
+  const create = (name: string) =>
+    createContact(business, company, owner, { siteId, kind: "person", name });
+  const parent = await create("Parent");
+  const child = await create("Minor");
+  await addContactNote(business, company, owner, parent, "Shared", {
+    subjects: [parent, child],
+    label: "restricted",
+  });
+  for (const subject of [parent, child]) {
+    expect(await personRights(business, company, owner, subject, "export")).toMatchObject({
+      review: true,
+      data: { notes: [] },
+    });
+  }
+  expect(await personRights(business, company, owner, child, "erase")).toEqual({ review: true });
+  expect(
+    (await admin.query("select body from weft.notes where contact_id=$1", [parent])).rows,
+  ).toEqual([{ body: "Shared" }]);
+});
+
+it("inventories personal stores and the reason for each exclusion", async () => {
+  const covered = {
+    "weft.action_attempts": "technical targets only",
+    "weft.activities": "activities",
+    "weft.activity_completion_events": "event identifiers only",
+    "weft.after_sales": "afterSales",
+    "weft.agenda_settings": "Company settings and budgets",
+    "weft.ai_accounts": "Staff provider credentials only, independent of customer contacts",
+    "weft.ai_provider_decisions": "Owner authorization for a company provider, no customer content",
+    "weft.ai_provider_usage": "Aggregate token counts per provider decision",
+    "weft.mailboxes": "Company addresses, site and staff delegation only",
+    "weft.mail_oppositions":
+      "Visible channel matches exported, suppression digest retained after erasure",
+    "weft.ai_alerts": "Company settings and budgets",
+    "weft.ai_budget": "Company settings and budgets",
+    "weft.ai_changes": "Company settings and budgets",
+    "weft.ai_reservations": "Company settings and budgets",
+    "weft.asset_import_limits": "Company settings and budgets",
+    "weft.assistant_confirmation_nonces": "Staff accounts and authorization only",
+    "weft.assistant_confirmation_steps": "confirmation references only",
+    "weft.assistant_confirmations": "Staff accounts and authorization only",
+    "weft.assistant_connection_rates": "Staff accounts and authorization only",
+    "weft.assistant_connection_use": "Staff accounts and authorization only",
+    "weft.assistant_connections": "Staff accounts and authorization only",
+    "weft.assistant_key_forms": "Staff accounts and authorization only",
+    "weft.assistant_person_rates": "Staff accounts and authorization only",
+    "weft.assistant_request_keys": "Staff accounts and authorization only",
+    "weft.assistant_tokens": "Staff accounts and authorization only",
+    "weft.audit_content": "Inverse bodies erased by erase_subject",
+    "weft.audit_facts": "facts retained without inverse bodies",
+    "weft.audit_retention": "Company settings and budgets",
+    "weft.automation_rules": "manual review",
+    "weft.call_queue": "Derived timestamps only",
+    "weft.call_refresh": "Derived timestamps only",
+    "weft.calendar_accounts":
+      "Appointment links exported and erased, staff identity, credentials and unrelated private events excluded",
+    "weft.calendar_history":
+      "Item history exported and erased, account and company settings belong to staff",
+    "weft.calendar_revocations":
+      "Encrypted provider revocation queue with no subject or event data",
+    "weft.companies": "Company settings and budgets",
+    "weft.company_themes": "Company settings and budgets",
+    "weft.connector_effects":
+      "sender identifies staff, authorization_hash is an opaque authorization MAC. No subject key or provider content. Keep delivery state for sender-only checks and duplicate prevention",
+    "weft.connector_inbox":
+      "Unlinked mail quarantine expires via mail_sweep. A sender address alone cannot establish identity. Delivered payloads are emptied",
+    "weft.connector_keys": "Plugin transport and installation state, no core subject mapping",
+    "weft.contact_channels": "channels",
+    "weft.contact_custom_fields": "Field definitions and catalog configuration",
+    "weft.contact_custom_values": "custom",
+    "weft.contact_merge_moves": "Contact erasure and merge review",
+    "weft.contact_merges": "Contact erasure and merge review",
+    "weft.contact_relation_facts": "technical facts only",
+    "weft.contact_relations": "Contact erasure and merge review",
+    "weft.contact_status_changes": "status references only",
+    "weft.contact_statuses": "Field definitions and catalog configuration",
+    "weft.contacts": "Contact erasure and merge review",
+    "weft.conversation_alerts": "Notification delivery references and staff preferences",
+    "weft.conversation_attachments": "Message and original handlers",
+    "weft.conversation_channels": "Field definitions and catalog configuration",
+    "weft.conversation_messages": "Message and original handlers",
+    "weft.conversation_sequence_enrollments": "sequences",
+    "weft.conversation_sequences": "Field definitions and catalog configuration",
+    "weft.conversation_templates": "Field definitions and catalog configuration",
+    "weft.conversation_threads": "messages",
+    "weft.conversation_wait_rules": "Field definitions and catalog configuration",
+    "weft.deal_moves": "Deal export and stage references",
+    "weft.deal_stages": "Field definitions and catalog configuration",
+    "weft.deals": "deals",
+    "weft.document_counters": "Field definitions and catalog configuration",
+    "weft.document_numbers": "Field definitions and catalog configuration",
+    "weft.document_series": "Field definitions and catalog configuration",
+    "weft.duplicate_checks": "matching references only",
+    "weft.duplicate_keys": "refreshed by contact triggers",
+    "weft.external_effects": "Job scheduling and operational references",
+    "weft.file_byte_drops": "File access revocation and cleanup",
+    "weft.file_capabilities": "File access revocation and cleanup",
+    "weft.file_uploads": "Staging and print metadata without original bytes",
+    "weft.files": "files",
+    "weft.import_records": "import references only",
+    "weft.import_sessions": "Job scheduling and operational references",
+    "weft.inbound_keys": "Plugin transport and installation state, no core subject mapping",
+    "weft.index_builds": "Job scheduling and operational references",
+    "weft.install_codes": "Staff accounts and authorization only",
+    "weft.jobs": "Job scheduling and operational references",
+    "weft.notes": "notes",
+    "weft.notification_emails": "Notification delivery references and staff preferences",
+    "weft.notification_mail_sent": "Notification delivery references and staff preferences",
+    "weft.notification_preferences": "Notification delivery references and staff preferences",
+    "weft.notifications": "body-free references",
+    "weft.oauth_clients": "Staff accounts and authorization only",
+    "weft.oauth_grants": "Staff accounts and authorization only",
+    "weft.oauth_refresh": "Staff accounts and authorization only",
+    "weft.oauth_requests": "Staff accounts and authorization only",
+    "weft.order_revisions": "Quote export and contract review",
+    "weft.outbox": "Job scheduling and operational references",
+    "weft.payment_events": "Quote export and contract review",
+    "weft.person_appearance": "Staff accounts and authorization only",
+    "weft.person_rights": "recovery references only",
+    "weft.pings": "Job scheduling and operational references",
+    "weft.plugin_company_records": "Record erasure or plugin review",
+    "weft.plugin_contexts": "Plugin transport and installation state, no core subject mapping",
+    "weft.plugin_counters": "Plugin transport and installation state, no core subject mapping",
+    "weft.plugin_data": "manual review",
+    "weft.plugin_event_contexts":
+      "Plugin transport and installation state, no core subject mapping",
+    "weft.plugin_jobs": "Plugin transport and installation state, no core subject mapping",
+    "weft.plugin_numbers": "Plugin transport and installation state, no core subject mapping",
+    "weft.plugin_write_receipts":
+      "Plugin transport and installation state, no core subject mapping",
+    "weft.plugins": "Plugin transport and installation state, no core subject mapping",
+    "weft.price_lists": "Field definitions and catalog configuration",
+    "weft.prices": "Field definitions and catalog configuration",
+    "weft.private_assets":
+      "Imports, messages and connector files share subject-scoped export, erasure and withdrawal handlers",
+    "weft.private_plugin_packages":
+      "Plugin transport and installation state, no core subject mapping",
+    "weft.product_variants": "Field definitions and catalog configuration",
+    "weft.products": "Field definitions and catalog configuration",
+    "weft.push_devices": "Notification delivery references and staff preferences",
+    "weft.push_queue": "Notification delivery references and staff preferences",
+    "weft.quote_line_facts": "Staging and print metadata without original bytes",
+    "weft.quote_line_kinds": "Field definitions and catalog configuration",
+    "weft.quote_lines": "Quote export and contract review",
+    "weft.quote_prints": "Staging and print metadata without original bytes",
+    "weft.quotes": "quotes",
+    "weft.record_links": "Record references without values",
+    "weft.record_reviews": "Record references without values",
+    "weft.record_shares": "Record references without values",
+    "weft.record_subjects": "rights_shared and subject cleanup",
+    "weft.record_type_versions": "Field definitions and catalog configuration",
+    "weft.record_types": "Field definitions and catalog configuration",
+    "weft.records": "Record erasure or plugin review",
+    "weft.role_grants": "Staff accounts and authorization only",
+    "weft.roles": "Staff accounts and authorization only",
+    "weft.sales_print_settings": "Field definitions and catalog configuration",
+    "weft.sales_revisions": "Quote export and contract review",
+    "weft.schedules": "Job scheduling and operational references",
+    "weft.session_proofs": "Staff accounts and authorization only",
+    "weft.sites": "Company settings and budgets",
+    "weft.task_changes": "taskChanges",
+    "weft.tax_regime_checks": "Field definitions and catalog configuration",
+    "weft.tax_regime_documents": "Field definitions and catalog configuration",
+    "weft.tax_regime_selection": "Field definitions and catalog configuration",
+    "weft.team_effects": "technical references",
+    "weft.user_roles": "Staff accounts and authorization only",
+    "weft.user_sites": "Staff accounts and authorization only",
+    "weft_auth.account_locks": "Staff authentication only",
+    "weft_auth.accounts": "Staff authentication only",
+    "weft_auth.audited_writes": "technical references",
+    "weft_auth.imported_credentials": "Staff authentication only",
+    "weft_auth.lockout_settings": "Staff authentication only",
+    "weft_auth.password_resets": "Staff authentication only",
+    "weft_auth.recovery_codes": "Staff authentication only",
+    "weft_auth.reset_request_events": "Staff authentication only",
+    "weft_auth.sessions": "Staff authentication only",
+    "weft_auth.sign_in_failures": "Staff authentication only",
+    "weft_auth.two_factors": "Staff authentication only",
+    "weft_auth.users": "Staff authentication only",
+    "weft_auth.verifications": "Staff authentication only",
+    "weft_index.keys": "projection of cleaned index",
+    "weft_index_data.keys": "erased with contact",
+    "weft_meta.actions": "Schema and shared metadata",
+    "weft_meta.assistant_follows": "Schema and shared metadata",
+    "weft_meta.assistant_reviews": "Schema and shared metadata",
+    "weft_meta.contact_relation_types": "Schema and shared metadata",
+    "weft_meta.contact_sources": "Schema and shared metadata",
+    "weft_meta.contact_status_colours": "Schema and shared metadata",
+    "weft_meta.contact_status_types": "Schema and shared metadata",
+    "weft_meta.deal_stage_types": "Schema and shared metadata",
+    "weft_meta.disk_budget": "Schema and shared metadata",
+    "weft_meta.grant_companies": "Schema and shared metadata",
+    "weft_meta.official_plugins": "Schema and shared metadata",
+    "weft_meta.ready_contact_statuses": "Schema and shared metadata",
+    "weft_meta.ready_deal_stages": "Schema and shared metadata",
+    "weft_meta.ready_role_grants": "Schema and shared metadata",
+    "weft_meta.ready_roles": "Schema and shared metadata",
+    "weft_meta.resource_fields": "Schema and shared metadata",
+    "weft_meta.resources": "Schema and shared metadata",
+    "weft_meta.schema_migrations": "Schema and shared metadata",
+  };
+  // Inventory every relation, including indirect foreign keys, arbitrary
+  // column names and free text or JSON with no declared relationship.
+  const inventory = async () =>
+    (
+      await admin.query<{ store: string }>(`
+    select n.nspname||'.'||c.relname as store
+    from pg_class c join pg_namespace n on n.oid=c.relnamespace
+    where n.nspname like 'weft%' and c.relkind in ('r','p','v','m','f')`)
+    ).rows
+      .map((row) => row.store)
+      .sort();
+  expect(await inventory()).toEqual(Object.keys(covered).sort());
+  await admin.query("begin");
+  try {
+    await admin.query(`
+      create table weft.probe_fk(person uuid references weft.contacts(id));
+      create table weft.probe_subject(link uuid references weft.record_subjects(id));
+      create table weft.probe_named(target_id uuid);
+      create table weft.probe_json(payload jsonb);
+      create table weft.probe_text(body text)`);
+    expect((await inventory()).filter((name) => !Object.hasOwn(covered, name))).toEqual([
+      "weft.probe_fk",
+      "weft.probe_json",
+      "weft.probe_named",
+      "weft.probe_subject",
+      "weft.probe_text",
+    ]);
+  } finally {
+    await admin.query("rollback");
+  }
+});
+
+it("exports merged rights by site and replays one held request before resolution", async () => {
+  const { personRights, openRights, coreStores } = await import("../../src/rights.ts");
+  const { replicateRights, replayRights } = await import("../../src/restore.ts");
+  const { addContactNote } = await import("../../src/index.ts");
+  const a = await createSite(business, company, owner, "First");
+  const b = await createSite(business, company, owner, "Second");
+  const survivor = await createContact(business, company, owner, {
+    siteId: a,
+    kind: "person",
+    name: "Survivor",
+  });
+  const absorbed = await createContact(business, company, owner, {
+    siteId: b,
+    kind: "person",
+    name: "Absorbed",
+    phone: "1234567",
+  });
+  const bytes = Buffer.from("Synthetic original");
+  const assetId = randomUUID();
+  await admin.query(
+    `with original as (
+    insert into weft.private_assets(company_id,id,purpose,media_type,display_name,original,fingerprint)
+    values ($1,$2,'operational','application/octet-stream','held.bin',$3,sha256($3)) returning id)
+    insert into weft.record_subjects(company_id,kind,record_id,subject_id,origin,label,restricted)
+    select $1,'asset',id,$4,'sample','original',true from original`,
+    [company, assetId, bytes, survivor],
+  );
+  await addContactNote(business, company, owner, absorbed, "Moved");
+  await mergeContacts(business, company, owner, survivor, absorbed);
+  const request = (op: "export" | "erase" | "resolve") =>
+    personRights(business, company, owner, survivor, op);
+  expect(await request("export")).toMatchObject({
+    review: false,
+    data: {
+      originals: [{ bytes: bytes.toString("base64") }],
+      merged: [{ name: "Absorbed" }],
+      notes: ["Moved"],
+      channels: [{ kind: "phone" }],
+    },
+  });
+  expect(
+    (
+      await admin.query(
+        "select actor_name,via from weft.audit_facts where target_id=$1 and action_id='core.asset.downloaded'",
+        [survivor],
+      )
+    ).rows,
+  ).toEqual([{ actor_name: owner.id, via: "web" }]);
+  await setPersonSites(business, company, owner, owner.id, [a]);
+  expect(await request("export")).toMatchObject({
+    review: true,
+    data: { merged: [], notes: [], channels: [] },
+  });
+  await setPersonSites(business, company, owner, owner.id, [a, b]);
+  for (let i = 0; i < 2; i++) expect(await request("erase")).toEqual({ review: true });
+  expect(await openRights(business, company, sales)).toEqual([]);
+  expect(await openRights(business, company, owner)).toEqual([
+    { subject_id: survivor, modules: ["merge"], erasure: true, calendar_copies: 0 },
+  ]);
+  const migrator = db.pool(MIGRATOR_ROLE);
+  let snapshot: Awaited<
+    ReturnType<import("../../src/restore.ts").RightsReplica["verifiedSnapshot"]>
+  > = null;
+  const replica: import("../../src/restore.ts").RightsReplica = {
+    async replicate(_, entries) {
+      snapshot = { entries, head: entries.length };
+    },
+    async verifiedSnapshot() {
+      return snapshot;
+    },
+  };
+  await replicateRights(migrator, company, replica);
+  const decisions = async () =>
+    (await replica.verifiedSnapshot(company))?.entries
+      .filter((e) => e.subject === survivor)
+      .map((e) => e.operation);
+  expect(await decisions()).toEqual([5]);
+  await admin.query("delete from weft.person_rights where subject_id=$1", [survivor]);
+  // Simulate an older backup with a still-live original.
+  await admin.query("alter table weft.private_assets disable trigger immutable_original");
+  try {
+    await admin.query("update weft.private_assets set revoked_at=null where id=$1", [assetId]);
+  } finally {
+    await admin.query("alter table weft.private_assets enable trigger immutable_original");
+  }
+  expect(await issueAssetLink(business, company, owner, assetId)).toBeDefined();
+  await replayRights(migrator, company, replica, coreStores, new Map());
+  expect(await issueAssetLink(business, company, owner, assetId)).toBeUndefined();
+  expect(await request("resolve")).toEqual({ review: true });
+  await unmergeContacts(business, company, owner, survivor, absorbed);
+  expect(await request("resolve")).toEqual({ review: false });
+  expect(await openRights(business, company, owner)).toEqual([]);
+  await replicateRights(migrator, company, replica);
+  expect(await decisions()).toEqual([5, 1]);
+  await admin.query("delete from weft.person_rights where subject_id=$1", [survivor]);
+  await admin.query("alter table weft.contacts disable trigger rights_guard");
+  try {
+    await admin.query("update weft.contacts set erased_at=null,name='Survivor' where id=$1", [
+      survivor,
+    ]);
+  } finally {
+    await admin.query("alter table weft.contacts enable trigger rights_guard");
+  }
+  // The backup predates the unmerge, even though its verified journal
+  // includes the later resolution. Replaying twice must preserve the prefix.
+  await mergeContacts(business, company, owner, survivor, absorbed);
+  await replayRights(migrator, company, replica, coreStores, new Map());
+  await replayRights(migrator, company, replica, coreStores, new Map());
+  expect(await openRights(business, company, owner)).toEqual([
+    { subject_id: survivor, modules: ["merge"], erasure: true, calendar_copies: 0 },
+  ]);
+  expect(await request("erase")).toEqual({ review: true });
+  await replicateRights(migrator, company, replica);
+  expect(await decisions()).toEqual([5, 1]);
+  await unmergeContacts(business, company, owner, survivor, absorbed);
+  expect(await request("resolve")).toEqual({ review: false });
+  expect(await openRights(business, company, owner)).toEqual([]);
+  expect(await request("export")).toMatchObject({ data: { contact: { name: "—" } } });
+});
+
+it("erases calendar links and history without exposing private events or resurrecting a cancelled meeting", async () => {
+  const { addContactActivity, personRights, installOfficialPlugin } = await import(
+    "../../src/index.ts"
+  );
+  const { underErasureLock } = await import("./rights-lock.ts");
+  const siteId = await createSite(business, company, owner, "Calendar privacy");
+  const subject = await createContact(business, company, owner, {
+    siteId,
+    kind: "person",
+    name: "Meeting",
+  });
+  await addContactActivity(business, company, owner, subject, {
+    kind: "meeting",
+    title: "Appointment",
+    localTime: "2054-01-03T11:00",
+    assignee: null,
+  });
+  const item = (await admin.query("select id from weft.activities where contact_id=$1", [subject]))
+    .rows[0].id;
+  await admin.query("begin");
+  try {
+    await admin.query("select set_config('weft.company_id',$1,true)", [company]);
+    await admin.query("update weft.activities set calendar_cancelled=true where id=$1", [item]);
+    await admin.query("commit");
+  } finally {
+    await admin.query("rollback");
+  }
+  await installOfficialPlugin(business, company, owner, "com.weft.google-calendar");
+  const other = randomUUID();
+  const links = {
+    external: { item, etag: "private-tag", state: "retired", start: 100, end: 200 },
+    unrelated: { item: other, start: 400, end: 500 },
+  };
+  const events = { unlinked: { summary: "Private title" } };
+  await admin.query(
+    "insert into weft.calendar_history(company_id,person,operation,item) values($1,$2,'cancel',$3),($1,$2,'move',$4),($1,$2,'disconnect',null)",
+    [company, owner.id, item, other],
+  );
+  for (const key of ["connected", "disconnected"]) {
+    await admin.query(
+      "insert into weft.calendar_accounts(company_id,person,identity_hash,sealed,links,private_events) values($1,$2,$3,$4,$5,$6)",
+      [company, owner.id, key, key === "connected" ? Buffer.from("fixture") : null, links, events],
+    );
+  }
+  const probe = async () => {
+    expect(
+      (
+        await admin.query(
+          "select id from weft.calendar_accounts where person=$1 for update nowait",
+          [owner.id],
+        )
+      ).rowCount,
+    ).toBe(2);
+  };
+  await underErasureLock(
+    admin,
+    company,
+    subject,
+    () =>
+      asViewer(business, company, owner, (c) =>
+        c.query("select weft.calendar_web('view','{}',null)"),
+      ),
+    probe,
+  );
+  const tick = (version: string | null) =>
+    withCompany(jobs, company, (c) =>
+      c.query("select weft.calendar_job($1,null) snapshot", [version]),
+    );
+  const snapshot = (await underErasureLock(admin, company, subject, () => tick(null), probe))
+    .rows[0].snapshot;
+  expect(snapshot.version).toBeTruthy();
+  const exported = await personRights(business, company, owner, subject, "export");
+  expect(exported).toMatchObject({
+    data: {
+      activities: [
+        {
+          calendarCancelled: true,
+          calendar: {
+            history: [{ operation: "cancel" }],
+            links: [
+              { state: "retired", start: 100 },
+              { state: "retired", start: 100 },
+            ],
+          },
+        },
+      ],
+    },
+  });
+  expect(JSON.stringify(exported)).not.toMatch(
+    /Private title|private-tag|unlinked|external|connected|fixture/,
+  );
+  const check = () => personRights(business, company, owner, subject, "check");
+  expect(await check()).toEqual({ review: false });
+  await admin.query("update weft.calendar_accounts set links=links || $1::jsonb where person=$2", [
+    {
+      sent: { item, start: 100, end: 200 },
+      removed: { item, state: "confirm", remote: null },
+      cancelled: { item, state: "conflict", remote: null },
+      private: { item, external: true },
+    },
+    owner.id,
+  ]);
+  expect(await check()).toEqual({ review: false, calendarCopies: 2 });
+  // A held request with its blocker cleared still needs explicit resolution.
+  await admin.query(
+    `insert into weft.person_rights(company_id,ordinal,operation,subject_id)
+     select $1,coalesce(max(ordinal),0)+1,5,$2 from weft.person_rights where company_id=$1`,
+    [company, subject],
+  );
+  expect(await personRights(business, company, owner, subject, "erase")).toEqual({
+    review: true,
+    calendarCopies: 2,
+  });
+  const { openRights } = await import("../../src/rights.ts");
+  expect(await openRights(business, company, owner)).toContainEqual({
+    subject_id: subject,
+    erasure: true,
+    modules: [],
+    calendar_copies: 2,
+  });
+  expect(await personRights(business, company, owner, subject, "resolve")).toEqual({
+    review: false,
+    calendarCopies: 2,
+  });
+  expect(await check()).toEqual({ review: false });
+  expect((await tick(snapshot.version)).rows[0].snapshot).toBeNull();
+  const rows = await admin.query(
+    "update weft.calendar_accounts set private_events=$1 where person=$2 returning links,private_events,octet_length(erased_events[1]) n",
+    [{ ...events, external: { summary: "Forgotten" } }, owner.id],
+  );
+  expect(rows.rowCount).toBe(2);
+  for (const row of rows.rows)
+    expect(row).toEqual({ links: { unrelated: links.unrelated }, private_events: events, n: 32 });
+  expect(
+    (
+      await admin.query(
+        "select operation from weft.calendar_history where person=$1 order by seq",
+        [owner.id],
+      )
+    ).rows,
+  ).toEqual([{ operation: "move" }, { operation: "disconnect" }]);
+  expect((await admin.query("select from weft.activities where id=$1", [item])).rowCount).toBe(0);
+});
+
+it("serializes erasure against a second connection and removes task history", async () => {
+  const { addContactActivity, changeContactTask, addContactNote, personRights } = await import(
+    "../../src/index.ts"
+  );
+  const siteId = await createSite(business, company, owner, "Tasks");
+  const subject = await createContact(business, company, owner, {
+    siteId,
+    kind: "person",
+    name: "Task owner",
+  });
+  await addContactActivity(business, company, owner, subject, {
+    kind: "task",
+    title: "Old title",
+    localTime: "2030-01-03T11:00",
+    assignee: owner.id,
+  });
+  const task = (
+    await admin.query("select id,revision from weft.activities where contact_id=$1", [subject])
+  ).rows[0];
+  await changeContactTask(business, company, owner, subject, {
+    operation: "complete",
+    task: task.id,
+    revision: task.revision ?? task.id,
+  });
+  expect(await personRights(business, company, owner, subject, "export")).toMatchObject({
+    data: { taskChanges: [{ title: "Old title" }] },
+  });
+  const { underErasureLock } = await import("./rights-lock.ts");
+  for (const sql of ["select weft.sweep_audit_retention()", "select weft.sweep_task_snapshots()"]) {
+    await underErasureLock(
+      admin,
+      company,
+      subject,
+      () => withCompany(jobs, company, (c) => c.query(sql)),
+      async () => {
+        expect(
+          (
+            await admin.query(
+              "select id from weft.task_changes where contact_id=$1 for update nowait",
+              [subject],
+            )
+          ).rowCount,
+        ).toBe(1);
+      },
+    );
+  }
+  const write = () => addContactNote(business, company, owner, subject, "Late");
+  let racing: Promise<unknown> | undefined;
+  await asViewer(business, company, owner, async (c) => {
+    await c.query("select weft.person_request($1,'erase')", [subject]);
+    racing = write().catch((error: unknown) => error);
+    await expect
+      .poll(
+        async () =>
+          (
+            await admin.query(
+              "select count(*)::int n from pg_stat_activity where datname=current_database() and pg_backend_pid()<>pid and cardinality(pg_blocking_pids(pid))>0",
+            )
+          ).rows[0].n,
+      )
+      .toBeGreaterThan(0);
+  });
+  expect(await racing).toBeInstanceOf(Error);
+  await expect(write()).rejects.toThrow();
+  for (const table of ["task_changes", "notes", "activities"])
+    expect(
+      (await admin.query(`select from weft.${table} where contact_id=$1`, [subject])).rowCount,
+    ).toBe(0);
+  expect(
+    (
+      await admin.query(
+        `select f.action_id,f.actor_name,b.id from weft.audit_facts f left join weft.audit_content b on b.fact_id=f.id where f.target_id=$1 and f.action_id like 'core.contact.data_%' order by f.action_id`,
+        [subject],
+      )
+    ).rows,
+  ).toEqual(
+    ["erased", "exported"].map((op) => ({
+      action_id: `core.contact.data_${op}`,
+      actor_name: owner.id,
+      id: null,
+    })),
+  );
+});
+
+it("exports after-sales and historical rights without disclosing other subjects", async () => {
+  const { personRights } = await import("../../src/rights.ts");
+  const site = await createSite(business, company, owner, "Service");
+  const buyer = await createContact(business, company, owner, {
+    siteId: site,
+    kind: "person",
+    name: "Buyer",
+  });
+  await admin.query(
+    `insert into weft.after_sales(company_id,contact_id,site_id,kind,detail,state,history)
+ values($1,$2,$3,'ticket','Check fit','open',jsonb_build_array(jsonb_build_object('state','open','author',$4::uuid)))`,
+    [company, buyer, site, owner.id],
+  );
+  await admin.query(
+    `with item as (
+ insert into weft.sales_revisions(company_id,id,kind,number,revision,payload) values($1,gen_random_uuid(),'order','Sample',1,'{"purpose":"operational","document":{"title":"First"}}') returning id)
+ insert into weft.record_subjects(company_id,kind,record_id,subject_id,origin,label,restricted)
+ select $1,'sales_revision',id,$2,'sample','order',false from item`,
+    [company, buyer],
+  );
+  const result = await personRights(business, company, owner, buyer, "export");
+  expect(result).toMatchObject({
+    review: false,
+    data: {
+      salesRevisions: [{ document: { title: "First" } }],
+      afterSales: [{ detail: "Check fit", history: [{ state: "open" }] }],
+    },
+  });
+  expect(JSON.stringify(result)).not.toContain(owner.id);
+  expect(await personRights(business, company, owner, buyer, "erase")).toEqual({ review: true });
+});
+
+it("serializes every guarded delete and evidence withdrawal before touching rows", async () => {
+  const { underErasureLock } = await import("./rights-lock.ts");
+  const { createContact, createSite } = await import("../../src/index.ts");
+  const siteId = await createSite(business, company, owner, "Lock probes");
+  const subject = await createContact(business, company, owner, {
+    siteId,
+    kind: "person",
+    name: "Probe",
+  });
+  const statements = await admin.query<{
+    sql: string;
+  }>(`select format('delete from %s where false',tgrelid::regclass) as sql
+    from pg_trigger where tgname='rights_lock' and (tgtype & 8)<>0`);
+  expect(statements.rowCount).toBeGreaterThanOrEqual(19);
+  const writer = await db.connect("admin");
+  for (const sql of [
+    ...statements.rows.map((row) => row.sql),
+    "update weft.plugin_company_records set value=value where false",
+  ]) {
+    await underErasureLock(admin, company, subject, async () => {
+      await writer.query("begin");
+      try {
+        await writer.query("select set_config('weft.company_id',$1,true)", [company]);
+        await writer.query(sql);
+      } finally {
+        await writer.query("rollback");
+      }
+    });
+  }
+}, 15000);
+
+it("rejects row locks before the team lock in guarded writers", async () => {
+  const tables = await admin.query<{
+    name: string;
+  }>(`select c.relname as name from pg_trigger t join pg_class c on t.tgrelid=c.oid
+ where t.tgname='rights_lock' and c.relnamespace='weft'::regnamespace`);
+  const guarded = new Set(tables.rows.map((r) => r.name));
+  // A cascade can request the team lock even when the caller never writes
+  // a guarded table directly. Check the first statement of maintenance paths.
+  const entries = [
+    "sweep_plugins",
+    "sweep_audit_retention",
+    "file_prune_capabilities",
+    "file_prune_uploads",
+    "file_reap",
+    "file_publish_hold",
+    "file_publish",
+    "file_abandon",
+    "inbound_accept",
+    "connector_response",
+    "calendar_web",
+    "calendar_job",
+  ];
+  const first = await admin.query(
+    "select proname,prosrc from pg_proc where pronamespace='weft'::regnamespace and proname=any($1)",
+    [entries],
+  );
+  expect(first.rowCount).toBe(entries.length);
+  for (const entry of first.rows)
+    expect(entry.prosrc, entry.proname).toMatch(/\bbegin\s+perform weft\.lock_team\(/i);
+  expect(
+    (
+      await admin.query(
+        "select tgrelid::regclass::text from pg_trigger where tgname='rights_lock' and tgrelid<>'weft.plugin_company_records'::regclass and (tgtype & 31)<>30",
+      )
+    ).rows,
+  ).toEqual([]);
+  const inverted = (body: string) => {
+    const sql = body.toLowerCase().replace(/--[^\n]*|\/\*[\s\S]*?\*\//g, "");
+    const lock = sql.search(/\bfor\s+(?:no\s+key\s+|key\s+)?(?:update|share)\b/);
+    if (lock < 0 || /weft\.(?:lock_team|team_effect|plugin_manager)\s*\(/.test(sql.slice(0, lock)))
+      return false;
+    // A lock within a single UPDATE statement follows the statement trigger.
+    const later = sql.slice(sql.indexOf(";", lock) + 1);
+    return [...later.matchAll(/\b(?:update|insert\s+into|delete\s+from)\s+weft\.(\w+)/g)].some(
+      (match) => guarded.has(match[1] ?? ""),
+    );
+  };
+  expect(
+    inverted(
+      "select * from weft.contacts for share; perform weft.lock_team(company); update weft.automation_rules set paused=true;",
+    ),
+  ).toBe(true);
+  const routines = await admin.query<{ proname: string; prosrc: string }>(
+    `select proname,prosrc from pg_proc where pronamespace='weft'::regnamespace`,
+  );
+  // Private anchor helpers run inside an already locked activity, service
+  // or sequence mutation. They never acquire contact rows themselves.
+  const anchors = new Set([
+    "conversation_recalculate_anchor",
+    "conversation_skip_expired",
+    "conversation_stop_anchor",
+  ]);
+  expect(
+    routines.rows
+      .filter(
+        ({ prosrc, proname }) =>
+          inverted(prosrc) &&
+          (!anchors.has(proname) ||
+            /from\s+weft\.contacts\b[^;]*\bfor\s+(?:update|share)/i.test(prosrc)),
+      )
+      .map((r) => r.proname),
+  ).toEqual([]);
 });

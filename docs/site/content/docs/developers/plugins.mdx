@@ -739,6 +739,12 @@ Each list accepts up to 64 distinct entries. Type and line keys start with a low
 
 The host calls `setPluginAnchor(pool, target, token, { source: "activity", id, type: "repair", line: "north" })` with a live contact-scoped `core.plugin.records@1` context. Use `after_sales` for a case. Supply at least one key. A write replaces both keys, so repeat any value to keep. Classify before completion. The core checks the session, contact, site, activity permissions, case access and enabled manifest. A plugin cannot replace another plugin's classification. Disabling it retains stored keys but removes them from matching. The audit action `core.plugin.anchor.changed@1` records only identifiers and the source. There is no new RPC or MCP tool.
 
+## Personal data handlers
+
+Declare health-related purposes as a subset of `data.consentEvidence.purposes` in `healthPurposes`. Withdrawal invalidates the bound originals. For health purposes, the host also removes individual originals and holds shared ones for privacy review. Other withdrawals block the purpose without deleting the original.
+
+Implement the SDK `RightsHandler` for each additional store. Handle a contact or a plugin person with a stable opaque ID. Include derived indexes and caches. On withdrawal, `eraseHealthData` distinguishes destructive cleanup from a purpose block. For `detach`, remove only the named person's participation and keep the shared record blocked until the adapter has safely separated it. Never return another person's fields. Register required stores with `rightsRegistry` and make each operation safe to replay. The adapter contract does not grant RPC or assistant access.
+
 ## Declarative 3D model viewer
 
 A declarative view in `contact.detail.tab` may include a `model` block rendered entirely by the core without plugin scripts or stylesheets.
