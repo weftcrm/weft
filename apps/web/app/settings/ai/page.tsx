@@ -309,11 +309,12 @@ async function directAction(
       limit: Number(data.get("tokens")),
     });
   })().catch(() => false);
-  redirect("/settings/ai?" + (ok ? "saved=1" : "refused=1") + "#direct");
+  redirect(ok ? "/settings/ai?saved=1#direct" : "/settings/ai?directError=1#direct");
 }
 async function renderDirect(
   { pool, company, person }: Awaited<ReturnType<typeof access>>,
   load: boolean,
+  failed: boolean,
 ) {
   const scope = { business: pool, companyId: company, actor: person };
   const state = await directSettings(scope);
@@ -333,6 +334,7 @@ async function renderDirect(
     <section className="room__section" id="direct">
       <h2 className="room__heading">{t("personal.key")}</h2>
       <p className="room__text">{t("direct.info")}</p>
+      {failed && <p role="alert">{t("direct.error")}</p>}
       {state ? (
         <>
           <p>
@@ -391,7 +393,7 @@ async function renderDirect(
             </form>
           ) : (
             <>
-              {models && <p role="alert">{t("ai.refused")}</p>}
+              {models && <p role="alert">{t("direct.error")}</p>}
               <a href="/settings/ai?models=1#direct">{t("direct.load")}</a>
             </>
           )}
@@ -436,7 +438,13 @@ async function renderDirect(
 export default async function AiPage({
   searchParams,
 }: {
-  searchParams: Promise<{ refused?: string; saved?: string; models?: string; catalog?: string }>;
+  searchParams: Promise<{
+    refused?: string;
+    saved?: string;
+    directError?: string;
+    models?: string;
+    catalog?: string;
+  }>;
 }) {
   const { pool, company, person } = await access();
   const t = await requestTranslator();
@@ -518,7 +526,13 @@ export default async function AiPage({
           <Submit primary label={t("ai.save")} />
         </form>
       </section>
-      {await renderDirect({ pool, company, person }, query.models === "1")}
+      {
+        await renderDirect(
+          { pool, company, person },
+          query.models === "1",
+          query.directError === "1",
+        )
+      }
       {await renderSurplus({ pool, company, person })}
       {accessPolicy && (
         <section className="room__section">

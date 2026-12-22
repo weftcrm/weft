@@ -102,6 +102,7 @@
   "automation.record": "Record del plugin creato",
   "ai.suspended": "Surplus sospeso. Fornitore atteso {expected}, dichiarato {received}.",
   "ai.notice": "È stato raggiunto il limite mensile di crediti AI.",
+  "direct.error": "Richiesta non riuscita. Verifica chiave, regione, modello, limite di uscita e ruoli selezionati. Se la prova fallisce la chiave resta inattiva.",
   "direct.info": "Il fornitore addebita direttamente al titolare. Usa una chiave abilitata per la regione indicata. La prova a pagamento sospende la configurazione precedente.",
   "direct.pending": "Da verificare",
   "direct.usage": "Ultima richiesta · token in ingresso / uscita",

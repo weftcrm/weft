@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { expect, it, vi } from "vitest";
 import {
   activateDirect,
+  availableDirect,
   BUSINESS_ROLE,
   connectDirect,
   createOwner,
@@ -102,12 +103,28 @@ it("binds paid calls to a tested destination, role and single operation", async 
       call.revision = active.revision;
       await expect(questionDirect(staff, call, question)).rejects.toThrow("ai_policy");
       await setPersonRoles(business, company, owner, user.id, [role.id]);
+      expect(await availableDirect(staff)).toEqual({
+        id: "openai",
+        revision: active.revision,
+        model: "fixture",
+        limit: 32,
+        health: false,
+      });
+      await expect(
+        healthDirect(
+          staff,
+          { ...call, requestId: randomUUID() },
+          { installation: randomUUID(), action: "test", people: [] },
+          question.signal,
+        ),
+      ).rejects.toThrow("ai_policy");
       const results = await Promise.allSettled([
         questionDirect(staff, call, question),
         questionDirect(staff, call, question),
       ]);
       expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
       await setPersonRoles(business, company, owner, user.id, []);
+      expect(await availableDirect(staff)).toBeNull();
       await expect(
         questionDirect(staff, { ...call, requestId: randomUUID() }, question),
       ).rejects.toThrow("ai_policy");

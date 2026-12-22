@@ -102,6 +102,7 @@
   "automation.record": "Plugin record created",
   "ai.suspended": "Surplus suspended. Expected provider {expected}, reported {received}.",
   "ai.notice": "The monthly AI credit limit was reached.",
+  "direct.error": "Request failed. Check the key, region, model, output limit and selected roles. A failed probe leaves the key inactive.",
   "direct.info": "The provider bills the owner directly. Use a key enabled for the selected region. The paid test suspends the previous configuration.",
   "direct.pending": "Awaiting verification",
   "direct.usage": "Last request · input / output tokens",
