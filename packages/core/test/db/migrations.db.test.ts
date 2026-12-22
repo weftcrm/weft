@@ -118,6 +118,7 @@ const SHIPPED = [
   "0109_consent_requests",
   "0110_meta_leads",
   "0111_knowledge",
+  "0112_whatsapp",
 ];
 
 const databases: TestDatabase[] = [];

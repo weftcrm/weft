@@ -2,6 +2,10 @@
 
 You need Node.js 24 (the version CI tests; the commands run TypeScript files directly with node), pnpm 12, and PostgreSQL 19 or 18 for the database tests. Details are in [CONTRIBUTING](../CONTRIBUTING.md).
 
+## WhatsApp Business
+
+Use the sealed Conversations browser scenario with the test-only [provider fixture](../apps/web/test/browser/whatsapp-provider.mjs). It submits a text reply and a 5 MB PDF and checks the template preview. The PostgreSQL conversation suite covers line permissions, account-wide suppression, delivery races, attachment recovery and erasure. The install edge probe checks the 4 MiB boundary. Keep real credentials out of these tests.
+
 ## Checks without a database
 
 ```sh

@@ -52,6 +52,8 @@ import {
   POST as authPost,
   PUT as authPut,
 } from "../../app/api/auth/[...all]/route";
+import { POST as uploadWhatsApp } from "../../app/plugins/conversations/[thread]/files/route";
+import { GET as exportWhatsApp } from "../../app/plugins/conversations/unprocessed/route";
 import AcceptancePage, { generateMetadata } from "../../app/settings/acceptance/page";
 import {
   addPerson,
@@ -545,6 +547,7 @@ describe("auth acceptance gate on the web", () => {
       "/api/connectors",
       "/api/connectors/mail",
       "/api/connectors/meta",
+      "/api/connectors/whatsapp",
       "/appearance",
       "/consent",
       "/consent/file",
@@ -559,6 +562,8 @@ describe("auth acceptance gate on the web", () => {
       "/oauth/continue/[rid]",
       "/oauth/keys",
       "/plugins/[pluginId]/actions",
+      "/plugins/conversations/[thread]/files",
+      "/plugins/conversations/unprocessed",
       "/records/export",
       "/settings/audit",
       "/settings/plugins/private",
@@ -580,6 +585,20 @@ describe("auth acceptance gate on the web", () => {
         method: "POST",
         headers: { ...visitor, origin: BASE },
       });
+      const upload = new NextRequest(`${BASE}/plugins/conversations/${company}/files`, {
+        method: "POST",
+        headers: { ...visitor, origin: BASE },
+      });
+      expect(
+        (await uploadWhatsApp(upload, { params: Promise.resolve({ thread: company }) })).status,
+      ).toBe(403);
+      expect(
+        (
+          await exportWhatsApp(
+            new NextRequest(`${BASE}/plugins/conversations/unprocessed`, { headers: visitor }),
+          )
+        ).status,
+      ).toBe(403);
       const response = await acceptQuote(request, { params: Promise.resolve({ id: company }) });
       expect(response.status).toBe(403);
     }

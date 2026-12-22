@@ -5,14 +5,15 @@ import { isIP } from "node:net";
 import { Readable } from "node:stream";
 import { setImmediate } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { sweepOfficialPluginStages } from "@weft/core";
+import { sweepOfficialPluginStages, WHATSAPP_BYTES } from "@weft/core";
 import { admission, createOAuthResponder, createPool, sourceNetwork } from "@weft/core/mcp";
 import next from "next";
 import { authorizePacing } from "./lib/authorize-pacing.ts";
 import { destinationCookie } from "./lib/destination.ts";
 import { EDGE_HEADER, edgeSecret, throughEdge } from "./lib/edge.ts";
 
-const FILE_ROUTE = /^\/(?:contacts\/[^/]+\/files|files\/c\/download)\/?$/;
+const FILE_ROUTE =
+  /^\/(?:plugins\/conversations\/[^/]+\/files|contacts\/[^/]+\/files|files\/c\/download)\/?$/;
 const rawPort = process.env.PORT ?? "3000";
 const port = /^\d{1,5}$/.test(rawPort) ? Number(rawPort) : 0;
 if (port < 1 || port > 65_535) throw new Error("PORT must be a TCP port");
@@ -145,7 +146,8 @@ createServer((request, response) => {
     response.once("close", () => clearTimeout(timeout));
   }
   const consent = /^\/oauth\/(consent|keys)\/?$/.test(pathname);
-  const webhook = /^\/api\/connectors\/?$/.test(pathname);
+  const whatsapp = /^\/api\/connectors\/whatsapp\/?$/.test(pathname);
+  const webhook = whatsapp || /^\/api\/connectors\/?$/.test(pathname);
   const mail = /^\/api\/connectors\/mail\/?$/.test(pathname);
   const overflow =
     mail && request.method === "GET" && request.headers["x-weft-mail-overflow"] === "1";
@@ -156,10 +158,16 @@ createServer((request, response) => {
     let status: number | undefined;
     try {
       if (!throughEdge(headers, edgeSecret())) status = 403;
-      else if (request.method !== "POST" && !overflow) status = 405;
+      else if (request.method !== "POST" && !overflow && !(whatsapp && request.method === "GET"))
+        status = 405;
       // The mail handler checks the declared length before reading so it
       // can count an oversized event against the live mailbox binding.
-      else if (webhook && Number(request.headers["content-length"]) > 1024 * 1024) status = 413;
+      else if (
+        webhook &&
+        Number(request.headers["content-length"]) > (whatsapp ? WHATSAPP_BYTES : 1024 * 1024) &&
+        !(whatsapp && /^sha256=[a-f0-9]{64}$/.test(String(request.headers["x-hub-signature-256"])))
+      )
+        status = 413;
       else if (consent && Number(request.headers["content-length"]) > 4096) status = 413;
     } catch {
       status = 503;

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+
 import { randomUUID } from "node:crypto";
 import {
   CONVERSATIONS_ID,
@@ -11,6 +12,8 @@ import {
   DEFAULT_QUICK_REPLIES,
   DEFAULT_SIMULATED_CHANNELS,
   type MailSettingsView,
+  type WhatsAppSettings,
+  type WhatsAppTemplate,
 } from "@weft/core";
 import type { Translate } from "../../../i18n/translate";
 import {
@@ -25,7 +28,9 @@ import {
   sendReplyAction,
   simulateInboundAction,
   toggleChannelAction,
+  whatsappAction,
 } from "./actions";
+import { TemplateEditor } from "./whatsapp-template";
 
 interface ThreadRow {
   readonly id: string;
@@ -86,6 +91,9 @@ export function ConversationsInbox({
   t,
   threads,
   mailbox,
+  whatsapp,
+  waTemplates = [],
+  waFiles = [],
   selected,
   alerts,
   templates,
@@ -98,6 +106,14 @@ export function ConversationsInbox({
 }: {
   t: Translate;
   threads: readonly ThreadRow[];
+  waTemplates?: WhatsAppTemplate[];
+  waFiles?: { id: string; displayName: string }[];
+  whatsapp?:
+    | (WhatsAppSettings & {
+        team: { id: string; name: string | null }[];
+        sites: { id: string; name: string | null }[];
+      })
+    | null;
   mailbox:
     | (MailSettingsView & {
         team: { name: string | null; id: string }[];
@@ -125,6 +141,94 @@ export function ConversationsInbox({
         </p>
       ) : null}
 
+      {whatsapp ? (
+        <details>
+          <summary>WhatsApp Business ({whatsapp.pending})</summary>
+          <p>HTTP 413 ({whatsapp.oversize})</p>
+          <p>{t("wa.ignored", { count: String(whatsapp.ignored) })}</p>
+          {whatsapp.unprocessed ? (
+            <a href="/plugins/conversations/unprocessed" download>
+              {t("wa.export", { count: String(whatsapp.unprocessed) })}
+            </a>
+          ) : null}
+          {[...whatsapp.lines, null].map((line) => (
+            <form key={line?.line ?? "new"} className="form" action={whatsappAction}>
+              <label>
+                WhatsApp Business Account ID
+                <input name="account" required readOnly={!!line} defaultValue={line?.account} />
+              </label>
+              <label>
+                Phone Number ID
+                <input name="line" required readOnly={!!line} defaultValue={line?.line} />
+              </label>
+              <label>
+                {t("mail.site")}
+                <select name="site" defaultValue={line?.site}>
+                  {whatsapp.sites
+                    .filter((s) => !line || s.id === line.site)
+                    .map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}
+                      </option>
+                    ))}
+                </select>
+              </label>
+              <fieldset>
+                <legend>{t("mail.operator")}</legend>
+                {whatsapp.team.map((p) => (
+                  <label key={p.id}>
+                    <input
+                      type="checkbox"
+                      name="operator"
+                      value={p.id}
+                      defaultChecked={line?.operators.includes(p.id)}
+                    />
+                    {p.name}
+                  </label>
+                ))}
+              </fieldset>
+              <label>
+                <input type="checkbox" name="delegated" defaultChecked={line?.delegated} />
+                {t("wa.delegate")}
+              </label>
+              <label>
+                {t("mail.purpose")}
+                <input name="purpose" defaultValue={line?.purpose ?? ""} />
+              </label>
+              <label>
+                {t("mail.days")}
+                <input
+                  type="number"
+                  min={1}
+                  max={3650}
+                  name="days"
+                  defaultValue={line?.days ?? 30}
+                />
+              </label>
+              <label>
+                App secret
+                <input type="password" autoComplete="new-password" name="app" />
+              </label>
+              <label>
+                Verify token
+                <input type="password" autoComplete="new-password" name="verify" />
+              </label>
+              <label>
+                Access token
+                <input type="password" autoComplete="new-password" name="token" />
+              </label>
+              <button type="submit" name="operation" value="save">
+                {t("mail.save")}
+              </button>
+              {line?.delegated ? (
+                <button type="submit" name="operation" value="revoke">
+                  {t("wa.revoke")}
+                </button>
+              ) : null}
+            </form>
+          ))}
+        </details>
+      ) : null}
       {mailbox?.pending ? (
         <p role="alert">{t("mail.pending", { count: String(mailbox.pending) })}</p>
       ) : null}
@@ -362,8 +466,21 @@ export function ConversationsInbox({
                     </button>
                   </form>
                 ))}
+                {msg.media ? (
+                  <form action={whatsappAction}>
+                    <input type="hidden" name="thread" value={selected.id} />
+                    <input type="hidden" name="message" value={msg.id} />
+                    <button type="submit" name="operation" value="media">
+                      {t("wa.media")}
+                    </button>
+                  </form>
+                ) : null}
                 {msg.skipped?.length ? (
-                  <p role="alert">{t("mail.skipped", { size: msg.skipped.join(", ") })}</p>
+                  <p role="alert">
+                    {selected.queue
+                      ? t("wa.failed")
+                      : t("mail.skipped", { size: msg.skipped.join(", ") })}
+                  </p>
                 ) : null}
               </li>
             ))}
@@ -388,23 +505,148 @@ export function ConversationsInbox({
               <button type="submit">{t("mail.save")}</button>
             </form>
           ) : null}
-          <form className="form" action={sendReplyAction} data-testid="conversations-reply-form">
-            <input type="hidden" name="threadId" value={selected.id} />
-            {selected.lineKey.startsWith("mail_") ? (
+          {selected.queue ? (
+            <section>
+              <form action={whatsappAction}>
+                <input type="hidden" name="thread" value={selected.id} />
+                {selected.queue.available ? (
+                  <button type="submit" name="operation" value="claim">
+                    {t("wa.claim")}
+                  </button>
+                ) : null}
+                {selected.queue.mine && !selected.queue.linked ? (
+                  <button type="submit" name="operation" value="release">
+                    {t("wa.release")}
+                  </button>
+                ) : null}
+                {selected.queue.mine ? (
+                  <button type="submit" name="operation" value="oppose">
+                    {t("wa.oppose")}
+                  </button>
+                ) : null}
+              </form>
+              {selected.queue.manager && !selected.queue.linked ? (
+                <form action={whatsappAction}>
+                  <input type="hidden" name="thread" value={selected.id} />
+                  <label>
+                    {t("mail.operator")}
+                    <select name="target">
+                      {selected.queue.operators?.map((id) => (
+                        <option key={id} value={id}>
+                          {whatsapp?.team.find((p) => p.id === id)?.name ?? id}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <button type="submit" name="operation" value="assign">
+                    {t("wa.assign")}
+                  </button>
+                </form>
+              ) : null}
+              {selected.queue.mine ? (
+                <form action={whatsappAction} className="form">
+                  <input type="hidden" name="thread" value={selected.id} />
+                  {selected.queue.linked ? (
+                    <label>
+                      {t("wa.other")}
+                      <input name="target" required />
+                    </label>
+                  ) : (
+                    <>
+                      <label>
+                        {t("mail.link")}
+                        <input name="target" list="wa-contacts" required />
+                      </label>
+                      <datalist id="wa-contacts">
+                        {selected.queue.contacts.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name}
+                          </option>
+                        ))}
+                      </datalist>
+                      <label>
+                        {t("wa.phone")}
+                        <input name="phone" />
+                      </label>
+                    </>
+                  )}
+                  <button
+                    type="submit"
+                    name="operation"
+                    value={selected.queue.linked ? "join" : "link"}
+                  >
+                    {selected.queue.linked ? t("wa.join") : t("mail.link")}
+                  </button>
+                </form>
+              ) : null}
+            </section>
+          ) : null}
+          {selected.queue?.mine && selected.queue.withinWindow && !selected.contactId ? (
+            <form
+              action={"/plugins/conversations/" + selected.id + "/files?key=" + randomUUID()}
+              method="post"
+              encType="multipart/form-data"
+              data-testid="wa-upload"
+              className="form"
+            >
               <label>
                 {t("mail.attachment")}
-                <input name="mailAttachment" type="file" />
+                <input
+                  type="file"
+                  name="file"
+                  required
+                  accept="application/pdf,image/jpeg,image/png"
+                />
               </label>
-            ) : null}
-            <input type="hidden" name="clientKey" value={clientKey} />
-            <label>
-              {t("conversations.reply.label")}
-              <textarea className="field__input" name="body" rows={3} required />
-            </label>
-            <button type="submit" className="button">
-              {t("conversations.reply.submit")}
-            </button>
-          </form>
+              <button type="submit">{t("conversations.reply.submit")}</button>
+            </form>
+          ) : null}
+          {!selected.queue || selected.queue.mine ? (
+            <form className="form" action={sendReplyAction} data-testid="conversations-reply-form">
+              <input type="hidden" name="threadId" value={selected.id} />
+              {selected.lineKey.startsWith("mail_") ? (
+                <label>
+                  {t("mail.attachment")}
+                  <input name="mailAttachment" type="file" />
+                </label>
+              ) : null}
+              <input type="hidden" name="clientKey" value={clientKey} />
+              {selected.queue && selected.contactId ? (
+                <fieldset>
+                  <legend>{t("mail.attachment")}</legend>
+                  {waFiles.map((f) => (
+                    <label key={f.id}>
+                      <input type="checkbox" name="waFile" value={f.id} />
+                      {f.displayName}
+                    </label>
+                  ))}
+                  <a href={"/contacts/" + selected.contactId + "#files"}>{t("wa.files")}</a>
+                </fieldset>
+              ) : null}
+              {selected.queue && !selected.queue.withinWindow ? (
+                <TemplateEditor
+                  templates={waTemplates}
+                  name={selected.contactName ?? ""}
+                  phone={selected.queue.phone ?? ""}
+                  label={t("wa.template")}
+                  preview={t("wa.preview")}
+                  empty={t("wa.empty")}
+                />
+              ) : (
+                <label>
+                  {t("conversations.reply.label")}
+                  <textarea className="field__input" name="body" rows={3} required />
+                </label>
+              )}
+              <button
+                type="submit"
+                className="button"
+                disabled={!!selected.queue && !selected.queue.withinWindow && !waTemplates.length}
+              >
+                {t("conversations.reply.submit")}
+              </button>
+            </form>
+          ) : null}
         </section>
       ) : null}
 
