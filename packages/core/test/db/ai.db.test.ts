@@ -25,6 +25,7 @@ import {
   installPlugin,
   issueInstallCode,
   JOBS_ROLE,
+  mergeContacts,
   ORBIO,
   orbioOptions,
   orbioSettings,
@@ -297,6 +298,7 @@ it("serializes AI reservations and accepts just one settlement even after shutdo
         accept: true,
       };
       const sent: string[] = [];
+      let duringResponse: (() => Promise<void>) | undefined;
       let duringPrices: (() => Promise<void>) | undefined;
       let skew = 0;
       let provider = "sample",
@@ -315,6 +317,7 @@ it("serializes AI reservations and accepts just one settlement even after shutdo
           });
         const body = JSON.parse(String(init.body));
         sent.push(body.messages[0].content);
+        await duringResponse?.();
         return Response.json(
           { model: "example", choices: [{ message: { content: "OK" } }] },
           { headers: { "x-si-provider-family": provider, "x-si-served-by": "marketplace" } },
@@ -328,6 +331,7 @@ it("serializes AI reservations and accepts just one settlement even after shutdo
           await configureSurplus(scope, ref, null, surplusTerms, { ...selection, [check]: false }),
         ).toBe(false);
       }
+      expect(await configureSurplus(scope, ref, null, "old", selection)).toBe(false);
       expect(sent).toEqual([]);
       expect(await enable()).toBe(true);
       expect(sent).toEqual(["Reply OK."]);
@@ -368,6 +372,18 @@ it("serializes AI reservations and accepts just one settlement even after shutdo
       await expect(requestSurplus(scope, req)).rejects.toThrow("ai_policy");
       expect(await enable()).toBe(true);
       req.revision = (await revision()) ?? "";
+      await expect(requestSurplus(scope, { ...req, revision: randomUUID() })).rejects.toThrow(
+        "ai_policy",
+      );
+      duringResponse = async () => {
+        expect(await configureSurplus(scope, ref, req.revision, surplusTerms, null)).toBe(true);
+      };
+      await expect(requestSurplus(scope, { ...req, prompt: "Withdraw" })).rejects.toThrow(
+        "ai_policy",
+      );
+      duringResponse = undefined;
+      expect(await enable()).toBe(true);
+      req.revision = (await revision()) ?? "";
       const evidenceDb = await db.connect("admin");
       const pluginId = "com.example.measurements";
       const proof = "shared.proof",
@@ -402,7 +418,7 @@ it("serializes AI reservations and accepts just one settlement even after shutdo
                 describe: {
                   instruction: "Describe.",
                   fields: [
-                    { name: "length", unit: "cm" },
+                    { name: "length", unit: "cm", min: 1, max: 20, decimals: 1 },
                     { name: "side", values: ["left", "right"] },
                   ],
                 },
@@ -422,7 +438,7 @@ it("serializes AI reservations and accepts just one settlement even after shutdo
         )
       ).rows[0].id;
       const siteId = await createSite(business, company, owner, "Example");
-      const person = async (n: number) => {
+      const person = async (n: number, issuer = installation, shared = false) => {
         const subject = await createContact(business, company, owner, {
           kind: "person",
           name: "Example " + n,
@@ -430,13 +446,14 @@ it("serializes AI reservations and accepts just one settlement even after shutdo
           siteId,
           source: "walk_in",
         });
-        const evidence = async (use: string) => {
-          const ref = randomUUID();
+        const sharedKey = randomUUID();
+        const evidence = async (use: string, common?: { id: string; version: number }) => {
+          const ref = shared ? sharedKey : randomUUID();
           const record = async (resource: string, key: string, value: object) => {
             const row = (
               await evidenceDb.query(
                 "insert into weft.plugin_company_records(company_id,plugin,resource,record_key,label,value) values($1,$2,$3,$4,'state',$5) returning id,version",
-                [company, installation, resource, key, value],
+                [company, issuer, resource, key, value],
               )
             ).rows[0];
             await evidenceDb.query(
@@ -445,15 +462,19 @@ it("serializes AI reservations and accepts just one settlement even after shutdo
             );
             return row;
           };
-          const p = await record(proof, ref, {});
+          const p = common ?? (await record(proof, ref, {}));
           const s = await record(state, randomUUID(), { use, ref, withdrawn: false });
           return { state: s.id, version: s.version, proof: p.id, proofVersion: p.version };
         };
+        const health = await evidence("health");
         return {
           subject,
-          health: await evidence("health"),
-          provider: await evidence("surplus"),
-          values: { length: n, side: "left" },
+          health,
+          provider: await evidence(
+            "surplus",
+            shared ? { id: health.proof, version: health.proofVersion } : undefined,
+          ),
+          values: { length: n as number | string, side: "left" },
         };
       };
       const first = await person(1),
@@ -498,6 +519,51 @@ it("serializes AI reservations and accepts just one settlement even after shutdo
         ]),
       });
       const before = sent.length;
+      const deny = async (last = secondPerson) => {
+        await expect(sendHealth(last)).rejects.toThrow("ai_policy");
+        expect(sent).toHaveLength(before);
+      };
+      for (const length of ["Example", "2", 0.9, 20.1, 1.23, 19800101, 3471234567]) {
+        await deny({ ...secondPerson, values: { side: "left", length } });
+      }
+      await deny(await person(3, installation, true));
+      const otherId = "com.example.other";
+      expect(
+        await installPlugin(business, company, owner, JSON.stringify({ ...manifest, id: otherId })),
+      ).toEqual({ answer: "installed" });
+      await changePlugin(business, company, owner, "enable", otherId);
+      const other = (
+        await evidenceDb.query(
+          "select id from weft.plugins where company_id=$1 and plugin_id=$2 and state='enabled'",
+          [company, otherId],
+        )
+      ).rows[0].id;
+      await deny(await person(4, other));
+      const restricted = await person(5);
+      await evidenceDb.query("update weft.contacts set assignee=$1 where id=$2", [
+        user.id,
+        restricted.subject,
+      ]);
+      await deny(restricted);
+      const merged = await person(6);
+      await mergeContacts(business, company, owner, (await person(7)).subject, merged.subject);
+      await deny(merged);
+      await changePlugin(business, company, owner, "disable", pluginId);
+      await deny();
+      // valid_evidence also checks activation. Isolate the caller check by
+      // simulating evidence that remains valid after deactivation.
+      const definition = (
+        await evidenceDb.query(
+          "select pg_get_functiondef('weft.valid_evidence(uuid,text,jsonb)'::regprocedure) as sql",
+        )
+      ).rows[0].sql;
+      try {
+        await evidenceDb.query(definition.replace("and p.state='enabled'", ""));
+        await deny();
+      } finally {
+        await evidenceDb.query(definition);
+        await changePlugin(business, company, owner, "enable", pluginId);
+      }
       await expect(
         sendHealth({ ...secondPerson, values: { ...secondPerson.values, side: "free text" } }),
       ).rejects.toThrow("ai_policy");

@@ -153,6 +153,9 @@ export interface PluginManifest {
               readonly fields: readonly {
                 readonly name: string;
                 readonly unit?: string;
+                readonly min?: number;
+                readonly max?: number;
+                readonly decimals?: number;
                 readonly values?: readonly string[];
               }[];
             }
@@ -300,6 +303,43 @@ export function checkManifestView(
   return issue === undefined ? { ok: true, view } : { ok: false, issue };
 }
 
+// Installation policy. Callers may narrow ranges and precision only.
+const measurementLimits = new Map<string, readonly [number, number, number]>([
+  ["cm", [0, 300, 1]],
+  ["mm", [0, 3000, 1]],
+  ["kg", [0, 700, 1]],
+  ["%", [0, 100, 1]],
+  ["deg", [-180, 180, 1]],
+  ["mmHg", [0, 300, 1]],
+  ["kPa", [0, 100, 2]],
+  ["punti", [0, 100, 1]],
+]);
+function validMeasurement(field: {
+  unit?: string;
+  min?: number;
+  max?: number;
+  decimals?: number;
+  values?: readonly string[];
+}) {
+  const { unit, min, max, decimals, values } = field;
+  if (unit === undefined)
+    return values !== undefined && min === undefined && max === undefined && decimals === undefined;
+  const limits = measurementLimits.get(unit);
+  return (
+    !!limits &&
+    values === undefined &&
+    min !== undefined &&
+    max !== undefined &&
+    decimals !== undefined &&
+    min >= limits[0] &&
+    max <= limits[1] &&
+    min <= max &&
+    decimals <= limits[2] &&
+    Number(min.toFixed(decimals)) === min &&
+    Number(max.toFixed(decimals)) === max
+  );
+}
+
 function checkLinks(manifest: PluginManifest): ManifestIssue | undefined {
   for (const [index, trigger] of (manifest.sequenceTriggers ?? []).entries()) {
     const filter = trigger.triggerFilter;
@@ -381,9 +421,9 @@ function checkLinks(manifest: PluginManifest): ManifestIssue | undefined {
             new Set(fields.map((f) => f.name)).size !== fields.length ||
             fields.some(
               (f) =>
-                /(^|_)(id|identifier|name|firstname|lastname|fullname|surname|dob|birth|birthdate|email|address|phone|mobile|contact|nome|cognome|nascita|indirizzo|telefono|recapito)(_|$)/.test(
+                /(^|_)(id|identifier|name|firstname|lastname|fullname|surname|cf|ssn|tax|fiscal|codice_fiscale|birthday|dob|birth|birthdate|email|address|phone|mobile|contact|nome|cognome|nascita|indirizzo|telefono|recapito)(_|$)/.test(
                   f.name,
-                ) || (f.unit === undefined) === (f.values === undefined),
+                ) || !validMeasurement(f),
             ),
         )
       )

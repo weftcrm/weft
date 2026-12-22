@@ -48,10 +48,20 @@ export async function healthPrompt(
   if (!schema) throw Error("ai_policy");
   const measurements = input.people.map(({ values }) => {
     if (!values || Object.keys(values).length !== schema.fields.length) throw Error("ai_policy");
-    return schema.fields.map(({ name, unit, values: allowed }) => {
+    return schema.fields.map(({ name, unit, min, max, decimals, values: allowed }) => {
       if (!Object.hasOwn(values, name)) throw Error("ai_policy");
       const value = values[name];
-      if (unit && typeof value === "number" && Number.isFinite(value)) return { name, value, unit };
+      if (
+        unit &&
+        typeof value === "number" &&
+        min !== undefined &&
+        max !== undefined &&
+        decimals !== undefined &&
+        value >= min &&
+        value <= max &&
+        Number(value.toFixed(decimals)) === value
+      )
+        return { name, value, unit };
       if (allowed && typeof value === "string" && allowed.includes(value)) return { name, value };
       throw Error("ai_policy");
     });

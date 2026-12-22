@@ -776,11 +776,26 @@ Each entry in `actions` fixes an instruction and the complete set of necessary f
   "describe": {
     "instruction": "Compare the measurements.",
     "fields": [
-      { "name": "length", "unit": "cm" },
+      { "name": "length", "unit": "cm", "min": 1, "max": 20, "decimals": 1 },
       { "name": "side", "values": ["left", "right"] }
     ]
   }
 }
 ```
+
+Each numeric field requires an inclusive `min`, an inclusive `max` and a maximum number of decimal places (`decimals`). Use bounds representable at that precision. The plugin may narrow these limits. Adding another unit requires a core change.
+
+| Unit | Minimum | Maximum | Decimal places |
+| --- | ---: | ---: | ---: |
+| `cm` | 0 | 300 | 1 |
+| `mm` | 0 | 3000 | 1 |
+| `kg` | 0 | 700 | 1 |
+| `%` | 0 | 100 | 1 |
+| `deg` | -180 | 180 | 1 |
+| `mmHg` | 0 | 300 | 1 |
+| `kPa` | 0 | 100 | 2 |
+| `punti` (unitless score) | 0 | 100 | 1 |
+
+Weft checks the installed schema and rejects out-of-range or overprecise values before sending. Field names come from the manifest. These checks reduce errors but cannot identify every number entered in the wrong field.
 
 The trusted host calls `requestSurplus` with the current decision revision, `health: true` and an `input` containing the caller installation UUID, action key and one to 32 people. Each person supplies a local `subject`, two separate bindings (`health` and `provider`, each with `state`, `version`, `proof` and `proofVersion`) and `values` keyed by field name. Weft checks access and live evidence for everyone before dispatch. It builds the outbound message from the installed instruction, finite numbers with fixed units and exact category choices. Keep all identifiers, names, birth dates and contact details out of declarations and values. Never send health information through the ordinary text path. Free text can contain information about other people and is unsupported for health requests.

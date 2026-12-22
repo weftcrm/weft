@@ -193,7 +193,10 @@ export const MANIFEST_SCHEMA = freezeTree({
                           required: ["name"],
                           properties: {
                             name: text(SIMPLE, 48),
-                            unit: text("^[a-zA-Z%°][a-zA-Z0-9%°/._-]*$", 24),
+                            unit: text("^[a-zA-Z%]+$", 8),
+                            min: { type: "number", minimum: -180, maximum: 3000 },
+                            max: { type: "number", minimum: -180, maximum: 3000 },
+                            decimals: { type: "integer", minimum: 0, maximum: 2 },
                             values: {
                               type: "array",
                               minItems: 1,

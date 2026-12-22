@@ -183,6 +183,10 @@ it("accepts only a matching request record when the model is omitted", async () 
     expect((await infer(key, a, probe, Date.now(), async () => true)).ok).toBe(false);
   }
   expect(send).toHaveBeenCalledTimes(8);
+  send.mockResolvedValueOnce(completion("request_2"));
+  const authorize = vi.fn().mockResolvedValueOnce(true).mockResolvedValue(false);
+  expect((await infer(key, a, probe, Date.now(), authorize)).ok).toBe(false);
+  expect(send).toHaveBeenCalledTimes(9);
 });
 it("allows one minute of clock skew around the five minute cache window", () => {
   const now = Date.now();
